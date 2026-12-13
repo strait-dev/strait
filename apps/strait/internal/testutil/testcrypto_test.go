@@ -241,6 +241,7 @@ func TestGenerateTestSSEToken_Valid(t *testing.T) {
 
 	type sseClaims struct {
 		jwt.RegisteredClaims
+
 		ProjectID string   `json:"pid"`
 		Scopes    []string `json:"scp,omitempty"`
 	}

@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -6,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // TestTenantIso_Jobs_GetJobHealth_RejectsCrossProject verifies that a caller
@@ -74,7 +75,8 @@ func TestTenantIso_Jobs_BatchEnable_RejectsForeignIDs(t *testing.T) {
 	t.Parallel()
 	var capturedProjectID string
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ []string, _ bool, projectID string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, scope store.TenantScope, _ []string, _ bool) (int64, error) {
+			projectID := scope.ProjectID()
 			capturedProjectID = projectID
 			return 0, nil
 		},
@@ -100,7 +102,8 @@ func TestTenantIso_Jobs_BatchEnable_MixedIDs_OnlyOwnUpdated(t *testing.T) {
 	t.Parallel()
 	ownProject := "proj-aaa"
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, _ bool, projectID string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, scope store.TenantScope, ids []string, _ bool) (int64, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, ownProject,
 				projectID,
 			)
@@ -124,7 +127,7 @@ func TestTenantIso_Jobs_BatchEnable_MixedIDs_OnlyOwnUpdated(t *testing.T) {
 func TestTenantIso_Jobs_BatchDisable_RejectsForeignIDs(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ []string, enabled bool, _ string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, _ []string, enabled bool) (int64, error) {
 			require.False(t, enabled)
 
 			return 0, nil
@@ -144,7 +147,8 @@ func TestTenantIso_Jobs_BatchDisable_RejectsForeignIDs(t *testing.T) {
 func TestTenantIso_Jobs_BatchDisable_MixedIDs_OnlyOwnUpdated(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ []string, _ bool, projectID string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, scope store.TenantScope, _ []string, _ bool) (int64, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "proj-aaa",
 				projectID,
 			)
@@ -169,7 +173,7 @@ func TestTenantIso_Jobs_BatchDisable_MixedIDs_OnlyOwnUpdated(t *testing.T) {
 func TestTenantIso_Jobs_BatchEnable_EmptyProjectCtx_Rejected(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ []string, _ bool, _ string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, _ []string, _ bool) (int64, error) {
 			require.Fail(t,
 
 				"BatchUpdateJobsEnabled must not be called without project context")
@@ -189,7 +193,7 @@ func TestTenantIso_Jobs_BatchEnable_EmptyProjectCtx_Rejected(t *testing.T) {
 func TestTenantIso_Jobs_BatchDisable_EmptyProjectCtx_Rejected(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ []string, _ bool, _ string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, _ []string, _ bool) (int64, error) {
 			require.Fail(t,
 
 				"BatchUpdateJobsEnabled must not be called without project context")

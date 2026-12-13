@@ -3,17 +3,18 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func testEnabledJob(id string) *domain.Job {
@@ -31,6 +32,7 @@ func testEnabledJob(id string) *domain.Job {
 func TestHandleBulkTrigger_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
@@ -79,7 +81,7 @@ func TestHandleBulkTrigger_Success(t *testing.T) {
 		assert.NotEmpty(t, r.ID)
 		assert.Equal(
 			t, string(domain.
-				StatusQueued,
+				RunStateQueued,
 			), r.Status,
 		)
 	}
@@ -135,6 +137,7 @@ func TestHandleBulkTrigger_WorkerModePropagatesExecutionModeAndQueue(t *testing.
 	job.Queue = "priority"
 
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			require.Equal(t, job.ID, id)
 
@@ -173,6 +176,7 @@ func TestHandleBulkTrigger_WithPayloads(t *testing.T) {
 	t.Parallel()
 	received := make([]json.RawMessage, 0, 3)
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
@@ -207,6 +211,7 @@ func TestHandleBulkTrigger_WithPayloads(t *testing.T) {
 func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
@@ -215,7 +220,7 @@ func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
 	srv := newTestServer(t, ms, mq, nil)
 
 	future := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
-	body := fmt.Sprintf(`{"items":[{"scheduled_at":"%s"},{}]}`, future)
+	body := fmt.Sprintf(`{"items":[{"scheduled_at":%q},{}]}`, future)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", body))
 	require.Equal(t, http.StatusCreated,
@@ -230,16 +235,16 @@ func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
 		resp.Results, 2,
 	)
 	require.Equal(t, string(domain.
-		StatusDelayed,
+		RunStateScheduled,
 	), resp.
 		Results[0].Status)
 	require.Equal(t, string(domain.
-		StatusQueued,
+		RunStateQueued,
 	), resp.
 		Results[1].Status)
 }
 
-func TestHandleBulkTrigger_RejectsOutOfRangeScheduledAtAndTTL(t *testing.T) {
+func TestHandleBulkTrigger_RejectsOutOfRangeScheduledAtAndTTL_RUNS244(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -249,12 +254,12 @@ func TestHandleBulkTrigger_RejectsOutOfRangeScheduledAtAndTTL(t *testing.T) {
 	}{
 		{
 			name: "past scheduled_at",
-			body: fmt.Sprintf(`{"items":[{"scheduled_at":"%s"}]}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)),
+			body: fmt.Sprintf(`{"items":[{"scheduled_at":%q}]}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)),
 			want: "scheduled_at",
 		},
 		{
 			name: "far future scheduled_at",
-			body: fmt.Sprintf(`{"items":[{"scheduled_at":"%s"}]}`, time.Now().Add(31*24*time.Hour).UTC().Format(time.RFC3339)),
+			body: fmt.Sprintf(`{"items":[{"scheduled_at":%q}]}`, time.Now().Add(31*24*time.Hour).UTC().Format(time.RFC3339)),
 			want: "30 days",
 		},
 		{
@@ -382,12 +387,15 @@ func TestHandleBulkTrigger_InvalidBody(t *testing.T) {
 func TestHandleBulkTrigger_EnqueueError(t *testing.T) {
 	t.Parallel()
 	call := 0
-	ms := &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil },
+	}
 	mq := &mockQueue{
 		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
 			call++
 			if call == 2 {
-				return fmt.Errorf("enqueue failed")
+				return errors.New("enqueue failed")
 			}
 			return nil
 		},
@@ -403,9 +411,12 @@ func TestHandleBulkTrigger_EnqueueError(t *testing.T) {
 		String(), "results")
 }
 
-func TestHandleBulkTrigger_SingleItem(t *testing.T) {
+func TestHandleBulkTrigger_SingleItem_RUNS240(t *testing.T) {
 	t.Parallel()
-	ms := &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil },
+	}
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
 	srv := newTestServer(t, ms, mq, nil)
 
@@ -424,17 +435,17 @@ func TestHandleBulkTrigger_SingleItem(t *testing.T) {
 		Created !=
 		1 || len(resp.Results) != 1)
 	require.Equal(t, string(domain.
-		StatusQueued,
+		RunStateQueued,
 	), resp.
 		Results[0].Status)
 }
 
-func TestHandleBulkCancel_Success(t *testing.T) {
+func TestHandleBulkCancel_Success_RUNS161(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.StatusExecuting},
-		"run-2": {ID: "run-2", Status: domain.StatusExecuting},
-		"run-3": {ID: "run-3", Status: domain.StatusExecuting},
+		"run-1": {ProjectID: "proj-1", ID: "run-1", Status: domain.RunStateRunning},
+		"run-2": {ProjectID: "proj-1", ID: "run-2", Status: domain.RunStateRunning},
+		"run-3": {ProjectID: "proj-1", ID: "run-3", Status: domain.RunStateRunning},
 	}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -446,14 +457,14 @@ func TestHandleBulkCancel_Success(t *testing.T) {
 			}
 			return result, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			results := make([]store.BulkCancelResult, 0, len(ids))
 			for _, id := range ids {
 				results = append(results, store.BulkCancelResult{ID: id, Canceled: true})
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}
@@ -479,8 +490,8 @@ func TestHandleBulkCancel_Success(t *testing.T) {
 func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.StatusExecuting},
-		"run-3": {ID: "run-3", Status: domain.StatusCompleted},
+		"run-1": {ProjectID: "proj-1", ID: "run-1", Status: domain.RunStateRunning},
+		"run-3": {ProjectID: "proj-1", ID: "run-3", Status: domain.RunStateCompleted},
 	}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -492,14 +503,14 @@ func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 			}
 			return result, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			results := make([]store.BulkCancelResult, 0, len(ids))
 			for _, id := range ids {
 				results = append(results, store.BulkCancelResult{ID: id, Canceled: true})
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}
@@ -517,8 +528,10 @@ func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 		&resp))
 	require.False(t, resp.Canceled !=
 		1 ||
+		resp.Skipped !=
+			1 ||
 		resp.Failed !=
-			2)
+			1)
 
 	byID := make(map[string]BulkCancelResult, len(resp.Results))
 	for _, item := range resp.Results {
@@ -527,9 +540,7 @@ func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 	require.Equal(t, "run not found",
 		byID["run-2"].Error,
 	)
-	require.Equal(t, "run already in terminal state",
-
-		byID["run-3"].Error)
+	require.Equal(t, "skipped", byID["run-3"].Status)
 }
 
 func TestHandleBulkCancel_EmptyRunIDs(t *testing.T) {
@@ -578,9 +589,9 @@ func TestHandleBulkCancel_InvalidBody(t *testing.T) {
 func TestHandleBulkCancel_AllTerminal(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-1": {ID: "run-1", Status: domain.StatusCompleted},
-		"run-2": {ID: "run-2", Status: domain.StatusFailed},
-		"run-3": {ID: "run-3", Status: domain.StatusCanceled},
+		"run-1": {ID: "run-1", Status: domain.RunStateCompleted},
+		"run-2": {ID: "run-2", Status: domain.RunStateFailed},
+		"run-3": {ID: "run-3", Status: domain.RunStateCanceled},
 	}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(_ context.Context, ids []string) (map[string]*domain.JobRun, error) {
@@ -607,14 +618,14 @@ func TestHandleBulkCancel_AllTerminal(t *testing.T) {
 		&resp))
 	require.False(t, resp.Canceled !=
 		0 ||
-		resp.Failed !=
+		resp.Skipped !=
 			3)
 }
 
 func TestHandleBulkCancel_WithChildren(t *testing.T) {
 	t.Parallel()
 	runs := map[string]*domain.JobRun{
-		"run-parent": {ID: "run-parent", Status: domain.StatusExecuting},
+		"run-parent": {ID: "run-parent", ProjectID: "proj-1", Status: domain.RunStateRunning},
 	}
 	var childCancelCalled bool
 	ms := &APIStoreMock{
@@ -627,14 +638,14 @@ func TestHandleBulkCancel_WithChildren(t *testing.T) {
 			}
 			return result, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			results := make([]store.BulkCancelResult, 0, len(ids))
 			for _, id := range ids {
 				results = append(results, store.BulkCancelResult{ID: id, Canceled: true})
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			require.False(t, len(parentIDs) != 1 ||
 				parentIDs[0] != "run-parent")
 

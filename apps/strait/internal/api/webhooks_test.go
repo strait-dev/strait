@@ -1,37 +1,32 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"fmt"
-
-	"strait/internal/domain"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-func TestHandleTestWebhook_TargetUnreachable(t *testing.T) {
-	// Not parallel: sets a package-level atomic (globalAllowPrivateEndpoints)
-	// that is also written by regression_security_test.go. Running serially
-	// avoids a data race between the Store(true) here and Store(false) there.
-	globalAllowPrivateEndpoints.Store(true)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
+func TestHandleTestWebhook_TargetUnreachable_EVT147(t *testing.T) {
+	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 	srv.config.AllowPrivateEndpoints = true
-	globalAllowPrivateEndpoints.Store(true)
 
-	// 192.0.2.1 is RFC 5737 TEST-NET-1, guaranteed unreachable. The SSRF
-	// guard is bypassed above so the HTTP client attempts the connection
-	// and fails naturally, producing success:false.
-	body, _ := json.Marshal(map[string]string{"url": "https://192.0.2.1:443/webhook"})
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
+	// Nothing listens on port 1, so the connection is refused at once. An
+	// address that never answers would hold the test for the client timeout.
+	body := mustJSONBytes(t, map[string]string{"url": "https://127.0.0.1:1/webhook"})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -50,8 +45,8 @@ func TestHandleTestWebhook_InvalidURL(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	body, _ := json.Marshal(map[string]string{"url": "not-a-url"})
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
+	body := mustJSONBytes(t, map[string]string{"url": "not-a-url"})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -65,8 +60,8 @@ func TestHandleTestWebhook_URLValidationErrorIsGeneric(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	body, _ := json.Marshal(map[string]string{"url": "https://127.0.0.1:8443/hook?token=secret"})
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
+	body := mustJSONBytes(t, map[string]string{"url": "https://127.0.0.1:8443/hook?token=secret"})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -88,7 +83,7 @@ func TestHandleTestWebhook_MissingURL(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -123,7 +118,7 @@ func TestHandleReplayWebhookDelivery_Success(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "del-1")
@@ -155,7 +150,7 @@ func TestHandleReplayWebhookDelivery_WrongProject(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "del-1")
 	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
@@ -172,11 +167,12 @@ func TestHandleReplayWebhookDelivery_JobLookupUnavailableDenied(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
-		jobErr error
+		name       string
+		jobErr     error
+		wantStatus int
 	}{
-		{name: "lookup error", jobErr: fmt.Errorf("job lookup failed")},
-		{name: "missing job"},
+		{name: "lookup error", jobErr: errors.New("job lookup failed"), wantStatus: http.StatusInternalServerError},
+		{name: "missing job", wantStatus: http.StatusNotFound},
 	}
 
 	for _, tt := range tests {
@@ -199,7 +195,7 @@ func TestHandleReplayWebhookDelivery_JobLookupUnavailableDenied(t *testing.T) {
 			}
 			srv := newTestServer(t, ms, nil, nil)
 
-			r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
 			rctx := chi.NewRouteContext()
 			rctx.URLParams.Add("id", "del-1")
 			r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
@@ -207,7 +203,7 @@ func TestHandleReplayWebhookDelivery_JobLookupUnavailableDenied(t *testing.T) {
 			w := httptest.NewRecorder()
 
 			TypedHandler(srv, http.StatusCreated, srv.handleReplayWebhookDelivery)(w, r)
-			require.Equal(t, http.StatusNotFound, w.Code)
+			require.Equal(t, tt.wantStatus, w.Code)
 		})
 	}
 }
@@ -265,15 +261,16 @@ func TestHandleReplayWebhookDelivery_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("webhook delivery not found")
+			return nil, store.ErrWebhookDeliveryNotFound
 		},
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "del-1")
 	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
 	TypedHandler(srv, http.StatusCreated, srv.handleReplayWebhookDelivery)(w, r)

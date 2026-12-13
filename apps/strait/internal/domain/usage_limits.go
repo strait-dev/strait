@@ -1,0 +1,283 @@
+package domain
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sort"
+	"strconv"
+)
+
+// UsageLimitKey names one per-project limit in config.
+type UsageLimitKey string
+
+// Counted resources. They have no period (USE-Q16): the limit is the most rows a project
+// may hold at once, except where a key names a narrower owner.
+const (
+	UsageLimitJobs          UsageLimitKey = "jobs"
+	UsageLimitEnvironments  UsageLimitKey = "environments"
+	UsageLimitMembers       UsageLimitKey = "members"
+	UsageLimitLogDrains     UsageLimitKey = "log_drains"
+	UsageLimitChannels      UsageLimitKey = "channels"
+	UsageLimitCronSchedules UsageLimitKey = "cron_schedules"
+	UsageLimitWorkers       UsageLimitKey = "workers"
+	// UsageLimitEventTriggers counts the event waits the job runs of a project hold open, not the
+	// rows of waits that ended. Waits of workflow steps are left out: no caller can be refused.
+	UsageLimitEventTriggers UsageLimitKey = "event_triggers"
+	// UsageLimitProjects counts the live projects of one organization. It has no per-project
+	// entry: only the instance default applies.
+	UsageLimitProjects UsageLimitKey = "projects"
+	// UsageLimitSubscriptionsPerSource counts the subscriptions of one event source: every
+	// event of the source starts each of them. It has a built-in value.
+	UsageLimitSubscriptionsPerSource UsageLimitKey = "subscriptions_per_source"
+)
+
+// Value limits.
+const (
+	// UsageLimitConcurrency caps runs executing at once for a project.
+	UsageLimitConcurrency UsageLimitKey = "concurrency"
+	// UsageLimitRunRetentionDays is how many days finished runs are kept.
+	UsageLimitRunRetentionDays UsageLimitKey = "run_retention_days"
+	// UsageLimitRecordRetentionDays is how many days the Record is kept.
+	UsageLimitRecordRetentionDays UsageLimitKey = "record_retention_days"
+	// UsageLimitRESTRequestsPerMinute caps REST requests per minute for a project.
+	UsageLimitRESTRequestsPerMinute UsageLimitKey = "rest_requests_per_minute"
+	// UsageLimitMaxDispatchPriority is the highest dispatch priority a project may use.
+	UsageLimitMaxDispatchPriority UsageLimitKey = "max_dispatch_priority"
+	// UsageLimitPipelineSteps is the most steps one pipeline may have.
+	UsageLimitPipelineSteps UsageLimitKey = "pipeline_steps"
+)
+
+// usageUnlimitedWord spells "no limit" in config. Zero is rejected at load (CFG-Q6).
+const usageUnlimitedWord = "unlimited"
+
+var usageResourceKeys = []UsageLimitKey{
+	UsageLimitJobs, UsageLimitEnvironments, UsageLimitMembers, UsageLimitLogDrains,
+	UsageLimitChannels, UsageLimitCronSchedules, UsageLimitWorkers, UsageLimitProjects,
+	UsageLimitEventTriggers, UsageLimitSubscriptionsPerSource,
+}
+
+// usageBuiltinLimits apply to a project when neither it nor the instance default sets the
+// key. "unlimited" in config lifts one.
+var usageBuiltinLimits = UsageLimitSet{
+	UsageLimitSubscriptionsPerSource: {Value: 100},
+}
+
+var usageValueKeys = []UsageLimitKey{
+	UsageLimitConcurrency, UsageLimitRunRetentionDays, UsageLimitRecordRetentionDays, UsageLimitRESTRequestsPerMinute,
+	UsageLimitMaxDispatchPriority, UsageLimitPipelineSteps,
+}
+
+// UsageMeterLimitKey returns the key of the limit on meter m in period p, such as
+// "runs_per_month".
+func UsageMeterLimitKey(m UsageMeter, p UsagePeriod) UsageLimitKey {
+	return UsageLimitKey(string(m) + "_per_" + string(p))
+}
+
+// UsageResourceKeys returns every counted resource key. The caller owns the slice.
+func UsageResourceKeys() []UsageLimitKey { return slices.Clone(usageResourceKeys) }
+
+// knownUsageLimitKeys is every key config accepts.
+var knownUsageLimitKeys = func() map[UsageLimitKey]struct{} {
+	known := make(map[UsageLimitKey]struct{})
+	for _, m := range usageMeters {
+		known[UsageMeterLimitKey(m, UsagePeriodDay)] = struct{}{}
+		known[UsageMeterLimitKey(m, UsagePeriodMonth)] = struct{}{}
+	}
+	for _, k := range usageResourceKeys {
+		known[k] = struct{}{}
+	}
+	for _, k := range usageValueKeys {
+		known[k] = struct{}{}
+	}
+	return known
+}()
+
+// UsageLimit is one configured value. Unlimited is an explicit "no limit" that overrides the
+// instance default for one project.
+type UsageLimit struct {
+	Value     int64
+	Unlimited bool
+}
+
+// UsageLimitSet is the limits of one project, or the instance-wide default.
+type UsageLimitSet map[UsageLimitKey]UsageLimit
+
+// UsageLimits holds the instance default and every per-project set, loaded once at start
+// (USE-123). It is read-only after ParseUsageLimits returns, so it is safe to share.
+type UsageLimits struct {
+	defaults UsageLimitSet
+	projects map[string]UsageLimitSet
+}
+
+// NoUsageLimits returns a UsageLimits with nothing configured: only the built-in limits apply.
+func NoUsageLimits() *UsageLimits {
+	return &UsageLimits{defaults: UsageLimitSet{}, projects: map[string]UsageLimitSet{}}
+}
+
+// Lookup returns the limit that applies to projectID for key: the project's, else the
+// instance default, else the built-in one. The second result is false when there is no
+// limit: none of the three sets one, or config set it to unlimited (USE-Q15).
+func (l *UsageLimits) Lookup(projectID string, key UsageLimitKey) (int64, bool) {
+	if l != nil {
+		if lim, ok := l.projects[projectID][key]; ok {
+			return lim.Value, !lim.Unlimited
+		}
+		if lim, ok := l.defaults[key]; ok {
+			return lim.Value, !lim.Unlimited
+		}
+	}
+	lim, ok := usageBuiltinLimits[key]
+	return lim.Value, ok && !lim.Unlimited
+}
+
+// Projects returns the project ids that have their own limit set, sorted.
+func (l *UsageLimits) Projects() []string {
+	if l == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(l.projects))
+	for id := range l.projects {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// usageLimitsProjectsKey is the top-level key holding the per-project limits.
+const usageLimitsProjectsKey = "projects"
+
+// ParseUsageLimits reads the usage limits config:
+//
+//	{"default": {"runs_per_month": 100000}, "projects": {"<project id>": {"jobs": 20}}}
+//
+// A value is a positive integer or the word "unlimited". Empty input sets nothing, which
+// leaves the built-in limits.
+// Any unknown key, zero, negative, fractional, or non-numeric value returns a
+// *ConfigError whose Field names the key, and nothing is applied (USE-127).
+func ParseUsageLimits(raw string) (*UsageLimits, error) {
+	out := NoUsageLimits()
+	if len(bytes.TrimSpace([]byte(raw))) == 0 {
+		return out, nil
+	}
+
+	var top map[string]json.RawMessage
+	if err := decodeUsageJSON([]byte(raw), &top); err != nil {
+		return nil, &ConfigError{Field: "USAGE_LIMITS", Message: "must be a JSON object: " + err.Error()}
+	}
+	for key, body := range top {
+		switch key {
+		case "default":
+			set, err := parseUsageLimitSet("default", body)
+			if err != nil {
+				return nil, err
+			}
+			out.defaults = set
+		case usageLimitsProjectsKey:
+			if err := out.parseProjects(body); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, &ConfigError{Field: key, Message: `unknown top-level key (want "default" or "projects")`}
+		}
+	}
+	return out, nil
+}
+
+// parseProjects reads the per-project limits.
+func (l *UsageLimits) parseProjects(body json.RawMessage) error {
+	var projects map[string]json.RawMessage
+	if err := decodeUsageJSON(body, &projects); err != nil {
+		return &ConfigError{Field: usageLimitsProjectsKey, Message: "must be an object keyed by project id"}
+	}
+	for projectID, projectBody := range projects {
+		if projectID == "" {
+			return &ConfigError{Field: usageLimitsProjectsKey, Message: "project id must not be empty"}
+		}
+		set, err := parseUsageLimitSet("projects."+projectID, projectBody)
+		if err != nil {
+			return err
+		}
+		l.projects[projectID] = set
+	}
+	return nil
+}
+
+func parseUsageLimitSet(scope string, body json.RawMessage) (UsageLimitSet, error) {
+	var fields map[string]json.RawMessage
+	if err := decodeUsageJSON(body, &fields); err != nil {
+		return nil, &ConfigError{Field: scope, Message: "must be an object of limits"}
+	}
+	set := make(UsageLimitSet, len(fields))
+	for name, value := range fields {
+		path := scope + "." + name
+		key := UsageLimitKey(name)
+		if _, ok := knownUsageLimitKeys[key]; !ok {
+			return nil, &ConfigError{Field: path, Message: "unknown limit key"}
+		}
+		lim, err := parseUsageLimitValue(value)
+		if err != nil {
+			return nil, &ConfigError{Field: path, Message: err.Error()}
+		}
+		set[key] = lim
+	}
+	return set, nil
+}
+
+func parseUsageLimitValue(raw json.RawMessage) (UsageLimit, error) {
+	text := string(bytes.TrimSpace(raw))
+	if text == strconv.Quote(usageUnlimitedWord) {
+		return UsageLimit{Unlimited: true}, nil
+	}
+	if text != "" && text[0] == '"' {
+		return UsageLimit{}, fmt.Errorf(`must be a positive integer or "unlimited", got %s`, text)
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return UsageLimit{}, fmt.Errorf(`must be a positive integer or "unlimited", got %s`, text)
+	}
+	if n <= 0 {
+		return UsageLimit{}, fmt.Errorf(`must be greater than zero (spell no limit as "unlimited"), got %d`, n)
+	}
+	return UsageLimit{Value: n}, nil
+}
+
+func decodeUsageJSON(data []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(into); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after the JSON value")
+	}
+	return nil
+}
+
+// UsageMode is how limits are enforced.
+type UsageMode string
+
+const (
+	// UsageModeEnforce refuses a call that would pass a limit. It is the default.
+	UsageModeEnforce UsageMode = "enforce"
+	// UsageModeWarn lets the call through and reports the breach.
+	UsageModeWarn UsageMode = "warn"
+	// UsageModeDisabled skips the limit check. Meters are still recorded.
+	UsageModeDisabled UsageMode = "disabled"
+)
+
+// ParseUsageMode returns the mode named s. Empty means enforce.
+func ParseUsageMode(s string) (UsageMode, error) {
+	switch UsageMode(s) {
+	case "", UsageModeEnforce:
+		return UsageModeEnforce, nil
+	case UsageModeWarn:
+		return UsageModeWarn, nil
+	case UsageModeDisabled:
+		return UsageModeDisabled, nil
+	default:
+		return "", &ConfigError{Field: "USAGE_ENFORCEMENT", Message: fmt.Sprintf("must be enforce, warn, or disabled, got %q", s)}
+	}
+}

@@ -2,11 +2,10 @@ package api
 
 import (
 	"context"
-	"time"
-
-	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
 )
 
 type ListRunEventsInput struct {
@@ -30,11 +29,11 @@ func (s *Server) handleListRunEvents(ctx context.Context, input *ListRunEventsIn
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	events, err := s.store.ListEventsByRunFiltered(ctx, input.RunID, input.Level, input.Type, limit+1, cursor)
+	events, err := s.runDataStore().ListEventsByRunFiltered(ctx, input.RunID, input.Level, input.Type, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list events")
+		return nil, internalError("failed to list events", err)
 	}
 	return &ListRunEventsOutput{Body: paginatedResult(events, limit, func(e domain.RunEvent) string {
-		return e.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(e.CreatedAt, e.ID)
 	})}, nil
 }

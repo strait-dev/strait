@@ -11,7 +11,7 @@ For request body fields generated from the runtime OpenAPI schema, see [Generate
 ## Prerequisites
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
@@ -40,12 +40,17 @@ Expected result: the project's current settings object.
 |---|---|
 | List projects | `GET /v1/projects` |
 | Get project | `GET /v1/projects/{projectID}` |
+| Create project | `POST /v1/projects` |
 | Delete project | `DELETE /v1/projects/{projectID}` |
 | Get project settings | `GET /v1/projects/{projectID}/settings` |
+| Update project settings | `PUT /v1/projects/{projectID}/settings` |
+| Suspend or resume a project | `PUT` or `DELETE /v1/projects/{projectID}/suspension` |
+| Add or remove an organization member | `PUT` or `DELETE /v1/organizations/{orgID}/members/{userID}` |
+| Sync all members of an organization | `PUT /v1/organizations/{orgID}/members` |
 | Stream project activity | `GET /v1/projects/{projectID}/activity/stream` |
 | Update audit export row cap | `PUT /v1/projects/{id}/quotas/audit-export-cap` |
-| Get audit retention override | `GET /v1/projects/{id}/audit/retention` |
-| Update audit retention override | `PUT /v1/projects/{id}/audit/retention` |
+| Get audit retention | `GET /v1/projects/{id}/audit/retention` |
+| Update audit retention | `PUT /v1/projects/{id}/audit/retention` |
 | Rotate audit signing key | `POST /v1/projects/{id}/audit/rotate-key` |
 
 ## Failure Cases
@@ -56,6 +61,7 @@ Expected result: the project's current settings object.
 | `401` | API key missing or invalid. |
 | `403` | API key does not have permission for the project, or the operation is admin-only. |
 | `404` | Project does not exist or is not accessible by this API key. |
+| `409` | The slug is taken, or the project to delete still has unfinished runs. |
 | `503` | The project activity stream is temporarily unavailable. |
 
 ## Next

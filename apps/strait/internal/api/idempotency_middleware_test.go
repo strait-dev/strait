@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // idempotencyTestCtx populates the project + actor context the
@@ -45,7 +46,7 @@ func isHexDigest(s string) bool {
 	return true
 }
 
-func TestIdempotencyMiddleware_NoHeader_PassThrough(t *testing.T) {
+func TestIdempotencyMiddleware_NoHeader_PassThrough_REST037(t *testing.T) {
 	t.Parallel()
 	called := false
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -57,7 +58,7 @@ func TestIdempotencyMiddleware_NoHeader_PassThrough(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -68,7 +69,7 @@ func TestIdempotencyMiddleware_NoHeader_PassThrough(t *testing.T) {
 		Code)
 }
 
-func TestIdempotencyMiddleware_NewKey_ExecutesHandler(t *testing.T) {
+func TestIdempotencyMiddleware_NewKey_ExecutesHandler_REST038(t *testing.T) {
 	t.Parallel()
 	handlerCalls := 0
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -79,14 +80,15 @@ func TestIdempotencyMiddleware_NewKey_ExecutesHandler(t *testing.T) {
 	})
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, projectID, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, tenant store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+			projectID := tenant.ProjectID()
 			require.Equal(t, "proj-1",
 				projectID)
 			require.True(t, isHexDigest(key))
 
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, status int, _ http.Header, body []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, status int, _ http.Header, body []byte) error {
 			require.Equal(t, http.
 				StatusCreated, status,
 			)
@@ -101,7 +103,7 @@ func TestIdempotencyMiddleware_NewKey_ExecutesHandler(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "my-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -115,7 +117,7 @@ func TestIdempotencyMiddleware_NewKey_ExecutesHandler(t *testing.T) {
 		1)
 }
 
-func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse(t *testing.T) {
+func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse_REST039(t *testing.T) {
 	t.Parallel()
 	handlerCalls := 0
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
@@ -124,7 +126,7 @@ func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse(t *testing.T) {
 
 	cachedBody := []byte(`{"id":"job-123","status":"created"}`)
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusCreated, nil, cachedBody, nil
 		},
 	}
@@ -132,7 +134,7 @@ func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "my-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -154,11 +156,11 @@ func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse(t *testing.T) {
 		body["id"])
 }
 
-func TestIdempotencyMiddleware_AuthorizationRunsBeforeReplay(t *testing.T) {
+func TestIdempotencyMiddleware_AuthorizationRunsBeforeReplay_REST058(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			require.Fail(t,
 
 				"idempotency store must not be consulted before permission checks")
@@ -174,7 +176,7 @@ func TestIdempotencyMiddleware_AuthorizationRunsBeforeReplay(t *testing.T) {
 	})
 	handler := srv.requirePermission(domain.ScopeJobsWrite)(srv.idempotencyMiddleware(inner))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(`{}`))
 	req.Header.Set("Idempotency-Key", "cached-create-job")
 	ctx := idempotencyTestCtx(req.Context(), "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsRead})
@@ -190,12 +192,12 @@ func TestIdempotencyMiddleware_AuthorizationRunsBeforeReplay(t *testing.T) {
 	require.Empty(t, ms.TryAcquireIdempotencyKeyCalls())
 }
 
-func TestCreateAPIKeyRoute_DoesNotCacheRawSecretResponses(t *testing.T) {
+func TestCreateAPIKeyRoute_DoesNotCacheRawSecretResponses_REST059(t *testing.T) {
 	t.Parallel()
 
 	createCalls := 0
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			require.Fail(t,
 
 				"api key creation responses contain raw secrets and must not be idempotency-cached")
@@ -226,7 +228,7 @@ func TestCreateWebhookSubscriptionRoute_DoesNotCacheSigningSecretResponses(t *te
 
 	createCalls := 0
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			require.Fail(t,
 
 				"webhook subscription creation responses contain raw signing secrets and must not be idempotency-cached")
@@ -252,10 +254,10 @@ func TestCreateWebhookSubscriptionRoute_DoesNotCacheSigningSecretResponses(t *te
 	require.Empty(t, ms.TryAcquireIdempotencyKeyCalls())
 }
 
-func TestIdempotencyMiddleware_PendingKey_Returns409(t *testing.T) {
+func TestIdempotencyMiddleware_PendingKey_Returns409_REST042(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "pending", 0, nil, nil, nil
 		},
 	}
@@ -268,7 +270,7 @@ func TestIdempotencyMiddleware_PendingKey_Returns409(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("X-Idempotency-Key", "in-flight-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -279,7 +281,7 @@ func TestIdempotencyMiddleware_PendingKey_Returns409(t *testing.T) {
 		Code)
 }
 
-func TestIdempotencyMiddleware_KeyTooLong_Returns400(t *testing.T) {
+func TestIdempotencyMiddleware_KeyTooLong_Returns400_REST043(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
@@ -290,7 +292,7 @@ func TestIdempotencyMiddleware_KeyTooLong_Returns400(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	longKey := strings.Repeat("x", maxIdempotencyKeyLength+1)
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", longKey)
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -304,12 +306,12 @@ func TestIdempotencyMiddleware_KeyTooLong_Returns400(t *testing.T) {
 func TestIdempotencyMiddleware_XHeader_Works(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			require.True(t, isHexDigest(key))
 
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, _ []byte) error {
 			return nil
 		},
 	}
@@ -320,7 +322,7 @@ func TestIdempotencyMiddleware_XHeader_Works(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("X-Idempotency-Key", "x-header-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -331,14 +333,14 @@ func TestIdempotencyMiddleware_XHeader_Works(t *testing.T) {
 		Code)
 }
 
-func TestIdempotencyMiddleware_ErrorResponse_DeletesPendingKey(t *testing.T) {
+func TestIdempotencyMiddleware_ErrorResponse_DeletesPendingKey_REST045(t *testing.T) {
 	t.Parallel()
 	var deleteCalled bool
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(_ context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			deleteCalled = true
 			return 1, nil
 		},
@@ -351,7 +353,7 @@ func TestIdempotencyMiddleware_ErrorResponse_DeletesPendingKey(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "fail-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -365,15 +367,15 @@ func TestIdempotencyMiddleware_ErrorResponse_DeletesPendingKey(t *testing.T) {
 	require.Empty(t, ms.CompleteIdempotencyKeyCalls())
 }
 
-func TestIdempotencyMiddleware_KeyScopedToPath(t *testing.T) {
+func TestIdempotencyMiddleware_KeyScopedToPath_REST055(t *testing.T) {
 	t.Parallel()
 	var captured []string
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			captured = append(captured, key)
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, _ []byte) error {
 			return nil
 		},
 	}
@@ -385,7 +387,7 @@ func TestIdempotencyMiddleware_KeyScopedToPath(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for _, path := range []string{"/v1/jobs", "/v1/runs"} {
-		r := httptest.NewRequest(http.MethodPost, path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
 		r.Header.Set("Idempotency-Key", "same-key")
 		r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 		w := httptest.NewRecorder()
@@ -400,16 +402,16 @@ func TestIdempotencyMiddleware_KeyScopedToPath(t *testing.T) {
 	require.NotEqual(t, captured[1], captured[0])
 }
 
-func TestIdempotencyMiddleware_KeyScopedToEnvironment(t *testing.T) {
+func TestIdempotencyMiddleware_KeyScopedToEnvironment_REST057(t *testing.T) {
 	t.Parallel()
 
 	var capturedKeys []string
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			capturedKeys = append(capturedKeys, key)
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, _ []byte) error {
 			return nil
 		},
 	}
@@ -420,7 +422,7 @@ func TestIdempotencyMiddleware_KeyScopedToEnvironment(t *testing.T) {
 	}))
 
 	for _, environmentID := range []string{"env-production", "env-staging"} {
-		req := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/clone", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/clone", nil)
 		req.Header.Set("Idempotency-Key", "clone-key")
 		ctx := idempotencyTestCtx(req.Context(), "proj-1")
 		ctx = context.WithValue(ctx, ctxEnvironmentIDKey, environmentID)
@@ -441,7 +443,8 @@ func TestIdempotencyMiddleware_KeyScopedToEnvironment(t *testing.T) {
 	require.NotEqual(t, capturedKeys[1], capturedKeys[0])
 }
 
-func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey(t *testing.T) {
+//nolint:paralleltest // swaps the process default logger.
+func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey_REST060(t *testing.T) {
 	rawKey := "raw-client-supplied-key"
 	var logs bytes.Buffer
 	prev := slog.Default()
@@ -449,10 +452,10 @@ func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return errors.New("forced complete failure")
 		},
 	}
@@ -462,7 +465,7 @@ func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	req.Header.Set("Idempotency-Key", rawKey)
 	req = req.WithContext(idempotencyTestCtx(req.Context(), "proj-1"))
 	wrapped.ServeHTTP(httptest.NewRecorder(), req)
@@ -472,11 +475,11 @@ func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey(t *testing.T) {
 	require.Contains(t, logText, "idempotency_key_hash")
 }
 
-func TestTriggerRoute_IdempotencyReplaySkipsDebounceMutation(t *testing.T) {
+func TestTriggerRoute_IdempotencyReplaySkipsDebounceMutation_REST062_RUNS031(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusCreated, nil, []byte(`{"debounced":true,"idempotency_hit":true}`), nil
 		},
 		UpsertDebouncePendingFunc: func(context.Context, *domain.DebouncePending) error {
@@ -505,7 +508,7 @@ func TestTriggerRoute_IdempotencyReplaySkipsBatchMutation(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusCreated, nil, []byte(`{"buffered":true,"idempotency_hit":true}`), nil
 		},
 		InsertBatchBufferItemFunc: func(context.Context, *domain.BatchBufferItem) error {
@@ -530,13 +533,15 @@ func TestTriggerRoute_IdempotencyReplaySkipsBatchMutation(t *testing.T) {
 		1)
 }
 
-// TestIdempotencyMiddleware_LogsUnknownStoreStatus pins the visibility
+// TestIdempotencyMiddleware_LogsUnknownStoreStatus_REST052 pins the visibility
 // guarantee for the default branch: if the store ever returns a status
 // outside the documented set ("acquired" / "pending" / "completed"),
 // the middleware must log an error before falling through. Otherwise
 // a future store change that silently introduces a new status would
 // degrade idempotency to "no-op" with no operator-visible signal.
-func TestIdempotencyMiddleware_LogsUnknownStoreStatus(t *testing.T) {
+//
+//nolint:paralleltest // swaps the process default logger.
+func TestIdempotencyMiddleware_LogsUnknownStoreStatus_REST052(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
@@ -544,7 +549,7 @@ func TestIdempotencyMiddleware_LogsUnknownStoreStatus(t *testing.T) {
 
 	const bogusStatus = "totally-unknown-status"
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(context.Context, string, string, time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 			return bogusStatus, 0, nil, nil, nil
 		},
 	}
@@ -556,7 +561,7 @@ func TestIdempotencyMiddleware_LogsUnknownStoreStatus(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	req.Header.Set("Idempotency-Key", "any-key")
 	req = req.WithContext(idempotencyTestCtx(req.Context(), "proj-1"))
 	rec := httptest.NewRecorder()

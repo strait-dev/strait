@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -5,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestNormalizeExecutionTraceMode(t *testing.T) {
@@ -58,15 +59,15 @@ func TestExecutorExecutionTraceModeFieldSelection(t *testing.T) {
 	tests := []struct {
 		name   string
 		mode   executionTraceMode
-		status domain.RunStatus
+		status domain.RunStateName
 		want   bool
 	}{
-		{name: "off success", mode: executionTraceOff, status: domain.StatusCompleted, want: false},
-		{name: "off failure", mode: executionTraceOff, status: domain.StatusDeadLetter, want: false},
-		{name: "errors success", mode: executionTraceErrors, status: domain.StatusCompleted, want: false},
-		{name: "errors failure", mode: executionTraceErrors, status: domain.StatusDeadLetter, want: true},
-		{name: "full success", mode: executionTraceFull, status: domain.StatusCompleted, want: true},
-		{name: "full failure", mode: executionTraceFull, status: domain.StatusTimedOut, want: true},
+		{name: "off success", mode: executionTraceOff, status: domain.RunStateCompleted, want: false},
+		{name: "off failure", mode: executionTraceOff, status: domain.RunStateDeadLetter, want: false},
+		{name: "errors success", mode: executionTraceErrors, status: domain.RunStateCompleted, want: false},
+		{name: "errors failure", mode: executionTraceErrors, status: domain.RunStateDeadLetter, want: true},
+		{name: "full success", mode: executionTraceFull, status: domain.RunStateCompleted, want: true},
+		{name: "full failure", mode: executionTraceFull, status: domain.RunStateTimedOut, want: true},
 	}
 
 	for _, tt := range tests {
@@ -75,7 +76,7 @@ func TestExecutorExecutionTraceModeFieldSelection(t *testing.T) {
 			exec := &Executor{executionTraceMode: tt.mode}
 			fields := map[string]any{}
 			exec.addExecutionTraceField(fields, tt.status, trace)
-			_, got := fields["execution_trace"]
+			_, got := fields["dispatch_trace"]
 			require.Equal(t,
 				tt.want, got,
 			)
@@ -92,6 +93,7 @@ func TestPopulateExecutionTraceRunTimings(t *testing.T) {
 	traceEnd := executeStart.Add(1250 * time.Microsecond)
 	trace := &domain.ExecutionTrace{DispatchMs: 12}
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}
@@ -117,6 +119,7 @@ func TestPopulateExecutionTraceRunTimingsClampsNegativeDurations(t *testing.T) {
 	executeStart := createdAt.Add(time.Second)
 	trace := &domain.ExecutionTrace{}
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		CreatedAt: createdAt.Add(3 * time.Second),
 		StartedAt: &startedAt,
 	}
@@ -149,11 +152,11 @@ func BenchmarkExecutionTraceModeFieldSelection(b *testing.B) {
 	benches := []struct {
 		name   string
 		mode   executionTraceMode
-		status domain.RunStatus
+		status domain.RunStateName
 	}{
-		{name: "off_success", mode: executionTraceOff, status: domain.StatusCompleted},
-		{name: "errors_failure", mode: executionTraceErrors, status: domain.StatusDeadLetter},
-		{name: "full_success", mode: executionTraceFull, status: domain.StatusCompleted},
+		{name: "off_success", mode: executionTraceOff, status: domain.RunStateCompleted},
+		{name: "errors_failure", mode: executionTraceErrors, status: domain.RunStateDeadLetter},
+		{name: "full_success", mode: executionTraceFull, status: domain.RunStateCompleted},
 	}
 
 	for _, bb := range benches {
@@ -164,7 +167,7 @@ func BenchmarkExecutionTraceModeFieldSelection(b *testing.B) {
 			for b.Loop() {
 				fields := make(map[string]any, 1)
 				exec.addExecutionTraceField(fields, bb.status, trace)
-				if _, ok := fields["execution_trace"]; ok {
+				if _, ok := fields["dispatch_trace"]; ok {
 					fieldsWritten++
 				}
 			}
@@ -188,7 +191,7 @@ func TestExecutorHandleSuccessWithStatsDoesNotReloadHealthStats(t *testing.T) {
 			return nil, nil
 		},
 	}
-	exec := NewExecutor(ExecutorConfig{Store: store})
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
 	stats := &orcstore.JobHealthStats{P95DurationSecs: 10}
 	require.True(t,
 		exec.handleSuccessWithStats(context.Background(), run, job, nil, nil, stats))

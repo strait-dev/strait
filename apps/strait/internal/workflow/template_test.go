@@ -11,7 +11,7 @@ import (
 
 var stringifyBenchmarkSink string
 
-func TestRenderTemplateVars(t *testing.T) {
+func TestRenderTemplateVars_PIPE043(t *testing.T) {
 	t.Parallel()
 	t.Run("simple string substitution", func(t *testing.T) {
 		t.Parallel()
@@ -359,7 +359,7 @@ func TestRenderTemplateVars(t *testing.T) {
 	})
 }
 
-func TestResolveVar(t *testing.T) {
+func TestResolveVar_PIPE045(t *testing.T) {
 	t.Parallel()
 	vars := map[string]any{
 		"name": "Alice",
@@ -592,19 +592,19 @@ func BenchmarkRenderStringValue(b *testing.B) {
 	b.Run("no_vars", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			renderStringValue("plain string no vars", vars)
+			renderStringValue("plain string no vars", vars, &placeholderMemo{})
 		}
 	})
 	b.Run("single_var", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			renderStringValue("{{name}}", vars)
+			renderStringValue("{{name}}", vars, &placeholderMemo{})
 		}
 	})
 	b.Run("mixed_content", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			renderStringValue("Hello {{name}}, your count is {{count}} and email is {{email}}", vars)
+			renderStringValue("Hello {{name}}, your count is {{count}} and email is {{email}}", vars, &placeholderMemo{})
 		}
 	})
 }

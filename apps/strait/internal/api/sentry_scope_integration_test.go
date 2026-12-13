@@ -6,9 +6,9 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestIntegrationSentryRunMetadataCarriesRequestScope(t *testing.T) {
@@ -38,5 +38,4 @@ func TestIntegrationSentryRunMetadataCarriesRequestScope(t *testing.T) {
 		"POST /v1/jobs/{jobID}/trigger",
 
 		got[domain.RunMetadataSentryRoute])
-
 }

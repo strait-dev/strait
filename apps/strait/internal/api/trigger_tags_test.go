@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestHandleTriggerJob_RejectsOversizedTags(t *testing.T) {
+func TestHandleTriggerJob_RejectsOversizedTags_RUNS008(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

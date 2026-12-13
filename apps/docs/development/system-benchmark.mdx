@@ -1,0 +1,140 @@
+---
+title: "System Benchmark: v2 against master"
+description: "End to end throughput, latency, and database cost of the combined v2 engine measured against the pre-v2 baseline on the same machine."
+---
+
+This page records the first whole-system benchmark of Strait v2. It drives two prebuilt binaries, the pre-v2 baseline (`master`, commit `ac094a3c8`) and v2 (`950e5aa80`), through the public API against one PostgreSQL and one Redis on the same 4 vCPU, 8 GB host. Each scenario ran in a fresh database, the binaries alternated order between rounds, and every figure below is the median of its rounds. Raw results and the generated report are in `apps/strait/test/loadtest/sysbench/ledger/2026-12-08`.
+
+The results are from a small shared host, not a tuned benchmark rig. Treat ratios as direction and ranges as the honest uncertainty. Where a scenario is bimodal the table says so.
+
+## What the numbers say
+
+- At a rate both binaries can sustain, v2 and master are equal on throughput and trigger to start latency, and v2 costs about twice as much database work per run.
+- With the default pool of 50 connections, both binaries collapse under a burst. v2 collapses at a lower offered rate than master.
+- v2 is slower than master on workflows (50 step chain and 1,000 wide fan out) by 20 to 45 percent.
+- v2 completes 10,000 schedules due at once. Master does not start any of them.
+- The API mix of 200 clients needs a larger connection budget on v2: at 50 connections it makes almost no progress, at 200 it matches master.
+
+## Headline table
+
+Runs per second is runs completed per second over load plus drain. Start p99 is trigger to first endpoint call.
+
+| Scenario | master runs/s | master start p99 | v2 runs/s | v2 start p99 | Read |
+|---|---:|---:|---:|---:|---|
+| a, 100 triggers/s, fast endpoint | 100.0 | 72 ms | 99.9 | 76 ms | equal |
+| a, 300 triggers/s | 243.6 | 10,050 ms | 148.8 | 305 ms | bimodal, v2 wedged in one round |
+| a, 1,000 triggers/s (default pool) | 65.7 | 45,144 ms | 124.3 | 38,935 ms | bimodal on both |
+| a, 1,000 triggers/s, `DB_MAX_CONNS=200` | 359.7 | 24,717 ms | 251.6 | 73,235 ms | master faster |
+| b, 10 projects with limits (default pool) | 0.0 | n/a | 46.0 | 4,298 ms | master completed no runs |
+| b, 10 projects, `DB_MAX_CONNS=200` | 404.6 | 96,085 ms | 149.9 | 117,825 ms | master faster |
+| c, 50 step chain, 30 chains | 182.2 | 653 ms | 126.5 | 1,118 ms | master faster |
+| c, 1,000 wide fan out | 121.2 | 235 ms | 97.5 | 269 ms | master faster |
+| d, 10,000 schedules due at once | 0.0 | n/a | 228.3 | 43,341 ms | master stalls |
+| e, 2 s endpoint holding slots | 116.3 | 26,436 ms | 128.3 | 37,296 ms | similar throughput, v2 tail worse |
+| f, 200 API clients (default pool) | 124.5 | 46,944 ms | 0.72 | 30,296 ms | v2 stalls |
+| f, 200 API clients, `DB_MAX_CONNS=100` | 126.9 | 50,674 ms | 46.8 | 12,376 ms | master faster |
+| f, 200 API clients, `DB_MAX_CONNS=200` | 123.8 | 51,322 ms | 133.4 | 40,281 ms | equal |
+
+## Cost per run
+
+At 100 triggers per second, where neither binary sheds load, the database cost per run is the clearest comparison.
+
+| Per completed run | master | v2 |
+|---|---:|---:|
+| Statements | 49.8 | 95.6 |
+| Commits | 9.2 | 19.0 |
+| WAL bytes | 9,573 | 19,693 |
+| Server CPU | 3.4 ms | 5.1 ms |
+| Postgres CPU | 7.8 ms | 12.4 ms |
+| Connections in use (average) | 20 | 52 |
+
+The same ratio holds in the workflow scenarios: a chain run costs 112.6 statements and 25,646 WAL bytes on v2 against 61.0 and 10,671 on master.
+
+## Findings where v2 is slower than master
+
+Each finding states the likely cause. None of the causes has been confirmed with a profile; they are the hypotheses the data points to.
+
+1. **Database work per run is about 2 times master.** Statements, commits, and WAL all roughly double at every rate where both binaries run cleanly. Likely cause: v2 does more writes per run on the trigger and completion paths (the ready event log, per run state and event rows, admission and limit bookkeeping) and commits them in more separate transactions. Master batches less but writes less.
+2. **Workflows are 20 to 45 percent slower.** Chain total p50 is 10.4 s against 7.2 s, completion to next step p99 is 453 ms against 261 ms, and fan out child start spread is 9.2 s against 7.4 s. Likely cause: the same per run cost compounds at every step, and the step handoff takes more round trips.
+3. **The default pool collapses earlier on v2.** At 300 triggers per second master completes 243.6 runs per second and v2 148.8 with one of two rounds wedged. Likely cause: v2 splits `DB_MAX_CONNS` into several pools, so the API pool gets 18 to 20 of 50 connections, and a transaction that holds a connection while it waits for a second from the same pool can wedge it. Database admission control then sheds with 429 for the rest of the window.
+4. **At 200 connections master drains faster.** With `DB_MAX_CONNS=200` at 1,000 triggers per second, v2 completed 251.6 runs per second against 359.7 and its trigger to start p50 was 68 s against 13 s. Likely cause: the per run cost above, since Postgres spends 8.6 ms of CPU per v2 run against 5.4 ms per master run on a host with 4 cores shared by every process.
+5. **The 2 s endpoint scenario has a worse tail on v2.** Throughput is 10 percent higher, but trigger to start p99 is 37 s against 26 s. Likely cause: the same backlog behavior as the default pool collapse, since both binaries were running past their ceiling.
+6. **The API mix stalls on v2 at the default pool.** Median 0.72 runs per second against 124.5. Trigger p50 was 30 s because triggers waited on the API pool.
+
+## Where v2 is faster
+
+- **Schedules.** Master's scheduler holds an advisory lock connection and needs a second connection to fire. With 10,000 due schedules and 50 connections it never starts a run, and the harness records a stall after 60 seconds. v2 fires all 10,000 in a median of 20 s to first start and 43 s at p99.
+- **Per project limits at the default pool.** Master completed no runs in either round of the 10 project scenario. v2 completed 46 runs per second.
+- **Listing runs under load.** `list runs` p99 under the API mix is 165 ms on v2 against 950 ms on master.
+- **Trigger API latency.** Trigger p50 is 0.7 ms on v2 against 1.2 ms on master at 1,000 per second.
+
+## The API pool question
+
+The 200 client API mix answers whether the API pool needs to be larger than the current split.
+
+| `DB_MAX_CONNS` | master goodput/s | v2 goodput/s | v2 429 rate |
+|---:|---:|---:|---:|
+| 50 | 435.5 | 1.4 | 99.0% |
+| 100 | 475.4 | 161.1 | 49.7% |
+| 200 | 455.2 | 610.7 | 22.2% |
+
+Goodput counts successful requests. At 50 connections the v2 API pool is too small for 200 concurrent clients, and admission control sheds nearly everything. At 200 connections v2 serves more successful requests than master. The pool size, not the server CPU, is the limit: server CPU is under 100 percent of one core in the 50 connection run.
+
+## Rerun at 200 connections after the one connection trigger
+
+The first run was repeated at `DB_MAX_CONNS=200` on two later v2 builds, with master alongside: `280f54ffd`, which takes one database connection per trigger and binds only what a session lacks, and `798bf1640`, the head after the later write cuts. "Before" is the build from the first run (`950e5aa80`). Same host, same scripts, 2 rounds each. Shed rate is the share of trigger requests answered 429.
+
+| Scenario | Build | Completed/s | Start p99 | Shed rate |
+|---|---|---:|---:|---:|
+| 300 triggers/s, one project | master | 298.9 | 79 ms | 0.04% |
+| | v2 before | 294.0 | 13,002 ms | 0.42% |
+| | v2 280f54ffd | 159.1 | 2,656 ms | 46.6% |
+| | v2 798bf1640 | 132.6 | 3,235 ms | 55.5% |
+| 300 triggers/s, 10 projects with limits | master | 291.8 | 7,004 ms | 0.39% |
+| | v2 before | 281.9 | 10,357 ms | 0.29% |
+| | v2 280f54ffd | 270.3 | 22,552 ms | 0.56% |
+| | v2 798bf1640 | 183.9 | 87,034 ms | 8.7% |
+| 1,000 triggers/s, 10 projects with limits | master | 345.8 | 109,108 ms | 36.9% |
+| | v2 before | 136.4 | 117,391 ms | 54.4% |
+| | v2 280f54ffd | 110.8 | 119,654 ms | 63.9% |
+| | v2 798bf1640 | 132.1 | 114,996 ms | 75.4% |
+
+In the single project row the start p99 of the two newer builds is lower only because they accepted half the triggers. Read it together with the shed rate. The newer builds are slower than the first v2 build in the 300 per second rows, and the 1,000 per second row did not improve.
+
+Likely cause: a `pg_stat_activity` sample of a short single project run on `280f54ffd` showed 60 to 100 of about 160 connections waiting on `INSERT INTO project_rate_limits ... ON CONFLICT DO UPDATE` (row and transaction id locks), all on one row. With the trigger on one connection the bucket take is part of the trigger transaction, so the row lock is held until commit and triggers of one project queue on it while each holds a connection from the API pool, which then reads as full and sheds. Before, the bucket take committed on its own connection and held the lock for one statement. This is a hypothesis from one sample, not a confirmed profile.
+
+### After the one connection trigger and the bucket token fixes
+
+The 200 client API mix and 300 triggers per second against one project were rerun on a head that takes one connection per trigger and takes the project's enqueue token before the request transaction begins (`v2-local` at `dd3328f01`). Two rounds each, mean shown, one pool split per `DB_MAX_CONNS`, on the same 4 vCPU host.
+
+| `DB_MAX_CONNS` | f: v2 goodput/s | f: v2 429 rate | a, 300/s: triggers accepted/s | a, 300/s: runs completed/s |
+|---:|---:|---:|---:|---:|
+| 50 | 1,647 | 5.8% | 300 | 238 |
+| 100 | 1,334 | 6.5% | 300 | 252 |
+| 200 | 1,262 | 5.1% | 300 | 264 |
+
+The API pool no longer limits either scenario at the default of 50: the mix serves over a thousand successful requests a second where it served 1.4, and every trigger of the 300 per second run is accepted at all three sizes. A larger pool does not raise goodput on this host, because Postgres shares the four cores and spends more CPU per run with more connections. Runs completed per second sit below the offered rate in scenario a at every size, which is the run completion path and not the API pool. Moving connections from the API pool to dispatch (15 and 19 at a budget of 50) completed 292 to 294 runs per second in scenario a but served fewer requests in scenario f, so the split was left as it is.
+
+## Reproduce
+
+Build the two binaries, then run the harness. It needs Docker for Postgres and Redis.
+
+```bash
+cd apps/strait
+go build -o /tmp/strait-v2 ./cmd/strait
+go build -o /tmp/sysbench ./test/loadtest/sysbench
+/tmp/sysbench \
+  -bin master=/path/to/strait-master \
+  -bin v2=/tmp/strait-v2 \
+  -rounds 2 -out /tmp/sysbench-results
+/tmp/sysbench -report -out /tmp/sysbench-results > report.md
+```
+
+`-scenarios` selects a subset, `-list` prints the scenario names, and `-scale-duration`, `-scale-rate`, and `-scale-size` shorten a run. The first binary labeled `master` is the baseline; with no such label the first label in alphabetical order is.
+
+## Caveats
+
+- One host, 4 vCPU, with the load generator, the customer endpoint, both servers, Postgres, and Redis sharing it. Absolute rates are not comparable to production hardware.
+- Two rounds for most scenarios. A bimodal scenario with two rounds has a median that sits between a good and a wedged round.
+- Postgres ran with `fsync=off`, which removes the commit flush cost. Commits per run still matter for CPU and WAL but understate latency cost.
+- Master was exercised with a stub Sequin endpoint, so any Sequin cost is excluded.

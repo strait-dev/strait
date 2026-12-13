@@ -5,17 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 )
 
 func main() {
 	baseURL := os.Getenv("STRAIT_BASE_URL")
 	if baseURL == "" {
-		baseURL = "https://api.strait.dev"
+		baseURL = "http://localhost:8080"
 	}
 	apiKey := os.Getenv("STRAIT_API_KEY")
 	if apiKey == "" {
 		panic("STRAIT_API_KEY is required")
+	}
+	// The job id, not its slug.
+	jobID := os.Getenv("STRAIT_JOB_ID")
+	if jobID == "" {
+		panic("STRAIT_JOB_ID is required")
 	}
 
 	body, err := json.Marshal(map[string]any{
@@ -28,7 +34,7 @@ func main() {
 		panic(err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/jobs/send-welcome-email/trigger", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/jobs/"+url.PathEscape(jobID)+"/trigger", bytes.NewReader(body))
 	if err != nil {
 		panic(err)
 	}

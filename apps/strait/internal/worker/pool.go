@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/alitto/pond/v2"
@@ -16,6 +17,9 @@ import (
 type Pool struct {
 	inner       pond.Pool
 	concurrency int
+	// taken is the tasks submitted and not yet returned. pond's own counters still include a
+	// task while its last deferred call runs, so they cannot say when a slot is free.
+	taken atomic.Int64
 }
 
 // PoolOption configures optional pool behaviour.
@@ -59,13 +63,15 @@ func NewPool(concurrency int, opts ...PoolOption) *Pool {
 // is full. The ctx check before Submit is a best-effort guard; once
 // Submit is called, the task is queued regardless of later cancellation.
 func (p *Pool) Submit(ctx context.Context, fn func()) {
-	select {
-	case <-ctx.Done():
-		slog.Warn("pool: work dropped, context canceled before submit")
-		return
-	default:
+	p.submit(ctx, fn, nil)
+}
+
+// Concurrency is the most calls the pool runs at once.
+func (p *Pool) Concurrency() int {
+	if p == nil {
+		return 0
 	}
-	p.inner.Submit(fn)
+	return p.concurrency
 }
 
 // ActiveCount returns the number of currently running workers.
@@ -78,20 +84,6 @@ func (p *Pool) ActiveCount() int {
 func (p *Pool) Available() int {
 	_, idle := p.observedSnapshot()
 	return idle
-}
-
-func (p *Pool) observedSnapshot() (running int, idle int) {
-	running, idle = p.snapshot()
-	recordWorkerPool(context.Background(), dispatchModeHTTP, int64(running), int64(idle))
-	return running, idle
-}
-
-func (p *Pool) snapshot() (running int, idle int) {
-	running = int(p.inner.RunningWorkers())
-	if running >= p.concurrency {
-		return running, 0
-	}
-	return running, p.concurrency - running
 }
 
 // RunningWorkers returns the current number of goroutines executing tasks.
@@ -131,6 +123,11 @@ func (p *Pool) DroppedTasks() uint64 {
 	return p.inner.DroppedTasks()
 }
 
+// poolStopGrace is how long a shutdown whose context ended waits for the tasks
+// still in the pool before it returns without them. Stop cancels none of them:
+// it refuses new tasks, and the pool goes on to run everything it has queued.
+const poolStopGrace = 500 * time.Millisecond
+
 // Shutdown waits for all in-flight work to complete. If ctx is canceled
 // before all workers finish, it returns ctx.Err(). This prevents graceful
 // shutdown from blocking indefinitely on stuck HTTP dispatches.
@@ -148,7 +145,7 @@ func (p *Pool) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		p.inner.Stop()
 
-		timer := time.NewTimer(500 * time.Millisecond)
+		timer := time.NewTimer(poolStopGrace)
 		defer timer.Stop()
 		select {
 		case <-done:
@@ -158,4 +155,47 @@ func (p *Pool) Shutdown(ctx context.Context) error {
 
 		return ctx.Err()
 	}
+}
+
+// submit is Submit with a call made once fn's slot is free, so work claimed from there sees it.
+func (p *Pool) submit(ctx context.Context, fn, freed func()) {
+	select {
+	case <-ctx.Done():
+		slog.Warn("pool: work dropped, context canceled before submit")
+		return
+	default:
+	}
+	// A stopped pool drops the task and leaves its slot taken, which no claim reads by then.
+	p.taken.Add(1)
+	p.inner.Submit(func() {
+		defer func() {
+			p.taken.Add(-1)
+			if freed != nil {
+				freed()
+			}
+		}()
+		fn()
+	})
+}
+
+// observedSnapshot returns the slot counts and records them as pool gauges.
+//
+//nolint:contextcheck,nolintlint // a pool gauge belongs to no request
+func (p *Pool) observedSnapshot() (running, idle int) {
+	running, idle = p.snapshot()
+	recordWorkerPool(context.Background(), dispatchModeHTTP, int64(running), int64(idle))
+	return running, idle
+}
+
+func (p *Pool) snapshot() (running, idle int) {
+	running = int(p.taken.Load())
+	if running >= p.concurrency {
+		return p.concurrency, 0
+	}
+	return running, p.concurrency - running
+}
+
+// busy reports whether a submitted task has yet to finish.
+func (p *Pool) busy() bool {
+	return p.inner.SubmittedTasks() > p.inner.CompletedTasks()
 }

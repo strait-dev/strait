@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/store"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
 )
 
-func mustOIDCKeyPair(t *testing.T) (*rsa.PrivateKey, []byte) {
+func mustOIDCKeyPair(t *testing.T) (key *rsa.PrivateKey, publicPEM []byte) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -108,9 +108,9 @@ func TestOIDCAuth_AllowsValidToken(t *testing.T) {
 		},
 		Store: ms,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-oidc")
 	w := httptest.NewRecorder()
@@ -141,9 +141,9 @@ func TestOIDCAuth_RejectsExpiredToken(t *testing.T) {
 		},
 		Store: &APIStoreMock{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-oidc")
 	w := httptest.NewRecorder()
@@ -175,9 +175,9 @@ func TestOIDCAuth_RejectsWrongAudience(t *testing.T) {
 		},
 		Store: &APIStoreMock{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-oidc")
 	w := httptest.NewRecorder()

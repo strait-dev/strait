@@ -50,17 +50,17 @@ test.describe("Workflows", () => {
 
   test("renders controls and the seeded workflow", async ({ page }) => {
     await expect(page).toHaveURL(/\/app\/workflows/);
-    await expect(page.getByPlaceholder("Search workflows...")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Status" })).toBeVisible();
+    await expect(page.getByPlaceholder("Search workflows")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Filter" })).toBeVisible();
     await expect(page.getByText(workflowName)).toBeVisible();
   });
 
   test("accepts search input without losing the seeded workflow", async ({
     page,
   }) => {
-    await page.getByPlaceholder("Search workflows...").fill(workflowName);
+    await page.getByPlaceholder("Search workflows").fill(workflowName);
 
-    await expect(page.getByPlaceholder("Search workflows...")).toHaveValue(
+    await expect(page.getByPlaceholder("Search workflows")).toHaveValue(
       workflowName
     );
     await expect(page.getByText(workflowName)).toBeVisible();

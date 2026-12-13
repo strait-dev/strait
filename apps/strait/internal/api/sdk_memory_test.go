@@ -6,11 +6,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestHandleSDKSetMemory_SuccessUsesAtomicQuotaUpsert(t *testing.T) {
@@ -25,7 +25,8 @@ func TestHandleSDKSetMemory_SuccessUsesAtomicQuotaUpsert(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1"}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "proj-1",
 				projectID)
 
@@ -70,7 +71,7 @@ func TestHandleSDKSetMemory_PerKeyQuotaExceeded(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1"}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{MaxMemoryPerKeyBytes: 4, MaxMemoryPerJobBytes: 512}, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, _ *domain.JobMemory, _, _ int) error {
@@ -97,7 +98,7 @@ func TestHandleSDKSetMemory_PerJobQuotaExceeded(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1"}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{MaxMemoryPerKeyBytes: 128, MaxMemoryPerJobBytes: 8}, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, _ *domain.JobMemory, _, _ int) error {

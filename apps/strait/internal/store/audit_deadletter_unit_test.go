@@ -8,47 +8,48 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func fillAuditDeadletterDest(dest []any, id string, createdAt time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "project-1"
-	*(dest[2].(*string)) = "actor-1"
-	*(dest[3].(*string)) = "user"
-	*(dest[4].(*string)) = domain.AuditActionJobCreated
-	*(dest[5].(*string)) = "job"
-	*(dest[6].(*string)) = "job-1"
-	*(dest[7].(*json.RawMessage)) = json.RawMessage(`{"ok":true}`)
-	*(dest[8].(*time.Time)) = createdAt
-	*(dest[9].(*string)) = "127.0.0.1"
-	*(dest[10].(*string)) = "agent"
-	*(dest[11].(*string)) = "request-1"
-	*(dest[12].(*string)) = "trace-1"
-	*(dest[13].(*uint16)) = 4
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "project-1"
+	*mustBe[*string](dest[2]) = "actor-1"
+	*mustBe[*string](dest[3]) = "user"
+	*mustBe[*string](dest[4]) = domain.AuditActionJobCreated
+	*mustBe[*string](dest[5]) = "job"
+	*mustBe[*string](dest[6]) = "job-1"
+	*mustBe[*json.RawMessage](dest[7]) = json.RawMessage(`{"ok":true}`)
+	*mustBe[*time.Time](dest[8]) = createdAt
+	*mustBe[*string](dest[9]) = "127.0.0.1"
+	*mustBe[*string](dest[10]) = "agent"
+	*mustBe[*string](dest[11]) = "request-1"
+	*mustBe[*string](dest[12]) = "trace-1"
+	*mustBe[*uint16](dest[13]) = 4
 	if len(dest) == 15 {
-		*(dest[14].(*time.Time)) = createdAt.Add(time.Minute)
+		*mustBe[*time.Time](dest[14]) = createdAt.Add(time.Minute)
 	}
 	if len(dest) > 15 {
 		reclaimedID := "audit-reclaimed"
-		*(dest[14].(*int)) = 3
-		*(dest[15].(**string)) = &reclaimedID
+		*mustBe[*int](dest[14]) = 3
+		*mustBe[**string](dest[15]) = &reclaimedID
 	}
 }
 
-func auditDeadletterScanFn(id string, createdAt time.Time) func(dest ...any) error {
+func auditDeadletterScanFn(createdAt time.Time) func(dest ...any) error {
 	return func(dest ...any) error {
-		fillAuditDeadletterDest(dest, id, createdAt)
+		fillAuditDeadletterDest(dest, "dlq-1", createdAt)
 		return nil
 	}
 }
 
 type auditDeadletterTx struct {
 	*fakeTx
+
 	commitErr error
 	commits   int
 	rollbacks int
@@ -66,6 +67,7 @@ func (tx *auditDeadletterTx) Rollback(context.Context) error {
 
 type auditDeadletterBeginner struct {
 	mockDBTX
+
 	tx       *auditDeadletterTx
 	beginErr error
 }
@@ -77,8 +79,64 @@ func (b *auditDeadletterBeginner) Begin(context.Context) (pgx.Tx, error) {
 	return b.tx, nil
 }
 
-func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag) *auditDeadletterTx {
+const auditDeadletterNewEventID = "0190c8f4-0000-7000-8000-000000000001"
+
+// recordAppendQuery answers the head lock of a Record append, for empty chains.
+func recordAppendQuery(sql string, args []any) (pgx.Rows, bool) {
+	if !strings.Contains(sql, "FOR UPDATE OF h") {
+		return nil, false
+	}
+	return recordHeadRows(args, 0, 0, false), true
+}
+
+// recordHeadRows is what the head lock returns: one row per chain asked for, with
+// the data of its entries.
+func recordHeadRows(args []any, lastSeq int64, epoch int, keyStored bool) *mockRows {
+	projects, ok := args[0].([]string)
+	if !ok {
+		projects = []string{mustBe[string](args[0])}
+	}
+	owners, _ := args[1].([]string)
+	data, _ := args[2].([]string)
+	rows := &mockRows{}
+	for _, project := range projects {
+		var own []string
+		for i, owner := range owners {
+			if owner == project {
+				own = append(own, data[i])
+			}
+		}
+		rows.scanFns = append(rows.scanFns, func(dest ...any) error {
+			*mustBe[*string](dest[0]) = project
+			*mustBe[*int64](dest[1]) = lastSeq
+			*mustBe[*string](dest[2]) = ZeroHash
+			*mustBe[*int](dest[3]) = epoch
+			*mustBe[*bool](dest[4]) = keyStored
+			*mustBe[*[]string](dest[5]) = own
+			return nil
+		})
+	}
+	return rows
+}
+
+// recordAppendExec reports whether sql is one of the writes of a Record append.
+func recordAppendExec(sql string) bool {
+	for _, part := range []string{"set_config('lock_timeout'", "INSERT INTO record_entries", "UPDATE record_heads", "INSERT INTO event_outbox"} {
+		if strings.Contains(sql, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// auditDeadletterReplayTx fakes a replay of dlq-1. written says whether the
+// Record already holds the event under that id.
+func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag, written bool) *auditDeadletterTx {
 	t.Helper()
+	reclaimedAs := auditDeadletterNewEventID
+	if written {
+		reclaimedAs = "dlq-1"
+	}
 
 	queryRowCalls := 0
 	execCalls := 0
@@ -87,26 +145,22 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag)
 		beginFn: func(context.Context) (pgx.Tx, error) {
 			return tx, nil
 		},
+		queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+			if rows, ok := recordAppendQuery(sql, args); ok {
+				return rows, nil
+			}
+			return nil, errors.New("unexpected query: " + sql)
+		},
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 			queryRowCalls++
 			switch {
 			case strings.Contains(sql, "FROM audit_events_deadletter") && strings.Contains(sql, "FOR UPDATE"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
-				return &mockRow{scanFn: auditDeadletterScanFn("dlq-1", time.Now().UTC())}
-			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
+				return &mockRow{scanFn: auditDeadletterScanFn(time.Now().UTC())}
+			case strings.Contains(sql, "FROM record_entries WHERE id"):
+				require.Equal(t, []any{"dlq-1", "project-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
-					return nil
-				}}
-			case strings.Contains(sql, "MAX(rotation_epoch)"):
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 0
-					*(dest[1].(*string)) = ZeroHash
-					return nil
-				}}
-			case strings.Contains(sql, "INSERT INTO audit_events"):
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*json.RawMessage)) = json.RawMessage(`{"ok":true}`)
+					*mustBe[*bool](dest[0]) = written
 					return nil
 				}}
 			default:
@@ -117,8 +171,10 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag)
 		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			execCalls++
 			switch {
+			case recordAppendExec(sql):
+				return pgconn.NewCommandTag("INSERT 1"), nil
 			case strings.Contains(sql, "SET reclaimed_event_id"):
-				require.Equal(t, []any{"dlq-1", "project-1", "audit-new"}, args)
+				require.Equal(t, []any{"dlq-1", "project-1", reclaimedAs}, args)
 				return markTag, nil
 			case strings.Contains(sql, "DELETE FROM audit_events_deadletter"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
@@ -159,7 +215,7 @@ func TestAuditDeadletterCreateCountAndListUnit(t *testing.T) {
 		require.NotEmpty(t, ev.ID)
 		require.False(t, ev.CreatedAt.IsZero())
 		require.Equal(t, domain.AuditEventSchemaVersionCurrent, ev.SchemaVersion)
-		require.JSONEq(t, `{}`, string(args[7].(json.RawMessage)))
+		require.JSONEq(t, `{}`, string(mustBe[json.RawMessage](args[7])))
 		require.Equal(t, "db down", args[9])
 		require.Equal(t, 2, args[10])
 	})
@@ -192,14 +248,14 @@ func TestAuditDeadletterCreateCountAndListUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				require.Contains(t, sql, "COUNT(*)")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 7
+					*mustBe[*int64](dest[0]) = 7
 					return nil
 				}}
 			},
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "ORDER BY queued_at ASC")
 				require.Equal(t, []any{25}, args)
-				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn("dlq-1", now)}}, nil
+				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn(now)}}, nil
 			},
 		}
 
@@ -291,7 +347,7 @@ func TestAuditDeadletterByProjectAndGetUnit(t *testing.T) {
 					require.Equal(t, "dlq-0", args[2])
 					require.Equal(t, 10, args[3])
 				}
-				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn("dlq-1", now)}}, nil
+				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn(now)}}, nil
 			},
 		}
 
@@ -354,7 +410,7 @@ func TestAuditDeadletterByProjectAndGetUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "reclaimed_event_id IS NULL")
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
-				return &mockRow{scanFn: auditDeadletterScanFn("dlq-1", now)}
+				return &mockRow{scanFn: auditDeadletterScanFn(now)}
 			},
 		}
 		got, err := New(db).GetAuditEventDeadletter(context.Background(), "dlq-1", "project-1")
@@ -368,7 +424,7 @@ func TestAuditDeadletterByProjectAndGetUnit(t *testing.T) {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
 		got, err = New(db).GetAuditEventDeadletter(context.Background(), "missing", "project-1")
-		require.NoError(t, err)
+		require.ErrorIs(t, err, ErrAuditDeadletterNotFound)
 		require.Nil(t, got)
 
 		scanErr := errors.New("scan failed")
@@ -387,23 +443,34 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 	t.Run("replays row inside transaction", func(t *testing.T) {
 		t.Parallel()
 
-		tx := auditDeadletterReplayTx(t, pgconn.NewCommandTag("UPDATE 1"), pgconn.NewCommandTag("DELETE 1"))
-		got, replayed, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", "audit-new")
+		tx := auditDeadletterReplayTx(t, pgconn.NewCommandTag("UPDATE 1"), pgconn.NewCommandTag("DELETE 1"), false)
+		got, replayed, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 		require.NoError(t, err)
 		require.True(t, replayed)
-		require.Equal(t, "audit-new", got.ID)
+		require.Equal(t, auditDeadletterNewEventID, got.ID)
 		require.Equal(t, 2, tx.commits)
 		require.Equal(t, 1, tx.rollbacks)
+	})
+
+	t.Run("a row whose event the record holds is removed without an append", func(t *testing.T) {
+		t.Parallel()
+
+		tx := auditDeadletterReplayTx(t, pgconn.NewCommandTag("UPDATE 1"), pgconn.NewCommandTag("DELETE 1"), true)
+		got, replayed, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
+		require.NoError(t, err)
+		require.True(t, replayed)
+		require.Equal(t, "dlq-1", got.ID)
+		require.Equal(t, 1, tx.commits, "no append transaction inside the replay")
 	})
 
 	t.Run("replay validates transaction and row states", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := New(&mockDBTX{}).ReplayAuditEventDeadletter(context.Background(), "", "project-1", "audit-new")
+		_, _, err := New(&mockDBTX{}).ReplayAuditEventDeadletter(context.Background(), "", "project-1", auditDeadletterNewEventID)
 		require.ErrorContains(t, err, "new_event_id are required")
-		_, _, err = New(&mockDBTX{}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", "audit-new")
+		_, _, err = New(&mockDBTX{}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 		require.ErrorContains(t, err, "db does not support transactions")
-		_, _, err = New(&auditDeadletterBeginner{beginErr: errors.New("begin failed")}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", "audit-new")
+		_, _, err = New(&auditDeadletterBeginner{beginErr: errors.New("begin failed")}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 		require.ErrorContains(t, err, "begin tx")
 
 		tests := []struct {
@@ -421,9 +488,9 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 
-				tx := auditDeadletterReplayTx(t, tt.markTag, tt.deleteTag)
+				tx := auditDeadletterReplayTx(t, tt.markTag, tt.deleteTag, false)
 				tx.commitErr = tt.commitErr
-				_, _, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", "audit-new")
+				_, _, err := New(&auditDeadletterBeginner{tx: tx}).ReplayAuditEventDeadletter(context.Background(), "dlq-1", "project-1", auditDeadletterNewEventID)
 				require.ErrorContains(t, err, tt.wantString)
 			})
 		}
@@ -460,28 +527,18 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 			beginFn: func(context.Context) (pgx.Tx, error) {
 				return tx, nil
 			},
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				if rows, ok := recordAppendQuery(sql, args); ok {
+					return rows, nil
+				}
+				return nil, errors.New("unexpected query: " + sql)
+			},
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				switch {
 				case strings.Contains(sql, "SELECT id") && strings.Contains(sql, "audit_events_deadletter"):
 					require.Equal(t, []any{"dlq-1", "project-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "dlq-1"
-						return nil
-					}}
-				case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = true
-						return nil
-					}}
-				case strings.Contains(sql, "MAX(rotation_epoch)"):
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*int)) = 0
-						*(dest[1].(*string)) = ZeroHash
-						return nil
-					}}
-				case strings.Contains(sql, "INSERT INTO audit_events"):
-					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*json.RawMessage)) = json.RawMessage(`{"drop":true}`)
+						*mustBe[*string](dest[0]) = "dlq-1"
 						return nil
 					}}
 				default:
@@ -490,6 +547,9 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 				}
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				if recordAppendExec(sql) {
+					return pgconn.NewCommandTag("INSERT 1"), nil
+				}
 				require.Contains(t, sql, "DELETE FROM audit_events_deadletter")
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
 				deleteCalls++
@@ -547,7 +607,7 @@ func TestAuditDeadletterAttemptsAndRetentionUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "attempt_count")
 				require.Equal(t, []any{10}, args)
-				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn("dlq-1", now)}}, nil
+				return &mockRows{scanFns: []func(dest ...any) error{auditDeadletterScanFn(now)}}, nil
 			},
 		}
 
@@ -633,8 +693,8 @@ func TestAuditDeadletterAttemptsAndRetentionUnit(t *testing.T) {
 				require.Equal(t, []any{cutoff, 1000}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
-						*(dest[1].(*int64)) = 2
+						*mustBe[*string](dest[0]) = "project-1"
+						*mustBe[*int64](dest[1]) = 2
 						return nil
 					},
 				}}, nil

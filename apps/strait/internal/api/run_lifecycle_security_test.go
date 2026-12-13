@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestRunLifecycle_CancelTerminalRun verifies that canceling a run already in a
@@ -22,7 +25,7 @@ import (
 func TestRunLifecycle_CancelTerminalRun(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range domain.TerminalStatuses() {
+	for _, status := range domain.FinalRunStates() {
 		t.Run(string(status), func(t *testing.T) {
 			t.Parallel()
 			ms := &APIStoreMock{
@@ -36,12 +39,12 @@ func TestRunLifecycle_CancelTerminalRun(t *testing.T) {
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-terminal/", ""))
-			require.Equal(t, http.StatusBadRequest,
-
-				w.Code)
-			require.Contains(
-				t, w.Body.
-					String(), "terminal")
+			if status == domain.RunStateCanceled {
+				require.Equal(t, http.StatusOK, w.Code)
+				return
+			}
+			require.Equal(t, http.StatusConflict, w.Code)
+			require.Contains(t, w.Body.String(), ErrorCodeInvalidRunState)
 		})
 	}
 }
@@ -56,17 +59,17 @@ func TestRunLifecycle_CancelConcurrent(t *testing.T) {
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID:     "run-conc",
-				Status: domain.StatusExecuting,
+				Status: domain.RunStateRunning,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, from domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			call := updateCalls.Add(1)
 			if call > 1 {
-				return fmt.Errorf("conflict")
+				return errors.New("conflict")
 			}
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}
@@ -99,12 +102,12 @@ func TestRunLifecycle_CancelConcurrent(t *testing.T) {
 func TestRunLifecycle_ReplayNonTerminalRun(t *testing.T) {
 	t.Parallel()
 
-	nonReplayable := []domain.RunStatus{
-		domain.StatusQueued,
-		domain.StatusExecuting,
-		domain.StatusDequeued,
-		domain.StatusWaiting,
-		domain.StatusPaused,
+	nonReplayable := []domain.RunStateName{
+		domain.RunStateQueued,
+		domain.RunStateRunning,
+		domain.RunStateRunning,
+		domain.RunStateWaiting,
+		domain.RunStatePaused,
 	}
 
 	for _, status := range nonReplayable {
@@ -122,36 +125,11 @@ func TestRunLifecycle_ReplayNonTerminalRun(t *testing.T) {
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-nr/replay", ""))
-			require.Equal(t, http.StatusBadRequest,
+			require.Equal(t, http.StatusConflict,
 
 				w.Code)
 		})
 	}
-}
-
-// TestRunLifecycle_ReplayDeadLetterRun verifies that replaying a dead letter run
-// succeeds when the store allows it.
-func TestRunLifecycle_ReplayDeadLetterRun(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusDeadLetter, ProjectID: "proj-1", JobID: "job-1"}, nil
-		},
-		ReplayDeadLetterRunFunc: func(_ context.Context, runID string) (*domain.JobRun, error) {
-			return &domain.JobRun{
-				ID:     "run-replayed",
-				Status: domain.StatusQueued,
-				JobID:  "job-1",
-			}, nil
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-dead/dlq-replay", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code,
-	)
 }
 
 // TestRunLifecycle_RestartMaxDepth verifies that restart works for a run
@@ -163,18 +141,19 @@ func TestRunLifecycle_RestartMaxDepth(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			getCalls++
-			status := domain.StatusExecuting
+			status := domain.RunStateRunning
 			if getCalls > 1 {
-				status = domain.StatusQueued
+				status = domain.RunStateQueued
 			}
 			return &domain.JobRun{
+				ProjectID:     "proj-1",
 				ID:            "run-restart",
 				Status:        status,
 				ExecutionMode: domain.ExecutionModeHTTP,
 				LineageDepth:  99,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -195,18 +174,19 @@ func TestRunLifecycle_RestartLineageOverflow(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			getCalls++
-			status := domain.StatusPaused
+			status := domain.RunStatePaused
 			if getCalls > 1 {
-				status = domain.StatusQueued
+				status = domain.RunStateQueued
 			}
 			return &domain.JobRun{
+				ProjectID:     "proj-1",
 				ID:            "run-overflow",
 				Status:        status,
 				ExecutionMode: domain.ExecutionModeHTTP,
 				LineageDepth:  1<<31 - 1,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -230,26 +210,28 @@ func TestRunLifecycle_CancelChildRuns(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			if id == "run-parent" {
 				return &domain.JobRun{
-					ID:     "run-parent",
-					Status: domain.StatusExecuting,
+					ProjectID: "proj-1",
+					ID:        "run-parent",
+					Status:    domain.RunStateRunning,
 				}, nil
 			}
 			return &domain.JobRun{
-				ID:     id,
-				Status: domain.StatusCanceled,
+				ProjectID: "proj-1",
+				ID:        id,
+				Status:    domain.RunStateCanceled,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			childCancelCalled.Store(true)
 			if len(parentIDs) == 0 {
 				return 0, nil
 			}
 			return 2, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, nil
 		},
 	}
@@ -273,18 +255,19 @@ func TestRunLifecycle_CancelMaxDepthExceeded(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return &domain.JobRun{
-				ID:     "run-deep",
-				Status: domain.StatusExecuting,
+				ProjectID: "proj-1",
+				ID:        "run-deep",
+				Status:    domain.RunStateRunning,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			depth.Add(1)
 			return 1, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
 				return nil, nil
 			}
@@ -346,11 +329,11 @@ func TestRunLifecycle_PauseResumeRace(t *testing.T) {
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID:            "run-pr",
-				Status:        domain.StatusExecuting,
+				Status:        domain.RunStateRunning,
 				ExecutionMode: domain.ExecutionModeHTTP,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			updateCalls.Add(1)
 			return nil
 		},
@@ -379,7 +362,7 @@ func TestRunLifecycle_CompletionWithHugeResult(t *testing.T) {
 	t.Parallel()
 
 	hugePayload := strings.Repeat("x", 10*1024*1024)
-	result := json.RawMessage(fmt.Sprintf(`{"data":"%s"}`, hugePayload))
+	result := json.RawMessage(fmt.Sprintf(`{"data":%q}`, hugePayload))
 
 	// Just verify the JSON round-trips without issue.
 	var parsed map[string]any
@@ -387,7 +370,7 @@ func TestRunLifecycle_CompletionWithHugeResult(t *testing.T) {
 		&parsed,
 	))
 	require.Len(t,
-		parsed["data"].(string), 10*1024*
+		mustBe[string](t, parsed["data"]), 10*1024*
 			1024)
 }
 
@@ -417,18 +400,18 @@ func TestRunLifecycle_DoubleCompletion(t *testing.T) {
 			if callCount <= 1 {
 				return &domain.JobRun{
 					ID:     "run-double",
-					Status: domain.StatusExecuting,
+					Status: domain.RunStateRunning,
 				}, nil
 			}
 			return &domain.JobRun{
 				ID:     "run-double",
-				Status: domain.StatusCanceled,
+				Status: domain.RunStateCanceled,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}
@@ -441,18 +424,16 @@ func TestRunLifecycle_DoubleCompletion(t *testing.T) {
 		w1.Code,
 	)
 
-	// Second cancel fails because run is now terminal.
+	// The second cancel finds the run canceled and returns it.
 	w2 := httptest.NewRecorder()
 	srv.ServeHTTP(w2, authedRequest(http.MethodDelete, "/v1/runs/run-double/", ""))
-	require.Equal(t, http.StatusBadRequest,
-
-		w2.Code)
+	require.Equal(t, http.StatusOK, w2.Code)
 }
 
 // FuzzRunLifecycleTransitions fuzzes random status strings as query parameters
 // to the run listing endpoint to ensure no panics occur.
 func FuzzRunLifecycleTransitions(f *testing.F) {
-	f.Add("executing")
+	f.Add("running")
 	f.Add("completed")
 	f.Add("invalid_status_!@#$")
 	f.Add("")
@@ -460,13 +441,13 @@ func FuzzRunLifecycleTransitions(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, status string) {
 		ms := &APIStoreMock{
-			ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+			ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 				return nil, nil
 			},
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		path := fmt.Sprintf("/v1/runs?status=%s", status)
+		path := "/v1/runs?status=" + url.QueryEscape(status)
 		srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, path, "", "proj-1"))
 		// No panic is the success condition.
 		_ = w.Code

@@ -1,0 +1,41 @@
+# Functions no binary and no test reaches, one importpath.Func or
+# importpath.Type.Method a line. scripts/deadcode.sh fails on any other, and on a
+# line here that is no longer dead. Prefer deleting a function to listing it.
+
+# Test seams, fakes and assertion helpers that no test calls yet.
+strait/internal/clickhouse.NewTestExporter
+strait/internal/clickhouse.NewTestExporterStopping
+strait/internal/crypto/kmsfake.Server.Enable
+strait/internal/crypto/kmsfake.Server.URL
+strait/internal/notification.WithResendHTTPClient
+strait/internal/scheduler.DLQAgeOut.RunOnceForTest
+strait/internal/scheduler.PlanDriftMonitor.RunOnceForTest
+strait/internal/testutil.AssertEventExists
+strait/internal/testutil.AssertHTTPStatus
+strait/internal/testutil.AssertRunCompleted
+strait/internal/testutil.AssertRunFailed
+strait/internal/testutil.AssertRunStatus
+strait/internal/testutil.JSONEqual
+strait/internal/testutil.WaitForStatus
+
+# Harness API of the crash and load suites that no scenario uses yet.
+strait/internal/crash.AllowStatuses
+strait/internal/crash.WorkerClient.DropConnection
+strait/internal/crash.WorkerClient.Streams
+strait/internal/loadtest.CompletionTracker.Run
+strait/internal/loadtest.CompletionTracker.Stats
+strait/internal/loadtest.CompletionTracker.Track
+strait/internal/loadtest.CompletionTracker.poll
+strait/internal/loadtest.NewCompletionTracker
+strait/internal/loadtest.TenantSimulator.CurrentRate
+strait/internal/loadtest.TenantSimulator.TotalRuns
+strait/internal/loadtest.WriteResults
+strait/internal/loadtest.percentileDuration
+
+# Product code with no caller, to delete or wire up.
+strait/internal/domain.AllRegionCodes
+strait/internal/domain.NearestRegion
+strait/internal/domain.RegionFallbackChain
+strait/internal/health.NewSchedulerChecker
+strait/internal/store.ScanOne
+strait/internal/store.WithTxOptions

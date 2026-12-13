@@ -8,9 +8,10 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestRBACMutations_CreateRole_EmitsAuditEvent(t *testing.T) {
@@ -26,13 +27,13 @@ func TestRBACMutations_CreateRole_EmitsAuditEvent(t *testing.T) {
 		mu       sync.Mutex
 		captured *domain.AuditEvent
 	)
-	ms.CreateAuditEventFunc = func(_ context.Context, ev *domain.AuditEvent) error {
+	ms.AppendAuditEventsFunc = perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 		mu.Lock()
 		defer mu.Unlock()
 		clone := *ev
 		captured = &clone
 		return nil
-	}
+	})
 
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -69,8 +70,8 @@ func TestRBACMutations_AssignMember_EmitsPermissionGrantedAuditEvent(t *testing.
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
-		return &domain.ProjectRole{ID: id, Name: "admin"}, nil
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
+		return &domain.ProjectRole{ProjectID: "proj-2", ID: id, Name: "admin"}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, m *domain.ProjectMemberRole) error {
 		m.ID = "member-1"
@@ -78,16 +79,15 @@ func TestRBACMutations_AssignMember_EmitsPermissionGrantedAuditEvent(t *testing.
 	}
 
 	var captured *domain.AuditEvent
-	ms.CreateAuditEventFunc = func(_ context.Context, ev *domain.AuditEvent) error {
+	ms.AppendAuditEventsFunc = perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 		clone := *ev
 		captured = &clone
 		return nil
-	}
+	})
 
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodPost, "/v1/members", `{"user_id":"user-2","role_id":"role-2"}`)
-	req.Header.Set("X-Project-Id", "proj-2")
+	req := authedProjectRequest(http.MethodPost, "/v1/members", `{"user_id":"user-2","role_id":"role-2"}`, "proj-2")
 	req.Header.Set("X-Actor-Id", "user-admin")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

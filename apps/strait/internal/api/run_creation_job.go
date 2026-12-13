@@ -2,12 +2,11 @@ package api
 
 import (
 	"context"
-	"errors"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 func (s *Server) loadTriggerJob(ctx context.Context, jobID string) (*domain.Job, error) {
@@ -18,6 +17,9 @@ func (s *Server) loadTriggerJob(ctx context.Context, jobID string) (*domain.Job,
 	if err := ensureJobTriggerable(job); err != nil {
 		return nil, err
 	}
+	if err := s.requireRunTargetAllowed(ctx, job.ProjectID, job); err != nil {
+		return nil, err
+	}
 	return job, nil
 }
 
@@ -26,21 +28,11 @@ func (s *Server) loadRunCreationJob(ctx context.Context, jobID, auditAction, han
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	job, err := s.getRunCreationJob(ctx, jobID)
+	job, err := findJobWith(ctx, jobID, s.getRunCreationJob)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, lookupError(err, store.ErrJobNotFound, "job not found", "failed to get job")
 	}
-
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, auditAction, handlerName, "job", job.ID)
+	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, auditAction, handlerName, fieldJob, job.ID)
 	return job, nil
 }
 
@@ -48,5 +40,5 @@ func (s *Server) getRunCreationJob(ctx context.Context, jobID string) (*domain.J
 	if s.apiJobCache != nil {
 		return s.apiJobCache.Get(ctx, jobID)
 	}
-	return s.store.GetJob(ctx, jobID)
+	return s.tenantJob(ctx, jobID)
 }

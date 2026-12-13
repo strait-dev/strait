@@ -2,84 +2,31 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"maps"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
+	"strait/internal/runs"
 )
 
-func mergedRunTags(base, overlay map[string]string) map[string]string {
-	if len(base) == 0 && len(overlay) == 0 {
-		return nil
-	}
-	if len(base) == 0 {
-		return maps.Clone(overlay)
-	}
-	if len(overlay) == 0 {
-		return maps.Clone(base)
-	}
-	runTags := make(map[string]string, len(base)+len(overlay))
-	maps.Copy(runTags, base)
-	maps.Copy(runTags, overlay)
-	return runTags
-}
-
-func mergeRunMetadata(metadata, defaults map[string]string) map[string]string {
-	if len(metadata) == 0 && len(defaults) == 0 {
-		return nil
-	}
-	if len(metadata) == 0 {
-		return maps.Clone(defaults)
-	}
-	if len(defaults) == 0 {
-		return maps.Clone(metadata)
-	}
-	merged := make(map[string]string, len(defaults)+len(metadata))
-	maps.Copy(merged, metadata)
-	for key, value := range defaults {
-		if _, exists := merged[key]; !exists {
-			merged[key] = value
-		}
-	}
-	return merged
-}
-
-func applyDefaultRunMetadata(metadata, defaults map[string]string) map[string]string {
-	if len(defaults) == 0 {
-		if len(metadata) == 0 {
-			return nil
-		}
-		return metadata
-	}
-	if len(metadata) == 0 {
-		return maps.Clone(defaults)
-	}
-	for key, value := range defaults {
-		if _, exists := metadata[key]; !exists {
-			metadata[key] = value
-		}
-	}
-	return metadata
-}
+// dependencyKeyMetadata is the run metadata that pairs a run with the upstream
+// runs its job depends on.
+const dependencyKeyMetadata = "dependency_key"
 
 func ensureJobTriggerable(job *domain.Job) error {
-	if !job.Enabled {
-		return huma.Error400BadRequest("job is disabled")
-	}
-	if job.Paused {
-		return huma.Error409Conflict("job is paused -- resume it before triggering new runs")
-	}
-	return nil
+	return triggerRunsAPIError(runs.CheckJob(job))
 }
 
 func (s *Server) validateTriggerJobInput(input *TriggerJobInput, req *TriggerRequest) error {
@@ -92,11 +39,56 @@ func (s *Server) validateTriggerJobInput(input *TriggerJobInput, req *TriggerReq
 	if err := validatePayloadSize(req.Payload); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
-	if err := validateTags(req.Tags); err != nil {
+	if err := validateTriggerTags(req.Tags); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
 	if err := validateTriggerScheduledAt(req.ScheduledAt); err != nil {
 		return huma.Error400BadRequest(err.Error())
+	}
+	return nil
+}
+
+// checkAttemptTimeout refuses an attempt timeout asked for a run of job that is negative or
+// longer than the job's own, or that the run timeout of the run would never let an attempt
+// reach. field names the value in the error.
+func checkAttemptTimeout(field string, job *domain.Job, timeoutSecs, runTimeoutSecs int) error {
+	if timeoutSecs < 0 {
+		return huma.Error400BadRequest(field + " must not be negative")
+	}
+	if timeoutSecs > job.TimeoutSecs {
+		return huma.Error400BadRequest(fmt.Sprintf("%s must not exceed the job's timeout of %d seconds", field, job.TimeoutSecs))
+	}
+	limit := cmp.Or(runTimeoutSecs, job.RunTimeoutSecs)
+	if limit > 0 && timeoutSecs > limit {
+		return huma.Error400BadRequest(fmt.Sprintf("%s must not exceed the run timeout of %d seconds", field, limit))
+	}
+	return nil
+}
+
+// A schedule recognizes its own fires by what it writes on their runs, so a
+// caller who could write the same would stop a scheduled run from starting.
+const (
+	triggerScheduleTagPrefix = "cron_"
+	triggerScheduleKeyPrefix = "schedule:"
+)
+
+// validateTriggerTags checks the tags a caller puts on a run.
+func validateTriggerTags(tags map[string]string) error {
+	for key := range tags {
+		if strings.HasPrefix(key, triggerScheduleTagPrefix) {
+			return fmt.Errorf("tag keys starting with %q are reserved for scheduled runs", triggerScheduleTagPrefix)
+		}
+	}
+	return validateTags(tags)
+}
+
+// validateTriggerCallerKey checks an idempotency key a caller chose.
+func validateTriggerCallerKey(key string) error {
+	if len(key) > maxIdempotencyKeyLength {
+		return fmt.Errorf("idempotency key must be %d characters or fewer", maxIdempotencyKeyLength)
+	}
+	if strings.HasPrefix(key, triggerScheduleKeyPrefix) {
+		return fmt.Errorf("idempotency keys starting with %q are reserved for scheduled runs", triggerScheduleKeyPrefix)
 	}
 	return nil
 }
@@ -115,22 +107,9 @@ func validateTriggerScheduledAt(scheduledAt *time.Time) error {
 	return nil
 }
 
-func validateTriggerTTLSecs(ttlSecs *int) error {
-	if ttlSecs == nil {
-		return nil
-	}
-	if *ttlSecs < 0 {
-		return errors.New("ttl_secs must be greater than or equal to 0")
-	}
-	if *ttlSecs > maxTriggerTTLSecs {
-		return errors.New("ttl_secs cannot exceed 30 days")
-	}
-	return nil
-}
-
 const canonicalEmptyPayloadHash = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 
-func canonicalizePayload(payload json.RawMessage) (json.RawMessage, string, error) {
+func canonicalizePayload(payload json.RawMessage) (body json.RawMessage, digest string, err error) {
 	if len(payload) == 0 || (len(payload) == 2 && payload[0] == '{' && payload[1] == '}') {
 		return json.RawMessage(`{}`), canonicalEmptyPayloadHash, nil
 	}
@@ -149,7 +128,7 @@ func canonicalizePayload(payload json.RawMessage) (json.RawMessage, string, erro
 	return canonical, string(hashHex[:]), nil
 }
 
-func canonicalizePayloadSlow(payload json.RawMessage) (json.RawMessage, string, error) {
+func canonicalizePayloadSlow(payload json.RawMessage) (body json.RawMessage, digest string, err error) {
 	var v any
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()
@@ -252,10 +231,10 @@ func appendCanonicalJSONArray(dst []byte, array gjson.Result) ([]byte, error) {
 }
 
 func appendCanonicalJSONString(dst []byte, s string) []byte {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if c < 0x20 || c == '\\' || c == '"' || c == '<' || c == '>' || c == '&' || c >= utf8.RuneSelf {
-			quoted, _ := json.Marshal(s)
+			quoted, _ := json.Marshal(s) //nolint:errchkjson // A string always marshals.
 			return append(dst, quoted...)
 		}
 	}

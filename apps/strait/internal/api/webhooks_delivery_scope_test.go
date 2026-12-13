@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestReplayWebhookDelivery_ScopesStoreByProject is the regression guard for the

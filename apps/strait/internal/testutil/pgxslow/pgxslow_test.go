@@ -13,6 +13,8 @@ import (
 )
 
 func TestTracer_UnconditionalDelay(t *testing.T) {
+	t.Parallel()
+
 	tr := New(Rule{Delay: 20 * time.Millisecond})
 	start := time.Now()
 	_ = tr.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{SQL: "select 1"})
@@ -23,6 +25,8 @@ func TestTracer_UnconditionalDelay(t *testing.T) {
 }
 
 func TestTracer_PatternMatch(t *testing.T) {
+	t.Parallel()
+
 	re := regexp.MustCompile(`(?i)update\s+job_runs`)
 	tr := New(Rule{Pattern: re, Delay: 10 * time.Millisecond})
 
@@ -41,6 +45,8 @@ func TestTracer_PatternMatch(t *testing.T) {
 }
 
 func TestTracer_ContextCancelShortCircuits(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	tr := New(Rule{Delay: time.Second})
@@ -55,6 +61,8 @@ func TestTracer_ContextCancelShortCircuits(t *testing.T) {
 }
 
 func TestTracer_SetRulesConcurrent(t *testing.T) {
+	t.Parallel()
+
 	tr := New()
 	var wg sync.WaitGroup
 	for range 8 {
@@ -70,6 +78,8 @@ func TestTracer_SetRulesConcurrent(t *testing.T) {
 }
 
 func TestTracer_TraceQueryEndNoOp(t *testing.T) {
+	t.Parallel()
+
 	tr := New()
 	tr.TraceQueryEnd(context.Background(), nil, pgx.TraceQueryEndData{})
 }

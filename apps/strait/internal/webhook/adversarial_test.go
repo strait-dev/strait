@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"strconv"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func adversarialHMACSHA256(secret string, body []byte) string {
 
 // adversarialStripeSignature is a test helper that computes a Stripe-format signature header.
 func adversarialStripeSignature(secret string, body []byte, ts int64) string {
-	tsStr := fmt.Sprintf("%d", ts)
+	tsStr := strconv.FormatInt(ts, 10)
 	payload := append([]byte(tsStr+"."), body...)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(payload)
@@ -29,8 +30,8 @@ func adversarialStripeSignature(secret string, body []byte, ts int64) string {
 	return fmt.Sprintf("t=%s,v1=%s", tsStr, sig)
 }
 
-// TestSignature_NullBytesInPayload verifies that payloads containing null bytes validate correctly.
-func TestSignature_NullBytesInPayload(t *testing.T) {
+// TestSignature_NullBytesInPayload_CRY007 verifies that payloads containing null bytes validate correctly.
+func TestSignature_NullBytesInPayload_CRY007(t *testing.T) {
 	t.Parallel()
 
 	secret := "test-secret-null"
@@ -129,7 +130,7 @@ func FuzzHMACSHA256Adversarial(f *testing.F) {
 	f.Add("", []byte(""), "sha256=")
 	f.Add("key", []byte("\x00\x01\x02"), "sha256=deadbeef")
 
-	f.Fuzz(func(t *testing.T, secret string, body []byte, sig string) {
+	f.Fuzz(func(_ *testing.T, secret string, body []byte, sig string) {
 		// Should never panic regardless of input.
 		_ = ValidateSignature("hmac-sha256", secret, body, sig)
 	})
@@ -141,15 +142,15 @@ func FuzzStripeSignatureManipulation(f *testing.F) {
 	f.Add(int64(0), []byte(""))
 	f.Add(int64(-1), []byte("\x00"))
 
-	f.Fuzz(func(t *testing.T, ts int64, body []byte) {
+	f.Fuzz(func(_ *testing.T, ts int64, body []byte) {
 		header := fmt.Sprintf("t=%d,v1=deadbeef", ts)
 		// Should never panic regardless of input.
 		_ = ValidateSignature("stripe-v1", "fuzz-secret", body, header)
 	})
 }
 
-// TestSigning_NullBytesInBody verifies that signing works with null bytes.
-func TestSigning_NullBytesInBody(t *testing.T) {
+// TestSigning_NullBytesInBody_EVT114 verifies that signing works with null bytes.
+func TestSigning_NullBytesInBody_EVT114(t *testing.T) {
 	t.Parallel()
 	body := []byte("before\x00middle\x00\x00after")
 	sig := ComputeHMACSHA256("secret", body)

@@ -8,23 +8,23 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func eventTriggerScanFn(now time.Time, withOptionalFields bool) func(dest ...any) error {
 	return func(dest ...any) error {
-		*(dest[0].(*string)) = "trigger-1"
-		*(dest[1].(*string)) = "event.key"
-		*(dest[2].(*string)) = "project-1"
-		*(dest[4].(*string)) = "job_run"
-		*(dest[8].(*string)) = domain.EventTriggerStatusWaiting
-		*(dest[11].(*int)) = 30
-		*(dest[12].(*time.Time)) = now
-		*(dest[14].(*time.Time)) = now.Add(time.Minute)
+		*mustBe[*string](dest[0]) = "trigger-1"
+		*mustBe[*string](dest[1]) = "event.key"
+		*mustBe[*string](dest[2]) = "project-1"
+		*mustBe[*string](dest[4]) = "job_run"
+		*mustBe[*string](dest[8]) = domain.EventTriggerStatusWaiting
+		*mustBe[*int](dest[11]) = 30
+		*mustBe[*time.Time](dest[12]) = now
+		*mustBe[*time.Time](dest[14]) = now.Add(time.Minute)
 
 		if !withOptionalFields {
 			return nil
@@ -41,18 +41,18 @@ func eventTriggerScanFn(now time.Time, withOptionalFields bool) func(dest ...any
 		sentBy := "api-key-1"
 		receivedAt := now.Add(30 * time.Second)
 
-		*(dest[3].(**string)) = &environmentID
-		*(dest[5].(**string)) = &workflowRunID
-		*(dest[6].(**string)) = &workflowStepRunID
-		*(dest[7].(**string)) = &jobRunID
-		*(dest[9].(*[]byte)) = []byte(`{"request":true}`)
-		*(dest[10].(*[]byte)) = []byte(`{"response":true}`)
-		*(dest[13].(**time.Time)) = &receivedAt
-		*(dest[15].(**string)) = &errText
-		*(dest[16].(**string)) = &notifyURL
-		*(dest[17].(**string)) = &notifyStatus
-		*(dest[18].(**string)) = &triggerType
-		*(dest[19].(**string)) = &sentBy
+		*mustBe[**string](dest[3]) = &environmentID
+		*mustBe[**string](dest[5]) = &workflowRunID
+		*mustBe[**string](dest[6]) = &workflowStepRunID
+		*mustBe[**string](dest[7]) = &jobRunID
+		*mustBe[*[]byte](dest[9]) = []byte(`{"request":true}`)
+		*mustBe[*[]byte](dest[10]) = []byte(`{"response":true}`)
+		*mustBe[**time.Time](dest[13]) = &receivedAt
+		*mustBe[**string](dest[15]) = &errText
+		*mustBe[**string](dest[16]) = &notifyURL
+		*mustBe[**string](dest[17]) = &notifyStatus
+		*mustBe[**string](dest[18]) = &triggerType
+		*mustBe[**string](dest[19]) = &sentBy
 
 		return nil
 	}
@@ -60,6 +60,7 @@ func eventTriggerScanFn(now time.Time, withOptionalFields bool) func(dest ...any
 
 type eventTriggerTx struct {
 	*fakeTx
+
 	commits   int
 	rollbacks int
 }
@@ -76,6 +77,7 @@ func (tx *eventTriggerTx) Rollback(context.Context) error {
 
 type eventTriggerBeginner struct {
 	mockDBTX
+
 	tx *eventTriggerTx
 }
 
@@ -89,11 +91,13 @@ func newReceiveEventTx(t *testing.T, payload json.RawMessage, failStep string, f
 	var execCalls int
 	tx := &eventTriggerTx{}
 	tx.fakeTx = &fakeTx{
+		queryFn: unitRunInScope("run-1"),
 		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			execCalls++
 			switch {
 			case strings.Contains(sql, "UPDATE event_triggers"):
-				require.Len(t, args, 6)
+				require.Len(t, args, 8)
+				require.Equal(t, []any{unitScopeProjectID, ""}, args[6:])
 				require.Equal(t, domain.EventTriggerStatusReceived, args[0])
 				if len(payload) == 0 {
 					require.Nil(t, args[1])
@@ -108,36 +112,34 @@ func newReceiveEventTx(t *testing.T, payload json.RawMessage, failStep string, f
 					return pgconn.CommandTag{}, failErr
 				}
 				return pgconn.NewCommandTag("UPDATE 1"), nil
-			case strings.Contains(sql, "UPDATE job_run_state"):
-				require.Equal(t, []any{domain.StatusQueued, "run-1", domain.StatusWaiting}, args)
-				if failStep == "run-state-error" {
-					return pgconn.CommandTag{}, failErr
-				}
-				if failStep == "run-state-conflict" {
-					return pgconn.NewCommandTag("UPDATE 0"), nil
-				}
-				return pgconn.NewCommandTag("UPDATE 1"), nil
-			case strings.Contains(sql, "INSERT INTO job_run_cache_versions"):
-				require.Equal(t, []any{"run-1"}, args)
-				return pgconn.NewCommandTag("INSERT 0 1"), nil
-			case strings.Contains(sql, "INSERT INTO job_run_lifecycle_events"):
-				require.Equal(t, "run-1", args[0])
-				require.Equal(t, domain.StatusWaiting, args[1])
-				require.Equal(t, domain.StatusQueued, args[2])
-				require.Equal(t, 2, args[3])
-				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			default:
 				require.Failf(t, "unexpected exec", "sql=%s args=%v call=%d", sql, args, execCalls)
 				return pgconn.CommandTag{}, nil
 			}
 		},
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-			require.Contains(t, sql, "SELECT attempt")
-			require.Equal(t, []any{"run-1"}, args)
-			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 2
-				return nil
-			}}
+			if strings.Contains(sql, "FOR NO KEY UPDATE OF r") {
+				require.Zero(t, execCalls, "the run is locked before its wait is written")
+				require.Equal(t, []any{"run-1"}, args)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*domain.RunStateName](dest[0]) = domain.RunStateWaiting
+					return nil
+				}}
+			}
+			if strings.Contains(sql, "SELECT count(*) FROM moved") {
+				require.Equal(t, []any{"run-1", domain.RunStateWaiting}, args[:2])
+				return &mockRow{scanFn: func(dest ...any) error {
+					if failStep == "run-state-error" {
+						return failErr
+					}
+					if failStep != "run-state-conflict" {
+						*mustBe[*int](dest[0]) = 1
+					}
+					return nil
+				}}
+			}
+			require.Failf(t, "unexpected query row", "sql=%s args=%v", sql, args)
+			return &mockRow{}
 		},
 	}
 	return tx
@@ -155,19 +157,19 @@ func receiveEventCheckpointTx(t *testing.T, failErr error) *eventTriggerTx {
 			case strings.Contains(sql, "FOR UPDATE"):
 				require.Equal(t, []any{"run-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "run-1"
+					*mustBe[*string](dest[0]) = "run-1"
 					return nil
 				}}
 			case strings.Contains(sql, "INSERT INTO run_checkpoints"):
 				require.Equal(t, "run-1", args[0])
 				require.Equal(t, "event_trigger", args[2])
-				require.JSONEq(t, `{"checkpoint":true}`, string(args[3].(json.RawMessage)))
+				require.JSONEq(t, `{"checkpoint":true}`, string(mustBe[json.RawMessage](args[3])))
 				return &mockRow{scanFn: func(dest ...any) error {
 					if failErr != nil {
 						return failErr
 					}
-					*(dest[0].(*int)) = 1
-					*(dest[1].(*time.Time)) = time.Now().UTC()
+					*mustBe[*int](dest[0]) = 1
+					*mustBe[*time.Time](dest[1]) = time.Now().UTC()
 					return nil
 				}}
 			default:
@@ -206,7 +208,7 @@ func TestEventTriggerCreateAndLookupUnit(t *testing.T) {
 		}
 
 		require.NoError(t, New(db).CreateEventTrigger(context.Background(), trigger))
-		require.Len(t, args, 20)
+		require.Len(t, args, 21)
 		require.Nil(t, args[3])
 		require.Nil(t, args[5])
 		require.Nil(t, args[6])
@@ -225,7 +227,7 @@ func TestEventTriggerCreateAndLookupUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, &pgconn.PgError{Code: "23505"}
+				return pgconn.CommandTag{}, &pgconn.PgError{Code: "23505", ConstraintName: "idx_event_triggers_project_event_key_unique"}
 			},
 		}
 
@@ -404,7 +406,7 @@ func TestEventTriggerUpdateUnit(t *testing.T) {
 				if queryRowErr != nil {
 					return queryRowErr
 				}
-				*(dest[0].(*string)) = domain.EventTriggerStatusReceived
+				*mustBe[*string](dest[0]) = domain.EventTriggerStatusReceived
 				return nil
 			}}
 		}
@@ -436,17 +438,17 @@ func TestEventTriggerUpdateUnit(t *testing.T) {
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "sent_by")
-				require.Equal(t, []any{"api-key-1", "trigger-1"}, args)
+				require.Equal(t, []any{"api-key-1", "trigger-1", unitScopeProjectID, ""}, args)
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
-		require.NoError(t, New(db).SetEventTriggerSentBy(context.Background(), "trigger-1", "api-key-1"))
+		require.NoError(t, New(db).SetEventTriggerSentBy(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", "api-key-1"))
 
 		execErr := errors.New("exec failed")
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, execErr
 		}
-		err := New(db).SetEventTriggerSentBy(context.Background(), "trigger-1", "api-key-1")
+		err := New(db).SetEventTriggerSentBy(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", "api-key-1")
 		require.ErrorContains(t, err, "set event trigger sent_by")
 		require.ErrorIs(t, err, execErr)
 
@@ -475,58 +477,6 @@ func TestEventTriggerUpdateUnit(t *testing.T) {
 func TestEventTriggerListUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("lists expired triggers and maps query scan and row errors", func(t *testing.T) {
-		t.Parallel()
-
-		now := time.Now().UTC()
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "expires_at <= NOW()")
-				require.Empty(t, args)
-				return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, false)}}, nil
-			},
-		}
-
-		got, err := New(db).ListExpiredEventTriggers(context.Background())
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		require.Equal(t, "trigger-1", got[0].ID)
-		require.Empty(t, got[0].EnvironmentID)
-
-		tests := []struct {
-			name       string
-			queryErr   error
-			scanErr    error
-			rowErr     error
-			wantString string
-		}{
-			{name: "query", queryErr: errors.New("query failed"), wantString: "list expired event triggers"},
-			{name: "scan", scanErr: errors.New("scan failed"), wantString: "scan expired event trigger"},
-			{name: "rows", rowErr: errors.New("rows failed"), wantString: "list expired event triggers rows"},
-		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-						if tc.queryErr != nil {
-							return nil, tc.queryErr
-						}
-						rows := &mockRows{err: tc.rowErr}
-						if tc.scanErr != nil {
-							rows.scanFns = []func(dest ...any) error{func(...any) error { return tc.scanErr }}
-						}
-						return rows, nil
-					},
-				}
-
-				_, err := New(db).ListExpiredEventTriggers(context.Background())
-				require.ErrorContains(t, err, tc.wantString)
-			})
-		}
-	})
-
 	t.Run("lists by project with every optional filter", func(t *testing.T) {
 		t.Parallel()
 
@@ -540,12 +490,12 @@ func TestEventTriggerListUnit(t *testing.T) {
 				require.Contains(t, sql, "source_type = $5")
 				require.Contains(t, sql, "requested_at < $6")
 				require.Contains(t, sql, "LIMIT $7")
-				require.Equal(t, []any{"project-1", "env-prod", "waiting", "workflow-run-1", "workflow_step", cursor, 25}, args)
+				require.Equal(t, []any{unitScopeProjectID, unitScopeEnvironmentID, "waiting", "workflow-run-1", "workflow_step", cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, true)}}, nil
 			},
 		}
 
-		got, err := New(db).ListEventTriggersByProject(context.Background(), "project-1", "env-prod", "waiting", "workflow-run-1", "workflow_step", 25, &cursor)
+		got, err := New(db).ListEventTriggersByProjectScoped(context.Background(), scopedEnvironment(), "waiting", "workflow-run-1", "workflow_step", 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "env-prod", got[0].EnvironmentID)
@@ -582,47 +532,35 @@ func TestEventTriggerListUnit(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListEventTriggersByProject(context.Background(), "project-1", "", "", "", "", 10, nil)
+				_, err := New(db).ListEventTriggersByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), "", "", "", 10, nil)
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}
 	})
 
-	t.Run("lists by escaped key prefix with and without project scope", func(t *testing.T) {
+	t.Run("lists by escaped key prefix inside the project", func(t *testing.T) {
 		t.Parallel()
 
 		now := time.Now().UTC()
-		tests := []struct {
-			name           string
-			projectID      string
-			wantArgs       []any
-			wantProjectSQL bool
-		}{
-			{name: "global", wantArgs: []any{`acme\\\%\_.%`}},
-			{name: "project", projectID: "project-1", wantArgs: []any{`acme\\\%\_.%`, "project-1"}, wantProjectSQL: true},
+		db := &mockDBTX{
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				require.Contains(t, sql, "event_key LIKE $1")
+				require.Contains(t, sql, "project_id = $2")
+				require.Equal(t, []any{`acme\\\%\_.%`, unitScopeProjectID}, args)
+				return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, false)}}, nil
+			},
 		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
 
-				db := &mockDBTX{
-					queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-						require.Contains(t, sql, "event_key LIKE $1")
-						if tc.wantProjectSQL {
-							require.Contains(t, sql, "project_id = $2")
-						} else {
-							require.NotContains(t, sql, "project_id = $2")
-						}
-						require.Equal(t, tc.wantArgs, args)
-						return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, false)}}, nil
-					},
-				}
+		got, err := New(db).ListEventTriggersByKeyPrefixScoped(context.Background(), scopedProject(unitScopeProjectID), `acme\%_.`)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+	})
 
-				got, err := New(db).ListEventTriggersByKeyPrefix(context.Background(), `acme\%_.`, tc.projectID)
-				require.NoError(t, err)
-				require.Len(t, got, 1)
-			})
-		}
+	t.Run("refuses a key prefix list without a project", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := New(&mockDBTX{}).ListEventTriggersByKeyPrefixScoped(context.Background(), ProjectScope{}, "event.")
+		require.ErrorIs(t, err, ErrMissingScope)
 	})
 
 	t.Run("lists by key prefix maps query scan and row errors", func(t *testing.T) {
@@ -656,7 +594,7 @@ func TestEventTriggerListUnit(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListEventTriggersByKeyPrefix(context.Background(), "event.", "")
+				_, err := New(db).ListEventTriggersByKeyPrefixScoped(context.Background(), scopedProject(unitScopeProjectID), "event.")
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}
@@ -716,24 +654,16 @@ func TestEventTriggerListUnit(t *testing.T) {
 func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("cancels workflow and job triggers", func(t *testing.T) {
+	t.Run("cancels job triggers", func(t *testing.T) {
 		t.Parallel()
 
 		var args []any
 		db := &mockDBTX{
-			execFn: func(_ context.Context, sql string, gotArgs ...any) (pgconn.CommandTag, error) {
+			execFn: func(_ context.Context, _ string, gotArgs ...any) (pgconn.CommandTag, error) {
 				args = append([]any(nil), gotArgs...)
-				if strings.Contains(sql, "workflow_run_id") {
-					return pgconn.NewCommandTag("UPDATE 3"), nil
-				}
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
-
-		affected, err := New(db).CancelEventTriggersByWorkflowRun(context.Background(), "workflow-run-1")
-		require.NoError(t, err)
-		require.EqualValues(t, 3, affected)
-		require.Equal(t, []any{"workflow-run-1"}, args)
 
 		require.NoError(t, New(db).CancelEventTriggerByJobRun(context.Background(), "job-run-1"))
 		require.Equal(t, []any{"job-run-1"}, args)
@@ -742,11 +672,7 @@ func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, execErr
 		}
-		_, err = New(db).CancelEventTriggersByWorkflowRun(context.Background(), "workflow-run-1")
-		require.ErrorContains(t, err, "cancel event triggers for workflow run")
-		require.ErrorIs(t, err, execErr)
-
-		err = New(db).CancelEventTriggerByJobRun(context.Background(), "job-run-1")
+		err := New(db).CancelEventTriggerByJobRun(context.Background(), "job-run-1")
 		require.ErrorContains(t, err, "cancel event trigger for job run")
 		require.ErrorIs(t, err, execErr)
 	})
@@ -760,7 +686,7 @@ func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 				require.Contains(t, sql, "COUNT(*)")
 				require.Equal(t, []any{before}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 42
+					*mustBe[*int64](dest[0]) = 42
 					return nil
 				}}
 			},
@@ -803,24 +729,24 @@ func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "project_id = $1")
-				require.Equal(t, []any{"project-1", "env-prod", before}, args)
+				require.Equal(t, []any{unitScopeProjectID, unitScopeEnvironmentID, before}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 12
+					*mustBe[*int64](dest[0]) = 12
 					return nil
 				}}
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "project_id = $1")
-				require.Equal(t, []any{"project-1", "env-prod", before, 50}, args)
+				require.Equal(t, []any{unitScopeProjectID, unitScopeEnvironmentID, before, 50}, args)
 				return pgconn.NewCommandTag("DELETE 5"), nil
 			},
 		}
 
-		count, err := New(db).CountEventTriggersFinishedBeforeForProject(context.Background(), "project-1", "env-prod", before)
+		count, err := New(db).CountEventTriggersFinishedBeforeForProject(context.Background(), scopedEnvironment(), before)
 		require.NoError(t, err)
 		require.EqualValues(t, 12, count)
 
-		deleted, err := New(db).DeleteEventTriggersFinishedBeforeForProject(context.Background(), "project-1", "env-prod", before, 50)
+		deleted, err := New(db).DeleteEventTriggersFinishedBeforeForProject(context.Background(), scopedEnvironment(), before, 50)
 		require.NoError(t, err)
 		require.EqualValues(t, 5, deleted)
 
@@ -828,7 +754,7 @@ func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return queryErr }}
 		}
-		_, err = New(db).CountEventTriggersFinishedBeforeForProject(context.Background(), "project-1", "env-prod", before)
+		_, err = New(db).CountEventTriggersFinishedBeforeForProject(context.Background(), scopedEnvironment(), before)
 		require.ErrorContains(t, err, "count old project event triggers")
 		require.ErrorIs(t, err, queryErr)
 
@@ -836,7 +762,7 @@ func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, execErr
 		}
-		_, err = New(db).DeleteEventTriggersFinishedBeforeForProject(context.Background(), "project-1", "env-prod", before, 50)
+		_, err = New(db).DeleteEventTriggersFinishedBeforeForProject(context.Background(), scopedEnvironment(), before, 50)
 		require.ErrorContains(t, err, "delete old project event triggers")
 		require.ErrorIs(t, err, execErr)
 	})
@@ -849,7 +775,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 		t.Parallel()
 
 		tx := newReceiveEventTx(t, nil, "", nil)
-		err := New(&eventTriggerBeginner{tx: tx}).ReceiveEventAndRequeueRun(context.Background(), "trigger-1", nil, time.Now().UTC(), "run-1")
+		err := New(&eventTriggerBeginner{tx: tx}).ReceiveEventAndRequeueRun(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", nil, time.Now().UTC(), "run-1")
 		require.NoError(t, err)
 		require.Equal(t, 1, tx.commits)
 		require.Zero(t, tx.rollbacks)
@@ -865,7 +791,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 			return checkpointTx, nil
 		}
 
-		err := New(&eventTriggerBeginner{tx: tx}).ReceiveEventAndRequeueRun(context.Background(), "trigger-1", payload, time.Now().UTC(), "run-1")
+		err := New(&eventTriggerBeginner{tx: tx}).ReceiveEventAndRequeueRun(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", payload, time.Now().UTC(), "run-1")
 		require.NoError(t, err)
 		require.Equal(t, 1, tx.commits)
 		require.Equal(t, 1, checkpointTx.commits)
@@ -890,7 +816,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 
 				failErr := errors.New("forced failure")
 				tx := newReceiveEventTx(t, nil, tc.failStep, failErr)
-				err := New(&eventTriggerBeginner{tx: tx}).ReceiveEventAndRequeueRun(context.Background(), "trigger-1", nil, time.Now().UTC(), "run-1")
+				err := New(&eventTriggerBeginner{tx: tx}).ReceiveEventAndRequeueRun(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", nil, time.Now().UTC(), "run-1")
 				require.ErrorContains(t, err, tc.wantString)
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
@@ -912,7 +838,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 			return checkpointTx, nil
 		}
 
-		err := New(&eventTriggerBeginner{tx: tx}).ReceiveEventAndRequeueRun(context.Background(), "trigger-1", payload, time.Now().UTC(), "run-1")
+		err := New(&eventTriggerBeginner{tx: tx}).ReceiveEventAndRequeueRun(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", payload, time.Now().UTC(), "run-1")
 		require.ErrorContains(t, err, "create event checkpoint")
 		require.ErrorIs(t, err, checkpointErr)
 		require.Zero(t, tx.commits)
@@ -924,14 +850,14 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 	t.Run("requires transactions when requeueing runs", func(t *testing.T) {
 		t.Parallel()
 
-		err := New(&mockDBTX{}).ReceiveEventAndRequeueRun(context.Background(), "trigger-1", nil, time.Now().UTC(), "run-1")
+		err := New(&mockDBTX{}).ReceiveEventAndRequeueRun(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", nil, time.Now().UTC(), "run-1")
 		require.ErrorContains(t, err, "requires transaction support")
 	})
 
 	t.Run("batch receive handles empty conflict success and nonfatal sent by errors", func(t *testing.T) {
 		t.Parallel()
 
-		empty, err := New(&mockDBTX{}).BatchReceiveEventTriggers(context.Background(), nil, nil, time.Now().UTC(), "")
+		empty, err := New(&mockDBTX{}).BatchReceiveEventTriggers(context.Background(), scopedProject(unitScopeProjectID), nil, nil, time.Now().UTC(), "")
 		require.NoError(t, err)
 		require.Nil(t, empty)
 
@@ -940,7 +866,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				execCalls++
 				if strings.Contains(sql, "sent_by") {
-					require.Equal(t, []any{"api-key-1", "trigger-1"}, args)
+					require.Equal(t, []any{"api-key-1", "trigger-1", unitScopeProjectID, ""}, args)
 					return pgconn.CommandTag{}, errors.New("audit failed")
 				}
 				switch args[4] {
@@ -954,15 +880,15 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 			},
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "SELECT status")
-				require.Equal(t, []any{"trigger-2"}, args)
+				require.Equal(t, []any{"trigger-2", unitScopeProjectID, ""}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = domain.EventTriggerStatusReceived
+					*mustBe[*string](dest[0]) = domain.EventTriggerStatusReceived
 					return nil
 				}}
 			},
 		}
 
-		resolved, err := New(db).BatchReceiveEventTriggers(context.Background(), []string{"trigger-1", "trigger-2"}, json.RawMessage(`{"ok":true}`), time.Now().UTC(), "api-key-1")
+		resolved, err := New(db).BatchReceiveEventTriggers(context.Background(), scopedProject(unitScopeProjectID), []string{"trigger-1", "trigger-2"}, json.RawMessage(`{"ok":true}`), time.Now().UTC(), "api-key-1")
 		require.NoError(t, err)
 		require.Equal(t, []string{"trigger-1"}, resolved)
 		require.Equal(t, 3, execCalls)
@@ -986,7 +912,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 			},
 		}
 
-		resolved, err := New(db).BatchReceiveEventTriggers(context.Background(), []string{"trigger-1", "trigger-2"}, nil, time.Now().UTC(), "")
+		resolved, err := New(db).BatchReceiveEventTriggers(context.Background(), scopedProject(unitScopeProjectID), []string{"trigger-1", "trigger-2"}, nil, time.Now().UTC(), "")
 		require.ErrorContains(t, err, "update trigger trigger-2")
 		require.ErrorIs(t, err, updateErr)
 		require.Equal(t, []string{"trigger-1"}, resolved)
@@ -1021,7 +947,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 				require.Contains(t, sql, "status = 'waiting'")
 				require.Equal(t, []any{"project-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 8
+					*mustBe[*int](dest[0]) = 8
 					return nil
 				}}
 			},

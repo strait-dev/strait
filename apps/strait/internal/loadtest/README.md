@@ -17,7 +17,7 @@ Entry points are the `Test*` functions in `loadtest_test.go`, run through `make 
 | Target | Test | Duration |
 |---|---|---|
 | `loadtest-server` | starts Strait configured for load testing | until stopped |
-| `loadtest-quick` | `TestQuickValidation` | 15 min |
+| `loadtest-quick` | `TestQuickValidation` (5 s steps) | up to 3 min |
 | `loadtest-throughput` | `TestThroughputCeiling` | up to 2 h |
 | `loadtest-concurrency` | `TestConcurrencyCeiling` | up to 1 h |
 | `loadtest-endurance` | `TestEndurance` (24 h at 70% of the ceiling) | 24 h |
@@ -50,7 +50,7 @@ Environment variables:
 | `LOADTEST_INTERNAL_SECRET` | `$INTERNAL_SECRET` | API auth secret |
 | `LOADTEST_DATABASE_URL` | `$DATABASE_URL` | PostgreSQL for metrics and run outcomes |
 | `LOADTEST_REDIS_URL` | `$REDIS_URL` | Redis for metrics |
-| `LOADTEST_QUICK` | unset | `true` for the 15 min quick validation |
+| `LOADTEST_QUICK` | unset | `true` for the quick validation (up to 3 min) |
 | `LOADTEST_TENANTS` | `500` | Tenant count for the production simulation |
 | `LOADTEST_DURATION` | `4h` | Duration of simulation and endurance tests |
 | `LOADTEST_TARGET_RATE` | auto | Overrides the endurance target rate |
@@ -76,17 +76,18 @@ a unit test can replace it.
 
 ## Edges
 
-Imports `internal/domain` and the generated worker-plane protobuf package
-(`api/grpc/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
+Imports `internal/domain`, `internal/testutil` (the deterministic `ID` for fixture ids), and the
+generated worker-plane protobuf package (`api/grpc/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
 by its own tests and `cmd/report`. It does not import `internal/api`, so a harness bug cannot
 share a defect with the code it measures.
 
 ## Data
 
-Owns no tables. It reads `job_run_read_state` for run outcomes and `pg_stat_activity`,
+Owns no tables. It reads `runs` for run outcomes and `pg_stat_activity`,
 `pg_locks`, and the reaper counter `strait_reaper_operations_total` from `/metrics`. Chaos
-scenarios insert and then delete their own rows in `job_runs` and `run_events`, marked
-`loadtest-clock-skew-*` and `loadtest-flood-*` or `loadtest_flood`.
+scenarios insert and then delete their own rows in `runs` and `run_events`, marked
+by the `clock_skew` or `run_event_flood` scenario in their JSON or by the `loadtest_flood`
+event type; the ids are UUIDs.
 
 ## How it works
 
@@ -105,7 +106,7 @@ The verdict counts runs, not trigger calls:
 | Count | Source |
 |---|---|
 | Accepted, rejected (by reason: `http_429`, `http_503`, `transport`, `timeout`, `client_saturated`) | Trigger responses. A refused trigger is backpressure, not a lost run. |
-| Lost | Accepted runs with no row, or not terminal after the settle window (`job_run_read_state`). |
+| Lost | Accepted runs with no row, or not terminal after the settle window (`runs.state`). |
 | Repeated | Accepted runs the endpoint received more than once: the number of requests per `X-Run-ID` in the dispatch ledger, not the number of distinct runs. |
 | Ended not completed | Terminal runs whose status is not `completed`. |
 | Downtime, first progress, last finish | `finished_at` of completed runs against the fault window. |
@@ -119,8 +120,9 @@ pass bar and `evaluateChaos` applies it:
 | `worker_sigkill` | SIGKILL `strait-api`, restart after 30 s | Last run settles within 5 min of the restart. A repeat is allowed: a hard kill mid-call makes delivery at least once. |
 | `database_failover` | SIGKILL `strait-postgres`, restart after 10 s | Fault start to first completed run under 30 s; no repeats |
 | `redis_total_failure` | SIGKILL `strait-redis` for 2 min | Every run completes; runs keep completing during the fault; a run stream event arrives within 10 s of Redis returning |
-| `connection_pool_exhaustion` | Hold every Postgres connection slot for 30 s | First completed run within 30 s of the release; refused triggers are counted. Runs that end `crashed`, `system_failed`, or `dead_letter` while no connection is free are reported in `EndedBy`, not judged. |
+| `connection_pool_exhaustion` | Hold every Postgres connection slot for 30 s | First completed run within 30 s of the release; refused triggers are counted. Runs that end `failed` or `dead_letter` while no connection is free are reported in `EndedBy`, not judged. |
 | `run_event_flood` | Insert `LOADTEST_RUN_EVENT_FLOOD_EVENTS` run events in one statement | Every run completes; runs keep completing; the insert lands whole or not at all |
+| `disk_full` | Take every free byte of the Postgres data disk for 60 s | A write is refused for lack of space; the engine does not restart; `pg_amcheck` over every table and index is clean afterwards; first completed run within 30 s of the space returning |
 | `clock_skew` | Insert 100 runs dated 24 h ahead | Every run completes; all 100 survive the reaper and none is delivered |
 | `cascading_failure` | Redis killed, 10x spike, `strait-api` killed after 5 s, both restarted after 2 min | Last run settles within 10 min of the fault. A repeat is allowed, as in `worker_sigkill`. |
 | `advisory_lock_hold` | Hold the reaper leader lock for 70 s, end the holder's session, then fill the lock table for 15 s | Every run completes; the reaper skips cycles while the lock is held and runs again within 45 s of the holder dying; runs keep completing |
@@ -128,10 +130,12 @@ pass bar and `evaluateChaos` applies it:
 Scenarios that kill the engine or the database mid-call (`worker_sigkill`, `database_failover`,
 `cascading_failure`) do not require every run to complete: a run in flight may end failed. The
 same holds for `connection_pool_exhaustion`, where the engine ends some runs while no connection
-is free. The others do not interrupt a dispatch, so a run that ends another way fails them.
+is free, and for `disk_full`, where it cannot record what a run did. The others do not interrupt a dispatch, so a run that ends another way fails them.
 
 The chaos stack runs each service in its own container so scenarios can kill them by exact
-name. Stop the dev stack first (same names and ports):
+name. The Postgres data directory is on its own ext4 image (`CHAOS_DISK_SIZE`, default 24G,
+sparse) that the container mounts on a loop device, so it runs privileged. Stop the dev stack
+first (same names and ports):
 
 ```bash
 make loadtest-chaos-stack-up
@@ -139,14 +143,20 @@ LOADTEST_UNSIGNED_DISPATCH=true make loadtest-chaos
 make loadtest-chaos-stack-down
 ```
 
-`.github/workflows/chaos.yml` runs the same three steps weekly and on demand, with a smaller
+`.github/workflows/chaos.yml` runs the same three steps by hand, with a smaller
 `LOADTEST_RUN_EVENT_FLOOD_EVENTS` (2,000,000) so the runner's disk stays free.
 
 ## Invariants and gotchas
 
-- `run_event_flood` is write volume, not a full disk: the insert lands or fails whole, but the
-  disk of the test machine is rarely full. The scenario proves runs keep completing while
-  millions of rows are written, and that a failed insert leaves no partial rows.
+- `run_event_flood` is write volume, not a full disk: it proves runs keep completing while
+  millions of rows are written, and that a failed insert leaves no partial rows. `disk_full`
+  is the full disk.
+- `disk_full` fills only a loop-mounted image no larger than 64 GiB and fails otherwise, so it
+  cannot fill the disk of the machine. It runs `CREATE TABLE` and `DROP TABLE chaos_disk_probe`
+  and installs the `amcheck` extension for the corruption check.
+- A Postgres that runs out of room for its WAL stops and cannot start again until there is
+  some. `disk_full` then stops the container, frees the space from a helper container that
+  mounts the same image, and starts it again.
 - `LOADTEST_UNSIGNED_DISPATCH=true` creates the load test jobs without an endpoint signing
   secret. Dispatches served from the worker's job cache are sent without signature headers, so a
   signing test endpoint rejects every run after the first with 401 and the endpoint health check
@@ -157,10 +167,6 @@ make loadtest-chaos-stack-down
   reads `chaos.go` to keep it that way. Database faults stay in the test database.
 - `killAndRestart` starts the container with a context detached from the scenario's, so a
   canceled scenario still brings it back for the next one.
-- After `cascading_failure` kills Redis, Sequin's health check answers 500 until Sequin is
-  restarted, and `strait-api` exits at startup once its retries for Sequin run out. The chaos
-  stack does not restart Sequin, so the scenario leaves Strait down on it; run
-  `docker restart strait-sequin` before the next scenario.
 - The test server listens on port 9000 and falls back to an OS-assigned port when it is taken.
 
 ## Testing

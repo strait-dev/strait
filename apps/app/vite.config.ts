@@ -13,29 +13,6 @@ import { resolveSentryRelease } from "./scripts/sentry-release";
 const enableNgrok =
   process.env.ENABLE_NGROK === "1" && !process.env.DISABLE_NGROK;
 
-/**
- * Build target selector. Defaults to portable Node output. Cloudflare and
- * Vercel are explicit secondary targets for hosted deployments.
- */
-type DeployTarget = "cloudflare" | "node" | "vercel";
-
-function resolveDeployTarget(env: NodeJS.ProcessEnv): DeployTarget {
-  if (
-    env.STRAIT_APP_TARGET === "cloudflare" ||
-    env.BUILD_TARGET === "cloudflare"
-  ) {
-    return "cloudflare";
-  }
-  if (env.STRAIT_APP_TARGET === "vercel" || env.BUILD_TARGET === "vercel") {
-    return "vercel";
-  }
-  return "node";
-}
-
-const deployTarget = resolveDeployTarget(process.env);
-const isCloudflareBuild = deployTarget === "cloudflare";
-const nitroPreset = deployTarget === "vercel" ? "vercel" : "node-server";
-
 const emitSourcemapsForSentry = process.env.SENTRY_UPLOAD_SOURCEMAPS === "true";
 
 const sentryRelease = maybeResolveSentryRelease(process.env);
@@ -102,19 +79,7 @@ function wellKnownOAuthPlugin(): Plugin {
   };
 }
 
-export default defineConfig(async ({ command }) => {
-  // Import the Cloudflare plugin only for the cloudflare target. Importing it
-  // eagerly pulls in workerd/miniflare, which reference `registerHooks` from
-  // node:module; Bun does not implement that export, so an unconditional import
-  // crashes config loading for the node and vercel builds under Bun.
-  const cloudflarePlugins = isCloudflareBuild
-    ? [
-        (await import("@cloudflare/vite-plugin")).cloudflare({
-          viteEnvironment: { name: "ssr" },
-        }),
-      ]
-    : [];
-
+export default defineConfig(({ command }) => {
   return {
     resolve: {
       alias: {
@@ -185,7 +150,6 @@ export default defineConfig(async ({ command }) => {
       tsconfigPaths: true,
     },
     plugins: [
-      ...cloudflarePlugins,
       wellKnownOAuthPlugin(),
       ...(command === "serve" ? [devtools()] : []),
       tailwindcss(),
@@ -195,7 +159,7 @@ export default defineConfig(async ({ command }) => {
         },
         srcDirectory: "src",
       }),
-      ...(isCloudflareBuild ? [] : [nitro({ preset: nitroPreset })]),
+      nitro({ preset: "node-server" }),
       viteReact(),
       sentryTanstackStart({
         org: process.env.SENTRY_ORG,

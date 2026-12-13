@@ -25,12 +25,9 @@ const (
 	ScopeProjectsManage   = "projects:manage"
 	ScopeWorkersConnect   = "workers:connect"
 	// DLQ admin scopes used by the admin DLQ HTTP endpoints.
-	ScopeDLQRead     = "dlq:read"
-	ScopeDLQReplay   = "dlq:replay"
-	ScopeDLQPurge    = "dlq:purge"
-	ScopeOutboxRead  = "outbox:read"
-	ScopeOutboxRetry = "outbox:retry"
-	ScopeOutboxPurge = "outbox:purge"
+	ScopeDLQRead   = "dlq:read"
+	ScopeDLQReplay = "dlq:replay"
+	ScopeDLQPurge  = "dlq:purge"
 )
 
 // ValidScopes is the set of all recognized scope strings.
@@ -58,9 +55,6 @@ var ValidScopes = map[string]bool{
 	ScopeDLQRead:          true,
 	ScopeDLQReplay:        true,
 	ScopeDLQPurge:         true,
-	ScopeOutboxRead:       true,
-	ScopeOutboxRetry:      true,
-	ScopeOutboxPurge:      true,
 }
 
 // CLIDefaultScopes is the set of scopes granted to API keys created via CLI
@@ -96,20 +90,9 @@ func ValidateScopes(scopes []string) error {
 	return nil
 }
 
-// HasScope returns true if the given scopes slice contains the requested scope
-// or the wildcard scope. An empty scopes slice is treated as wildcard access
-// for backwards compatibility with pre-existing API keys.
+// HasScope returns true only when scopes explicitly contains the requested
+// scope or the wildcard. An empty or nil list grants nothing.
 func HasScope(scopes []string, required string) bool {
-	if len(scopes) == 0 {
-		return true // backwards compatible: empty = full access
-	}
-	return HasScopeStrict(scopes, required)
-}
-
-// HasScopeStrict returns true only when scopes explicitly contains the
-// requested scope or wildcard. Empty/nil scope lists deny access. Use this for
-// RBAC-derived permissions, resource policies, and short-lived delegated tokens.
-func HasScopeStrict(scopes []string, required string) bool {
 	for _, s := range scopes {
 		if s == ScopeAll || s == required {
 			return true

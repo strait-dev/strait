@@ -1,0 +1,229 @@
+# worker
+
+The executor: the loop that claims queued runs, calls customer code, and writes each run's outcome. It
+owns the claim loop and its wake gap, the pool that bounds concurrent calls, the heartbeat that keeps a
+claim alive, the endpoint guards (circuit, health, gate, per-job bulkhead), retries, snoozes and timeouts,
+the completion group commit, the cost debt of a finished run, and the drain on shutdown. It never runs
+customer code: an HTTP job is a signed POST through `internal/dispatch`, and a worker-mode job is a task
+streamed to a connected gRPC worker. `cmd/strait` builds one `Executor` in `worker` and `all` modes;
+`internal/api/grpc` calls `FinalizeWorkerRunResult`, through its own interface, for results that arrive
+off the call path.
+
+## Interface
+
+- `NewExecutor(ExecutorConfig)` builds the executor; `Run(ctx)` polls until `ctx` ends; `Drain(ctx)` shuts
+  it down in the order that loses no claimed run; `Shutdown(ctx)` is the second half of `Drain` and writes
+  every held completion. `Use` adds execution middleware and `Subscribe` adds a run lifecycle subscriber,
+  both before `Run`.
+- `FinalizeWorkerRunResult(ctx, runID, status, errorMessage, output)` applies worker-mode completion to a
+  result that arrived outside the dispatch wait (a late `TaskResult`, or one a reconnecting worker reported).
+- `NewPool(concurrency, ...PoolOption)` is the bounded executor pool (`WithQueueSize`).
+  `NewHeartbeatManager` beats for the claims in flight. `NewShardedBulkhead` limits concurrent calls per job
+  over 64 lock shards.
+- Seams the config supplies: `ExecutorStore`, `queue.Queue`, `RunAdmission` (budget and concurrency check
+  before a call; `ErrRunHeld` and `ErrRunRefused` say what happens to the run, any other error requeues it
+  with a growing delay), `RunCostRecorder`, `WorkflowCallback` (`OnJobRunTerminal`), `ChainLedger`,
+  `OnCompleteTrigger`, `WorkflowTriggerer`, and the worker dispatcher.
+
+## Hides
+
+How a poll sizes its claim, the order guards run in, the retry and snooze arithmetic, how completions are
+batched, and the lifecycle event fan-out.
+
+## Seams
+
+- `ExecutorStore`: `store.Queries` and mocks. Real.
+- `RunAdmission`: `usage.Budgets` through `cmd/strait`, and none. Real.
+- `RunCostRecorder`: `usage.RunCostRecorder`, and none. Real.
+- The completion writer (`runMover`): `store.Queries.MoveRuns`. Hypothetical.
+
+## Edges
+
+Imports `domain`, `store`, `dispatch`, `queue`, `telemetry`, `cache`, `crypto`, `httputil`, `deadletter`,
+`crashpoint` and `api/grpc` (for `ErrWorkerTaskRequeued`). Imported by `cmd/strait`.
+
+## Data
+
+Writes a run's state, attempt and claim through `store` (`MoveRuns`, `UpdateRunStatus`), the run's webhook
+delivery rows with the move that ends it, the endpoint circuit and health score rows, and the heartbeat of
+`run_attempts`. Reads jobs, job versions, environments and their endpoint overrides, workflows and the
+step run of a pipeline job. It never writes `usage_daily` or the cost ledger directly: the store records the
+cost with the final move and `usage` settles what is left owed (`RunMove.Charge`).
+
+## How it works
+
+1. **Poll.** `Run` polls on a ticker (`POLLER_INTERVAL`, 1 s) and on wakes from the queue notifier. Wakes are held
+   at least a gap apart (`QUEUE_WAKE_POLL_GAP`, 40 ms), and the wakes between polls become one poll at the end
+   of the gap. The first wake after a quiet spell polls at once. The gap doubles (up to
+   `QUEUE_WAKE_POLL_GAP_MAX`) while a poll claims 16 or more runs, and halves while it claims 4 or fewer
+   (`nextWakePollGap`). After a full claim the next poll follows at once while slots are free, and as soon as
+   a run frees one otherwise, so a backlog is claimed without waiting for the ticker. A poll is skipped when memory pressure trips, the database circuit is open, or the
+   pool has no free slot. When the notifier degrades, the loop polls at the degraded interval.
+2. **Claim.** `dequeueRuns` asks the queue for as many runs as the pool has free slots under the limit of
+   `AdaptiveConcurrency`, up to `MAX_DEQUEUE_BATCH_SIZE`, optionally by partition. The claim runs under its own context that outlives the
+   shutdown signal by `claimShutdownGrace` (5 s), because a claim cut mid-statement can commit without its
+   reply being read. Every claimed run is submitted to the pool.
+3. **Execute.** Each status write is fenced on the run's claim generation (`store.WithRunClaim`), so an
+   attempt that outlived its lease cannot end or requeue the attempt that replaced it. In order: resolve the
+   job and its policy; `admitRun`; for HTTP, `prepareHTTPDispatch` (environment endpoint override, circuit,
+   health score and gate guards, then the per-job bulkhead slot); move the run to `running`; register the
+   heartbeat; call with an attempt timeout bounded by the run timeout; on success write the result, on error
+   apply the retry policy or dead-letter, on timeout `handleTimeout`. A worker-mode run is dispatched to a
+   connected worker instead; `ErrNoWorkerAvailable` leaves the run queued.
+4. **Waits cost no slot.** A run whose call cannot be made yet (a full or closed endpoint, a bulkhead at
+   capacity, a gate that is closed) is moved back to `queued` with a wake time and holds no worker and no
+   concurrency slot. A gate-closed run is parked behind the gate and spends no attempt and no snooze budget
+   (`holdAtGate`, `waitRun`); a setup error that may pass (dispatch inputs not available yet, a pipeline step run not visible yet)
+   spends a snooze, bounded by `MAX_SNOOZE_COUNT` and `maxSnoozeDelay` (24 h), and the wake time is held to
+   the run's expiry in SQL.
+5. **Complete.** `completeRunWithWebhook` builds a `store.RunMove` (the state change, the job's own webhook
+   delivery, the endpoint circuit to close, the dead-letter trim limits, and `Charge`) and submits it to the
+   completion coalescer.
+
+### Completion group commit
+
+The coalescer is a group commit for moves that finish runs: callers that arrive close together share one
+`MoveRuns` statement and one commit. A caller that finds no write under way is written at once, alone; while
+one is under way, the callers that follow wait up to `WORKER_COMPLETION_WINDOW` (5 ms by default, never more)
+for each other. The first caller of a batch leads: it waits, writes, and hands every caller its own result,
+so it owns no goroutine and a completion is only held in memory by a caller still waiting for it. A batch
+closes early at 128 moves or 4 MiB, the write has a 30 s bound, and each row is fenced on its own, so one
+refused move is answered alone. A window of 0 writes every move on its own. `Drain` calls `hurry` so the pool's
+tasks stop waiting for a window, and `Shutdown` drains what is held before the database pool closes.
+Model: `specs/moves`.
+
+### Cost settled inline or owed
+
+A run owes the flat per-run cost (`domain.HTTPRunCostMicroUSD` or `WorkerRunCostMicroUSD`) if a call of it
+went out, however it ends. Right before an HTTP call, `recordCall` records the call on the run's attempt
+(`store.RecordCallsSent`, which also finds a run canceled since its claim); `withdrawCall` takes it back when
+`dispatch.Result.NotSent` says nothing was sent. In worker mode the task assignment records it
+(`CreateWorkerTask`) and `grpc.WorkerDispatcher` takes it back for an assignment that never reached the
+stream.
+
+The calls that arrive while a record is being written share the next one (`callRecorder`). A batch that
+fails, because a cancel holds one of its attempts, is recorded one call at a time, so a locked run holds
+back only its own call.
+
+The HTTP record is the one round trip between a dispatch's cached inputs and its send, and it commits
+without waiting for the disk (`synchronous_commit` off, local to that statement). It stays after the worker
+dies, so the reaper that ends the run charges it. A database crash before the WAL writer flushes it loses
+it, and that run is not charged. It is not carried by the final move instead because a cancel and the
+reaper end runs without the executor, and read from the attempt whether a call went out.
+
+The final move records the cost. If no budget of the run's project or organization applies and the run holds
+no reservation, the move writes the ledger row and the day's meter itself and sets `RunMove.Charge.Settled`;
+the executor remembers
+that (`noteCostSettled`) and `recordTerminalRunCost` skips the run. Otherwise the move writes a debt row, and
+`recordTerminalRunCost` records the cost off the completion path under a 30 s bound
+(`runCostTimeout`), tracked by `costRecordWG` so shutdown waits for it. A process killed in between leaves the
+debt, and `usage.RunCostRecorder.SweepOwed` records it. The semantics are in [usage](../usage/README.md).
+
+### Work after a run ends
+
+The cost record and the workflow callback of a finished run each go to an `afterRunWork`: at most
+`afterRunLimit` (4) of each run at once, so a burst of finished runs cannot take every connection of the
+dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue with no bound:
+adding to it never blocks and never drops, also for a callback that ends another run. A panic in one is
+logged with its stack and the others still run. The bounds of 30 s start when the work starts, not when it
+is queued.
+
+### Heartbeat, drain and shutdown
+
+A claimed run beats every `HEARTBEAT_INTERVAL` (5 s) in one batch write. A run whose beats stop for
+`STALE_THRESHOLD` (20 s, which is also the lease a claim gives) is taken over by the scheduler's reaper, and
+the late writes of the old holder are refused by the claim fence. Heartbeats outlive the poll context and end
+only when the pool is idle, so a run draining through shutdown keeps its claim. `Drain` stops claiming first
+(a poll in flight still hands its runs to a running pool), then finishes the pool, then waits for workflow
+callbacks and run cost records (10 s each), and closes the event channel only once the pool is idle so no
+event is dropped. Runs still in flight when `WORKER_DRAIN_TIMEOUT` ends are recovered through lease
+expiry. Model: `specs/drain`.
+
+## Invariants and gotchas
+
+- **Every write is fenced on the claim.** Never write a run's state from a goroutine that did not claim it,
+  and never bypass `store.WithRunClaim`. A move for a run that left its state or generation is answered
+  `ErrRunConflict` and dropped.
+- **A claimed run is never silently dropped.** From the claim to the move there is a place that owns it: the
+  pool task, the heartbeat, the completion batch, or the lease the reaper recovers. Shutdown paths keep that
+  true: claiming stops before the pool drains, and completions are written before the database pool closes.
+- **Subscription deliveries are the relay's.** The executor writes only the job's own callback URL delivery
+  with the move; the outbox relay writes subscription deliveries from the event the move commits.
+- **Dead letters trim in the move's transaction** (`DeadLetterLimits`), so a full queue never leaves an
+  overflow. The cap is decided in one place (`deadletter.Cap`).
+- **Retry-After floors the delay, never extends the policy.** A target's `Retry-After` is a floor under the
+  policy's own delay and the policy's maximum caps it.
+- **Worker-mode requeue is not a failure.** A disconnect that already requeued the run
+  (`ErrWorkerTaskRequeued`) burns no attempt.
+- **A result for an ended run changes nothing.** `settleLateWorkerResult` counts it, and records it on the
+  attempt of a canceled or timed-out run without moving the run.
+- **Lifecycle events are best effort.** `emit` is non-blocking and drops with a warning when its buffer
+  (`WORKER_EVENT_CHANNEL_SIZE`, 1024) is full. The state of record is the database and the relay; do not
+  build a guarantee on the subscriber.
+- **The concurrency limit is judged over the time between checks, never at one instant.** It grows when the
+  slots were full at some moment and shrinks when the executor waited too long for a connection on average.
+  Slots empty together when a batch of completions commits, and the small dispatch pool is often full for a
+  moment, so one sample of either says nothing.
+- **A failed budget check requeues; it does not end the run.** The wait doubles from 5 s to 5 min per failure in
+  a row, counted in the run metadata, and spends no attempt.
+- **Do not hold a transaction across a call.** The executor holds no transaction while it calls the customer.
+
+### Failure modes and recovery
+
+- **The process dies after a claim:** the heartbeat stops and the reaper takes the run over after
+  `STALE_THRESHOLD`; a moved attempt's late writes are refused.
+- **The process dies after the call and before the move:** the same path, and the customer endpoint may see the run
+  again, and `dispatch` refuses a call with no idempotency key.
+- **The process dies between the move and the cost write:** `SweepOwed` records the debt.
+- **The database is slow:** the `DBCircuit` opens and polls skip; `internal/queue` and the completion write
+  retry the terminal move with backoff (`retryTerminalCompletion`).
+- **The database refuses the terminal move** (disk full, out of memory or lock table, shutting down, no
+  connection): the same retry keeps the result for two minutes (`isRetryablePostgresError`); after that the
+  reaper takes the run.
+- **The notifier is down:** the loop falls back to the degraded poll interval.
+- Metrics and traces live in `metrics.go` and `heartbeat_metrics.go`; keep them on any new path.
+
+### Tuning
+
+| Variable | Default | Effect |
+|---|---|---|
+| `WORKER_CONCURRENCY` | 25 | Calls in flight (the pool size). |
+| `POLLER_INTERVAL` | 1 s | Ticker poll of the executor and the delayed-run poller; must be below the heartbeat interval. |
+| `WORKER_QUEUE_SIZE` | 0 | Pool task queue; 0 is unbounded. |
+| `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
+| `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. |
+| `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |
+| `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once, which starts at `WORKER_CONCURRENCY`. |
+| `QUEUE_WAKE_POLL_GAP`, `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | The wake gap and its ceiling. |
+| `HEARTBEAT_INTERVAL`, `STALE_THRESHOLD` | 5 s, 20 s | Beat interval and the lease; stale must be at least 3 times the beat. |
+| `EXECUTOR_HTTP_TIMEOUT` | 5 m | Longest HTTP call. |
+| `MAX_SNOOZE_COUNT` | 50 | Snoozes one run may take for a setup error. |
+| `ADAPTIVE_TIMEOUT_ENABLED` | false | Stretch a timeout from the job's p95. |
+| `DEFAULT_JOB_MAX_CONCURRENCY` | 0 | Per-job cap when the job sets none; 0 is none. |
+| `MEMORY_PRESSURE_THRESHOLD_PCT` | 0 | Skip polls under memory pressure; 0 disables. |
+| `WORKER_PARTITIONS`, `WORKER_PARTITION_WEIGHTS` | none | Partitions this worker claims. |
+
+The complete list with defaults is on the
+[environment variables page](../../../docs/configuration/environment-variables.mdx). Throughput and latency
+figures are in [capacity](../../docs/perf/capacity.md); do not copy them here.
+
+## Testing
+
+Unit tests use a mock `ExecutorStore`, a fake queue and `httptest` endpoints. Integration tests
+(`-tags integration`) run the executor against Postgres. `internal/crash` (`-tags crash`) kills real worker
+processes at the `crashpoint.Worker*` points: `WorkerAfterClaim`, `WorkerBeforeDispatch`,
+`WorkerAfterDispatch`, `WorkerBeforeComplete`, `WorkerAfterComplete`, `WorkerBefore/AfterCompletionBatch` and
+`WorkerBefore/AfterRetrySchedule`, and `TestRunCostKilledAfterResult` covers the cost debt. Models:
+`specs/moves` (the coalescer and the batch statement), `specs/drain`, `specs/claim`, `specs/gatepark`,
+`specs/webhookbreaker`, `specs/runcost`, `specs/runs`. Scenario ID prefix: `RUNS` (and `DUR`).
+
+## Changing it
+
+A change to the move, the fence or the batch changes `specs/moves` and `specs/runs`; one to the drain order
+changes `specs/drain`. A new guard goes in `checkEndpointGuards` before the bulkhead slot, not after the run
+is `running`. Reuse these patterns; do not fork dispatch for a new mode.
+
+What not to do: do not write a run's state without the claim; do not hold a window longer than 5 ms or add a
+goroutine to the coalescer; do not write subscription deliveries here; do not call `usage` or the cost ledger
+from the completion path beyond `RunCostRecorder`; and do not change the shutdown order (stop claiming, finish the
+pool, write held completions, then close the pools) without `specs/drain`.

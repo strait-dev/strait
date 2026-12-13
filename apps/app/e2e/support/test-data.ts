@@ -60,9 +60,20 @@ export class TestDataFactory {
     return job;
   }
 
+  /**
+   * A failing endpoint of its own. Strait scores endpoint health per URL and
+   * holds runs for an endpoint whose score drops, so jobs that fail on purpose
+   * must not share a URL with the jobs that are expected to run.
+   */
+  private failingEndpoint(prefix: string) {
+    return this.api.fakeEndpoint(
+      `/status/400?name=${encodeURIComponent(this.name(prefix))}`
+    );
+  }
+
   async failedJobRun(prefix: string) {
     const job = await this.job(prefix, {
-      endpoint_url: this.api.fakeEndpoint("/status/400"),
+      endpoint_url: this.failingEndpoint(prefix),
       max_attempts: 1,
       timeout_secs: 5,
     });
@@ -73,7 +84,7 @@ export class TestDataFactory {
 
   async deadLetterRun(prefix: string) {
     const job = await this.job(prefix, {
-      endpoint_url: this.api.fakeEndpoint("/status/400"),
+      endpoint_url: this.failingEndpoint(prefix),
       max_attempts: 1,
       timeout_secs: 5,
     });

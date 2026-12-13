@@ -2,7 +2,7 @@ package store
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,15 +20,15 @@ type ctxTxKey struct{}
 // app.current_project_id on it, and every subsequent query inside the
 // request runs on the same tx and therefore sees the same session variable.
 func ContextWithTx(ctx context.Context, tx pgx.Tx) context.Context {
-	return context.WithValue(ctx, ctxTxKey{}, tx)
+	return bindTx(ctx, tx, nil)
 }
 
 type withoutTxContext struct {
-	context.Context
+	context.Context //nolint:containedctx // The type is itself a context that wraps one.
 }
 
 func (c withoutTxContext) Value(key any) any {
-	if key == (ctxTxKey{}) {
+	if key == (ctxTxKey{}) || key == (readScopeKey{}) {
 		return nil
 	}
 	return c.Context.Value(key)
@@ -36,7 +36,7 @@ func (c withoutTxContext) Value(key any) any {
 
 // ContextWithoutTx returns a context that preserves cancellation, deadlines,
 // and all non-store values from ctx while hiding any transaction installed by
-// ContextWithTx. Use it for detached background work that must outlive an
+// ContextWithTx and any read scope. Use it for detached background work that must outlive an
 // HTTP request transaction, such as best-effort cleanup after a panic.
 func ContextWithoutTx(ctx context.Context) context.Context {
 	return withoutTxContext{Context: ctx}
@@ -46,15 +46,30 @@ func ContextWithoutTx(ctx context.Context) context.Context {
 // or nil/false if none was set. Exported so middleware and tests can inspect
 // the bound transaction without reaching into the store package internals.
 func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
-	tx, ok := ctx.Value(ctxTxKey{}).(pgx.Tx)
-	return tx, ok
+	bound, ok := ctx.Value(ctxTxKey{}).(ctxTx)
+	return bound.tx, ok
+}
+
+// WithSavepoint runs fn on a savepoint of tx, which fn also gets on its context.
+// An error from fn undoes only what fn wrote and leaves tx usable.
+func WithSavepoint(ctx context.Context, tx pgx.Tx, fn func(context.Context, DBTX) error) error {
+	var end *TxEnd
+	err := pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+		var spCtx context.Context
+		spCtx, end = contextWithSavepoint(ctx, savepoint)
+		return fn(spCtx, savepoint)
+	})
+	if err == nil {
+		end.Committed(ctx)
+	}
+	return err
 }
 
 // ctxAwareDBTX wraps a pool-level DBTX and transparently routes each call
-// through the transaction in the context when one is present. Store methods
+// through the transaction in the context when one is present, and otherwise
+// behind the project setting of the context's read scope. Store methods
 // continue to invoke q.db.Exec/Query/QueryRow unchanged; the wrapper picks
-// the correct target at call time based on whether the ambient context has
-// a bound transaction.
+// the correct target at call time.
 //
 // This is the mechanism that makes Postgres RLS actually enforce tenant
 // isolation under a connection pool. Without it, SetProjectContext's
@@ -68,12 +83,18 @@ func (c *ctxAwareDBTX) Exec(ctx context.Context, sql string, arguments ...any) (
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.Exec(ctx, sql, arguments...)
 	}
+	if scope, ok := readScopeFromContext(ctx); ok {
+		return scope.exec(ctx, scope.on(c.pool), sql, arguments)
+	}
 	return c.pool.Exec(ctx, sql, arguments...)
 }
 
 func (c *ctxAwareDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.Query(ctx, sql, args...)
+	}
+	if scope, ok := readScopeFromContext(ctx); ok {
+		return scope.query(ctx, scope.on(c.pool), sql, args)
 	}
 	return c.pool.Query(ctx, sql, args...)
 }
@@ -82,16 +103,39 @@ func (c *ctxAwareDBTX) QueryRow(ctx context.Context, sql string, args ...any) pg
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.QueryRow(ctx, sql, args...)
 	}
+	if scope, ok := readScopeFromContext(ctx); ok {
+		return scope.queryRow(ctx, scope.on(c.pool), sql, args)
+	}
 	return c.pool.QueryRow(ctx, sql, args...)
+}
+
+// SendBatch routes a batch as the other statements are routed.
+func (c *ctxAwareDBTX) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	if tx, ok := TxFromContext(ctx); ok {
+		return tx.SendBatch(ctx, batch)
+	}
+	sender, ok := c.pool.(batchSender)
+	if !ok {
+		return failedBatch{err: errCannotBind}
+	}
+	return sender.SendBatch(ctx, batch)
 }
 
 func (c *ctxAwareDBTX) Begin(ctx context.Context) (pgx.Tx, error) {
 	if tx, ok := TxFromContext(ctx); ok {
 		return tx.Begin(ctx)
 	}
-	beginner, ok := c.pool.(TxBeginner)
+	pool := c.pool
+	scope, scoped := readScopeFromContext(ctx)
+	if scoped {
+		pool = scope.on(pool)
+	}
+	beginner, ok := pool.(TxBeginner)
 	if !ok {
-		return nil, fmt.Errorf("underlying db does not support transactions")
+		return nil, noTxSupportError("begin")
+	}
+	if scoped {
+		return scope.begin(ctx, pool, beginner.Begin)
 	}
 	return beginner.Begin(ctx)
 }
@@ -99,15 +143,35 @@ func (c *ctxAwareDBTX) Begin(ctx context.Context) (pgx.Tx, error) {
 func (c *ctxAwareDBTX) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
 	if tx, ok := TxFromContext(ctx); ok {
 		if opts != (pgx.TxOptions{}) {
-			return nil, fmt.Errorf("nested transactions do not support custom transaction options")
+			return nil, errors.New("nested transactions do not support custom transaction options")
 		}
 		return tx.Begin(ctx)
 	}
-	beginner, ok := c.pool.(TxBeginnerOptions)
+	pool := c.pool
+	scope, scoped := readScopeFromContext(ctx)
+	if scoped {
+		pool = scope.on(pool)
+	}
+	beginner, ok := pool.(TxBeginnerOptions)
 	if !ok {
-		return nil, fmt.Errorf("underlying db does not support transaction options")
+		return nil, noTxSupportError("begin with options")
+	}
+	if scoped {
+		return scope.begin(ctx, pool, func(ctx context.Context) (pgx.Tx, error) { return beginner.BeginTx(ctx, opts) })
 	}
 	return beginner.BeginTx(ctx, opts)
+}
+
+func (c *ctxAwareDBTX) deferStatement(ctx context.Context, stmt Deferred) (bool, error) {
+	tx, ok := TxFromContext(ctx)
+	if !ok {
+		return false, nil
+	}
+	inner, ok := tx.(deferrer)
+	if !ok {
+		return false, nil
+	}
+	return inner.deferStatement(ctx, stmt)
 }
 
 // NewWithContextRouting constructs a Queries whose underlying DBTX routes

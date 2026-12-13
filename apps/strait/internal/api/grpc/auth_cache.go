@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"strait/internal/apikeycache"
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/redis/go-redis/v9"
 )
 
 const grpcAPIKeyAuthCacheNamespace = apikeycache.Namespace
@@ -23,30 +23,7 @@ func newCachedAPIKeyResolver(client redis.Cmdable, ttl time.Duration, fallback a
 	if client == nil || ttl <= 0 || fallback == nil {
 		return fallback
 	}
-	l2 := straitcache.NewRedisL2[string, *domain.APIKey](straitcache.RedisL2Config[string, *domain.APIKey]{
-		Client:    client,
-		Namespace: grpcAPIKeyAuthCacheNamespace,
-	})
-	return &cachedAPIKeyResolver{
-		fallback: fallback,
-		tier: straitcache.NewTier[string, *domain.APIKey](straitcache.TierConfig[string, *domain.APIKey]{
-			Name:           grpcAPIKeyAuthCacheNamespace,
-			L2:             l2,
-			Consistency:    straitcache.Strong,
-			MaximumSize:    50_000,
-			TTL:            ttl,
-			TTLJitter:      0.1,
-			RefreshAfter:   apikeycache.RefreshAfter(ttl),
-			EnableNegative: true,
-			DisableL1:      true,
-			Clone:          apikeycache.Clone,
-			Sanitize:       apikeycache.Sanitize,
-		}),
-	}
-}
-
-func (r *cachedAPIKeyResolver) cacheEnabled() bool {
-	return r != nil && r.tier != nil
+	return &cachedAPIKeyResolver{fallback: fallback, tier: apikeycache.NewTier(client, ttl)}
 }
 
 func (r *cachedAPIKeyResolver) LookupAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error) {
@@ -65,4 +42,8 @@ func (r *cachedAPIKeyResolver) LookupAPIKeyByHash(ctx context.Context, keyHash s
 		return nil, err
 	}
 	return got.Value, nil
+}
+
+func (r *cachedAPIKeyResolver) cacheEnabled() bool {
+	return r != nil && r.tier != nil
 }

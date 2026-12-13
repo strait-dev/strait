@@ -5,22 +5,56 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
 	"strconv"
-	"time"
-
-	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
+	"strait/internal/notification"
+	"strait/internal/store"
+	"strait/internal/usage"
 )
 
-func validateNotificationChannelConfig(channelType string, config json.RawMessage) error {
+// emailChannelTransportConfigured reports whether the server can send email.
+// An email channel is accepted only then, so a delivery is never queued for a
+// channel that cannot send.
+func (s *Server) emailChannelTransportConfigured() bool {
+	return s.config != nil && s.config.ResendAPIKey != ""
+}
+
+func (s *Server) validateNotificationChannel(ctx context.Context, channelType string, config json.RawMessage) error {
+	if channelType == domain.ChannelTypeEmail && !s.emailChannelTransportConfigured() {
+		return notification.ErrEmailTransportNotConfigured
+	}
+	return s.validateNotificationChannelConfig(ctx, channelType, config)
+}
+
+func validateEmailChannelConfig(parsed map[string]any) error {
+	raw, ok := parsed["to"]
+	if !ok {
+		return errors.New("to is required in config")
+	}
+	to, ok := raw.(string)
+	if !ok || to == "" {
+		return errors.New("to must be a non-empty string")
+	}
+	addr, err := mail.ParseAddress(to)
+	if err != nil || addr.Address != to {
+		return errors.New("to must be a plain email address")
+	}
+	return nil
+}
+
+func (s *Server) validateNotificationChannelConfig(ctx context.Context, channelType string, config json.RawMessage) error {
 	var parsed map[string]any
 	if err := json.Unmarshal(config, &parsed); err != nil {
 		return fmt.Errorf("invalid config JSON: %w", err)
 	}
 	var urlField string
 	switch channelType {
+	case domain.ChannelTypeEmail:
+		return validateEmailChannelConfig(parsed)
 	case domain.ChannelTypeSlack, domain.ChannelTypeDiscord:
 		urlField = "webhook_url"
 	case domain.ChannelTypeWebhook:
@@ -36,11 +70,11 @@ func validateNotificationChannelConfig(channelType string, config json.RawMessag
 	if !ok || urlStr == "" {
 		return fmt.Errorf("%s must be a non-empty string", urlField)
 	}
-	return validateURL(urlStr)
+	return s.validateURL(ctx, urlStr)
 }
 
 type CreateNotificationChannelRequest struct {
-	ChannelType string          `json:"channel_type" validate:"required,oneof=slack discord webhook"`
+	ChannelType string          `json:"channel_type" validate:"required,oneof=slack discord webhook email"`
 	Name        string          `json:"name" validate:"required,max=255"`
 	Config      json.RawMessage `json:"config" validate:"required"`
 	Enabled     *bool           `json:"enabled,omitempty"`
@@ -100,9 +134,6 @@ func redactNotificationChannelList(in []domain.NotificationChannel) []domain.Not
 
 func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *CreateNotificationChannelInput) (*CreateNotificationChannelOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	enabled := true
 	if req.Enabled != nil {
 		enabled = *req.Enabled
@@ -111,50 +142,41 @@ func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *Cre
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := validateNotificationChannelConfig(req.ChannelType, req.Config); err != nil {
+	if err := s.validateNotificationChannel(ctx, req.ChannelType, req.Config); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	maxChannels, displayName, err := s.resolveNotificationChannelCreateLimit(ctx, projectID)
-	if err != nil {
+	ch := &domain.NotificationChannel{ProjectID: projectID, ChannelType: req.ChannelType, Name: req.Name, Config: req.Config, Enabled: enabled}
+	if err := s.admitCreate(ctx, projectID, usage.LimitChannels); err != nil {
 		return nil, err
 	}
-	ch := &domain.NotificationChannel{ProjectID: projectID, ChannelType: req.ChannelType, Name: req.Name, Config: req.Config, Enabled: enabled}
-	var createErr error
-	if creator, ok := s.store.(notificationChannelProjectLimitCreator); ok {
-		createErr = creator.CreateNotificationChannelWithProjectLimit(ctx, ch, maxChannels)
-	} else {
-		if err := s.checkNotificationChannelLimit(ctx, projectID); err != nil {
-			return nil, err
-		}
-		createErr = s.store.CreateNotificationChannel(ctx, ch)
-	}
-	if createErr != nil {
-		if errors.Is(createErr, store.ErrNotificationChannelLimitExceeded) {
-			return nil, huma.Error400BadRequest(
-				fmt.Sprintf("Your %s plan allows %d notification channels per project. Upgrade at /settings/billing", displayName, maxChannels),
-			)
-		}
-		return nil, huma.Error500InternalServerError("failed to create notification channel")
+	if err := s.notificationChannelStore().CreateNotificationChannel(ctx, ch); err != nil {
+		return nil, internalError("failed to create notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelCreated, "notification_channel", ch.ID, map[string]any{
-		"name":         ch.Name,
+		fieldName:      ch.Name,
 		"channel_type": ch.ChannelType,
-		"enabled":      ch.Enabled,
+		fieldEnabled:   ch.Enabled,
 	})
 	return &CreateNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
 }
 
-type ListNotificationChannelsInput struct{}
-type ListNotificationChannelsOutput struct{ Body []domain.NotificationChannel }
+type (
+	ListNotificationChannelsInput  struct{}
+	ListNotificationChannelsOutput struct{ Body []domain.NotificationChannel }
+)
 
 func (s *Server) handleListNotificationChannels(ctx context.Context, _ *ListNotificationChannelsInput) (*ListNotificationChannelsOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	channels, err := s.store.ListNotificationChannels(ctx, projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list notification channels")
+		return nil, err
+	}
+	channels, err := s.notificationChannelStore().ListNotificationChannelsScoped(ctx, scope)
+	if err != nil {
+		return nil, internalError("failed to list notification channels", err)
 	}
 	return &ListNotificationChannelsOutput{Body: redactNotificationChannelList(channels)}, nil
 }
@@ -172,12 +194,16 @@ func (s *Server) handleGetNotificationChannel(ctx context.Context, input *GetNot
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	ch, err := s.store.GetNotificationChannel(ctx, input.ChannelID, projectID)
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	ch, err := s.notificationChannelStore().GetNotificationChannelScoped(ctx, scope, input.ChannelID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get notification channel")
+		return nil, internalError("failed to get notification channel", err)
 	}
 	return &GetNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
 }
@@ -196,56 +222,56 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	ch, err := s.store.GetNotificationChannel(ctx, input.ChannelID, projectID)
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	ch, err := s.notificationChannelStore().GetNotificationChannelScoped(ctx, scope, input.ChannelID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get notification channel")
+		return nil, internalError("failed to get notification channel", err)
 	}
 	req := input.Body
-	if req.Name != nil {
-		ch.Name = *req.Name
-	}
-	if req.ChannelType != nil {
-		ch.ChannelType = *req.ChannelType
-	}
-	if req.Config != nil {
-		ch.Config = *req.Config
-	}
-	if req.Enabled != nil {
-		ch.Enabled = *req.Enabled
-	}
+	setIfGiven(&ch.Name, req.Name)
+	setIfGiven(&ch.ChannelType, req.ChannelType)
+	setIfGiven(&ch.Config, req.Config)
+	setIfGiven(&ch.Enabled, req.Enabled)
 	if req.Config != nil || req.ChannelType != nil {
-		if err := validateNotificationChannelConfig(ch.ChannelType, ch.Config); err != nil {
+		if err := s.validateNotificationChannel(ctx, ch.ChannelType, ch.Config); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
 	}
-	if err := s.store.UpdateNotificationChannel(ctx, ch); err != nil {
+	if err := s.notificationChannelStore().UpdateNotificationChannelScoped(ctx, scope, ch); err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update notification channel")
-	}
-	changedFields := make([]string, 0, 4)
-	if req.Name != nil {
-		changedFields = append(changedFields, "name")
-	}
-	if req.ChannelType != nil {
-		changedFields = append(changedFields, "channel_type")
-	}
-	if req.Config != nil {
-		changedFields = append(changedFields, "config")
-	}
-	if req.Enabled != nil {
-		changedFields = append(changedFields, "enabled")
+		return nil, internalError("failed to update notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelUpdated, "notification_channel", ch.ID, map[string]any{
-		"name":           ch.Name,
-		"channel_type":   ch.ChannelType,
-		"changed_fields": changedFields,
+		fieldName:          ch.Name,
+		"channel_type":     ch.ChannelType,
+		fieldChangedFields: changedChannelFields(&req),
 	})
 	return &UpdateNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
+}
+
+func changedChannelFields(req *UpdateNotificationChannelRequest) []string {
+	changed := make([]string, 0, 4)
+	if req.Name != nil {
+		changed = append(changed, fieldName)
+	}
+	if req.ChannelType != nil {
+		changed = append(changed, "channel_type")
+	}
+	if req.Config != nil {
+		changed = append(changed, "config")
+	}
+	if req.Enabled != nil {
+		changed = append(changed, fieldEnabled)
+	}
+	return changed
 }
 
 type DeleteNotificationChannelInput struct {
@@ -260,14 +286,18 @@ func (s *Server) handleDeleteNotificationChannel(ctx context.Context, input *Del
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.store.DeleteNotificationChannel(ctx, input.ChannelID, projectID); err != nil {
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.notificationChannelStore().DeleteNotificationChannelScoped(ctx, scope, input.ChannelID); err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete notification channel")
+		return nil, internalError("failed to delete notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelDeleted, "notification_channel", input.ChannelID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type ListNotificationDeliveriesInput struct {
@@ -287,15 +317,26 @@ func (s *Server) handleListNotificationDeliveries(ctx context.Context, input *Li
 			limit = parsed
 		}
 	}
-	var cursor *time.Time
+	var cursor *domain.PageCursor
 	if input.Cursor != "" {
-		if t, err := time.Parse(time.RFC3339Nano, input.Cursor); err == nil {
-			cursor = &t
+		if parsed, err := domain.ParsePageCursor(input.Cursor); err == nil {
+			cursor = &parsed
 		}
 	}
-	deliveries, err := s.store.ListNotificationDeliveries(ctx, projectID, limit, cursor)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list notification deliveries")
+		return nil, err
+	}
+	deliveries, err := s.notificationChannelStore().ListNotificationDeliveriesScoped(ctx, scope, limit, cursor)
+	if err != nil {
+		return nil, internalError("failed to list notification deliveries", err)
 	}
 	return &ListNotificationDeliveriesOutput{Body: deliveries}, nil
+}
+
+// setIfGiven puts an update's field on the target when the request carries one.
+func setIfGiven[T any](field, given *T) {
+	if given != nil {
+		*field = *given
+	}
 }

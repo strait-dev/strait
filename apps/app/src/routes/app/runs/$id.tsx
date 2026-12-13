@@ -70,37 +70,43 @@ import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { formatDuration } from "@/lib/format";
 import { AlertCircleIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/runs/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await Promise.all([
-      context.queryClient.ensureQueryData(runQueryOptions(params.id)),
-      context.queryClient
-        .prefetchQuery(runEventsQueryOptions(params.id))
-        .catch(() => undefined),
-    ]);
+    await loadEntityOrNotFound(
+      params.id,
+      () => context.queryClient.ensureQueryData(runQueryOptions(params.id)),
+      () => context.queryClient.prefetchQuery(runEventsQueryOptions(params.id))
+    );
     return { session };
   },
   head: () => ({ meta: seo({ title: "Run details" }) }),
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
+  notFoundComponent: () => (
+    <Shell>
+      <EntityNotFound backTo="/app/runs" entity="Run" />
+    </Shell>
+  ),
   component: RunDetailPage,
 });
 
 const FAILED_STATUSES: ReadonlySet<RunStatus> = new Set([
   "failed",
-  "crashed",
-  "system_failed",
   "timed_out",
+  "dead_letter",
 ]);
 
 const ACTIVE_STATUSES: ReadonlySet<RunStatus> = new Set([
-  "executing",
+  "scheduled",
   "queued",
+  "running",
   "waiting",
+  "paused",
 ]);
 
 const LEVEL_FILTERS = ["all", "error", "warn", "info", "debug"] as const;
@@ -258,7 +264,7 @@ function RunDetailPage() {
         <Alert className="mb-6" variant="destructive">
           <HugeiconsIcon icon={AlertCircleIcon} size={20} />
           <AlertTitle className="text-base">
-            {run.error_class ?? "Run failed"}
+            {run.failure_reason ?? "Run failed"}
           </AlertTitle>
           <AlertDescription className="mt-1 font-mono text-sm">
             {run.error}
@@ -266,7 +272,7 @@ function RunDetailPage() {
         </Alert>
       )}
 
-      {/* Execution trace — above the fold */}
+      {/* Execution trace, above the fold */}
       {run.execution_trace && (
         <Card className="mb-6">
           <CardHeader>
@@ -286,7 +292,7 @@ function RunDetailPage() {
         </Card>
       )}
 
-      {/* What happened — horizontal timeline */}
+      {/* What happened: horizontal timeline */}
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>What happened</CardTitle>
@@ -410,7 +416,7 @@ function RunTimeline({ run }: { run: JobRun }) {
               <TimelineSeparator />
               <TimelineIndicator />
               <TimelineDate dateTime={step.at ?? undefined}>
-                {step.at ? formatTimelineTimestamp(step.at) : "—"}
+                {step.at ? formatTimelineTimestamp(step.at) : "-"}
               </TimelineDate>
             </TimelineHeader>
             <TimelineTitle>{step.label}</TimelineTitle>

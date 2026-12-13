@@ -9,7 +9,6 @@ test.describe("Organization operations", () => {
 
   test("renders the primary organization settings tabs", async ({ page }) => {
     await expect(page.getByRole("tab", { name: "Organization" })).toBeVisible();
-    await expect(page.getByRole("tab", { name: "Subscription" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "API Keys" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Team" })).toBeVisible();
   });

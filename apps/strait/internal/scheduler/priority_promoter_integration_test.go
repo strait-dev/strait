@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/scheduler"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/scheduler"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 type promoterEnqueuer interface {
@@ -37,7 +37,7 @@ func createJobAndQueuedRuns(t *testing.T, st *store.Queries, q promoterEnqueuer,
 	ctx := context.Background()
 	job := &domain.Job{
 		ID:          uuid.Must(uuid.NewV7()).String(),
-		ProjectID:   "promoter-test-" + uuid.Must(uuid.NewV7()).String(),
+		ProjectID:   testutil.ID("promoter-test-" + uuid.Must(uuid.NewV7()).String()),
 		Name:        "promoter-job",
 		Slug:        "promoter-job-" + uuid.Must(uuid.NewV7()).String()[:8],
 		EndpointURL: "https://example.com/x",
@@ -74,10 +74,9 @@ func TestPriorityPromoter_PromotesAgedRuns(t *testing.T) {
 	// Backdate the rows so they are older than the threshold.
 	for _, r := range runs {
 		_, err := tdb.Pool.Exec(ctx, `
-			UPDATE job_runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1
+			UPDATE runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1
 		`, r.ID)
 		require.NoError(t, err)
-
 	}
 
 	p := scheduler.NewPriorityPromoter(tdb.Pool, scheduler.PriorityPromoterConfig{
@@ -90,65 +89,19 @@ func TestPriorityPromoter_PromotesAgedRuns(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(runCtx)
+		p.Job().Run(runCtx)
 		close(done)
 	})
 	time.Sleep(100 * time.Millisecond)
 	cancel()
 	<-done
 
-	var maxStatePriority int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_run_state WHERE job_id = $1`,
-
-			runs[0].JobID).Scan(
-		&maxStatePriority))
-	assert.EqualValues(t, 10, maxStatePriority)
-
-	var maxReadPriority int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `
-		SELECT MAX(priority)
-		FROM job_run_read_state
-		WHERE job_id = $1`,
-
-			runs[0].
-				JobID).Scan(&maxReadPriority))
-	assert.EqualValues(t, 11, maxReadPriority)
-
-	var maxLedgerPriority int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_runs WHERE job_id = $1`,
-
-			runs[0].JobID).Scan(&maxLedgerPriority))
-	assert.EqualValues(t, 10, maxLedgerPriority)
-
-	var priorityEvents int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `
-		SELECT COUNT(*)
-		FROM job_run_priority_events e
-		JOIN job_runs jr ON jr.id = e.run_id
-		WHERE jr.job_id = $1`,
-
-			runs[0].JobID).Scan(&priorityEvents))
-	assert.Equal(t, len(runs),
-		priorityEvents,
-	)
-
-	var maxClaimPri int
-	require.NoError(t, tdb.Pool.
-		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_run_queue WHERE job_id = $1`,
-
-			runs[0].JobID).Scan(
-		&maxClaimPri))
-	assert.EqualValues(t, 10, maxClaimPri)
-
+	var minPriority, maxPriority int
+	require.NoError(t, tdb.Pool.QueryRow(ctx,
+		`SELECT MIN(priority), MAX(priority) FROM runs WHERE definition_id = $1`, runs[0].JobID,
+	).Scan(&minPriority, &maxPriority))
+	assert.Equal(t, 11, minPriority)
+	assert.Equal(t, 11, maxPriority)
 }
 
 func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
@@ -160,9 +113,8 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 	runs := createJobAndQueuedRuns(t, st, q, 3, 1000, 0)
 	// Backdate them.
 	for _, r := range runs {
-		_, err := tdb.Pool.Exec(ctx, `UPDATE job_runs SET created_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
+		_, err := tdb.Pool.Exec(ctx, `UPDATE runs SET created_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
 		require.NoError(t, err)
-
 	}
 
 	p := scheduler.NewPriorityPromoter(tdb.Pool, scheduler.PriorityPromoterConfig{
@@ -173,7 +125,7 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(runCtx)
+		p.Job().Run(runCtx)
 		close(done)
 	})
 	time.Sleep(100 * time.Millisecond)
@@ -183,12 +135,11 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 	var maxPri int
 	require.NoError(t, tdb.Pool.
 		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_run_read_state WHERE job_id = $1`,
+			ctx, `SELECT MAX(priority) FROM runs WHERE definition_id = $1`,
 
 			runs[0].JobID).
 		Scan(&maxPri))
-	assert.EqualValues(t, 1000, maxPri)
-
+	assert.Equal(t, 1000, maxPri)
 }
 
 func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
@@ -207,7 +158,7 @@ func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(runCtx)
+		p.Job().Run(runCtx)
 		close(done)
 	})
 	time.Sleep(100 * time.Millisecond)
@@ -217,12 +168,11 @@ func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
 	var maxPri int
 	require.NoError(t, tdb.Pool.
 		QueryRow(
-			ctx, `SELECT MAX(priority) FROM job_run_read_state WHERE job_id = $1`,
+			ctx, `SELECT MAX(priority) FROM runs WHERE definition_id = $1`,
 
 			runs[0].JobID).
 		Scan(&maxPri))
-	assert.EqualValues(t, 10, maxPri)
-
+	assert.Equal(t, 10, maxPri)
 }
 
 func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
@@ -238,7 +188,7 @@ func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
 	// Rather than reusing, just create another job to keep isolation clean.
 	oldRuns := createJobAndQueuedRuns(t, st, q, 1, 1, 0)
 	// Backdate the low-priority one.
-	_, err := tdb.Pool.Exec(ctx, `UPDATE job_runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, oldRuns[0].ID)
+	_, err := tdb.Pool.Exec(ctx, `UPDATE runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, oldRuns[0].ID)
 	require.NoError(t, err)
 
 	// Run the promoter enough times to bump the low-priority run above the
@@ -254,7 +204,7 @@ func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(runCtx)
+		p.Job().Run(runCtx)
 		close(done)
 	})
 
@@ -263,7 +213,7 @@ func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
 		var pri int
 		require.NoError(t, tdb.Pool.
 			QueryRow(
-				ctx, `SELECT priority FROM job_run_read_state WHERE run_id = $1`,
+				ctx, `SELECT priority FROM runs WHERE id = $1`,
 
 				oldRuns[0].ID).Scan(
 			&pri))
@@ -278,4 +228,38 @@ func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
 	require.Fail(t,
 
 		"starved run did not get promoted above high-priority runs in time")
+}
+
+// TestPriorityPromoter_MovesParkedRuns pins that a parked run is released in the
+// order of its promoted priority.
+func TestPriorityPromoter_MovesParkedRuns(t *testing.T) {
+	tdb, st, q := setupForPromoter(t)
+	ctx := context.Background()
+	runs := createJobAndQueuedRuns(t, st, q, 1, 3, 0)
+	run := runs[0]
+	_, err := tdb.Pool.Exec(ctx, `UPDATE runs SET created_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, run.ID)
+	require.NoError(t, err)
+	_, err = tdb.Pool.Exec(ctx, `
+		INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation,
+		                        priority, run_created_at, queue_name, payload)
+		SELECT id, project_id, definition_id, '', ready_generation, priority, created_at, 'q', '{}'
+		FROM runs WHERE id = $1`, run.ID)
+	require.NoError(t, err)
+	promoter := scheduler.NewPriorityPromoter(tdb.Pool, scheduler.PriorityPromoterConfig{
+		AgeThreshold: time.Minute, MaxPriority: 10, BatchLimit: 10, Interval: 10 * time.Millisecond,
+	})
+	runCtx, cancel := context.WithCancel(ctx)
+	var wg conc.WaitGroup
+	wg.Go(func() { promoter.Job().Run(runCtx) })
+	defer wg.Wait()
+	defer cancel()
+
+	require.Eventually(t, func() bool { return promoter.RowsPromoted() >= 7 }, 5*time.Second, 10*time.Millisecond)
+
+	var stored, parked int
+	require.NoError(t, tdb.Pool.QueryRow(ctx, `
+		SELECT r.priority, p.priority FROM runs r JOIN run_parked p ON p.run_id = r.id WHERE r.id = $1`,
+		run.ID).Scan(&stored, &parked))
+	assert.Equal(t, 10, stored)
+	assert.Equal(t, 10, parked)
 }

@@ -3,14 +3,18 @@ package workflow
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
 
-	"strait/internal/domain"
-
+	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 // StageNotifier sends notifications on step state transitions.
@@ -20,7 +24,7 @@ type StageNotifier struct {
 }
 
 type stageNotifierStore interface {
-	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
+	ListEnabledNotificationChannelsScoped(ctx context.Context, scope storepkg.ProjectScope) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 }
 
@@ -45,15 +49,8 @@ func (n *StageNotifier) NotifyStepTransition(
 		return
 	}
 
-	var eventType string
-	switch newStatus {
-	case domain.StepCompleted:
-		eventType = "step.completed"
-	case domain.StepFailed:
-		eventType = "step.failed"
-	case domain.StepSkipped:
-		eventType = "step.skipped"
-	default:
+	eventType, ok := stageEventType(newStatus)
+	if !ok {
 		return
 	}
 
@@ -66,21 +63,19 @@ func (n *StageNotifier) NotifyStepTransition(
 		return
 	}
 
-	shouldNotify := false
-	switch newStatus { //nolint:exhaustive // only terminal states trigger notifications.
-	case domain.StepCompleted:
-		shouldNotify = cfg.OnComplete
-	case domain.StepFailed:
-		shouldNotify = cfg.OnFailure
-	case domain.StepSkipped:
-		shouldNotify = cfg.OnSkipped
-	}
-
-	if !shouldNotify {
+	if !stageNotificationWanted(cfg, newStatus) {
 		return
 	}
 
-	channels, err := n.store.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
+	scope, err := projectScopeOf(wfRun.ProjectID)
+	if err != nil {
+		n.logger.Warn("failed to scope notification channels for stage notification",
+			"project_id", wfRun.ProjectID,
+			"error", err,
+		)
+		return
+	}
+	channels, err := n.store.ListEnabledNotificationChannelsScoped(ctx, scope)
 	if err != nil {
 		n.logger.Warn("failed to list notification channels for stage notification",
 			"project_id", wfRun.ProjectID,
@@ -89,16 +84,29 @@ func (n *StageNotifier) NotifyStepTransition(
 		return
 	}
 
+	channels = lo.Filter(channels, func(ch domain.NotificationChannel, _ int) bool { return ch.Receives(wfRun.EnvironmentID) })
 	if len(channels) == 0 {
 		return
 	}
 
 	payload, _ := marshalStageNotificationPayload(wfRun.WorkflowID, wfRun.ID, step.StepRef, stepRun.ID, string(newStatus), time.Now().UTC())
 
-	for _, ch := range channels {
+	n.deliver(ctx, channels, eventType, wfRun.ProjectID, step.StepRef, newStatus, payload)
+}
+
+// deliver queues one delivery per channel and logs each that fails.
+func (n *StageNotifier) deliver(
+	ctx context.Context,
+	channels []domain.NotificationChannel,
+	eventType, projectID, stepRef string,
+	status domain.StepRunStatus,
+	payload []byte,
+) {
+	for i := range channels {
+		ch := &channels[i]
 		delivery := &domain.NotificationDelivery{
 			ChannelID:   ch.ID,
-			ProjectID:   wfRun.ProjectID,
+			ProjectID:   projectID,
 			EventType:   eventType,
 			Payload:     payload,
 			Status:      "pending",
@@ -108,30 +116,58 @@ func (n *StageNotifier) NotifyStepTransition(
 			n.logger.Warn("failed to create stage notification delivery",
 				"channel_id", ch.ID,
 				"event_type", eventType,
-				"step_ref", step.StepRef,
+				"step_ref", stepRef,
 				"error", createErr,
 			)
 		}
 	}
 
 	n.logger.Info("stage notification enqueued",
-		"step_ref", step.StepRef,
-		"status", string(newStatus),
+		"step_ref", stepRef,
+		"status", string(status),
 		"event_type", eventType,
 		"channels", strconv.Itoa(len(channels)),
 	)
 }
 
+// stageEventType names the event of a step status. Only a step that ended by
+// completing, failing or being skipped has one.
+func stageEventType(status domain.StepRunStatus) (string, bool) {
+	switch status {
+	case domain.StepCompleted:
+		return "step.completed", true
+	case domain.StepFailed:
+		return "step.failed", true
+	case domain.StepSkipped:
+		return "step.skipped", true
+	default:
+		return "", false
+	}
+}
+
+func stageNotificationWanted(cfg domain.StageNotificationConfig, status domain.StepRunStatus) bool {
+	switch status {
+	case domain.StepCompleted:
+		return cfg.OnComplete
+	case domain.StepFailed:
+		return cfg.OnFailure
+	case domain.StepSkipped:
+		return cfg.OnSkipped
+	default:
+		return false
+	}
+}
+
 func parseStageNotificationConfig(raw []byte) (domain.StageNotificationConfig, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return domain.StageNotificationConfig{}, fmt.Errorf("empty stage notification config")
+		return domain.StageNotificationConfig{}, errors.New("empty stage notification config")
 	}
 	if bytes.Equal(trimmed, []byte("null")) {
 		return domain.StageNotificationConfig{}, nil
 	}
 	if trimmed[0] != '{' || !gjson.ValidBytes(trimmed) {
-		return domain.StageNotificationConfig{}, fmt.Errorf("invalid stage notification config")
+		return domain.StageNotificationConfig{}, errors.New("invalid stage notification config")
 	}
 
 	onComplete, err := stageNotificationBool(trimmed, "on_complete")
@@ -168,27 +204,22 @@ func stageNotificationBool(raw []byte, field string) (bool, error) {
 	}
 }
 
-func marshalStageNotificationPayload(workflowID, workflowRunID, stepRef, stepRunID, status string, triggeredAt time.Time) ([]byte, error) {
-	out := make([]byte, 0, 120+len(workflowID)+len(workflowRunID)+len(stepRef)+len(stepRunID)+len(status))
-	out = append(out, `{"workflow_id":`...)
-	out = strconv.AppendQuote(out, workflowID)
-	out = append(out, `,"workflow_run_id":`...)
-	out = strconv.AppendQuote(out, workflowRunID)
-	out = append(out, `,"step_ref":`...)
-	out = strconv.AppendQuote(out, stepRef)
-	out = append(out, `,"step_run_id":`...)
-	out = strconv.AppendQuote(out, stepRunID)
-	out = append(out, `,"status":`...)
-	out = strconv.AppendQuote(out, status)
-	out = append(out, `,"triggered_at":`...)
-	out = appendStageNotificationJSONTime(out, triggeredAt)
-	out = append(out, '}')
-	return out, nil
+type stageNotificationPayload struct {
+	WorkflowID    string `json:"workflow_id"`
+	WorkflowRunID string `json:"workflow_run_id"`
+	StepRef       string `json:"step_ref"`
+	StepRunID     string `json:"step_run_id"`
+	Status        string `json:"status"`
+	TriggeredAt   string `json:"triggered_at"`
 }
 
-func appendStageNotificationJSONTime(out []byte, triggeredAt time.Time) []byte {
-	out = append(out, '"')
-	out = triggeredAt.AppendFormat(out, time.RFC3339)
-	out = append(out, '"')
-	return out
+func marshalStageNotificationPayload(workflowID, workflowRunID, stepRef, stepRunID, status string, triggeredAt time.Time) ([]byte, error) {
+	return json.Marshal(stageNotificationPayload{
+		WorkflowID:    workflowID,
+		WorkflowRunID: workflowRunID,
+		StepRef:       stepRef,
+		StepRunID:     stepRunID,
+		Status:        status,
+		TriggeredAt:   triggeredAt.Format(time.RFC3339),
+	})
 }

@@ -9,17 +9,16 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/sourcegraph/conc"
 )
 
-// TestIntegration_DBSync_WorkerVisible verifies that after the DB sync interval fires,
+// TestIntegration_DBSync_WorkerVisible verifies that after the DB sync interval passes,
 // a registered worker is visible in the workers table.
 func TestIntegration_DBSync_WorkerVisible(t *testing.T) {
 	ctx := context.Background()
@@ -28,27 +27,24 @@ func TestIntegration_DBSync_WorkerVisible(t *testing.T) {
 
 	q := store.New(env.DB.Pool)
 	reg := NewConnectionRegistry()
-	w := makeWorker("sync-worker", "proj-1", "key-sync", []string{"q1"}, 4)
+	w := makeWorker("sync-worker", testutil.ID("proj-1"), testutil.ID("key-sync"), []string{"q1"}, 4)
 	require.NoError(t,
 
 		reg.Register(w))
 
-	// Upsert directly to simulate what dbSyncOnce does.
-	dbSyncOnce(ctx, reg, q)
+	// The worker has no row, so the flush that is due to see it writes one.
+	newWorkerLiveness(reg, q, nil, time.Minute, time.Second).flush(ctx, time.Now().Add(time.Minute))
 
 	// Verify the worker row exists in the workers table.
 	var id string
 	err := env.DB.Pool.QueryRow(ctx,
 		`SELECT id FROM workers WHERE id = $1 AND project_id = $2`,
-		"sync-worker", "proj-1",
+		"sync-worker", testutil.ID("proj-1"),
 	).Scan(&id)
 	require.NoError(t,
 
 		err)
-	assert.Equal(t, "sync-worker",
-
-		id)
-
+	assert.Equal(t, "sync-worker", id)
 }
 
 // TestIntegration_Sweep_EvictsStaleWorkers verifies that EvictStaleWorkers marks stale workers offline.
@@ -62,14 +58,14 @@ func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 	// Insert a worker with a very old last_seen_at directly (workers table has no FK to projects).
 	_, err := env.DB.Pool.Exec(ctx, `
 		INSERT INTO workers (id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at)
-		VALUES ('stale-worker', 'proj-stale', 'q1', 'host1', '1.0', 'active', NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')
+		VALUES ('stale-worker', $1, 'q1', 'host1', '1.0', 'active', NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')
 		ON CONFLICT (project_id, id) DO UPDATE SET last_seen_at = NOW() - INTERVAL '1 hour', status = 'active'
-	`)
+	`, testutil.ID("proj-stale"))
 	require.NoError(t,
 
 		err)
 
-	// Cutoff: 5 minutes ago — the worker's last_seen_at is 1 hour ago so it's stale.
+	// Cutoff: 5 minutes ago; the worker's last_seen_at is 1 hour ago so it's stale.
 	cutoff := time.Now().Add(-5 * time.Minute)
 	n, err := q.EvictStaleWorkers(ctx, cutoff)
 	require.NoError(t,
@@ -83,7 +79,7 @@ func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 	var status string
 	err = env.DB.Pool.QueryRow(ctx,
 		`SELECT status FROM workers WHERE id = $1 AND project_id = $2`,
-		"stale-worker", "proj-stale",
+		"stale-worker", testutil.ID("proj-stale"),
 	).Scan(&status)
 	require.NoError(t,
 
@@ -91,7 +87,6 @@ func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 	assert.Equal(t, "offline",
 
 		status)
-
 }
 
 // TestIntegration_CloseByAPIKey_ViaRevokeCh verifies that CloseByAPIKey closes
@@ -105,8 +100,8 @@ func TestIntegration_CloseByAPIKey_ViaRevokeCh(t *testing.T) {
 	reg := NewConnectionRegistry()
 
 	// Register workers under the same API key.
-	w1 := makeWorker("w1", "proj-a", "key-revoke", []string{"q"}, 4)
-	w2 := makeWorker("w2", "proj-a", "key-revoke", []string{"q"}, 4)
+	w1 := makeWorker("w1", testutil.ID("proj-a"), testutil.ID("key-revoke"), []string{"q"}, 4)
+	w2 := makeWorker("w2", testutil.ID("proj-a"), testutil.ID("key-revoke"), []string{"q"}, 4)
 	require.NoError(t,
 
 		reg.Register(w1))
@@ -115,13 +110,13 @@ func TestIntegration_CloseByAPIKey_ViaRevokeCh(t *testing.T) {
 		reg.Register(w2))
 
 	// Simulate revocation signal.
-	reg.CloseByAPIKey("key-revoke")
+	reg.CloseByAPIKey(testutil.ID("key-revoke"))
 
 	// Both workers' revokeCh must be closed.
 	for _, w := range []*ConnectedWorker{w1, w2} {
 		select {
 		case <-w.revokeCh:
-			// closed — expected
+			// closed, expected
 		case <-time.After(100 * time.Millisecond):
 			assert.Failf(t, "test failure", "revokeCh for worker %s was not closed within timeout", w.WorkerID)
 		}
@@ -142,7 +137,7 @@ func TestIntegration_Registry_DBSync_Roundtrip(t *testing.T) {
 	for i := range 3 {
 		w := makeWorker(
 			workerIDFromIndex(i),
-			"proj-rt",
+			testutil.ID("proj-rt"),
 			keyIDFromIndex(i),
 			[]string{"q"},
 			4,
@@ -150,24 +145,22 @@ func TestIntegration_Registry_DBSync_Roundtrip(t *testing.T) {
 		require.NoError(t,
 
 			reg.Register(w))
-
 	}
 
-	// Run DB sync.
-	dbSyncOnce(ctx, reg, q)
+	// One flush writes every connected worker that has no row yet.
+	newWorkerLiveness(reg, q, nil, time.Minute, time.Second).flush(ctx, time.Now().Add(time.Minute))
 
 	// All 3 workers should be in the DB.
 	var count int
 	err := env.DB.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM workers WHERE project_id = 'proj-rt'`,
+		`SELECT COUNT(*) FROM workers WHERE project_id = $1`, testutil.ID("proj-rt"),
 	).Scan(&count)
 	require.NoError(t,
 
 		err)
-	assert.EqualValues(t, 3,
+	assert.Equal(t, 3,
 
 		count)
-
 }
 
 // TestIntegration_Noop_Publisher verifies that a no-op publisher satisfies the interface.
@@ -185,16 +178,15 @@ func TestIntegration_Noop_Publisher(t *testing.T) {
 			nil))
 
 	sub, err := pub.Subscribe(ctx, "channel")
-	assert.NoError(t,
+	require.NoError(t,
 
 		err)
-	assert.NotNil(t,
-		sub,
-	)
+	if assert.NotNil(t, sub) {
+		sub.Close()
+	}
 	assert.NoError(t,
 
 		pub.Close())
-
 }
 
 // Helper functions for integration tests.
@@ -204,7 +196,7 @@ func workerIDFromIndex(i int) string {
 }
 
 func keyIDFromIndex(i int) string {
-	return "rt-key-" + itoa(i)
+	return testutil.ID("rt-key-" + itoa(i))
 }
 
 func itoa(i int) string {
@@ -231,9 +223,10 @@ func TestIntegration_CrossReplica_WorkerDisconnect(t *testing.T) {
 	client := redis.NewClient(r.Options())
 	t.Cleanup(func() { _ = client.Close() })
 	pub := pubsub.NewRedisPublisher(client)
+	t.Cleanup(func() { _ = pub.Close() })
 
 	workerID := "cross-replica-worker-1"
-	projectID := "proj-cross-replica"
+	projectID := testutil.ID("proj-cross-replica")
 	channel := workerDisconnectChannel(projectID, workerID)
 
 	sub, err := pub.Subscribe(ctx, channel)
@@ -282,8 +275,9 @@ func TestIntegration_CrossReplica_APIKeyRevoke(t *testing.T) {
 	client := redis.NewClient(r.Options())
 	t.Cleanup(func() { _ = client.Close() })
 	pub := pubsub.NewRedisPublisher(client)
+	t.Cleanup(func() { _ = pub.Close() })
 
-	apiKeyID := "key-revoke-cross-replica"
+	apiKeyID := testutil.ID("key-revoke-cross-replica")
 	channel := fmt.Sprintf("apikey:revoked:%s", apiKeyID)
 
 	sub, err := pub.Subscribe(ctx, channel)
@@ -331,14 +325,15 @@ func TestIntegration_CrossReplica_APIKeyRevoke_RegistryCloseByAPIKey(t *testing.
 	client := redis.NewClient(r.Options())
 	t.Cleanup(func() { _ = client.Close() })
 	pub := pubsub.NewRedisPublisher(client)
+	t.Cleanup(func() { _ = pub.Close() })
 
-	apiKeyID := "key-full-revoke-flow"
+	apiKeyID := testutil.ID("key-full-revoke-flow")
 	channel := fmt.Sprintf("apikey:revoked:%s", apiKeyID)
 
 	// Set up registry with workers under the key being revoked.
 	reg := NewConnectionRegistry()
-	w1 := makeWorker("w-full-1", "proj-b", apiKeyID, []string{"q"}, 2)
-	w2 := makeWorker("w-full-2", "proj-b", apiKeyID, []string{"q"}, 2)
+	w1 := makeWorker("w-full-1", testutil.ID("proj-b"), apiKeyID, []string{"q"}, 2)
+	w2 := makeWorker("w-full-2", testutil.ID("proj-b"), apiKeyID, []string{"q"}, 2)
 	require.NoError(t,
 
 		reg.Register(w1))
@@ -358,7 +353,7 @@ func TestIntegration_CrossReplica_APIKeyRevoke_RegistryCloseByAPIKey(t *testing.
 		defer close(done)
 		select {
 		case <-sub.Ch:
-			// Signal received from Redis — close all matching streams locally.
+			// Signal received from Redis; close all matching streams locally.
 			reg.CloseByAPIKey(apiKeyID)
 		case <-ctx.Done():
 		}
@@ -398,6 +393,7 @@ func (n *noopPublisher) Publish(_ context.Context, _ string, _ []byte) error { r
 func (n *noopPublisher) PublishBatch(_ context.Context, _ []pubsub.PubSubMessage) error {
 	return nil
 }
+
 func (n *noopPublisher) Subscribe(ctx context.Context, _ string) (*pubsub.Subscription, error) {
 	var concWG conc.WaitGroup
 	ch := make(chan []byte)

@@ -65,7 +65,7 @@ func TestEvaluatePoolRecommendations_AcquireLatencyEvidenceIsPressure(t *testing
 		Idle:         0,
 		Total:        50,
 		WaitCount:    101,
-		WaitDuration: time.Second + poolAdviceWaitDurationMin,
+		WaitDuration: time.Second + poolAdviceMinWait,
 	}, 50, 10, state)
 	require.False(t,
 		len(recs) !=

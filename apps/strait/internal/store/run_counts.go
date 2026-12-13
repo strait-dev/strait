@@ -1,0 +1,51 @@
+package store
+
+// Counts of queued and of running runs. The indexes of runs name index_state, which reads active for
+// both, so a claim writes no index and no index can tell the two apart. A count of one of them by
+// state reads every active run from the table, which costs a project its whole backlog.
+//
+// run_slots tells them apart. A run takes its slot in the statement that makes it running, and
+// nothing frees the slot of a run that stays running, so every running run has one. The statement that
+// takes a run out of running frees its slot, also one that a claim took while that statement waited
+// (runLateClaimEffect). A count does not lean on that: a slot only says which runs to look at, each is
+// looked up by id, and its state decides. Queued runs are then the active ones less the running ones.
+// Both halves must be read by one statement, so that they come from one snapshot: a run claimed
+// between two statements would be counted twice or not at all.
+
+// runIsRunning joins the run r of a slot s. The state is written so that no index can answer it, which
+// leaves the planner the primary key.
+const runIsRunning = " JOIN runs r ON r.id = s.run_id AND (r.state = 'running') IS TRUE"
+
+// RunningRunsSQL is the FROM list of the running runs r of every project, with the slot s of each.
+const RunningRunsSQL = "run_slots s" + runIsRunning
+
+// projectSlots is the FROM list of the slots s of the projects that slotsIn selects. It goes through
+// their jobs, because the index of run_slots leads with the job: the cost then follows the project,
+// not what every other project runs. The job of a running run always exists: a claim joins it, and a
+// job with unfinished runs is not deleted.
+const projectSlots = "jobs j JOIN run_slots s ON s.definition_id = j.id"
+
+func slotsIn(project string) string {
+	return " WHERE j.project_id " + project + " AND s.project_id " + project
+}
+
+// runningRunsOf is the FROM list and WHERE clause of the running runs r of the projects the condition
+// project selects, such as "= $1".
+func runningRunsOf(project string) string {
+	return projectSlots + runIsRunning + slotsIn(project)
+}
+
+// CountQueuedRunsSQL is a scalar expression that counts the queued runs of the project bound to the
+// placeholder project.
+func CountQueuedRunsSQL(project string) string {
+	return "((SELECT count(*) FROM runs a WHERE a.project_id = " + project + " AND a.index_state = 'active')" +
+		" - (SELECT count(*) FROM " + runningRunsOf("= "+project) + "))"
+}
+
+// countAdmissionRunsSQL counts what the project run quotas are compared with: the runs that have not
+// started, queued or scheduled, and the running ones.
+var countAdmissionRunsSQL = `
+	SELECT unfinished.runs - running.runs, running.runs
+	FROM (SELECT count(*) AS runs FROM runs a
+	      WHERE a.project_id = $1 AND a.index_state IN ('active', 'scheduled')) unfinished
+	CROSS JOIN (SELECT count(*) AS runs FROM ` + runningRunsOf("= $1") + `) running`

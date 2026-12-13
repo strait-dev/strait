@@ -1,17 +1,16 @@
-import {
-  OrganizationDeleted,
-  OrganizationVerificationCode,
-} from "@strait/transactional";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { nanoid } from "nanoid";
 import z from "zod/v4";
-import { apiPath } from "@/lib/api-client.server";
 import { getAuth, getAuthPool } from "@/lib/auth.server";
-import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
+import { deleteBackendProjects } from "@/lib/delete-backend-projects.server";
+import {
+  organizationDeletedEmail,
+  organizationVerificationCodeEmail,
+} from "@/lib/emails";
 import { kvGet, kvGetDelete, kvSet, kvSetIfAbsent } from "@/lib/kv.server";
 import { ensureProjectTable } from "@/lib/project-handler";
-import { getResend } from "@/lib/resend.server";
+import { sendEmail } from "@/lib/resend.server";
 import type {
   ResendOrganizationDeletionCodeResponseSchema,
   VerifyOrganizationDeletionResponseSchema,
@@ -172,24 +171,6 @@ async function listOrganizationProjectIds(
   return result.rows.map((row) => row.id);
 }
 
-async function deleteBackendProjects(projectIds: string[]): Promise<void> {
-  for (const projectId of projectIds) {
-    try {
-      await runWithSentryReport(
-        apiEffect(apiPath`/v1/projects/${projectId}`, {
-          method: "DELETE",
-          projectId,
-        })
-      );
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("(404)")) {
-        continue;
-      }
-      throw error;
-    }
-  }
-}
-
 async function clearActiveProjectIds(projectIds: string[]): Promise<void> {
   if (projectIds.length === 0) {
     return;
@@ -265,11 +246,10 @@ export const requestOrganizationDeletionServerFn = createServerFn({
       }
     );
 
-    await getResend().emails.send({
-      from: "Strait <noreply@strait.dev>",
+    await sendEmail({
       to: context.user.email,
       subject: `Verification code for organization deletion of ${organization.name}`,
-      react: OrganizationVerificationCode({
+      ...organizationVerificationCodeEmail({
         name: context.user.name,
         organizationName: organization.name,
         verificationCode,
@@ -402,11 +382,10 @@ export const deleteOrganizationWithTokenServerFn = createServerFn({
       headers,
     });
 
-    await getResend().emails.send({
-      from: "Strait <hello@usestrait.com>",
+    await sendEmail({
       to: context.user.email,
       subject: "Organization deleted successfully",
-      react: OrganizationDeleted({
+      ...organizationDeletedEmail({
         name: context.user.name,
       }),
     });
@@ -478,11 +457,10 @@ export const resendOrganizationDeletionCodeServerFn = createServerFn({
       }
     );
 
-    await getResend().emails.send({
-      from: "Strait <hello@usestrait.com>",
+    await sendEmail({
       to: context.user.email,
       subject: `Verification code for organization deletion of ${organization.name}`,
-      react: OrganizationVerificationCode({
+      ...organizationVerificationCodeEmail({
         name: context.user.name,
         organizationName: organization.name,
         verificationCode,
@@ -565,11 +543,10 @@ export const deleteLastOrganizationWithTokenServerFn = createServerFn({
     });
 
     try {
-      await getResend().emails.send({
-        from: "Strait <hello@usestrait.com>",
+      await sendEmail({
         to: context.user.email,
         subject: "Organization deleted successfully",
-        react: OrganizationDeleted({
+        ...organizationDeletedEmail({
           name: context.user.name,
         }),
       });

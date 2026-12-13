@@ -41,7 +41,7 @@ import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { FileTextIcon, SearchIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import { EVENT_STATUSES } from "@/lib/status";
-import { stopInteractiveRowClick } from "@/lib/table-interactions";
+import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 const searchArraySchema = z.preprocess(
@@ -81,6 +81,7 @@ export const Route = createFileRoute("/app/logs/")({
 const EMPTY_ARRAY: never[] = [];
 
 function LogsPage() {
+  const rowClickGuard = useInteractiveRowClickGuard();
   usePageEvent("logs_viewed");
   const { hasProject, session } = Route.useLoaderData();
   const search = Route.useSearch();
@@ -190,11 +191,11 @@ function LogsPage() {
         />
       </div>
 
-      <section aria-label="Logs" onClickCapture={stopInteractiveRowClick}>
+      <section aria-label="Logs" onClickCapture={rowClickGuard.onClickCapture}>
         <DataGrid
           emptyMessage={emptyState}
           loading={tableData.isLoading}
-          onRowClick={handleRowClick}
+          onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
           recordCount={
             tableData.isHydrated ? table.getRowModel().rows.length : 0
           }

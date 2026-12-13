@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
 	"github.com/getsentry/sentry-go"
@@ -20,12 +19,22 @@ func (s *Server) sentryScope(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) serveWithSentryScope(next http.Handler, w http.ResponseWriter, r *http.Request) {
+// serveAuthenticated serves a request whose caller has been established. It puts
+// the caller's database scope on the context and tags the error report scope.
+//
+//nolint:contextcheck,nolintlint // the request passed in carries the context.
+func (s *Server) serveAuthenticated(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	r = s.prefetchPersonTrigger(r.WithContext(databaseScope(r)))
 	s.configureHTTPSentryScope(r)
 	next.ServeHTTP(w, r)
 }
 
 func (s *Server) configureHTTPSentryScope(r *http.Request) {
+	// The scope only labels events. With Sentry off none is ever built, and the
+	// hub stays on the request for the trace metadata it stamps on runs.
+	if !telemetry.SentryEnabled() {
+		return
+	}
 	hub := sentry.GetHubFromContext(r.Context())
 	if hub == nil {
 		return
@@ -36,7 +45,6 @@ func (s *Server) configureHTTPSentryScope(r *http.Request) {
 }
 
 type sentryHTTPMetadata struct {
-	edition string
 	mode    string
 	region  string
 	version string
@@ -44,7 +52,6 @@ type sentryHTTPMetadata struct {
 
 func (s *Server) sentryHTTPMetadata() sentryHTTPMetadata {
 	meta := sentryHTTPMetadata{
-		edition: stringValue(s.edition),
 		version: s.version,
 	}
 	if s.config != nil {
@@ -61,23 +68,22 @@ func applyHTTPSentryScope(scope *sentry.Scope, r *http.Request, meta sentryHTTPM
 		scope.SetUser(sentry.User{
 			ID: actorID,
 			Data: map[string]string{
-				"actor_type": actorTypeFromContext(r.Context()),
-				"project_id": projectIDFromContext(r.Context()),
+				"actor_type":   actorTypeFromContext(r.Context()),
+				fieldProjectID: projectIDFromContext(r.Context()),
 			},
 		})
 	}
 	scope.SetContext("http.request", sentry.Context{
-		"method":     r.Method,
-		"path":       r.URL.Path,
-		"route":      chiRoutePattern(r),
-		"request_id": requestIDFromContext(r.Context()),
+		fieldMethod:    r.Method,
+		fieldPath:      r.URL.Path,
+		"route":        chiRoutePattern(r),
+		fieldRequestID: requestIDFromContext(r.Context()),
 	})
 }
 
 func sentryHTTPContextTags(r *http.Request, meta sentryHTTPMetadata) map[telemetry.SentryTag]string {
 	ctx := r.Context()
 	tags := telemetry.RequiredSentryTags(
-		meta.edition,
 		telemetry.SubsystemAPI,
 		meta.mode,
 		meta.region,
@@ -136,7 +142,7 @@ func chiRoutePattern(r *http.Request) string {
 	return ""
 }
 
-func otelTraceIDs(ctx context.Context) (string, string) {
+func otelTraceIDs(ctx context.Context) (traceHex, spanHex string) {
 	sc := trace.SpanContextFromContext(ctx)
 	if !sc.IsValid() {
 		return "", ""
@@ -150,11 +156,4 @@ func otelTraceIDs(ctx context.Context) (string, string) {
 		return traceID.String(), ""
 	}
 	return traceID.String(), spanID.String()
-}
-
-func stringValue(v any) string {
-	if s, ok := v.(interface{ String() string }); ok {
-		return s.String()
-	}
-	return fmt.Sprint(v)
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	straitcache "strait/internal/cache"
@@ -74,19 +75,10 @@ func (c *apiJobCache) Get(ctx context.Context, jobID string) (*domain.Job, error
 	if !c.cacheEnabled() {
 		return c.loadFn(ctx, jobID)
 	}
-	loaded, err := c.tier.GetConsistentVersioned(ctx, jobID, 0, func(loadCtx context.Context, key string) (straitcache.Versioned[*domain.Job], error) {
-		job, loadErr := c.loadFn(loadCtx, key)
-		if loadErr != nil {
-			return straitcache.Versioned[*domain.Job]{}, loadErr
-		}
-		return straitcache.Versioned[*domain.Job]{Value: job, Version: apiJobCacheVersion(job)}, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return loaded.Value, nil
+	return readThrough(ctx, c.tier, jobID, versionedBy(c.loadFn, apiJobCacheVersion), nil)
 }
 
+//nolint:contextcheck // a caller without a context still invalidates.
 func (c *apiJobCache) Invalidate(ctx context.Context, jobID string, version int64) {
 	if !c.cacheEnabled() || jobID == "" {
 		return
@@ -111,11 +103,13 @@ func (c *apiJobCache) cacheEnabled() bool {
 	return c != nil && c.tier != nil && c.loadFn != nil
 }
 
+const defaultJobCacheTTL = 5 * time.Minute
+
 func apiJobCacheTTL(cfg *config.Config) time.Duration {
 	if cfg != nil {
 		return cfg.JobCacheTTL
 	}
-	return 5 * time.Minute
+	return defaultJobCacheTTL
 }
 
 func apiJobCacheVersion(job *domain.Job) int64 {
@@ -135,21 +129,15 @@ func cloneAPIJob(job *domain.Job) *domain.Job {
 	}
 	if job.Tags != nil {
 		clone.Tags = make(map[string]string, len(job.Tags))
-		for k, v := range job.Tags {
-			clone.Tags[k] = v
-		}
+		maps.Copy(clone.Tags, job.Tags)
 	}
-	if job.RateLimitKeys != nil {
-		clone.RateLimitKeys = append([]domain.RateLimitKey(nil), job.RateLimitKeys...)
-	}
+	clone.RetryPolicy = domain.CloneRetryPolicy(job.RetryPolicy)
 	if job.RetryDelaysSecs != nil {
 		clone.RetryDelaysSecs = append([]int(nil), job.RetryDelaysSecs...)
 	}
 	if job.DefaultRunMetadata != nil {
 		clone.DefaultRunMetadata = make(map[string]string, len(job.DefaultRunMetadata))
-		for k, v := range job.DefaultRunMetadata {
-			clone.DefaultRunMetadata[k] = v
-		}
+		maps.Copy(clone.DefaultRunMetadata, job.DefaultRunMetadata)
 	}
 	if job.ResultSchema != nil {
 		clone.ResultSchema = append([]byte(nil), job.ResultSchema...)

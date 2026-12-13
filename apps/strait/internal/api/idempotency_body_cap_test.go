@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
-// TestCaptureWriterAllowsUnderCap regression-tests the happy path:
+// TestCaptureWriterAllowsUnderCap_REST050 regression-tests the happy path:
 // a sub-cap response is memoized via CompleteIdempotencyKey as before.
-func TestCaptureWriterAllowsUnderCap(t *testing.T) {
+func TestCaptureWriterAllowsUnderCap_REST050(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -25,17 +27,17 @@ func TestCaptureWriterAllowsUnderCap(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ int, _ http.Header, body []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, body []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			completeCalled = true
 			completedBytes = len(body)
 			return nil
 		},
-		DeleteIdempotencyKeyFunc: func(context.Context, string, string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			deleteCalled = true
@@ -55,7 +57,7 @@ func TestCaptureWriterAllowsUnderCap(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "under-cap")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -89,16 +91,16 @@ func TestCaptureWriterDropsCacheOnOverflow(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			completeCalled = true
 			return nil
 		},
-		DeleteIdempotencyKeyFunc: func(context.Context, string, string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			deleteCalled = true
@@ -118,7 +120,7 @@ func TestCaptureWriterDropsCacheOnOverflow(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "overflow-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -199,15 +201,30 @@ func FuzzCaptureWriterBoundedBufferSize(f *testing.F) {
 func TestCaptureWriterPropertyBoundedBuffer(t *testing.T) {
 	t.Parallel()
 
+	// One chunk is reused and the answer is not kept, so a run holds one chunk
+	// and the capture buffer, never the 32 MiB a single write of the largest size
+	// would take. Sizes up to a chunk go in one write, larger ones in chunks, so a
+	// single write and a run of writes both reach the cap.
+	chunk := make([]byte, 64<<10)
 	prop := func(rawSize uint32) bool {
-		// Bound at 2x cap so a 200-iteration property check tops out
-		// around 6 GB of allocations rather than 12 GB. Still exercises
-		// both under-cap and over-cap branches.
 		size := int(rawSize % (2 * uint32(maxIdempotencyResponseBytes)))
-		cw := &captureWriter{ResponseWriter: httptest.NewRecorder()}
-		_, _ = cw.Write(make([]byte, size))
+		cw := &captureWriter{ResponseWriter: discardResponseWriter{}}
+		for written := 0; written < size; {
+			n := min(len(chunk), size-written)
+			if _, err := cw.Write(chunk[:n]); err != nil {
+				return false
+			}
+			written += n
+		}
 		return cw.body.Len() <= maxIdempotencyResponseBytes
 	}
 	require.NoError(t, quick.
 		Check(prop, &quick.Config{MaxCount: 200}))
 }
+
+// discardResponseWriter takes the answer and keeps none of it.
+type discardResponseWriter struct{}
+
+func (discardResponseWriter) Header() http.Header         { return http.Header{} }
+func (discardResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (discardResponseWriter) WriteHeader(int)             {}

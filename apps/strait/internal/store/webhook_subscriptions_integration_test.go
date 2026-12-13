@@ -4,13 +4,13 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 func TestWebhookSubscriptionCRUD(t *testing.T) {
@@ -19,16 +19,14 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	mustClean(t, ctx)
 
 	sub := &domain.WebhookSubscription{
-		ProjectID:  "project-webhook-subscriptions",
+		ProjectID:  testutil.ID("project-webhook-subscriptions"),
 		WebhookURL: "https://example.com/hook",
 		EventTypes: []string{"run.completed", "run.failed"},
 		Secret:     "secret-1",
 		Active:     true,
 	}
 	require.NoError(t, q.CreateWebhookSubscription(ctx, sub))
-	require.NotEqual(t, "",
-
-		sub.ID)
+	require.NotEmpty(t, sub.ID)
 
 	subs, err := q.ListWebhookSubscriptions(ctx, sub.ProjectID)
 	require.NoError(t, err)
@@ -37,12 +35,9 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 
 		subs[0].
 			ID)
-	require.NoError(t, q.DeleteWebhookSubscription(ctx, sub.
-		ID))
+	require.NoError(t, q.DeleteWebhookSubscription(ctx, scopedProject(sub.ProjectID), sub.ID))
 
 	_, err = q.GetWebhookSubscription(ctx, sub.ID)
-	require.True(t, errors.Is(err, store.
-		ErrWebhookSubscriptionNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWebhookSubscriptionNotFound)
 }

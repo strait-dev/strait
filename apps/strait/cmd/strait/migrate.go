@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -10,14 +11,15 @@ import (
 	"strconv"
 	"strings"
 
-	"strait/internal/config"
-	"strait/migrations"
-
 	"github.com/golang-migrate/migrate/v4"
 	pgmigrate "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/spf13/cobra"
+
+	"strait/internal/config"
+	"strait/internal/store"
+	"strait/migrations"
 )
 
 func newMigrateCommand() *cobra.Command {
@@ -42,7 +44,7 @@ func newMigrateCreateCommand() *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := sanitizeMigrationName(args[0])
 			if name == "" {
-				return fmt.Errorf("migration name must contain alphanumeric characters")
+				return errors.New("migration name must contain alphanumeric characters")
 			}
 
 			next, err := nextMigrationVersion("migrations")
@@ -74,8 +76,8 @@ func newMigrateUpCommand() *cobra.Command {
 		Use:   "up [n]",
 		Short: "Apply all pending migrations or N migrations",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			m, err := openMigratorFromEnv()
+		RunE: func(cmd *cobra.Command, args []string) error {
+			m, err := openMigratorFromEnv(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -111,7 +113,7 @@ func newMigrateDownCommand() *cobra.Command {
 		Use:   "down <n>",
 		Short: "Rollback N migrations",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			count, err := parsePositiveInt(args[0])
 			if err != nil {
 				return err
@@ -121,7 +123,7 @@ func newMigrateDownCommand() *cobra.Command {
 				return fmt.Errorf("use --yes to confirm rollback of %d migration(s)", count)
 			}
 
-			m, err := openMigratorFromEnv()
+			m, err := openMigratorFromEnv(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -144,8 +146,8 @@ func newMigrateStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show current migration version",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			m, err := openMigratorFromEnv()
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			m, err := openMigratorFromEnv(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -170,12 +172,16 @@ func newMigrateStatusCommand() *cobra.Command {
 	return cmd
 }
 
-func openMigratorFromEnv() (*migrate.Migrate, error) {
+func openMigratorFromEnv(ctx context.Context) (*migrate.Migrate, error) {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
-		return nil, fmt.Errorf("DATABASE_URL is required")
+		return nil, errors.New("DATABASE_URL is required")
 	}
-	if err := validateMigrationDatabaseURL(databaseURL, os.Getenv("STRAIT_ENV")); err != nil {
+	allowInsecureLocal, _ := strconv.ParseBool(os.Getenv("DATABASE_ALLOW_INSECURE_LOCAL"))
+	if err := validateMigrationDatabaseURL(databaseURL, os.Getenv("STRAIT_ENV"), allowInsecureLocal); err != nil {
+		return nil, err
+	}
+	if err := store.CheckMigrationDatabaseURL(databaseURL); err != nil {
 		return nil, err
 	}
 
@@ -184,8 +190,13 @@ func openMigratorFromEnv() (*migrate.Migrate, error) {
 		return nil, fmt.Errorf("open sql connection: %w", err)
 	}
 
+	if err := store.CheckMigrationTarget(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
 	driver, err := pgmigrate.WithInstance(db, &pgmigrate.Config{
-		MigrationsTable: "strait_schema_migrations",
+		MigrationsTable: store.MigrationsTable,
 	})
 	if err != nil {
 		_ = db.Close()
@@ -220,7 +231,7 @@ func parsePositiveInt(raw string) (int, error) {
 		return 0, fmt.Errorf("invalid number %q", raw)
 	}
 	if n <= 0 {
-		return 0, fmt.Errorf("number must be positive")
+		return 0, errors.New("number must be positive")
 	}
 	return n, nil
 }
@@ -230,8 +241,8 @@ func parsePositiveInt(raw string) (int, error) {
 // rejects sslmode=disable (and other modes that allow plaintext, including an
 // unset sslmode that defaults to "prefer") outside development, and accepts the
 // same set of development aliases (development, dev, test).
-func validateMigrationDatabaseURL(databaseURL, environment string) error {
-	return config.ValidateDatabaseSSLMode(databaseURL, environment)
+func validateMigrationDatabaseURL(databaseURL, environment string, allowInsecureLocal bool) error {
+	return config.ValidateDatabaseSSLMode(databaseURL, environment, allowInsecureLocal)
 }
 
 func nextMigrationVersion(dir string) (int, error) {

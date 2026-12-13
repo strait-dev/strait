@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -8,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestFindRecentDeduplicatedRunSkipsDisabledWindow(t *testing.T) {
+func TestFindRecentDeduplicatedRunSkipsDisabledWindow_RUNS038(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{store: &APIStoreMock{
@@ -46,7 +47,7 @@ func TestFindRecentDeduplicatedRunUsesDedupWindow(t *testing.T) {
 				After(cutoff.Add(2*time.Second)),
 			)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 	}}
 
@@ -63,7 +64,7 @@ func TestTriggerDedupOutputReturnsExistingRunShape(t *testing.T) {
 
 	srv := &Server{store: &APIStoreMock{
 		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Time) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateRunning}, nil
 		},
 	}}
 	state := &triggerRequestState{
@@ -81,7 +82,7 @@ func TestTriggerDedupOutputReturnsExistingRunShape(t *testing.T) {
 		t, ok)
 	require.Equal(t, "run-existing",
 		body.ID)
-	require.Equal(t, domain.StatusExecuting,
+	require.Equal(t, domain.RunStateRunning,
 
 		body.Status)
 	require.Equal(t, "payload-hash",

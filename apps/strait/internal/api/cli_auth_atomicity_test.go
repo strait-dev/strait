@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
-// TestApproveDeviceCodeRollsBackOnApproveFailure pins the atomicity
+// TestApproveDeviceCodeRollsBackOnApproveFailure_ACC071 pins the atomicity
 // invariant of handleApproveDeviceCode: when ApproveDeviceCodeByUserCode
 // fails after CreateAPIKey succeeds, the surrounding transaction must roll
 // back so no orphan api_keys row is left behind.
@@ -20,7 +20,7 @@ import (
 // intercepting runInTx -- "persistence" is only recorded when the closure
 // returns nil. Real Postgres rollback is exercised by the integration
 // counterpart in fix_07_cli_auth_atomicity_integration_test.go.
-func TestApproveDeviceCodeRollsBackOnApproveFailure(t *testing.T) {
+func TestApproveDeviceCodeRollsBackOnApproveFailure_ACC071(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -40,7 +40,8 @@ func TestApproveDeviceCodeRollsBackOnApproveFailure(t *testing.T) {
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -53,10 +54,10 @@ func TestApproveDeviceCodeRollsBackOnApproveFailure(t *testing.T) {
 			approveHits++
 			return store.ErrDeviceCodeNotFound
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			auditHits++
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -65,7 +66,7 @@ func TestApproveDeviceCodeRollsBackOnApproveFailure(t *testing.T) {
 	// closure returns nil. This mirrors the rollback semantics of the real
 	// store.WithTx helper.
 	prevRunInTx := srv.runInTx
-	srv.runInTx = func(ctx context.Context, fn func(s APIStore) error) error {
+	srv.runInTx = func(_ context.Context, fn func(s APIStore) error) error {
 		var stagedKeyIDs []string
 		baseCreate := ms.CreateAPIKeyFunc
 		ms.CreateAPIKeyFunc = func(c context.Context, key *domain.APIKey) error {
@@ -124,7 +125,8 @@ func TestApproveDeviceCodeCommitsOnSuccess(t *testing.T) {
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -137,16 +139,16 @@ func TestApproveDeviceCodeCommitsOnSuccess(t *testing.T) {
 			approveHits++
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditEvents = append(auditEvents, ev)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	prevRunInTx := srv.runInTx
-	srv.runInTx = func(ctx context.Context, fn func(s APIStore) error) error {
+	srv.runInTx = func(_ context.Context, fn func(s APIStore) error) error {
 		var stagedKeyIDs []string
 		baseCreate := ms.CreateAPIKeyFunc
 		ms.CreateAPIKeyFunc = func(c context.Context, key *domain.APIKey) error {
@@ -208,7 +210,8 @@ func TestApproveDeviceCodePropagatesNotFound(t *testing.T) {
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {

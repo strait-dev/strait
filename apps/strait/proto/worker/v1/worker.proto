@@ -60,6 +60,8 @@ message TaskAssignment {
   map<string, string> metadata = 9;
   string assignment_id = 10;
   int32 attempt = 11;
+  // The same on every attempt of one run, so the task handler can dedupe.
+  string idempotency_key = 12;
 }
 
 message TaskResult {

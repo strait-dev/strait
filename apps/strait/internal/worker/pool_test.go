@@ -232,3 +232,16 @@ func TestPool_WithQueueSize(t *testing.T) {
 	_ = p.Shutdown(context.Background())
 	require.EqualValues(t, 3, p.SubmittedTasks())
 }
+
+// The executor claims again when a task finishes, so the slot must read free by then: pond's own
+// counters still include the task there, and a poll that found none free dropped the wake.
+func TestRUNS351_ASlotIsFreeWhenItsTaskAsksForMoreWork(t *testing.T) {
+	t.Parallel()
+	p := NewPool(1)
+
+	freed := make(chan int, 1)
+	p.submit(t.Context(), func() {}, func() { freed <- p.Available() })
+
+	require.Equal(t, 1, <-freed)
+	require.NoError(t, p.Shutdown(context.Background()))
+}

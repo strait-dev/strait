@@ -4,6 +4,7 @@ package loadtest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -117,10 +118,11 @@ func NewTestServer(port int, opts ...TestServerOption) *TestServer {
 // Start begins serving requests in a background goroutine.
 // If the configured port is in use, it falls back to an OS-assigned port.
 func (ts *TestServer) Start() error {
-	ln, err := net.Listen("tcp", ts.addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", ts.addr)
 	if err != nil {
 		// Port in use - try OS-assigned port
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		ln, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 		if err != nil {
 			return fmt.Errorf("test server failed to listen: %w", err)
 		}
@@ -178,12 +180,26 @@ func (ts *TestServer) DispatchCount(runID string) int64 {
 	return l.counts[runID]
 }
 
+// Snapshot returns a point-in-time copy of server stats.
+func (ts *TestServer) Snapshot() ServerStatsSnapshot {
+	return ServerStatsSnapshot{
+		FastEcho:      ts.stats.FastEcho.Load(),
+		SlowProcess:   ts.stats.SlowProcess.Load(),
+		VariableLoad:  ts.stats.VariableLoad.Load(),
+		Flaky:         ts.stats.Flaky.Load(),
+		ErrorScenario: ts.stats.ErrorScenario.Load(),
+		MemoryHeavy:   ts.stats.MemoryHeavy.Load(),
+		CostReporter:  ts.stats.CostReporter.Load(),
+		Total:         ts.stats.Total.Load(),
+	}
+}
+
 func (ts *TestServer) recordDispatch(r *http.Request) {
 	l := ts.ledger.Load()
 	if l == nil {
 		return
 	}
-	runID := r.Header.Get("X-Run-ID")
+	runID := r.Header.Get("X-Run-Id")
 	if runID == "" {
 		return
 	}
@@ -223,20 +239,6 @@ func (ts *TestServer) requireDispatchSignature(next http.Handler) http.Handler {
 	})
 }
 
-// Snapshot returns a point-in-time copy of server stats.
-func (ts *TestServer) Snapshot() ServerStatsSnapshot {
-	return ServerStatsSnapshot{
-		FastEcho:      ts.stats.FastEcho.Load(),
-		SlowProcess:   ts.stats.SlowProcess.Load(),
-		VariableLoad:  ts.stats.VariableLoad.Load(),
-		Flaky:         ts.stats.Flaky.Load(),
-		ErrorScenario: ts.stats.ErrorScenario.Load(),
-		MemoryHeavy:   ts.stats.MemoryHeavy.Load(),
-		CostReporter:  ts.stats.CostReporter.Load(),
-		Total:         ts.stats.Total.Load(),
-	}
-}
-
 // handleFastEcho responds immediately with the received payload.
 // Simulates fast HTTP-dispatch jobs.
 func (ts *TestServer) handleFastEcho(w http.ResponseWriter, r *http.Request) {
@@ -262,7 +264,7 @@ func (ts *TestServer) handleSlowProcess(w http.ResponseWriter, _ *http.Request) 
 	ts.stats.SlowProcess.Add(1)
 	ts.stats.Total.Add(1)
 
-	delay := time.Duration(1+rand.IntN(4)) * time.Second //nolint:gosec // non-cryptographic use for load test simulation
+	delay := time.Duration(1+rand.IntN(4)) * time.Second
 	time.Sleep(delay)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -279,14 +281,14 @@ func (ts *TestServer) handleVariableLoad(w http.ResponseWriter, _ *http.Request)
 	ts.stats.Total.Add(1)
 
 	// Simulate variable processing time (100ms-2s)
-	delay := time.Duration(100+rand.IntN(1900)) * time.Millisecond //nolint:gosec // non-cryptographic use for load test simulation
+	delay := time.Duration(100+rand.IntN(1900)) * time.Millisecond
 	start := time.Now()
 
 	// Do some actual work during the delay
 	iterations := 0
 	for time.Since(start) < delay {
 		// Busy-wait with real computation
-		_ = rand.IntN(1000) * rand.IntN(1000) //nolint:gosec // non-cryptographic use for load test simulation
+		_ = rand.IntN(1000) * rand.IntN(1000)
 		iterations++
 	}
 
@@ -302,12 +304,12 @@ func (ts *TestServer) handleFlaky(w http.ResponseWriter, _ *http.Request) {
 	ts.stats.Flaky.Add(1)
 	ts.stats.Total.Add(1)
 
-	if rand.IntN(5) == 0 { //nolint:gosec // non-cryptographic use for load test simulation
+	if rand.IntN(5) == 0 {
 		http.Error(w, "simulated failure", http.StatusInternalServerError)
 		return
 	}
 
-	time.Sleep(time.Duration(50+rand.IntN(200)) * time.Millisecond) //nolint:gosec // non-cryptographic use for load test simulation
+	time.Sleep(time.Duration(50+rand.IntN(200)) * time.Millisecond)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -348,7 +350,7 @@ func (ts *TestServer) handleMemoryHeavy(w http.ResponseWriter, _ *http.Request) 
 		items[i] = map[string]any{
 			"id":    i,
 			"value": fmt.Sprintf("item-%d-data-padding-for-size", i),
-			"score": rand.Float64() * 100, //nolint:gosec // non-cryptographic use for load test simulation
+			"score": rand.Float64() * 100,
 		}
 	}
 
@@ -364,15 +366,15 @@ func (ts *TestServer) handleCostReporter(w http.ResponseWriter, _ *http.Request)
 	ts.stats.CostReporter.Add(1)
 	ts.stats.Total.Add(1)
 
-	time.Sleep(time.Duration(200+rand.IntN(300)) * time.Millisecond) //nolint:gosec // non-cryptographic use for load test simulation
+	time.Sleep(time.Duration(200+rand.IntN(300)) * time.Millisecond)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"cost": map[string]any{
 			"provider":       "external_api",
 			"operation":      "document_parse",
-			"units":          800 + rand.IntN(500),       //nolint:gosec // non-cryptographic use for load test simulation
-			"total_cost_usd": 0.01 + rand.Float64()*0.05, //nolint:gosec // non-cryptographic use for load test simulation
+			"units":          800 + rand.IntN(500),
+			"total_cost_usd": 0.01 + rand.Float64()*0.05,
 		},
 		"result": "processed",
 	})

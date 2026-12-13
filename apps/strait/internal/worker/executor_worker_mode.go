@@ -6,11 +6,12 @@ import (
 	"time"
 
 	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 )
 
 // executeWorkerMode dispatches a run to a connected gRPC worker. It mirrors
-// the HTTP dispatch flow for billing, status transitions, and retry logic.
+// the HTTP dispatch flow for cost recording, status transitions, and retry logic.
 //
 // If no worker is currently available for the run's queue, the run is left
 // in its current state so it can be re-claimed on the next poll tick.
@@ -20,10 +21,10 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 	dispatchStarted := time.Now()
 	dispatchOutcome := workerDispatchOutcomeSuccess
 	defer func() {
-		recordWorkerDispatch(context.Background(), workerDispatchModeGRPC, dispatchOutcome, dispatchStarted)
+		recordWorkerDispatch(context.WithoutCancel(ctx), workerDispatchModeGRPC, dispatchOutcome, dispatchStarted)
 	}()
 
-	policy := defaultExecutionPolicy(job)
+	policy := defaultExecutionPolicy(job).forRun(run)
 	if len(policies) > 0 {
 		policy = policies[0]
 	}
@@ -39,24 +40,47 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 		return
 	}
 
-	if !e.transitionRunToExecuting(ctx, run) {
+	if !e.transitionRunToRunning(ctx, run) {
 		dispatchOutcome = workerDispatchOutcomeError
 		return
 	}
-	e.heartbeat.Register(run.ID)
+	e.heartbeat.RegisterClaim(run.ID, run.ClaimGeneration)
 	defer e.heartbeat.Deregister(run.ID)
 
-	timeout := time.Duration(policy.timeoutSecs) * time.Second
-	execCtx, cancel := context.WithTimeout(ctx, timeout)
+	execCtx, cancel := attemptContext(ctx, run, policy.attemptTimeout())
 	defer cancel()
+	callCtx, stopCall := context.WithCancelCause(execCtx)
+	defer stopCall(nil)
+	e.heartbeat.StopWhenCanceled(run.ID, func() { stopCall(domain.ErrRunCanceled) })
 
-	result, err := e.workerDispatcher.WorkerDispatch(execCtx, run, job)
-	if err != nil {
+	result, err := e.callWorker(callCtx, run, job)
+	if err != nil && result.WorkerTask == nil {
+		if errors.Is(err, domain.ErrRunCanceled) || errors.Is(context.Cause(callCtx), domain.ErrRunCanceled) {
+			// The run is already canceled, so there is nothing to write. A call the heartbeat did
+			// not stop is one the assignment refused, so the worker never got it.
+			if context.Cause(callCtx) == nil {
+				e.leaveCanceledRun(ctx, run, string(workerDispatchModeGRPC), sendCallPrimary)
+			}
+			recordWorkerRetry(ctx, workerRetryReasonCancelled)
+			dispatchOutcome = workerDispatchOutcomeError
+			return
+		}
 		dispatchOutcome = e.handleWorkerDispatchError(ctx, run, job, policy, err)
 		return
 	}
 
-	dispatchOutcome = e.handleWorkerDispatchResult(ctx, run, job, policy, result)
+	dispatchOutcome = e.handleWorkerDispatchResult(ctx, run, job, policy, *result.WorkerTask)
+}
+
+// callWorker makes one call to a connected worker. A task the worker reported as
+// failed comes back answered, next to its error.
+func (e *Executor) callWorker(ctx context.Context, run *domain.JobRun, job *domain.Job) (dispatch.Result, error) {
+	opts, err := runCallOptions(run)
+	if err != nil {
+		return dispatch.Result{}, err
+	}
+	target := &dispatch.WorkerTarget{Workers: e.workerDispatcher, Run: run, Job: job}
+	return dispatch.Call(ctx, target, run.Payload, opts)
 }
 
 func (e *Executor) handleWorkerDispatchError(
@@ -72,6 +96,12 @@ func (e *Executor) handleWorkerDispatchError(
 		e.handleTimeout(ctx, run, job, policy, nil)
 		return workerDispatchOutcomeTimeout
 	}
+	if errors.Is(err, workergrpc.ErrWorkerTaskRequeued) {
+		// The disconnect cleanup already moved the run back to queued and
+		// re-enqueued it; another transition here would burn an attempt.
+		recordWorkerRetry(ctx, workerRetryReasonDispatchError)
+		return workerDispatchOutcomeError
+	}
 	if errors.Is(err, context.Canceled) {
 		recordWorkerRetry(ctx, workerRetryReasonCancelled)
 		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonDispatchCancelled)
@@ -85,7 +115,7 @@ func (e *Executor) handleWorkerDispatchError(
 		"job_id", run.JobID,
 		"error", err,
 	)
-	if errors.Is(err, workergrpc.ErrNoWorkerAvailable) {
+	if errors.Is(err, dispatch.ErrNoWorkerAvailable) {
 		recordWorkerRetry(ctx, workerRetryReasonNoWorker)
 		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonNoWorker)
 		return workerDispatchOutcomeError

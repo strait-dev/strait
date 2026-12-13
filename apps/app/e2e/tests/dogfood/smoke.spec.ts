@@ -17,12 +17,12 @@ test.describe("Dogfood local stack smoke", () => {
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(/\/app\/dashboard/);
     await expect(page.getByText("Total runs (24h)")).toBeVisible();
-    await expect(page.getByText("Queued")).toBeVisible();
+    await expect(page.getByText("Queued", { exact: true })).toBeVisible();
 
     const stats = await api.getStats();
     expect(typeof stats.queued).toBe("number");
-    expect(typeof stats.executing).toBe("number");
-    expect(typeof stats.delayed).toBe("number");
+    expect(typeof stats.running).toBe("number");
+    expect(typeof stats.scheduled).toBe("number");
 
     const analytics = await api.getAnalytics();
     expect(analytics.throughput).toBeDefined();

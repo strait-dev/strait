@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -5,10 +6,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestPrepareTriggerRequestBuildsState(t *testing.T) {
@@ -22,7 +23,8 @@ func TestPrepareTriggerRequestBuildsState(t *testing.T) {
 
 			return nil, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "project-1",
 				projectID)
 
@@ -157,7 +159,7 @@ func BenchmarkCanonicalizePayloadEmpty(b *testing.B) {
 	}
 }
 
-func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota(t *testing.T) {
+func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota_RUNS202(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{
@@ -165,9 +167,9 @@ func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota(t *testing.T) {
 			require.Equal(t, "job-1", jobID)
 			require.Equal(t, "idem-hit", key)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
-		GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 			require.Fail(t,
 
 				"GetProjectQuota must not run when idempotency hits")
@@ -181,5 +183,5 @@ func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, state)
 
-	assertIdempotencyResponse(t, idempotencyHit, "run-existing", domain.StatusQueued)
+	assertIdempotencyResponse(t, idempotencyHit, "run-existing", domain.RunStateQueued)
 }

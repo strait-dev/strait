@@ -22,10 +22,10 @@ bun run generate:api-fields
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `batch_max_size` | integer | No |  |
-| `batch_window_secs` | integer | No |  |
+| `batch_window_secs` | integer | No | Seconds triggers are collected into one batch run. At most 86400. |
 | `cron` | string | No |  |
 | `cron_overlap_policy` | string | No |  |
-| `debounce_window_secs` | integer | No |  |
+| `debounce_window_secs` | integer | No | Seconds a trigger waits for a newer one with the same debounce key. At most 86400. |
 | `dedup_window_secs` | integer | No |  |
 | `default_run_metadata` | object<string, string> | No |  |
 | `description` | string | No |  |
@@ -55,8 +55,10 @@ bun run generate:api-fields
 | `rate_limit_window_secs` | integer | No |  |
 | `result_schema` | any | No |  |
 | `retry_delays_secs` | array | No |  |
+| `retry_policy` | RetryPolicy | No |  |
 | `retry_priority_boost` | integer | No |  |
 | `retry_strategy` | string | No |  |
+| `run_timeout_secs` | integer | No |  |
 | `run_ttl_secs` | integer | No |  |
 | `slug` | string | Yes |  |
 | `tags` | object<string, string> | No |  |
@@ -74,12 +76,17 @@ bun run generate:api-fields
 | `batch_key` | string | No |  |
 | `concurrency_key` | string | No |  |
 | `debounce_key` | string | No |  |
+| `debug_mode` | boolean | No |  |
 | `dry_run` | boolean | No |  |
+| `max_attempts` | integer | No |  |
 | `payload` | any | No |  |
 | `priority` | integer | No |  |
+| `run_timeout_secs` | integer | No |  |
 | `scheduled_at` | string | No |  |
 | `tags` | object<string, string> | No |  |
+| `timeout_secs` | integer | No | Attempt timeout of this run in seconds, in place of the job's. 0 keeps the job's. A value above the job's timeout_secs or the run timeout answers 400. |
 | `ttl_secs` | integer | No |  |
+| `version` | integer | No |  |
 
 ### Bulk trigger job
 
@@ -97,10 +104,10 @@ bun run generate:api-fields
 |---|---|---|---|
 | `backwards_compatible` | boolean | No |  |
 | `batch_max_size` | integer | No |  |
-| `batch_window_secs` | integer | No |  |
+| `batch_window_secs` | integer | No | Seconds triggers are collected into one batch run. At most 86400. |
 | `cron` | string | No |  |
 | `cron_overlap_policy` | string | No |  |
-| `debounce_window_secs` | integer | No |  |
+| `debounce_window_secs` | integer | No | Seconds a trigger waits for a newer one with the same debounce key. At most 86400. |
 | `dedup_window_secs` | integer | No |  |
 | `default_run_metadata` | object<string, string> | No |  |
 | `description` | string | No |  |
@@ -129,8 +136,10 @@ bun run generate:api-fields
 | `rate_limit_window_secs` | integer | No |  |
 | `result_schema` | any | No |  |
 | `retry_delays_secs` | integer[] | No |  |
+| `retry_policy` | RetryPolicy | No |  |
 | `retry_priority_boost` | integer | No |  |
 | `retry_strategy` | string | No |  |
+| `run_timeout_secs` | integer | No |  |
 | `run_ttl_secs` | integer | No |  |
 | `slug` | string | No |  |
 | `tags` | object<string, string> | No |  |
@@ -245,6 +254,8 @@ bun run generate:api-fields
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `dedupe_key` | string | No |  |
+| `event_key` | string | No |  |
 | `payload` | any | Yes |  |
 | `project_id` | string | Yes |  |
 | `source` | string | Yes |  |
@@ -265,9 +276,9 @@ bun run generate:api-fields
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | string | Yes |  |
 | `name` | string | Yes |  |
 | `org_id` | string | Yes |  |
+| `slug` | string | No |  |
 
 ### Update project settings
 
@@ -275,7 +286,18 @@ bun run generate:api-fields
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `max_child_runs` | integer | No | 1 to 10000. Defaults to 1000 |
 | `max_key_lifetime_days` | integer | No |  |
+| `max_lineage_depth` | integer | No | 1 to 50. Defaults to 10 |
+| `max_reported_cost_per_run_microusd` | integer | No | The most one run may report to have spent, in millionths of a US dollar, from 1 to 1000000000000. Defaults to 10000000000 (10,000 US dollars). |
+| `min_schedule_interval_secs` | integer | No |  |
+| `preferences` | ProjectPreferences | No |  |
+| `retention_dead_letter_days` | integer | No |  |
+| `retention_events_days` | integer | No | 7 to 30. Defaults to 30 |
+| `retention_record_days` | integer | No |  |
+| `retention_record_forever` | boolean | No |  |
+| `retention_runs_days` | integer | No |  |
+| `timezone` | string | No |  |
 
 ### Create API key
 

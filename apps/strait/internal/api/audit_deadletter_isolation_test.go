@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestReplayDeadletter_DeleteScopedByProject(t *testing.T) {
@@ -18,8 +18,8 @@ func TestReplayDeadletter_DeleteScopedByProject(t *testing.T) {
 				ID: id, ProjectID: projectID, Action: "test.action",
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
-		DeleteAuditEventDeadletterFunc: func(_ context.Context, id, projectID string) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
+		DeleteAuditEventDeadletterFunc: func(_ context.Context, _, projectID string) error {
 			deletedWithProject = projectID
 			return nil
 		},
@@ -41,7 +41,7 @@ func TestDropDeadletter_DeleteScopedByProject(t *testing.T) {
 				ID: id, ProjectID: projectID, Action: "test.action",
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	ms := &atomicDropAPIStore{APIStoreMock: base, drop: func(_ context.Context, id, projectID string, _ *domain.AuditEvent) (bool, error) {
 		require.Equal(t, "dlq-2",

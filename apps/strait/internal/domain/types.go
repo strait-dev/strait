@@ -5,32 +5,10 @@ import (
 	"time"
 )
 
-// RunStatus is the enum for job_runs.status.
-//
-//nolint:recvcheck // Scan requires a pointer receiver; Value uses value receiver by convention
-type RunStatus string
-
-const (
-	StatusDelayed      RunStatus = "delayed"
-	StatusQueued       RunStatus = "queued"
-	StatusDequeued     RunStatus = "dequeued"
-	StatusExecuting    RunStatus = "executing"
-	StatusWaiting      RunStatus = "waiting"
-	StatusCompleted    RunStatus = "completed"
-	StatusFailed       RunStatus = "failed"
-	StatusTimedOut     RunStatus = "timed_out"
-	StatusCrashed      RunStatus = "crashed"
-	StatusSystemFailed RunStatus = "system_failed"
-	StatusCanceled     RunStatus = "canceled"
-	StatusExpired      RunStatus = "expired"
-	StatusDeadLetter   RunStatus = "dead_letter"
-	StatusReplayStaged RunStatus = "replay_staged"
-	StatusPaused       RunStatus = "paused"
-)
-
 const (
 	TriggerManual        = "manual"
 	TriggerCron          = "cron"
+	TriggerEvent         = "event"
 	TriggerSpawn         = "spawn"
 	TriggerWorkflow      = "workflow"
 	TriggerRetry         = "retry"
@@ -38,11 +16,17 @@ const (
 	TriggerJobCompletion = "job_completion"
 	TriggerJobFailure    = "job_failure"
 	TriggerJobChain      = "job_chain"
+	TriggerReplay        = "replay"
 )
 
-// MaxJobChainDepth is the maximum allowed lineage depth for job chaining
-// to prevent infinite loops when jobs trigger each other.
-const MaxJobChainDepth = 10
+// Tags set on what a finished run chains to.
+const (
+	ChainTagSourceJob = "source_job_id"
+	ChainTagSourceRun = "source_run_id"
+	// ChainTagDepth carries on a chained workflow run how deep in a chain it is,
+	// so that a chain through workflows stays inside the lineage depth limit.
+	ChainTagDepth = "strait_lineage_depth"
+)
 
 const (
 	WebhookEventRunCompleted      = "run.completed"
@@ -52,20 +36,6 @@ const (
 	WebhookEventWorkflowCompleted = "workflow.completed"
 	WebhookEventWorkflowFailed    = "workflow.failed"
 	WebhookEventSLOBudgetWarning  = "slo.budget_warning"
-
-	// Outbound billing-state events. Dispatched via the same
-	// webhook_subscriptions pipeline as run/workflow events, with HMAC
-	// signing, retries, and the circuit breaker.
-	WebhookEventBillingCapWarning            = "billing.cap_warning"
-	WebhookEventBillingCapReached            = "billing.cap_reached"
-	WebhookEventBillingCapDisabled           = "billing.cap_disabled"
-	WebhookEventBillingOverageDisabled       = "billing.overage_disabled"
-	WebhookEventBillingSuspended             = "billing.suspended"
-	WebhookEventBillingDelinquent            = "billing.delinquent"
-	WebhookEventBillingPaymentSucceeded      = "billing.payment_succeeded"
-	WebhookEventScheduleSuspended            = "schedule.suspended"
-	WebhookEventWorkflowRegistrationRejected = "workflow.registration_rejected"
-	WebhookEventSLACreditIssued              = "sla.credit_issued"
 )
 
 const (
@@ -76,15 +46,12 @@ const (
 )
 
 const (
-	NotificationEventApprovalRequested    = "approval.requested"
-	NotificationEventApprovalReminder     = "approval.reminder"
-	NotificationEventApprovalExpired      = "approval.expired"
-	NotificationEventApprovalCompleted    = "approval.completed"
-	NotificationEventBudgetThreshold      = "budget.threshold_reached"
-	NotificationEventCostAnomaly          = "cost.anomaly_detected"
-	NotificationEventSpendingLimitWarning = "spending.limit_warning"
-	NotificationEventSpendingLimitReached = "spending.limit_reached"
-	NotificationEventRunLimitApproaching  = "runs.limit_approaching"
+	NotificationEventApprovalRequested = "approval.requested"
+	NotificationEventApprovalReminder  = "approval.reminder"
+	NotificationEventApprovalExpired   = "approval.expired"
+	NotificationEventApprovalCompleted = "approval.completed"
+	NotificationEventBudgetThreshold   = "budget.threshold_reached"
+	NotificationEventCostAnomaly       = "cost.anomaly_detected"
 )
 
 // NotificationChannel represents a configured notification destination for a project.
@@ -97,6 +64,16 @@ type NotificationChannel struct {
 	Enabled     bool            `json:"enabled"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
+	// EnvironmentID is the environment the channel is pinned to, empty for a
+	// channel of the whole project.
+	EnvironmentID string `json:"environment_id,omitempty"`
+}
+
+// Receives reports whether the channel is told of something that happened in
+// environmentID, empty for something of the whole project. A pinned channel
+// hears only of its own environment.
+func (c NotificationChannel) Receives(environmentID string) bool {
+	return c.EnvironmentID == "" || c.EnvironmentID == environmentID
 }
 
 // NotificationDelivery tracks a single notification delivery attempt.
@@ -119,50 +96,28 @@ type NotificationDelivery struct {
 	UpdatedAt   time.Time       `json:"updated_at"`
 }
 
-// Error class constants for run error categorization.
-const (
-	ErrorClassRateLimited = "rate_limited"
-	ErrorClassAuth        = "auth"
-	ErrorClassClient      = "client"
-	ErrorClassServer      = "server"
-	ErrorClassTransient   = "transient"
-	ErrorClassTimeout     = "timeout"
-	ErrorClassOOM         = "oom"
-	ErrorClassConnection  = "connection"
-	ErrorClassBudget      = "budget"
-	ErrorClassUnknown     = "unknown"
-)
-
-// ValidErrorClasses is the set of recognized error class values for API filtering.
-var ValidErrorClasses = map[string]bool{
-	ErrorClassRateLimited: true,
-	ErrorClassAuth:        true,
-	ErrorClassClient:      true,
-	ErrorClassServer:      true,
-	ErrorClassTransient:   true,
-	ErrorClassTimeout:     true,
-	ErrorClassOOM:         true,
-	ErrorClassConnection:  true,
-	ErrorClassBudget:      true,
-	ErrorClassUnknown:     true,
-}
-
 type EventType string
 
 const (
 	EventLog         EventType = "log"
-	EventStateChange EventType = "state_change"
+	EventStateChange EventType = "state_changed"
 	EventError       EventType = "error"
 	EventProgress    EventType = "progress"
 )
 
 // Project represents a project in the Go service database.
 type Project struct {
-	ID        string    `json:"id"`
-	OrgID     string    `json:"org_id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID string `json:"id"`
+	// OrgID is the organization's external reference, the id the sign-in
+	// service gave it. It is empty for a project in no organization.
+	OrgID string `json:"org_id"`
+	Name  string `json:"name"`
+	// Slug is unique among an organization's live projects.
+	Slug string `json:"slug,omitempty"`
+	// SuspendedAt is set while the project refuses new runs and writes.
+	SuspendedAt *time.Time `json:"suspended_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // ProjectRole defines a named set of permissions within a project.
@@ -213,16 +168,17 @@ type TagPolicy struct {
 }
 
 // SystemRolePermissions defines the default permission sets for system roles.
+// Only admin manages roles and members: a role that may do so can remove the
+// admins and rewrite who holds what.
 var SystemRolePermissions = map[string][]string{
 	"admin": {"*"},
 	"operator": {
 		ScopeJobsRead, ScopeJobsWrite, ScopeJobsTrigger,
 		ScopeRunsRead, ScopeRunsWrite,
 		ScopeWorkflowsRead, ScopeWorkflowsWrite, ScopeWorkflowsTrigger,
-		ScopeSecretsRead, ScopeStatsRead, ScopeRBACManage,
+		ScopeSecretsRead, ScopeStatsRead,
 		ScopeProjectsRead, ScopeProjectsWrite,
 		ScopeDLQRead, ScopeDLQReplay,
-		ScopeOutboxRead, ScopeOutboxRetry, ScopeOutboxPurge,
 	},
 	"viewer": {
 		ScopeJobsRead, ScopeRunsRead, ScopeWorkflowsRead, ScopeStatsRead,
@@ -245,50 +201,40 @@ type KnownActor struct {
 	SyncedAt  time.Time `json:"synced_at"`
 }
 
-// AuditEvent records sensitive control-plane actions for compliance and forensics.
-//
-// SchemaVersion controls which canonical form is used to compute the HMAC
-// signature. Version 1 includes only the original fields; version 2 extends
-// the canonical form with RemoteIP, UserAgent, RequestID, TraceID, and
-// SchemaVersion itself. The verifier branches on SchemaVersion when recomputing
-// signatures so old and new events can coexist in the same chain.
+// AuditEvent records a sensitive control-plane action. It is stored as an entry
+// of its project's Record chain.
 type AuditEvent struct {
 	ID            string          `json:"id"`
 	ProjectID     string          `json:"project_id"`
+	EnvironmentID string          `json:"environment_id,omitempty" doc:"Environment of the action; empty for project-level entries"`
+	Seq           int64           `json:"seq,omitempty" doc:"Position in the project's chain, starting at 1"`
+	Kind          string          `json:"kind,omitempty" doc:"Entry kind: audit_event, action, decision or approval"`
 	ActorID       string          `json:"actor_id"`
 	ActorType     string          `json:"actor_type"`
 	Action        string          `json:"action"`
 	ResourceType  string          `json:"resource_type"`
 	ResourceID    string          `json:"resource_id"`
 	Details       json.RawMessage `json:"details,omitempty"`
-	Signature     string          `json:"signature,omitempty" doc:"HMAC-SHA256 signature for tamper detection"`
-	PreviousHash  string          `json:"previous_hash,omitempty" doc:"Hash of the preceding event in the chain"`
+	DataHash      string          `json:"data_hash,omitempty" doc:"SHA-256 of the full details, including any part cut by the size cap"`
+	PreviousHash  string          `json:"previous_hash,omitempty" doc:"entry_hash of the entry before this one"`
+	EntryHash     string          `json:"entry_hash,omitempty" doc:"SHA-256 over the entry and previous_hash"`
+	Signature     string          `json:"signature,omitempty" doc:"HMAC-SHA256 of entry_hash under the chain's signing key"`
 	CreatedAt     time.Time       `json:"created_at"`
 	RemoteIP      string          `json:"remote_ip,omitempty" doc:"Client IP address that initiated the request"`
 	UserAgent     string          `json:"user_agent,omitempty" doc:"HTTP User-Agent header (capped at 2048 chars)"`
 	RequestID     string          `json:"request_id,omitempty" doc:"Unique request identifier for correlation"`
 	TraceID       string          `json:"trace_id,omitempty" doc:"OpenTelemetry trace ID when available"`
-	SchemaVersion uint16          `json:"schema_version,omitempty" doc:"Signature schema version (1=original, 2=with forensic fields)"`
-	// IsAnchor marks the row as a chain-boundary anchor (e.g. signing key
-	// rotation). Schema v3+ signs this value as part of the canonical HMAC
-	// form so anchor markers cannot be toggled without detection.
-	IsAnchor bool `json:"is_anchor,omitempty"`
-	// RotationEpoch is the signing key epoch under which this row was
-	// written. Epoch 0 is the initial key. Monotonically increasing per
-	// project. Schema v3+ signs this value as part of the canonical HMAC form.
+	SchemaVersion uint16          `json:"schema_version,omitempty" doc:"Version of the form entry_hash covers"`
+	// RotationEpoch is the epoch of the signing key. Epoch 0 is the first key.
 	RotationEpoch int `json:"rotation_epoch,omitempty"`
-	// ShardID partitions the audit chain within a project. Legacy rows
-	// (written before the shard column existed) carry '' and continue to
-	// verify under the per-project chain. Non-empty values key a
-	// per-(project, shard_id) sub-chain whose tail-read, signature, and
-	// retention/rotation anchors are independent of other shards in the
-	// same project. Schema v4+ binds shard_id into the canonical HMAC form.
-	ShardID string `json:"shard_id,omitempty"`
+	// HiddenFields names details fields, as dot-separated key paths, that are
+	// stored as a keyed hash instead of their value. It is input only.
+	HiddenFields []string `json:"-"`
 }
 
-// AuditEventSchemaVersionCurrent is the schema version stamped on new
-// audit events. Bump whenever the canonical form changes.
-const AuditEventSchemaVersionCurrent uint16 = 3
+// AuditEventSchemaVersionCurrent is the version of the entry form that new
+// entries are hashed in.
+const AuditEventSchemaVersionCurrent uint16 = 1
 
 // AuditChainVerification is the result of verifying the HMAC chain
 // integrity for a project's audit event log.
@@ -300,51 +246,48 @@ type AuditChainVerification struct {
 	LastEventID   string `json:"last_event_id,omitempty"`
 	BrokenAtID    string `json:"broken_at_id,omitempty"`
 	Error         string `json:"error,omitempty"`
-	// ChainStart records the previous_hash of the first surviving event.
-	// When retention has trimmed the tail, this is not the ZeroHash — it
-	// is the signature of the (now deleted) event that preceded the first
-	// surviving event. Consumers can record this to prove continuity
-	// across retention windows.
+	// ChainStart is the previous_hash of the first surviving entry. After a
+	// retention trim it is the entry_hash of the last removed entry rather than
+	// the zero hash.
 	ChainStart string `json:"chain_start,omitempty"`
-	// Incremental reports whether this verification was an incremental
-	// re-check from a stored checkpoint or a full-chain scan from the
-	// earliest surviving event. Clients can use this alongside
-	// EventsChecked to distinguish a cheap re-check from an expensive
-	// full verify.
+	// Incremental reports that the verification also recorded a checkpoint at
+	// the end of a valid chain.
 	Incremental bool `json:"incremental,omitempty"`
 }
 
 type Job struct {
-	ID                        string            `json:"id"`
-	ProjectID                 string            `json:"project_id"`
-	GroupID                   string            `json:"group_id,omitempty"`
-	Name                      string            `json:"name"`
-	Slug                      string            `json:"slug"`
-	Description               string            `json:"description,omitempty"`
-	Cron                      string            `json:"cron,omitempty"`
-	PayloadSchema             json.RawMessage   `json:"payload_schema,omitempty"`
-	Tags                      map[string]string `json:"tags,omitempty"`
-	EndpointURL               string            `json:"endpoint_url"`
-	FallbackEndpointURL       string            `json:"fallback_endpoint_url,omitempty"`
-	MaxAttempts               int               `json:"max_attempts"`
-	TimeoutSecs               int               `json:"timeout_secs"`
-	MaxConcurrency            int               `json:"max_concurrency,omitempty"`
-	MaxConcurrencyPerKey      int               `json:"max_concurrency_per_key,omitempty"`
-	ExecutionWindowCron       string            `json:"execution_window_cron,omitempty"`
-	Timezone                  string            `json:"timezone,omitempty"`
-	RateLimitMax              int               `json:"rate_limit_max,omitempty"`
-	RateLimitWindowSecs       int               `json:"rate_limit_window_secs,omitempty"`
-	RateLimitKeys             []RateLimitKey    `json:"rate_limit_keys,omitempty"`
-	DedupWindowSecs           int               `json:"dedup_window_secs,omitempty"`
-	Enabled                   bool              `json:"enabled"`
-	Paused                    bool              `json:"paused"`
-	PausedAt                  *time.Time        `json:"paused_at,omitempty"`
-	PauseReason               string            `json:"pause_reason,omitempty"`
-	WebhookURL                string            `json:"webhook_url,omitempty"`
-	WebhookSecret             string            `json:"-"`
-	RunTTLSecs                int               `json:"run_ttl_secs,omitempty"`
-	RetryStrategy             string            `json:"retry_strategy,omitempty"`
-	RetryDelaysSecs           []int             `json:"retry_delays_secs,omitempty"`
+	ID                   string            `json:"id"`
+	ProjectID            string            `json:"project_id"`
+	GroupID              string            `json:"group_id,omitempty"`
+	Name                 string            `json:"name"`
+	Slug                 string            `json:"slug"`
+	Description          string            `json:"description,omitempty"`
+	Cron                 string            `json:"cron,omitempty"`
+	PayloadSchema        json.RawMessage   `json:"payload_schema,omitempty"`
+	Tags                 map[string]string `json:"tags,omitempty"`
+	EndpointURL          string            `json:"endpoint_url"`
+	FallbackEndpointURL  string            `json:"fallback_endpoint_url,omitempty"`
+	MaxAttempts          int               `json:"max_attempts"`
+	TimeoutSecs          int               `json:"timeout_secs"`
+	MaxConcurrency       int               `json:"max_concurrency,omitempty"`
+	MaxConcurrencyPerKey int               `json:"max_concurrency_per_key,omitempty"`
+	ExecutionWindowCron  string            `json:"execution_window_cron,omitempty"`
+	Timezone             string            `json:"timezone,omitempty"`
+	RateLimitMax         int               `json:"rate_limit_max,omitempty"`
+	RateLimitWindowSecs  int               `json:"rate_limit_window_secs,omitempty"`
+	DedupWindowSecs      int               `json:"dedup_window_secs,omitempty"`
+	Enabled              bool              `json:"enabled"`
+	Paused               bool              `json:"paused"`
+	PausedAt             *time.Time        `json:"paused_at,omitempty"`
+	PauseReason          string            `json:"pause_reason,omitempty"`
+	WebhookURL           string            `json:"webhook_url,omitempty"`
+	WebhookSecret        string            `json:"-"`
+	RunTTLSecs           int               `json:"run_ttl_secs,omitempty"`
+	RetryStrategy        string            `json:"retry_strategy,omitempty"`
+	RetryDelaysSecs      []int             `json:"retry_delays_secs,omitempty"`
+	RetryPolicy          *RetryPolicy      `json:"retry_policy,omitempty"`
+	// RunTimeoutSecs bounds the whole run, retries and waits included. Zero means no limit.
+	RunTimeoutSecs            int               `json:"run_timeout_secs,omitempty"`
 	RetryPriorityBoost        int               `json:"retry_priority_boost,omitempty"`
 	DLQAlertThreshold         *int              `json:"dlq_alert_threshold,omitempty"`
 	QueueDepthAlertThreshold  *int              `json:"queue_depth_alert_threshold,omitempty"`
@@ -353,7 +296,7 @@ type Job struct {
 	DefaultRunMetadata        map[string]string `json:"default_run_metadata,omitempty"`
 	Version                   int               `json:"version"`
 	VersionID                 string            `json:"version_id,omitempty"`
-	VersionPolicy             VersionPolicy     `json:"version_policy,omitempty"`
+	VersionPolicy             VersionPolicy     `json:"version_policy,omitempty" enum:"pin,latest,minor"`
 	BackwardsCompatible       bool              `json:"backwards_compatible,omitempty"`
 	CronOverlapPolicy         CronOverlapPolicy `json:"cron_overlap_policy,omitempty"`
 	ResultSchema              json.RawMessage   `json:"result_schema,omitempty"`
@@ -440,19 +383,29 @@ type JobGroup struct {
 }
 
 type Environment struct {
-	ID         string            `json:"id"`
-	ProjectID  string            `json:"project_id"`
-	Name       string            `json:"name"`
-	Slug       string            `json:"slug"`
-	ParentID   string            `json:"parent_id,omitempty"`
-	IsStandard bool              `json:"is_standard"`
-	Variables  map[string]string `json:"variables,omitempty"`
-	CreatedAt  time.Time         `json:"created_at"`
-	UpdatedAt  time.Time         `json:"updated_at"`
+	ID         string `json:"id"`
+	ProjectID  string `json:"project_id"`
+	Name       string `json:"name"`
+	Slug       string `json:"slug"`
+	ParentID   string `json:"parent_id,omitempty"`
+	IsStandard bool   `json:"is_standard"`
+	// Variables is write input only: nil leaves the stored variables as they
+	// are and a map replaces them. Reads leave it nil, so a value is opened
+	// only where it is asked for.
+	Variables map[string]string `json:"-"`
+	// VariableKeys names the environment's own variables.
+	VariableKeys []string `json:"variable_keys,omitempty"`
+	// ArchivedAt is set while the environment refuses new runs.
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	// KMSKeyARN is the key that wraps this environment's data keys. Empty
+	// means the deployment's default key.
+	KMSKeyARN string    `json:"kms_key_arn,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// StandardEnvironmentSlugs defines the legacy standard environment seed set.
-// Launch project creation does not auto-provision these environments.
+// StandardEnvironmentSlugs are the environments every new project gets. They
+// cannot be deleted.
 var StandardEnvironmentSlugs = []string{"development", "staging", "production"}
 
 // StandardEnvironmentNames maps slugs to display names.
@@ -471,70 +424,116 @@ type JobDependency struct {
 	CacheVersion   int64     `json:"-"`
 }
 
+// JobSecret is one sealed value a job's dispatch carries.
 type JobSecret struct {
-	ID             string    `json:"id"`
-	ProjectID      string    `json:"project_id"`
-	JobID          string    `json:"job_id,omitempty"`
-	Environment    string    `json:"environment"`
-	SecretKey      string    `json:"secret_key"`
-	EncryptedValue string    `json:"-"`
-	Value          string    `json:"-"`
-	KeyVersion     int       `json:"key_version"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID          string `json:"id"`
+	ProjectID   string `json:"project_id"`
+	JobID       string `json:"job_id,omitempty"`
+	Environment string `json:"environment"`
+	SecretKey   string `json:"secret_key"`
+	// Value is the plain value: the input of a write, and the result of a read
+	// that opens secrets. It is empty on every other read.
+	Value SecretValue `json:"-"`
+	// KeyVersion names the version of the wrapping key that sealed the value.
+	KeyVersion string    `json:"key_version"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type JobRun struct {
-	ID                      string            `json:"id"`
-	JobID                   string            `json:"job_id"`
-	ProjectID               string            `json:"project_id"`
-	Tags                    map[string]string `json:"tags,omitempty"`
-	Status                  RunStatus         `json:"status"`
-	Attempt                 int               `json:"attempt"`
-	Payload                 json.RawMessage   `json:"payload,omitempty"`
-	Result                  json.RawMessage   `json:"result,omitempty"`
-	Metadata                map[string]string `json:"metadata,omitempty"`
-	Error                   string            `json:"error,omitempty"`
-	ErrorClass              string            `json:"error_class,omitempty"`
-	TriggeredBy             string            `json:"triggered_by"`
-	ScheduledAt             *time.Time        `json:"scheduled_at,omitempty"`
-	StartedAt               *time.Time        `json:"started_at,omitempty"`
-	FinishedAt              *time.Time        `json:"finished_at,omitempty"`
-	HeartbeatAt             *time.Time        `json:"heartbeat_at,omitempty"`
-	NextRetryAt             *time.Time        `json:"next_retry_at,omitempty"`
-	ExpiresAt               *time.Time        `json:"expires_at,omitempty"`
-	ParentRunID             string            `json:"parent_run_id,omitempty"`
-	Priority                int               `json:"priority"`
-	IdempotencyKey          string            `json:"idempotency_key,omitempty"`
-	JobVersion              int               `json:"job_version"`
-	JobVersionID            string            `json:"job_version_id,omitempty"`
-	WorkflowStepRunID       string            `json:"workflow_step_run_id,omitempty"`
-	MaxAttemptsOverride     int               `json:"max_attempts_override,omitempty"`
-	TimeoutSecsOverride     int               `json:"timeout_secs_override,omitempty"`
-	RetryBackoff            string            `json:"retry_backoff,omitempty"`
-	RetryInitialDelaySecs   int               `json:"retry_initial_delay_secs,omitempty"`
-	RetryMaxDelaySecs       int               `json:"retry_max_delay_secs,omitempty"`
-	ExecutionTrace          *ExecutionTrace   `json:"execution_trace,omitempty"`
-	DebugMode               bool              `json:"debug_mode"`
-	ContinuationOf          string            `json:"continuation_of,omitempty"`
-	LineageDepth            int               `json:"lineage_depth"`
-	CreatedBy               string            `json:"created_by,omitempty"`
-	BatchID                 string            `json:"batch_id,omitempty"`
-	ConcurrencyKey          string            `json:"concurrency_key,omitempty"`
-	ExecutionMode           ExecutionMode     `json:"execution_mode,omitempty"`
-	QueueName               string            `json:"queue_name,omitempty"`
-	JobEnabled              *bool             `json:"-"`
-	JobPaused               *bool             `json:"-"`
-	JobMaxConcurrency       *int              `json:"-"`
-	JobMaxConcurrencyPerKey *int              `json:"-"`
+	ID        string            `json:"id"`
+	JobID     string            `json:"job_id"`
+	ProjectID string            `json:"project_id"`
+	Tags      map[string]string `json:"tags,omitempty"`
+	// Status is omitted only by a value built without one, which no read from
+	// the database does; the empty state cannot be encoded.
+	Status            RunStateName      `json:"status,omitempty" required:"true" enum:"scheduled,queued,running,waiting,paused,completed,failed,timed_out,expired,canceled,dead_letter"`
+	Attempt           int               `json:"attempt"`
+	Payload           json.RawMessage   `json:"payload,omitempty"`
+	Result            json.RawMessage   `json:"result,omitempty"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
+	Error             string            `json:"error,omitempty"`
+	FailureReason     FailureReason     `json:"failure_reason,omitempty" enum:"job_error,system_error,crash,non_retryable,unreachable,code_changed"`
+	TriggeredBy       string            `json:"triggered_by"`
+	ScheduledAt       *time.Time        `json:"scheduled_at,omitempty"`
+	StartedAt         *time.Time        `json:"started_at,omitempty"`
+	FinishedAt        *time.Time        `json:"finished_at,omitempty"`
+	HeartbeatAt       *time.Time        `json:"heartbeat_at,omitempty"`
+	NextRetryAt       *time.Time        `json:"next_retry_at,omitempty"`
+	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
+	ParentRunID       string            `json:"parent_run_id,omitempty"`
+	Priority          int               `json:"priority"`
+	IdempotencyKey    string            `json:"idempotency_key,omitempty"`
+	JobVersion        int               `json:"job_version"`
+	JobVersionID      string            `json:"job_version_id,omitempty"`
+	WorkflowStepRunID string            `json:"workflow_step_run_id,omitempty"`
+	// MaxAttempts is the attempt budget stored on the run when it was created.
+	MaxAttempts int `json:"max_attempts,omitempty"`
+	// MaxAttemptsOverride sets MaxAttempts on a new run in place of the job's value.
+	MaxAttemptsOverride int `json:"max_attempts_override,omitempty"`
+	// DeadlineAt is the end of the run timeout, which spans retries and waits. A run past it
+	// ends timed_out. Nil means the run has none.
+	DeadlineAt *time.Time `json:"deadline_at,omitempty"`
+	// RunTimeoutSecsOverride sets the run timeout of a new run in place of the job's value.
+	RunTimeoutSecsOverride int `json:"run_timeout_secs_override,omitempty"`
+	// TimeoutSecsOverride is the attempt timeout this run has in place of the job's, stored with
+	// the run: the one its trigger asked for, or its workflow step's. Zero means the job's. The
+	// executor also raises it on a run it dispatches when adaptive timeouts give a longer
+	// attempt, which is not stored.
+	TimeoutSecsOverride   int             `json:"timeout_secs_override,omitempty"`
+	RetryBackoff          string          `json:"retry_backoff,omitempty"`
+	RetryInitialDelaySecs int             `json:"retry_initial_delay_secs,omitempty"`
+	RetryMaxDelaySecs     int             `json:"retry_max_delay_secs,omitempty"`
+	ExecutionTrace        *ExecutionTrace `json:"execution_trace,omitempty"`
+	DebugMode             bool            `json:"debug_mode"`
+	ContinuationOf        string          `json:"continuation_of,omitempty"`
+	LineageDepth          int             `json:"lineage_depth"`
+	CreatedBy             string          `json:"created_by,omitempty"`
+	BatchID               string          `json:"batch_id,omitempty"`
+	ConcurrencyKey        string          `json:"concurrency_key,omitempty"`
+	ExecutionMode         ExecutionMode   `json:"execution_mode,omitempty"`
+	QueueName             string          `json:"queue_name,omitempty"`
 	// IsRollback is retained for historical run records; always false for new runs.
 	IsRollback bool `json:"is_rollback,omitempty"`
-	// ReplayedRunID is set on a dead-letter run after it has been successfully
-	// replayed via the admin DLQ endpoint; points to the new run that superseded
-	// it. NULL for runs that have not been replayed.
-	ReplayedRunID string    `json:"replayed_run_id,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	CacheVersion  int64     `json:"-"`
+	// ReplayOfRunID is set on a replay and names the run it was made from.
+	ReplayOfRunID string `json:"replay_of_run_id,omitempty"`
+	// VersionNamed marks a run being created on the version its caller chose, which
+	// no job canary reroutes.
+	VersionNamed bool      `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+	CacheVersion int64     `json:"-"`
+	// ClaimGeneration names the claim that handed this run to an executor. It
+	// is zero for a run that was not read by a claim. A write made on behalf of
+	// the claim is refused once the run has moved to a newer generation.
+	ClaimGeneration int64 `json:"-"`
+	// NoCostBudget is true when the claim that handed this run over found no cost budget of
+	// its project, organization or job, so admitting it against budgets has nothing to read.
+	// False says nothing: the run may not have come from a claim.
+	NoCostBudget bool `json:"-"`
+}
+
+// AttemptBudget is the number of attempts the run may make. Every stored run carries its own, so
+// editing the job does not change it; jobMaxAttempts stands in for a run built without one.
+func (r *JobRun) AttemptBudget(jobMaxAttempts int) int {
+	if r != nil && r.MaxAttempts > 0 {
+		return r.MaxAttempts
+	}
+	return max(jobMaxAttempts, 1)
+}
+
+// PastDeadline reports whether the run timeout has passed at now.
+func (r *JobRun) PastDeadline(now time.Time) bool {
+	return r != nil && r.DeadlineAt != nil && !now.Before(*r.DeadlineAt)
+}
+
+// AttemptDeadline is when an attempt that starts at now and may take timeout is cut off. The
+// run timeout ends it sooner.
+func (r *JobRun) AttemptDeadline(now time.Time, timeout time.Duration) time.Time {
+	deadline := now.Add(timeout)
+	if r.DeadlineAt != nil && r.DeadlineAt.Before(deadline) {
+		return *r.DeadlineAt
+	}
+	return deadline
 }
 
 type BatchOperation struct {
@@ -546,12 +545,6 @@ type BatchOperation struct {
 	CreatedBy    string     `json:"created_by,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
 	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-}
-
-type RateLimitKey struct {
-	Name       string `json:"name"`
-	Max        int    `json:"max"`
-	WindowSecs int    `json:"window_secs"`
 }
 
 type LogDrain struct {
@@ -566,6 +559,62 @@ type LogDrain struct {
 	Enabled     bool              `json:"enabled"`
 	CreatedAt   time.Time         `json:"created_at"`
 	UpdatedAt   time.Time         `json:"updated_at"`
+}
+
+// LogDrainClaim is a drain's cursor leased to one worker, with its drain. The
+// batch is the finished runs in the drain's feed after After, up to UpTo.
+type LogDrainClaim struct {
+	Drain LogDrain
+	// Token names the lease. A write with a token that no longer holds it does
+	// nothing.
+	Token    string
+	After    int64
+	UpTo     int64
+	Failures int
+}
+
+// LogDrainEvent is a run event of a claimed batch.
+type LogDrainEvent struct {
+	// Seq and FedAt are the feed row that put the event's run in the batch.
+	Seq   int64
+	FedAt time.Time
+	Event RunEvent
+}
+
+// LogDrainSweep is what one sweep of the log drain feed did.
+type LogDrainSweep struct {
+	// Passed counts feed rows removed after every drain of their project had them.
+	Passed int64
+	// Expired counts rows retention removed before some drain received them.
+	Expired int64
+	// Behind counts the drains left with fed runs they have not received.
+	Behind int64
+}
+
+// LogDrainDead is a batch of runs a drain gives up on: the cursor passes them
+// and they are never sent.
+type LogDrainDead struct {
+	RunIDs []string
+	// Reason is DeadRefused when the endpoint rejected the events, and
+	// DeadServerError when it answered a lone run with a server error for
+	// longer than the backoff.
+	Reason     string
+	StatusCode int
+	Events     int
+}
+
+// Reasons a log drain gives up on runs.
+const (
+	LogDrainDeadRefused     = "endpoint_refused"
+	LogDrainDeadServerError = "server_error_outlasted_retries"
+)
+
+// LogDrainRetry gives a claimed cursor back without moving it.
+type LogDrainRetry struct {
+	// UpTo ends the batch the next claim sends again.
+	UpTo     int64
+	Failures int
+	Delay    time.Duration
 }
 
 type EventSource struct {
@@ -589,7 +638,53 @@ type EventSubscription struct {
 	TargetID   string          `json:"target_id"`
 	FilterExpr json.RawMessage `json:"filter_expr,omitempty"`
 	Enabled    bool            `json:"enabled"`
-	CreatedAt  time.Time       `json:"created_at"`
+	// CreatedBy is who subscribed, for audit. The runs a subscription starts act
+	// as the project through the subscription itself.
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	// EnvironmentID is the environment of the job or pipeline the subscription
+	// starts, empty for one of the whole project. A read fills it in.
+	EnvironmentID string `json:"-"`
+}
+
+// InboundEvent is an event a source accepted.
+type InboundEvent struct {
+	ID        string
+	ProjectID string
+	SourceID  string
+	// DedupeKey names the event to its sender. A second delivery with the same
+	// key is the same event.
+	DedupeKey  string
+	Payload    json.RawMessage
+	Outcomes   []InboundEventOutcome
+	ReceivedAt time.Time
+}
+
+// InboundEventResult is what one target did with an event.
+type InboundEventResult string
+
+const (
+	// InboundEventStarted means a run was created.
+	InboundEventStarted InboundEventResult = "started"
+	// InboundEventWoke means a waiting run or step received the event.
+	InboundEventWoke InboundEventResult = "woke"
+	// InboundEventRejected means the event was dropped for this target and a
+	// redelivery does not try it again.
+	InboundEventRejected InboundEventResult = "rejected"
+	// InboundEventFailed means an error kept the target from taking the event. A
+	// redelivery tries it again.
+	InboundEventFailed InboundEventResult = "failed"
+)
+
+// InboundEventOutcome is the result of an event for one subscription, or for the
+// wait it was addressed to.
+type InboundEventOutcome struct {
+	SubscriptionID string             `json:"subscription_id,omitempty"`
+	TargetType     string             `json:"target_type"`
+	TargetID       string             `json:"target_id,omitempty"`
+	Result         InboundEventResult `json:"result" enum:"started,woke,rejected,failed"`
+	Reason         string             `json:"reason,omitempty"`
+	RunID          string             `json:"run_id,omitempty"`
 }
 
 type RunEvent struct {
@@ -689,6 +784,7 @@ type EndpointHealthScore struct {
 	HealthScore   float64   `json:"health_score"`
 	SuccessRate   float64   `json:"success_rate"`
 	TimeoutRate   float64   `json:"timeout_rate"`
+	ErrorRate     float64   `json:"error_rate"`
 	LatencyScore  float64   `json:"latency_score"`
 	TotalRequests int64     `json:"total_requests"`
 	LastLatencyMs float64   `json:"last_latency_ms"`
@@ -696,11 +792,23 @@ type EndpointHealthScore struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+const (
+	// EndpointUnhealthyScore is the health score below which an endpoint's gate
+	// is closed.
+	EndpointUnhealthyScore = 30.0
+	// EndpointProbeCooldown is how often a closed gate lets one call through to
+	// see whether the endpoint has recovered.
+	EndpointProbeCooldown = time.Minute
+)
+
+// endpointDegradedScore is the highest health score still called degraded.
+const endpointDegradedScore = 60
+
 // HealthLevel returns the health classification for the endpoint.
 func (h *EndpointHealthScore) HealthLevel() string {
-	if h.HealthScore < 30 {
+	if h.HealthScore < EndpointUnhealthyScore {
 		return "unhealthy"
-	} else if h.HealthScore <= 60 {
+	} else if h.HealthScore <= endpointDegradedScore {
 		return "degraded"
 	}
 	return "healthy"
@@ -718,18 +826,40 @@ type WebhookDelivery struct {
 	WebhookSecret  string          `json:"-"`
 	Payload        json.RawMessage `json:"-"`
 	DedupeKey      string          `json:"-"`
-	RetryPolicy    string          `json:"webhook_retry_policy,omitempty"`
-	Status         string          `json:"status"`
-	Attempts       int             `json:"attempts"`
-	MaxAttempts    int             `json:"max_attempts"`
-	LastStatusCode *int            `json:"last_status_code,omitempty"`
-	LastError      string          `json:"last_error,omitempty"`
-	NextRetryAt    *time.Time      `json:"next_retry_at,omitempty"`
-	DeliveredAt    *time.Time      `json:"delivered_at,omitempty"`
-	ClaimToken     string          `json:"-"`
-	LeaseExpiresAt *time.Time      `json:"-"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// EventID is the outbox event the delivery announces, empty when no event
+	// produced it.
+	EventID        string     `json:"-"`
+	RetryPolicy    string     `json:"webhook_retry_policy,omitempty"`
+	Status         string     `json:"status"`
+	Attempts       int        `json:"attempts"`
+	MaxAttempts    int        `json:"max_attempts"`
+	LastStatusCode *int       `json:"last_status_code,omitempty"`
+	LastError      string     `json:"last_error,omitempty"`
+	NextRetryAt    *time.Time `json:"next_retry_at,omitempty"`
+	DeliveredAt    *time.Time `json:"delivered_at,omitempty"`
+	ClaimToken     string     `json:"-"`
+	LeaseExpiresAt *time.Time `json:"-"`
+	// EndpointHost is the host a claim counted this delivery against.
+	EndpointHost string `json:"-"`
+	// FromHostWalk is set by a claim that found this delivery only by walking
+	// the hosts, past the oldest rows.
+	FromHostWalk bool      `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// WebhookClaim bounds one claim of due deliveries to what the claiming node can
+// start at once.
+type WebhookClaim struct {
+	Limit    int            // free delivery slots
+	Reserved int            // of those, slots a host may take only when it holds none, one each
+	PerHost  int            // most deliveries the node holds for one endpoint host
+	InFlight map[string]int // deliveries the node already holds, by host
+	Lease    time.Duration
+	// Start is where a claim that has to look past the oldest rows begins its
+	// walk over the hosts. A node draws it at random for each claim, so every
+	// host is visited in turn.
+	Start int64
 }
 
 type WebhookSubscription struct {
@@ -747,15 +877,19 @@ type WebhookSubscription struct {
 // APIKeyPrefixLen is the number of leading characters of a raw API key
 // that we store as the public, non-secret prefix on every APIKey row. The
 // prefix is what we surface in the UI and audit logs so an operator can
-// recognise which key fired without revealing the secret. The value is the
+// recognize which key fired without revealing the secret. The value is the
 // length of the literal "strait_" tag plus the first 5 hex characters of
-// the random body — short enough to be unguessable, long enough to be
+// the random body: short enough to be unguessable, long enough to be
 // visually distinguishable across thousands of keys per org.
 //
 // Every site that mints or stamps a key prefix must slice the raw key with
 // this constant. Drift between mint sites (api, scheduler, testutil) would
 // silently produce inconsistent prefixes that fail UI lookups.
 const APIKeyPrefixLen = 12
+
+// APIKeyRetention is how long a revoked or expired key is kept, for the audit
+// of what it was, before it is deleted.
+const APIKeyRetention = 90 * 24 * time.Hour
 
 // APIKey represents a per-project or org-scoped API key for authentication.
 type APIKey struct {
@@ -875,46 +1009,6 @@ type DeploymentVersion struct {
 	UpdatedAt              time.Time               `json:"updated_at"`
 }
 
-// IsTerminal reports whether the run is in a final state where no further
-// state transitions or work are expected. Includes dead_letter — a
-// permanently-failed run that has exhausted retries IS terminal from every
-// callers' perspective (SSE handlers must hang up, webhooks/notifications
-// must fire, the reaper must skip it, replay/idempotency must consider it
-// already-resolved). Use IsDeadLetter when you need to distinguish DLQ
-// runs from normally-completed ones.
-func (s RunStatus) IsTerminal() bool {
-	switch s {
-	case StatusCompleted, StatusFailed, StatusTimedOut, StatusCrashed, StatusSystemFailed, StatusCanceled, StatusExpired, StatusDeadLetter:
-		return true
-	default:
-		return false
-	}
-}
-
-func (s RunStatus) IsValid() bool {
-	switch s {
-	case StatusDelayed, StatusQueued, StatusDequeued, StatusExecuting, StatusWaiting,
-		StatusCompleted, StatusFailed, StatusTimedOut, StatusCrashed, StatusSystemFailed,
-		StatusCanceled, StatusExpired, StatusDeadLetter, StatusReplayStaged, StatusPaused:
-		return true
-	default:
-		return false
-	}
-}
-
-func TerminalStatuses() []RunStatus {
-	return []RunStatus{
-		StatusCompleted,
-		StatusFailed,
-		StatusTimedOut,
-		StatusCrashed,
-		StatusSystemFailed,
-		StatusCanceled,
-		StatusExpired,
-		StatusDeadLetter,
-	}
-}
-
 // WorkflowRunStatus represents the status of a workflow run.
 type WorkflowRunStatus string
 
@@ -1019,6 +1113,10 @@ const (
 	TriggerTypeSleep = "sleep"
 )
 
+// SpawnAwaitEventKeyPrefix starts the event key a run waits on for a child it spawned,
+// followed by the child's run ID. Such a wait ends when the run is queued again.
+const SpawnAwaitEventKeyPrefix = "spawn-await:"
+
 // DefaultEventTimeoutSecs is the default timeout for wait_for_event steps (1 hour).
 const DefaultEventTimeoutSecs = 3600
 
@@ -1034,7 +1132,7 @@ const MaxSleepDurationSecs = 2_592_000
 // timeouts (30 days). Without a cap, a workflow author can pin a step in
 // 'waiting' for ~68 years (INT_MAX seconds), creating a permanently
 // occupied event_trigger row and an orphaned workflow_run that the reaper
-// will never clean up — a slow-burn resource exhaustion vector.
+// will never clean up, a slow-burn resource exhaustion vector.
 const MaxEventTimeoutSecs = 2_592_000
 
 // SLO metric types.
@@ -1053,6 +1151,18 @@ type JobSLO struct {
 	Target      float64   `json:"target"`
 	WindowHours int       `json:"window_hours"`
 	CreatedAt   time.Time `json:"created_at"`
+	// EvaluationHours is the window capped by how long the project keeps
+	// finished runs. The listings the evaluator reads set it.
+	EvaluationHours int `json:"-"`
+}
+
+// Window is the span of runs an evaluation looks back over.
+func (s JobSLO) Window() time.Duration {
+	hours := s.WindowHours
+	if s.EvaluationHours > 0 {
+		hours = min(hours, s.EvaluationHours)
+	}
+	return time.Duration(hours) * time.Hour
 }
 
 // JobSLOEvaluation records a point-in-time evaluation of an SLO.
@@ -1067,6 +1177,7 @@ type JobSLOEvaluation struct {
 // JobSLOStatus combines an SLO with its latest evaluation.
 type JobSLOStatus struct {
 	JobSLO
+
 	CurrentValue    *float64   `json:"current_value,omitempty"`
 	BudgetRemaining *float64   `json:"budget_remaining,omitempty"`
 	EvaluatedAt     *time.Time `json:"evaluated_at,omitempty"`
@@ -1172,8 +1283,10 @@ type StepOverride struct {
 
 // Workflow represents a workflow DAG definition.
 type Workflow struct {
-	ID                  string            `json:"id"`
-	ProjectID           string            `json:"project_id"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// EnvironmentID pins the workflow to one environment; "" is the whole project.
+	EnvironmentID       string            `json:"environment_id,omitempty"`
 	Name                string            `json:"name"`
 	Slug                string            `json:"slug"`
 	Description         string            `json:"description,omitempty"`
@@ -1187,7 +1300,7 @@ type Workflow struct {
 	CronTimezone        string            `json:"cron_timezone,omitempty"`
 	SkipIfRunning       bool              `json:"skip_if_running,omitempty"`
 	VersionID           string            `json:"version_id,omitempty"`
-	VersionPolicy       VersionPolicy     `json:"version_policy,omitempty"`
+	VersionPolicy       VersionPolicy     `json:"version_policy,omitempty" enum:"pin,latest,minor"`
 	BackwardsCompatible bool              `json:"backwards_compatible,omitempty"`
 	CreatedBy           string            `json:"created_by,omitempty"`
 	UpdatedBy           string            `json:"updated_by,omitempty"`
@@ -1205,7 +1318,7 @@ type WorkflowStep struct {
 	Condition                 json.RawMessage    `json:"condition,omitempty"`
 	OnFailure                 FailurePolicy      `json:"on_failure"`
 	Payload                   json.RawMessage    `json:"payload,omitempty"`
-	StepType                  WorkflowStepType   `json:"step_type,omitempty"`
+	StepType                  WorkflowStepType   `json:"step_type,omitempty" enum:"job,approval,sub_workflow,wait_for_event,sleep"`
 	ApprovalTimeoutSecs       int                `json:"approval_timeout_secs,omitempty"`
 	ApprovalApprovers         []string           `json:"approval_approvers,omitempty"`
 	RetryMaxAttempts          int                `json:"retry_max_attempts,omitempty"`
@@ -1219,6 +1332,7 @@ type WorkflowStep struct {
 	EventKey                  string             `json:"event_key,omitempty"`
 	EventTimeoutSecs          int                `json:"event_timeout_secs,omitempty"`
 	EventNotifyURL            string             `json:"event_notify_url,omitempty"`
+	EventFilterExpr           json.RawMessage    `json:"event_filter_expr,omitempty"`
 	SleepDurationSecs         int                `json:"sleep_duration_secs,omitempty"`
 	EventEmitKey              string             `json:"event_emit_key,omitempty"` // auto-send event on step completion
 	ConcurrencyKey            string             `json:"concurrency_key,omitempty"`
@@ -1265,10 +1379,12 @@ type StageNotificationConfig struct {
 	OnSkipped  bool `json:"on_skipped,omitempty"`
 }
 
-// CanaryDeployment represents an active canary deployment between workflow versions.
+// CanaryDeployment splits new runs between two versions of one job or one
+// workflow.
 type CanaryDeployment struct {
 	ID            string          `json:"id"`
-	WorkflowID    string          `json:"workflow_id"`
+	WorkflowID    string          `json:"workflow_id,omitempty"`
+	JobID         string          `json:"job_id,omitempty"`
 	ProjectID     string          `json:"project_id"`
 	SourceVersion int             `json:"source_version"`
 	TargetVersion int             `json:"target_version"`
@@ -1278,6 +1394,20 @@ type CanaryDeployment struct {
 	CreatedAt     time.Time       `json:"created_at"`
 	UpdatedAt     time.Time       `json:"updated_at"`
 	CompletedAt   *time.Time      `json:"completed_at,omitempty"`
+}
+
+// Routes reports whether the canary still decides which version a new run gets
+// when the definition is at version current: while it is active, and after a
+// rollback until the definition is edited again.
+func (c *CanaryDeployment) Routes(current int) bool {
+	return c.Status == "active" || (c.Status == "rolled_back" && c.TargetVersion == current)
+}
+
+// CanaryTargetHealth is how the target version of a canary has been doing.
+type CanaryTargetHealth struct {
+	Runs           int
+	FailureRatePct float64
+	LatencyP99     time.Duration
 }
 
 // JobCostEstimate holds the cached average cost for a job based on recent runs.
@@ -1323,11 +1453,13 @@ type WorkflowSnapshotMeta struct {
 
 // WorkflowRun represents an execution instance of a workflow.
 type WorkflowRun struct {
-	ID                   string            `json:"id"`
-	WorkflowID           string            `json:"workflow_id"`
-	ProjectID            string            `json:"project_id"`
+	ID         string `json:"id"`
+	WorkflowID string `json:"workflow_id"`
+	ProjectID  string `json:"project_id"`
+	// EnvironmentID pins the run to one environment; "" is the whole project.
+	EnvironmentID        string            `json:"environment_id,omitempty"`
 	Tags                 map[string]string `json:"tags,omitempty"`
-	Status               WorkflowRunStatus `json:"status"`
+	Status               WorkflowRunStatus `json:"status" enum:"pending,running,paused,completed,failed,timed_out,canceled,compensating,compensated,compensation_failed"`
 	TriggeredBy          string            `json:"triggered_by"`
 	WorkflowVersion      int               `json:"workflow_version"`
 	MaxParallelSteps     int               `json:"max_parallel_steps,omitempty"`
@@ -1364,6 +1496,24 @@ type WorkflowStepRun struct {
 	StartedAt      *time.Time      `json:"started_at,omitempty"`
 	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
+	// Counted is set when a step is created already final and its dependents'
+	// counts already include it, as in a retried run.
+	Counted bool `json:"-"`
+}
+
+// WorkflowDeadLetter is a workflow event that failed on every allowed attempt
+// and waits to be replayed.
+type WorkflowDeadLetter struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// Kind says what the event is, as the kinds of timers do.
+	Kind      string `json:"kind"`
+	SubjectID string `json:"subject_id"`
+	// WorkflowRunID is empty for a run timeout of a run outside a pipeline.
+	WorkflowRunID string    `json:"workflow_run_id,omitempty"`
+	Attempts      int       `json:"attempts"`
+	LastError     string    `json:"last_error"`
+	DeadAt        time.Time `json:"dead_at"`
 }
 
 type WorkflowStepApproval struct {
@@ -1436,6 +1586,7 @@ type EventTrigger struct {
 	NotifyStatus      string          `json:"notify_status,omitempty"` // pending, sent, failed
 	TriggerType       string          `json:"trigger_type,omitempty"`  // "event" (default) or "sleep"
 	SentBy            string          `json:"sent_by,omitempty"`       // who resolved the trigger (API key ID, "internal", or "auto-emit")
+	FilterExpr        json.RawMessage `json:"filter_expr,omitempty"`   // an event resolves the wait only when its payload matches
 }
 
 // DeploymentStrategy defines the rollout strategy for a deployment version.
@@ -1467,14 +1618,17 @@ const (
 
 // Worker represents a registered worker process that polls for and executes job runs.
 type Worker struct {
-	ID           string       `json:"id"`
-	ProjectID    string       `json:"project_id"`
-	QueueName    string       `json:"queue_name"`
-	Hostname     string       `json:"hostname"`
-	Version      string       `json:"version"`
-	Status       WorkerStatus `json:"status"`
-	LastSeenAt   time.Time    `json:"last_seen_at"`
-	RegisteredAt time.Time    `json:"registered_at"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// EnvironmentID is the environment the worker's API key is bound to, "" for a
+	// key of the whole project.
+	EnvironmentID string       `json:"-"`
+	QueueName     string       `json:"queue_name"`
+	Hostname      string       `json:"hostname"`
+	Version       string       `json:"version"`
+	Status        WorkerStatus `json:"status"`
+	LastSeenAt    time.Time    `json:"last_seen_at"`
+	RegisteredAt  time.Time    `json:"registered_at"`
 }
 
 // WorkerTaskStatus is the lifecycle state of a task assigned to a worker.

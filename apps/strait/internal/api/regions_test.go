@@ -7,10 +7,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestLaunchInactiveRegionsEndpointNotRouted(t *testing.T) {
@@ -24,22 +24,17 @@ func TestLaunchInactiveRegionsEndpointNotRouted(t *testing.T) {
 	)
 }
 
-func TestHandleGetProjectSettingsDoesNotExposeDefaultRegion(t *testing.T) {
+func TestHandleGetProjectSettingsDoesNotExposeDefaultRegion_REST139(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{
-				ProjectID:          projectID,
-				DefaultRegion:      "lhr",
-				PlanTier:           "starter",
-				MaxKeyLifetimeDays: 30,
-			}, nil
+		GetProjectSettingsFunc: func(context.Context, store.ProjectScope) (domain.ProjectSettings, error) {
+			return domain.ProjectSettings{MaxKeyLifetimeDays: 30}, nil
 		},
 	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	srv := newUsageTestServer(t, withProjectOrgs(ms, map[string]string{"proj-1": "org-1"}), nil)
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/projects/proj-1/settings/", ""))
+	srv.ServeHTTP(w, internalSecretRequestWithProject(http.MethodGet, "/v1/projects/proj-1/settings/", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -51,7 +46,9 @@ func TestHandleGetProjectSettingsDoesNotExposeDefaultRegion(t *testing.T) {
 
 			"project settings exposed launch-inactive default_region: %#v", body)
 	}
-	require.Equal(t, "starter", body["plan_tier"])
+	if _, ok := body["plan_tier"]; ok {
+		require.Failf(t, "test failure", "project settings exposed plan_tier: %#v", body)
+	}
 	require.InDelta(t, float64(30),
 		body["max_key_lifetime_days"], 1e-9)
 }

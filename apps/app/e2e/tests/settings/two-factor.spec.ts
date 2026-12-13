@@ -1,45 +1,44 @@
 import { expect, test } from "../../fixtures";
+import { fillUntil } from "../../support/navigation";
 
 test.describe("Two-factor authentication", () => {
   test.slow();
+
   test.beforeEach(async ({ page }) => {
-    await page.goto("/app/settings");
+    await page.goto("/app/settings", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("tabpanel", { name: "Account" })).toBeVisible();
   });
 
-  test("2FA section visible on settings page", async ({ page }) => {
-    const section = page
-      .getByText("Two-factor authentication", { exact: true })
-      .or(page.getByText("2FA"));
-    if (
-      await section
-        .first()
-        .isVisible({ timeout: 10_000 })
-        .catch(() => false)
-    ) {
-      await expect(section.first()).toBeVisible();
-    }
+  test("the section explains two-factor authentication and offers to enable it", async ({
+    page,
+  }) => {
+    const panel = page.getByRole("tabpanel", { name: "Account" });
+    await expect(
+      panel.getByText("Two-factor authentication", { exact: true })
+    ).toBeVisible();
+    await expect(
+      panel.getByText(
+        "Add an extra layer of security by enabling two-factor authentication."
+      )
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "Enable 2FA" })
+    ).toBeVisible();
   });
 
-  test("enable 2FA button or manage option exists", async ({ page }) => {
-    const enableBtn = page.getByRole("button", {
-      name: /enable|setup|manage/i,
+  test("enabling needs the account password first", async ({ page }) => {
+    const enable = page.getByRole("button", { name: "Enable 2FA" });
+    const password = page.getByRole("textbox", {
+      name: "Password",
+      exact: true,
     });
-    if (
-      await enableBtn
-        .first()
-        .isVisible({ timeout: 5000 })
-        .catch(() => false)
-    ) {
-      await expect(enableBtn.first()).toBeVisible();
-    }
-  });
+    await expect(enable).toBeDisabled();
 
-  test("2FA section shows current status", async ({ page }) => {
-    // Should show either "enabled" or "disabled" or setup button
-    await expect(page.locator("body")).toBeVisible();
-  });
+    await fillUntil(password, "an-account-password", async () => {
+      await expect(enable).toBeEnabled({ timeout: 2000 });
+    });
 
-  test("page renders without crashing", async ({ page }) => {
-    await expect(page.locator("body")).toBeVisible();
+    await password.clear();
+    await expect(enable).toBeDisabled();
   });
 });

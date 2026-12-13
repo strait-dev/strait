@@ -4,9 +4,9 @@ description: "Choose the right auth method for apps, users, and trusted backend 
 icon: "key"
 ---
 
-Strait supports three authentication methods: a server secret for trusted backend access, API keys for applications, and OIDC bearer tokens for user-facing API requests. Strait Cloud users normally use project API keys. Self-hosted operators also use the server secret for management actions such as creating the first project.
+Strait supports three authentication methods: a server secret for trusted backend access, API keys for applications, and OIDC bearer tokens for user-facing API requests. Applications normally use project API keys. Operators also use the server secret for management actions such as creating the first project.
 
-OIDC bearer-token verification is operator-configured API authentication. It is separate from hosted dashboard SSO/SAML, which is a launch roadmap item and is not included in self-serve cloud plans.
+OIDC bearer-token verification is operator-configured API authentication. It is separate from dashboard SSO/SAML, which is a roadmap item.
 
 ## Quick Decision
 
@@ -14,7 +14,7 @@ OIDC bearer-token verification is operator-configured API authentication. It is 
 |---|---|---|
 | Server Secret | Trusted backend calls | `Authorization: Bearer YOUR_SECRET` |
 | API Key | Applications and integrations | `Authorization: Bearer strait_sk_...` |
-| OIDC bearer token | User API requests from your identity provider | `Authorization: Bearer eyJ...` |
+| OIDC bearer token | User or machine API requests from your identity provider | `Authorization: Bearer eyJ...` |
 
 ---
 
@@ -29,11 +29,13 @@ curl -H "Authorization: Bearer $INTERNAL_SECRET" \
 
 The server secret grants full access to all endpoints. Do not use it from browsers or mobile apps.
 
+Job group and environment endpoints always act inside one project. With the server secret, send `X-Project-Id` when you list, read, update, or delete them; without it the request answers `400`. Creating one takes `project_id` in the body.
+
 Your application uses this path to pass user identity to Strait via headers:
 
 ```bash
 curl -H "Authorization: Bearer $INTERNAL_SECRET" \
-     -H "X-Project-Id: proj_abc123" \
+     -H "X-Project-Id: 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" \
      -H "X-Actor-Id: user_abc123" \
      -H "X-Actor-Email: alice@example.com" \
      "$STRAIT_BASE_URL/v1/jobs"
@@ -58,7 +60,7 @@ curl -X POST "$STRAIT_BASE_URL/v1/api-keys" \
   -H "Authorization: Bearer $INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "ci-deploy-key",
     "scopes": ["jobs:read", "jobs:write", "jobs:trigger"],
     "expires_in_days": 90
@@ -94,11 +96,10 @@ curl -H "Authorization: Bearer $STRAIT_API_KEY" \
 | Projects | `projects:read`, `projects:write`, `projects:manage` | View, update, and administer projects |
 | Workers | `workers:connect` | Connect a worker process over gRPC |
 | Dead-letter runs | `dlq:read`, `dlq:replay`, `dlq:purge` | Inspect, replay, and purge dead-lettered runs |
-| Outbox | `outbox:read`, `outbox:retry`, `outbox:purge` | Inspect, retry, and purge outbox events |
 | Admin | `api-keys:manage`, `rbac:manage`, `stats:read` | Manage keys, roles, and view stats |
 | Wildcard | `*` | Full access |
 
-Keys with empty scopes (`[]`) retain full access for backwards compatibility with keys created before scope enforcement.
+A key needs at least one scope. Creating a key with none is refused, and a key with none is refused on every route.
 
 ### Revoking a Key
 
@@ -107,7 +108,9 @@ curl -X DELETE "$STRAIT_BASE_URL/v1/api-keys/key_abc123" \
   -H "Authorization: Bearer $INTERNAL_SECRET"
 ```
 
-Revoked keys immediately return 401 on subsequent requests.
+Revoked keys immediately return 401 on subsequent requests. A revoked or expired key, or one past its rotation grace period, stays listed for 90 days and is then deleted.
+
+Ten failed sign-ins from one address block it for a minute, and longer after more, with `429` and a `Retry-After` header. Only a wrong credential counts: when Strait cannot check the key, because its database does not answer, the request gets `500` and the key is not at fault. Retry it.
 
 ---
 
@@ -150,7 +153,7 @@ See [CLI API Keys](/cli/api-keys) for CLI rotation commands.
 
 When your users authenticate through an identity provider (Clerk, Auth0, Okta), Strait can validate their tokens directly instead of routing through your backend.
 
-This verifies already-issued bearer tokens on API requests. It does not provision hosted dashboard SSO/SAML or SCIM.
+This verifies already-issued bearer tokens on API requests. It does not provision dashboard SSO/SAML or SCIM.
 
 ### When to Use
 
@@ -161,8 +164,9 @@ Use OIDC when user requests should carry their own IdP tokens. Backend services 
 Strait resolves bearer tokens in this order:
 
 1. Token starts with `strait_`: API key auth path.
-2. Other bearer token: OIDC verifier (if configured).
-3. Server secret header: trusted backend auth path.
+2. Token whose audience is the session audience: dashboard session verifier (if configured).
+3. Other bearer token: OIDC verifier (if configured).
+4. Server secret header: trusted backend auth path.
 
 ### Configuration
 
@@ -170,16 +174,34 @@ Turn on OIDC by configuring your server with:
 
 - **Issuer**: your IdP's issuer URL (e.g., `https://clerk.example.com`)
 - **Audience**: expected audience claim
-- **Public key**: verification key settings
+- **Keys**: `OIDC_JWKS_URL`, which follows the issuer's key rotation, or one static `OIDC_PUBLIC_KEY_PEM`
 
 ### Context Mapping
 
-On successful verification, Strait maps token claims into:
+The request names its project with `X-Project-Id`. When the token's subject holds a role in that project, the request is that user's: the role and resource policies decide, narrowed by the token's `scope` claim when it has one.
 
-- **Actor identity**: the authenticated user (used for audit and RBAC)
-- **Project context**: when provided by claim or header mapping
+### Machine tokens
 
-Authorization still flows through RBAC policies and permission checks.
+A token whose subject holds no role in the project, such as a client-credentials token, is admitted only through a claim mapping of that project. Without a matching mapping it gets `403`.
+
+Mappings admit machines only. A token whose subject is a member of the project's organization, or was removed from it, is refused even when a mapping matches. A person gets access through a project role.
+
+```bash
+curl -X POST "$STRAIT_BASE_URL/v1/oidc-mappings" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"claim_name": "azp", "claim_value": "deploy-bot", "role_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f", "scopes": ["jobs:read", "jobs:trigger"]}'
+```
+
+- A token matches when the claim is that string, or a list that contains it.
+- It gets the role's permissions, narrowed to `scopes` when you list them, and to the token's `scope` claim when it has one. Several matching mappings add up.
+- A machine token can never hold `*`, `api-keys:manage`, or `rbac:manage`.
+- Claims every token carries (`iss`, `aud`, `exp`, `iat`, `nbf`, `jti`, `scope`) cannot be mapped.
+- Mappings need `rbac:manage`, and you cannot map a permission you do not hold. List them with `GET /v1/oidc-mappings` and remove one with `DELETE /v1/oidc-mappings/{mappingID}`.
+
+<Warning>
+  A mapping admits every token of your issuer that matches it, whoever it was issued to. Map claims that only the identity provider's administrators control, such as a client id.
+</Warning>
 
 <Tip>
   Run OIDC and server-secret user identity in parallel during migration. Once user traffic carries OIDC tokens, stop sending actor headers for those requests.
@@ -187,15 +209,33 @@ Authorization still flows through RBAC policies and permission checks.
 
 ---
 
+## Dashboard sessions
+
+A person signed in to the dashboard calls the API with a session token: a JWT that lives at most 5 minutes, signed by the dashboard and verified against the dashboard's key set. Configure it with `SESSION_JWKS_URL`, `SESSION_ISSUER`, and `SESSION_AUDIENCE`.
+
+- The request acts in the project the session token names in `project_id`, which the dashboard sets to the project the user has open. Send `X-Project-Id` to act in another. Either way the user must belong to that project's organization, and a request with neither is refused.
+- Organization owners and admins can list the organization's API keys with `GET /v1/api-keys?org_id=...`, with or without a role in the project.
+- An owner with no role in a project can grant themselves one with `POST /v1/members/self-grant`. Owners who sign in to the dashboard through your identity provider do this from their session: an OIDC token sent straight to the API for a user with no role in the project is refused, and a machine token can never grant itself a role.
+- The user's project role decides what they may do. An organization member with no role can do nothing there; an organization owner can [grant themselves one](/guides/rbac#organization-owners).
+- Signing out, or an administrator ending the session, stops its tokens at once. Removing the user from the organization does the same.
+- `X-Actor-*` headers are ignored: the token is the identity. Strait sets no cookie.
+
+---
+
 ## SDK Run Tokens
 
-When Strait triggers a job, it issues a short-lived JWT scoped to that specific run.
+Each time Strait hands a run to your code, it issues a short-lived JWT for that run: in the `X-Run-Token` header of an HTTP dispatch, or in the task a worker receives.
 
 - **Algorithm:** HS256, signed with `JWT_SIGNING_KEY`
 - **Subject:** The run ID
-- **Expiry:** 60 seconds (refreshed automatically by SDKs)
+- **Claims:** The attempt, and the claim generation of the run at the time it was handed out. A worker's token also names its assignment.
+- **Expiry:** 60 seconds after the run timeout. A run without a run timeout gets the job timeout plus 60 seconds, counted from when the token is issued, or the attempt's timeout plus 60 seconds when that is longer: a workflow step sets a longer one, or `ADAPTIVE_TIMEOUT_ENABLED` stretches the call.
 
-You do not need to manage these tokens. The SDK receives and uses them automatically when your job handler is called.
+A token speaks for one claim of one run. When Strait hands the run out again (a retry, a requeue after a lost worker, or a resume after a pause or a wait), the earlier token stops working: every `/sdk/v1` call made with it is answered `409 conflict` and changes nothing. The handler that receives a `409` should stop; the run is no longer its to report.
+
+A handler that puts its own run into `waiting` (wait for event, or spawn with `await_completion`) can keep writing logs, checkpoints and state until the run is queued again. It cannot complete or fail the run.
+
+A token of a finished run is answered `410`. You do not need to manage these tokens: use the one that came with the call you are handling.
 
 ---
 
@@ -207,7 +247,7 @@ Role-based access control gives fine-grained permissions for users (as opposed t
 2. **Members** link a user to a role within a project.
 3. When a user makes a request, Strait loads their role and checks permissions.
 
-Four built-in roles are available on Basic RBAC plans: **admin** (full access), **operator** (manage and trigger jobs/workflows), **viewer** (read-only), and **triggerer** (read and trigger only). Custom roles require Full RBAC.
+Four built-in roles are available: **admin** (full access), **operator** (manage and trigger jobs/workflows), **viewer** (read-only), and **triggerer** (read and trigger only). Custom roles can be added on top of them.
 
 For full details on managing roles, members, and custom permissions, see [RBAC & Policy Authorization](/guides/rbac).
 

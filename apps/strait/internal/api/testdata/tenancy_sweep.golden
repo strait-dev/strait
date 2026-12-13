@@ -1,0 +1,370 @@
+DELETE /sdk/v1/runs/{runID}/memory/{key} | run token | 403 token does not match run ID
+DELETE /sdk/v1/runs/{runID}/state/{key} | run token | 403 token does not match run ID
+DELETE /v1/api-keys/{keyID} | key | 404 api key not found
+DELETE /v1/api-keys/{keyID} | internal | 404 api key not found
+DELETE /v1/audit/deadletter/{id} | key | 403 admin access required
+DELETE /v1/cost-budgets/{budgetID} | key | 404 cost budget not found
+DELETE /v1/cost-budgets/{budgetID} | internal | 404 cost budget not found
+DELETE /v1/environments/{envID} | key | 404 environment not found
+DELETE /v1/environments/{envID} | internal | 404 environment not found
+DELETE /v1/event-sources/{sourceID} | key | 404 event source not found
+DELETE /v1/event-sources/{sourceID} | internal | 404 event source not found
+DELETE /v1/event-sources/{sourceID}/subscriptions/{subID} | key | 404 event source not found
+DELETE /v1/event-sources/{sourceID}/subscriptions/{subID} | internal | 404 event source not found
+DELETE /v1/event-sources/{sourceID}/subscriptions/{subID} (own parent) | key | 404 event subscription not found
+DELETE /v1/event-sources/{sourceID}/subscriptions/{subID} (own parent) | internal | 404 event subscription not found
+DELETE /v1/events/{eventKey} | key | 404 event trigger not found
+DELETE /v1/events/{eventKey} | internal | 404 event trigger not found
+DELETE /v1/job-groups/{groupID} | key | 404 job group not found
+DELETE /v1/job-groups/{groupID} | internal | 404 job group not found
+DELETE /v1/jobs/{jobID} | key | 404 job not found
+DELETE /v1/jobs/{jobID} | internal | 404 job not found
+DELETE /v1/jobs/{jobID}/dependencies/{depID} | key | 404 job not found
+DELETE /v1/jobs/{jobID}/dependencies/{depID} | internal | 404 job not found
+DELETE /v1/jobs/{jobID}/dependencies/{depID} (own parent) | key | 404 job dependency not found
+DELETE /v1/jobs/{jobID}/dependencies/{depID} (own parent) | internal | 404 job dependency not found
+DELETE /v1/log-drains/{drainID} | key | 404 log drain not found
+DELETE /v1/log-drains/{drainID} | internal | 404 log drain not found
+DELETE /v1/members/{userID} | key | 404 member not found
+DELETE /v1/members/{userID} | internal | 404 member not found
+DELETE /v1/notification-channels/{channelID} | key | 404 notification channel not found
+DELETE /v1/notification-channels/{channelID} | internal | 404 notification channel not found
+DELETE /v1/oidc-mappings/{mappingID} | key | 404 claim mapping not found
+DELETE /v1/oidc-mappings/{mappingID} | internal | 404 claim mapping not found
+DELETE /v1/organizations/{orgID}/cost-budgets/{budgetID} | key | 403 organization budgets need an organization key
+DELETE /v1/organizations/{orgID}/cost-budgets/{budgetID} | internal | 404 organization not found
+DELETE /v1/organizations/{orgID}/cost-budgets/{budgetID} (own parent) | key | 403 organization budgets need an organization key
+DELETE /v1/organizations/{orgID}/cost-budgets/{budgetID} (own parent) | internal | 404 cost budget not found
+DELETE /v1/organizations/{orgID}/members/{userID} | key | 403 admin access required
+DELETE /v1/organizations/{orgID}/members/{userID} (own parent) | key | 403 admin access required
+DELETE /v1/projects/{projectID} | key | 403 access denied
+DELETE /v1/projects/{projectID} | internal | 403 access denied
+DELETE /v1/projects/{projectID}/suspension | key | 403 admin access required
+DELETE /v1/resource-policies/{policyID} | key | 404 resource policy not found
+DELETE /v1/resource-policies/{policyID} | internal | 404 resource policy not found
+DELETE /v1/roles/{roleID} | key | 404 role not found or is a system role
+DELETE /v1/roles/{roleID} | internal | 404 role not found or is a system role
+DELETE /v1/runs/{runID} | key | 404 run not found
+DELETE /v1/runs/{runID} | internal | 404 run not found
+DELETE /v1/runs/{runID}/idempotency-key | key | 404 run not found
+DELETE /v1/runs/{runID}/idempotency-key | internal | 404 run not found
+DELETE /v1/secrets/{secretID} | key | 404 secret not found
+DELETE /v1/secrets/{secretID} | internal | 404 secret not found
+DELETE /v1/tag-policies/{policyID} | key | 404 tag policy not found
+DELETE /v1/tag-policies/{policyID} | internal | 404 tag policy not found
+DELETE /v1/webhooks/subscriptions/{id} | key | 404 webhook subscription not found
+DELETE /v1/webhooks/subscriptions/{id} | internal | 404 webhook subscription not found
+DELETE /v1/workers/{workerID} | key | 404 worker not found
+DELETE /v1/workers/{workerID} | internal | 404 worker not found
+DELETE /v1/workflow-runs/{workflowRunID} | key | 404 workflow run not found
+DELETE /v1/workflow-runs/{workflowRunID} | internal | 404 workflow run not found
+DELETE /v1/workflows/{workflowID} | key | 404 workflow not found
+DELETE /v1/workflows/{workflowID} | internal | 404 workflow not found
+GET /sdk/v1/runs/{runID}/memory | run token | 403 token does not match run ID
+GET /sdk/v1/runs/{runID}/memory/{key} | run token | 403 token does not match run ID
+GET /sdk/v1/runs/{runID}/payload | run token | 403 token does not match run ID
+GET /sdk/v1/runs/{runID}/state | run token | 403 token does not match run ID
+GET /sdk/v1/runs/{runID}/state/{key} | run token | 403 token does not match run ID
+GET /v1/analytics/jobs/{jobID}/history | key | 404 job not found
+GET /v1/analytics/jobs/{jobID}/history | internal | 404 job not found
+GET /v1/analytics/workflows/{workflowID}/step-durations | key | 404 workflow not found
+GET /v1/analytics/workflows/{workflowID}/step-durations | internal | 404 workflow not found
+GET /v1/audit-events/{id} | key | 404 audit event not found
+GET /v1/audit-events/{id} | internal | 404 audit event not found
+GET /v1/batch-operations/{batchID} | key | 404 batch operation not found
+GET /v1/batch-operations/{batchID} | internal | 404 batch operation not found
+GET /v1/environments/{envID} | key | 404 environment not found
+GET /v1/environments/{envID} | internal | 404 environment not found
+GET /v1/environments/{envID}/variables | key | 404 environment not found
+GET /v1/environments/{envID}/variables | internal | 404 environment not found
+GET /v1/event-sources/{sourceID} | key | 404 event source not found
+GET /v1/event-sources/{sourceID} | internal | 404 event source not found
+GET /v1/event-sources/{sourceID}/subscriptions | key | 404 event source not found
+GET /v1/event-sources/{sourceID}/subscriptions | internal | 404 event source not found
+GET /v1/events/{eventKey} | key | 404 event trigger not found
+GET /v1/events/{eventKey} | internal | 404 event trigger not found
+GET /v1/events/{eventKey}/stream | key | 404 event trigger not found
+GET /v1/events/{eventKey}/stream | internal | 404 event trigger not found
+GET /v1/job-groups/{groupID} | key | 404 job group not found
+GET /v1/job-groups/{groupID} | internal | 404 job group not found
+GET /v1/job-groups/{groupID}/jobs | key | 404 job group not found
+GET /v1/job-groups/{groupID}/jobs | internal | 404 job group not found
+GET /v1/job-groups/{groupID}/stats | key | 404 job group not found
+GET /v1/job-groups/{groupID}/stats | internal | 404 job group not found
+GET /v1/jobs/{jobID} | key | 404 job not found
+GET /v1/jobs/{jobID} | internal | 404 job not found
+GET /v1/jobs/{jobID}/canary | key | 404 job not found
+GET /v1/jobs/{jobID}/canary | internal | 404 job not found
+GET /v1/jobs/{jobID}/dependencies | key | 404 job not found
+GET /v1/jobs/{jobID}/dependencies | internal | 404 job not found
+GET /v1/jobs/{jobID}/health | key | 404 job not found
+GET /v1/jobs/{jobID}/health | internal | 404 job not found
+GET /v1/jobs/{jobID}/versions | key | 404 job not found
+GET /v1/jobs/{jobID}/versions | internal | 404 job not found
+GET /v1/jobs/{jobID}/versions/{versionID} | key | 404 version not found
+GET /v1/jobs/{jobID}/versions/{versionID} | internal | 404 version not found
+GET /v1/jobs/{jobID}/versions/{versionID} (own parent) | key | 404 version not found
+GET /v1/jobs/{jobID}/versions/{versionID} (own parent) | internal | 404 version not found
+GET /v1/log-drains/{drainID} | key | 404 log drain not found
+GET /v1/log-drains/{drainID} | internal | 404 log drain not found
+GET /v1/notification-channels/{channelID} | key | 404 notification channel not found
+GET /v1/notification-channels/{channelID} | internal | 404 notification channel not found
+GET /v1/organizations/{orgID}/cost-budgets | key | 403 organization budgets need an organization key
+GET /v1/organizations/{orgID}/cost-budgets | internal | 404 organization not found
+GET /v1/organizations/{orgID}/jobs | key | 403 org-scoped api key required for cross-project queries
+GET /v1/organizations/{orgID}/jobs | internal | 404 organization not found
+GET /v1/organizations/{orgID}/runs | key | 403 org-scoped api key required for cross-project queries
+GET /v1/organizations/{orgID}/runs | internal | 404 organization not found
+GET /v1/projects/{id}/audit/retention | key | 403 admin access required
+GET /v1/projects/{projectID} | key | 403 access denied
+GET /v1/projects/{projectID} | internal | 403 access denied
+GET /v1/projects/{projectID}/activity/stream | key | 404 project not found
+GET /v1/projects/{projectID}/activity/stream | internal | 404 project not found
+GET /v1/projects/{projectID}/settings | key | 403 access denied
+GET /v1/projects/{projectID}/settings | internal | 403 access denied
+GET /v1/roles/{roleID} | key | 404 role not found
+GET /v1/roles/{roleID} | internal | 404 role not found
+GET /v1/runs/{runID} | key | 404 run not found
+GET /v1/runs/{runID} | internal | 404 run not found
+GET /v1/runs/{runID}/checkpoints | key | 404 run not found
+GET /v1/runs/{runID}/checkpoints | internal | 404 run not found
+GET /v1/runs/{runID}/children | key | 404 run not found
+GET /v1/runs/{runID}/children | internal | 404 run not found
+GET /v1/runs/{runID}/debug-bundle | key | 404 run not found
+GET /v1/runs/{runID}/debug-bundle | internal | 404 run not found
+GET /v1/runs/{runID}/dependency-status | key | 404 run not found
+GET /v1/runs/{runID}/dependency-status | internal | 404 run not found
+GET /v1/runs/{runID}/events | key | 404 run not found
+GET /v1/runs/{runID}/events | internal | 404 run not found
+GET /v1/runs/{runID}/lineage | key | 404 run not found
+GET /v1/runs/{runID}/lineage | internal | 404 run not found
+GET /v1/runs/{runID}/outputs | key | 404 run not found
+GET /v1/runs/{runID}/outputs | internal | 404 run not found
+GET /v1/runs/{runID}/resources | key | 404 run not found
+GET /v1/runs/{runID}/resources | internal | 404 run not found
+GET /v1/runs/{runID}/state | key | 404 run not found
+GET /v1/runs/{runID}/state | internal | 404 run not found
+GET /v1/runs/{runID}/stream | key | 404 run not found
+GET /v1/runs/{runID}/stream | internal | 404 run not found
+GET /v1/runs/{runID}/stream/chunks | key | 404 run not found
+GET /v1/runs/{runID}/stream/chunks | internal | 404 run not found
+GET /v1/runs/{runID}/stream/logs | key | 404 run not found
+GET /v1/runs/{runID}/stream/logs | internal | 404 run not found
+GET /v1/secrets/{secretID} | key | 404 secret not found
+GET /v1/secrets/{secretID} | internal | 404 secret not found
+GET /v1/webhooks/deliveries/{id} | key | 404 delivery not found
+GET /v1/webhooks/deliveries/{id} | internal | 404 delivery not found
+GET /v1/workers/{workerID} | key | 404 worker not found
+GET /v1/workers/{workerID} | internal | 404 worker not found
+GET /v1/workers/{workerID}/tasks | key | 404 worker not found
+GET /v1/workers/{workerID}/tasks | internal | 404 worker not found
+GET /v1/workflow-policies/{projectID} | key | 404 not found
+GET /v1/workflow-policies/{projectID} | internal | 404 not found
+GET /v1/workflow-runs/{workflowRunID} | key | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID} | internal | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/compare/{otherRunID} | key | 404 workflow run A not found
+GET /v1/workflow-runs/{workflowRunID}/compare/{otherRunID} | internal | 404 workflow run A not found
+GET /v1/workflow-runs/{workflowRunID}/compare/{otherRunID} (own parent) | key | 404 workflow run B not found
+GET /v1/workflow-runs/{workflowRunID}/compare/{otherRunID} (own parent) | internal | 404 workflow run B not found
+GET /v1/workflow-runs/{workflowRunID}/compensation-plan | key | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/compensation-plan | internal | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/debug | key | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/debug | internal | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/explain | key | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/explain | internal | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/graph | key | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/graph | internal | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/labels | key | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/labels | internal | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/steps | key | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/steps | internal | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/timeline | key | 404 workflow run not found
+GET /v1/workflow-runs/{workflowRunID}/timeline | internal | 404 workflow run not found
+GET /v1/workflows/{workflowID} | key | 404 workflow not found
+GET /v1/workflows/{workflowID} | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/active-versions | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/active-versions | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/canary | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/canary | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/graph | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/graph | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/runs | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/runs | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID} | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID} | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID} (own parent) | key | 404 to workflow version not found
+GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID} (own parent) | internal | 404 to workflow version not found
+GET /v1/workflows/{workflowID}/versions/{versionID} | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{versionID} | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{versionID} (own parent) | key | 404 workflow version not found
+GET /v1/workflows/{workflowID}/versions/{versionID} (own parent) | internal | 404 workflow version not found
+GET /v1/workflows/{workflowID}/versions/{versionID}/impact | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{versionID}/impact | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{versionID}/impact (own parent) | key | 404 workflow version not found
+GET /v1/workflows/{workflowID}/versions/{versionID}/impact (own parent) | internal | 404 workflow version not found
+GET /v1/workflows/{workflowID}/versions/{versionID}/steps | key | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{versionID}/steps | internal | 404 workflow not found
+GET /v1/workflows/{workflowID}/versions/{versionID}/steps (own parent) | key | 404 workflow version not found
+GET /v1/workflows/{workflowID}/versions/{versionID}/steps (own parent) | internal | 404 workflow version not found
+PATCH /v1/environments/{envID} | key | 404 environment not found
+PATCH /v1/environments/{envID} | internal | 404 environment not found
+PATCH /v1/event-sources/{sourceID} | key | 404 event source not found
+PATCH /v1/event-sources/{sourceID} | internal | 404 event source not found
+PATCH /v1/job-groups/{groupID} | key | 404 job group not found
+PATCH /v1/job-groups/{groupID} | internal | 404 job group not found
+PATCH /v1/jobs/{jobID} | key | 404 job not found
+PATCH /v1/jobs/{jobID} | internal | 404 job not found
+PATCH /v1/jobs/{jobID}/canary | key | 404 job not found
+PATCH /v1/jobs/{jobID}/canary | internal | 404 job not found
+PATCH /v1/log-drains/{drainID} | key | 404 log drain not found
+PATCH /v1/log-drains/{drainID} | internal | 404 log drain not found
+PATCH /v1/notification-channels/{channelID} | key | 404 notification channel not found
+PATCH /v1/notification-channels/{channelID} | internal | 404 notification channel not found
+PATCH /v1/roles/{roleID} | key | 404 role not found
+PATCH /v1/roles/{roleID} | internal | 404 role not found
+PATCH /v1/secrets/{secretID} | key | 404 secret not found
+PATCH /v1/secrets/{secretID} | internal | 404 secret not found
+PATCH /v1/workflows/{workflowID} | key | 404 workflow not found
+PATCH /v1/workflows/{workflowID} | internal | 404 workflow not found
+PATCH /v1/workflows/{workflowID}/canary | key | 404 workflow not found
+PATCH /v1/workflows/{workflowID}/canary | internal | 404 workflow not found
+POST /sdk/v1/runs/{runID}/annotate | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/checkpoint | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/complete | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/continue | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/cost | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/events | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/fail | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/heartbeat | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/log | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/memory/{key} | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/output | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/progress | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/resource-snapshot | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/resources | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/spawn | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/state | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/stream | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/wait-for-event | run token | 403 token does not match run ID
+POST /v1/admin/dlq/{run_id}/purge | key | 404 run not found
+POST /v1/admin/dlq/{run_id}/purge | internal | 404 run not found
+POST /v1/admin/dlq/{run_id}/replay | key | 404 run not found
+POST /v1/admin/dlq/{run_id}/replay | internal | 404 run not found
+POST /v1/admin/dlq/{run_id}/unmask | key | 404 run not found
+POST /v1/admin/dlq/{run_id}/unmask | internal | 404 run not found
+POST /v1/api-keys/{keyID}/rotate | key | 404 api key not found
+POST /v1/api-keys/{keyID}/rotate | internal | 404 api key not found
+POST /v1/audit/deadletter/{id}/replay | key | 403 admin access required
+POST /v1/cost-holds/{runID}/approve | key | 404 the run is not held by a cost budget
+POST /v1/cost-holds/{runID}/approve | internal | 404 the run is not held by a cost budget
+POST /v1/deployments/{deploymentID}/finalize | key | 404 deployment version not found
+POST /v1/deployments/{deploymentID}/finalize | internal | 404 deployment version not found
+POST /v1/deployments/{deploymentID}/promote | key | 404 deployment version not found
+POST /v1/deployments/{deploymentID}/promote | internal | 404 deployment version not found
+POST /v1/deployments/{deploymentID}/rollback | key | 404 deployment version not found
+POST /v1/deployments/{deploymentID}/rollback | internal | 404 deployment version not found
+POST /v1/environments/{envID}/archive | key | 404 environment not found
+POST /v1/environments/{envID}/archive | internal | 404 environment not found
+POST /v1/environments/{envID}/unarchive | key | 404 environment not found
+POST /v1/environments/{envID}/unarchive | internal | 404 environment not found
+POST /v1/event-sources/{sourceID}/subscribe | key | 404 event source not found
+POST /v1/event-sources/{sourceID}/subscribe | internal | 404 event source not found
+POST /v1/events/prefix/{prefix}/send | key | 200 {"resolved":0,"triggers":[]}
+POST /v1/events/prefix/{prefix}/send | internal | 200 {"resolved":0,"triggers":[]}
+POST /v1/events/{eventKey}/send | key | 404 event trigger not found
+POST /v1/events/{eventKey}/send | internal | 404 event trigger not found
+POST /v1/job-groups/{groupID}/pause-all | key | 404 job group not found
+POST /v1/job-groups/{groupID}/pause-all | internal | 404 job group not found
+POST /v1/job-groups/{groupID}/resume-all | key | 404 job group not found
+POST /v1/job-groups/{groupID}/resume-all | internal | 404 job group not found
+POST /v1/jobs/{jobID}/canary | key | 404 job not found
+POST /v1/jobs/{jobID}/canary | internal | 404 job not found
+POST /v1/jobs/{jobID}/canary/rollback | key | 404 job not found
+POST /v1/jobs/{jobID}/canary/rollback | internal | 404 job not found
+POST /v1/jobs/{jobID}/clone | key | 404 job not found
+POST /v1/jobs/{jobID}/clone | internal | 404 job not found
+POST /v1/jobs/{jobID}/dependencies | key | 404 job not found
+POST /v1/jobs/{jobID}/dependencies | internal | 404 job not found
+POST /v1/jobs/{jobID}/endpoint | key | 404 job not found
+POST /v1/jobs/{jobID}/endpoint | internal | 404 job not found
+POST /v1/jobs/{jobID}/endpoint/verify | key | 404 job not found
+POST /v1/jobs/{jobID}/endpoint/verify | internal | 404 job not found
+POST /v1/jobs/{jobID}/pause | key | 404 job not found
+POST /v1/jobs/{jobID}/pause | internal | 404 job not found
+POST /v1/jobs/{jobID}/resume | key | 404 job not found
+POST /v1/jobs/{jobID}/resume | internal | 404 job not found
+POST /v1/jobs/{jobID}/trigger | key | 404 job not found
+POST /v1/jobs/{jobID}/trigger | internal | 404 job not found
+POST /v1/jobs/{jobID}/trigger/bulk | key | 404 job not found
+POST /v1/jobs/{jobID}/trigger/bulk | internal | 404 job not found
+POST /v1/projects/{id}/audit/rotate-key | key | 403 admin access required
+POST /v1/runs/{runID}/debug | key | 404 run not found
+POST /v1/runs/{runID}/debug | internal | 404 run not found
+POST /v1/runs/{runID}/dlq-replay | key | 404 run not found
+POST /v1/runs/{runID}/dlq-replay | internal | 404 run not found
+POST /v1/runs/{runID}/pause | key | 404 run not found
+POST /v1/runs/{runID}/pause | internal | 404 run not found
+POST /v1/runs/{runID}/replay | key | 404 run not found
+POST /v1/runs/{runID}/replay | internal | 404 run not found
+POST /v1/runs/{runID}/reschedule | key | 404 run not found
+POST /v1/runs/{runID}/reschedule | internal | 404 run not found
+POST /v1/runs/{runID}/restart | key | 404 run not found
+POST /v1/runs/{runID}/restart | internal | 404 run not found
+POST /v1/runs/{runID}/resume | key | 404 run not found
+POST /v1/runs/{runID}/resume | internal | 404 run not found
+POST /v1/webhook-deliveries/{deliveryID}/retry | key | 404 delivery not found
+POST /v1/webhook-deliveries/{deliveryID}/retry | internal | 404 delivery not found
+POST /v1/webhooks/deliveries/{id}/replay | key | 404 webhook delivery not found
+POST /v1/webhooks/deliveries/{id}/replay | internal | 404 webhook delivery not found
+POST /v1/webhooks/deliveries/{id}/retry | key | 404 delivery not found
+POST /v1/webhooks/deliveries/{id}/retry | internal | 404 delivery not found
+POST /v1/webhooks/subscriptions/{id}/rotate-secret | key | 404 webhook subscription not found
+POST /v1/webhooks/subscriptions/{id}/rotate-secret | internal | 404 webhook subscription not found
+POST /v1/workflow-dead-letters/{deadLetterID}/replay | key | 404 workflow dead letter not found
+POST /v1/workflow-dead-letters/{deadLetterID}/replay | internal | 404 workflow dead letter not found
+POST /v1/workflow-runs/{workflowRunID}/compensate | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/compensate | internal | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/pause | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/pause | internal | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/resume | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/resume | internal | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/retry | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/retry | internal | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/approve | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/approve | internal | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/force-complete | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/force-complete | internal | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/replay-subtree | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/replay-subtree | internal | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/retry | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/retry | internal | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/skip | key | 404 workflow run not found
+POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/skip | internal | 404 workflow run not found
+POST /v1/workflows/{workflowID}/canary/rollback | key | 404 workflow not found
+POST /v1/workflows/{workflowID}/canary/rollback | internal | 404 workflow not found
+POST /v1/workflows/{workflowID}/clone | key | 404 workflow not found
+POST /v1/workflows/{workflowID}/clone | internal | 404 workflow not found
+POST /v1/workflows/{workflowID}/dry-run | key | 404 workflow not found
+POST /v1/workflows/{workflowID}/dry-run | internal | 404 workflow not found
+POST /v1/workflows/{workflowID}/plan | key | 404 workflow not found
+POST /v1/workflows/{workflowID}/plan | internal | 404 workflow not found
+POST /v1/workflows/{workflowID}/simulate | key | 404 workflow not found
+POST /v1/workflows/{workflowID}/simulate | internal | 404 workflow not found
+POST /v1/workflows/{workflowID}/trigger | key | 404 workflow not found
+POST /v1/workflows/{workflowID}/trigger | internal | 404 workflow not found
+PUT /v1/organizations/{orgID}/cost-budget-timezone | key | 403 organization budgets need an organization key
+PUT /v1/organizations/{orgID}/cost-budget-timezone | internal | 404 organization not found
+PUT /v1/organizations/{orgID}/cost-budgets | key | 403 organization budgets need an organization key
+PUT /v1/organizations/{orgID}/cost-budgets | internal | 404 organization not found
+PUT /v1/organizations/{orgID}/members | key | 403 admin access required
+PUT /v1/organizations/{orgID}/members/{userID} | key | 403 admin access required
+PUT /v1/organizations/{orgID}/members/{userID} (own parent) | key | 403 admin access required
+PUT /v1/projects/{id}/audit/retention | key | 403 admin access required
+PUT /v1/projects/{id}/quotas/audit-export-cap | key | 403 admin access required
+PUT /v1/projects/{projectID}/settings | key | 403 access denied
+PUT /v1/projects/{projectID}/settings | internal | 403 access denied
+PUT /v1/projects/{projectID}/suspension | key | 403 admin access required
+PUT /v1/workflow-policies/{projectID} | key | 404 not found
+PUT /v1/workflow-policies/{projectID} | internal | 404 not found

@@ -3,9 +3,9 @@ package workflow
 import (
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestIsPendingOrWaitingStepStatus(t *testing.T) {

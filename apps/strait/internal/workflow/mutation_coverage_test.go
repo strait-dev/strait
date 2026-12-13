@@ -10,57 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
-type fallbackDependencyCallbackStore struct {
-	CallbackStore
-
-	incrementErr error
-}
-
-func (s fallbackDependencyCallbackStore) AdvisoryXactLock(context.Context, int64) error {
-	return nil
-}
-
-func (s fallbackDependencyCallbackStore) IncrementStepDeps(context.Context, string, string) ([]storepkg.StepDepResult, error) {
-	if s.incrementErr != nil {
-		return nil, s.incrementErr
-	}
-	return nil, nil
-}
-
-type fallbackCompletionCountStore struct {
-	CallbackStore
-
-	count               int
-	countErr            error
-	failedRefs          []string
-	failedRefsErr       error
-	listFailedRefsCalls int
-}
-
-func (s *fallbackCompletionCountStore) CountNonTerminalStepRuns(context.Context, string) (int, error) {
-	if s.countErr != nil {
-		return 0, s.countErr
-	}
-	return s.count, nil
-}
-
-func (s *fallbackCompletionCountStore) ListFailedStepRunRefs(context.Context, string) ([]string, error) {
-	s.listFailedRefsCalls++
-	if s.failedRefsErr != nil {
-		return nil, s.failedRefsErr
-	}
-	return s.failedRefs, nil
-}
-
-func TestMutationCoverage_ConditionResultHelpers(t *testing.T) {
+func TestMutationCoverage_StepStatusCondition(t *testing.T) {
 	t.Parallel()
 
 	statuses := map[string]domain.StepRunStatus{
@@ -68,83 +26,83 @@ func TestMutationCoverage_ConditionResultHelpers(t *testing.T) {
 		"failed":    domain.StepFailed,
 	}
 
-	got, err := evaluateStepStatusConditionResult(
+	got, err := evaluateStepStatusCondition(
 		gjson.Parse(`{"type":"step_status","step_ref":"completed","status":"completed"}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateStepStatusConditionResult(
+	got, err = evaluateStepStatusCondition(
 		gjson.Parse(`{"type":"step_status","step_ref":"completed","status":"failed"}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	_, err = evaluateStepStatusConditionResult(gjson.Parse(`{"type":"step_status","status":"completed"}`), statuses)
+	_, err = evaluateStepStatusCondition(gjson.Parse(`{"type":"step_status","status":"completed"}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "step_ref is required")
 
-	_, err = evaluateStepStatusConditionResult(
+	_, err = evaluateStepStatusCondition(
 		gjson.Parse(`{"type":"step_status","step_ref":"missing","status":"completed"}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `step "missing" not found`)
 
-	_, err = evaluateStepStatusConditionResult(gjson.Parse(`{"type":"step_status","step_ref":1}`), statuses)
+	_, err = evaluateStepStatusCondition(gjson.Parse(`{"type":"step_status","step_ref":1}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal step_status condition")
 }
 
-func TestMutationCoverage_RawConditionBranches(t *testing.T) {
+func TestMutationCoverage_ConditionBranches(t *testing.T) {
 	t.Parallel()
 
 	statuses := map[string]domain.StepRunStatus{"step": domain.StepCompleted}
 
 	got, err := evaluateStepStatusInCondition(
-		[]byte(`{"type":"step_status_in","step_ref":"step","statuses":["failed","completed"]}`),
+		gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed","completed"]}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
 	got, err = evaluateStepStatusInCondition(
-		[]byte(`{"type":"step_status_in","step_ref":"step","statuses":["failed"]}`),
+		gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed"]}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.False(t, got)
 
 	_, err = evaluateStepStatusInCondition(
-		[]byte(`{"type":"step_status_in","step_ref":"step","statuses":["failed",1]}`),
+		gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed",1]}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal step_status_in condition")
 
-	got, err = evaluateBinaryCondition("eq", []byte(`{"type":"eq","left":1,"right":1}`), statuses)
+	got, err = evaluateBinaryCondition("eq", gjson.Parse(`{"type":"eq","left":1,"right":1}`), statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateBinaryCondition("eq", []byte(`{"type":"eq","left":1,"right":2}`), statuses)
+	got, err = evaluateBinaryCondition("eq", gjson.Parse(`{"type":"eq","left":1,"right":2}`), statuses)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	got, err = evaluateBinaryCondition("ne", []byte(`{"type":"ne","left":1,"right":2}`), statuses)
+	got, err = evaluateBinaryCondition("ne", gjson.Parse(`{"type":"ne","left":1,"right":2}`), statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateBinaryCondition("ne", []byte(`{"type":"ne","left":"same","right":"same"}`), statuses)
+	got, err = evaluateBinaryCondition("ne", gjson.Parse(`{"type":"ne","left":"same","right":"same"}`), statuses)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	got, err = evaluateBinaryCondition("eq", []byte(`{"type":"eq","left":[1],"right":[1]}`), statuses)
+	got, err = evaluateBinaryCondition("eq", gjson.Parse(`{"type":"eq","left":[1],"right":[1]}`), statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateBinaryCondition("ne", []byte(`{"type":"ne","left":[1],"right":[2]}`), statuses)
+	got, err = evaluateBinaryCondition("ne", gjson.Parse(`{"type":"ne","left":[1],"right":[2]}`), statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
@@ -165,79 +123,20 @@ func TestMutationCoverage_RawConditionBranches(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid regex")
 }
 
-func TestMutationCoverage_JSONScannerBranches(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, 4, skipJSONSpaces([]byte(" \n\r\tvalue"), 0))
-	assert.Equal(t, 1, trimJSONRightSpaces([]byte("x \n\r\t"), 0, 5))
-
-	end, escaped, ok := scanJSONString([]byte(`"a\"b"`), 0)
-	require.True(t, ok)
-	assert.True(t, escaped)
-	assert.Equal(t, len(`"a\"b"`), end)
-
-	_, _, ok = scanJSONString([]byte(`"unterminated`), 0)
-	assert.False(t, ok)
-
-	end, delimiter, ok := scanJSONObjectValue([]byte(`[1,{"b":"c,d"}],"next":1}`), 0)
-	require.True(t, ok)
-	assert.Equal(t, byte(','), delimiter)
-	assert.Equal(t, len(`[1,{"b":"c,d"}]`), end)
-
-	end, delimiter, ok = scanJSONObjectValue([]byte(`"a,b",`), 0)
-	require.True(t, ok)
-	assert.Equal(t, byte(','), delimiter)
-	assert.Equal(t, len(`"a,b"`), end)
-
-	end, delimiter, ok = scanJSONObjectValue([]byte(`"a\"b",`), 0)
-	require.True(t, ok)
-	assert.Equal(t, byte(','), delimiter)
-	assert.Equal(t, len(`"a\"b"`), end)
-
-	end, delimiter, ok = scanJSONObjectValue([]byte(`{"nested":[1,2]}}`), 0)
-	require.True(t, ok)
-	assert.Equal(t, byte('}'), delimiter)
-	assert.Equal(t, len(`{"nested":[1,2]}`), end)
-
-	_, _, ok = scanJSONObjectValue([]byte(`]`), 0)
-	assert.False(t, ok)
-
-	_, _, ok = scanJSONObjectValue([]byte(`{"unterminated":`), 0)
-	assert.False(t, ok)
-}
-
 func TestMutationCoverage_ObjectPayloadMergeBranches(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, `"step"`, string(mergePayloads(nil, json.RawMessage(`"step"`), nil)))
 	assert.Equal(t, `{"step":true}`, string(mergePayloads(json.RawMessage(`"trigger"`), json.RawMessage(`{"step":true}`), nil)))
 
-	fields, hasDuplicates, ok := splitTopLevelJSONObjectFields(json.RawMessage(`{"a":1,"a":2}`))
-	require.True(t, ok)
-	assert.True(t, hasDuplicates)
-	require.Len(t, fields, 2)
-	assert.Equal(t, "a", fields[0].key)
-	assert.Equal(t, "a", fields[1].key)
-
-	_, _, ok = splitTopLevelJSONObjectFields(json.RawMessage(`{"a":1,}`))
-	assert.False(t, ok)
-
-	out, ok := mergeJSONObjectPayloads(
+	assert.JSONEq(t, `{"a":2,"b":2,"parent_outputs":{"p":true}}`, string(mergePayloads(
 		json.RawMessage(`{"a":1,"a":2,"parent_outputs":"old"}`),
 		json.RawMessage(`{"b":1,"b":2}`),
 		json.RawMessage(`{"p":true}`),
-		true,
-	)
-	require.True(t, ok)
-	assert.JSONEq(t, `{"a":2,"b":2,"parent_outputs":{"p":true}}`, string(out))
-
-	_, ok = mergeJSONObjectPayloads(
-		json.RawMessage(`{"a":1}`),
-		json.RawMessage(`{"b":2}`),
-		json.RawMessage(`{invalid}`),
-		true,
-	)
-	assert.False(t, ok)
+	)))
+	// A payload that is not an object, or outputs that are not JSON, leave the step payload whole.
+	assert.Equal(t, `{"a":1,}`, string(mergePayloads(json.RawMessage(`{"b":1}`), json.RawMessage(`{"a":1,}`), nil)))
+	assert.Equal(t, `{"b":2}`, string(mergePayloads(json.RawMessage(`{"a":1}`), json.RawMessage(`{"b":2}`), json.RawMessage(`{invalid}`))))
 }
 
 func TestMutationCoverage_StepOverrideFilteringBranches(t *testing.T) {
@@ -250,7 +149,7 @@ func TestMutationCoverage_StepOverrideFilteringBranches(t *testing.T) {
 		{ID: "step-d", JobID: "job-d", StepRef: "d", DependsOn: []string{"a", "b", "c", "external"}},
 	}
 
-	got, err := applyStepOverrides(steps, []domain.StepOverride{
+	got, err := ApplyStepOverrides(steps, []domain.StepOverride{
 		{StepRef: "a", Enabled: false},
 		{StepRef: "b", Enabled: false},
 		{StepRef: "c", Enabled: false},
@@ -261,7 +160,7 @@ func TestMutationCoverage_StepOverrideFilteringBranches(t *testing.T) {
 	assert.Equal(t, "d", got[0].StepRef)
 	assert.Equal(t, []string{"external"}, got[0].DependsOn)
 
-	got, err = applyStepOverrides(steps, []domain.StepOverride{
+	got, err = ApplyStepOverrides(steps, []domain.StepOverride{
 		{StepRef: "a", Enabled: true},
 		{StepRef: "b", Enabled: true},
 	})
@@ -334,19 +233,19 @@ func TestMutationCoverage_TopologicalAndDependentHelperBranches(t *testing.T) {
 		{StepRef: "root"},
 		{StepRef: "blocked", DependsOn: []string{"missing"}},
 	}
-	order := buildTopologicalOrderIndexesWithStepIndex(steps, buildStepIndex(steps))
+	order := newStepGraph(steps).topoOrder()
 	assert.Equal(t, []int{1, 0}, order)
 
-	dependents := dependentStepRefsByMap([]domain.WorkflowStep{
+	dependents := descendants(dependentsByRef([]domain.WorkflowStep{
 		{StepRef: "root"},
 		{StepRef: "a", DependsOn: []string{"root"}},
 		{StepRef: "b", DependsOn: []string{"a"}},
 		{StepRef: "c", DependsOn: []string{"a", "b"}},
-	}, "root")
+	}), "root")
 	assert.ElementsMatch(t, []string{"a", "b", "c"}, dependents)
 }
 
-func TestMutationCoverage_ApprovalAuditActorBranches(t *testing.T) {
+func TestMutationCoverage_ApprovalAuditActorBranches_APPR023(t *testing.T) {
 	t.Parallel()
 
 	id, actorType := approvalAuditActor("system:scheduler")
@@ -360,18 +259,6 @@ func TestMutationCoverage_ApprovalAuditActorBranches(t *testing.T) {
 	id, actorType = approvalAuditActor("apikey:key-1")
 	assert.Equal(t, "apikey:key-1", id)
 	assert.Equal(t, "api_key", actorType)
-}
-
-func TestMutationCoverage_FanInFallbackIncrementError(t *testing.T) {
-	t.Parallel()
-
-	incrementErr := errors.New("increment failed")
-	cb := &StepCallback{store: fallbackDependencyCallbackStore{incrementErr: incrementErr}}
-
-	err := cb.fanInBatchAndStartReadyChildren(context.Background(), "wr-1", []string{"a"}, &wfCtx{})
-	require.Error(t, err)
-	require.ErrorIs(t, err, incrementErr)
-	assert.Contains(t, err.Error(), "increment step deps")
 }
 
 func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {
@@ -404,19 +291,20 @@ func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {
 					return storepkg.WorkflowStepCompletionSummary{FailedStepRefs: tt.failedRefs}, nil
 				},
 				getWorkflowRunFn: func(context.Context, string) (*domain.WorkflowRun, error) {
-					return &domain.WorkflowRun{ID: "wr-1", ParentWorkflowRunID: "parent-wr", Status: domain.WfStatusRunning}, nil
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", ParentWorkflowRunID: "parent-wr", Status: domain.WfStatusRunning}, nil
 				},
 				updateWorkflowRunStatusFn: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, to domain.WorkflowRunStatus, _ map[string]any) error {
 					assert.Equal(t, tt.wantStatus, to)
 					return nil
 				},
-				listStepRunsByWorkflowRun: func(context.Context, string, int, *time.Time) ([]domain.WorkflowStepRun, error) {
+				listStepRunsByWorkflowRun: func(context.Context, string, int, *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 					return nil, listErr
 				},
 			}
 			cb := NewStepCallback(store, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, nil), nil)
 
 			err := cb.checkWorkflowCompletion(context.Background(), "wr-1", &wfCtx{
+				run:   &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1"},
 				steps: []domain.WorkflowStep{{StepRef: "a"}},
 			})
 			require.Error(t, err)
@@ -426,50 +314,10 @@ func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {
 	}
 }
 
-func TestMutationCoverage_WorkflowCompletionCountsFallbackErrors(t *testing.T) {
-	t.Parallel()
-
-	t.Run("count error", func(t *testing.T) {
-		t.Parallel()
-		countErr := errors.New("count failed")
-		cb := &StepCallback{store: &fallbackCompletionCountStore{countErr: countErr}}
-
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), "wr-1")
-		require.Error(t, err)
-		assert.Zero(t, count)
-		assert.Nil(t, refs)
-		assert.ErrorIs(t, err, countErr)
-	})
-
-	t.Run("non-terminal count skips failed refs", func(t *testing.T) {
-		t.Parallel()
-		store := &fallbackCompletionCountStore{count: 1}
-		cb := &StepCallback{store: store}
-
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), "wr-1")
-		require.NoError(t, err)
-		assert.Equal(t, 1, count)
-		assert.Nil(t, refs)
-		assert.Zero(t, store.listFailedRefsCalls)
-	})
-
-	t.Run("failed refs error", func(t *testing.T) {
-		t.Parallel()
-		failedRefsErr := errors.New("failed refs failed")
-		cb := &StepCallback{store: &fallbackCompletionCountStore{failedRefsErr: failedRefsErr}}
-
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), "wr-1")
-		require.Error(t, err)
-		assert.Zero(t, count)
-		assert.Nil(t, refs)
-		assert.ErrorIs(t, err, failedRefsErr)
-	})
-}
-
 func TestMutationCoverage_RecordStepQueueDurationPositive(t *testing.T) {
 	t.Parallel()
 
-	recordStepQueueDuration(context.Background(), "queued-step", time.Now().Add(-time.Second))
+	recordStepQueueDuration(context.Background(), time.Now().Add(-time.Second))
 }
 
 func TestMutationCoverage_StepStatusInResultBranches(t *testing.T) {
@@ -477,34 +325,34 @@ func TestMutationCoverage_StepStatusInResultBranches(t *testing.T) {
 
 	statuses := map[string]domain.StepRunStatus{"step": domain.StepCompleted}
 	cond := gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed","completed"]}`)
-	got, err := evaluateStepStatusInConditionResult(cond, statuses)
+	got, err := evaluateStepStatusInCondition(cond, statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
 	cond = gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed"]}`)
-	got, err = evaluateStepStatusInConditionResult(cond, statuses)
+	got, err = evaluateStepStatusInCondition(cond, statuses)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	_, err = evaluateStepStatusInConditionResult(gjson.Parse(`{"type":"step_status_in","statuses":["completed"]}`), statuses)
+	_, err = evaluateStepStatusInCondition(gjson.Parse(`{"type":"step_status_in","statuses":["completed"]}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "step_ref is required")
 
-	_, err = evaluateStepStatusInConditionResult(
+	_, err = evaluateStepStatusInCondition(
 		gjson.Parse(`{"type":"step_status_in","step_ref":"missing","statuses":["completed"]}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `step "missing" not found`)
 
-	_, err = evaluateStepStatusInConditionResult(
+	_, err = evaluateStepStatusInCondition(
 		gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed",1]}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal step_status_in condition")
 
-	_, err = evaluateStepStatusInConditionResult(
+	_, err = evaluateStepStatusInCondition(
 		gjson.Parse(`{"type":"step_status_in","step_ref":1,"statuses":["completed"]}`),
 		statuses,
 	)
@@ -520,39 +368,39 @@ func TestMutationCoverage_CompositeConditionResultBranches(t *testing.T) {
 		"b": domain.StepFailed,
 	}
 
-	got, err := evaluateNotConditionResult(
+	got, err := evaluateNotCondition(
 		gjson.Parse(`{"type":"not","condition":{"type":"step_status","step_ref":"a","status":"failed"}}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	_, err = evaluateNotConditionResult(gjson.Parse(`{"type":"not"}`), statuses)
+	_, err = evaluateNotCondition(gjson.Parse(`{"type":"not"}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "condition is required")
 
-	_, err = evaluateNotConditionResult(
+	_, err = evaluateNotCondition(
 		gjson.Parse(`{"type":"not","condition":{"type":"step_status","step_ref":"missing","status":"completed"}}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `step "missing" not found`)
 
-	got, err = evaluateAllOfConditionResult(
+	got, err = evaluateAllOfCondition(
 		gjson.Parse(`{"type":"all_of","conditions":[{"type":"step_status","step_ref":"a","status":"completed"},{"type":"step_status","step_ref":"b","status":"completed"}]}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	got, err = evaluateAnyOfConditionResult(
+	got, err = evaluateAnyOfCondition(
 		gjson.Parse(`{"type":"any_of","conditions":[{"type":"step_status","step_ref":"a","status":"failed"},{"type":"step_status","step_ref":"b","status":"failed"}]}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	_, err = compositeConditionsResult(gjson.Parse(`{"type":"all_of","conditions":{}}`), "all_of")
+	_, err = compositeConditions(gjson.Parse(`{"type":"all_of","conditions":{}}`), "all_of")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal all_of condition")
 }
@@ -586,28 +434,28 @@ func TestMutationCoverage_BinaryConditionResultBranches(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := evaluateBinaryConditionResult(tt.condType, gjson.Parse(tt.cond), statuses)
+			got, err := evaluateBinaryCondition(tt.condType, gjson.Parse(tt.cond), statuses)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}
 
-	_, err := evaluateBinaryConditionResult("gt", gjson.Parse(`{"type":"gt","left":"x","right":2}`), statuses)
+	_, err := evaluateBinaryCondition("gt", gjson.Parse(`{"type":"gt","left":"x","right":2}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "numeric comparison requires")
 
-	_, err = evaluateBinaryConditionResult("in", gjson.Parse(`{"type":"in","left":"x","right":"not-array"}`), statuses)
+	_, err = evaluateBinaryCondition("in", gjson.Parse(`{"type":"in","left":"x","right":"not-array"}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "in requires right operand array")
 
-	got, err := evaluateExistsConditionResult(
+	got, err := evaluateExistsCondition(
 		gjson.Parse(`{"type":"exists","operand":{"step_ref":"step"}}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateExistsConditionResult(
+	got, err = evaluateExistsCondition(
 		gjson.Parse(`{"type":"exists","operand":{"step_ref":"missing"}}`),
 		statuses,
 	)
@@ -620,17 +468,17 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 
 	statuses := map[string]domain.StepRunStatus{"step": domain.StepCompleted}
 	cond := gjson.Parse(`{"left":{"step_ref":"step"},"right":"completed"}`)
-	got, handled, err := evaluateFastStringBinaryConditionResult("eq", cond, statuses)
+	got, handled, err := evaluateFastStringBinaryCondition("eq", cond, statuses)
 	require.NoError(t, err)
 	assert.True(t, handled)
 	assert.True(t, got)
 
-	got, handled, err = evaluateFastStringBinaryConditionResult("ne", cond, statuses)
+	got, handled, err = evaluateFastStringBinaryCondition("ne", cond, statuses)
 	require.NoError(t, err)
 	assert.True(t, handled)
 	assert.False(t, got)
 
-	got, handled, err = evaluateFastStringBinaryConditionResult(
+	got, handled, err = evaluateFastStringBinaryCondition(
 		"contains",
 		gjson.Parse(`{"left":"workflow-step","right":"step"}`),
 		statuses,
@@ -639,7 +487,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	assert.True(t, handled)
 	assert.True(t, got)
 
-	got, handled, err = evaluateFastStringBinaryConditionResult(
+	got, handled, err = evaluateFastStringBinaryCondition(
 		"regex",
 		gjson.Parse(`{"left":"job-123","right":"^job-[0-9]+$"}`),
 		statuses,
@@ -648,7 +496,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	assert.True(t, handled)
 	assert.True(t, got)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult(
+	_, handled, err = evaluateFastStringBinaryCondition(
 		"regex",
 		gjson.Parse(`{"left":"job","right":"["}`),
 		statuses,
@@ -656,7 +504,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, handled)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult(
+	_, handled, err = evaluateFastStringBinaryCondition(
 		"regex",
 		gjson.Parse(`{"left":"job","right":"`+strings.Repeat("a", maxRegexPatternLen+1)+`"}`),
 		statuses,
@@ -664,7 +512,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, handled)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult(
+	_, handled, err = evaluateFastStringBinaryCondition(
 		"regex",
 		gjson.Parse(`{"left":"`+strings.Repeat("a", maxRegexInputLen+1)+`","right":"a+"}`),
 		statuses,
@@ -672,7 +520,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, handled)
 
-	got, handled, err = evaluateFastStringBinaryConditionResult(
+	got, handled, err = evaluateFastStringBinaryCondition(
 		"gt",
 		gjson.Parse(`{"left":"a","right":"b"}`),
 		statuses,
@@ -681,11 +529,11 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	assert.False(t, got)
 	assert.False(t, handled)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult("eq", gjson.Parse(`{"right":"b"}`), statuses)
+	_, handled, err = evaluateFastStringBinaryCondition("eq", gjson.Parse(`{"right":"b"}`), statuses)
 	require.NoError(t, err)
 	assert.False(t, handled)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult("eq", gjson.Parse(`{"left":"a"}`), statuses)
+	_, handled, err = evaluateFastStringBinaryCondition("eq", gjson.Parse(`{"left":"a"}`), statuses)
 	require.NoError(t, err)
 	assert.False(t, handled)
 }
@@ -718,6 +566,7 @@ func TestMutationCoverage_ConditionOperandStringBranches(t *testing.T) {
 	assert.False(t, ok)
 }
 
+//nolint:paralleltest // It fills the package regex cache, which parallel tests would reset.
 func TestMutationCoverage_CachedConditionRegexResetsWhenFull(t *testing.T) {
 	conditionRegexCache.mu.Lock()
 	conditionRegexCache.compiled = make(map[string]*regexp.Regexp, maxConditionRegexCacheEntries)
@@ -744,6 +593,7 @@ func TestMutationCoverage_DebugViewNonAlignedFallback(t *testing.T) {
 	stepStarted := makeTime("2026-01-01T00:00:01Z")
 	stepFinished := makeTime("2026-01-01T00:00:04Z")
 	wfRun := &domain.WorkflowRun{
+		ProjectID:  "proj-1",
 		ID:         "wf-run-debug",
 		WorkflowID: "workflow-debug",
 		Status:     domain.WfStatusCompleted,
@@ -801,7 +651,7 @@ func TestMutationCoverage_DebugViewNonAlignedFallback(t *testing.T) {
 func TestMutationCoverage_DebugViewAlignedNonLinearDataFlow(t *testing.T) {
 	t.Parallel()
 
-	wfRun := &domain.WorkflowRun{ID: "wf-run-debug-linear", WorkflowID: "workflow-debug", Status: domain.WfStatusRunning}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wf-run-debug-linear", WorkflowID: "workflow-debug", Status: domain.WfStatusRunning}
 	steps := []domain.WorkflowStep{
 		{StepRef: "source"},
 		{StepRef: "branch"},
@@ -822,49 +672,6 @@ func TestMutationCoverage_DebugViewAlignedNonLinearDataFlow(t *testing.T) {
 		DataSize:    len(stepRuns[0].Output),
 	}, view.DataFlow[0])
 	assert.Equal(t, "job", view.Steps[0].StepType)
-}
-
-func TestMutationCoverage_StringTemplateVarCacheResolveBranches(t *testing.T) {
-	t.Parallel()
-
-	vars := []byte(`{"name":"Ada","count":2,"flag":true,"obj":{"x":1}}`)
-	var cache stringTemplateVarCache
-
-	got, ok := cache.resolve(vars, "name")
-	require.True(t, ok)
-	assert.Equal(t, "Ada", got)
-	assert.Equal(t, 1, cache.valueCount)
-
-	got, ok = cache.resolve(vars, "name")
-	require.True(t, ok)
-	assert.Equal(t, "Ada", got)
-	assert.Equal(t, 1, cache.valueCount)
-
-	got, ok = cache.resolve(vars, "count")
-	require.True(t, ok)
-	assert.Equal(t, "2", got)
-
-	got, ok = cache.resolve(vars, "missing")
-	require.False(t, ok)
-	assert.Empty(t, got)
-	assert.Equal(t, 1, cache.missingCount)
-
-	got, ok = cache.resolve(vars, "missing")
-	require.False(t, ok)
-	assert.Empty(t, got)
-	assert.Equal(t, 1, cache.missingCount)
-
-	fullMissing := stringTemplateVarCache{missingCount: 8}
-	got, ok = fullMissing.resolve(vars, "still_missing")
-	require.False(t, ok)
-	assert.Empty(t, got)
-	assert.Equal(t, 8, fullMissing.missingCount)
-
-	fullValues := stringTemplateVarCache{valueCount: 8}
-	got, ok = fullValues.resolve(vars, "flag")
-	require.True(t, ok)
-	assert.Equal(t, "true", got)
-	assert.Equal(t, 8, fullValues.valueCount)
 }
 
 func TestMutationCoverage_WorkflowStepsTierConfigDisablesL2WhenNil(t *testing.T) {

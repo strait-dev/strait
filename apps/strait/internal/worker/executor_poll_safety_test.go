@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestExecutor_HeartbeatTrackedForShutdown verifies that the heartbeat
@@ -109,6 +109,7 @@ func TestExecutor_Poll_NoAvailableSlots(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Store:             &mockExecutorStore{},
@@ -190,6 +191,7 @@ func TestExecutor_Poll_UsesProjectPartitionDequeue(t *testing.T) {
 	defer func() { _ = pool.Shutdown(context.Background()) }()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             q,
 		Store:             store,
@@ -217,7 +219,7 @@ func BenchmarkExecutorPoll(b *testing.B) {
 					ID:        fmt.Sprintf("run-%d", i),
 					JobID:     "job-1",
 					ProjectID: "proj-1",
-					Status:    domain.StatusDequeued,
+					Status:    domain.RunStateRunning,
 					Attempt:   1,
 				})
 			}
@@ -226,6 +228,7 @@ func BenchmarkExecutorPoll(b *testing.B) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              NewPool(16),
 		Queue:             q,
 		Store:             store,
@@ -265,10 +268,11 @@ func TestAdaptiveDequeue_SkipsWhenPoolSaturated(t *testing.T) {
 	<-started
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         pool,
-		Queue:        q,
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          pool,
+		Queue:         q,
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
 	})
 
 	exec.poll(context.Background())
@@ -305,10 +309,11 @@ func TestAdaptiveDequeue_UsesIdleCount(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         pool,
-		Queue:        q,
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          pool,
+		Queue:         q,
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
 	})
 
 	exec.poll(context.Background())
@@ -333,6 +338,7 @@ func TestAdaptiveDequeue_CapsAtMaxBatch(t *testing.T) {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:       testRunTokenKey,
 		Pool:                pool,
 		Queue:               q,
 		Store:               &mockExecutorStore{},
@@ -385,6 +391,7 @@ func TestExecutorRun_DrainsBacklogAfterFullBatchCompletes(t *testing.T) {
 
 	wake := make(chan struct{}, 1)
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:       testRunTokenKey,
 		Pool:                pool,
 		Queue:               q,
 		Wake:                wake,
@@ -446,6 +453,7 @@ func TestExecutorRun_DoesNotDrainAfterPartialBatchCompletes(t *testing.T) {
 
 	wake := make(chan struct{}, 1)
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:       testRunTokenKey,
 		Pool:                pool,
 		Queue:               q,
 		Wake:                wake,
@@ -515,6 +523,7 @@ func TestExecutorRun_EmptyDrainClearsBacklogHint(t *testing.T) {
 
 	wake := make(chan struct{}, 1)
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:       testRunTokenKey,
 		Pool:                pool,
 		Queue:               q,
 		Wake:                wake,
@@ -574,6 +583,7 @@ func TestAdaptiveDequeue_SingleIdleWorker(t *testing.T) {
 	<-started
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:       testRunTokenKey,
 		Pool:                pool,
 		Queue:               q,
 		Store:               &mockExecutorStore{},
@@ -600,6 +610,7 @@ func TestPoll_MemoryPressure_SkipsDequeue(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:              testRunTokenKey,
 		Pool:                       NewPool(10),
 		Queue:                      q,
 		Store:                      &mockExecutorStore{},
@@ -625,6 +636,7 @@ func TestPoll_MemoryPressure_DisabledByDefault(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:              testRunTokenKey,
 		Pool:                       NewPool(10),
 		Queue:                      q,
 		Store:                      &mockExecutorStore{},

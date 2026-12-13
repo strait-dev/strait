@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/queue"
+	"strait/internal/testutil"
 )
 
 // waitFor polls cond until it returns true or timeout elapses, failing the
@@ -36,7 +37,7 @@ func TestHealthSampler_HappyPath(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-sampler-happy")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-sampler-happy"))
 	q := mustQueue(t)
 
 	for range 10 {
@@ -61,9 +62,9 @@ func TestHealthSampler_SurvivesDroppedPartition(t *testing.T) {
 
 	// Create and immediately drop a partition during sampling. The sampler
 	// must not crash on missing pg_stat_user_tables rows.
-	_, _ = testDB.Pool.Exec(ctx, "CREATE TABLE IF NOT EXISTS tmp_health_part (id int) PARTITION OF NOTHING (LIKE job_runs INCLUDING ALL)")
-	// The above DDL will fail because job_runs is partitioned itself, and
-	// that's fine — we just need the sampler to run across a changing
+	_, _ = testDB.Pool.Exec(ctx, "CREATE TABLE IF NOT EXISTS tmp_health_part (id int) PARTITION OF NOTHING (LIKE runs INCLUDING ALL)")
+	// The above DDL is not valid SQL, and
+	// that's fine: we just need the sampler to run across a changing
 	// pg_stat surface.
 	_, _ = testDB.Pool.Exec(ctx, "DROP TABLE IF EXISTS tmp_health_part")
 
@@ -88,7 +89,6 @@ func TestHealthSampler_SurvivesDroppedPartition(t *testing.T) {
 
 		sampler.
 			Iterations(), int64(3))
-
 }
 
 func TestHealthSampler_OldestQueuedAgeObservedAfterEnqueue(t *testing.T) {
@@ -97,7 +97,7 @@ func TestHealthSampler_OldestQueuedAgeObservedAfterEnqueue(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-sampler-age")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-sampler-age"))
 	q := mustQueue(t)
 	mustEnqueueRun(t, ctx, q, job)
 
@@ -113,7 +113,6 @@ func TestHealthSampler_OldestQueuedAgeObservedAfterEnqueue(t *testing.T) {
 
 	// We cannot inspect the histogram directly without an OTEL SDK, but
 	// SampleOnce must return cleanly and increment iterations.
-
 }
 
 func TestHealthSampler_ManyPartitionsRecorded(t *testing.T) {
@@ -123,10 +122,10 @@ func TestHealthSampler_ManyPartitionsRecorded(t *testing.T) {
 	mustClean(t, ctx)
 
 	// Query pg_stat_user_tables directly to confirm the sampler query
-	// returns at least one row for a partitioned job_runs table.
+	// returns a row for the runs table.
 	rows, err := testDB.Pool.Query(ctx, `
 		SELECT relname FROM pg_stat_user_tables
-		WHERE relname = 'job_runs' OR relname LIKE 'job_runs_%'
+		WHERE relname = 'runs'
 	`)
 	require.NoError(t, err)
 
@@ -141,7 +140,7 @@ func TestHealthSampler_ManyPartitionsRecorded(t *testing.T) {
 		seen++
 	}
 	if seen == 0 {
-		t.Skip("no job_runs partitions yet; pg_stat requires activity before reporting")
+		t.Skip("no runs statistics yet; pg_stat requires activity before reporting")
 	}
 
 	sampler, err := queue.NewHealthSampler(testDB.Pool, 1*time.Second, nil)

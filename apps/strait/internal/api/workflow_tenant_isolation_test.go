@@ -7,12 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"fmt"
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // newWorkflowIsolationStore creates a mock store with workflows and workflow runs
@@ -27,7 +25,7 @@ func newWorkflowIsolationStore() *APIStoreMock {
 			case "wf-b":
 				return &domain.Workflow{ID: "wf-b", ProjectID: projectB, Name: "Workflow B", Slug: "wf-b", Version: 1, CreatedAt: now, UpdatedAt: now}, nil
 			}
-			return nil, fmt.Errorf("workflow not found")
+			return nil, store.ErrWorkflowNotFound
 		},
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			switch id {
@@ -38,20 +36,20 @@ func newWorkflowIsolationStore() *APIStoreMock {
 			case "wfr-b":
 				return &domain.WorkflowRun{ID: "wfr-b", ProjectID: projectB, WorkflowID: "wf-b", WorkflowVersion: 1, Status: domain.WfStatusFailed, CreatedAt: now}, nil
 			}
-			return nil, fmt.Errorf("workflow run not found")
+			return nil, store.ErrWorkflowRunNotFound
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{
 				{ID: "step-1", StepRef: "step-one", WorkflowID: "wf-a"},
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{}, nil
 		},
 		CreateCanaryDeploymentFunc: func(_ context.Context, _ *domain.CanaryDeployment) error {
 			return nil
 		},
-		GetActiveCanaryDeploymentFunc: func(_ context.Context, wfID string) (*domain.CanaryDeployment, error) {
+		GetActiveCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, wfID string) (*domain.CanaryDeployment, error) {
 			switch wfID {
 			case "wf-a":
 				return &domain.CanaryDeployment{ID: "canary-a", WorkflowID: "wf-a", ProjectID: projectA, SourceVersion: 1, TargetVersion: 2, TrafficPct: 10, Status: "active"}, nil
@@ -60,13 +58,13 @@ func newWorkflowIsolationStore() *APIStoreMock {
 			}
 			return nil, store.ErrCanaryNotFound
 		},
-		UpdateCanaryDeploymentTrafficFunc: func(_ context.Context, _ string, _ int) error {
+		UpdateCanaryDeploymentTrafficFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int) error {
 			return nil
 		},
-		CompleteCanaryDeploymentFunc: func(_ context.Context, _ string, _ string) error {
+		CompleteCanaryDeploymentFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string) error {
 			return nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -111,7 +109,7 @@ func TestTenantIsolation_UpdateCanaryDeployment_OwnProject(t *testing.T) {
 		w.Code)
 }
 
-func TestTenantIsolation_UpdateCanaryDeployment_CrossProject(t *testing.T) {
+func TestTenantIsolation_UpdateCanaryDeployment_CrossProject_RUNS228(t *testing.T) {
 	t.Parallel()
 	ms := newWorkflowIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -169,7 +167,7 @@ func TestTenantIsolation_GetCanaryStatus_CrossProject(t *testing.T) {
 
 // B2: Compensation handlers.
 
-func TestTenantIsolation_CompensateWorkflowRun_OwnProject(t *testing.T) {
+func TestTenantIsolation_CompensateWorkflowRun_OwnProject_PIPE069_PIPE165(t *testing.T) {
 	t.Parallel()
 	ms := newWorkflowIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -300,7 +298,7 @@ func TestTenantIsolation_CompareWorkflowRuns_ResourceScopedUserRequiresOtherRun(
 		}
 		return nil, nil
 	}
-	ms.ListStepRunsByWorkflowRunFunc = func(context.Context, string, int, *time.Time) ([]domain.WorkflowStepRun, error) {
+	ms.ListStepRunsByWorkflowRunFunc = func(context.Context, string, int, *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 		require.Fail(t,
 
 			"ListStepRunsByWorkflowRun must not run when otherRunID lacks resource access")

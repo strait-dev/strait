@@ -19,21 +19,21 @@ Each time you trigger a job, Strait creates a [run](/concepts/runs). The job is 
 At minimum, a job needs a name, a slug, and an endpoint URL.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs \
+curl -X POST http://localhost:8080/v1/jobs \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "Send Welcome Email",
     "slug": "send-welcome-email",
     "endpoint_url": "https://api.example.com/jobs/send-welcome-email"
   }'
 ```
 
-Then trigger it:
+Then trigger it with the `id` from that response. The trigger path does not take the slug: a slug there answers `400`.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/send-welcome-email/trigger \
+curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "payload": { "user_id": "user_abc123" } }'
@@ -43,28 +43,51 @@ The response includes a run ID. Use that ID to check status, stream live updates
 
 ## What Your Endpoint Receives
 
-Strait calls your endpoint with an HTTP POST.
-
-```json
-{
-  "payload": { "user_id": "user_abc123" },
-  "metadata": {},
-  "job_id": "job_abc123",
-  "run_id": "run_abc123",
-  "attempt": 1
-}
-```
-
-Common headers:
+Strait calls your endpoint with an HTTP POST. The body is the run payload, byte for byte.
 
 | Header | Description |
 |---|---|
 | `X-Run-ID` | The current run ID. |
 | `X-Job-ID` | The job being executed. |
 | `X-Attempt` | The current attempt number. |
-| `X-SDK-Token` | Token used by SDK code running inside the job. |
+| `Strait-Idempotency-Key` | The same value on every call for this run. [Deduplicate on it](/guides/idempotency#calls-to-your-code). |
+| `X-Run-Token` | Token the code behind your endpoint uses to call back to Strait. |
+| `X-Strait-Timestamp` | When the request was signed, in unix seconds. |
+| `X-Strait-Signature` | `v1=` followed by the hex HMAC-SHA256 signature. |
 
-Return any `2xx` status to mark the run as completed. Return a non-`2xx` status to fail the attempt.
+Job secrets arrive as `X-Secret-<name>` headers. Create one with `POST /v1/secrets` and replace its value with `PATCH /v1/secrets/{secretID}`. Values are sealed at rest and no response returns them. A run is not sent while one of its secrets cannot be opened.
+
+## Verify the Signature
+
+Every call is signed with the job's endpoint signing secret. Compute the HMAC-SHA256 of
+`<timestamp>.<run id>.<body>` with that secret, where the timestamp and run ID are the values of
+`X-Strait-Timestamp` and `X-Run-ID` and the body is the exact bytes you received. Compare it with
+`X-Strait-Signature` in constant time, and refuse a timestamp more than 300 seconds from your clock.
+
+A worker assignment carries the same signature in `hmac_signature`, over its `hmac_timestamp`,
+`run_id`, and `payload_json`. The test request sent by
+`POST /v1/jobs/{jobID}/endpoint/verify` is not about a run, so it signs `<timestamp>.<body>`.
+
+Every job gets a signing secret when it is created, and Strait does not call an endpoint for a job
+that has none. To set your own, send `endpoint_signing_secret` when you create or update the job.
+To receive a new generated one, set the endpoint with `rotate_signing_secret: true`; the response
+shows the secret once.
+
+A self-hosted server stores signing secrets only when `ENCRYPTION_KEY` is set. Without it, jobs get
+no secret and their endpoints are not called.
+
+## How the Response Is Read
+
+| Response | Result |
+|---|---|
+| `2xx` | The run completes. The body is stored as the result. |
+| `408`, `425`, `429`, `5xx` | The attempt fails and is retried. A `Retry-After` header delays the next attempt. |
+| `3xx` | The attempt fails and is not retried. Strait does not follow redirects. |
+| Other `4xx` | The attempt fails and is not retried. |
+
+A response body over 1 MiB (1,048,576 bytes) fails the attempt, and it is not retried or stored.
+When the job has a `result_schema`, a `2xx` response whose body does not match it fails the attempt
+and the body is not stored. An empty body is not checked.
 
 ## Retries and Timeouts
 
@@ -110,7 +133,7 @@ Use `cron_overlap_policy` to decide what happens if the previous scheduled run i
 |---|---|
 | `allow` | Start the new run anyway. |
 | `skip` | Skip this tick. |
-| `cancel_running` | Cancel the active run and start a new one. |
+| `cancel_running` | Cancel the job's unfinished runs and their child runs, and start a new one. |
 
 See [Scheduling](/concepts/scheduling) for more examples.
 
@@ -130,12 +153,14 @@ This allows up to 10 concurrent runs and at most 100 starts per minute.
 
 For per-customer or per-resource limits, use `concurrency_key` when triggering a run.
 
+A run over a concurrency limit stays `queued`. It starts as soon as a run of the job finishes or you raise the limit, higher priority first and then oldest first. Runs of a paused or disabled job wait the same way until you resume or enable it.
+
 ## Avoid Duplicate Work
 
 Use idempotency keys when the caller may retry the same request.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/send-welcome-email/trigger \
+curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Idempotency-Key: user-signup-user_abc123" \
   -H "Content-Type: application/json" \
@@ -143,6 +168,10 @@ curl -X POST https://api.strait.dev/v1/jobs/send-welcome-email/trigger \
 ```
 
 Use `dedup_window_secs` or `debounce_window_secs` when duplicate triggers come from events rather than client retries.
+
+`debounce_window_secs` and `batch_window_secs` are at most 86400 (24 hours); a longer window is a `400`. A buffered trigger that has still not started 24 hours after its window ended, for example because its job stayed disabled, is dropped and never starts. A debounced trigger that is dropped, this way or because its job is paused or disabled or a usage limit refuses it, is recorded as a `trigger.rejected` event with the reason.
+
+A job uses one of the two: creating or updating a job so that both windows are above zero is a `400`. To switch, set the old window to `0` in the same `PATCH /v1/jobs/{jobID}`. Setting `batch_window_secs` to `0` turns batching off, and triggers already collected start a batch run shortly after. A trigger already waiting out a debounce window still fires when that window ends.
 
 ## Environments
 

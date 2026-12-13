@@ -4,14 +4,11 @@ name: Chaos
 # the Postgres, Redis, and Strait containers of a chaos stack under steady load
 # and judges each scenario from the database and the endpoint's dispatch ledger
 # (no run lost, none repeated where repeats are not allowed, recovery inside the
-# scenario's bar). The scenarios are listed in the package README. It runs
-# weekly on the default branch and on demand: the suite runs its scenarios one
-# after another, each with minutes of fault and settle time.
+# scenario's bar). The scenarios are listed in the package README. It runs by
+# hand: the suite runs its scenarios one after another, each with minutes of
+# fault and settle time.
 
 on:
-  schedule:
-    # 04:23 UTC on Sundays.
-    - cron: "23 4 * * 0"
   workflow_dispatch:
     inputs:
       flood_events:
@@ -45,7 +42,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
       - name: Start the chaos stack
         working-directory: apps/strait
@@ -62,7 +59,7 @@ jobs:
         working-directory: apps/strait
         run: |
           mkdir -p chaos-logs
-          for container in strait-api strait-postgres strait-redis strait-sequin; do
+          for container in strait-api strait-postgres strait-redis; do
             docker logs --tail 2000 "$container" > "chaos-logs/$container.log" 2>&1 || true
           done
 

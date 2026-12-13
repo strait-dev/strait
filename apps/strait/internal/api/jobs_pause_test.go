@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // Pause endpoint tests.
@@ -30,12 +31,12 @@ func TestHandlePauseJob_Success(t *testing.T) {
 			}
 			return pausedJob, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -62,12 +63,12 @@ func TestHandlePauseJob_ReturnsFullJobWithEnabledField(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, Paused: true, PauseReason: "test"}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -100,13 +101,13 @@ func TestHandlePauseJob_WithReason(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _ string, reason string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _ string, reason string) error {
 			capturedReason = reason
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -142,7 +143,7 @@ func TestHandlePauseJob_AlreadyPaused(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true, Enabled: false}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			pauseCalled = true
 			return nil
 		},
@@ -169,8 +170,8 @@ func TestHandlePauseJob_StoreError(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
-			return fmt.Errorf("db connection lost")
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
+			return errors.New("db connection lost")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -188,13 +189,13 @@ func TestHandlePauseJob_EmitsAuditEvent(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			capturedEvent = ev
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -234,12 +235,12 @@ func TestHandleResumeJob_Success(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -277,7 +278,7 @@ func TestHandleResumeJob_NotPaused(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			resumeCalled = true
 			return nil
 		},
@@ -297,8 +298,8 @@ func TestHandleResumeJob_StoreError(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
-			return fmt.Errorf("db error")
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
+			return errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -316,13 +317,13 @@ func TestHandleResumeJob_EmitsAuditEvent(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			capturedEvent = ev
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -410,7 +411,7 @@ func TestListJobs_IncludesPauseState(t *testing.T) {
 	t.Parallel()
 	pausedAt := time.Date(2026, 3, 24, 12, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{{
 				ID: "job-1", ProjectID: "proj-1", Name: "paused-job", Slug: "paused-job",
 				EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 30,
@@ -465,7 +466,7 @@ func TestTriggerJob_AllowedWhenNotPaused(t *testing.T) {
 				EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{MaxQueuedRuns: 1000}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
@@ -521,12 +522,12 @@ func TestResumeJob_ShowsDisabledState(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: false}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -559,12 +560,12 @@ func TestGroupPause_IndividualResume(t *testing.T) {
 			// After resume:
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: true}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -611,7 +612,7 @@ func TestTriggerJob_DryRunAllowedWhenNotPaused(t *testing.T) {
 				EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{MaxQueuedRuns: 1000}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
@@ -695,10 +696,13 @@ func TestPauseJob_NoAuditEventWhenAlreadyPaused(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true, Enabled: true}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
-			auditCalled = true
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The request itself is recorded for the management secret.
+			if ev.Action != domain.AuditActionInternalSecretWrite {
+				auditCalled = true
+			}
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -716,10 +720,13 @@ func TestResumeJob_NoAuditEventWhenNotPaused(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false, Enabled: true}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
-			auditCalled = true
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The request itself is recorded for the management secret.
+			if ev.Action != domain.AuditActionInternalSecretWrite {
+				auditCalled = true
+			}
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -742,12 +749,12 @@ func TestPauseJob_DisabledJobCanBePaused(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: false, Paused: true, PauseReason: "maintenance"}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -777,12 +784,12 @@ func TestPauseDisableResume_JobStillDisabled(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: false, Paused: false}, nil
 		},
-		ResumeJobFunc: func(_ context.Context, _ string) error {
+		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -830,13 +837,13 @@ func TestPauseJob_EmptyReasonIsAccepted(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _ string, reason string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _ string, reason string) error {
 			capturedReason = reason
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -858,12 +865,12 @@ func TestPauseJob_EmptyBodyIsAccepted(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -883,14 +890,14 @@ func TestPauseJob_GetJobFailsAfterPause(t *testing.T) {
 			if callCount == 1 {
 				return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 			}
-			return nil, fmt.Errorf("db gone")
+			return nil, errors.New("db gone")
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -929,12 +936,12 @@ func TestPauseJob_ReasonExactly500Chars(t *testing.T) {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
-		PauseJobFunc: func(_ context.Context, _, _ string) error {
+		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -965,7 +972,7 @@ func TestPauseJob_ReasonValidationBeforeGetJob(t *testing.T) {
 
 // Event source dispatch paused bypass.
 
-func TestEventDispatch_SkipsPausedJob(t *testing.T) {
+func TestEventDispatch_SkipsPausedJob_TRIG079(t *testing.T) {
 	t.Parallel()
 	var enqueueCalled bool
 	ms := &APIStoreMock{
@@ -974,7 +981,7 @@ func TestEventDispatch_SkipsPausedJob(t *testing.T) {
 				ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{
 					ID: "sub-1", SourceID: "src-1", TargetType: "job", TargetID: "job-1",
@@ -1008,19 +1015,20 @@ func TestEventDispatch_SkipsPausedJob(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["dispatched"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 func TestEventDispatch_EnqueuesWhenNotPaused(t *testing.T) {
 	t.Parallel()
 	var enqueueCalled bool
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{
 				ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{
 					ID: "sub-1", SourceID: "src-1", TargetType: "job", TargetID: "job-1",

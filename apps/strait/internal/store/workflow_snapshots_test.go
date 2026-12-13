@@ -8,20 +8,20 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func fillWorkflowSnapshotDest(dest []any, id string, createdAt time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "wf-1"
-	*(dest[2].(*string)) = "version-1"
-	*(dest[3].(*int)) = 3
-	*(dest[4].(*[]byte)) = []byte(`{"workflow":{"id":"wf-1"},"steps":[]}`)
-	*(dest[5].(*time.Time)) = createdAt
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "wf-1"
+	*mustBe[*string](dest[2]) = "version-1"
+	*mustBe[*int](dest[3]) = 3
+	*mustBe[*[]byte](dest[4]) = []byte(`{"workflow":{"id":"wf-1"},"steps":[]}`)
+	*mustBe[*time.Time](dest[5]) = createdAt
 }
 
 func testWorkflowForSnapshot() *domain.Workflow {
@@ -80,8 +80,8 @@ func TestGetOrCreateWorkflowSnapshot(t *testing.T) {
 				if strings.Contains(sql, "INSERT INTO workflow_snapshots") {
 					insertArgs = append([]any(nil), args...)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "snapshot-inserted"
-						*(dest[1].(*time.Time)) = createdAt
+						*mustBe[*string](dest[0]) = "snapshot-inserted"
+						*mustBe[*time.Time](dest[1]) = createdAt
 						return nil
 					}}
 				}
@@ -101,7 +101,7 @@ func TestGetOrCreateWorkflowSnapshot(t *testing.T) {
 		require.Len(t, insertArgs, 7)
 		require.Equal(t, "wf-1", insertArgs[1])
 		require.Equal(t, "project-1", insertArgs[2])
-		require.Len(t, insertArgs[6].(string), 64)
+		require.Len(t, mustBe[string](insertArgs[6]), 64)
 
 		parsed, err := ParseSnapshotDefinition(got.Definition)
 		require.NoError(t, err)
@@ -168,7 +168,7 @@ func TestGetWorkflowSnapshot(t *testing.T) {
 		}
 
 		got, err := New(db).GetWorkflowSnapshot(context.Background(), "project-1", "missing")
-		require.NoError(t, err)
+		require.ErrorIs(t, err, ErrWorkflowSnapshotNotFound)
 		require.Nil(t, got)
 	})
 
@@ -267,7 +267,8 @@ func TestListWorkflowSnapshotsByWorkflow(t *testing.T) {
 	})
 }
 
-func TestParseSnapshotDefinition_RoundTrip(t *testing.T) {
+func TestParseSnapshotDefinition_RoundTrip_PIPE028(t *testing.T) {
+	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{
 			ID:                    "step-1",
@@ -454,6 +455,7 @@ func TestParseSnapshotDefinition_RoundTrip(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_ComplexConditions(t *testing.T) {
+	t.Parallel()
 	def := domain.WorkflowSnapshotDefinition{
 		Steps: []domain.WorkflowStep{
 			{
@@ -463,7 +465,8 @@ func TestParseSnapshotDefinition_ComplexConditions(t *testing.T) {
 		},
 	}
 
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"any_of":[{"all_of":["a","b"]},{"none_of":["c"]}]}`,
@@ -472,6 +475,7 @@ func TestParseSnapshotDefinition_ComplexConditions(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_EmptyOptionalFields(t *testing.T) {
+	t.Parallel()
 	def := domain.WorkflowSnapshotDefinition{
 		Steps: []domain.WorkflowStep{
 			{
@@ -482,7 +486,8 @@ func TestParseSnapshotDefinition_EmptyOptionalFields(t *testing.T) {
 		},
 	}
 
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 
@@ -500,6 +505,7 @@ func TestParseSnapshotDefinition_EmptyOptionalFields(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_AllRetryFields(t *testing.T) {
+	t.Parallel()
 	def := domain.WorkflowSnapshotDefinition{
 		Steps: []domain.WorkflowStep{
 			{
@@ -512,7 +518,8 @@ func TestParseSnapshotDefinition_AllRetryFields(t *testing.T) {
 		},
 	}
 
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 
@@ -533,6 +540,7 @@ func TestParseSnapshotDefinition_AllRetryFields(t *testing.T) {
 }
 
 func TestParseSnapshotDefinition_ExhaustiveFieldCheck(t *testing.T) {
+	t.Parallel()
 	// Create a step with ALL fields populated to ensure nothing is lost.
 	step := domain.WorkflowStep{
 		ID:                    "ws-id-1",
@@ -568,7 +576,8 @@ func TestParseSnapshotDefinition_ExhaustiveFieldCheck(t *testing.T) {
 		Steps:    []domain.WorkflowStep{step},
 	}
 
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 
@@ -635,8 +644,9 @@ func TestParseSnapshotDefinition_DuplicateStepRefs(t *testing.T) {
 			{StepRef: "build", StepType: domain.WorkflowStepTypeJob}, // duplicate
 		},
 	}
-	data, _ := json.Marshal(def)
-	_, err := ParseSnapshotDefinition(data)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
+	_, err = ParseSnapshotDefinition(data)
 	assert.Error(t, err)
 }
 
@@ -646,8 +656,9 @@ func TestParseSnapshotDefinition_ZeroSteps(t *testing.T) {
 		Workflow: domain.WorkflowSnapshotMeta{ID: "wf-1"},
 		Steps:    []domain.WorkflowStep{},
 	}
-	data, _ := json.Marshal(def)
-	// Zero steps is valid — a workflow can have no steps at trigger time
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
+	// Zero steps is valid: a workflow can have no steps at trigger time
 	// (e.g., all steps disabled via overrides).
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
@@ -664,7 +675,8 @@ func TestParseSnapshotDefinition_UniqueStepRefs_Pass(t *testing.T) {
 			{StepRef: "c"},
 		},
 	}
-	data, _ := json.Marshal(def)
+	data, err := json.Marshal(def)
+	require.NoError(t, err)
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)
 	assert.Len(t, parsed.

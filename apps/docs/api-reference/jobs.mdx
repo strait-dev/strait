@@ -11,7 +11,7 @@ For request body fields generated from the runtime OpenAPI schema, see [Generate
 ## Prerequisites
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
@@ -29,8 +29,13 @@ Expected result: a job object with `id`, `slug`, and `project_id`.
 
 ## Trigger a Job
 
+The path takes the job `id`; a slug answers `400`. Look an id up by slug with `GET /v1/jobs?slug=`:
+
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/send-welcome-email/trigger" \
+export STRAIT_JOB_ID=$(curl -sS "$STRAIT_BASE_URL/v1/jobs?slug=send-welcome-email" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq -r '.data[0].id')
+
+curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/trigger-run.json | jq
@@ -63,6 +68,12 @@ Expected result: a run object.
 | Set job endpoint | `POST /v1/jobs/{jobID}/endpoint` |
 | Verify job endpoint | `POST /v1/jobs/{jobID}/endpoint/verify` |
 
+## Batch Create
+
+`POST /v1/jobs/batch` takes a `jobs` array. Strait creates each job the way `POST /v1/jobs` does, and each one on its own: a job it refuses appears in `errors` with its `index`, and the others are still created. Every job is checked before the first one is stored, and the jobs are stored in slug order, so two batches that name the same slugs do not block each other for each job. When none was created the answer is `400` if any job was refused, and `503` if the server failed every one of them; send a `503` again.
+
+The batch enable, batch disable, bulk cancel, and bulk replay endpoints answer `400` for the whole request when a list holds a value that is not an ID.
+
 ## Failure Cases
 
 | Status | Meaning |
@@ -71,7 +82,8 @@ Expected result: a run object.
 | `401` | API key missing or invalid. |
 | `403` | API key does not have permission for the project. |
 | `409` | Slug, idempotency key, or resource conflict. |
-| `429` | Rate limit or enqueue throttle. |
+| `422` | The idempotency key was used before with a different request. |
+| `429` | Rate limit, enqueue throttle, or a create when the project holds as many jobs as its [limit](/concepts/projects#limits) allows. |
 
 ## Next
 

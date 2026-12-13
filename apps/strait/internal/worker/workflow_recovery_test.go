@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -5,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestExecutor_WorkflowStepVisibilityRaceRequeues(t *testing.T) {
@@ -28,23 +29,12 @@ func TestExecutor_WorkflowStepVisibilityRaceRequeues(t *testing.T) {
 
 	exec.execute(context.Background(), run)
 
-	retries := store.scheduleRetries()
-	require.Len(t, retries,
-		1)
-	require.Equal(t, 1, retries[0].attempt)
-
 	calls := store.statusUpdates()
 	require.Len(t, calls,
 		1)
-	require.Equal(t,
-		domain.StatusQueued,
-
-		calls[0].
-			to)
-	require.NotEqual(t, domain.
-		StatusSystemFailed,
-
-		calls[0].to)
+	require.Equal(t, domain.RunStateWaiting, calls[0].to)
+	require.NotNil(t, calls[0].fields["next_retry_at"])
+	require.NotContains(t, calls[0].fields, "attempt", "a deferral spends no attempt")
 }
 
 func TestResolveExecutionPolicy_WrapsMissingStepRunAsTransient(t *testing.T) {
@@ -56,7 +46,7 @@ func TestResolveExecutionPolicy_WrapsMissingStepRunAsTransient(t *testing.T) {
 		},
 	}
 	exec := &Executor{store: store, logger: noopLogger()}
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-missing"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-missing"}
 
 	_, err := exec.resolveExecutionPolicy(context.Background(), run, executionPolicy{maxAttempts: 3})
 	require.ErrorIs(t,

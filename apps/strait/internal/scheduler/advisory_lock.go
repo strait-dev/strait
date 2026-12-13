@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"strait/internal/store"
 )
 
 func runWithOptionalAdvisoryLock(ctx context.Context, locker AdvisoryLocker, lockID int64, fn func(context.Context) error) (acquired bool, err error) {
@@ -17,6 +19,11 @@ func runWithOptionalAdvisoryLock(ctx context.Context, locker AdvisoryLocker, loc
 	if runner, ok := locker.(AdvisoryLockRunner); ok {
 		return runner.RunWithAdvisoryLock(ctx, lockID, fn)
 	}
+	pass, end, err := store.EnterLeaderPass(ctx, lockID)
+	if err != nil {
+		return false, err
+	}
+	defer end()
 
 	acquired, err = locker.TryAdvisoryLock(ctx, lockID)
 	if err != nil || !acquired {
@@ -31,5 +38,5 @@ func runWithOptionalAdvisoryLock(ctx context.Context, locker AdvisoryLocker, loc
 		}
 	}()
 
-	return true, fn(ctx)
+	return true, fn(pass)
 }

@@ -1,42 +1,54 @@
 //go:build crash
 
+//nolint:paralleltest // crash tests each run a whole stack and kill its processes, one at a time
 package crash
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
 )
 
 // defaultPullRequestKills is the kill count when STRAIT_CRASH_KILLS is unset:
-// the pull request count of DUR-Q4. The nightly run sets 1,000.
+// the pull request count of DUR-Q4. A phase exit sets 1,000.
 const defaultPullRequestKills = 100
 
-// recoveryBound is how long every run may take to finish after the last
-// kill. It covers the stale threshold, the reaper interval, and the stale
-// retry backoff of a run that lost several attempts in a row.
-const recoveryBound = 3 * time.Minute
+// mixWorkerSpec arms every kill point in the worker processes of the kill mixes
+// at 1 %, and the two retry points at 10 %: only the one call in ten that
+// fails reaches them. Which points the random kills hit is chance; that each
+// one fires is proven by sweepKillPoints.
+const mixWorkerSpec = "*=0.01," +
+	string(crashpoint.WorkerBeforeRetrySchedule) + "=0.1," +
+	string(crashpoint.WorkerAfterRetrySchedule) + "=0.1"
+
+// mixAPISpec arms the kill point of the trigger transaction in the API process
+// of the kill mixes. APIAfterIdempotencyCommit is armed only in
+// TestJobTriggerResponseLost, which owns the row about a trigger whose
+// response is lost; no mix claims it. APIBeforeIdempotencyComplete is on the
+// path without a request transaction, which no trigger takes.
+const mixAPISpec = string(crashpoint.QueueBeforeEnqueueCommit) + "=0.01"
 
 // TestP0BarJobKills runs the P0 pass bar for job runs: hard kills of the API
-// and worker processes, at kill points on the run path and at random times,
-// under a steady trigger load. The endpoint honors the key and fails one call
+// and worker processes, once at every kill point of the run path and then at
+// kill points and random times, under a steady trigger load. The endpoint honors the key and fails one call
 // in ten, so the retry path is in the mix.
 func TestP0BarJobKills(t *testing.T) {
 	kills := KillsFromEnv(t, defaultPullRequestKills)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(kills)*time.Second+15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(time.Duration(kills)*time.Second+15*time.Minute))
 	defer cancel()
 
-	armed := map[string]string{crashpoint.EnvVar: "*=0.01"}
+	workerArmed := map[string]string{crashpoint.EnvVar: mixWorkerSpec}
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
-			{Name: "api", Mode: ModeAPI},
-			{Name: "worker-1", Mode: ModeWorker, Env: armed},
-			{Name: "worker-2", Mode: ModeWorker, Env: armed},
+			{Name: "api", Mode: ModeAPI, Env: map[string]string{crashpoint.EnvVar: mixAPISpec}},
+			{Name: "worker-1", Mode: ModeWorker, Env: workerArmed},
+			{Name: "worker-2", Mode: ModeWorker, Env: workerArmed},
 		},
 		Endpoint: EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})
@@ -44,11 +56,18 @@ func TestP0BarJobKills(t *testing.T) {
 	require.NoError(t, err)
 
 	load := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 20})
+	swept := sweepKillPoints(ctx, t, s)
 	stats, killErr := RunKills(ctx, KillPlan{Kills: kills, Targets: s.Processes()})
 	accepted, failed := load.Stop()
 	require.NoError(t, killErr, stats.String())
+	maps.Copy(accepted, swept)
 
-	rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
+	// DUR-001 and DUR-004 ask for a terminal state. A run that no process could
+	// start before its start deadline expires, which is finished, not lost: the
+	// jobs here set no TTL, so the deadline is the job timeout plus a minute, and
+	// a run parked behind a closed endpoint gate can wait longer than that,
+	// because the kill loop rarely leaves a process up long enough to release it.
+	rep, err := s.WaitFinished(ctx, accepted, recoveryBound, AllowAnyTerminal())
 	require.NoError(t, err)
 	var backends int
 	require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()`).Scan(&backends))

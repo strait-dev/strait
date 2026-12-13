@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -44,10 +45,21 @@ func (m *mockHealthScoreStore) UpsertEndpointHealthScore(_ context.Context, scor
 	return nil
 }
 
+func (m *mockHealthScoreStore) ClaimEndpointHealthProbe(_ context.Context, endpointURL string, cooldown time.Duration) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.scores[endpointURL]
+	if !ok || time.Since(s.UpdatedAt) < cooldown {
+		return false, nil
+	}
+	s.UpdatedAt = time.Now()
+	return true, nil
+}
+
 func (m *mockHealthScoreStore) AtomicRecordHealthResult(
 	_ context.Context,
 	endpointURL string,
-	successVal, timeoutVal, latencyVal, alpha float64,
+	successVal, timeoutVal, errorVal, latencyVal, alpha float64,
 	wSuccess, wTimeout, wLatency float64,
 	lastLatencyMs float64,
 ) (*domain.EndpointHealthScore, error) {
@@ -58,19 +70,22 @@ func (m *mockHealthScoreStore) AtomicRecordHealthResult(
 	existing := m.scores[endpointURL]
 	prevSuccess := 1.0
 	prevTimeout := 0.0
+	prevError := 0.0
 	prevLatency := 1.0
 	var totalReqs int64
 	if existing != nil {
 		prevSuccess = existing.SuccessRate
 		prevTimeout = existing.TimeoutRate
+		prevError = existing.ErrorRate
 		prevLatency = existing.LatencyScore
 		totalReqs = existing.TotalRequests
 	}
 
 	newSuccess := alpha*successVal + (1-alpha)*prevSuccess
 	newTimeout := alpha*timeoutVal + (1-alpha)*prevTimeout
+	newError := alpha*errorVal + (1-alpha)*prevError
 	newLatency := alpha*latencyVal + (1-alpha)*prevLatency
-	composite := (wSuccess*newSuccess + wTimeout*(1-newTimeout) + wLatency*newLatency) * 100.0
+	composite := (wSuccess*newSuccess + wTimeout*(1-newTimeout-newError) + wLatency*newLatency) * 100.0
 	if composite < 0 {
 		composite = 0
 	}
@@ -83,9 +98,11 @@ func (m *mockHealthScoreStore) AtomicRecordHealthResult(
 		HealthScore:   composite,
 		SuccessRate:   newSuccess,
 		TimeoutRate:   newTimeout,
+		ErrorRate:     newError,
 		LatencyScore:  newLatency,
 		TotalRequests: totalReqs + 1,
 		LastLatencyMs: lastLatencyMs,
+		UpdatedAt:     time.Now(),
 	}
 	cp := *score
 	m.scores[endpointURL] = &cp
@@ -127,7 +144,7 @@ func TestEWMA(t *testing.T) {
 	}
 }
 
-func TestHealthScorer_NewEndpoint_StartsHealthy(t *testing.T) {
+func TestHealthScorer_NewEndpoint_StartsHealthy_INS033(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -142,7 +159,7 @@ func TestHealthScorer_NewEndpoint_StartsHealthy(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_SuccessSequence_StaysHealthy(t *testing.T) {
+func TestHealthScorer_SuccessSequence_StaysHealthy_INS034(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -169,7 +186,7 @@ func TestHealthScorer_SuccessSequence_StaysHealthy(t *testing.T) {
 		90.0)
 }
 
-func TestHealthScorer_FailureSequence_BecomesUnhealthy(t *testing.T) {
+func TestHealthScorer_FailureSequence_BecomesUnhealthy_INS035(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -198,7 +215,7 @@ func TestHealthScorer_FailureSequence_BecomesUnhealthy(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_DegradedEndpoint(t *testing.T) {
+func TestHealthScorer_DegradedEndpoint_INS036(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -229,7 +246,7 @@ func TestHealthScorer_DegradedEndpoint(t *testing.T) {
 	// With 50% success rate, the composite score should be in the degraded range.
 }
 
-func TestHealthScorer_Recovery(t *testing.T) {
+func TestHealthScorer_Recovery_INS038(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -270,7 +287,7 @@ func TestHealthScorer_Recovery(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_TimeoutAffectsScore(t *testing.T) {
+func TestHealthScorer_TimeoutAffectsScore_INS039(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -346,7 +363,7 @@ func TestHealthScorer_TotalRequestsIncrement(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_SamplesRepeatedSuccesses(t *testing.T) {
+func TestHealthScorer_SamplesRepeatedSuccesses_INS043(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store, WithHealthSuccessSampleInterval(time.Hour))
@@ -423,7 +440,7 @@ func TestHealthScorer_SamplingIsPerEndpoint(t *testing.T) {
 	require.Equal(t, 2, store.recordCallCount())
 }
 
-func TestThrottledConcurrency(t *testing.T) {
+func TestThrottledConcurrency_INS051(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name           string
@@ -576,7 +593,7 @@ func TestHealthScorer_ZeroJobTimeout(t *testing.T) {
 	)
 }
 
-func TestHealthScorer_ScoreClampedToRange(t *testing.T) {
+func TestHealthScorer_ScoreClampedToRange_INS042(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)

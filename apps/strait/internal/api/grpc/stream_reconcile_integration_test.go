@@ -7,18 +7,19 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
-// TestIntegration_Reconcile_CompletedUpdatesWorkerTask asserts that
+// TestIntegration_Reconcile_CompletedUpdatesWorkerTask_WRK141 asserts that
 // reconcileInFlightTasks transitions the worker_tasks row to "completed"
-// in addition to the run row — regression for the same-class bug as the
+// in addition to the run row: regression for the same-class bug as the
 // fallback path.
-func TestIntegration_Reconcile_CompletedUpdatesWorkerTask(t *testing.T) {
+func TestIntegration_Reconcile_CompletedUpdatesWorkerTask_WRK141(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -46,7 +47,7 @@ func TestIntegration_Reconcile_CompletedUpdatesWorkerTask(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		run.Status)
 
@@ -56,13 +57,12 @@ func TestIntegration_Reconcile_CompletedUpdatesWorkerTask(t *testing.T) {
 		json.Unmarshal(run.
 			Result, &result))
 	require.True(t, result["recovered"])
-
 }
 
-// TestIntegration_Reconcile_FailedUpdatesWorkerTask asserts the failed/abandoned
+// TestIntegration_Reconcile_FailedUpdatesWorkerTask_WRK103 asserts the failed/abandoned
 // branch transitions the worker_tasks row to "failed" so it doesn't linger in
 // "assigned" after the run is requeued or dead-lettered.
-func TestIntegration_Reconcile_FailedUpdatesWorkerTask(t *testing.T) {
+func TestIntegration_Reconcile_FailedUpdatesWorkerTask_WRK103(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -83,10 +83,9 @@ func TestIntegration_Reconcile_FailedUpdatesWorkerTask(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
-func TestIntegration_Reconcile_CompletedUsesRunFinalizer(t *testing.T) {
+func TestIntegration_Reconcile_CompletedUsesRunFinalizer_WRK102(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -128,13 +127,12 @@ func TestIntegration_Reconcile_CompletedUsesRunFinalizer(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
-
 }
 
-func TestIntegration_Reconcile_InvalidCompletedOutputRoutesFailure(t *testing.T) {
+func TestIntegration_Reconcile_InvalidCompletedOutputRoutesFailure_WRK104(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -170,7 +168,6 @@ func TestIntegration_Reconcile_InvalidCompletedOutputRoutesFailure(t *testing.T)
 
 		task.Status,
 	)
-
 }
 
 func TestIntegration_Reconcile_FailedUsesRunFinalizer(t *testing.T) {
@@ -215,16 +212,15 @@ func TestIntegration_Reconcile_FailedUsesRunFinalizer(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
-
 }
 
-// TestIntegration_Reconcile_OwnershipMismatchSkips guards the adversarial path:
+// TestIntegration_Reconcile_OwnershipMismatchSkips_WRK105 guards the adversarial path:
 // a worker reporting an in-flight run it doesn't own (no matching worker_tasks
 // row) must NOT touch either the run or any worker_tasks row.
-func TestIntegration_Reconcile_OwnershipMismatchSkips(t *testing.T) {
+func TestIntegration_Reconcile_OwnershipMismatchSkips_WRK105(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -253,10 +249,9 @@ func TestIntegration_Reconcile_OwnershipMismatchSkips(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
-
 }
 
 func TestIntegration_Reconcile_StaleAssignmentReplaySkipsCurrentTask(t *testing.T) {
@@ -271,11 +266,12 @@ func TestIntegration_Reconcile_StaleAssignmentReplaySkipsCurrentTask(t *testing.
 			domain.
 				WorkerTaskStatusFailed))
 
-	const currentTaskID = "task-current-assignment"
+	currentTaskID := testutil.ID("task-current-assignment")
 	require.NoError(t,
 
 		q.CreateWorkerTask(
-			ctx, &domain.WorkerTask{ID: currentTaskID,
+			ctx, &domain.WorkerTask{
+				ID:       currentTaskID,
 				WorkerID: workerID, ProjectID: projectID,
 				RunID: runID, Attempt: 2, Status: domain.WorkerTaskStatusAssigned,
 			}))
@@ -308,14 +304,13 @@ func TestIntegration_Reconcile_StaleAssignmentReplaySkipsCurrentTask(t *testing.
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
-
 }
 
 // TestIntegration_Reconcile_UnknownStatusIgnored asserts that a malformed
-// status string ("zombie") is logged and skipped — never producing a panic
+// status string ("zombie") is logged and skipped, never producing a panic
 // or a partial state transition.
 func TestIntegration_Reconcile_UnknownStatusIgnored(t *testing.T) {
 	ctx := context.Background()
@@ -338,7 +333,6 @@ func TestIntegration_Reconcile_UnknownStatusIgnored(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 // TestIntegration_Reconcile_NilAndEmptyEntries asserts the loop tolerates
@@ -367,5 +361,4 @@ func TestIntegration_Reconcile_NilAndEmptyEntries(t *testing.T) {
 
 		got.Status,
 	)
-
 }

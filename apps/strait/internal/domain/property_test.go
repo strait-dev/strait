@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 	"time"
 
@@ -10,43 +11,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// allStatuses is the complete set of run statuses used for random selection.
-var allStatuses = []RunStatus{
-	StatusDelayed, StatusQueued, StatusDequeued, StatusExecuting,
-	StatusWaiting, StatusCompleted, StatusFailed, StatusTimedOut,
-	StatusCrashed, StatusSystemFailed, StatusCanceled, StatusExpired,
-	StatusDeadLetter, StatusReplayStaged, StatusPaused,
-}
-
-// terminalStatuses are statuses with no valid outbound transitions (empty transition list).
-var terminalStatuses = map[RunStatus]bool{
-	StatusCompleted:    true,
-	StatusFailed:       true,
-	StatusTimedOut:     true,
-	StatusCrashed:      true,
-	StatusSystemFailed: true,
-	StatusCanceled:     true,
-	StatusExpired:      true,
-}
-
-// TestProperty_FSM_NoTerminalToTerminal verifies that no terminal state can
-// transition to another terminal state across random transition sequences.
-func TestProperty_FSM_NoTerminalToTerminal(t *testing.T) {
+// TestProperty_FSM_NoTerminalToTerminal_DOM056 verifies that no final state can move
+// to another final state across random pairs.
+func TestProperty_FSM_NoTerminalToTerminal_DOM056(t *testing.T) {
 	t.Parallel()
 
+	finals := FinalRunStates()
 	for range 2000 {
-		from := allStatuses[rand.IntN(len(allStatuses))]
-		to := allStatuses[rand.IntN(len(allStatuses))]
+		from := finals[rand.IntN(len(finals))]
+		to := finals[rand.IntN(len(finals))]
 
-		if !terminalStatuses[from] {
-			continue
-		}
-		if !terminalStatuses[to] {
-			continue
-		}
-
-		err := ValidateTransition(from, to)
-		require.Error(t, err)
+		require.Error(t, CheckRunMove(from, to))
 	}
 }
 
@@ -125,15 +100,14 @@ func TestProperty_CronNextFireFuture(t *testing.T) {
 	}
 }
 
-// TestProperty_FSM_ValidTransitionsAreReflected verifies that for every status
-// and its declared valid targets, ValidateTransition accepts the transition.
+// TestProperty_FSM_ValidTransitionsAreReflected verifies that CheckRunMove
+// accepts every move NextRunStates declares.
 func TestProperty_FSM_ValidTransitionsAreReflected(t *testing.T) {
 	t.Parallel()
 
-	for from, targets := range validTransitions {
-		for _, to := range targets {
-			require.NoError(t, ValidateTransition(
-				from, to))
+	for _, from := range RunStates() {
+		for _, to := range NextRunStates(from) {
+			require.NoError(t, CheckRunMove(from, to))
 		}
 	}
 }
@@ -160,9 +134,9 @@ func TestProperty_HealthScore_BoundaryConsistency(t *testing.T) {
 	}
 }
 
-// TestProperty_Scope_EmptyScopesGrantAll verifies that an empty scopes slice
-// always returns true for backwards compatibility.
-func TestProperty_Scope_EmptyScopesGrantAll(t *testing.T) {
+// TestProperty_Scope_EmptyScopesGrantNothing verifies that an empty scopes
+// slice grants no permission.
+func TestProperty_Scope_EmptyScopesGrantNothing(t *testing.T) {
 	t.Parallel()
 
 	charset := "abcdefghijklmnopqrstuvwxyz:_-."
@@ -173,7 +147,7 @@ func TestProperty_Scope_EmptyScopesGrantAll(t *testing.T) {
 			buf[j] = charset[rand.IntN(len(charset))]
 		}
 		required := string(buf)
-		require.True(t, HasScope([]string{}, required))
+		require.False(t, HasScope([]string{}, required))
 	}
 }
 
@@ -183,6 +157,5 @@ func intToStr(n int) string {
 }
 
 func intToJSON(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
+	return strconv.Itoa(n)
 }

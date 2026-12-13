@@ -8,9 +8,11 @@ import (
 	"os"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
+
+	"strait/internal/testutil"
+	"strait/internal/testutil/leakcheck"
 )
 
 var grpcTestEnv *testutil.TestEnv
@@ -26,7 +28,9 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	grpcTestEnv.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code,
+		goleak.IgnoreAnyFunction("github.com/redis/go-redis/v9/maintnotifications.(*CircuitBreakerManager).cleanupLoop"),
+	))
 }
 
 func cleanIntegrationEnv(t *testing.T, ctx context.Context) *testutil.TestEnv {

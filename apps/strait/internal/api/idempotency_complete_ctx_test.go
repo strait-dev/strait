@@ -9,15 +9,17 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
-// TestCompleteIdempotencyKeyUsesDetachedContext is the regression guard
+// TestCompleteIdempotencyKeyUsesDetachedContext_REST048 is the regression guard
 // for the bug we just fixed: when r.Context() is canceled (timeout
 // middleware, client disconnect) right as the handler returns 200, the
 // CompleteIdempotencyKey call must still receive a live context so the
 // cache write actually lands. Otherwise the next retry re-executes the
 // non-idempotent operation that already succeeded.
-func TestCompleteIdempotencyKeyUsesDetachedContext(t *testing.T) {
+func TestCompleteIdempotencyKeyUsesDetachedContext_REST048(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -28,10 +30,10 @@ func TestCompleteIdempotencyKeyUsesDetachedContext(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, _ []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			completeCalled = true
@@ -55,7 +57,7 @@ func TestCompleteIdempotencyKeyUsesDetachedContext(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "complete-detached-ctx")
 	ctx := idempotencyTestCtx(r.Context(), "proj-1")
 	cancellable, cancel := context.WithCancel(ctx)
@@ -86,10 +88,10 @@ func TestCompleteIdempotencyKeyTimeoutBudgetEnforced(t *testing.T) {
 	deadlineCh := make(chan time.Duration, 1)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, _ []byte) error {
 			if d, ok := ctx.Deadline(); ok {
 				deadlineCh <- time.Until(d)
 			} else {
@@ -100,7 +102,7 @@ func TestCompleteIdempotencyKeyTimeoutBudgetEnforced(t *testing.T) {
 		},
 		// The middleware's cleanup() path runs after Complete fails;
 		// stub Delete so it does not influence the test.
-		DeleteIdempotencyKeyFunc: func(_ context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			return 1, nil
 		},
 	}
@@ -113,7 +115,7 @@ func TestCompleteIdempotencyKeyTimeoutBudgetEnforced(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "complete-timeout-budget")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -150,10 +152,10 @@ func TestCompleteIdempotencyKeyHappyPathStillCommits(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, status int, _ http.Header, body []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, status int, _ http.Header, body []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			completeStatus = status
@@ -170,7 +172,7 @@ func TestCompleteIdempotencyKeyHappyPathStillCommits(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "complete-happy-path")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()

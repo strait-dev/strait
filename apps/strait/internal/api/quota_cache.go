@@ -4,11 +4,12 @@ import (
 	"context"
 	"time"
 
-	straitcache "strait/internal/cache"
-	"strait/internal/store"
-
+	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+
+	straitcache "strait/internal/cache"
+	"strait/internal/store"
 )
 
 type quotaCache struct {
@@ -57,31 +58,7 @@ func newQuotaCache(
 		entriesUp: entriesUp,
 	}
 	if !c.disabled {
-		c.inner = straitcache.NewTier[string, *store.ProjectQuota](straitcache.TierConfig[string, *store.ProjectQuota]{
-			Name:           quotaCacheNamespace,
-			L2:             l2,
-			Consistency:    straitcache.Strong,
-			MaximumSize:    10_000,
-			TTL:            ttl,
-			TTLJitter:      0.1,
-			DisableL1:      l2 != nil,
-			DisableL2:      l2 == nil,
-			EnableNegative: true,
-			Clone: func(quota *store.ProjectQuota) *store.ProjectQuota {
-				if quota == nil {
-					return nil
-				}
-				clone := *quota
-				return &clone
-			},
-			OnDelete: func(string) {
-				c.evictions.Add(cacheMetricsContext, 1)
-				c.entriesUp.Add(cacheMetricsContext, -1)
-			},
-		})
-		if dep.Registry != nil {
-			dep.Registry.Register(quotaCacheNamespace, straitcache.UpdatingStringTierHandler[*store.ProjectQuota]{Tier: c.inner})
-		}
+		c.startTier(ttl, l2, dep.Registry)
 	}
 	return c
 }
@@ -93,9 +70,10 @@ func (c *quotaCache) Stop() {
 	c.inner.Stop()
 }
 
+//nolint:contextcheck // the context only labels a counter.
 func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
 	if c == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No cache means no quota to apply.
 	}
 	if !c.cacheEnabled() {
 		c.misses.Add(cacheMetricsContext, 1)
@@ -106,22 +84,47 @@ func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQ
 		return c.inner.Get(ctx, projectID, nil)
 	}
 	c.misses.Add(cacheMetricsContext, 1)
-	loader := func(loadCtx context.Context, key string) (straitcache.Versioned[*store.ProjectQuota], error) {
-		quota, err := c.loadFn(loadCtx, key)
-		if err != nil {
-			return straitcache.Versioned[*store.ProjectQuota]{}, err
-		}
-		if quota == nil {
-			return straitcache.Versioned[*store.ProjectQuota]{Value: nil, Version: 0}, nil
-		}
-		return straitcache.Versioned[*store.ProjectQuota]{Value: quota, Version: projectQuotaCacheVersion(quota)}, nil
-	}
-	got, err := c.inner.GetConsistentVersioned(ctx, projectID, 0, loader)
+	// A read made for this project in the request's first round trip answers it,
+	// when the tier agrees it is current. A read made for any other project is
+	// never looked at.
+	quota, err := readThrough(ctx, c.inner, projectID, versionedBy(c.loadFn, loadedQuotaVersion), quotaPrefetchFrom(ctx, projectID))
 	if err != nil {
 		return nil, err
 	}
 	c.entriesUp.Add(cacheMetricsContext, 1)
-	return got.Value, nil
+	return quota, nil
+}
+
+// QueueGet adds the shared-cache read of a project's quota to pipe. It returns nil
+// when the cache cannot be read in a pipeline.
+func (c *quotaCache) QueueGet(ctx context.Context, pipe redis.Pipeliner, projectID string) *straitcache.Prefetch[string, *store.ProjectQuota] {
+	if !c.cacheEnabled() {
+		return nil
+	}
+	return c.inner.QueueGet(ctx, pipe, projectID)
+}
+
+type quotaPrefetchKey struct{}
+
+type quotaPrefetch struct {
+	projectID string
+	read      *straitcache.Prefetch[string, *store.ProjectQuota]
+}
+
+// withQuotaPrefetch carries a quota read made for projectID to the handlers of
+// the request. Get takes it only for that project.
+func withQuotaPrefetch(ctx context.Context, projectID string, read *straitcache.Prefetch[string, *store.ProjectQuota]) context.Context {
+	if read == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, quotaPrefetchKey{}, quotaPrefetch{projectID: projectID, read: read})
+}
+
+func quotaPrefetchFrom(ctx context.Context, projectID string) *straitcache.Prefetch[string, *store.ProjectQuota] {
+	if carried, ok := ctx.Value(quotaPrefetchKey{}).(quotaPrefetch); ok && carried.projectID == projectID {
+		return carried.read
+	}
+	return nil
 }
 
 func (c *quotaCache) Invalidate(projectID string) {
@@ -136,6 +139,7 @@ func (c *quotaCache) InvalidateWithVersion(projectID string, version int64) {
 	c.InvalidateWithVersionContext(cacheMetricsContext, projectID, version)
 }
 
+//nolint:contextcheck // a caller without a context still invalidates.
 func (c *quotaCache) InvalidateWithVersionContext(ctx context.Context, projectID string, version int64) {
 	if !c.cacheEnabled() {
 		return
@@ -157,9 +161,47 @@ func (c *quotaCache) cacheEnabled() bool {
 	return c != nil && !c.disabled && c.inner != nil
 }
 
+// loadedQuotaVersion is the version of what a load found: a project with no
+// quota has none.
+func loadedQuotaVersion(quota *store.ProjectQuota) int64 {
+	if quota == nil {
+		return 0
+	}
+	return projectQuotaCacheVersion(quota)
+}
+
 func projectQuotaCacheVersion(quota *store.ProjectQuota) int64 {
 	if quota == nil || quota.CacheVersion <= 0 {
 		return 1
 	}
 	return quota.CacheVersion
+}
+
+// startTier builds the cache tier and takes other nodes' invalidations.
+func (c *quotaCache) startTier(ttl time.Duration, l2 straitcache.L2[string, *store.ProjectQuota], registry *straitcache.Registry) {
+	c.inner = straitcache.NewTier[string, *store.ProjectQuota](straitcache.TierConfig[string, *store.ProjectQuota]{
+		Name:           quotaCacheNamespace,
+		L2:             l2,
+		Consistency:    straitcache.Strong,
+		MaximumSize:    10_000,
+		TTL:            ttl,
+		TTLJitter:      0.1,
+		DisableL1:      l2 != nil,
+		DisableL2:      l2 == nil,
+		EnableNegative: true,
+		Clone: func(quota *store.ProjectQuota) *store.ProjectQuota {
+			if quota == nil {
+				return nil
+			}
+			clone := *quota
+			return &clone
+		},
+		OnDelete: func(string) {
+			c.evictions.Add(cacheMetricsContext, 1)
+			c.entriesUp.Add(cacheMetricsContext, -1)
+		},
+	})
+	if registry != nil {
+		registry.Register(quotaCacheNamespace, straitcache.UpdatingStringTierHandler[*store.ProjectQuota]{Tier: c.inner})
+	}
 }

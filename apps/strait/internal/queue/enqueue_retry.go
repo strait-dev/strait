@@ -31,9 +31,9 @@ type EnqueueRetryConfig struct {
 // scheduler, workflow, and worker-generated enqueues.
 func DefaultInternalEnqueueRetryConfig() EnqueueRetryConfig {
 	return EnqueueRetryConfig{
-		MaxElapsed: defaultInternalEnqueueRetryBudget(),
-		BaseDelay:  defaultInternalEnqueueRetryBase(),
-		MaxDelay:   defaultInternalEnqueueRetryMax(),
+		MaxElapsed: defaultInternalEnqueueRetryBudget,
+		BaseDelay:  defaultInternalEnqueueRetryBase,
+		MaxDelay:   defaultInternalEnqueueRetryMax,
 		JitterFrac: defaultInternalEnqueueRetryJitter,
 	}
 }
@@ -44,24 +44,7 @@ func EnqueueWithRetry(ctx context.Context, q SingleEnqueuer, run *domain.JobRun,
 	if q == nil {
 		return nil
 	}
-	if cfg.MaxElapsed <= 0 {
-		cfg.MaxElapsed = defaultInternalEnqueueRetryBudget()
-	}
-	if cfg.BaseDelay <= 0 {
-		cfg.BaseDelay = defaultInternalEnqueueRetryBase()
-	}
-	if cfg.MaxDelay <= 0 {
-		cfg.MaxDelay = defaultInternalEnqueueRetryMax()
-	}
-	if cfg.JitterFrac < 0 {
-		cfg.JitterFrac = 0
-	}
-	if cfg.sleep == nil {
-		cfg.sleep = sleepWithContext
-	}
-	if cfg.randFloat == nil {
-		cfg.randFloat = randv2.Float64
-	}
+	cfg = cfg.withDefaults()
 
 	deadline := time.Now().Add(cfg.MaxElapsed)
 	attempt := 0
@@ -82,22 +65,41 @@ func EnqueueWithRetry(ctx context.Context, q SingleEnqueuer, run *domain.JobRun,
 	}
 }
 
-func defaultInternalEnqueueRetryBudget() time.Duration {
-	return 1500 * time.Millisecond
+func (cfg EnqueueRetryConfig) withDefaults() EnqueueRetryConfig {
+	if cfg.MaxElapsed <= 0 {
+		cfg.MaxElapsed = defaultInternalEnqueueRetryBudget
+	}
+	if cfg.BaseDelay <= 0 {
+		cfg.BaseDelay = defaultInternalEnqueueRetryBase
+	}
+	if cfg.MaxDelay <= 0 {
+		cfg.MaxDelay = defaultInternalEnqueueRetryMax
+	}
+	if cfg.JitterFrac < 0 {
+		cfg.JitterFrac = 0
+	}
+	if cfg.sleep == nil {
+		cfg.sleep = sleepWithContext
+	}
+	if cfg.randFloat == nil {
+		cfg.randFloat = randv2.Float64
+	}
+	return cfg
 }
 
-func defaultInternalEnqueueRetryBase() time.Duration {
-	return 50 * time.Millisecond
-}
+const defaultInternalEnqueueRetryBudget = 1500 * time.Millisecond
 
-func defaultInternalEnqueueRetryMax() time.Duration {
-	return 250 * time.Millisecond
-}
+const defaultInternalEnqueueRetryBase = 50 * time.Millisecond
+
+const defaultInternalEnqueueRetryMax = 250 * time.Millisecond
+
+// maxRetryDelayDoublings bounds the shift; MaxDelay is reached well before it.
+const maxRetryDelayDoublings = 8
 
 func backpressureRetryDelay(err error, attempt int, cfg EnqueueRetryConfig) time.Duration {
 	delay := cfg.BaseDelay
 	if attempt > 0 {
-		delay *= time.Duration(1 << minInt(attempt, 8))
+		delay *= time.Duration(1 << minInt(attempt, maxRetryDelayDoublings))
 	}
 	if delay > cfg.MaxDelay {
 		delay = cfg.MaxDelay

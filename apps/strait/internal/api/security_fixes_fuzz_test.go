@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -13,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // safePathEscape escapes a fuzzed string so it is safe for use in a URL path.
@@ -60,8 +61,8 @@ func newFuzzIsolationStore() *APIStoreMock {
 	}
 
 	origGetEnv := ms.GetEnvironmentFunc
-	ms.GetEnvironmentFunc = func(ctx context.Context, id string, projectID string) (*domain.Environment, error) {
-		env, err := origGetEnv(ctx, id, projectID)
+	ms.GetEnvironmentFunc = func(ctx context.Context, tenant store.TenantScope, id string) (*domain.Environment, error) {
+		env, err := origGetEnv(ctx, tenant, id)
 		if env == nil && err == nil {
 			return nil, store.ErrEnvironmentNotFound
 		}
@@ -203,7 +204,7 @@ func FuzzSDKTokenRunIDMismatch(f *testing.F) {
 		ms := newFuzzIsolationStore()
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/"+safePathEscape(pathRunID)+"/heartbeat", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/"+safePathEscape(pathRunID)+"/heartbeat", nil)
 		req.Header.Set("Authorization", "Bearer "+signed)
 		req.Header.Set("Content-Type", "application/json")
 		srv.ServeHTTP(w, req)
@@ -229,7 +230,7 @@ func FuzzURLValidationErrorCasing(f *testing.F) {
 	f.Add("https://example.com")
 
 	f.Fuzz(func(t *testing.T, rawURL string) {
-		err := validateURL(rawURL)
+		err := strictURLServer().validateURL(t.Context(), rawURL)
 		if err != nil {
 			msg := err.Error()
 			assert.NotContains(t, msg, "uRL")
@@ -365,12 +366,12 @@ func FuzzTriggerScheduledAt(f *testing.F) {
 		ms.CreateRunFunc = func(_ context.Context, _ *domain.JobRun) error {
 			return nil
 		}
-		ms.GetProjectQuotaFunc = func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		ms.GetProjectQuotaFunc = func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-		body, _ := json.Marshal(map[string]any{
+		body := mustJSONBytes(t, map[string]any{
 			"payload":      map[string]string{"key": "val"},
 			"scheduled_at": parsed.Format(time.RFC3339Nano),
 		})

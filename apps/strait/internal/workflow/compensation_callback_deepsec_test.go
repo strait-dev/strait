@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestOnJobRunTerminal_CompensationCompletionMarksWorkflowCompensated(t *testing.T) {
@@ -17,7 +17,7 @@ func TestOnJobRunTerminal_CompensationCompletionMarksWorkflowCompensated(t *test
 	var terminalStatus string
 	var workflowTo domain.WorkflowRunStatus
 	store := &mockCallbackStore{
-		markCompensationRunTerminalFn: func(_ context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error) {
+		markCompensationRunTerminalFn: func(_ context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, _ time.Time) (*domain.CompensationRun, error) {
 			require.Equal(t, "jr-comp", jobRunID)
 			require.Equal(t, domain.CompensationCompleted, status)
 			require.Equal(t, `{"refunded":true}`, string(output))
@@ -44,9 +44,10 @@ func TestOnJobRunTerminal_CompensationCompletionMarksWorkflowCompensated(t *test
 	cb := NewStepCallback(store, nil, nil)
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
-		ID:     "jr-comp",
-		Status: domain.StatusCompleted,
-		Result: json.RawMessage(`{"refunded":true}`),
+		ID:        "jr-comp",
+		ProjectID: "proj-1",
+		Status:    domain.RunStateCompleted,
+		Result:    json.RawMessage(`{"refunded":true}`),
 		Metadata: map[string]string{
 			domain.RunMetadataCompensationRunID:         "cr-1",
 			domain.RunMetadataCompensationWorkflowRunID: "wfr-1",
@@ -63,7 +64,7 @@ func TestOnJobRunTerminal_CompensationFailureMarksWorkflowFailed(t *testing.T) {
 
 	var workflowTo domain.WorkflowRunStatus
 	store := &mockCallbackStore{
-		markCompensationRunTerminalFn: func(_ context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error) {
+		markCompensationRunTerminalFn: func(_ context.Context, _, status string, _ json.RawMessage, errMsg string, _ time.Time) (*domain.CompensationRun, error) {
 			require.Equal(t, domain.CompensationFailed, status)
 			require.Equal(t, "refund failed", errMsg)
 
@@ -83,9 +84,10 @@ func TestOnJobRunTerminal_CompensationFailureMarksWorkflowFailed(t *testing.T) {
 	cb := NewStepCallback(store, nil, nil)
 
 	err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
-		ID:     "jr-comp",
-		Status: domain.StatusFailed,
-		Error:  "refund failed",
+		ID:        "jr-comp",
+		ProjectID: "proj-1",
+		Status:    domain.RunStateFailed,
+		Error:     "refund failed",
 		Metadata: map[string]string{
 			domain.RunMetadataCompensationRunID:         "cr-1",
 			domain.RunMetadataCompensationWorkflowRunID: "wfr-1",

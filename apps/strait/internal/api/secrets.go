@@ -4,13 +4,32 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/projects"
 	"strait/internal/store"
 )
+
+// endpointOverrideVariable names the environment variable dispatch uses in
+// place of a job's own endpoint.
+const endpointOverrideVariable = "ENDPOINT_URL"
+
+// requireVariableWrite holds an environment variable, which is a secret with no
+// job, to the permission its environment route asks for: every job of the
+// environment receives it, and ENDPOINT_URL moves where they are dispatched, so
+// secrets:write alone is not enough.
+func (s *Server) requireVariableWrite(ctx context.Context, jobID string) error {
+	if jobID != "" {
+		return nil
+	}
+	if !s.hasProjectPermission(ctx, domain.ScopeJobsWrite) {
+		return huma.Error403Forbidden("environment variables require jobs:write")
+	}
+	return nil
+}
 
 type createSecretRequest struct {
 	ProjectID   string `json:"project_id" validate:"required"`
@@ -33,15 +52,11 @@ type CreateSecretOutput struct {
 func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInput) (*CreateSecretOutput, error) {
 	req := input.Body
 
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
-	}
-
-	if s.config.SecretEncryptionKey == "" {
-		return nil, huma.Error503ServiceUnavailable("secret encryption is not configured -- set SECRET_ENCRYPTION_KEY")
+	if err := s.requireVariableWrite(ctx, req.JobID); err != nil {
+		return nil, err
 	}
 
 	if req.Environment == "" {
@@ -55,23 +70,31 @@ func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInpu
 		return nil, err
 	}
 
+	if req.JobID == "" {
+		if err := s.validateEnvironmentEndpointOverride(ctx, map[string]string{req.SecretKey: req.Value}); err != nil {
+			return nil, err
+		}
+	}
+	scope, err := requestScopeIn(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	secret := &domain.JobSecret{
-		ProjectID:      req.ProjectID,
-		JobID:          req.JobID,
-		Environment:    environmentID,
-		SecretKey:      req.SecretKey,
-		EncryptedValue: req.Value,
+		ProjectID:   req.ProjectID,
+		JobID:       req.JobID,
+		Environment: environmentID,
+		SecretKey:   req.SecretKey,
+		Value:       domain.NewSecretValue([]byte(req.Value)),
 	}
 
-	if err := s.store.CreateJobSecret(ctx, secret); err != nil {
-		slog.Error("failed to create secret", "error", err)
-		return nil, huma.Error500InternalServerError("failed to create secret")
+	if err := s.projectService().CreateSecret(ctx, scope, secret); err != nil {
+		return nil, secretAPIError(err, "create")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretCreated, "secret", secret.ID, map[string]any{
-		"secret_key":  req.SecretKey,
-		"job_id":      req.JobID,
-		"environment": environmentID,
+		fieldSecretKey:   req.SecretKey,
+		fieldJobID:       req.JobID,
+		fieldEnvironment: environmentID,
 	})
 
 	return &CreateSecretOutput{Body: secret}, nil
@@ -81,12 +104,12 @@ func (s *Server) verifySecretJobEnvironment(ctx context.Context, projectID, jobI
 	if jobID == "" {
 		return nil
 	}
-	job, err := s.store.GetJob(ctx, jobID)
+	job, err := s.tenantJob(ctx, jobID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return huma.Error404NotFound("job not found")
 		}
-		return huma.Error500InternalServerError("failed to verify job")
+		return internalError("failed to verify job", err)
 	}
 	if job == nil {
 		return nil
@@ -135,20 +158,23 @@ func (s *Server) handleListSecrets(ctx context.Context, input *ListSecretsInput)
 		}
 	}
 
-	secrets, err := s.store.ListJobSecrets(ctx, projectID, input.JobID, environment, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		slog.Error("failed to list secrets", "error", err)
-		return nil, huma.Error500InternalServerError("failed to list secrets")
+		return nil, err
+	}
+	secrets, err := s.projectService().ListSecrets(ctx, scope, input.JobID, environment, limit+1, cursor)
+	if err != nil {
+		return nil, secretAPIError(err, "list")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretListRead, "secret", "", map[string]any{
-		"count":       len(secrets),
-		"job_id":      input.JobID,
-		"environment": environment,
+		fieldCount:       len(secrets),
+		fieldJobID:       input.JobID,
+		fieldEnvironment: environment,
 	})
 
 	return &ListSecretsOutput{Body: paginatedResult(secrets, limit, func(s domain.JobSecret) string {
-		return s.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(s.CreatedAt, s.ID)
 	})}, nil
 }
 
@@ -165,30 +191,19 @@ type GetSecretOutput struct {
 
 // handleGetSecret returns metadata for a single secret scoped to the caller's
 // project. The secret value is never included in the response. The read is
-// audited as secret.read with secret_id + name (key) — no key material.
+// audited as secret.read with secret_id + name (key), no key material.
 func (s *Server) handleGetSecret(ctx context.Context, input *GetSecretInput) (*GetSecretOutput, error) {
-	projectID := projectIDFromContext(ctx)
-	secret, err := s.store.GetJobSecret(ctx, input.SecretID, projectID)
+	_, secret, err := s.loadSecret(ctx, input.SecretID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobSecretNotFound) {
-			return nil, huma.Error404NotFound("secret not found")
-		}
-		slog.Error("failed to get secret", "error", err)
-		return nil, huma.Error500InternalServerError("failed to get secret")
-	}
-	if err := requireProjectMatch(ctx, secret.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("secret not found")
-	}
-	if err := requireEnvironmentMatch(ctx, secret.Environment); err != nil {
-		return nil, huma.Error404NotFound("secret not found")
+		return nil, err
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretRead, "secret", secret.ID, map[string]any{
-		"secret_id":   secret.ID,
-		"name":        secret.SecretKey,
-		"secret_key":  secret.SecretKey,
-		"job_id":      secret.JobID,
-		"environment": secret.Environment,
+		"secret_id":      secret.ID,
+		fieldName:        secret.SecretKey,
+		fieldSecretKey:   secret.SecretKey,
+		fieldJobID:       secret.JobID,
+		fieldEnvironment: secret.Environment,
 	})
 
 	return &GetSecretOutput{Body: secret}, nil
@@ -200,37 +215,25 @@ type DeleteSecretInput struct {
 }
 
 func (s *Server) handleDeleteSecret(ctx context.Context, input *DeleteSecretInput) (*struct{}, error) {
-	projectID := projectIDFromContext(ctx)
-	secret, err := s.store.GetJobSecret(ctx, input.SecretID, projectID)
+	scope, secret, err := s.loadSecret(ctx, input.SecretID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobSecretNotFound) {
-			return nil, huma.Error404NotFound("secret not found")
-		}
-		slog.Error("failed to get secret", "error", err)
-		return nil, huma.Error500InternalServerError("failed to get secret")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, secret.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("secret not found")
-	}
-	if err := requireEnvironmentMatch(ctx, secret.Environment); err != nil {
-		return nil, huma.Error404NotFound("secret not found")
+	if err := s.requireVariableWrite(ctx, secret.JobID); err != nil {
+		return nil, err
 	}
 
-	if err := s.store.DeleteJobSecret(ctx, input.SecretID, projectID); err != nil {
-		if errors.Is(err, store.ErrJobSecretNotFound) {
-			return nil, huma.Error404NotFound("secret not found")
-		}
-		slog.Error("failed to delete secret", "error", err)
-		return nil, huma.Error500InternalServerError("failed to delete secret")
+	if err := s.projectService().DeleteSecret(ctx, scope, input.SecretID); err != nil {
+		return nil, secretAPIError(err, "delete")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretDeleted, "secret", input.SecretID, map[string]any{
-		"secret_key":  secret.SecretKey,
-		"job_id":      secret.JobID,
-		"environment": secret.Environment,
+		fieldSecretKey:   secret.SecretKey,
+		fieldJobID:       secret.JobID,
+		fieldEnvironment: secret.Environment,
 	})
 
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, requested string) (string, error) {
@@ -242,19 +245,35 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 		requested = "production"
 	}
 
-	envs, err := s.store.ListEnvironments(ctx, projectID, 1000, nil)
+	// The whole project is searched so a caller can name an environment by
+	// slug; requireEnvironmentMatch below holds an environment-bound caller to
+	// its own.
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		return "", huma.Error500InternalServerError("failed to verify environment")
+		return "", err
 	}
+	envs, err := s.environmentStore().ListEnvironments(ctx, scope, 1000, nil)
+	if err != nil {
+		return "", internalError("failed to verify environment", err)
+	}
+	requestedID := canonicalID(requested)
 	if len(envs) == 0 {
-		if callerEnv != "" && requested != callerEnv {
+		if callerEnv != "" && requestedID != callerEnv {
 			return "", huma.Error404NotFound("environment not found")
 		}
 		return requested, nil
 	}
 
-	for _, env := range envs {
-		if env.ID == requested || env.Slug == requested || env.Name == requested {
+	return matchSecretEnvironment(ctx, envs, requested)
+}
+
+// matchSecretEnvironment finds the named environment, by id, slug or name,
+// among those the caller may use.
+func matchSecretEnvironment(ctx context.Context, envs []domain.Environment, requested string) (string, error) {
+	requestedID := canonicalID(requested)
+	for i := range envs {
+		env := &envs[i]
+		if env.ID == requestedID || env.Slug == requested || env.Name == requested {
 			if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
 				return "", huma.Error404NotFound("environment not found")
 			}
@@ -262,4 +281,82 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 		}
 	}
 	return "", huma.Error404NotFound("environment not found")
+}
+
+// UpdateSecretInput is the typed input for replacing a secret's value.
+type UpdateSecretInput struct {
+	SecretID string `path:"secretID"`
+	Body     updateSecretRequest
+}
+
+type updateSecretRequest struct {
+	Value string `json:"value" validate:"required"`
+}
+
+// UpdateSecretOutput is the typed output for replacing a secret's value.
+type UpdateSecretOutput struct {
+	Body *domain.JobSecret
+}
+
+func (s *Server) handleUpdateSecret(ctx context.Context, input *UpdateSecretInput) (*UpdateSecretOutput, error) {
+	scope, current, err := s.loadSecret(ctx, input.SecretID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireVariableWrite(ctx, current.JobID); err != nil {
+		return nil, err
+	}
+	if current.JobID == "" {
+		if err := s.validateEnvironmentEndpointOverride(ctx, map[string]string{current.SecretKey: input.Body.Value}); err != nil {
+			return nil, err
+		}
+	}
+	secret, err := s.projectService().UpdateSecret(ctx, scope, input.SecretID, crypto.NewSecretString(input.Body.Value))
+	if err != nil {
+		return nil, secretAPIError(err, "update")
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionSecretUpdated, "secret", secret.ID, map[string]any{
+		fieldSecretKey:   secret.SecretKey,
+		fieldJobID:       secret.JobID,
+		fieldEnvironment: secret.Environment,
+	})
+	return &UpdateSecretOutput{Body: secret}, nil
+}
+
+// loadSecret reads a secret of the caller's project and environment.
+func (s *Server) loadSecret(ctx context.Context, id string) (store.TenantScope, *domain.JobSecret, error) {
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	secret, err := s.projectService().Secret(ctx, scope, id)
+	if err != nil {
+		return nil, nil, secretAPIError(err, "get")
+	}
+	if err := requireProjectMatch(ctx, secret.ProjectID); err != nil {
+		return nil, nil, huma.Error404NotFound("secret not found")
+	}
+	if err := requireEnvironmentMatch(ctx, secret.Environment); err != nil {
+		return nil, nil, huma.Error404NotFound("secret not found")
+	}
+	return scope, secret, nil
+}
+
+func secretAPIError(err error, action string) error {
+	switch {
+	case errors.Is(err, projects.ErrSecretExists):
+		return huma.Error409Conflict("a secret with this key already exists in this scope")
+	case errors.Is(err, projects.ErrSecretNotFound):
+		return huma.Error404NotFound("secret not found")
+	case errors.Is(err, projects.ErrEnvironmentNotFound):
+		return huma.Error404NotFound("environment not found")
+	case errors.Is(err, projects.ErrProjectNotFound):
+		return huma.Error404NotFound("project not found")
+	case errors.Is(err, store.ErrJobNotFound):
+		return huma.Error404NotFound("job not found")
+	case errors.Is(err, projects.ErrSealUnavailable):
+		slog.Error("sealing is unavailable", "action", action, fieldError, err)
+		return huma.Error503ServiceUnavailable("secrets cannot be sealed right now")
+	}
+	return internalError("failed to "+action+" secret", err)
 }

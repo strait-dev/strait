@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 type mockHeartbeatStore struct {
@@ -39,77 +42,28 @@ func (m *mockHeartbeatStore) calls() [][]string {
 	return out
 }
 
-type mockHeartbeatSideTableStore struct {
-	mu          sync.Mutex
-	legacyCall  int
-	sideCalls   [][]string
-	singleCalls []string
-}
-
-func (m *mockHeartbeatSideTableStore) UpdateHeartbeat(context.Context, string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.legacyCall++
-	return nil
-}
-
-func (m *mockHeartbeatSideTableStore) UpsertHeartbeatSideTable(_ context.Context, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.singleCalls = append(m.singleCalls, id)
-	return nil
-}
-
-func (m *mockHeartbeatSideTableStore) BatchUpsertHeartbeatSideTable(_ context.Context, ids []string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	clone := make([]string, len(ids))
-	copy(clone, ids)
-	m.sideCalls = append(m.sideCalls, clone)
-	return nil
-}
-
-func (m *mockHeartbeatSideTableStore) snapshot() (int, [][]string, []string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	side := make([][]string, len(m.sideCalls))
-	for i := range m.sideCalls {
-		side[i] = append([]string(nil), m.sideCalls[i]...)
-	}
-	return m.legacyCall, side, append([]string(nil), m.singleCalls...)
-}
-
-func TestNewHeartbeatSender_PrefersSideTableStore(t *testing.T) {
+func TestHeartbeatManagerRegisterClaim(t *testing.T) {
 	t.Parallel()
 
-	store := &mockHeartbeatSideTableStore{}
-	h := NewHeartbeatSender(store, time.Hour)
-	h.Register("run-1")
-	h.Register("run-2")
+	t.Run("RUNS-274 a heartbeat is sent for the claim the run was registered with", func(t *testing.T) {
+		t.Parallel()
+		h := NewHeartbeatSender(&mockHeartbeatStore{}, time.Hour)
+		h.RegisterClaim("run-1", 3)
+		h.RegisterClaim("run-2", 7)
+		h.Register("run-3")
 
-	h.flush(context.Background())
+		_, claims := h.activeRuns()
+		require.Equal(t, map[string]int64{"run-1": 3, "run-2": 7}, claims)
+		require.Equal(t, 3, h.ActiveCount())
 
-	legacyCalls, sideCalls, singleCalls := store.snapshot()
-	require.Equal(t, 0, legacyCalls)
-	require.Empty(t, singleCalls)
-	require.Len(t, sideCalls,
-
-		1)
-
-	got := map[string]struct{}{}
-	for _, id := range sideCalls[0] {
-		got[id] = struct{}{}
-	}
-	for _, id := range []string{"run-1", "run-2"} {
-		if _, ok := got[id]; !ok {
-			require.Failf(t, "test failure",
-
-				"side-table batch ids = %v, missing %s", sideCalls[0], id)
-		}
-	}
+		h.Deregister("run-1")
+		_, claims = h.activeRuns()
+		require.Equal(t, map[string]int64{"run-2": 7}, claims,
+			"a finished attempt leaves no claim behind")
+	})
 }
 
-func TestHeartbeatManager_RegisterDeregister(t *testing.T) {
+func TestHeartbeatManager_RegisterDeregister_WRK070(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -154,6 +108,7 @@ func TestHeartbeatManager_RegisterDeregister(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			h := NewHeartbeatManager(&mockHeartbeatStore{}, 5*time.Millisecond)
 			tt.run(h)
 			require.Equal(t,
@@ -163,6 +118,7 @@ func TestHeartbeatManager_RegisterDeregister(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHeartbeatManager_Run_Batching(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
@@ -200,8 +156,8 @@ func TestHeartbeatManager_Run_Batching(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var concWG conc.WaitGroup
 			defer concWG.Wait()
-			store := &mockHeartbeatStore{}
-			h := NewHeartbeatManager(store, 5*time.Millisecond)
+			st := &mockHeartbeatStore{}
+			h := NewHeartbeatManager(st, 5*time.Millisecond)
 			tt.setup(h)
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -212,9 +168,9 @@ func TestHeartbeatManager_Run_Batching(t *testing.T) {
 			})
 
 			if tt.waitForCalls > 0 {
-				waitForHeartbeatCalls(t, store, tt.waitForCalls, 300*time.Millisecond)
+				waitForHeartbeatCalls(t, st, tt.waitForCalls, 300*time.Millisecond)
 			} else {
-				waitForNoHeartbeatCalls(t, store, 50*time.Millisecond)
+				waitForNoHeartbeatCalls(t, st, 50*time.Millisecond)
 			}
 
 			cancel()
@@ -224,7 +180,7 @@ func TestHeartbeatManager_Run_Batching(t *testing.T) {
 				require.Fail(t, "Run() did not stop after cancel")
 			}
 
-			calls := store.calls()
+			calls := st.calls()
 			require.GreaterOrEqual(
 				t, len(calls), tt.wantMinCalls,
 			)
@@ -271,6 +227,7 @@ func TestHeartbeatManager_ConcurrentRegisterDeregister(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			h := NewHeartbeatManager(&mockHeartbeatStore{}, time.Hour)
 
 			var wg conc.WaitGroup
@@ -297,8 +254,8 @@ func TestHeartbeatSender_Run(t *testing.T) {
 	defer concWG.Wait()
 	t.Parallel()
 	beats := make(chan struct{}, 10)
-	store := &mockExecutorStore{}
-	store.batchUpdateHeartbeatFn = func(_ context.Context, ids []string) error {
+	st := &mockExecutorStore{}
+	st.batchUpdateHeartbeatFn = func(_ context.Context, ids []string) error {
 		require.False(t,
 			len(ids) != 1 ||
 				ids[0] !=
@@ -309,7 +266,7 @@ func TestHeartbeatSender_Run(t *testing.T) {
 		return nil
 	}
 
-	hb := NewHeartbeatSender(store, 10*time.Millisecond)
+	hb := NewHeartbeatSender(st, 10*time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
@@ -329,7 +286,7 @@ func TestHeartbeatSender_Run(t *testing.T) {
 	waitForSignal(t, done, "heartbeat sender did not stop after cancel")
 }
 
-func waitForHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, want int, timeout time.Duration) {
+func waitForHeartbeatCalls(t *testing.T, st *mockHeartbeatStore, want int, timeout time.Duration) {
 	t.Helper()
 
 	ticker := time.NewTicker(time.Millisecond)
@@ -338,7 +295,7 @@ func waitForHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, want int, ti
 	for {
 		select {
 		case <-ticker.C:
-			if len(store.calls()) >= want {
+			if len(st.calls()) >= want {
 				return
 			}
 		case <-deadline:
@@ -347,7 +304,7 @@ func waitForHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, want int, ti
 	}
 }
 
-func waitForNoHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, wait time.Duration) {
+func waitForNoHeartbeatCalls(t *testing.T, st *mockHeartbeatStore, wait time.Duration) {
 	t.Helper()
 
 	ticker := time.NewTicker(time.Millisecond)
@@ -356,7 +313,7 @@ func waitForNoHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, wait time.
 	for {
 		select {
 		case <-ticker.C:
-			if len(store.calls()) > 0 {
+			if len(st.calls()) > 0 {
 				require.Fail(t,
 
 					"expected no heartbeat calls, but got some")
@@ -365,4 +322,113 @@ func waitForNoHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, wait time.
 			return
 		}
 	}
+}
+
+type cancelAwareHeartbeatStore struct {
+	mockHeartbeatStore
+
+	canceled []string
+}
+
+func (s *cancelAwareHeartbeatStore) ListCanceledRunIDs(_ context.Context, _ store.SystemScope, runIDs []string) ([]string, error) {
+	return lo.Intersect(runIDs, s.canceled), nil
+}
+
+func TestHeartbeatManagerStopWhenCanceled(t *testing.T) {
+	t.Parallel()
+
+	t.Run("PROTO-025 a beat that finds a run canceled stops it once", func(t *testing.T) {
+		t.Parallel()
+		h := NewHeartbeatSender(&cancelAwareHeartbeatStore{canceled: []string{"run-canceled"}}, time.Hour)
+		stops := map[string]int{}
+		for _, runID := range []string{"run-canceled", "run-kept"} {
+			h.Register(runID)
+			h.StopWhenCanceled(runID, func() { stops[runID]++ })
+		}
+
+		h.flush(context.Background())
+		h.flush(context.Background())
+
+		require.Equal(t, map[string]int{"run-canceled": 1}, stops)
+	})
+
+	t.Run("a run that ended is no longer stopped", func(t *testing.T) {
+		t.Parallel()
+		h := NewHeartbeatSender(&cancelAwareHeartbeatStore{canceled: []string{"run-done"}}, time.Hour)
+		h.Register("run-done")
+		h.StopWhenCanceled("run-done", func() { require.Fail(t, "stopped after the attempt ended") })
+		h.Deregister("run-done")
+		h.Register("run-other")
+
+		h.flush(context.Background())
+	})
+}
+
+// claimRecorder keeps the claim each beat was sent with; 0 is a beat that counts
+// for whoever holds the run.
+type claimRecorder struct {
+	mockHeartbeatStore
+
+	claims []int64
+}
+
+func (s *claimRecorder) BatchUpdateHeartbeat(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		s.claims = append(s.claims, store.RunClaim(ctx, id))
+	}
+	return nil
+}
+
+// deadlineHook runs hook when the beat derives its timeout, which is after it
+// has read the active runs.
+type deadlineHook struct {
+	context.Context //nolint:containedctx // it is a context, with one method replaced
+
+	hook func()
+}
+
+func (c deadlineHook) Deadline() (time.Time, bool) {
+	c.hook()
+	return c.Context.Deadline()
+}
+
+func TestHeartbeatManagerBeatsCarryTheirClaim(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RUNS-393 a run that finishes while a beat is built keeps its claim on it", func(t *testing.T) {
+		t.Parallel()
+		sent := &claimRecorder{}
+		h := NewHeartbeatSender(sent, time.Hour)
+		h.RegisterClaim("run-1", 3)
+
+		h.flush(deadlineHook{Context: t.Context(), hook: func() { h.Deregister("run-1") }})
+
+		require.Equal(t, []int64{3}, sent.claims)
+	})
+
+	t.Run("RUNS-393 no beat sees a claimed run before its claim", func(t *testing.T) {
+		t.Parallel()
+		sent := &claimRecorder{}
+		h := NewHeartbeatSender(sent, time.Hour)
+		var wg conc.WaitGroup
+		done := make(chan struct{})
+		wg.Go(func() {
+			defer close(done)
+			for range 50_000 {
+				h.RegisterClaim("run-1", 3)
+				h.Deregister("run-1")
+			}
+		})
+		for running := true; running; {
+			select {
+			case <-done:
+				running = false
+			default:
+				h.flush(t.Context())
+			}
+		}
+		wg.Wait()
+
+		require.NotContains(t, sent.claims, int64(0))
+	})
 }

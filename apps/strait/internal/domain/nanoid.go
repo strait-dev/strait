@@ -7,7 +7,7 @@ import (
 const (
 	// VersionIDAlphabet uses a URL-safe, human-readable alphabet without ambiguous chars.
 	VersionIDAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
-	// VersionIDLength produces IDs like "ver_k8f2m9x1p3" — readable and collision-resistant.
+	// VersionIDLength produces IDs like "ver_k8f2m9x1p3", readable and collision-resistant.
 	VersionIDLength = 12
 	// VersionIDPrefix makes version IDs instantly recognizable.
 	VersionIDPrefix = "ver_"

@@ -321,7 +321,7 @@ func (lt *latencyTracker) record(d time.Duration) {
 		lt.samples = append(lt.samples, d)
 	} else {
 		// Reservoir sampling: replace a random element with probability reservoirSize/count
-		j := rand.Int64N(lt.count) //nolint:gosec // non-cryptographic use for reservoir sampling
+		j := rand.Int64N(lt.count)
 		if j < reservoirSize {
 			lt.samples[j] = d
 		}

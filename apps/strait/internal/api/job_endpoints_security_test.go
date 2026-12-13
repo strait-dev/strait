@@ -6,27 +6,28 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/store"
 )
 
 func TestSetJobEndpoint_RejectsHostnameResolvingToPrivateIP(t *testing.T) {
 	t.Parallel()
 
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		UpdateJobEndpointFunc: func(context.Context, string, string, string, string, string) error {
+		UpdateJobEndpointFunc: func(context.Context, store.TenantScope, string, string, string, string) error {
 			require.Fail(t,
 
 				"UpdateJobEndpoint must not be called for private DNS target")
 			return nil
 		},
 	}
-	srv := newTestServer(t, store, &mockQueue{}, nil)
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	body := `{"endpoint_url":"https://internal.example.com/hook"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/endpoint", body))
@@ -37,18 +38,18 @@ func TestSetJobEndpoint_RejectsHostnameResolvingToPrivateIP(t *testing.T) {
 func TestSetJobEndpoint_RejectsPrivateFallbackHostname(t *testing.T) {
 	t.Parallel()
 
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		UpdateJobEndpointFunc: func(context.Context, string, string, string, string, string) error {
+		UpdateJobEndpointFunc: func(context.Context, store.TenantScope, string, string, string, string) error {
 			require.Fail(t,
 
 				"UpdateJobEndpoint must not be called for private fallback DNS target")
 			return nil
 		},
 	}
-	srv := newTestServer(t, store, &mockQueue{}, nil)
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	body := `{"endpoint_url":"https://example.com/hook","fallback_endpoint_url":"https://loopback.example.com/hook"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/endpoint", body))
@@ -61,16 +62,16 @@ func TestSetJobEndpoint_StoresEncryptedRotatedSigningSecret(t *testing.T) {
 
 	enc := &mockEncryptor{}
 	var storedSecret string
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", EndpointSigningSecret: storedSecret}, nil
 		},
-		UpdateJobEndpointFunc: func(_ context.Context, _, _, _, _, signingSecret string) error {
+		UpdateJobEndpointFunc: func(_ context.Context, _ store.TenantScope, _, _, _, signingSecret string) error {
 			storedSecret = signingSecret
 			return nil
 		},
 	}
-	srv := newTestServerWithEncryptor(t, store, &mockQueue{}, enc)
+	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, enc)
 	body := `{"endpoint_url":"https://example.com/hook","rotate_signing_secret":true}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/endpoint", body))
@@ -94,18 +95,18 @@ func TestSetJobEndpoint_StoresEncryptedRotatedSigningSecret(t *testing.T) {
 func TestSetJobEndpoint_RejectsSigningSecretWriteWithoutEncryptor(t *testing.T) {
 	t.Parallel()
 
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		UpdateJobEndpointFunc: func(context.Context, string, string, string, string, string) error {
+		UpdateJobEndpointFunc: func(context.Context, store.TenantScope, string, string, string, string) error {
 			require.Fail(t,
 
 				"UpdateJobEndpoint must not be called when signing secret encryption is unavailable")
 			return nil
 		},
 	}
-	srv := newTestServer(t, store, &mockQueue{}, nil)
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	body := `{"endpoint_url":"https://example.com/hook","rotate_signing_secret":true}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/endpoint", body))

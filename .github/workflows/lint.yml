@@ -1,60 +1,106 @@
 name: Lint
 
+# Called by ci.yml: golangci-lint over the whole module, and a build and vet of
+# every tag set with the coverage check. The check reads the private plan, so it
+# runs here, beside Go only, and not in the static job with its JavaScript.
+
 on:
-  push:
-    paths:
-      - "apps/strait/**"
-      - ".github/workflows/lint.yml"
-      - ".github/actions/setup-go/**"
-  workflow_dispatch:
+  workflow_call:
+    secrets:
+      V2_PLAN_TOKEN:
+        required: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: lint-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  lint:
+  golangci:
+    name: golangci-lint
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    name: lint
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - id: go
+        uses: $/.github/actions/setup-go
 
+      # With this cache a run re-analyzes only what a change reaches. Without it
+      # the module takes about eight minutes.
       - name: Restore golangci-lint cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: apps/strait/.cache/golangci-lint
-          key: golangci-lint-v2.12.2-${{ runner.os }}-${{ hashFiles('apps/strait/.golangci.yml', 'apps/strait/go.sum') }}
+          key: golangci-lint-v2.16.0-${{ runner.os }}-${{ hashFiles('apps/strait/.golangci.yml', 'apps/strait/go.sum') }}-${{ steps.go.outputs.day }}
           restore-keys: |
-            golangci-lint-v2.12.2-${{ runner.os }}-
+            golangci-lint-v2.16.0-${{ runner.os }}-${{ hashFiles('apps/strait/.golangci.yml', 'apps/strait/go.sum') }}-
+            golangci-lint-v2.16.0-${{ runner.os }}-
 
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20 # v9.2.0
         with:
-          version: v2.12.2
+          version: v2.16.0
           install-only: true
 
       - name: Run lint
         working-directory: apps/strait
+        env:
+          # .golangci.yml limits a developer's machine to two; a runner has four.
+          STRAIT_LINT_CONCURRENCY: "4"
         run: ./scripts/lint-go.sh
 
-      - name: Publish lint summary
-        if: always()
+  build:
+    name: build and vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HAS_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+
+      - name: Build and vet every tag set
         working-directory: apps/strait
         run: |
-          pkg_count=$(go list ./... | wc -l | tr -d ' ')
-          {
-            echo "## Lint Metrics"
-            echo ""
-            echo "- Packages linted: **${pkg_count}**"
-            echo "- Build contexts: **community, cloud, crash**"
-            echo "- Tests executed in this action: **0**"
-            echo "- Notes: test counts and per-package coverage are published by the Test workflow."
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          for tags in "" "integration,longtest" crash "loadtest,integration"; do
+            echo "::group::build and vet -tags=$tags"
+            go build -tags="$tags" ./...
+            go vet -tags="$tags" ./...
+            echo "::endgroup::"
+          done
+
+      - name: Check for dead code
+        working-directory: apps/strait
+        run: ./scripts/deadcode.sh
+
+      # After the build, so that nothing of the plan is on disk while it runs.
+      - name: Check out the coverage matrices
+        if: ${{ env.HAS_PLAN_TOKEN == 'true' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: strait-dev/strait-v2-plan
+          token: ${{ secrets.V2_PLAN_TOKEN }}
+          path: .v2-plan
+          # .github holds the CODEOWNERS the check reads.
+          sparse-checkout: |
+            .github
+            coverage
+            v2
+          persist-credentials: false
+
+      # -redact: the log is public and the plan is not. A maintainer runs the check before a push
+      # while the repository has no token for the plan.
+      - name: Check the coverage matrices against the tests
+        working-directory: apps/strait
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_PLAN_TOKEN" != true ]]; then
+            echo "::warning::coveragecheck did not run: no V2_PLAN_TOKEN"
+            exit 0
+          fi
+          go run ./cmd/coveragecheck -redact -coverage ../../.v2-plan/coverage -src .

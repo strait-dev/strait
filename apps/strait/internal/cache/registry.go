@@ -13,11 +13,22 @@ import (
 type NamespaceHandler interface {
 	InvalidateCacheKey(ctx context.Context, key string, version int64)
 	ApplyCacheUpdate(ctx context.Context, key string, version int64, payload json.RawMessage)
+	// FlushLocal drops what this process holds, for when messages of the bus
+	// may have been lost.
+	FlushLocal()
 }
 
 type NamespaceHandlerFuncs struct {
 	Invalidate func(context.Context, string, int64)
 	Update     func(context.Context, string, int64, json.RawMessage)
+	// Flush may be nil when the namespace caches nothing of its own.
+	Flush func()
+}
+
+func (h NamespaceHandlerFuncs) FlushLocal() {
+	if h.Flush != nil {
+		h.Flush()
+	}
 }
 
 func (h NamespaceHandlerFuncs) InvalidateCacheKey(ctx context.Context, key string, version int64) {
@@ -84,16 +95,6 @@ func (r *Registry) Register(namespace string, handler NamespaceHandler) {
 	r.handlers[namespace] = handler
 }
 
-func (r *Registry) canRegister(namespace string, handler NamespaceHandler) bool {
-	if r == nil {
-		return false
-	}
-	if namespace == "" {
-		return false
-	}
-	return handler != nil
-}
-
 func (r *Registry) RegisteredNamespaces() []string {
 	if r == nil {
 		return nil
@@ -117,6 +118,22 @@ func (r *Registry) Unregister(namespace string) {
 	delete(r.handlers, namespace)
 }
 
+// FlushLocal drops every registered local cache.
+func (r *Registry) FlushLocal() {
+	if r == nil {
+		return
+	}
+	r.mu.RLock()
+	handlers := make([]NamespaceHandler, 0, len(r.handlers))
+	for _, handler := range r.handlers {
+		handlers = append(handlers, handler)
+	}
+	r.mu.RUnlock()
+	for _, handler := range handlers {
+		handler.FlushLocal()
+	}
+}
+
 func (r *Registry) Handle(ctx context.Context, data []byte) {
 	if r == nil {
 		return
@@ -126,6 +143,16 @@ func (r *Registry) Handle(ctx context.Context, data []byte) {
 		return
 	}
 	r.dispatchBusMessage(ctx, msg)
+}
+
+func (r *Registry) canRegister(namespace string, handler NamespaceHandler) bool {
+	if r == nil {
+		return false
+	}
+	if namespace == "" {
+		return false
+	}
+	return handler != nil
 }
 
 func (r *Registry) decodeBusMessage(data []byte) (BusMessage, bool) {
@@ -188,6 +215,8 @@ type StringTierHandler[V any] struct {
 	Tier *Tier[string, V]
 }
 
+func (h StringTierHandler[V]) FlushLocal() { h.Tier.FlushLocal() }
+
 func (h StringTierHandler[V]) InvalidateCacheKey(ctx context.Context, key string, _ int64) {
 	if h.Tier != nil {
 		h.Tier.Invalidate(ctx, key)
@@ -201,9 +230,12 @@ type UpdatingStringTierHandler[V any] struct {
 	Tier *Tier[string, V]
 }
 
+func (h UpdatingStringTierHandler[V]) FlushLocal() { h.Tier.FlushLocal() }
+
 func (h UpdatingStringTierHandler[V]) InvalidateCacheKey(ctx context.Context, key string, version int64) {
 	if h.Tier != nil {
-		h.Tier.applyBarrier(ctx, key, version)
+		// A bus message cannot be refused: the tier keeps its floor and counts the failure.
+		_ = h.Tier.applyBarrier(ctx, key, version)
 	}
 }
 
@@ -224,13 +256,16 @@ type TierHandler[K comparable, V any] struct {
 	Parse func(string) (K, bool)
 }
 
+func (h TierHandler[K, V]) FlushLocal() { h.Tier.FlushLocal() }
+
 func (h TierHandler[K, V]) InvalidateCacheKey(ctx context.Context, key string, version int64) {
 	if h.Tier == nil || h.Parse == nil {
 		return
 	}
 	parsed, ok := h.Parse(key)
 	if ok {
-		h.Tier.applyBarrier(ctx, parsed, version)
+		// A bus message cannot be refused: the tier keeps its floor and counts the failure.
+		_ = h.Tier.applyBarrier(ctx, parsed, version)
 	}
 }
 

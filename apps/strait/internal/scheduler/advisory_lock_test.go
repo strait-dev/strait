@@ -27,11 +27,12 @@ func (l *testAdvisoryLocker) ReleaseAdvisoryLock(context.Context, int64) error {
 
 type testAdvisoryRunner struct {
 	testAdvisoryLocker
+
 	acquired bool
 	runCalls int
 }
 
-func (r *testAdvisoryRunner) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (bool, error) {
+func (r *testAdvisoryRunner) RunWithAdvisoryLock(ctx context.Context, _ int64, fn func(context.Context) error) (bool, error) {
 	r.runCalls++
 	if !r.acquired {
 		return false, nil

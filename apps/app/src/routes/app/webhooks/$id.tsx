@@ -74,18 +74,26 @@ import {
   TrashIcon,
   WebhookIcon,
 } from "@/lib/icons";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/webhooks/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await context.queryClient.ensureQueryData(webhookQueryOptions(params.id));
+    await loadEntityOrNotFound(params.id, () =>
+      context.queryClient.ensureQueryData(webhookQueryOptions(params.id))
+    );
     return { session };
   },
   head: () => ({ meta: seo({ title: "Webhook" }) }),
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
+  notFoundComponent: () => (
+    <Shell>
+      <EntityNotFound backTo="/app/webhooks" entity="Webhook" />
+    </Shell>
+  ),
   component: WebhookDetailPage,
 });
 

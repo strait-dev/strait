@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
 )
 
 func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
@@ -35,7 +36,7 @@ func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
 		Baggage:     "sentry-release=test-release,sentry-public_key=public",
 	}
 
-	run := newBatchFlushRun(ctx, batchFlushRunRequest{
+	run := (&Server{config: &config.Config{}}).newBatchFlushRun(ctx, batchFlushRunRequest{
 		input: input,
 		job:   job,
 		req:   TriggerRequest{Priority: 8},
@@ -50,7 +51,7 @@ func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
 		job.ID || run.
 		ProjectID !=
 		job.ProjectID)
-	require.Equal(t, domain.StatusQueued,
+	require.Equal(t, domain.RunStateQueued,
 		run.
 			Status)
 	require.Equal(t, "batch", run.

@@ -1,4 +1,4 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 const (
@@ -38,9 +38,8 @@ func TestP0QueueThroughput(t *testing.T) {
 	tier := p0TierFromEnv()
 
 	t.Run("LOAD-025 enqueue and dequeue throughput of the ready-event log", func(t *testing.T) {
-		mustClean(t)
+		projectID := newProject(t)
 		ctx := context.Background()
-		projectID := "proj-p0-queue-" + newID()
 		jobID := seedJob(t, projectID)
 
 		single := tier.QueueRuns / 4
@@ -126,7 +125,7 @@ func queueRun(jobID, projectID string, i int) *domain.JobRun {
 // runs. Consumers keep polling after want is reached until queueQuietPolls
 // empty polls in a row, so a run dequeued twice after the last distinct run is
 // still counted.
-func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
+func dequeueAll(t *testing.T, want int) (received, dups int, took time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), queueDequeueTimeout)
 	defer cancel()
@@ -164,7 +163,8 @@ func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
 				}
 				mu.Lock()
 				quiet = 0
-				for _, r := range runs {
+				for i := range runs {
+					r := &runs[i]
 					if _, dup := seen[r.ID]; dup {
 						duplicates++
 						continue

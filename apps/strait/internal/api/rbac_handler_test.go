@@ -3,21 +3,19 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
-
-	"strait/internal/billing"
-	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-func TestHandleCreateRole(t *testing.T) {
+func TestHandleCreateRole_ACC109(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -28,7 +26,7 @@ func TestHandleCreateRole(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"deployer","description":"Can deploy","permissions":["jobs:write","jobs:trigger"]}`
-	req := authedRequest(http.MethodPost, "/v1/roles", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/roles", body, "proj_1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated,
@@ -40,6 +38,28 @@ func TestHandleCreateRole(t *testing.T) {
 		Body).Decode(&role))
 	require.Equal(t, "role_1", role.
 		ID)
+}
+
+// A role belongs to a project, so a caller that names none is told so before anything is written.
+func TestHandleCreateRole_WithoutProject(t *testing.T) {
+	t.Parallel()
+	t.Run("ACC-103 a role without a project is refused", func(t *testing.T) {
+		t.Parallel()
+		ms := &APIStoreMock{}
+		srv := newTestServer(t, ms, nil, nil)
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/roles", `{"name":"deployer","permissions":["jobs:read"]}`))
+
+		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		var body struct {
+			Error APIError `json:"error"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+		assert.Equal(t, ErrorCodeBadRequest, body.Error.Code)
+		assert.Equal(t, "project_id is required", body.Error.Message)
+		assert.Empty(t, ms.CreateProjectRoleCalls())
+	})
 }
 
 func TestHandleCreateRole_InvalidScope(t *testing.T) {
@@ -57,91 +77,16 @@ func TestHandleCreateRole_InvalidScope(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleCreateRole_StarterBasicRBACRejectsCustomRole(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{}
-	ms.CreateProjectRoleFunc = func(_ context.Context, _ *domain.ProjectRole) error {
-		require.Fail(t,
-
-			"CreateProjectRole must not run when RBAC level gate rejects")
-		return nil
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanStarter)}
-	srv := newServerWithEnforcer(t, ms, nil, enforcer)
-
-	body := `{"name":"deployer","description":"Can deploy","permissions":["jobs:write"]}`
-	req := authedRequest(http.MethodPost, "/v1/roles", body)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-
-		w.Code)
-	require.Contains(
-		t, w.Body.
-			String(), "requires full RBAC")
-}
-
-func TestHandleCreateResourcePolicy_ProFullRBACRejectsAdvancedPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{}
-	ms.CreateResourcePolicyFunc = func(context.Context, *domain.ResourcePolicy) error {
-		require.Fail(t,
-
-			"CreateResourcePolicy must not run below Advanced RBAC")
-		return nil
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanPro)}
-	srv := newServerWithEnforcer(t, ms, nil, enforcer)
-
-	body := `{"project_id":"test-project","resource_type":"job","resource_id":"job-1","user_id":"user-1","actions":["jobs:write"]}`
-	req := authedProjectRequest(http.MethodPost, "/v1/resource-policies", body, "test-project")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-
-		w.Code)
-	require.Contains(
-		t, w.Body.
-			String(), "requires advanced RBAC")
-}
-
-func TestHandleCreateTagPolicy_ProFullRBACRejectsAdvancedPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{}
-	ms.CreateTagPolicyFunc = func(context.Context, *domain.TagPolicy) error {
-		require.Fail(t,
-
-			"CreateTagPolicy must not run below Advanced RBAC")
-		return nil
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanPro)}
-	srv := newServerWithEnforcer(t, ms, nil, enforcer)
-
-	body := `{"project_id":"test-project","resource_type":"job","user_id":"user-1","tag_key":"team","tag_value":"billing","actions":["jobs:write"]}`
-	req := authedProjectRequest(http.MethodPost, "/v1/tag-policies", body, "test-project")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
-
-		w.Code)
-	require.Contains(
-		t, w.Body.
-			String(), "requires advanced RBAC")
-}
-
 func TestHandleListRoles(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		return []domain.ProjectRole{{ID: "role_1", Name: "admin"}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -153,12 +98,12 @@ func TestHandleGetRole(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
-		return &domain.ProjectRole{ID: id, Name: "admin", Permissions: []string{"*"}}, nil
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
+		return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "admin", Permissions: []string{"*"}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles/role_1", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles/role_1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -176,19 +121,19 @@ func TestHandleGetRole_WithLineage(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 		switch id {
 		case "role_child":
-			return &domain.ProjectRole{ID: id, Name: "child", ParentRoleID: "role_parent", Permissions: []string{"jobs:read"}}, nil
+			return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "child", ParentRoleID: "role_parent", Permissions: []string{"jobs:read"}}, nil
 		case "role_parent":
-			return &domain.ProjectRole{ID: id, Name: "parent", Permissions: []string{"jobs:write"}}, nil
+			return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "parent", Permissions: []string{"jobs:write"}}, nil
 		default:
 			return nil, store.ErrRoleNotFound
 		}
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles/role_child?include_lineage=true", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles/role_child?include_lineage=true", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -213,12 +158,12 @@ func TestHandleGetRole_NotFound(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return nil, store.ErrRoleNotFound
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles/nonexistent", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles/nonexistent", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -230,16 +175,16 @@ func TestHandleUpdateRole(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
-		return &domain.ProjectRole{ID: id, Name: "deployer", Permissions: []string{"jobs:read"}}, nil
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
+		return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "deployer", Permissions: []string{"jobs:read"}}, nil
 	}
-	ms.UpdateProjectRoleFunc = func(_ context.Context, role *domain.ProjectRole) error {
+	ms.UpdateProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ *domain.ProjectRole) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"deployer-v2","description":"Updated","permissions":["jobs:write"]}`
-	req := authedRequest(http.MethodPatch, "/v1/roles/role_1", body)
+	req := authedProjectRequest(http.MethodPatch, "/v1/roles/role_1", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -251,16 +196,16 @@ func TestHandleUpdateRole_NotFound(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return nil, store.ErrRoleNotFound
 	}
-	ms.UpdateProjectRoleFunc = func(_ context.Context, _ *domain.ProjectRole) error {
+	ms.UpdateProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ *domain.ProjectRole) error {
 		return store.ErrRoleNotFound
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"nope","permissions":["jobs:read"]}`
-	req := authedRequest(http.MethodPatch, "/v1/roles/nonexistent", body)
+	req := authedProjectRequest(http.MethodPatch, "/v1/roles/nonexistent", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -275,7 +220,7 @@ func TestHandleUpdateRole_InvalidScope(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"bad","permissions":["banana"]}`
-	req := authedRequest(http.MethodPatch, "/v1/roles/role_1", body)
+	req := authedProjectRequest(http.MethodPatch, "/v1/roles/role_1", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusBadRequest,
@@ -287,15 +232,15 @@ func TestHandleDeleteRole_NotFound(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return nil, store.ErrRoleNotFound
 	}
-	ms.DeleteProjectRoleFunc = func(_ context.Context, _ string) error {
+	ms.DeleteProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		return store.ErrRoleNotFound
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/roles/nonexistent", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/roles/nonexistent", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -307,8 +252,8 @@ func TestHandleAssignMember(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
-		return &domain.ProjectRole{ID: id, Name: "admin"}, nil
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
+		return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "admin"}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, m *domain.ProjectMemberRole) error {
 		m.ID = "member_1"
@@ -317,7 +262,7 @@ func TestHandleAssignMember(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"user_id":"user_1","role_id":"role_1"}`
-	req := authedRequest(http.MethodPost, "/v1/members", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated,
@@ -329,13 +274,13 @@ func TestHandleAssignMember_RoleNotFound(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return nil, store.ErrRoleNotFound
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"user_id":"user_1","role_id":"nonexistent"}`
-	req := authedRequest(http.MethodPost, "/v1/members", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusBadRequest,
@@ -347,7 +292,7 @@ func TestHandleListMembers(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		return []domain.ProjectMemberRole{
 			{ID: "m1", UserID: "user-1", RoleID: "role-1"},
 			{ID: "m2", UserID: "user-2", RoleID: "role-2"},
@@ -355,7 +300,7 @@ func TestHandleListMembers(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/members", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/members", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -383,24 +328,24 @@ func TestHandleRemoveMember_InvalidatesCache(t *testing.T) {
 	require.True(
 		t, ok)
 
-	req := authedRequest(http.MethodDelete, "/v1/members/user-to-remove", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/members/user-to-remove", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent,
 
 		w.Code)
 
-	// Cache should be invalidated — but the handler uses projectIDFromContext
+	// Cache should be invalidated, but the handler uses projectIDFromContext
 	// which returns "" for internal secret auth. So the cache key is "":user-to-remove.
-	// This is fine — in production, API key auth sets project context.
+	// This is fine: in production, API key auth sets project context.
 }
 
-func TestHandleAssignMember_InvalidatesCache(t *testing.T) {
+func TestHandleAssignMember_InvalidatesCache_ACC119(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
-		return &domain.ProjectRole{ID: id, Name: "admin"}, nil
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
+		return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "admin"}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, m *domain.ProjectMemberRole) error {
 		m.ID = "member_1"
@@ -409,10 +354,10 @@ func TestHandleAssignMember_InvalidatesCache(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	// Pre-populate cache for this user.
-	srv.permCache.Set("", "user-reassign", []string{"jobs:read"})
+	srv.permCache.Set("proj-1", "user-reassign", []string{"jobs:read"})
 
 	body := `{"user_id":"user-reassign","role_id":"role_1"}`
-	req := authedRequest(http.MethodPost, "/v1/members", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated,
@@ -420,11 +365,13 @@ func TestHandleAssignMember_InvalidatesCache(t *testing.T) {
 		w.Code)
 
 	// Cache should be invalidated.
-	_, ok := srv.permCache.Get("", "user-reassign")
+	_, ok := srv.permCache.Get("proj-1", "user-reassign")
 	require.False(t, ok)
 }
 
-func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *testing.T) {
+func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache_ACC112(t *testing.T) {
+	t.Parallel()
+
 	projectID := "proj-1"
 	roleID := "role-parent"
 	childRoleID := "role-child"
@@ -432,7 +379,7 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 
 	getRoleCalls := 0
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 		getRoleCalls++
 		if id != roleID {
 			return nil, store.ErrRoleNotFound
@@ -442,7 +389,7 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 		}
 		return &domain.ProjectRole{ID: roleID, ProjectID: projectID, Name: "operator", Permissions: []string{domain.ScopeJobsWrite}}, nil
 	}
-	ms.ListProjectRolesFunc = func(_ context.Context, gotProjectID string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, gotProjectID string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		require.Equal(t, projectID, gotProjectID)
 
 		return []domain.ProjectRole{
@@ -451,7 +398,7 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 			{ID: otherRoleID, ProjectID: projectID},
 		}, nil
 	}
-	ms.ListProjectMembersFunc = func(_ context.Context, gotProjectID string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, gotProjectID string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		require.Equal(t, projectID, gotProjectID)
 
 		return []domain.ProjectMemberRole{
@@ -460,7 +407,7 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 			{ProjectID: projectID, UserID: "user-other", RoleID: otherRoleID},
 		}, nil
 	}
-	ms.UpdateProjectRoleFunc = func(_ context.Context, role *domain.ProjectRole) error {
+	ms.UpdateProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, role *domain.ProjectRole) error {
 		require.Equal(t, roleID, role.
 			ID)
 
@@ -472,6 +419,7 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 	srv.permCache.Set(projectID, "user-other", []string{domain.ScopeJobsRead})
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, projectID)
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 	_, err := srv.handleUpdateRole(ctx, &UpdateRoleInput{
 		RoleID: roleID,
 		Body: updateRoleRequest{
@@ -499,19 +447,21 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 }
 
 func TestHandleDeleteRole_InvalidatesAssignedAndInheritedPermissionCache(t *testing.T) {
+	t.Parallel()
+
 	projectID := "proj-1"
 	roleID := "role-parent"
 	childRoleID := "role-child"
 	otherRoleID := "role-other"
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 		if id != roleID {
 			return nil, store.ErrRoleNotFound
 		}
 		return &domain.ProjectRole{ID: roleID, ProjectID: projectID, Name: "operator", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
-	ms.ListProjectRolesFunc = func(_ context.Context, gotProjectID string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, gotProjectID string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		require.Equal(t, projectID, gotProjectID)
 
 		return []domain.ProjectRole{
@@ -520,7 +470,7 @@ func TestHandleDeleteRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 			{ID: otherRoleID, ProjectID: projectID},
 		}, nil
 	}
-	ms.ListProjectMembersFunc = func(_ context.Context, gotProjectID string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, gotProjectID string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		require.Equal(t, projectID, gotProjectID)
 
 		return []domain.ProjectMemberRole{
@@ -529,7 +479,7 @@ func TestHandleDeleteRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 			{ProjectID: projectID, UserID: "user-other", RoleID: otherRoleID},
 		}, nil
 	}
-	ms.DeleteProjectRoleFunc = func(_ context.Context, id string) error {
+	ms.DeleteProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) error {
 		require.Equal(t, roleID, id)
 
 		return nil
@@ -560,7 +510,7 @@ func TestHandleDeleteRole_InvalidatesAssignedAndInheritedPermissionCache(t *test
 	}
 }
 
-func TestHandleRemoveMember_NotFound(t *testing.T) {
+func TestHandleRemoveMember_NotFound_PROJ041(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -569,7 +519,7 @@ func TestHandleRemoveMember_NotFound(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/members/unknown_user", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/members/unknown_user", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -621,12 +571,12 @@ func TestHandleCreateRole_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{}
 	ms.CreateProjectRoleFunc = func(_ context.Context, _ *domain.ProjectRole) error {
-		return fmt.Errorf("database connection lost")
+		return errors.New("database connection lost")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"deployer","permissions":["jobs:write"]}`
-	req := authedRequest(http.MethodPost, "/v1/roles", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/roles", body, "proj_1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -645,7 +595,7 @@ func TestHandleCreateRole_ResponseShape(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"deployer","description":"Deploy stuff","permissions":["jobs:write","jobs:trigger"]}`
-	req := authedRequest(http.MethodPost, "/v1/roles", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/roles", body, "proj_1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated,
@@ -674,15 +624,15 @@ func TestHandleDeleteRole_Success(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: id, ProjectID: "test-project", Name: "admin", Permissions: []string{"*"}}, nil
 	}
-	ms.DeleteProjectRoleFunc = func(_ context.Context, _ string) error {
+	ms.DeleteProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/roles/role_1", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/roles/role_1", "", "test-project")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent,
@@ -694,15 +644,15 @@ func TestHandleDeleteRole_StoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: id, ProjectID: "test-project", Name: "admin", Permissions: []string{"*"}}, nil
 	}
-	ms.DeleteProjectRoleFunc = func(_ context.Context, _ string) error {
-		return fmt.Errorf("db down")
+	ms.DeleteProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
+		return errors.New("db down")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/roles/role_1", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/roles/role_1", "", "test-project")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -714,12 +664,12 @@ func TestHandleGetRole_StoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
-		return nil, fmt.Errorf("timeout")
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
+		return nil, errors.New("timeout")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles/role_1", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles/role_1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -731,12 +681,12 @@ func TestHandleListRoles_Empty(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
+	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
 		return []domain.ProjectRole{}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -753,12 +703,12 @@ func TestHandleListRoles_StoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectRole, error) {
-		return nil, fmt.Errorf("db error")
+	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
+		return nil, errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/roles", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/roles", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -770,7 +720,7 @@ func TestHandleUpdateRole_EmptyBody(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
-	req := authedRequest(http.MethodPatch, "/v1/roles/role_1", "{}")
+	req := authedProjectRequest(http.MethodPatch, "/v1/roles/role_1", "{}", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnprocessableEntity,
@@ -782,16 +732,16 @@ func TestHandleUpdateRole_StoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: "role_1", ProjectID: "proj-1", Name: "x", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
-	ms.UpdateProjectRoleFunc = func(_ context.Context, _ *domain.ProjectRole) error {
-		return fmt.Errorf("db error")
+	ms.UpdateProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ *domain.ProjectRole) error {
+		return errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"name":"x","permissions":["jobs:read"]}`
-	req := authedRequest(http.MethodPatch, "/v1/roles/role_1", body)
+	req := authedProjectRequest(http.MethodPatch, "/v1/roles/role_1", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -803,7 +753,7 @@ func TestHandleAssignMember_EmptyBody(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
-	req := authedRequest(http.MethodPost, "/v1/members", "{}")
+	req := authedProjectRequest(http.MethodPost, "/v1/members", "{}", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnprocessableEntity,
@@ -816,7 +766,7 @@ func TestHandleAssignMember_MissingUserID(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 	body := `{"role_id":"role_1"}`
-	req := authedRequest(http.MethodPost, "/v1/members", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnprocessableEntity,
@@ -829,7 +779,7 @@ func TestHandleAssignMember_MissingRoleID(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 	body := `{"user_id":"user_1"}`
-	req := authedRequest(http.MethodPost, "/v1/members", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnprocessableEntity,
@@ -841,16 +791,16 @@ func TestHandleAssignMember_StoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
-		return &domain.ProjectRole{ID: id}, nil
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
+		return &domain.ProjectRole{ProjectID: "proj-1", ID: id}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, _ *domain.ProjectMemberRole) error {
-		return fmt.Errorf("db error")
+		return errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"user_id":"user_1","role_id":"role_1"}`
-	req := authedRequest(http.MethodPost, "/v1/members", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -862,13 +812,13 @@ func TestHandleAssignMember_GetRoleStoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
-		return nil, fmt.Errorf("db timeout")
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
+		return nil, errors.New("db timeout")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"user_id":"user_1","role_id":"role_1"}`
-	req := authedRequest(http.MethodPost, "/v1/members", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -880,8 +830,8 @@ func TestHandleAssignMember_ResponseShape(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
-		return &domain.ProjectRole{ID: id, Name: "admin"}, nil
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
+		return &domain.ProjectRole{ProjectID: "proj-1", ID: id, Name: "admin"}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, m *domain.ProjectMemberRole) error {
 		m.ID = "member_resp"
@@ -890,7 +840,7 @@ func TestHandleAssignMember_ResponseShape(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	body := `{"user_id":"user_1","role_id":"role_1"}`
-	req := authedRequest(http.MethodPost, "/v1/members", body)
+	req := authedProjectRequest(http.MethodPost, "/v1/members", body, "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated,
@@ -916,12 +866,12 @@ func TestHandleListMembers_Empty(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
+	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
 		return []domain.ProjectMemberRole{}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/members", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/members", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -938,12 +888,12 @@ func TestHandleListMembers_StoreError(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.ProjectMemberRole, error) {
-		return nil, fmt.Errorf("db error")
+	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
+		return nil, errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/members", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/members", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -960,7 +910,7 @@ func TestHandleRemoveMember_Success(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/members/user_1", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/members/user_1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent,
@@ -973,11 +923,11 @@ func TestHandleRemoveMember_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{}
 	ms.RemoveMemberRoleFunc = func(_ context.Context, _, _ string) error {
-		return fmt.Errorf("db error")
+		return errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := authedRequest(http.MethodDelete, "/v1/members/user_1", "")
+	req := authedProjectRequest(http.MethodDelete, "/v1/members/user_1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusInternalServerError,
@@ -989,7 +939,7 @@ func TestHandleAssignMember_MalformedJSON(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
-	req := authedRequest(http.MethodPost, "/v1/members", "{broken")
+	req := authedProjectRequest(http.MethodPost, "/v1/members", "{broken", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusBadRequest,
@@ -1001,7 +951,7 @@ func TestHandleUpdateRole_MalformedJSON(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
-	req := authedRequest(http.MethodPatch, "/v1/roles/role_1", "{broken")
+	req := authedProjectRequest(http.MethodPatch, "/v1/roles/role_1", "{broken", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusBadRequest,

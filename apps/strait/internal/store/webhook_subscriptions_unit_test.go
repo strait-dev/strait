@@ -7,22 +7,22 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func webhookSubscriptionScanFn(now time.Time) func(dest ...any) error {
 	return func(dest ...any) error {
-		*dest[0].(*string) = "sub-1"
-		*dest[1].(*string) = "project-1"
-		*dest[2].(*string) = "https://example.com/webhook"
-		*dest[3].(*[]string) = []string{domain.WebhookEventRunCompleted, domain.WebhookEventRunFailed}
-		*dest[4].(*string) = "secret-current"
-		*dest[5].(*bool) = true
-		*dest[6].(*time.Time) = now
+		*mustBe[*string](dest[0]) = "sub-1"
+		*mustBe[*string](dest[1]) = "project-1"
+		*mustBe[*string](dest[2]) = "https://example.com/webhook"
+		*mustBe[*[]string](dest[3]) = []string{domain.WebhookEventRunCompleted, domain.WebhookEventRunFailed}
+		*mustBe[*string](dest[4]) = "secret-current"
+		*mustBe[*bool](dest[5]) = true
+		*mustBe[*time.Time](dest[6]) = now
 		return nil
 	}
 }
@@ -36,26 +36,26 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 	db.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 		switch {
 		case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-			require.Contains(t, args[0].(string), "webhook_")
+			require.Contains(t, mustBe[string](args[0]), "webhook_")
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 				return nil
 			}}
 		case strings.Contains(sql, "current_setting"):
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*string) = "project-ctx"
+				*mustBe[*string](dest[0]), *mustBe[*string](dest[1]) = "project-ctx", ""
 				return nil
 			}}
 		case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "projects WHERE org_id"):
 			require.Equal(t, "org-1", args[0])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*int) = 1
+				*mustBe[*int](dest[0]) = 1
 				return nil
 			}}
 		case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "WHERE project_id = $1 AND active = true"):
 			require.Equal(t, "project-1", args[0])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*int) = 1
+				*mustBe[*int](dest[0]) = 1
 				return nil
 			}}
 		case strings.Contains(sql, "INSERT INTO webhook_subscriptions"):
@@ -65,9 +65,9 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 			require.Equal(t, "https://example.com/webhook", args[2])
 			require.Equal(t, []string{domain.WebhookEventRunCompleted}, args[3])
 			require.Equal(t, "secret-current", args[4])
-			require.True(t, args[5].(bool))
+			require.True(t, mustBe[bool](args[5]))
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*time.Time) = now
+				*mustBe[*time.Time](dest[0]) = now
 				return nil
 			}}
 		default:
@@ -79,10 +79,10 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 		execs = append(execs, sql)
 		switch {
-		case strings.Contains(sql, "set_config('app.current_project_id', '', true)"):
+		case strings.Contains(sql, "set_config('app.platform_scope', 'on', true)"):
 			require.Empty(t, args)
-		case strings.Contains(sql, "set_config('app.current_project_id', $1, true)"):
-			require.Equal(t, []any{"project-ctx"}, args)
+		case strings.Contains(sql, "set_config('app.platform_scope', $2, true)"):
+			require.Equal(t, []any{"project-ctx", ""}, args)
 		default:
 			require.Failf(t, "unexpected exec", "%s", sql)
 		}
@@ -101,19 +101,21 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 	require.NotEmpty(t, sub.ID)
 	require.Equal(t, now, sub.CreatedAt)
 	require.Equal(t, 1, insertCalls)
-	require.Len(t, execs, 2)
-	require.Contains(t, execs[0], "set_config('app.current_project_id', '', true)")
-	require.Contains(t, execs[1], "set_config('app.current_project_id', $1, true)")
+	// Outside a transaction the platform scope travels in the context, so no
+	// statement of its own sets it.
+	require.Empty(t, execs)
 
-	limitDB := &mockDBTX{queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+	limitDB := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+		return pgconn.NewCommandTag("SELECT 1"), nil
+	}, queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 		return &mockRow{scanFn: func(dest ...any) error {
 			switch {
 			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 			case strings.Contains(sql, "current_setting"):
-				*dest[0].(*string) = ""
+				*mustBe[*string](dest[0]), *mustBe[*string](dest[1]) = "", ""
 			case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "projects WHERE org_id"):
-				*dest[0].(*int) = 3
+				*mustBe[*int](dest[0]) = 3
 			default:
 				require.Failf(t, "unexpected query", "%s", sql)
 			}
@@ -141,9 +143,9 @@ func TestWebhookSubscriptionCreateAndLimitsUnit(t *testing.T) {
 		return &mockRow{scanFn: func(dest ...any) error {
 			switch {
 			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 			case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "WHERE project_id = $1 AND active = true"):
-				*dest[0].(*int) = 2
+				*mustBe[*int](dest[0]) = 2
 			default:
 				require.Failf(t, "unexpected query", "%s", sql)
 			}
@@ -170,6 +172,12 @@ func TestWebhookSubscriptionDuplicateAndLockErrorsUnit(t *testing.T) {
 	err := New(db).CreateWebhookSubscription(context.Background(), &domain.WebhookSubscription{})
 	require.ErrorIs(t, err, ErrWebhookSubscriptionDuplicate)
 
+	skipped := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+		return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+	}}
+	err = New(skipped).CreateWebhookSubscription(context.Background(), &domain.WebhookSubscription{})
+	require.ErrorIs(t, err, ErrWebhookSubscriptionDuplicate, "a skipped conflicting insert is a duplicate")
+
 	lockErr := errors.New("lock failed")
 	lockDB := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 		return &mockRow{scanFn: func(...any) error { return lockErr }}
@@ -185,46 +193,17 @@ func TestWebhookSubscriptionDuplicateAndLockErrorsUnit(t *testing.T) {
 	require.Contains(t, err.Error(), "lock webhook endpoint limit")
 }
 
-func TestWebhookSubscriptionOrgCountRestoreErrorJoinsOriginalUnit(t *testing.T) {
+func TestWebhookSubscriptionOrgCountErrorUnit(t *testing.T) {
 	t.Parallel()
 
 	countErr := errors.New("count failed")
-	restoreErr := errors.New("restore failed")
-	var queryRows int
-	db := &mockDBTX{}
-	db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
-		queryRows++
-		switch {
-		case strings.Contains(sql, "current_setting"):
-			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*string) = "project-ctx"
-				return nil
-			}}
-		case strings.Contains(sql, "COUNT(*)"):
-			return &mockRow{scanFn: func(...any) error { return countErr }}
-		default:
-			require.Failf(t, "unexpected query", "%s", sql)
-			return &mockRow{}
-		}
-	}
-	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-		switch {
-		case strings.Contains(sql, "set_config('app.current_project_id', '', true)"):
-			require.Empty(t, args)
-			return pgconn.NewCommandTag("SELECT 1"), nil
-		case strings.Contains(sql, "set_config('app.current_project_id', $1, true)"):
-			require.Equal(t, []any{"project-ctx"}, args)
-			return pgconn.CommandTag{}, restoreErr
-		default:
-			require.Failf(t, "unexpected exec", "%s", sql)
-			return pgconn.CommandTag{}, nil
-		}
-	}
+	db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+		return &mockRow{scanFn: func(...any) error { return countErr }}
+	}}
 
 	_, err := New(db).countWebhookSubscriptionsByOrgIgnoringProjectRLS(context.Background(), "org-1")
 	require.ErrorIs(t, err, countErr)
-	require.ErrorIs(t, err, restoreErr)
-	require.Equal(t, 2, queryRows)
+	require.Contains(t, err.Error(), "count webhook subscriptions by org")
 }
 
 func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
@@ -250,9 +229,9 @@ func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
 			require.Equal(t, []any{"sub-1"}, args)
 			return &mockRow{scanFn: func(dest ...any) error {
 				prev := "secret-previous"
-				*dest[0].(*string) = "secret-current"
-				*dest[1].(**string) = &prev
-				*dest[2].(**time.Time) = &grace
+				*mustBe[*string](dest[0]) = "secret-current"
+				*mustBe[**string](dest[1]) = &prev
+				*mustBe[**time.Time](dest[2]) = &grace
 				return nil
 			}}
 		default:
@@ -265,10 +244,10 @@ func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
 		deleteExecs = append(deleteExecs, sql)
 		switch {
 		case strings.Contains(sql, "UPDATE webhook_deliveries SET subscription_id = NULL"):
-			require.Equal(t, []any{"sub-1"}, args)
+			require.Equal(t, []any{"sub-1", unitScopeProjectID}, args)
 			return pgconn.NewCommandTag("UPDATE 2"), nil
 		case strings.Contains(sql, "DELETE FROM webhook_subscriptions"):
-			require.Equal(t, []any{"sub-1"}, args)
+			require.Equal(t, []any{"sub-1", unitScopeProjectID}, args)
 			return pgconn.NewCommandTag("DELETE 1"), nil
 		case strings.Contains(sql, "UPDATE webhook_subscriptions") && strings.Contains(sql, "previous_secret = secret"):
 			require.Equal(t, "sub-1", args[0])
@@ -297,8 +276,8 @@ func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
 	require.Equal(t, "secret-previous", previous)
 	require.Equal(t, &grace, gotGrace)
 
-	require.NoError(t, q.RotateWebhookSecret(context.Background(), "sub-1", "secret-new", grace))
-	require.NoError(t, q.DeleteWebhookSubscription(context.Background(), "sub-1"))
+	require.NoError(t, q.RotateWebhookSecret(context.Background(), scopedProject(unitScopeProjectID), "sub-1", "secret-new", grace))
+	require.NoError(t, q.DeleteWebhookSubscription(context.Background(), scopedProject(unitScopeProjectID), "sub-1"))
 	require.Len(t, deleteExecs, 3)
 }
 
@@ -367,7 +346,7 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.CommandTag{}, execErr
 				}}
-				err := New(db).DeleteWebhookSubscription(context.Background(), "sub-1")
+				err := New(db).DeleteWebhookSubscription(context.Background(), scopedProject(unitScopeProjectID), "sub-1")
 				require.ErrorIs(t, err, execErr)
 				require.Contains(t, err.Error(), "detach webhook deliveries")
 			},
@@ -384,7 +363,7 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 					}
 					return pgconn.NewCommandTag("DELETE 0"), nil
 				}}
-				err := New(db).DeleteWebhookSubscription(context.Background(), "missing")
+				err := New(db).DeleteWebhookSubscription(context.Background(), scopedProject(unitScopeProjectID), "missing")
 				require.ErrorIs(t, err, ErrWebhookSubscriptionNotFound)
 			},
 		},
@@ -395,19 +374,19 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.NewCommandTag("UPDATE 0"), nil
 				}}
-				err := New(db).RotateWebhookSecret(context.Background(), "missing", "new", time.Now())
+				err := New(db).RotateWebhookSecret(context.Background(), scopedProject(unitScopeProjectID), "missing", "new", time.Now())
 				require.ErrorIs(t, err, ErrWebhookSubscriptionNotFound)
 			},
 		},
 		{
-			name: "secrets not found returns empty",
+			name: "secrets not found is a missing subscription",
 			run: func(t *testing.T) {
 				t.Helper()
 				db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 				}}
 				current, previous, grace, err := New(db).GetWebhookSubscriptionSecrets(context.Background(), "missing")
-				require.NoError(t, err)
+				require.ErrorIs(t, err, ErrWebhookSubscriptionNotFound)
 				require.Empty(t, current)
 				require.Empty(t, previous)
 				require.Nil(t, grace)
@@ -421,4 +400,32 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 			tt.run(t)
 		})
 	}
+}
+
+// A transaction that could not be put back under its project must say so next
+// to the error of the work it did in the platform scope.
+func TestInPlatformScopeJoinsTheRestoreErrorUnit(t *testing.T) {
+	t.Parallel()
+
+	workErr := errors.New("work failed")
+	restoreErr := errors.New("restore failed")
+	db := &mockDBTX{}
+	db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
+		require.Contains(t, sql, "current_setting")
+		return &mockRow{scanFn: func(dest ...any) error {
+			*mustBe[*string](dest[0]), *mustBe[*string](dest[1]) = "project-ctx", ""
+			return nil
+		}}
+	}
+	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+		if strings.Contains(sql, "set_config('app.platform_scope', $2, true)") {
+			require.Equal(t, []any{"project-ctx", ""}, args)
+			return pgconn.CommandTag{}, restoreErr
+		}
+		return pgconn.NewCommandTag("SELECT 1"), nil
+	}
+
+	err := New(db).inPlatformScope(context.Background(), func() error { return workErr })
+	require.ErrorIs(t, err, workErr)
+	require.ErrorIs(t, err, restoreErr)
 }

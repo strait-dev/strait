@@ -29,7 +29,8 @@ func (safeRetryPgError) SafeToRetry() bool { return true }
 // result is the *pgconn.ConnectError the pgx version in go.mod produces.
 func refusedConnectError(ctx context.Context, t *testing.T) error {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var listener net.ListenConfig
+	ln, err := listener.Listen(ctx, "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close())
@@ -43,8 +44,9 @@ func refusedConnectError(ctx context.Context, t *testing.T) error {
 
 // TestIsRetryablePostgresError_PgxClassification pins how the classifier reads
 // real pgx errors. pgx 5.13 made pgconn.SafeToRetry unwrap with errors.As, so a
-// wrapped error that reports SafeToRetry is retryable; a connect error, which
-// does not report it, is not.
+// wrapped error that reports SafeToRetry is retryable. A connect error does not
+// report it, but nothing was sent, so it is retried too unless the caller gave
+// up or the server answered with a reason that will not pass.
 func TestIsRetryablePostgresError_PgxClassification(t *testing.T) {
 	t.Parallel()
 
@@ -62,7 +64,11 @@ func TestIsRetryablePostgresError_PgxClassification(t *testing.T) {
 		{name: "deadlock wrapped", err: fmt.Errorf("claim run: %w", &pgconn.PgError{Code: "40P01"}), want: true},
 		{name: "connection exception class", err: &pgconn.PgError{Code: "08006"}, want: true},
 		{name: "unique violation", err: &pgconn.PgError{Code: "23505"}, want: false},
-		{name: "connect refused", err: refusedConnectError(context.Background(), t), want: false},
+		{name: "DUR-102 disk full", err: &pgconn.PgError{Code: "53100"}, want: true},
+		{name: "DUR-074 out of shared memory", err: fmt.Errorf("move runs: %w", &pgconn.PgError{Code: "53200"}), want: true},
+		{name: "DUR-072 the server is shutting down", err: &pgconn.PgError{Code: "57P01"}, want: true},
+		{name: "DUR-072 the server crashed", err: &pgconn.PgError{Code: "57P02"}, want: true},
+		{name: "DUR-072 connect refused", err: fmt.Errorf("move runs: %w", refusedConnectError(context.Background(), t)), want: true},
 		{name: "connect with a canceled context", err: refusedConnectError(canceled, t), want: false},
 		{name: "plain context cancel", err: context.Canceled, want: false},
 		{name: "plain deadline exceeded", err: context.DeadlineExceeded, want: true},

@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 // Integration tests for the Stream* export iterators, which had zero
@@ -24,7 +25,7 @@ func TestStreamJobs_CallbackPerRow(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-jobs-" + newID()
+	projectID := testutil.ID("proj-stream-jobs-" + newID())
 	const want = 5
 	created := make(map[string]bool, want)
 	for range want {
@@ -33,8 +34,8 @@ func TestStreamJobs_CallbackPerRow(t *testing.T) {
 	}
 
 	var streamed []string
-	require.NoError(t, q.StreamJobs(ctx,
-		projectID,
+	require.NoError(t, q.StreamJobsScoped(ctx,
+		scopedProject(projectID),
 		func(j *domain.Job) error {
 			streamed = append(streamed,
 				j.ID)
@@ -47,7 +48,6 @@ func TestStreamJobs_CallbackPerRow(t *testing.T) {
 
 	for _, id := range streamed {
 		require.True(t, created[id])
-
 	}
 }
 
@@ -56,7 +56,7 @@ func TestStreamJobs_OrderedByCreatedAtAsc(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-jobs-order-" + newID()
+	projectID := testutil.ID("proj-stream-jobs-order-" + newID())
 	// Create jobs in sequence. DEFAULT created_at = NOW() is monotonic
 	// on the same DB connection, so insertion order == creation order.
 	firstID := mustCreateJob(t, ctx, q, projectID).ID
@@ -64,8 +64,8 @@ func TestStreamJobs_OrderedByCreatedAtAsc(t *testing.T) {
 	thirdID := mustCreateJob(t, ctx, q, projectID).ID
 
 	var order []string
-	require.NoError(t, q.StreamJobs(ctx,
-		projectID,
+	require.NoError(t, q.StreamJobsScoped(ctx,
+		scopedProject(projectID),
 		func(j *domain.Job) error {
 			order = append(order, j.
 				ID)
@@ -76,49 +76,47 @@ func TestStreamJobs_OrderedByCreatedAtAsc(t *testing.T) {
 		order[1] != secondID ||
 		order[2] !=
 			thirdID)
-
 }
 
-func TestStreamJobs_CallbackError_StopsIteration(t *testing.T) {
+func TestStreamJobs_CallbackError_StopsIteration_BUN022(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-jobs-err-" + newID()
+	projectID := testutil.ID("proj-stream-jobs-err-" + newID())
 	for range 5 {
 		mustCreateJob(t, ctx, q, projectID)
 	}
 
 	sentinel := errors.New("stop at 3")
 	visited := 0
-	err := q.StreamJobs(ctx, projectID, func(_ *domain.Job) error {
+	err := q.StreamJobsScoped(ctx, scopedProject(projectID), func(_ *domain.Job) error {
 		visited++
 		if visited == 3 {
 			return sentinel
 		}
 		return nil
 	})
-	require.True(t, errors.Is(err, sentinel))
-	require.EqualValues(t, 3, visited)
-
+	require.ErrorIs(t, err, sentinel)
+	require.Equal(t, 3, visited)
 }
 
-func TestStreamJobs_EmptyProject_NoCallback(t *testing.T) {
+func TestStreamJobs_EmptyProject_NoCallback_BUN023(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	called := false
-	require.NoError(t, q.StreamJobs(ctx,
-		"proj-empty-"+
-			newID(), func(
+	require.NoError(t, q.StreamJobsScoped(ctx,
+		scopedProject(testutil.ID("proj-empty-"+
+			newID())), func(
 			_ *domain.
-				Job) error {
+				Job,
+		) error {
 			called = true
 			return nil
 		}))
 	require.False(t, called)
-
 }
 
 // StreamRuns: time-window filtering + boundary inclusivity
@@ -128,13 +126,13 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-runs-" + newID()
+	projectID := testutil.ID("proj-stream-runs-" + newID())
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	// Create three runs. Their created_at timestamps come from Postgres
 	// NOW() at insert time. We then fetch them back to get the exact
 	// timestamps for boundary calculations.
-	var runIDs []string
+	runIDs := make([]string, 0, 3)
 	for range 3 {
 		r := baseRun(job, newID())
 		require.NoError(t, q.CreateRun(ctx,
@@ -151,15 +149,14 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 	// the middle run. The query uses created_at >= $2 AND created_at <= $3
 	// so both ends are inclusive.
 	var visited []string
-	require.NoError(t, q.StreamRuns(ctx,
-		projectID,
+	require.NoError(t, q.StreamRunsScoped(ctx,
+		scopedProject(projectID),
 		middle.
 			CreatedAt,
 		middle.
 			CreatedAt,
 		func(r *domain.JobRun) error {
-			visited =
-				append(visited, r.ID)
+			visited = append(visited, r.ID)
 			return nil
 		}))
 	require.False(t, len(visited) !=
@@ -168,20 +165,20 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 
 	// Wide window returns all three.
 	visited = nil
-	require.NoError(t, q.StreamRuns(ctx,
-		projectID,
+	require.NoError(t, q.StreamRunsScoped(ctx,
+		scopedProject(projectID),
 		middle.
 			CreatedAt.
 			Add(-time.
 				Hour), middle.CreatedAt.Add(time.Hour), func(r *domain.
-			JobRun) error {
+			JobRun,
+		) error {
 			visited = append(visited, r.ID)
 			return nil
 		}))
 	require.Len(t, visited,
 
 		3)
-
 }
 
 func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
@@ -189,18 +186,17 @@ func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-runs-err-" + newID()
+	projectID := testutil.ID("proj-stream-runs-err-" + newID())
 	job := mustCreateJob(t, ctx, q, projectID)
 	for range 5 {
 		r := baseRun(job, newID())
 		require.NoError(t, q.CreateRun(ctx,
 			r))
-
 	}
 
 	sentinel := errors.New("boom")
 	visited := 0
-	err := q.StreamRuns(ctx, projectID,
+	err := q.StreamRunsScoped(ctx, scopedProject(projectID),
 		time.Now().Add(-time.Hour), time.Now().Add(time.Hour),
 		func(_ *domain.JobRun) error {
 			visited++
@@ -209,9 +205,8 @@ func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
 			}
 			return nil
 		})
-	require.True(t, errors.Is(err, sentinel))
-	require.EqualValues(t, 2, visited)
-
+	require.ErrorIs(t, err, sentinel)
+	require.Equal(t, 2, visited)
 }
 
 // StreamWorkflows: callback iteration sanity
@@ -221,12 +216,12 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-stream-wf-" + newID()
+	projectID := testutil.ID("proj-stream-wf-" + newID())
 	const want = 3
 	created := make(map[string]bool, want)
 	for i := range want {
 		wf := &domain.Workflow{
-			ID:        "wf-" + newID(),
+			ID:        testutil.ID("wf-" + newID()),
 			ProjectID: projectID,
 			Name:      "wf-" + newID(),
 			Slug:      "wf-slug-" + newID(),
@@ -239,9 +234,10 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 	}
 
 	var visited []string
-	require.NoError(t, q.StreamWorkflows(ctx, projectID,
+	require.NoError(t, q.StreamWorkflowsScoped(ctx, scopedProject(projectID),
 		func(w *domain.
-			Workflow) error {
+			Workflow,
+		) error {
 			visited = append(visited, w.ID)
 			return nil
 		}))
@@ -251,7 +247,6 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 
 	for _, id := range visited {
 		require.True(t, created[id])
-
 	}
 }
 
@@ -267,35 +262,32 @@ func TestCountProjectsByOrg_CrossOrgIsolation(t *testing.T) {
 
 	for i := range 3 {
 		p := &domain.Project{
-			ID:    "proj-a-" + newID(),
+			ID:    testutil.ID("proj-a-" + newID()),
 			Name:  "A-" + string(rune('0'+i)),
 			OrgID: orgA,
 		}
 		require.NoError(t, q.CreateProject(ctx, p))
-
 	}
 	for range 2 {
 		p := &domain.Project{
-			ID:    "proj-b-" + newID(),
+			ID:    testutil.ID("proj-b-" + newID()),
 			Name:  "B",
 			OrgID: orgB,
 		}
 		require.NoError(t, q.CreateProject(ctx, p))
-
 	}
 
-	countA, err := q.CountProjectsByOrg(ctx, orgA)
+	countA, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgA))
 	require.NoError(t, err)
-	require.EqualValues(t, 3, countA)
+	require.Equal(t, 3, countA)
 
-	countB, err := q.CountProjectsByOrg(ctx, orgB)
+	countB, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgB))
 	require.NoError(t, err)
-	require.EqualValues(t, 2, countB)
+	require.Equal(t, 2, countB)
 
-	countEmpty, err := q.CountProjectsByOrg(ctx, "org-empty-"+newID())
+	countEmpty, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, "org-empty-"+newID()))
 	require.NoError(t, err)
-	require.EqualValues(t, 0, countEmpty)
-
+	require.Equal(t, 0, countEmpty)
 }
 
 func TestCountProjectsByOrg_SoftDeletedExcluded(t *testing.T) {
@@ -305,10 +297,10 @@ func TestCountProjectsByOrg_SoftDeletedExcluded(t *testing.T) {
 
 	orgID := "org-soft-" + newID()
 
-	alive := &domain.Project{ID: "proj-alive-" + newID(), Name: "alive", OrgID: orgID}
+	alive := &domain.Project{ID: testutil.ID("proj-alive-" + newID()), Name: "alive", OrgID: orgID}
 	require.NoError(t, q.CreateProject(ctx, alive))
 
-	dead := &domain.Project{ID: "proj-dead-" + newID(), Name: "dead", OrgID: orgID}
+	dead := &domain.Project{ID: testutil.ID("proj-dead-" + newID()), Name: "dead", OrgID: orgID}
 	require.NoError(t, q.CreateProject(ctx, dead))
 
 	if _, err := testDB.Pool.Exec(ctx,
@@ -319,10 +311,9 @@ func TestCountProjectsByOrg_SoftDeletedExcluded(t *testing.T) {
 			"soft-delete: %v", err)
 	}
 
-	count, err := q.CountProjectsByOrg(ctx, orgID)
+	count, err := q.CountProjectsByOrg(ctx, scopedOrg(ctx, q, orgID))
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 // GetLogDrain cross-tenant guard
@@ -332,11 +323,11 @@ func TestGetLogDrain_WrongProject_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-get-drain-a-" + newID()
-	projB := "proj-get-drain-b-" + newID()
+	projA := testutil.ID("proj-get-drain-a-" + newID())
+	projB := testutil.ID("proj-get-drain-b-" + newID())
 
 	drain := &domain.LogDrain{
-		ID:          "drain-" + newID(),
+		ID:          testutil.ID("drain-" + newID()),
 		ProjectID:   projA,
 		Name:        "drain-name",
 		DrainType:   "http",
@@ -347,7 +338,7 @@ func TestGetLogDrain_WrongProject_NotFound(t *testing.T) {
 	require.NoError(t, q.CreateLogDrain(ctx, drain))
 
 	// Correct project can fetch it.
-	got, err := q.GetLogDrain(ctx, drain.ID, projA)
+	got, err := q.GetLogDrainScoped(ctx, scopedProject(projA), drain.ID)
 	require.NoError(t, err)
 	require.Equal(t, drain.
 		ID,
@@ -355,7 +346,7 @@ func TestGetLogDrain_WrongProject_NotFound(t *testing.T) {
 	)
 
 	// Wrong project returns not-found.
-	if _, err := q.GetLogDrain(ctx, drain.ID, projB); !errors.Is(err, store.ErrLogDrainNotFound) {
+	if _, err := q.GetLogDrainScoped(ctx, scopedProject(projB), drain.ID); !errors.Is(err, store.ErrLogDrainNotFound) {
 		require.Failf(t, "test failure",
 
 			"cross-tenant GetLogDrain: err = %v, want ErrLogDrainNotFound", err)

@@ -228,17 +228,15 @@ func parseKey(key string) ([]byte, error) {
 	}
 
 	// Try base64 decoding (standard or URL-safe, with or without padding).
-	if decoded, err := base64.StdEncoding.DecodeString(key); err == nil && len(decoded) == 32 {
-		return decoded, nil
-	}
-	if decoded, err := base64.RawStdEncoding.DecodeString(key); err == nil && len(decoded) == 32 {
-		return decoded, nil
-	}
-	if decoded, err := base64.URLEncoding.DecodeString(key); err == nil && len(decoded) == 32 {
-		return decoded, nil
-	}
-	if decoded, err := base64.RawURLEncoding.DecodeString(key); err == nil && len(decoded) == 32 {
-		return decoded, nil
+	for _, encoding := range []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+	} {
+		if decoded, err := encoding.DecodeString(key); err == nil && len(decoded) == 32 {
+			return decoded, nil
+		}
 	}
 
 	return nil, errInvalidKeyLength

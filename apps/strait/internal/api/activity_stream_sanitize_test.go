@@ -6,10 +6,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestStripSSENewlines is the regression guard for SSE frame injection: CR/LF
+// TestStripSSENewlines_EVT212 is the regression guard for SSE frame injection: CR/LF
 // bytes in a payload must be removed so a crafted message cannot inject extra
 // data:/event: lines into the stream.
-func TestStripSSENewlines(t *testing.T) {
+func TestStripSSENewlines_EVT212(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
 		`{"a":1}`:                   `{"a":1}`,

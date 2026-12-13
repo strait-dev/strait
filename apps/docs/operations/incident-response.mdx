@@ -35,7 +35,7 @@ curl -sS "$STRAIT_BASE_URL/health/ready" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
 ```
 
-Expected result: readiness identifies unhealthy subsystems such as PostgreSQL, Redis, Sequin, migrations, queue depth, or worker pool.
+Expected result: readiness identifies unhealthy subsystems such as PostgreSQL, Redis, migrations, queue depth, or worker pool.
 
 ## 3. Stop the Bleed
 
@@ -65,6 +65,8 @@ Capture:
 - representative logs
 
 For run-specific issues, generate a [debug bundle](/concepts/debug-bundles).
+
+If a server was killed or PostgreSQL crashed, read [What a Crash Can Lose](/operations/crash-data-loss) to know which records can be missing.
 
 ## 5. Recover Work
 
@@ -104,3 +106,4 @@ Record:
 - [Database Saturation](/operations/database-saturation)
 - [Worker Fleet Scaling](/operations/worker-fleet-scaling)
 - [Webhook Delivery Backlog](/operations/webhook-delivery-backlog)
+- [Job Chain Backlog](/operations/job-chain-backlog)

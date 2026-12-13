@@ -29,14 +29,14 @@ func TestAuditSchemaGeneratedIsFresh(t *testing.T) {
 		t.Skipf("repo root not found: %v", err)
 	}
 
-	cmd := exec.Command("go", "run", "./cmd/gen-audit-schema")
+	cmd := exec.CommandContext(t.Context(), "go", "run", "./cmd/gen-audit-schema")
 	cmd.Dir = repoRoot
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	require.NoError(t, cmd.Run())
 
-	committedPath := filepath.Join(repoRoot, "internal/api/audit_schema_generated.json")
+	committedPath := filepath.Join(repoRoot, "internal", "api", "audit_schema_generated.json")
 	committed, err := os.ReadFile(committedPath)
 	require.NoError(t, err)
 
@@ -45,7 +45,7 @@ func TestAuditSchemaGeneratedIsFresh(t *testing.T) {
 	committed = bytes.TrimRight(committed, "\n")
 
 	// Parse both into any and compare via re-encoding to avoid
-	// key-ordering false positives (Go maps may reorder on marshal —
+	// key-ordering false positives (Go maps may reorder on marshal;
 	// the generator already sorts action keys, so this is belt-and-
 	// braces).
 	var g, c any
@@ -56,8 +56,8 @@ func TestAuditSchemaGeneratedIsFresh(t *testing.T) {
 		committed,
 		&c))
 
-	gBytes, _ := json.Marshal(g)
-	cBytes, _ := json.Marshal(c)
+	gBytes := mustJSONBytes(t, g)
+	cBytes := mustJSONBytes(t, c)
 	assert.True(t, bytes.Equal(gBytes,
 
 		cBytes))

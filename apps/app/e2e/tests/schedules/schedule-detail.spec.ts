@@ -7,6 +7,11 @@ let data: TestDataFactory;
 let scheduleId: string;
 let scheduleName: string;
 
+import {
+  expectNotFoundOnLoad,
+  expectNotFoundOnNavigation,
+} from "../../support/not-found";
+
 test.describe("Schedule detail page", () => {
   test.describe.configure({ timeout: 120_000 });
   test.setTimeout(120_000);
@@ -80,14 +85,23 @@ test.describe("Schedule detail page", () => {
     await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   });
 
-  test("shows not-found state for invalid schedule IDs", async ({ page }) => {
-    await page.goto("/app/schedules/not-a-real-schedule", {
-      waitUntil: "domcontentloaded",
-    });
+  test("REST-264 shows not-found state for invalid schedule IDs", async ({
+    page,
+  }) => {
+    await expectNotFoundOnLoad(
+      page,
+      "/app/schedules/not-a-real-schedule",
+      "Schedule not found"
+    );
+  });
 
-    await expect(page.locator("main")).toBeVisible();
-    await expect(
-      page.getByText(/not found|couldn't find|error/i)
-    ).toBeVisible();
+  test("REST-264 shows not-found state on a client navigation", async ({
+    page,
+  }) => {
+    await expectNotFoundOnNavigation(page, {
+      from: "/app/schedules",
+      path: "/app/schedules/not-a-real-schedule",
+      title: "Schedule not found",
+    });
   });
 });

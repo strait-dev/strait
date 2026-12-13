@@ -1,7 +1,7 @@
 package errors
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 
 	"github.com/sourcegraph/conc"
@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var errSentinel = fmt.Errorf("sentinel")
+var errSentinel = errors.New("sentinel")
 
 type myErr struct{ Code int }
 

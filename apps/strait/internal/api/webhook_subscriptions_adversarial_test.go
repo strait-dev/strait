@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestWebhookSubscriptions_RunsWriteScopeCannotCreateSubscription(t *testing.T) {
+func TestWebhookSubscriptions_RunsWriteScopeCannotCreateSubscription_EVT080(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -30,7 +30,7 @@ func TestWebhookSubscriptions_RunsWriteScopeCannotCreateSubscription(t *testing.
 
 	body := `{"project_id":"proj-1","webhook_url":"https://example.com/hook","event_types":["run.completed"],"secret":"secret"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer strait_runs_write")
 	r.Header.Set("Content-Type", "application/json")
 
@@ -57,7 +57,7 @@ func TestWebhookSubscriptions_WebhooksWriteScopeCanCreateSubscription(t *testing
 
 	body := `{"project_id":"proj-1","webhook_url":"https://example.com/hook","event_types":["run.completed"],"secret":"secret"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer strait_webhooks_write")
 	r.Header.Set("Content-Type", "application/json")
 
@@ -79,7 +79,7 @@ func TestWebhookTest_RunsWriteScopeCannotTestWebhook(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
 	r.Header.Set("Authorization", "Bearer strait_runs_write")
 	r.Header.Set("Content-Type", "application/json")
 
@@ -99,7 +99,7 @@ func TestWebhookTest_WebhooksWriteScopeReachesValidation(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
 	r.Header.Set("Authorization", "Bearer strait_webhooks_write")
 	r.Header.Set("Content-Type", "application/json")
 
@@ -133,9 +133,9 @@ func postWebhookSub(t *testing.T, body string) *httptest.ResponseRecorder {
 	return w
 }
 
-// TestWebhookSub_LocalhostURL verifies that http://localhost is rejected as a
+// TestWebhookSub_LocalhostURL_EVT073 verifies that http://localhost is rejected as a
 // webhook URL to prevent SSRF against the loopback interface.
-func TestWebhookSub_LocalhostURL(t *testing.T) {
+func TestWebhookSub_LocalhostURL_EVT073(t *testing.T) {
 	t.Parallel()
 
 	w := postWebhookSub(t, `{
@@ -186,7 +186,7 @@ func TestWebhookSub_MetadataURL(t *testing.T) {
 		w.Code, 400)
 }
 
-func TestWebhookSub_DNSPrivateURL(t *testing.T) {
+func TestWebhookSub_DNSPrivateURL_EVT074(t *testing.T) {
 	t.Parallel()
 
 	w := postWebhookSub(t, `{
@@ -199,7 +199,7 @@ func TestWebhookSub_DNSPrivateURL(t *testing.T) {
 		w.Code, 400)
 }
 
-func TestWebhookSub_RequireTLSRejectsHTTP(t *testing.T) {
+func TestWebhookSub_RequireTLSRejectsHTTP_EVT075(t *testing.T) {
 	t.Parallel()
 
 	store := webhookSubStore()
@@ -278,7 +278,7 @@ func TestWebhookSub_InvalidEventType(t *testing.T) {
 
 // TestWebhookSub_ClientSecretIgnored verifies that a client-supplied secret
 // is ignored: the server always generates the signing secret. Any value the
-// caller sends — empty, weak, strong — is dropped on the floor.
+// caller sends (empty, weak, strong) is dropped on the floor.
 func TestWebhookSub_ClientSecretIgnored(t *testing.T) {
 	t.Parallel()
 
@@ -328,7 +328,7 @@ func FuzzWebhookSubURL(f *testing.F) {
 
 		srv := newTestServer(t, webhookSubStore(), &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
 		r.Header.Set("X-Internal-Secret", "test-secret-value")
 		r.Header.Set("Content-Type", "application/json")
 		srv.ServeHTTP(w, r)

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/pubsub"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/pubsub"
 )
 
 type memoryBusPublisher struct {
@@ -386,13 +386,18 @@ func TestBusReadinessGuards(t *testing.T) {
 	require.True(t, bus.canSubscribe(registry))
 }
 
+// A node that cannot subscribe keeps serving and keeps trying until shutdown.
 func TestBus_SubscribeFailureFailsOpen(t *testing.T) {
 	t.Parallel()
 
 	publisher := newMemoryBusPublisher()
 	publisher.subscribeErr = errors.New("redis down")
 	bus := NewBus(publisher, BusConfig{Origin: "node-a"})
-	require.NoError(t, bus.Run(t.Context(), NewRegistry(RegistryConfig{Origin: "node-a"})))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+
+	require.NoError(t, bus.Run(ctx, NewRegistry(RegistryConfig{Origin: "node-a"})))
+	require.Error(t, ctx.Err(), "Run returned while the node was still up")
 }
 
 func TestBus_ClosedSubscriptionStopsWithoutPanic(t *testing.T) {
@@ -402,7 +407,11 @@ func TestBus_ClosedSubscriptionStopsWithoutPanic(t *testing.T) {
 	close(ch)
 	publisher := &closedSubPublisher{sub: pubsub.NewSubscription(ch, func() {})}
 	bus := NewBus(publisher, BusConfig{Origin: "node-a"})
-	require.NoError(t, bus.Run(t.Context(), NewRegistry(RegistryConfig{Origin: "node-a"})))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+
+	require.NoError(t, bus.Run(ctx, NewRegistry(RegistryConfig{Origin: "node-a"})))
+	require.Error(t, ctx.Err(), "Run returned while the node was still up")
 }
 
 type closedSubPublisher struct {

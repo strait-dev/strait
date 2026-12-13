@@ -12,8 +12,14 @@ import (
 	"strait/internal/domain"
 )
 
+// The most entries each step adds to a run's metadata.
+const (
+	sentryMetadataEntries = 7
+	traceHeaderEntries    = 4
+)
+
 func sentryRunMetadata(ctx context.Context, route string, metadata map[string]string) map[string]string {
-	metadata = copyStringMapWithCapacity(metadata, 7)
+	metadata = copyStringMapWithCapacity(metadata, sentryMetadataEntries)
 	if actorType := actorTypeFromContext(ctx); actorType != "" {
 		metadata[domain.RunMetadataSentryActorType] = actorType
 	}
@@ -63,7 +69,7 @@ func applyRunTraceHeaderMetadata(metadata map[string]string, traceparent, traces
 	if traceparent == "" && tracestate == "" && sentryTrace == "" && baggage == "" {
 		return metadata
 	}
-	metadata = copyStringMapWithCapacity(metadata, 4)
+	metadata = copyStringMapWithCapacity(metadata, traceHeaderEntries)
 	if traceparent != "" {
 		metadata[domain.RunMetadataTraceParent] = truncateTraceHeader(traceparent, maxTraceparentLen)
 		if tracestate != "" {

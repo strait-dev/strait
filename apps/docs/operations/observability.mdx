@@ -3,7 +3,7 @@ title: Observability
 description: Metrics, traces, profiling, error reporting, and the Sentry tag taxonomy Strait emits.
 ---
 
-Strait exposes the same telemetry surface in both editions: Prometheus metrics, OpenTelemetry traces, Pyroscope profiling, and Sentry error reporting. Each is opt-in via environment variables. Nothing is uploaded anywhere unless you configure an endpoint.
+Strait exposes a single telemetry surface: Prometheus metrics, OpenTelemetry traces, Pyroscope profiling, and Sentry error reporting. Each is opt-in via environment variables. Nothing is uploaded anywhere unless you configure an endpoint.
 
 ## Prometheus metrics
 
@@ -26,13 +26,41 @@ Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
+### Renamed and removed series
+
+Release note: several series are now exported under their declared names, so queries written against the old names return no data. Update your own rules and dashboards when you upgrade. The ones shipped in `apps/strait/monitoring/` already use the new names.
+
+Gauges lost the `_ratio` suffix. For example, `strait_queue_depth_ratio` is now `strait_queue_depth`. This applies to:
+
+| Area | Series, under the new name |
+| --- | --- |
+| Queue | `strait_queue_depth`, `strait_queue_depth_per_job`, `strait_dlq_depth`, `strait_queue_backpressure_tokens_available`, `strait_queue_pgque_consumer_lag_ticks`, `strait_queue_index_dead_items` |
+| Workers | `strait_worker_pool_active`, `strait_worker_pool_idle`, `strait_worker_pool_running`, `strait_worker_pool_waiting` |
+| Database and Redis | `strait_db_pool_acquired`, `strait_db_pool_idle`, `strait_db_pool_total`, `strait_db_pool_wait_count`, `strait_db_idle_in_txn_count`, `strait_db_oldest_xmin_age_txids`, `strait_db_stale_replication_slots`, `strait_redis_pool_active` |
+| Delivery and export | `strait_webhook_backlog_depth`, `strait_clickhouse_exporter_pending` |
+| Audit | `strait_audit_siem_breaker_state`, `strait_audit_drainer_queue_depth`, `strait_audit_drainer_queue_capacity` |
+
+The two execution trace histograms lost the `_milliseconds` suffix and now record seconds instead of milliseconds, so divide any threshold on them by 1000:
+
+- `strait_execution_trace_dispatch_duration_seconds`
+- `strait_execution_trace_queue_wait_duration_seconds`
+
+Other changes to account for:
+
+- `strait_webhook_circuit_breaker_state_ratio` is removed. `strait_webhook_circuit_breaker_endpoints{state}` counts the endpoints on a node whose breaker is `open` or `half_open`. The endpoint host is in the delivery logs, not on a label.
+- `strait_queue_backpressure_tokens_available` is the lowest balance across all projects.
+- `strait_dispatch_duration_seconds`, `strait_queue_visibility_timeout_expirations_total`, `strait_queue_concurrency_utilization`, and `strait_endpoint_health_score` are removed. None of them was ever recorded. Use `strait_worker_dispatch_duration_seconds` for dispatch latency and `strait_queue_heartbeat_reclaims_total` for runs taken from a worker that went quiet.
+- `strait_queue_dequeue_scan_rows`, `strait_queue_masked_rows_pending`, `strait_analytics_query_duration_seconds`, `strait_bulk_operations_total`, and `strait_bulk_items_processed_total` are removed. None of them was ever recorded. Request traces, which are named by route, show each analytics and bulk call.
+- `strait_queue_notify_degraded_duration_seconds` and `strait_notification_delivery_failures_total` were declared before and are now recorded.
+- No metric carries a project, job, run, workflow, step, or webhook host label. Use traces and logs to find the one behind a series.
+
 ## OpenTelemetry traces
 
 | Variable | Purpose |
 | --- | --- |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP endpoint for traces and logs. |
-| `OTLP_METRIC_ENDPOINT` | OTLP endpoint for metrics, if different from the trace endpoint. |
-| `OTLP_METRIC_ENABLED` | Enable OTLP metric export. Defaults to `false`. |
+| `OTLP_METRIC_ENDPOINT` | Reserved. Metrics are not pushed over OTLP; scrape `/metrics` instead. |
+| `OTLP_METRIC_ENABLED` | Reserved. Has no effect. |
 
 Strait emits one span per HTTP request, per dequeued run, and per workflow step. Spans propagate `trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be followed into the others.
 
@@ -51,7 +79,7 @@ curl "http://localhost:8080/debug/pprof/goroutine" \
   -H "X-Internal-Secret: $INTERNAL_SECRET"
 ```
 
-Set `STRAIT_PROFILING_SECRET` to require a profiling-specific secret instead of `INTERNAL_SECRET`. Set `STRAIT_PROFILING_ALLOWED_CIDRS` to restrict profiling access to specific scraper networks. The startup log reports whether a separate secret and CIDR allowlist are configured, but it does not log secret or CIDR values.
+`STRAIT_PROFILING_SECRET` is required, with at least 16 characters, when `STRAIT_PROFILING_ENABLED=true`: start fails without it. Callers present it instead of `INTERNAL_SECRET`. Set `STRAIT_PROFILING_ALLOWED_CIDRS` to restrict profiling access to specific scraper networks. The startup log reports whether a separate secret and CIDR allowlist are configured, but it does not log secret or CIDR values.
 
 By default, pprof is exposed on the API listener when `STRAIT_PROFILING_ENABLED=true`. To move pprof to a local management listener, set:
 
@@ -97,8 +125,7 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 
 | Tag | Source | Cardinality | Notes |
 | --- | --- | --- | --- |
-| `edition` | Process | Low | `community` or `cloud`. |
-| `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `workflow`, `scheduler`, `billing`, `webhook`, `cdc`, `logdrain`, or `unknown`. |
+| `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `workflow`, `scheduler`, `webhook`, `events`, `logdrain`, or `unknown`. |
 | `mode` | Process config | Low | `api`, `worker`, `all`, or `unknown`. |
 | `region` | Process config | Low | Deployment region. Defaults to `unknown` when unset. |
 | `version` | Build metadata | Low | Binary or release version. Defaults to `unknown` when unset. |
@@ -122,7 +149,7 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | `step_id` | Domain | Identifier | Workflow step identifier when available. |
 | `delivery_id` | Webhooks | Identifier | Webhook delivery identifier. |
 | `attempt` | Domain | Low | Retry or run attempt number. |
-| `error_class` | Capture path | Low | Normalized class such as `server`, `timeout`, or `network`. |
+| `failure_reason` | Capture path | Low | Why an attempt or run failed, such as `job_error`, `unreachable`, or `system_error`. |
 
 New Sentry capture paths should use the typed helpers in `internal/telemetry/sentry_tags.go` instead of introducing free-form tag keys.
 

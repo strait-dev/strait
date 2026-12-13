@@ -5,8 +5,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-
-	"strait/internal/billing"
 )
 
 const maxApprovalStatsRange = 90 * 24 * time.Hour
@@ -23,10 +21,6 @@ type ApprovalStatsOutput struct {
 func (s *Server) handleGetApprovalStats(ctx context.Context, input *ApprovalStatsInput) (*ApprovalStatsOutput, error) {
 	projectID := projectIDFromContext(ctx)
 
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureApprovalGates, "Approval gates"); err != nil {
-		return nil, err
-	}
-
 	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
 	if err != nil {
 		return nil, err
@@ -39,9 +33,17 @@ func (s *Server) handleGetApprovalStats(ctx context.Context, input *ApprovalStat
 		return nil, huma.Error400BadRequest("time range must not exceed 90 days")
 	}
 
-	stats, sErr := s.analytics().GetApprovalStats(ctx, projectID, from, to)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	analytics, err := s.requireCostRollups()
+	if err != nil {
+		return nil, err
+	}
+	stats, sErr := analytics.GetApprovalStatsScoped(ctx, scope, from, to)
 	if sErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get approval stats")
+		return nil, internalError("failed to get approval stats", sErr)
 	}
 
 	return &ApprovalStatsOutput{Body: stats}, nil

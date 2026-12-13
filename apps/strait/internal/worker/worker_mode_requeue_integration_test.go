@@ -6,30 +6,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/worker"
-
-	"github.com/stretchr/testify/require"
 )
 
-type noWorkerAvailableDispatcher struct{}
+type noWorkerAvailableDispatcher struct{ closesNothing }
 
-func (noWorkerAvailableDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (any, error) {
+func (noWorkerAvailableDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (*workertask.Result, error) {
 	return nil, errors.Join(errors.New("dispatcher unavailable"), workergrpc.ErrNoWorkerAvailable)
 }
 
-func (noWorkerAvailableDispatcher) ResultStatus(any) string { return "" }
+// closesNothing is for fakes with no worker task to close.
+type closesNothing struct{}
 
-func (noWorkerAvailableDispatcher) ResultError(any) string { return "" }
-
-func (noWorkerAvailableDispatcher) ResultOutput(any) json.RawMessage { return nil }
+func (closesNothing) CompleteWorkerTask(context.Context, *workertask.Result, domain.WorkerTaskStatus) error {
+	return nil
+}
 
 type staticQueueSnapshotter struct {
 	queues []domain.WorkerQueueRef
@@ -40,39 +42,27 @@ func (s staticQueueSnapshotter) SnapshotWorkerQueues() []domain.WorkerQueueRef {
 }
 
 type successfulWorkerDispatcher struct {
+	closesNothing
 	calls atomic.Int32
 }
 
-func (d *successfulWorkerDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (any, error) {
+func (d *successfulWorkerDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (*workertask.Result, error) {
 	d.calls.Add(1)
-	return "ok", nil
-}
-
-func (*successfulWorkerDispatcher) ResultStatus(any) string { return "success" }
-
-func (*successfulWorkerDispatcher) ResultError(any) string { return "" }
-
-func (*successfulWorkerDispatcher) ResultOutput(any) json.RawMessage {
-	return json.RawMessage(`{"ok":true}`)
+	return &workertask.Result{Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)}, nil
 }
 
 type timeoutWorkerDispatcher struct {
+	closesNothing
 	calls         atomic.Int32
 	cancellations atomic.Int32
 }
 
-func (d *timeoutWorkerDispatcher) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (d *timeoutWorkerDispatcher) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	d.calls.Add(1)
 	<-ctx.Done()
 	d.cancellations.Add(1)
 	return nil, ctx.Err()
 }
-
-func (*timeoutWorkerDispatcher) ResultStatus(any) string { return "" }
-
-func (*timeoutWorkerDispatcher) ResultError(any) string { return "" }
-
-func (*timeoutWorkerDispatcher) ResultOutput(any) json.RawMessage { return nil }
 
 func mustCreateWorkerModeJob(t *testing.T, ctx context.Context, st *store.Queries, projectID string) *domain.Job {
 	t.Helper()
@@ -101,7 +91,7 @@ func TestWorkerModePollClaimsAndDispatchesWithWorkerPlane(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateWorkerModeJob(t, ctx, st, "project-worker-mode-dispatch")
+	job := mustCreateWorkerModeJob(t, ctx, st, testutil.ID("project-worker-mode-dispatch"))
 
 	run := &domain.JobRun{
 		ID:            newID(),
@@ -121,7 +111,7 @@ func TestWorkerModePollClaimsAndDispatchesWithWorkerPlane(t *testing.T) {
 		Queue:               q,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		HTTPClient:          &http.Client{Timeout: 5 * time.Second},
+		HTTPClient:          loopbackHTTPClient(),
 		PollInterval:        50 * time.Millisecond,
 		HeartbeatInterval:   50 * time.Millisecond,
 		WebhookMaxAttempts:  1,
@@ -149,7 +139,7 @@ func TestWorkerModePollClaimsAndDispatchesWithWorkerPlane(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status != domain.StatusCompleted {
+		if got.Status != domain.RunStateCompleted {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
@@ -175,7 +165,7 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateWorkerModeJob(t, ctx, st, "project-worker-mode-requeue")
+	job := mustCreateWorkerModeJob(t, ctx, st, testutil.ID("project-worker-mode-requeue"))
 
 	run := &domain.JobRun{
 		ID:            newID(),
@@ -194,7 +184,7 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 		Queue:               pgQueue,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		HTTPClient:          &http.Client{Timeout: 5 * time.Second},
+		HTTPClient:          loopbackHTTPClient(),
 		PollInterval:        50 * time.Millisecond,
 		HeartbeatInterval:   50 * time.Millisecond,
 		WebhookMaxAttempts:  1,
@@ -221,7 +211,7 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status != domain.StatusQueued {
+		if got.Status != domain.RunStateQueued {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
@@ -233,25 +223,23 @@ func TestWorkerModeNoWorkerAvailableRequeuesWithCleanQueuedFields(t *testing.T) 
 			nil)
 		require.False(t, got.Error !=
 			"" ||
-			got.ErrorClass !=
-				"")
+			got.FailureReason != "")
 
 		cancel()
 		return
 	}
 }
 
-func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
+func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues_DISP108(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t)
 	mustCleanEnv(t, ctx)
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateWorkerModeJob(t, ctx, st, "project-worker-mode-timeout")
+	job := mustCreateWorkerModeJob(t, ctx, st, testutil.ID("project-worker-mode-timeout"))
 	job.TimeoutSecs = 1
-	require.NoError(t, st.UpdateJob(ctx,
-		job))
+	require.NoError(t, st.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job))
 
 	run := &domain.JobRun{
 		ID:            newID(),
@@ -271,7 +259,7 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 		Queue:               q,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		HTTPClient:          &http.Client{Timeout: 5 * time.Second},
+		HTTPClient:          loopbackHTTPClient(),
 		PollInterval:        50 * time.Millisecond,
 		HeartbeatInterval:   50 * time.Millisecond,
 		WebhookMaxAttempts:  1,
@@ -289,7 +277,7 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 	go exec.Run(execCtx)
 
 	deadline := time.After(8 * time.Second)
-	lastStatus := domain.RunStatus("")
+	lastStatus := domain.RunStateName("")
 	lastAttempt := 0
 	lastError := ""
 	for {
@@ -310,7 +298,7 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 		lastStatus = got.Status
 		lastAttempt = got.Attempt
 		lastError = got.Error
-		if got.Status == domain.StatusQueued && got.Attempt == 2 {
+		if got.Status == domain.RunStateQueued && got.Attempt == 2 {
 			if got.Error != "execution timed out" {
 				time.Sleep(50 * time.Millisecond)
 				continue
@@ -321,16 +309,10 @@ func TestWorkerModeDispatchHonorsJobTimeoutAndRequeues(t *testing.T) {
 				cancellations.
 				Load())
 
-			// Retry schedule lives in the job_retries side table now;
-			// job_runs.next_retry_at is no longer written by the worker.
 			var nextRetryAt *time.Time
 			require.NoError(t, env.DB.
 				Pool.QueryRow(ctx,
-				`SELECT next_retry_at
-				 FROM job_retries
-				 WHERE run_id = $1 AND cleared = FALSE
-				 ORDER BY id DESC
-				 LIMIT 1`,
+				`SELECT next_retry_at FROM runs WHERE id = $1`,
 
 				run.ID).Scan(&nextRetryAt))
 			require.NotNil(t, nextRetryAt)

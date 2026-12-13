@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package workflow
 
 import (
@@ -9,9 +10,9 @@ import (
 	"sort"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // prefetchStepOutputs tests.
@@ -61,7 +62,7 @@ func TestPrefetchStepOutputs_BatchesAllDeps(t *testing.T) {
 			capturedRefs = refs
 			out := make(map[string]json.RawMessage, len(refs))
 			for _, r := range refs {
-				out[r] = json.RawMessage(fmt.Sprintf(`{"ref":"%s"}`, r))
+				out[r] = json.RawMessage(fmt.Sprintf(`{"ref":%q}`, r))
 			}
 			return out, nil
 		},
@@ -79,7 +80,7 @@ func TestPrefetchStepOutputs_BatchesAllDeps(t *testing.T) {
 		{ID: "sr-c", StepRef: "step-c", Status: domain.StepPending, DepsCompleted: 2, DepsRequired: 2},
 	}
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runnableStepRuns, stepByRef)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runnableStepRuns, stepByRef)
 	require.NoError(t,
 		err)
 	require.Equal(t, 1,
@@ -125,7 +126,7 @@ func TestPrefetchStepOutputs_NoDeps_ReturnsNil(t *testing.T) {
 		{ID: "sr-b", StepRef: "step-b", Status: domain.StepPending},
 	}
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runnableStepRuns, stepByRef)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runnableStepRuns, stepByRef)
 	require.NoError(t,
 		err)
 	require.Nil(t, outputs)
@@ -165,7 +166,7 @@ func TestPrefetchStepOutputs_SkipsTerminalAndRunning(t *testing.T) {
 		{ID: "sr-4", StepRef: "pending-step", Status: domain.StepPending},
 	}
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runnableStepRuns, stepByRef)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runnableStepRuns, stepByRef)
 	require.NoError(t,
 		err)
 	require.False(t, len(capturedRefs) !=
@@ -196,7 +197,7 @@ func TestPrefetchStepOutputs_Error_PropagatedCorrectly(t *testing.T) {
 		{ID: "sr-a", StepRef: "step-a", Status: domain.StepPending},
 	}
 
-	_, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runnableStepRuns, stepByRef)
+	_, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runnableStepRuns, stepByRef)
 	require.Error(t, err)
 	require.ErrorIs(t, err, storeErr)
 }
@@ -216,7 +217,7 @@ func TestPrefetchStepOutputs_EmptySlice(t *testing.T) {
 	}
 	cb := newTestCallback(ms)
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", nil, nil)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", nil, nil)
 	require.NoError(t,
 		err)
 	require.Nil(t, outputs)
@@ -247,14 +248,14 @@ func TestPrefetchStepOutputs_AllTerminal(t *testing.T) {
 		{ID: "sr-2", StepRef: "b", Status: domain.StepRunning},
 	}
 
-	outputs, err := cb.prefetchStepOutputs(context.Background(), "wr-1", runs, stepByRef)
+	outputs, err := cb.prefetchStepOutputs(context.Background(), testScope(), "wr-1", runs, stepByRef)
 	require.NoError(t,
 		err)
 	require.Nil(t, outputs)
 	require.False(t, called)
 }
 
-// scheduleRunnableSteps — condition evaluates to false → step skipped.
+// scheduleRunnableSteps: condition evaluates to false → step skipped.
 
 // TestScheduleRunnableSteps_ConditionFalse_StepSkipped verifies that
 // when a step's condition evaluates to false, the step run is marked
@@ -290,9 +291,9 @@ func TestScheduleRunnableSteps_ConditionFalse_StepSkipped(t *testing.T) {
 		{StepRef: "guarded", DependsOn: []string{"dep-x"}, Condition: cond, OnFailure: domain.FailWorkflow},
 	}
 	stepStatuses := map[string]domain.StepRunStatus{
-		"dep-x": domain.StepFailed, // Condition wants "completed" — will evaluate to false.
+		"dep-x": domain.StepFailed, // Condition wants "completed"; will evaluate to false.
 	}
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}
 
 	runnableStepRuns := []domain.WorkflowStepRun{
 		{
@@ -381,6 +382,7 @@ func TestCostGate_BelowThreshold_Proceeds(t *testing.T) {
 	}
 	stepRun := &domain.WorkflowStepRun{ID: "sr-1", StepRef: "deploy"}
 	wfRun := &domain.WorkflowRun{
+		ProjectID:  "proj-1",
 		ID:         "wr-1",
 		WorkflowID: "wf-1",
 		Status:     domain.WfStatusRunning,

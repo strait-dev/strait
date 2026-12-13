@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -7,15 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 	"strait/internal/telemetry"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func TestSuccessfulDispatchSignals_WithEndpoint(t *testing.T) {
+func TestSuccessfulDispatchSignals_WithEndpoint_DISP129(t *testing.T) {
 	t.Parallel()
 
 	job := &domain.Job{
@@ -28,7 +32,7 @@ func TestSuccessfulDispatchSignals_WithEndpoint(t *testing.T) {
 
 	signals := newSuccessfulDispatchSignals(job, transition, true)
 	require.Equal(t,
-		endpointStateKey(job.
+		dispatch.EndpointKey(job.
 			ProjectID,
 
 			job.EndpointURL), signals.
@@ -81,7 +85,7 @@ func TestSuccessfulDispatchSignals_SkipsCircuitSuccessWithoutEndpointOrFallback(
 	)
 }
 
-func TestExecutorCircuitSuccessSampling(t *testing.T) {
+func TestExecutorCircuitSuccessSampling_DISP130(t *testing.T) {
 	t.Parallel()
 
 	exec := &Executor{circuitSuccessSampleInterval: time.Hour}
@@ -176,6 +180,7 @@ func TestRecordSuccessfulLatencyAnomaly_SwallowsStatsLookupError(t *testing.T) {
 	t.Parallel()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey: testRunTokenKey,
 		Store: &mockExecutorStore{
 			getJobHealthStatsFn: func(context.Context, string, time.Time) (*orcstore.JobHealthStats, error) {
 				return nil, errors.New("stats unavailable")
@@ -187,7 +192,7 @@ func TestRecordSuccessfulLatencyAnomaly_SwallowsStatsLookupError(t *testing.T) {
 	require.NotPanics(t, func() {
 		exec.recordSuccessfulLatencyAnomaly(
 			context.Background(),
-			&domain.JobRun{ID: "run-stats-error", JobID: "job-stats-error"},
+			&domain.JobRun{ProjectID: testProjectID, ID: "run-stats-error", JobID: "job-stats-error"},
 			&domain.Job{ID: "job-stats-error"},
 			successfulRunTransition{started: true, execDur: 3 * time.Second},
 			nil,
@@ -198,17 +203,33 @@ func TestRecordSuccessfulLatencyAnomaly_SwallowsStatsLookupError(t *testing.T) {
 func TestRecordSuccessfulLatencyAnomaly_RecordsMetricsWhenConfigured(t *testing.T) {
 	t.Parallel()
 
-	m, _, _, _ := telemetry.InitMetrics("test-latency-anomaly", "test")
-	exec := NewExecutor(ExecutorConfig{Metrics: m})
+	t.Run("OBS-056 counts a latency anomaly without a job label", func(t *testing.T) {
+		t.Parallel()
+		reader := sdkmetric.NewManualReader()
+		meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+		anomalies, err := meter.Int64Counter("strait_latency_anomalies_total")
+		require.NoError(t, err)
+		exec := NewExecutor(ExecutorConfig{
+			JWTSigningKey: testRunTokenKey,
+			Metrics:       &telemetry.Metrics{LatencyAnomalies: anomalies},
+		})
 
-	require.NotPanics(t, func() {
 		exec.recordSuccessfulLatencyAnomaly(
 			context.Background(),
-			&domain.JobRun{ID: "run-latency-anomaly", JobID: "job-latency-anomaly"},
+			&domain.JobRun{ProjectID: testProjectID, ID: "run-latency-anomaly", JobID: "job-latency-anomaly"},
 			&domain.Job{ID: "job-latency-anomaly"},
 			successfulRunTransition{started: true, execDur: 3 * time.Second},
 			&orcstore.JobHealthStats{P95DurationSecs: 1},
 		)
+
+		var collected metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(context.Background(), &collected))
+		require.Len(t, collected.ScopeMetrics, 1)
+		sum, ok := collected.ScopeMetrics[0].Metrics[0].Data.(metricdata.Sum[int64])
+		require.True(t, ok)
+		require.Len(t, sum.DataPoints, 1)
+		assert.Equal(t, int64(1), sum.DataPoints[0].Value)
+		assert.Equal(t, 0, sum.DataPoints[0].Attributes.Len())
 	})
 }
 
@@ -224,7 +245,7 @@ func TestFailedDispatchSignalPayload_Failure(t *testing.T) {
 
 	payload := newFailedDispatchSignalPayload(job, failedDispatchSignalFailure, failedAt)
 	require.Equal(t,
-		endpointStateKey(job.
+		dispatch.EndpointKey(job.
 			ProjectID,
 
 			job.EndpointURL), payload.
@@ -304,7 +325,7 @@ func TestRecordFailedDispatchSignals_HandlesCircuitAndHealthErrors(t *testing.T)
 		},
 		recordHealthResultErr: errors.New("record health failure"),
 	}
-	exec := NewExecutor(ExecutorConfig{Store: store})
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
 	job := &domain.Job{
 		ProjectID:   "project-signal-errors",
 		EndpointURL: "https://example.com/signal-errors",
@@ -314,15 +335,15 @@ func TestRecordFailedDispatchSignals_HandlesCircuitAndHealthErrors(t *testing.T)
 	require.NotPanics(t, func() {
 		exec.recordFailedDispatchSignals(context.Background(), job, failedDispatchSignalFailure)
 	})
-	require.Equal(t, []string{endpointStateKey(job.ProjectID, job.EndpointURL)}, store.healthResults())
+	require.Equal(t, []string{dispatch.EndpointKey(job.ProjectID, job.EndpointURL)}, store.healthResults())
 }
 
 func TestDeepSecEndpointStateKeyScopesByProject(t *testing.T) {
 	t.Parallel()
 
 	endpoint := "https://shared.example/run"
-	a := endpointStateKey("proj-a", endpoint)
-	b := endpointStateKey("proj-b", endpoint)
+	a := dispatch.EndpointKey("proj-a", endpoint)
+	b := dispatch.EndpointKey("proj-b", endpoint)
 	require.NotEqual(t, b, a)
 	require.False(t,
 		strings.Contains(a, "\x00") ||
@@ -333,7 +354,7 @@ func TestDeepSecEndpointStateKeyScopesByProject(t *testing.T) {
 			strings.Contains(b, endpoint))
 	require.Equal(t,
 		endpoint,
-		endpointStateKey("",
+		dispatch.EndpointKey("",
 
 			endpoint))
 }
@@ -348,14 +369,15 @@ func TestHandleSuccess_LatencyAnomalyDetected(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	startedAt := time.Now().Add(-3 * time.Second)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -363,7 +385,7 @@ func TestHandleSuccess_LatencyAnomalyDetected(t *testing.T) {
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
 	assert.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[0].to)
 }
@@ -378,14 +400,15 @@ func TestHandleSuccess_LatencyNormal(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	startedAt := time.Now().Add(-500 * time.Millisecond)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -393,7 +416,7 @@ func TestHandleSuccess_LatencyNormal(t *testing.T) {
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
 	assert.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[0].to)
 }
@@ -408,14 +431,15 @@ func TestHandleSuccess_NoStatsAvailable(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 
 	startedAt := time.Now().Add(-3 * time.Second)
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
 	exec.handleSuccess(context.Background(), run, job, nil)
@@ -423,7 +447,7 @@ func TestHandleSuccess_NoStatsAvailable(t *testing.T) {
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
 	assert.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		calls[0].to)
 }

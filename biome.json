@@ -18,7 +18,8 @@
       "!build",
       "!**/_generated",
       "!**/routeTree.gen.ts",
-      "!apps/app/src/lib/api/schema.d.ts"
+      "!apps/app/src/lib/api/schema.d.ts",
+      "!apps/docs/api-reference/openapi.json"
     ]
   },
   "css": {

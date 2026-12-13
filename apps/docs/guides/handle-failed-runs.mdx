@@ -13,14 +13,14 @@ For the broader run inspection flow, including events, outputs, checkpoints, and
 List recent failed runs:
 
 ```bash
-curl "https://api.strait.dev/v1/runs?status=failed&limit=20" \
+curl "http://localhost:8080/v1/runs?status=failed&limit=20" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 List runs that exhausted retries:
 
 ```bash
-curl "https://api.strait.dev/v1/runs/dlq?limit=20" \
+curl "http://localhost:8080/v1/runs/dlq?limit=20" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -29,7 +29,7 @@ curl "https://api.strait.dev/v1/runs/dlq?limit=20" \
 Fetch the run:
 
 ```bash
-curl https://api.strait.dev/v1/runs/run_abc123 \
+curl http://localhost:8080/v1/runs/run_abc123 \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -63,14 +63,16 @@ Do not replay blindly when:
 ## 4. Replay the Run
 
 ```bash
-curl -X POST https://api.strait.dev/v1/runs/run_abc123/replay \
+curl -X POST http://localhost:8080/v1/runs/run_abc123/replay \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-For `dead_letter` runs, replay after the underlying issue is fixed:
+The answer is a new run. It runs the job version the original ran. If the fix is in the job's configuration, name the newer version with `?version=N`.
+
+For `dead_letter` runs, replay after the underlying issue is fixed. This takes the run out of the dead letter queue:
 
 ```bash
-curl -X POST https://api.strait.dev/v1/runs/run_abc123/dlq-replay \
+curl -X POST http://localhost:8080/v1/runs/run_abc123/dlq-replay \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -79,7 +81,7 @@ For many `dead_letter` runs:
 The request body fixture lives at `apps/docs/examples/requests/bulk-dlq-replay.json`.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/runs/bulk-dlq-replay \
+curl -X POST http://localhost:8080/v1/runs/bulk-dlq-replay \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/bulk-dlq-replay.json

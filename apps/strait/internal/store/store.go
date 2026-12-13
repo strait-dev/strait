@@ -9,15 +9,18 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
 )
 
 var (
 	ErrJobSlugConflict              = errors.New("job slug conflict")
+	ErrWorkflowSlugConflict         = errors.New("workflow slug conflict")
 	ErrJobNotFound                  = errors.New("job not found")
 	ErrJobGroupNotFound             = errors.New("job group not found")
 	ErrWebhookSubscriptionNotFound  = errors.New("webhook subscription not found")
@@ -26,32 +29,51 @@ var (
 	ErrCronScheduleLimitExceeded    = errors.New("cron schedule limit exceeded")
 	// ErrWebhookSubscriptionDuplicate is returned when a CreateWebhookSubscription
 	// would violate the partial unique index on (project_id, webhook_url) where
-	// active=true. Callers must surface a 409 instead of retrying — replaying
+	// active=true. Callers must surface a 409 instead of retrying: replaying
 	// the create response would re-expose the one-shot plaintext signing secret.
-	ErrWebhookSubscriptionDuplicate     = errors.New("webhook subscription already exists for project and url")
-	ErrEnvironmentNotFound              = errors.New("environment not found")
-	ErrEnvironmentLimitExceeded         = errors.New("environment limit exceeded")
+	ErrWebhookSubscriptionDuplicate = errors.New("webhook subscription already exists for project and url")
+	ErrEnvironmentNotFound          = errors.New("environment not found")
+	ErrEnvironmentLimitExceeded     = errors.New("environment limit exceeded")
+	// ErrEnvironmentSlugTaken means another environment of the same project
+	// already uses the slug (UNIQUE (project_id, slug)).
+	ErrEnvironmentSlugTaken = errors.New("environment slug already in use in this project")
+	// ErrJobSecretExists means a secret with the same key already exists in the
+	// same project, environment, and job scope.
+	ErrJobSecretExists                  = errors.New("job secret already exists")
 	ErrJobSecretNotFound                = errors.New("job secret not found")
 	ErrAuditEventNotFound               = errors.New("audit event not found")
-	ErrMemberLimitReached               = errors.New("member limit reached")
 	ErrRunNotFound                      = errors.New("run not found")
 	ErrRunConflict                      = errors.New("run status update conflict")
+	ErrStepNotWaiting                   = errors.New("workflow step is not waiting for an event")
+	ErrStepAwaitsApproval               = errors.New("workflow step is waiting for an approval")
 	ErrRunLocked                        = errors.New("run row locked by another transaction")
-	ErrOutboxRowNotFound                = errors.New("outbox row not found")
-	ErrOutboxRowConflict                = errors.New("outbox row conflict")
 	ErrWorkflowNotFound                 = errors.New("workflow not found")
 	ErrWorkflowStepNotFound             = errors.New("workflow step not found")
 	ErrWorkflowRunNotFound              = errors.New("workflow run not found")
+	ErrWorkflowRunStatusConflict        = errors.New("update workflow run status conflict")
 	ErrWorkflowStepRunNotFound          = errors.New("workflow step run not found")
+	ErrStepRunStatusConflict            = errors.New("update step run status conflict")
 	ErrEventKeyConflict                 = errors.New("event key conflict")
 	ErrEventTriggerConflict             = errors.New("event trigger status update conflict")
 	ErrWorkflowVersionNotFound          = errors.New("workflow version not found")
 	ErrDeploymentVersionNotFound        = errors.New("deployment version not found")
+	ErrDeploymentVersionNotFinalized    = errors.New("deployment version must be finalized before it is promoted")
 	ErrNotificationChannelNotFound      = errors.New("notification channel not found")
 	ErrNotificationChannelLimitExceeded = errors.New("notification channel limit exceeded")
 	ErrLogDrainLimitExceeded            = errors.New("log drain limit exceeded")
 	ErrJobMemoryPerKeyLimitExceeded     = errors.New("job memory per-key limit exceeded")
 	ErrJobMemoryPerJobLimitExceeded     = errors.New("job memory per-job limit exceeded")
+	ErrWorkerNotFound                   = errors.New("worker not found")
+	ErrWorkerIDInUse                    = errors.New("worker id is in use by a worker of another environment")
+	ErrWebhookDeliveryNotFound          = errors.New("webhook delivery not found")
+	ErrEventTriggerNotFound             = errors.New("event trigger not found")
+	ErrAuditDeadletterNotFound          = errors.New("audit dead letter not found")
+	ErrJobSLONotFound                   = errors.New("slo not found")
+	ErrKnownActorNotFound               = errors.New("known actor not found")
+	ErrWorkerTaskNotFound               = errors.New("worker task not found")
+	ErrWorkflowSnapshotNotFound         = errors.New("workflow snapshot not found")
+	// ErrWebhookDeliveryNotRetriable is a delivery in scope whose status is neither failed nor dead.
+	ErrWebhookDeliveryNotRetriable = errors.New("webhook delivery not retriable")
 )
 
 type DBTX interface {
@@ -63,28 +85,27 @@ type DBTX interface {
 type JobStore interface {
 	CreateJob(ctx context.Context, job *domain.Job) error
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetJobBySlug(ctx context.Context, projectID, slug string) (*domain.Job, error)
-	ListJobs(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Job, error)
-	UpdateJob(ctx context.Context, job *domain.Job) error
-	DeleteJob(ctx context.Context, id string) error
-	ListCronJobs(ctx context.Context) ([]domain.Job, error)
-	GetProjectQuota(ctx context.Context, projectID string) (*ProjectQuota, error)
+	GetJobBySlug(ctx context.Context, scope TenantScope, slug string) (*domain.Job, error)
+	ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
+	UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error
+	DeleteJob(ctx context.Context, scope TenantScope, id string) error
+	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
-	PauseJob(ctx context.Context, id, reason string) error
-	ResumeJob(ctx context.Context, id string) error
+	PauseJob(ctx context.Context, scope TenantScope, id, reason string) error
+	ResumeJob(ctx context.Context, scope TenantScope, id string) error
 }
 
 type JobGroupStore interface {
-	CreateJobGroup(ctx context.Context, group *domain.JobGroup) error
-	GetJobGroup(ctx context.Context, id string) (*domain.JobGroup, error)
-	ListJobGroups(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobGroup, error)
-	UpdateJobGroup(ctx context.Context, group *domain.JobGroup) error
-	DeleteJobGroup(ctx context.Context, id string) error
-	ListJobsByGroup(ctx context.Context, groupID string, limit int, cursor *time.Time) ([]domain.Job, error)
-	PauseJobsByGroup(ctx context.Context, groupID string) error
-	ResumeJobsByGroup(ctx context.Context, groupID string) error
-	GetJobGroupStats(ctx context.Context, groupID string) (*JobGroupStats, error)
+	CreateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error
+	GetJobGroup(ctx context.Context, scope ProjectScope, id string) (*domain.JobGroup, error)
+	ListJobGroups(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error)
+	UpdateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error
+	DeleteJobGroup(ctx context.Context, scope ProjectScope, id string) error
+	ListJobsByGroup(ctx context.Context, scope ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
+	PauseJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error
+	ResumeJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error
+	GetJobGroupStats(ctx context.Context, scope ProjectScope, groupID string) (*JobGroupStats, error)
 }
 
 type JobGroupStats struct {
@@ -93,21 +114,25 @@ type JobGroupStats struct {
 }
 
 type EnvironmentStore interface {
-	CreateEnvironment(ctx context.Context, env *domain.Environment) error
-	GetEnvironment(ctx context.Context, id, projectID string) (*domain.Environment, error)
-	ListEnvironments(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Environment, error)
-	UpdateEnvironment(ctx context.Context, env *domain.Environment) error
-	DeleteEnvironment(ctx context.Context, id, projectID string) error
-	GetResolvedEnvironmentVariables(ctx context.Context, projectID, id string) (map[string]string, error)
-	CreateStandardEnvironments(ctx context.Context, projectID string) error
+	CreateEnvironment(ctx context.Context, scope ProjectScope, env *domain.Environment) error
+	GetEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error)
+	ListEnvironments(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Environment, error)
+	UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error
+	DeleteEnvironment(ctx context.Context, scope TenantScope, id string) error
+	GetResolvedEnvironmentVariables(ctx context.Context, scope TenantScope, id string) (map[string]string, error)
+	LookupResolvedEnvironmentVariable(ctx context.Context, scope TenantScope, id, name string) (value string, found bool, err error)
+	ListResolvedEnvironmentVariableNames(ctx context.Context, scope TenantScope, id string) ([]string, error)
+	ArchiveEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error)
+	UnarchiveEnvironment(ctx context.Context, scope TenantScope, id string) (*domain.Environment, error)
 }
 
 type JobSecretStore interface {
-	CreateJobSecret(ctx context.Context, secret *domain.JobSecret) error
-	GetJobSecret(ctx context.Context, id, projectID string) (*domain.JobSecret, error)
-	ListJobSecrets(ctx context.Context, projectID, jobID, environment string, limit int, cursor *time.Time) ([]domain.JobSecret, error)
-	DeleteJobSecret(ctx context.Context, id, projectID string) error
-	ListJobSecretsByJob(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error)
+	CreateJobSecret(ctx context.Context, scope TenantScope, secret *domain.JobSecret) error
+	GetJobSecret(ctx context.Context, scope TenantScope, id string) (*domain.JobSecret, error)
+	ListJobSecrets(ctx context.Context, scope TenantScope, jobID, environment string, limit int, cursor *domain.PageCursor) ([]domain.JobSecret, error)
+	UpdateJobSecretValue(ctx context.Context, scope TenantScope, id string, value crypto.Secret) (*domain.JobSecret, error)
+	DeleteJobSecret(ctx context.Context, scope TenantScope, id string) error
+	ListJobSecretsByJob(ctx context.Context, scope ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 }
 
 type RunStore interface {
@@ -115,31 +140,26 @@ type RunStore interface {
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 	GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error)
 	ListRunsByJob(ctx context.Context, jobID string, limit, offset int) ([]domain.JobRun, error)
-	ListRunsByProject(ctx context.Context, projectID string, status *domain.RunStatus, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, executionMode *domain.ExecutionMode, errorClass *string, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListDeadLetterRuns(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListDeadLetterRunsFiltered(ctx context.Context, projectID string, jobID *string, masked *bool, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListFinishedRunsSince(ctx context.Context, projectID string, since time.Time, sinceRunID string, limit int) ([]domain.JobRun, error)
-	BulkReplayDeadLetterRuns(ctx context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error)
-	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
-	UpdateRunStatusReturningOld(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) (domain.RunStatus, error)
-	ReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error)
-	ReplayDeadLetterRunWithAudit(ctx context.Context, runID string, audit *domain.AuditEvent) (*domain.JobRun, error)
+	ListRunsByProjectScoped(ctx context.Context, scope TenantScope, filter RunListFilter) ([]domain.JobRun, error)
+	ListDeadLetterRunIDs(ctx context.Context, scope TenantScope, limit int) ([]string, error)
+	ReplayDeadLetter(ctx context.Context, scope TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, DBTX) error) error
+	ListDeadLetterRunsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListDeadLetterRunsFilteredScoped(ctx context.Context, scope TenantScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	UpdateRunStatusReturningOld(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) (domain.RunStateName, error)
 	UpdateRunMetadata(ctx context.Context, id string, annotations map[string]string) error
 	UpdateHeartbeat(ctx context.Context, id string) error
 	BatchUpdateHeartbeat(ctx context.Context, ids []string) error
 	ListStaleRuns(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	ListDueRuns(ctx context.Context) ([]domain.JobRun, error)
 	ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error)
-	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
-	ListStaleDequeued(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
-	DeleteTerminalRunsPastRetention(ctx context.Context, shortRetention, longRetention time.Duration) (int64, error)
+	ListChildRunsScoped(ctx context.Context, scope TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
 	CreateRunCheckpoint(ctx context.Context, checkpoint *domain.RunCheckpoint) error
-	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunCheckpoint, error)
+	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error)
 	UpsertRunOutput(ctx context.Context, output *domain.RunOutput) error
-	ListRunOutputs(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunOutput, error)
-	AreAllDescendantsTerminal(ctx context.Context, parentRunID string) (bool, error)
+	ListRunOutputs(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error)
 	GetEndpointCircuitState(ctx context.Context, endpointURL string) (*domain.EndpointCircuitState, error)
 	CanDispatchEndpoint(ctx context.Context, endpointURL string, now time.Time) (bool, *time.Time, error)
 	RecordEndpointCircuitFailure(ctx context.Context, endpointURL string, now time.Time, threshold int, openDuration time.Duration) error
@@ -147,16 +167,16 @@ type RunStore interface {
 	GetEndpointHealthScore(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	UpsertEndpointHealthScore(ctx context.Context, score *domain.EndpointHealthScore) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
-	UpdateRunDebugMode(ctx context.Context, runID string, debugMode bool) error
-	ListRunLineage(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.JobRun, error)
+	UpdateRunDebugMode(ctx context.Context, scope TenantScope, runID string, debugMode bool) error
+	ListRunLineageScoped(ctx context.Context, scope TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	SumRunCostMicrousd(ctx context.Context, runID string) (int64, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
 	BulkCancelRuns(ctx context.Context, ids []string, finishedAt time.Time, reason string) ([]BulkCancelResult, error)
 	CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
-	ResetRunIdempotencyKey(ctx context.Context, runID string) error
-	RescheduleRun(ctx context.Context, runID string, scheduledAt time.Time, payload json.RawMessage) error
-	BulkCancelByFilter(ctx context.Context, projectID string, f BulkCancelFilter, now time.Time, reason string) ([]string, error)
+	ResetRunIdempotencyKey(ctx context.Context, scope TenantScope, runID string) error
+	RescheduleRun(ctx context.Context, scope TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
+	BulkCancelByFilterScoped(ctx context.Context, scope TenantScope, f BulkCancelFilter, now time.Time, reason string) ([]string, error)
 	CreateRunResourceSnapshot(ctx context.Context, snapshot *domain.RunResourceSnapshot) error
 	ListRunResourceSnapshots(ctx context.Context, runID string, from, to *time.Time, limit int) ([]domain.RunResourceSnapshot, error)
 	CountRunIterations(ctx context.Context, runID string) (int, error)
@@ -164,22 +184,41 @@ type RunStore interface {
 }
 
 type ProjectQuota struct {
-	ProjectID              string
-	MaxQueuedRuns          int
-	MaxExecutingRuns       int
-	MaxJobs                int
-	Timezone               string
-	MaxCostPerRunMicrousd  int64
-	MaxDailyCostMicrousd   int64
-	MaxActiveEventTriggers int // 0 = unlimited
-	RateLimitRequests      int
-	RateLimitWindowSecs    int
-	DefaultRegion          string
-	PlanTier               string
-	MaxMemoryPerKeyBytes   int
-	MaxMemoryPerJobBytes   int
-	MaxKeyLifetimeDays     int
-	CacheVersion           int64
+	ProjectID        string
+	MaxQueuedRuns    int
+	MaxExecutingRuns int
+	MaxJobs          int
+	Timezone         string
+	// MaxDailyCostMicrousd is the limit of the project's blocking daily cost budget, or 0.
+	MaxDailyCostMicrousd int64
+	RateLimitRequests    int
+	RateLimitWindowSecs  int
+	DefaultRegion        string
+	MaxMemoryPerKeyBytes int
+	MaxMemoryPerJobBytes int
+	MaxKeyLifetimeDays   int
+	// MinScheduleIntervalSecs is the shortest interval a schedule may have.
+	MinScheduleIntervalSecs int
+	// MaxChildRuns and MaxLineageDepth are read through RunLineageLimits.
+	MaxChildRuns    int
+	MaxLineageDepth int
+	CacheVersion    int64
+}
+
+// RunLineageLimits returns how many runs one run may start and how deep its
+// chain may go. A nil quota is a project that has changed no setting.
+func (q *ProjectQuota) RunLineageLimits() (children, depth int) {
+	children, depth = domain.DefaultMaxChildRuns, domain.DefaultMaxLineageDepth
+	if q == nil {
+		return children, depth
+	}
+	if q.MaxChildRuns > 0 {
+		children = q.MaxChildRuns
+	}
+	if q.MaxLineageDepth > 0 {
+		depth = q.MaxLineageDepth
+	}
+	return children, depth
 }
 
 // JobHealthStats contains aggregated health metrics for a job.
@@ -200,20 +239,20 @@ type JobHealthStats struct {
 
 type EventStore interface {
 	InsertEvent(ctx context.Context, event *domain.RunEvent) error
-	ListEvents(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunEvent, error)
+	ListEvents(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 	ListEventsAsc(ctx context.Context, runID string, limit int, afterTime *time.Time, afterID string) ([]domain.RunEvent, error)
-	ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *time.Time) ([]domain.RunEvent, error)
+	ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 }
 
 type WebhookDeliveryStore interface {
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *domain.JobRun, maxAttempts int) (*domain.WebhookDelivery, error)
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
-	ClaimPendingWebhookRetries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.WebhookDelivery, error)
-	UpdateClaimedWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) (bool, error)
-	ListWebhookDeliveries(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error)
-	GetWebhookDelivery(ctx context.Context, projectID, id string) (*domain.WebhookDelivery, error)
-	RetryWebhookDelivery(ctx context.Context, id string) (*domain.WebhookDelivery, error)
+	ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error)
+	UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries []*domain.WebhookDelivery) ([]string, error)
+	ListWebhookDeliveriesScoped(ctx context.Context, scope TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error)
+	GetWebhookDeliveryScoped(ctx context.Context, scope TenantScope, id string) (*domain.WebhookDelivery, error)
+	RetryWebhookDeliveryScoped(ctx context.Context, scope TenantScope, id string) (*domain.WebhookDelivery, error)
 	ListPendingWebhookRetries(ctx context.Context) ([]domain.WebhookDelivery, error)
 	ListPendingRunWebhookDeliveries(ctx context.Context) ([]domain.WebhookDelivery, error)
 	DeleteOldWebhookDeliveries(ctx context.Context, before time.Time, limit int) (int, error)
@@ -223,31 +262,28 @@ type WebhookSubscriptionStore interface {
 	CreateWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error
 	GetWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error)
 	ListWebhookSubscriptions(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
-	DeleteWebhookSubscription(ctx context.Context, id string) error
-	RotateWebhookSecret(ctx context.Context, id, newSecret string, graceExpiresAt time.Time) error
+	DeleteWebhookSubscription(ctx context.Context, scope ProjectScope, id string) error
+	RotateWebhookSecret(ctx context.Context, scope ProjectScope, id, newSecret string, graceExpiresAt time.Time) error
 	GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
 }
 
 type APIKeyStore interface {
 	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
 	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
-	ListAPIKeysByProject(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.APIKey, error)
-	RevokeAPIKey(ctx context.Context, id string) error
+	ListAPIKeysByProjectScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
+	RevokeAPIKey(ctx context.Context, scope ProjectScope, id string) error
 	TouchAPIKeyLastUsed(ctx context.Context, id string) error
 }
 
 type JobVersionStore interface {
-	CreateJobVersion(ctx context.Context, v *domain.JobVersion) error
-	ListJobVersionsByJob(ctx context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobVersion, error)
-	GetJobVersion(ctx context.Context, jobID string, version int) (*domain.JobVersion, error)
+	ListJobVersionsByJob(ctx context.Context, scope TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error)
 }
 
 type WorkflowStore interface {
 	CreateWorkflow(ctx context.Context, w *domain.Workflow) error
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	ListWorkflows(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error)
-	ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error)
+	ListWorkflowsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
 	UpdateWorkflow(ctx context.Context, w *domain.Workflow) error
 	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
 	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
@@ -262,30 +298,16 @@ type WorkflowStepStore interface {
 	DeleteStepsByWorkflow(ctx context.Context, workflowID string) error
 }
 
-// StepDepResult is returned by IncrementStepDeps for each step whose deps_completed was incremented.
-type StepDepResult struct {
-	StepRunID     string
-	StepRef       string
-	DepsCompleted int
-	DepsRequired  int
-	JobID         *string
-	Condition     json.RawMessage
-	Payload       json.RawMessage
-	WorkflowRunID string
-}
-
 type WorkflowRunStore interface {
 	CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *time.Time) ([]domain.WorkflowRun, error)
+	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	ListWorkflowRunsByProjectScoped(ctx context.Context, scope TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
 	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
 	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error)
 	GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
-	BulkCancelWorkflowRuns(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error)
 }
 
 type WorkflowStepRunStore interface {
@@ -293,20 +315,18 @@ type WorkflowStepRunStore interface {
 	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
 	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
 	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
-	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error)
+	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	ListRunnableStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListStepRunStatusesByWorkflowRun(ctx context.Context, workflowRunID string) (map[string]domain.StepRunStatus, error)
 	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
-	IncrementStepDeps(ctx context.Context, workflowRunID string, completedStepRef string) ([]StepDepResult, error)
 	GetStepOutputs(ctx context.Context, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
 	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
 	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
 	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
-	ListExpiredWorkflowStepApprovals(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 	IncrementStepRunAttempt(ctx context.Context, id string, newAttempt int) error
 	CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error
-	ListWorkflowStepDecisions(ctx context.Context, workflowRunID, stepRef, decisionType string, limit int, cursor *time.Time) ([]domain.WorkflowStepDecision, error)
+	ListWorkflowStepDecisions(ctx context.Context, workflowRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error)
 }
 
 type EventTriggerStore interface {
@@ -317,65 +337,63 @@ type EventTriggerStore interface {
 	GetEventTriggerByJobRunID(ctx context.Context, jobRunID string) (*domain.EventTrigger, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	ListExpiredEventTriggers(ctx context.Context) ([]domain.EventTrigger, error)
-	ListEventTriggersByProject(ctx context.Context, projectID, environmentID, status, workflowRunID, sourceType string, limit int, cursor *time.Time) ([]domain.EventTrigger, error)
-	CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error)
+	ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
 	CancelEventTriggerByJobRun(ctx context.Context, jobRunID string) error
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
-	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, projectID, environmentID string, before time.Time, limit int) (int64, error)
-	CountEventTriggersFinishedBeforeForProject(ctx context.Context, projectID, environmentID string, before time.Time) (int64, error)
-	ReceiveEventAndRequeueRun(ctx context.Context, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
-	SetEventTriggerSentBy(ctx context.Context, id, sentBy string) error
-	BatchReceiveEventTriggers(ctx context.Context, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
+	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time, limit int) (int64, error)
+	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time) (int64, error)
+	ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
+	ReceiveEventAndRequeueRun(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
+	SetEventTriggerSentBy(ctx context.Context, scope TenantScope, id, sentBy string) error
+	BatchReceiveEventTriggers(ctx context.Context, scope TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
 }
 
 type BatchOperationStore interface {
 	CreateBatchOperation(ctx context.Context, op *domain.BatchOperation) error
-	FinalizeBatchOperation(ctx context.Context, batchID string, createdCount int) error
-	GetBatchOperation(ctx context.Context, batchID, projectID string) (*domain.BatchOperation, error)
-	ListBatchOperations(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.BatchOperation, error)
+	FinalizeBatchOperation(ctx context.Context, scope ProjectScope, batchID string, createdCount int) error
+	GetBatchOperation(ctx context.Context, scope TenantScope, batchID string) (*domain.BatchOperation, error)
+	ListBatchOperations(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.BatchOperation, error)
 }
 
 type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
-	GetDeploymentVersion(ctx context.Context, deploymentID, projectID string) (*domain.DeploymentVersion, error)
-	ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *time.Time) ([]domain.DeploymentVersion, error)
-	FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error)
-	PromoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
-	RollbackDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error)
+	GetDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID string) (*domain.DeploymentVersion, error)
+	ListDeploymentVersionsScoped(ctx context.Context, scope TenantScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
+	FinalizeDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error)
+	PromoteDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
+	RollbackDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 }
 
 type LogDrainStore interface {
 	CreateLogDrain(ctx context.Context, drain *domain.LogDrain) error
-	GetLogDrain(ctx context.Context, drainID, projectID string) (*domain.LogDrain, error)
-	ListLogDrains(ctx context.Context, projectID string) ([]domain.LogDrain, error)
-	ListEnabledLogDrains(ctx context.Context) ([]domain.LogDrain, error)
+	GetLogDrainScoped(ctx context.Context, scope ProjectScope, drainID string) (*domain.LogDrain, error)
+	ListLogDrainsScoped(ctx context.Context, scope ProjectScope) ([]domain.LogDrain, error)
 	UpdateLogDrain(ctx context.Context, drainID, projectID string, patch map[string]any) error
 	DeleteLogDrain(ctx context.Context, drainID, projectID string) error
 }
 
 type EventSourceStore interface {
 	CreateEventSource(ctx context.Context, src *domain.EventSource) error
-	GetEventSource(ctx context.Context, sourceID, projectID string) (*domain.EventSource, error)
-	GetEventSourceByName(ctx context.Context, projectID, name string) (*domain.EventSource, error)
-	ListEventSources(ctx context.Context, projectID string) ([]domain.EventSource, error)
+	GetEventSourceScoped(ctx context.Context, scope ProjectScope, sourceID string) (*domain.EventSource, error)
+	GetEventSourceByNameScoped(ctx context.Context, scope ProjectScope, name string) (*domain.EventSource, error)
+	ListEventSourcesScoped(ctx context.Context, scope ProjectScope) ([]domain.EventSource, error)
 	UpdateEventSource(ctx context.Context, sourceID, projectID string, patch map[string]any) error
 	DeleteEventSource(ctx context.Context, sourceID, projectID string) error
 	CreateEventSubscription(ctx context.Context, sub *domain.EventSubscription) error
-	GetEventSubscription(ctx context.Context, subID string) (*domain.EventSubscription, error)
-	ListEventSubscriptionsBySource(ctx context.Context, sourceID string) ([]domain.EventSubscription, error)
-	DeleteEventSubscription(ctx context.Context, subID string) error
+	GetEventSubscription(ctx context.Context, scope TenantScope, subID string) (*domain.EventSubscription, error)
+	ListEventSubscriptionsBySource(ctx context.Context, scope TenantScope, sourceID string) ([]domain.EventSubscription, error)
+	DeleteEventSubscription(ctx context.Context, scope TenantScope, subID string) error
 }
 
 // JobMemoryStore defines operations for job-level persistent memory.
 type JobMemoryStore interface {
-	UpsertJobMemory(ctx context.Context, mem *domain.JobMemory) error
-	UpsertJobMemoryWithQuota(ctx context.Context, mem *domain.JobMemory, maxPerKey, maxPerJob int) error
-	GetJobMemory(ctx context.Context, jobID, key string) (*domain.JobMemory, error)
-	ListJobMemory(ctx context.Context, jobID string) ([]domain.JobMemory, error)
-	DeleteJobMemory(ctx context.Context, jobID, key string) error
-	SumJobMemorySizeBytes(ctx context.Context, jobID string) (int, error)
+	UpsertJobMemory(ctx context.Context, scope ProjectScope, mem *domain.JobMemory) error
+	UpsertJobMemoryWithQuota(ctx context.Context, scope ProjectScope, mem *domain.JobMemory, maxPerKey, maxPerJob int) error
+	GetJobMemory(ctx context.Context, scope ProjectScope, jobID, key string) (*domain.JobMemory, error)
+	ListJobMemory(ctx context.Context, scope ProjectScope, jobID string) ([]domain.JobMemory, error)
+	DeleteJobMemory(ctx context.Context, scope ProjectScope, jobID, key string) error
+	SumJobMemorySizeBytes(ctx context.Context, scope ProjectScope, jobID string) (int, error)
 	DeleteExpiredJobMemory(ctx context.Context) (int64, error)
 }
 
@@ -383,14 +401,14 @@ type JobMemoryStore interface {
 type NotificationStore interface {
 	CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
 	GetNotificationChannel(ctx context.Context, id, projectID string) (*domain.NotificationChannel, error)
-	ListNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
+	ListNotificationChannelsScoped(ctx context.Context, scope TenantScope) ([]domain.NotificationChannel, error)
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
-	UpdateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
-	DeleteNotificationChannel(ctx context.Context, id, projectID string) error
+	UpdateNotificationChannelScoped(ctx context.Context, scope TenantScope, ch *domain.NotificationChannel) error
+	DeleteNotificationChannelScoped(ctx context.Context, scope TenantScope, id string) error
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	ClaimPendingNotificationDeliveries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.NotificationDelivery, error)
+	ClaimPendingNotificationDeliveries(ctx context.Context, room NotificationRoom, leaseDuration time.Duration) ([]domain.NotificationDelivery, error)
 	UpdateClaimedNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) (bool, error)
-	ListNotificationDeliveries(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error)
+	ListNotificationDeliveriesScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error)
 }
 
 type Store interface {
@@ -418,15 +436,16 @@ type Store interface {
 	JobMemoryStore
 	NotificationStore
 	QueueStats(ctx context.Context) (*QueueStats, error)
+	GetQueueStatsScoped(ctx context.Context, scope TenantScope) (*QueueStats, error)
 }
 
 type Queries struct {
 	db                      DBTX
 	secretEncryptionKey     string
 	oldSecretEncryptionKeys []string
+	sealer                  ValueSealer
 	auditSigningKey         []byte
 	auditSigningKeyCache    *auditSigningKeyCache
-	maxSLOWindowHours       int
 
 	// chDB is an optional *sql.DB connected to ClickHouse. When non-nil,
 	// GetJobCostEstimate queries run_analytics for a rolling average instead
@@ -434,40 +453,28 @@ type Queries struct {
 	// is disabled.
 	chDB *sql.DB
 
-	// tombstoneInsertHook is a test-only injection point invoked inside
-	// writeRetentionTombstone immediately before the anchor insert. When
-	// non-nil and it returns a non-nil error, writeRetentionTombstone
-	// aborts with that error — which (because the tombstone runs inside
-	// the same transaction as the DELETE) triggers a rollback of the
-	// trim. Populated only by SetTombstoneInsertHookForTest in _test.go;
-	// the production constructor leaves it nil and no public setter
-	// exists, so this seam cannot leak outside tests.
-	tombstoneInsertHook func(ctx context.Context) error
-
-	// auditEventPostInsertHook is a test-only injection point invoked
-	// inside CreateAuditEvent after the signed INSERT statement succeeds
-	// but before the surrounding transaction commits. Returning a
-	// non-nil error forces the tx to roll back, leaving no row behind.
-	// Populated only by SetAuditEventPostInsertHookForTest in _test.go.
+	// auditEventPostInsertHook is a test-only injection point invoked after a
+	// Record entry is written and before its transaction commits. Returning an
+	// error rolls the transaction back. Populated only by
+	// SetAuditEventPostInsertHookForTest in _test.go.
 	auditEventPostInsertHook func(ctx context.Context) error
+
+	// recordClock stamps new Record entries; nil is time.Now.
+	recordClock func() time.Time
+
+	// lockSessions, when set, is where RunWithAdvisoryLock pins its session;
+	// nil pins one of db's own connections.
+	lockSessions connAcquirer
+	// longPasses holds a token for each pass marked WithLongPass that has a session
+	// of lockSessions or waits for one. Nil when there is no pool to share.
+	longPasses chan struct{}
+	// lockLiveness bounds how long a silent lock session goes unnoticed; the
+	// zero value is DefaultLockSessionLiveness.
+	lockLiveness LockSessionLiveness
 }
 
 func New(db DBTX) *Queries {
 	return &Queries{db: db, auditSigningKeyCache: newAuditSigningKeyCache()}
-}
-
-func (q *Queries) withDB(db DBTX) *Queries {
-	return &Queries{
-		db:                       db,
-		secretEncryptionKey:      q.secretEncryptionKey,
-		oldSecretEncryptionKeys:  append([]string(nil), q.oldSecretEncryptionKeys...),
-		auditSigningKey:          q.auditSigningKey,
-		auditSigningKeyCache:     q.auditSigningKeyCache,
-		maxSLOWindowHours:        q.maxSLOWindowHours,
-		chDB:                     q.chDB,
-		tombstoneInsertHook:      q.tombstoneInsertHook,
-		auditEventPostInsertHook: q.auditEventPostInsertHook,
-	}
 }
 
 func (q *Queries) SetSecretEncryptionKey(secretEncryptionKey string) {
@@ -483,10 +490,6 @@ func (q *Queries) SetOldSecretEncryptionKeys(oldSecretEncryptionKeys []string) {
 func (q *Queries) SetAuditSigningKey(key []byte) {
 	q.auditSigningKey = key
 	q.auditSigningKeyCache.Clear()
-}
-
-func (q *Queries) SetMaxSLOWindowHours(hours int) {
-	q.maxSLOWindowHours = hours
 }
 
 // SetClickHouseDB wires an optional ClickHouse *sql.DB into the store so that
@@ -514,20 +517,6 @@ func WithTx(ctx context.Context, db TxBeginner, fn func(q *Queries) error) error
 	return withTx(ctx, db, nil, fn)
 }
 
-func (q *Queries) withTx(ctx context.Context, fn func(q *Queries) error) error {
-	if q == nil {
-		return fmt.Errorf("with transaction: queries is nil")
-	}
-	if fn == nil {
-		return fmt.Errorf("with transaction: fn is nil")
-	}
-	beginner, ok := q.db.(TxBeginner)
-	if !ok {
-		return fmt.Errorf("with transaction: underlying db does not support transactions")
-	}
-	return withTx(ctx, beginner, q, fn)
-}
-
 // WithTxQueries runs fn inside a transaction whose Queries inherits this
 // instance's encryption, audit-signing, analytics, and test-hook configuration.
 func (q *Queries) WithTxQueries(ctx context.Context, fn func(q *Queries) error) error {
@@ -536,11 +525,11 @@ func (q *Queries) WithTxQueries(ctx context.Context, fn func(q *Queries) error) 
 
 func withTx(ctx context.Context, db TxBeginner, parent *Queries, fn func(q *Queries) error) error {
 	if fn == nil {
-		return fmt.Errorf("with transaction: fn is nil")
+		return errors.New("with transaction: fn is nil")
 	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return fmt.Errorf("begin transaction: %w", classifyBeginError(err))
 	}
 
 	committed := false
@@ -562,7 +551,7 @@ func withTx(ctx context.Context, db TxBeginner, parent *Queries, fn func(q *Quer
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
+		return fmt.Errorf("commit transaction: %w", ClassifyDBError(err))
 	}
 	committed = true
 
@@ -570,6 +559,7 @@ func withTx(ctx context.Context, db TxBeginner, parent *Queries, fn func(q *Quer
 }
 
 func rollbackTx(ctx context.Context, tx pgx.Tx) {
+	//nolint:nilaway // a nil error from begin means the transaction is set
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
 		slog.Warn("failed to rollback transaction", "error", err)
 	}
@@ -577,19 +567,19 @@ func rollbackTx(ctx context.Context, tx pgx.Tx) {
 
 func (q *Queries) WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error {
 	if q == nil {
-		return fmt.Errorf("with transaction: queries is nil")
+		return errors.New("with transaction: queries is nil")
 	}
 	if fn == nil {
-		return fmt.Errorf("with transaction: fn is nil")
+		return errors.New("with transaction: fn is nil")
 	}
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return fmt.Errorf("with transaction: underlying db does not support transactions")
+		return noTxSupportError("with transaction")
 	}
 
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return fmt.Errorf("begin transaction: %w", classifyBeginError(err))
 	}
 
 	committed := false
@@ -602,14 +592,15 @@ func (q *Queries) WithTx(ctx context.Context, fn func(context.Context, DBTX) err
 		}
 	}()
 
-	txCtx := ContextWithTx(ctx, tx)
+	txCtx, end := q.contextWithBegunTx(ctx, tx)
 	if err := fn(txCtx, tx); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
+		return fmt.Errorf("commit transaction: %w", ClassifyDBError(err))
 	}
 	committed = true
+	end.Committed(ctx)
 	return nil
 }
 
@@ -621,27 +612,13 @@ func WithTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions
 	return withTxOptions(ctx, db, opts, nil, fn)
 }
 
-func (q *Queries) withTxOptions(ctx context.Context, opts pgx.TxOptions, fn func(q *Queries) error) error {
-	if q == nil {
-		return fmt.Errorf("with transaction options: queries is nil")
-	}
-	if fn == nil {
-		return fmt.Errorf("with transaction options: fn is nil")
-	}
-	beginner, ok := q.db.(TxBeginnerOptions)
-	if !ok {
-		return fmt.Errorf("with transaction options: underlying db does not support transactions")
-	}
-	return withTxOptions(ctx, beginner, opts, q, fn)
-}
-
 func withTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions, parent *Queries, fn func(q *Queries) error) error {
 	if fn == nil {
-		return fmt.Errorf("with transaction options: fn is nil")
+		return errors.New("with transaction options: fn is nil")
 	}
 	tx, err := db.BeginTx(ctx, opts)
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return fmt.Errorf("begin transaction: %w", classifyBeginError(err))
 	}
 
 	committed := false
@@ -663,7 +640,7 @@ func withTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit transaction: %w", err)
+		return fmt.Errorf("commit transaction: %w", ClassifyDBError(err))
 	}
 	committed = true
 
@@ -694,47 +671,103 @@ func (q *Queries) ReleaseAdvisoryLock(ctx context.Context, lockID int64) error {
 // PostgreSQL connection for the full duration of fn. Use this for long-running
 // leader-election sections; TryAdvisoryLock/ReleaseAdvisoryLock can acquire and
 // release on different pooled connections when the underlying DBTX is a pool.
+//
+// The lock lasts as long as its session, and the session is idle while fn works on
+// other connections, so a network that dies silently would keep the lock from
+// everyone else. Two bounds close that (see LockSessionLiveness): the holder pings
+// its session and cancels fn's context when a ping fails, returning
+// ErrLockSessionLost; and the server ends a session that sent nothing for the
+// lease, which frees the lock.
+//
+//nolint:maintidx // One pinned connection: lock, run, unlock and release must stay together.
 func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (acquired bool, err error) {
 	if q == nil {
-		return false, fmt.Errorf("run with advisory lock: queries is nil")
+		return false, errors.New("run with advisory lock: queries is nil")
 	}
 	if fn == nil {
-		return false, fmt.Errorf("run with advisory lock: fn is nil")
+		return false, errors.New("run with advisory lock: fn is nil")
+	}
+	// Before anything is acquired, so a refused pass waits for nothing.
+	pass, end, err := EnterLeaderPass(ctx, lockID)
+	if err != nil {
+		return false, err
+	}
+	defer end()
+
+	acquirer, err := q.lockSessionSource()
+	if err != nil {
+		return false, err
 	}
 
-	acquirer, ok := advisoryConnAcquirer(q.db)
-	if !ok {
-		return false, fmt.Errorf("run with advisory lock: underlying db does not support pinned connections")
+	leave, err := q.waitLongPassTurn(ctx)
+	if err != nil {
+		return false, err
 	}
-
+	defer leave()
 	conn, err := acquirer.Acquire(ctx)
 	if err != nil {
 		return false, fmt.Errorf("acquire advisory lock connection: %w", err)
 	}
 	defer conn.Release()
 
-	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", lockID).Scan(&acquired); err != nil {
-		return false, fmt.Errorf("pg_try_advisory_lock: %w", err)
-	}
-	if !acquired {
-		return false, nil
+	live := q.lockLiveness.orDefault()
+	acquired, err = takeSessionLock(ctx, conn, lockID, live)
+	if err != nil || !acquired {
+		return acquired, err
 	}
 
+	fnCtx, cancel := context.WithCancelCause(pass)
+	defer cancel(nil)
+	stopWatching := make(chan struct{})
+	var watcher conc.WaitGroup
+	watcher.Go(func() { //nolint:contextcheck // A ping must not fail because the caller canceled, or join the caller's trace.
+		if lost := watchLockSession(stopWatching, conn, live); lost != nil {
+			cancel(lost)
+		}
+	})
+	// A panic in fn must neither leave the watcher pinging a connection that goes
+	// back to the pool, nor leave the lock on that connection: the caller may
+	// recover and ask for the lock again, and a pooled session that still holds it
+	// would keep every other node from leading. Closing the session ends the lock.
+	returned := false
 	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-
-		var released bool
-		if releaseErr := conn.QueryRow(releaseCtx, "SELECT pg_advisory_unlock($1)", lockID).Scan(&released); releaseErr != nil {
-			err = errors.Join(err, fmt.Errorf("pg_advisory_unlock: %w", releaseErr))
+		if returned {
 			return
 		}
-		if !released {
-			err = errors.Join(err, fmt.Errorf("pg_advisory_unlock: lock %d was not held by pinned connection", lockID))
-		}
+		close(stopWatching)
+		watcher.Wait()
+		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer closeCancel()
+		_ = conn.Conn().Close(closeCtx)
 	}()
+	fnErr := fn(fnCtx)
+	returned = true
+	close(stopWatching)
+	watcher.Wait()
 
-	return true, fn(ctx)
+	if cause := context.Cause(fnCtx); errors.Is(cause, ErrLockSessionLost) {
+		// The session cannot be used to unlock. Closing it ends the lock on the
+		// server as soon as the server learns the session is gone.
+		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer closeCancel()
+		_ = conn.Conn().Close(closeCtx)
+		return true, errors.Join(fnErr, cause)
+	}
+
+	releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer releaseCancel()
+	return true, errors.Join(fnErr, releaseSessionLock(releaseCtx, conn, lockID))
+}
+
+// SetLockSessionPool makes RunWithAdvisoryLock pin its session in pool instead
+// of in the pool the statements run on. A caller that holds its lock while it
+// queries then cannot take the last connection it is waiting for. Passes marked
+// WithLongPass take at most half of it.
+func (q *Queries) SetLockSessionPool(pool *pgxpool.Pool) {
+	if pool != nil {
+		q.lockSessions = pool
+		q.longPasses = make(chan struct{}, max(pool.Config().MaxConns/2, 1))
+	}
 }
 
 func advisoryConnAcquirer(db DBTX) (connAcquirer, bool) {
@@ -744,23 +777,20 @@ func advisoryConnAcquirer(db DBTX) (connAcquirer, bool) {
 	if routed, ok := db.(*ctxAwareDBTX); ok {
 		return advisoryConnAcquirer(routed.pool)
 	}
+	if inner := unbound(db); inner != db {
+		return advisoryConnAcquirer(inner)
+	}
 	return nil, false
 }
 
 // SetProjectContext sets the app.current_project_id session variable for RLS policies.
 func (q *Queries) SetProjectContext(ctx context.Context, projectID string) error {
-	_, err := q.db.Exec(ctx, "SELECT set_config('app.current_project_id', $1, true)", projectID)
+	if q.fixedByReadScope(ctx) {
+		return ErrReadScopeFixed
+	}
+	_, err := q.db.Exec(ctx, setProjectContextSQL, projectID)
 	if err != nil {
 		return fmt.Errorf("set project context: %w", err)
-	}
-	return nil
-}
-
-// ClearProjectContext resets the app.current_project_id session variable.
-func (q *Queries) ClearProjectContext(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, "SELECT set_config('app.current_project_id', '', true)")
-	if err != nil {
-		return fmt.Errorf("clear project context: %w", err)
 	}
 	return nil
 }
@@ -771,4 +801,72 @@ func (q *Queries) AdvisoryXactLock(ctx context.Context, lockID int64) error {
 		return fmt.Errorf("pg_advisory_xact_lock: %w", err)
 	}
 	return nil
+}
+
+// lockSessionSource returns what RunWithAdvisoryLock takes its session from.
+func (q *Queries) lockSessionSource() (connAcquirer, error) {
+	if q.lockSessions != nil {
+		return q.lockSessions, nil
+	}
+	pinned, ok := advisoryConnAcquirer(q.db)
+	if !ok {
+		return nil, errors.New("run with advisory lock: underlying db does not support pinned connections")
+	}
+	return pinned, nil
+}
+
+// waitLongPassTurn waits until a pass marked WithLongPass may take a lock session,
+// and returns what gives its turn back. Any other pass does not wait.
+func (q *Queries) waitLongPassTurn(ctx context.Context) (leave func(), err error) {
+	if long, _ := ctx.Value(longPassKey{}).(bool); !long || q.longPasses == nil {
+		return func() {}, nil
+	}
+	select {
+	case q.longPasses <- struct{}{}:
+		return func() { <-q.longPasses }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for a turn among long leader passes: %w", ctx.Err())
+	}
+}
+
+func (q *Queries) withDB(db DBTX) *Queries {
+	return &Queries{
+		db:                       db,
+		secretEncryptionKey:      q.secretEncryptionKey,
+		oldSecretEncryptionKeys:  append([]string(nil), q.oldSecretEncryptionKeys...),
+		sealer:                   q.sealer,
+		auditSigningKey:          q.auditSigningKey,
+		auditSigningKeyCache:     q.auditSigningKeyCache,
+		chDB:                     q.chDB,
+		auditEventPostInsertHook: q.auditEventPostInsertHook,
+		recordClock:              q.recordClock,
+	}
+}
+
+func (q *Queries) withTx(ctx context.Context, fn func(q *Queries) error) error {
+	if q == nil {
+		return errors.New("with transaction: queries is nil")
+	}
+	if fn == nil {
+		return errors.New("with transaction: fn is nil")
+	}
+	beginner, ok := q.db.(TxBeginner)
+	if !ok {
+		return noTxSupportError("with transaction")
+	}
+	return withTx(ctx, beginner, q, fn)
+}
+
+func (q *Queries) withTxOptions(ctx context.Context, opts pgx.TxOptions, fn func(q *Queries) error) error {
+	if q == nil {
+		return errors.New("with transaction options: queries is nil")
+	}
+	if fn == nil {
+		return errors.New("with transaction options: fn is nil")
+	}
+	beginner, ok := q.db.(TxBeginnerOptions)
+	if !ok {
+		return noTxSupportError("with transaction options")
+	}
+	return withTxOptions(ctx, beginner, opts, q, fn)
 }

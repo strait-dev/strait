@@ -7,16 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/ratelimit"
+	"strait/internal/store"
 )
 
-func TestAuditExportRateLimit_BlocksAfterThreshold(t *testing.T) {
+func TestAuditExportRateLimit_BlocksAfterThreshold_REC101(t *testing.T) {
 	t.Parallel()
 
 	mr := miniredis.RunT(t)
@@ -24,7 +25,8 @@ func TestAuditExportRateLimit_BlocksAfterThreshold(t *testing.T) {
 	t.Cleanup(func() { _ = rdb.Close() })
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID:        "ev-1",
 				ProjectID: "proj-1",
@@ -35,7 +37,7 @@ func TestAuditExportRateLimit_BlocksAfterThreshold(t *testing.T) {
 		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) {
 			return 100, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -49,7 +51,7 @@ func TestAuditExportRateLimit_BlocksAfterThreshold(t *testing.T) {
 		to := now.Format(time.RFC3339)
 		url := "/v1/audit-events/export?format=ndjson&from=" + from + "&to=" + to
 
-		req := httptest.NewRequest(http.MethodGet, url, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 		ctx := context.WithValue(req.Context(), ctxProjectIDKey, projectID)
 		ctx = context.WithValue(ctx, ctxActorIDKey, "internal:admin")
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "internal")
@@ -84,7 +86,8 @@ func TestAuditExportRateLimit_DifferentProjectsIndependent(t *testing.T) {
 	t.Cleanup(func() { _ = rdb.Close() })
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID:        "ev-1",
 				Action:    domain.AuditActionJobCreated,
@@ -94,7 +97,7 @@ func TestAuditExportRateLimit_DifferentProjectsIndependent(t *testing.T) {
 		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) {
 			return 100, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -108,7 +111,7 @@ func TestAuditExportRateLimit_DifferentProjectsIndependent(t *testing.T) {
 		to := now.Format(time.RFC3339)
 		url := "/v1/audit-events/export?format=ndjson&from=" + from + "&to=" + to
 
-		req := httptest.NewRequest(http.MethodGet, url, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 		ctx := context.WithValue(req.Context(), ctxProjectIDKey, projectID)
 		ctx = context.WithValue(ctx, ctxActorIDKey, "internal:admin")
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "internal")

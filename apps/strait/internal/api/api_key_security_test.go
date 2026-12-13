@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,11 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-// TestAPIKey_HashNeverReversible verifies that the SHA-256 hash of an API key
+// TestAPIKey_HashNeverReversible_ACC002 verifies that the SHA-256 hash of an API key
 // cannot be reversed to recover the original key.
-func TestAPIKey_HashNeverReversible(t *testing.T) {
+func TestAPIKey_HashNeverReversible_ACC002(t *testing.T) {
 	t.Parallel()
 
 	rawKey, err := generateAPIKey()
@@ -48,9 +48,9 @@ func TestAPIKey_HashNeverReversible(t *testing.T) {
 	require.NotEqual(t, hash3, hash)
 }
 
-// TestAPIKey_RotationGracePeriod verifies that an old key still works during
+// TestAPIKey_RotationGracePeriod_ACC040 verifies that an old key still works during
 // the grace period after rotation.
-func TestAPIKey_RotationGracePeriod(t *testing.T) {
+func TestAPIKey_RotationGracePeriod_ACC040(t *testing.T) {
 	t.Parallel()
 
 	graceExpiry := time.Now().Add(1 * time.Hour)
@@ -61,7 +61,7 @@ func TestAPIKey_RotationGracePeriod(t *testing.T) {
 		Name:           "old-key",
 		KeyHash:        hashAPIKey("strait_old_key_value_for_testing_rotation"),
 		KeyPrefix:      "strait_old_",
-		Scopes:         []string{},
+		Scopes:         []string{domain.ScopeAll},
 		RevokedAt:      nil,
 		GraceExpiresAt: &graceExpiry,
 	}
@@ -71,18 +71,18 @@ func TestAPIKey_RotationGracePeriod(t *testing.T) {
 			if keyHash == oldKey.KeyHash {
 				return oldKey, nil
 			}
-			return nil, errors.New("not found")
+			return nil, store.ErrAPIKeyNotFound
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			return nil, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/secrets?environment=production", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/secrets?environment=production", nil)
 	req.Header.Set("Authorization", "Bearer strait_old_key_value_for_testing_rotation")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -103,10 +103,10 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 	var markCount atomic.Int32
 
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID: id, ProjectID: "proj-1", Name: "rotation-key",
-				KeyHash: "hash", KeyPrefix: "strait_rot_", Scopes: []string{},
+				KeyHash: "hash", KeyPrefix: "strait_rot_", Scopes: []string{domain.ScopeAll},
 			}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -119,9 +119,9 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 			markCount.Add(1)
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -130,7 +130,7 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 		wg.Go(func() {
 			body := `{"grace_period_minutes":60}`
 			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/api-keys/key-1/rotate", body))
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/api-keys/key-1/rotate", body, "proj-1"))
 			assert.NotEqual(t, http.StatusInternalServerError,
 
 				w.Code)
@@ -139,8 +139,8 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 	wg.Wait()
 }
 
-// TestAPIKey_RevocationImmediate verifies that a revoked key is immediately rejected.
-func TestAPIKey_RevocationImmediate(t *testing.T) {
+// TestAPIKey_RevocationImmediate_ACC009 verifies that a revoked key is immediately rejected.
+func TestAPIKey_RevocationImmediate_ACC009(t *testing.T) {
 	t.Parallel()
 
 	revokedAt := time.Now()
@@ -155,7 +155,7 @@ func TestAPIKey_RevocationImmediate(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_revoked_key_for_testing_purposes")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -169,8 +169,8 @@ func TestAPIKey_RevocationImmediate(t *testing.T) {
 		t, w.Body.String(), "revoked")
 }
 
-// TestAPIKey_ExpiredKeyRejected verifies that an expired key returns 401.
-func TestAPIKey_ExpiredKeyRejected(t *testing.T) {
+// TestAPIKey_ExpiredKeyRejected_ACC011 verifies that an expired key returns 401.
+func TestAPIKey_ExpiredKeyRejected_ACC011(t *testing.T) {
 	t.Parallel()
 
 	expiredAt := time.Now().Add(-1 * time.Hour)
@@ -185,7 +185,7 @@ func TestAPIKey_ExpiredKeyRejected(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_expired_key_for_testing_purpose")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -249,7 +249,7 @@ func TestAPIKey_BruteForceResistance(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return nil, errors.New("not found")
+			return nil, store.ErrAPIKeyNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -263,7 +263,7 @@ func TestAPIKey_BruteForceResistance(t *testing.T) {
 		}
 		fakeKey := "strait_" + hex.EncodeToString(b)
 
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("Authorization", "Bearer "+fakeKey)
 		req.Header.Set("Content-Type", "application/json")
 
@@ -275,14 +275,14 @@ func TestAPIKey_BruteForceResistance(t *testing.T) {
 	}
 }
 
-func TestAPIKey_InvalidLookupOutcomesRejected(t *testing.T) {
+func TestAPIKey_InvalidLookupOutcomesRejected_ACC008(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name   string
 		keyErr error
 	}{
-		{name: "lookup error", keyErr: errors.New("not found")},
+		{name: "unknown key", keyErr: store.ErrAPIKeyNotFound},
 		{name: "nil key"},
 	}
 
@@ -297,7 +297,7 @@ func TestAPIKey_InvalidLookupOutcomesRejected(t *testing.T) {
 			}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-			req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 			req.Header.Set("Authorization", "Bearer strait_invalid_key_for_testing")
 			req.Header.Set("Content-Type", "application/json")
 
@@ -309,19 +309,19 @@ func TestAPIKey_InvalidLookupOutcomesRejected(t *testing.T) {
 	}
 }
 
-// TestAPIKey_NullByteInKey verifies that a null byte in the auth header is
+// TestAPIKey_NullByteInKey_ACC006 verifies that a null byte in the auth header is
 // handled without panic.
-func TestAPIKey_NullByteInKey(t *testing.T) {
+func TestAPIKey_NullByteInKey_ACC006(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return nil, errors.New("not found")
+			return nil, store.ErrAPIKeyNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_"+strings.Repeat("a", 32)+"\x00"+strings.Repeat("b", 32))
 	req.Header.Set("Content-Type", "application/json")
 
@@ -332,8 +332,8 @@ func TestAPIKey_NullByteInKey(t *testing.T) {
 	)
 }
 
-// TestAPIKey_EmptyBearerToken verifies that an empty bearer token is rejected.
-func TestAPIKey_EmptyBearerToken(t *testing.T) {
+// TestAPIKey_EmptyBearerToken_ACC005 verifies that an empty bearer token is rejected.
+func TestAPIKey_EmptyBearerToken_ACC005(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
@@ -352,7 +352,7 @@ func TestAPIKey_EmptyBearerToken(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 			if tc.header != "" {
 				req.Header.Set("Authorization", tc.header)
 			}
@@ -404,7 +404,7 @@ func TestAPIKey_InvalidRotationInterval(t *testing.T) {
 	}
 }
 
-func TestHandleCreateAPIKey_RejectsEmptyScopes(t *testing.T) {
+func TestHandleCreateAPIKey_RejectsEmptyScopes_ACC026(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -430,7 +430,7 @@ func TestHandleCreateAPIKey_RejectsEmptyScopes(t *testing.T) {
 	)
 }
 
-func TestHandleCreateAPIKey_RejectsCrossOrgID(t *testing.T) {
+func TestHandleCreateAPIKey_RejectsCrossOrgID_ACC034(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -458,7 +458,7 @@ func TestHandleCreateAPIKey_RejectsCrossOrgID(t *testing.T) {
 		t, isHumaStatusError(err, http.StatusForbidden))
 }
 
-func TestHandleCreateAPIKey_EnvironmentScopedCallerCannotCreateProjectWideKey(t *testing.T) {
+func TestHandleCreateAPIKey_EnvironmentScopedCallerCannotCreateProjectWideKey_ACC033(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -490,7 +490,7 @@ func TestHandleListAPIKeys_FiltersEnvironmentScopedCaller(t *testing.T) {
 
 	now := time.Now()
 	ms := &APIStoreMock{
-		ListAPIKeysByProjectFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByProjectFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			require.Equal(t, "proj-1", projectID)
 
 			return []domain.APIKey{
@@ -522,10 +522,10 @@ func TestHandleRevokeAPIKey_EnvironmentScopedCallerCannotRevokeOtherEnvironment(
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			require.Fail(t,
 
 				"RevokeAPIKey must not be called for env scope mismatch")
@@ -544,11 +544,11 @@ func TestHandleRevokeAPIKey_EnvironmentScopedCallerCannotRevokeOtherEnvironment(
 		t, isHumaStatusError(err, http.StatusNotFound))
 }
 
-func TestHandleRotateAPIKey_EnvironmentScopedCallerCannotRotateOtherEnvironment(t *testing.T) {
+func TestHandleRotateAPIKey_EnvironmentScopedCallerCannotRotateOtherEnvironment_ACC049(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:            id,
 				ProjectID:     "proj-1",
@@ -579,22 +579,22 @@ func TestHandleRotateAPIKey_EnvironmentScopedCallerCannotRotateOtherEnvironment(
 		t, isHumaStatusError(err, http.StatusNotFound))
 }
 
-func TestHandleRotateAPIKey_LimitedCallerCannotRotateLegacyBroadKey(t *testing.T) {
+func TestHandleRotateAPIKey_ScopelessKeyIsNotRotated(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",
-				Name:      "legacy-wide",
+				Name:      "scopeless",
 				Scopes:    []string{},
 			}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, _ *domain.APIKey) error {
 			require.Fail(t,
 
-				"CreateAPIKey must not be called when caller cannot receive wildcard-equivalent key")
+				"CreateAPIKey must not be called for a key with no scopes")
 			return nil
 		},
 	}
@@ -605,16 +605,16 @@ func TestHandleRotateAPIKey_LimitedCallerCannotRotateLegacyBroadKey(t *testing.T
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
 
 	_, err := srv.handleRotateAPIKey(ctx, &RotateAPIKeyInput{
-		KeyID: "key-legacy",
+		KeyID: "key-scopeless",
 		Body:  RotateAPIKeyRequest{GracePeriodMinutes: 30},
 	})
 	require.True(
-		t, isHumaStatusError(err, http.StatusForbidden))
+		t, isHumaStatusError(err, http.StatusBadRequest))
 }
 
-// FuzzAPIKeyAuth fuzzes Authorization headers to ensure the auth middleware
+// FuzzAPIKeyAuth_ACC018 fuzzes Authorization headers to ensure the auth middleware
 // does not panic on arbitrary input.
-func FuzzAPIKeyAuth(f *testing.F) {
+func FuzzAPIKeyAuth_ACC018(f *testing.F) {
 	f.Add("Bearer strait_abc123")
 	f.Add("Bearer ")
 	f.Add("")
@@ -626,12 +626,12 @@ func FuzzAPIKeyAuth(f *testing.F) {
 	f.Fuzz(func(t *testing.T, header string) {
 		ms := &APIStoreMock{
 			GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-				return nil, errors.New("not found")
+				return nil, store.ErrAPIKeyNotFound
 			},
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		if header != "" {
 			req.Header.Set("Authorization", header)
 		}

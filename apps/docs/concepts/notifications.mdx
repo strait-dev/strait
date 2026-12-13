@@ -25,7 +25,7 @@ Each channel type has its own configuration:
 | `slack` | `webhook_url` | Posts formatted messages to a Slack channel via incoming webhook. |
 | `discord` | `webhook_url` | Posts formatted messages to a Discord channel via webhook. |
 | `webhook` | `url`, `secret` | Sends JSON payloads to any HTTP endpoint. Signs requests with HMAC-SHA256 using the `secret`. |
-| `email` | `to` | Sends email notifications via Resend. Requires `RESEND_API_KEY` on the server. |
+| `email` | `to` | Sends plain-text email through Resend. `to` is one plain address. Requires `RESEND_API_KEY` and `RESEND_FROM_EMAIL` on the server. Each delivery carries an idempotency key, so a retried delivery sends once. |
 
 ## Event Types
 
@@ -37,12 +37,12 @@ Subscribe a channel to one or more of these events:
 | `approval.reminder` | A pending approval has not been acted on. |
 | `approval.expired` | An approval window closed without a decision. |
 | `approval.completed` | An approval was granted or denied. |
-| `budget.threshold_reached` | Daily spend crosses the configured warning threshold (default 80%). |
-| `cost.anomaly_detected` | Anomaly detection flags unusual spending patterns. |
+| `budget.threshold_reached` | The month's spend crosses 80%, 90%, or 100% of the project budget. Each level is sent once per month per project. |
+| `cost.anomaly_detected` | Anomaly detection flags unusual spending patterns. `kind` is `spend` or `reported_cost`. |
 | `spending.limit_warning` | A run or daily budget is approaching its limit. |
 | `spending.limit_reached` | A budget limit was hit and runs are being rejected. |
 
-Runs that reach terminal states (`completed`, `failed`, `timed_out`, `crashed`) can also trigger notifications for subscribed channels.
+Runs that reach terminal states (`completed`, `failed`, `timed_out`, `dead_letter`) can also trigger notifications for subscribed channels.
 
 ## Setting Up Slack Notifications
 
@@ -96,7 +96,13 @@ curl -X POST https://your-strait-instance/v1/notification-channels \
   }'
 ```
 
-Each delivery includes an `X-Strait-Signature` header containing the HMAC-SHA256 digest of the request body, computed with the channel's `secret`.
+With a `secret`, each request includes an `X-Strait-Signature` header (`v1=<hex>`): the HMAC-SHA256, computed with the channel's `secret`, of the `X-Strait-Timestamp` value, a period, and the request body.
+
+Every request, signed or not, includes `X-Strait-Delivery-ID`, the id of the delivery.
+
+## Environments
+
+A channel created by an [environment-scoped API key](/concepts/environments#what-a-key-reads) is pinned to that environment and receives only its events. A channel created by a project-wide key receives the events of every environment, and only such channels receive alerts about the whole project, such as budget and anomaly alerts.
 
 ## Delivery Tracking
 
@@ -108,6 +114,8 @@ curl https://your-strait-instance/v1/notification-deliveries \
 ```
 
 Each delivery record includes the channel, event type, HTTP status code, and number of attempts.
+
+The list returns the newest deliveries first and takes `limit` and `cursor`. It answers with a plain array, so build the cursor of the next page from the last item as `<created_at>~<id>`.
 
 ## Retry Behavior
 
@@ -121,10 +129,24 @@ Failed deliveries are retried up to 5 times with exponential backoff:
 | 4 | 8 minutes |
 | 5 | ~32 minutes |
 
-The notification worker polls every 30 seconds. After 5 failed attempts, the delivery is marked as permanently failed and visible in the deliveries API.
+A new notification is picked up at once, and a retry within 5 seconds of when it is due. After 5 failed attempts, the delivery is marked as permanently failed and visible in the deliveries API.
+
+## Slow Receivers
+
+A Strait process sends up to eight notifications at a time, and at most two of them to one channel. A receiver that hangs delays its own notifications and leaves the other channels on time. Its backlog goes out, oldest first, as it answers.
+
+## Delivery Is At Least Once
+
+Strait can send one notification more than once, for example when a server stops after your endpoint answered and before the answer was recorded. A receiver must drop repeats by the idempotency key:
+
+| Channel | Idempotency key |
+| :--- | :--- |
+| `webhook` | The `X-Strait-Delivery-ID` header, the same on every retry of one delivery. |
+| `email` | Strait passes a key to Resend, which drops the repeat. |
+| `slack`, `discord` | Neither service takes a key, so a message can appear twice. |
 
 ## Configuration
 
 | Environment Variable | Required For | Description |
 | :--- | :--- | :--- |
-| `RESEND_API_KEY` | Email channels | API key for the Resend email service. Without this, email channel creation is rejected. |
+| `RESEND_API_KEY` | Email channels | API key for the Resend email service. Without it, creating an email channel returns `400` with `email transport is not configured: set RESEND_API_KEY`, and a delivery for an existing email channel ends `failed` with the same reason. |

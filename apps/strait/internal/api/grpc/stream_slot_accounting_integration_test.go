@@ -6,23 +6,21 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 // fallbackServiceWithRegistry mirrors fallbackService but exposes the
 // registry so tests can inspect/decrement slots. Keeps resultChannels nil
 // so every TaskResult lands on the fallback branch.
 func fallbackServiceWithRegistry(q *store.Queries, reg *ConnectionRegistry) *workerService {
-	return &workerService{
-		queries:        q,
-		pub:            &noopPublisher{},
-		registry:       reg,
-		resultChannels: NewResultChannelRegistry(),
-	}
+	svc := fallbackService(q)
+	svc.registry = reg
+	return svc
 }
 
 // registerWorkerInRegistry pushes a worker into the registry without going
@@ -33,7 +31,7 @@ func registerWorkerInRegistry(t *testing.T, reg *ConnectionRegistry, workerID, p
 	w := &ConnectedWorker{
 		WorkerID:       workerID,
 		ProjectID:      projectID,
-		APIKeyID:       "key-" + workerID,
+		APIKeyID:       testutil.ID("key-" + workerID),
 		Queues:         []string{"default"},
 		SlotsTotal:     slotsTotal,
 		SlotsAvailable: slotsTotal,
@@ -48,12 +46,12 @@ func registerWorkerInRegistry(t *testing.T, reg *ConnectionRegistry, workerID, p
 	return w
 }
 
-// TestIntegration_Fallback_DoesNotOverCreditSlots simulates the late-result
+// TestIntegration_Fallback_DoesNotOverCreditSlots_WRK058 simulates the late-result
 // race: a dispatcher decremented the slot, then ctx.Done() restored it
 // (mirrored here by an explicit Decrement+Increment), then the worker's
 // late TaskResult arrives. The fallback path must NOT credit the slot
-// again — the worker's SlotsAvailable must remain capped at SlotsTotal.
-func TestIntegration_Fallback_DoesNotOverCreditSlots(t *testing.T) {
+// again: the worker's SlotsAvailable must remain capped at SlotsTotal.
+func TestIntegration_Fallback_DoesNotOverCreditSlots_WRK058(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -65,8 +63,9 @@ func TestIntegration_Fallback_DoesNotOverCreditSlots(t *testing.T) {
 	registerWorkerInRegistry(t, reg, workerID, projectID, slots)
 
 	// Simulate the dispatcher path: decrement on send, then restore on ctx.Done().
-	reg.DecrementSlots(workerID)
-	reg.IncrementSlots(workerID) // dispatcher's ctx.Done() restoration
+	_, _, ok := reserveWorker(reg, projectID, "default", "")
+	require.True(t, ok)
+	reg.IncrementProjectSlots(projectID, workerID) // dispatcher's ctx.Done() restoration
 
 	svc := fallbackServiceWithRegistry(q, reg)
 
@@ -93,7 +92,6 @@ func TestIntegration_Fallback_DoesNotOverCreditSlots(t *testing.T) {
 		slots,
 		got,
 	)
-
 }
 
 // TestIntegration_Fallback_RepeatedLateResultsStaySlot verifies the fix is
@@ -113,7 +111,8 @@ func TestIntegration_Fallback_RepeatedLateResultsStaySlot(t *testing.T) {
 	// Take one slot to make sure the cap is meaningfully testable
 	// (SlotsTotal=2, SlotsAvailable=1 after this, so an over-credit would
 	// push to 2 instead of staying at 1).
-	reg.DecrementSlots(workerID)
+	_, _, ok := reserveWorker(reg, projectID, "default", "")
+	require.True(t, ok)
 
 	svc := fallbackServiceWithRegistry(q, reg)
 	tr := assignedTaskResult(runID, taskID, "success")
@@ -124,7 +123,6 @@ func TestIntegration_Fallback_RepeatedLateResultsStaySlot(t *testing.T) {
 			svc.handleTaskResult(ctx, workerID,
 
 				projectID, tr))
-
 	}
 
 	snap := reg.Snapshot()
@@ -141,15 +139,14 @@ func TestIntegration_Fallback_RepeatedLateResultsStaySlot(t *testing.T) {
 		got)
 	require.Equal(t,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		getRunStatus(t, ctx, q, runID))
-
 }
 
 // getRunStatus is a tiny inline helper kept here to avoid touching
 // stream_fallback_integration_test.go for an unrelated change.
-func getRunStatus(t *testing.T, ctx context.Context, q *store.Queries, runID string) domain.RunStatus {
+func getRunStatus(t *testing.T, ctx context.Context, q *store.Queries, runID string) domain.RunStateName {
 	t.Helper()
 	r, err := q.GetRun(ctx, runID)
 	require.NoError(t,

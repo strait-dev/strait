@@ -3,25 +3,29 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // GetOrCreateWorkflowSnapshot returns an existing snapshot for the given
 // (workflowID, versionID) pair, or creates a new one by serializing the
 // current workflow metadata and steps.
+//
+//nolint:maintidx // Build, dedupe and upsert one snapshot.
 func (q *Queries) GetOrCreateWorkflowSnapshot(
 	ctx context.Context,
 	wf *domain.Workflow,
 	steps []domain.WorkflowStep,
 ) (*domain.WorkflowSnapshot, error) {
+	q = q.forRecord(ctx, wf.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetOrCreateWorkflowSnapshot")
 	defer span.End()
 
@@ -68,8 +72,8 @@ func (q *Queries) GetOrCreateWorkflowSnapshot(
 	}
 
 	query := `
-		INSERT INTO workflow_snapshots (id, workflow_id, project_id, version_id, version, definition, definition_hash)
-		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+		INSERT INTO workflow_snapshots (id, workflow_id, project_id, version_id, version, definition, definition_hash, environment_id)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, (SELECT w.environment_id FROM workflows w WHERE w.id = $2))
 		ON CONFLICT (workflow_id, version_id, definition_hash) WHERE version_id != ''
 		DO UPDATE SET id = workflow_snapshots.id
 		RETURNING id, created_at`
@@ -93,7 +97,19 @@ func (q *Queries) GetOrCreateWorkflowSnapshot(
 
 func workflowSnapshotDefinitionHash(definition []byte) string {
 	sum := sha256.Sum256(definition)
-	return fmt.Sprintf("%x", sum[:])
+	return hex.EncodeToString(sum[:])
+}
+
+// GetWorkflowSnapshotScoped is GetWorkflowSnapshot for a snapshot of the project.
+func (q *Queries) GetWorkflowSnapshotScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WorkflowSnapshot, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowSnapshotScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow snapshot: %w", err)
+	}
+	return q.GetWorkflowSnapshot(ctx, projectID, id)
 }
 
 // GetWorkflowSnapshot retrieves a workflow snapshot by ID, scoped to the
@@ -115,7 +131,7 @@ func (q *Queries) GetWorkflowSnapshot(ctx context.Context, projectID, id string)
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, ErrWorkflowSnapshotNotFound
 		}
 		return nil, fmt.Errorf("get workflow snapshot: %w", err)
 	}
@@ -138,7 +154,7 @@ func (q *Queries) getWorkflowSnapshotByVersionAndHash(ctx context.Context, proje
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get workflow snapshot by version: %w", err)
 	}
@@ -150,7 +166,7 @@ func (q *Queries) getWorkflowSnapshotByVersionAndHash(ctx context.Context, proje
 // and validates that the result is well-formed.
 func ParseSnapshotDefinition(definition json.RawMessage) (*domain.WorkflowSnapshotDefinition, error) {
 	if len(definition) == 0 {
-		return nil, fmt.Errorf("snapshot definition is empty")
+		return nil, errors.New("snapshot definition is empty")
 	}
 	var def domain.WorkflowSnapshotDefinition
 	if err := json.Unmarshal(definition, &def); err != nil {
@@ -159,11 +175,12 @@ func ParseSnapshotDefinition(definition json.RawMessage) (*domain.WorkflowSnapsh
 	// Validate: check for duplicate step refs which would silently overwrite
 	// in any stepByRef map built from these steps.
 	seen := make(map[string]struct{}, len(def.Steps))
-	for _, step := range def.Steps {
-		if _, dup := seen[step.StepRef]; dup && step.StepRef != "" {
-			return nil, fmt.Errorf("duplicate step_ref %q in snapshot", step.StepRef)
+	for i := range def.Steps {
+		ref := def.Steps[i].StepRef
+		if _, dup := seen[ref]; dup && ref != "" {
+			return nil, fmt.Errorf("duplicate step_ref %q in snapshot", ref)
 		}
-		seen[step.StepRef] = struct{}{}
+		seen[ref] = struct{}{}
 	}
 	return &def, nil
 }

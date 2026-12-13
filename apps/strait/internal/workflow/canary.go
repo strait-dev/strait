@@ -2,35 +2,23 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"time"
+
+	"strait/internal/domain"
 )
 
-// CanaryDeployment represents an active canary deployment between workflow versions.
-type CanaryDeployment struct {
-	ID                string             `json:"id"`
-	WorkflowID        string             `json:"workflow_id"`
-	ProjectID         string             `json:"project_id"`
-	SourceVersion     int                `json:"source_version"`
-	TargetVersion     int                `json:"target_version"`
-	TrafficPct        int                `json:"traffic_pct"`
-	Status            CanaryStatus       `json:"status"`
-	AutoPromoteConfig *AutoPromoteConfig `json:"auto_promote_config,omitempty"`
-	CreatedAt         time.Time          `json:"created_at"`
-	UpdatedAt         time.Time          `json:"updated_at"`
-	CompletedAt       *time.Time         `json:"completed_at,omitempty"`
-}
-
 // CanaryStatus represents the current state of a canary deployment.
-type CanaryStatus string
+type CanaryStatus = domain.CanaryStatus
 
 const (
-	CanaryActive      CanaryStatus = "active"
-	CanaryPromoting   CanaryStatus = "promoting"
-	CanaryRollingBack CanaryStatus = "rolling_back"
-	CanaryCompleted   CanaryStatus = "completed"
-	CanaryRolledBack  CanaryStatus = "rolled_back"
+	CanaryActive      = domain.CanaryActive
+	CanaryPromoting   = domain.CanaryPromoting
+	CanaryRollingBack = domain.CanaryRollingBack
+	CanaryCompleted   = domain.CanaryCompleted
+	CanaryRolledBack  = domain.CanaryRolledBack
 )
 
 // AutoPromoteConfig defines automatic promotion thresholds and schedule.
@@ -63,8 +51,8 @@ func newCanaryRouterWithRandFn(fn func() float64) *CanaryRouter {
 // ResolveVersion determines the workflow version to use for a new run.
 // Returns the target version if the random roll falls within the traffic
 // percentage, otherwise returns the source version.
-func (r *CanaryRouter) ResolveVersion(canary *CanaryDeployment) int {
-	if canary == nil || canary.Status != CanaryActive {
+func (r *CanaryRouter) ResolveVersion(canary *domain.CanaryDeployment) int {
+	if canary == nil || CanaryStatus(canary.Status) != CanaryActive {
 		return 0 // no active canary, use latest
 	}
 
@@ -75,7 +63,7 @@ func (r *CanaryRouter) ResolveVersion(canary *CanaryDeployment) int {
 		return canary.TargetVersion
 	}
 
-	threshold := float64(canary.TrafficPct) / 100.0
+	threshold := float64(canary.TrafficPct) / 100.0 //nolint:mnd // TrafficPct is a percentage.
 	if r.randFn() < threshold {
 		return canary.TargetVersion
 	}
@@ -92,7 +80,7 @@ type CanaryHealthCheck struct {
 	TargetRunCount    int           `json:"target_run_count"`
 }
 
-// EvaluateCanaryHealth determines if a canary should be promoted, rolled back, or held.
+// CanaryDecision is what a canary's health calls for.
 type CanaryDecision string
 
 const (
@@ -130,10 +118,10 @@ func EvaluateHealth(health CanaryHealthCheck, config *AutoPromoteConfig) CanaryD
 // ValidateCanaryRequest validates a canary deployment creation request.
 func ValidateCanaryRequest(workflowID string, sourceVersion, targetVersion, trafficPct int) error {
 	if workflowID == "" {
-		return fmt.Errorf("workflow_id is required")
+		return errors.New("workflow_id is required")
 	}
 	if sourceVersion == targetVersion {
-		return fmt.Errorf("source and target versions must be different")
+		return errors.New("source and target versions must be different")
 	}
 	if trafficPct < 0 || trafficPct > 100 {
 		return fmt.Errorf("traffic_pct must be between 0 and 100, got %d", trafficPct)
@@ -161,6 +149,7 @@ func MarshalAutoPromoteConfig(config *AutoPromoteConfig) json.RawMessage {
 	if config == nil {
 		return nil
 	}
-	data, _ := json.Marshal(config)
+	// The config is decoded from a JSON request, so it holds no NaN or infinity.
+	data, _ := json.Marshal(config) //nolint:errchkjson // Every value it can hold encodes.
 	return data
 }

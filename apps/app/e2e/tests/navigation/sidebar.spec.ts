@@ -1,43 +1,37 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
 
+const SIDEBAR_LINKS = [
+  { label: "Dashboard", path: "/app/dashboard" },
+  { label: "Jobs", path: "/app/jobs" },
+  { label: "Workflows", path: "/app/workflows" },
+  { label: "Runs", path: "/app/runs" },
+  { label: "Schedules", path: "/app/schedules" },
+  { label: "Dead letter", path: "/app/dlq" },
+  { label: "Logs", path: "/app/logs" },
+  { label: "Events", path: "/app/events" },
+  { label: "Webhooks", path: "/app/webhooks" },
+];
+
+const sidebarLink = (page: Page, label: string, path: string) =>
+  page
+    .locator('[data-slot="sidebar"]')
+    .first()
+    .locator(`a[href="${path}"]`)
+    .filter({ hasText: label });
+
 test.describe("Sidebar Navigation", () => {
-  test("dashboard link navigates correctly", async ({ page }) => {
-    await page.goto("/app/jobs");
-    await page.waitForTimeout(500);
-    const link = page.getByRole("link", { name: "Dashboard" });
-    if (await link.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await link.click();
-      await expect(page).toHaveURL(/\/app\/dashboard/);
-    }
-  });
+  for (const { label, path } of SIDEBAR_LINKS) {
+    test(`the ${label} link opens ${path}`, async ({ page }) => {
+      // Start somewhere else so the click has to change the route.
+      const start = path === "/app/jobs" ? "/app/runs" : "/app/jobs";
+      await page.goto(start, { waitUntil: "domcontentloaded" });
 
-  test("jobs link navigates correctly", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    await page.waitForTimeout(500);
-    const link = page.getByRole("link", { name: "Jobs" });
-    if (await link.isVisible({ timeout: 5000 }).catch(() => false)) {
+      const link = sidebarLink(page, label, path);
+      await expect(link).toBeVisible();
       await link.click();
-      await expect(page).toHaveURL(/\/app\/jobs/);
-    }
-  });
 
-  test("runs link navigates correctly", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    await page.waitForTimeout(500);
-    const link = page.getByRole("link", { name: "Runs" });
-    if (await link.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await link.click();
-      await expect(page).toHaveURL(/\/app\/runs/);
-    }
-  });
-
-  test("workflows link navigates correctly", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    await page.waitForTimeout(500);
-    const link = page.getByRole("link", { name: "Workflows" });
-    if (await link.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await link.click();
-      await expect(page).toHaveURL(/\/app\/workflows/);
-    }
-  });
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+    });
+  }
 });

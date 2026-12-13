@@ -1,5 +1,6 @@
 //go:build crash
 
+//nolint:paralleltest // crash tests each run a whole stack and kill its processes, one at a time
 package crash
 
 import (
@@ -11,25 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // timerWakeBound is the P0 timer bar (DUR-007): p99 of wake minus due time.
 const timerWakeBound = 2 * time.Second
-
-// productionLeaseEnv restores the shipped lease timings (config defaults and
-// .env.example) over the harness's short ones, so failover is measured as a
-// default deployment sees it.
-var productionLeaseEnv = map[string]string{
-	"HEARTBEAT_INTERVAL":      "10s",
-	"WORKER_DB_SYNC_INTERVAL": "15s",
-	"STALE_THRESHOLD":         "60s",
-	"REAPER_INTERVAL":         "30s",
-	"POLLER_INTERVAL":         "1s",
-}
 
 // stallLease is the claim lease the stall tests set: STALE_THRESHOLD, the age
 // a run's last heartbeat must pass before the reaper takes the run over. It
@@ -44,49 +34,49 @@ var stallLeaseEnv = map[string]string{
 	"REAPER_INTERVAL":         "1s",
 }
 
-// knownMiss is a P0 bar today's engine misses: the filed bug that fixes it and
-// the number measured on a 4 vCPU sandbox. The coverage row records the same
-// number. A listed bar logs its finding and then goes through knownFailure, so
-// it skips on pull requests and fails under STRAIT_CRASH_STRICT=1. A bar not
+// knownMissBar is a bar the engine misses: the filed bug that fixes it and the
+// number measured on a 4 vCPU sandbox. The coverage row records the same
+// number. A listed bar logs its finding and asserts only under
+// STRAIT_CRASH_STRICT=1 (knownMiss); it never skips the test, so the
+// assertions after it still run, and a bar that is met always passes. A bar not
 // listed always fails when missed. Remove the entry in the fix.
-type knownMiss struct {
+type knownMissBar struct {
 	bug  string
 	note string
 }
 
-var knownMisses = map[string]knownMiss{
-	"DUR-007": {"strait-v2-plan#26", "10,000 timers due within a minute with dispatch on 2 workers: wake p99 2.56 s on the worse of two runs (95 ms on the other)"},
-	"DUR-006": {"strait-v2-plan#25", "shipped lease timings: takeover waits STALE_THRESHOLD 60 s plus up to REAPER_INTERVAL 30 s; measured first progress 62 s, 62 s, 92 s over 3 kills"},
-	"DUR-010": {"strait-v2-plan#27", "the stalled process's late retry write requeues a run another process took over; 5 of 5 runs called attempt 2 a second time 60 s after SIGCONT"},
-	"DUR-095": {"strait-v2-plan#28", "a retry's due time is stamped from the failing engine process's clock and a run's expiry from the API process's clock; with those clocks at -1 h both sit -1h0m0s from the database clock"},
-}
+var knownMisses = map[string]knownMissBar{}
 
-// checkFinding asserts ok; for a known miss it logs the finding first and
-// asserts only under STRAIT_CRASH_STRICT=1.
+// checkFinding asserts ok. For a known miss it logs the finding and asserts
+// only under STRAIT_CRASH_STRICT=1; a met bar passes.
 func checkFinding(t *testing.T, id string, ok bool, what string) {
 	t.Helper()
 	if m, known := knownMisses[id]; known {
 		if ok {
 			t.Logf("%s now holds (%s); remove it from knownMisses (%s)", id, what, m.note)
-		} else {
-			t.Logf("%s finding: %s (%s)", id, what, m.note)
+			return
 		}
-		knownFailure(t, m.bug)
+		t.Logf("%s finding: %s (%s)", id, what, m.note)
+		if !knownMiss(t, m.bug) {
+			return
+		}
 	}
 	assert.True(t, ok, "%s %s", id, what)
 }
 
-// checkBar asserts measured < bound; for a known miss it logs the finding
-// first and asserts only under STRAIT_CRASH_STRICT=1.
+// checkBar asserts measured < bound. For a known miss it logs the finding and
+// asserts only under STRAIT_CRASH_STRICT=1; a met bar passes.
 func checkBar(t *testing.T, id string, measured, bound time.Duration, what string) {
 	t.Helper()
 	if m, known := knownMisses[id]; known {
 		if measured < bound {
 			t.Logf("%s met its bar in this run (%s %s < %s); remove it from knownMisses once it holds on repeated runs (%s)", id, what, measured.Round(time.Millisecond), bound, m.note)
-		} else {
-			t.Logf("%s finding: %s %s, bar %s (%s)", id, what, measured.Round(time.Millisecond), bound, m.note)
+			return
 		}
-		knownFailure(t, m.bug)
+		t.Logf("%s finding: %s %s, bar %s (%s)", id, what, measured.Round(time.Millisecond), bound, m.note)
+		if !knownMiss(t, m.bug) {
+			return
+		}
 	}
 	assert.Less(t, measured, bound, "%s %s", id, what)
 }
@@ -95,8 +85,9 @@ func checkBar(t *testing.T, id string, measured, bound time.Duration, what strin
 // that woke but never ran shows its times.
 func notCompleted(wakes []TimerWake) []string {
 	var out []string
-	for _, w := range wakes {
-		if w.Status == domain.StatusCompleted {
+	for i := range wakes {
+		w := wakes[i]
+		if w.Status == domain.RunStateCompleted {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s key=%s status=%s due=%s woke=%s started=%s",
@@ -155,7 +146,7 @@ func TestP0BarTimerWake(t *testing.T) {
 	t.Run("DUR-007 timer wake p99 is under 2 s", func(t *testing.T) {
 		require.Len(t, wakes, timers)
 		assert.Empty(t, unwoken, "timers that never woke")
-		checkBar(t, "DUR-007", p99, timerWakeBound, "timer wake p99")
+		checkBar(t, "DUR-007", samplePercentile(t, late, timers, 99, "timer wake"), timerWakeBound, "timer wake p99")
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }
@@ -191,7 +182,7 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, wakes, runs)
 	for _, w := range wakes {
-		require.Equal(t, domain.StatusDelayed, w.Status, "run %s before the simulated wait passed", w.RunID)
+		require.Equal(t, domain.RunStateScheduled, w.Status, "run %s before the simulated wait passed", w.RunID)
 		require.Zero(t, w.Wakes, "run %s woke before the simulated wait passed", w.RunID)
 	}
 
@@ -199,10 +190,10 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 	var dueAt time.Time
 	require.NoError(t, s.DB.QueryRow(ctx, `
 		WITH moved AS (
-			UPDATE job_run_state
+			UPDATE runs
 			SET scheduled_at = NOW() + $2::interval,
 			    expires_at = expires_at - (scheduled_at - (NOW() + $2::interval))
-			WHERE project_id = $1 AND status = 'delayed'
+			WHERE project_id = $1 AND state = 'scheduled'
 			RETURNING scheduled_at
 		)
 		SELECT count(*), max(scheduled_at) FROM moved`, s.ProjectID(), dueAfter.String()).Scan(&shifted, &dueAt))
@@ -220,8 +211,9 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 	t.Run("DUR-009 a simulated 3-day wait wakes within the timer bound and completes", func(t *testing.T) {
 		assert.Empty(t, unwoken, "runs that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "runs that woke more than once")
-		assert.Less(t, maxLate, timerWakeBound, "latest wake after the simulated due time")
-		assert.Equal(t, runs, rep.ByStatus[domain.StatusCompleted], rep.String())
+		assert.Less(t, samplePercentile(t, late, runs, 100, "simulated wait wake"), timerWakeBound, "latest wake after the simulated due time")
+		assert.Equal(t, runs, rep.ByStatus[domain.RunStateCompleted], rep.String())
+		assert.Empty(t, rep.RepeatedCallKeys, "runs dispatched again after a successful call: %s", rep)
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }
@@ -229,9 +221,9 @@ func TestP0BarSimulatedThreeDayWait(t *testing.T) {
 // ownedRuns triggers n runs while survivor is paused, so victim claims every
 // one, and waits until each call is held at the endpoint. It returns the run
 // IDs. The endpoint must hold attempt 1 (Hold or HoldFrom(1)) before the call.
-func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, jobID, prefix string, n int, survivor *Process) []string {
+func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID, prefix string, n int, survivor *Process) []string {
 	t.Helper()
-	before := len(ep.Arrivals())
+	before := len(ep.Calls())
 	require.NoError(t, survivor.Pause())
 	ids := make([]string, 0, n)
 	for i := range n {
@@ -241,18 +233,10 @@ func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, j
 	}
 	wctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	require.NoError(t, ep.WaitArrivals(wctx, before+n))
+	_, err := ep.WaitCalls(wctx, before+n)
+	require.NoError(t, err)
 	require.NoError(t, survivor.Resume())
 	return ids
-}
-
-// callsByRun groups endpoint arrivals by run ID.
-func callsByRun(arrivals []TimerCall) map[string][]TimerCall {
-	out := make(map[string][]TimerCall)
-	for _, a := range arrivals {
-		out[a.Key] = append(out[a.Key], a)
-	}
-	return out
 }
 
 // TestP0BarFailover measures failover after a hard kill with the shipped
@@ -260,9 +244,9 @@ func callsByRun(arrivals []TimerCall) map[string][]TimerCall {
 // of a batch of runs; the test kills it with SIGKILL and measures how long the
 // surviving worker takes to call the endpoint again for those runs. The
 // killed worker stays down until every run moved, so only the survivor can
-// make the progress. In today's engine the survivor's reaper takes a run
-// over once its last heartbeat is older than STALE_THRESHOLD (60 s), checked
-// every REAPER_INTERVAL (30 s).
+// make the progress. In the engine the survivor's reaper takes a run
+// over once its last heartbeat is older than STALE_THRESHOLD (20 s), checked
+// four times in each threshold (every 5 s).
 func TestP0BarFailover(t *testing.T) {
 	const (
 		rounds  = 3
@@ -272,8 +256,8 @@ func TestP0BarFailover(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Env: productionLeaseEnv})
-	ep := NewTimerEndpoint(t, TimerEndpointConfig{})
-	jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: "failover", URL: ep.URL(), TimeoutSecs: 600})
+	ep := s.NewEndpoint(EndpointConfig{})
+	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "failover", TimeoutSecs: 600}, JobOptions{EndpointURL: ep.URL()})
 	require.NoError(t, err)
 	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
 
@@ -290,8 +274,10 @@ func TestP0BarFailover(t *testing.T) {
 
 		moved := make(map[string]time.Duration)
 		for len(moved) < len(ids) {
-			require.NoError(t, ctx.Err(), "round %d: %d of %d runs moved", round, len(moved), len(ids))
-			for id, calls := range callsByRun(ep.Arrivals()) {
+			if ctx.Err() != nil {
+				t.Fatalf("round %d: %d of %d runs moved: %v\n%s", round, len(moved), len(ids), ctx.Err(), s.DescribeDatabase(context.Background(), ids...))
+			}
+			for id, calls := range ByKey(ep.Calls()) {
 				if _, done := moved[id]; done || !slices.Contains(ids, id) {
 					continue
 				}
@@ -328,10 +314,12 @@ func TestP0BarFailover(t *testing.T) {
 // owned.
 type stallResult struct {
 	ids   []string
-	calls map[string][]TimerCall
+	calls map[string][]Call
 	runs  map[string]RunState
 	// resumedAt is when the stalled process got SIGCONT.
 	resumedAt time.Time
+	// report is the invariant report once every run was terminal.
+	report Report
 }
 
 // takenOverBeforeResume lists runs that got a call from another process
@@ -355,11 +343,11 @@ func (r stallResult) takenOverBeforeResume() []string {
 // When holdTakeover is set, calls of a later attempt (another process's
 // takeover) stay held until the victim has resumed and had settle to write,
 // so the victim's late writes land while the takeover attempt runs.
-func stall(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, jobID, prefix string, n int, victim, survivor *Process, pause, settle time.Duration, holdTakeover bool) stallResult {
+func stall(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID, prefix string, n int, victim, survivor *Process, pause, settle time.Duration, holdTakeover bool) stallResult {
 	t.Helper()
 	ep.Hold()
 	ids := ownedRuns(ctx, t, s, ep, jobID, prefix, n, survivor)
-	require.NoError(t, victim.Pause())
+	require.NoError(t, s.PauseOutsideReaperCycle(ctx, victim))
 	if holdTakeover {
 		ep.HoldFrom(2)
 	} else {
@@ -371,15 +359,16 @@ func stall(ctx context.Context, t *testing.T, s *Stack, ep *TimerEndpoint, jobID
 	time.Sleep(settle)
 	ep.Release()
 
-	_, err := s.WaitFinished(ctx, nil, recoveryBound)
+	rep, err := s.WaitFinished(ctx, nil, recoveryBound)
 	require.NoError(t, err)
+	res.report = rep
 	runs, err := s.Runs(ctx)
 	require.NoError(t, err)
 	res.runs = make(map[string]RunState, len(runs))
 	for _, r := range runs {
 		res.runs[r.ID] = r
 	}
-	res.calls = callsByRun(ep.Arrivals())
+	res.calls = ByKey(ep.Calls())
 	return res
 }
 
@@ -397,24 +386,25 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 	victim, survivor := s.Process("worker-1"), s.Process("worker-2")
 
 	t.Run("DUR-011 a process paused inside its lease keeps its runs and repeats no call", func(t *testing.T) {
-		ep := NewTimerEndpoint(t, TimerEndpointConfig{})
-		jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: "stall-inside", URL: ep.URL(), TimeoutSecs: 600})
+		ep := s.NewEndpoint(EndpointConfig{})
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "stall-inside", TimeoutSecs: 600}, JobOptions{EndpointURL: ep.URL()})
 		require.NoError(t, err)
 		res := stall(ctx, t, s, ep, jobID, "inside", perStall, victim, survivor, 30*time.Second, 5*time.Second, false)
 		for _, id := range res.ids {
 			assert.Len(t, res.calls[id], 1, "calls for run %s: %+v", id, res.calls[id])
-			assert.Equal(t, domain.StatusCompleted, res.runs[id].Status, "run %s", id)
+			assert.Equal(t, domain.RunStateCompleted, res.runs[id].Status, "run %s", id)
 			assert.Equal(t, 1, res.runs[id].Attempt, "run %s", id)
 		}
 		assert.Empty(t, res.takenOverBeforeResume(), "runs taken over inside the lease")
+		assert.Empty(t, res.report.Problems(), res.report.String())
 	})
 
 	t.Run("DUR-010 a process paused past its lease makes no call run twice with its late writes", func(t *testing.T) {
 		// Attempt 1 fails, so the stalled process's late write is a retry
 		// request for an attempt that another process already took over. A
 		// write that is not fenced requeues the run and makes a third call.
-		ep := NewTimerEndpoint(t, TimerEndpointConfig{FailAttempts: 1})
-		jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: "stall-past", URL: ep.URL(), TimeoutSecs: 600})
+		ep := s.NewEndpoint(EndpointConfig{FailAttempts: 1})
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "stall-past", TimeoutSecs: 600}, JobOptions{EndpointURL: ep.URL()})
 		require.NoError(t, err)
 		res := stall(ctx, t, s, ep, jobID, "past", perStall, victim, survivor, 40*time.Second, 10*time.Second, true)
 		taken := res.takenOverBeforeResume()
@@ -429,9 +419,10 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 			if len(res.calls[id]) > 2 {
 				extra = append(extra, id)
 			}
-			assert.True(t, res.runs[id].Status.IsTerminal(), "run %s ends %s", id, res.runs[id].Status)
+			assert.True(t, res.runs[id].Status.IsFinal(), "run %s ends %s", id, res.runs[id].Status)
 		}
 		checkFinding(t, "DUR-010", len(extra) == 0,
 			fmt.Sprintf("%d of %d runs were called more than once per lease (the old attempt and its takeover): %v", len(extra), len(res.ids), extra))
+		assert.Empty(t, res.report.Problems(), res.report.String())
 	})
 }

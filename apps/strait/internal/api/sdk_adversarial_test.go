@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -11,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // testSigningKey is the 32-byte HMAC key used by newTestServer and generateRunToken.
@@ -117,7 +118,7 @@ func FuzzResolveSDKCapabilities(f *testing.F) {
 	f.Add("-1")
 	f.Add("2")
 	f.Add(strings.Repeat("9", 1000))
-	f.Fuzz(func(t *testing.T, version string) {
+	f.Fuzz(func(_ *testing.T, version string) {
 		// Must not panic.
 		caps := resolveSDKCapabilities(version)
 		_ = caps
@@ -168,7 +169,7 @@ func newAuthTestServer(t *testing.T) *Server {
 		Store:  &APIStoreMock{},
 		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -186,13 +187,12 @@ func signTokenWithAttempt(t *testing.T, key, subject string, expiry time.Time, a
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, runTokenClaims{
 		Attempt:      attempt,
+		Claim:        testTokenClaim,
 		AssignmentID: assignmentID,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "strait:run-token",
-			Subject:   subject,
-			ExpiresAt: jwt.NewNumericDate(expiry),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:       "strait:run-token",
+		Subject:      subject,
+		ExpiresAt:    jwt.NewNumericDate(expiry),
+		IssuedAt:     jwt.NewNumericDate(time.Now()),
 	})
 	signed, err := token.SignedString([]byte(key))
 	require.NoError(t, err)
@@ -202,7 +202,8 @@ func signTokenWithAttempt(t *testing.T, key, subject string, expiry time.Time, a
 
 type workerTaskAPIStoreMock struct {
 	*APIStoreMock
-	status    domain.RunStatus
+
+	status    domain.RunStateName
 	attempt   int
 	projectID string
 	stateErr  error
@@ -210,8 +211,8 @@ type workerTaskAPIStoreMock struct {
 	err       error
 }
 
-func (m *workerTaskAPIStoreMock) GetRunTokenState(_ context.Context, _ string) (domain.RunStatus, int, string, error) {
-	return m.status, m.attempt, m.projectID, m.stateErr
+func (m *workerTaskAPIStoreMock) GetRunTokenState(_ context.Context, _ string) (store.RunTokenState, error) {
+	return fakeRunTokenState(m.status, m.attempt, m.projectID, m.stateErr)
 }
 
 func (m *workerTaskAPIStoreMock) GetWorkerTask(_ context.Context, _ string) (*domain.WorkerTask, error) {
@@ -220,57 +221,64 @@ func (m *workerTaskAPIStoreMock) GetWorkerTask(_ context.Context, _ string) (*do
 
 type racingTerminalSDKStore struct {
 	*APIStoreMock
+
 	stateCalls atomic.Int64
 }
 
-func (m *racingTerminalSDKStore) GetRunTokenState(_ context.Context, runID string) (domain.RunStatus, int, string, error) {
+var _ activeRunMutationStore = (*racingTerminalSDKStore)(nil)
+
+func (m *racingTerminalSDKStore) GetRunTokenState(_ context.Context, _ string) (store.RunTokenState, error) {
 	if m.stateCalls.Add(1) == 1 {
-		return domain.StatusExecuting, 1, "proj-1", nil
+		return fakeRunTokenState(domain.RunStateRunning, 1, "proj-1", nil)
 	}
-	return domain.StatusCompleted, 1, "proj-1", nil
+	return fakeRunTokenState(domain.RunStateCompleted, 1, "proj-1", nil)
 }
 
-func (m *racingTerminalSDKStore) EnsureRunActiveForAttempt(context.Context, string, int) error {
+func (m *racingTerminalSDKStore) EnsureRunActiveForAttempt(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) InsertEventForActiveRun(context.Context, *domain.RunEvent, int) error {
+func (m *racingTerminalSDKStore) InsertEventForActiveRun(context.Context, store.ProjectScope, *domain.RunEvent, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpdateRunMetadataForActiveRun(context.Context, string, map[string]string, int) error {
+func (m *racingTerminalSDKStore) InsertEventsForActiveRun(context.Context, store.ProjectScope, string, []*domain.RunEvent, int) (int, error) {
+	return 0, store.ErrRunConflict
+}
+
+func (m *racingTerminalSDKStore) UpdateRunMetadataForActiveRun(context.Context, store.ProjectScope, string, map[string]string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpdateHeartbeatForActiveRun(context.Context, string, int) error {
+func (m *racingTerminalSDKStore) UpdateHeartbeatForActiveRun(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) CreateRunCheckpointForActiveRun(context.Context, *domain.RunCheckpoint, int) error {
+func (m *racingTerminalSDKStore) CreateRunCheckpointForActiveRun(context.Context, store.ProjectScope, *domain.RunCheckpoint, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpsertRunStateForActiveRun(context.Context, *domain.RunState, int) error {
+func (m *racingTerminalSDKStore) UpsertRunStateForActiveRun(context.Context, store.ProjectScope, *domain.RunState, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) DeleteRunStateForActiveRun(context.Context, string, string, int) error {
+func (m *racingTerminalSDKStore) DeleteRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpsertRunOutputForActiveRun(context.Context, *domain.RunOutput, int) error {
+func (m *racingTerminalSDKStore) UpsertRunOutputForActiveRun(context.Context, store.ProjectScope, *domain.RunOutput, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpsertJobMemoryWithQuotaForActiveRun(context.Context, string, *domain.JobMemory, int, int, int) error {
+func (m *racingTerminalSDKStore) UpsertJobMemoryWithQuotaForActiveRun(context.Context, store.ProjectScope, string, *domain.JobMemory, int, int, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) DeleteJobMemoryForActiveRun(context.Context, string, string, string, int) error {
+func (m *racingTerminalSDKStore) DeleteJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) CreateRunResourceSnapshotForActiveRun(context.Context, *domain.RunResourceSnapshot, int) error {
+func (m *racingTerminalSDKStore) CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error {
 	return store.ErrRunConflict
 }
 
@@ -278,30 +286,30 @@ func (m *racingTerminalSDKStore) CreateRunIterationForActiveRun(context.Context,
 	return store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) GetRunStateForActiveRun(context.Context, string, string, int) (*domain.RunState, error) {
+func (m *racingTerminalSDKStore) GetRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) (*domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) ListRunStateForActiveRun(context.Context, string, int) ([]domain.RunState, error) {
+func (m *racingTerminalSDKStore) ListRunStateForActiveRun(context.Context, store.ProjectScope, string, int) ([]domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) GetJobMemoryForActiveRun(context.Context, string, string, string, int) (*domain.JobMemory, error) {
+func (m *racingTerminalSDKStore) GetJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) (*domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) ListJobMemoryForActiveRun(context.Context, string, string, int) ([]domain.JobMemory, error) {
+func (m *racingTerminalSDKStore) ListJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, int) ([]domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *racingTerminalSDKStore) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any, int) error {
+func (m *racingTerminalSDKStore) UpdateRunStatusForActiveRunScoped(context.Context, store.ProjectScope, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
 	return store.ErrRunConflict
 }
 
 // authRequest builds a request with the given runID in the chi route context.
 func authRequest(t *testing.T, runID string) *http.Request {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodGet, "/sdk/runs/"+runID+"/payload", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sdk/runs/"+runID+"/payload", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("runID", runID)
 	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
@@ -398,11 +406,11 @@ func TestRunTokenAuth_BadIssuerDoesNotWriteAudit(t *testing.T) {
 	t.Parallel()
 
 	var captured *domain.AuditEvent
-	store := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+	ms := &APIStoreMock{
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			captured = ev
 			return nil
-		},
+		}),
 	}
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{
@@ -410,19 +418,18 @@ func TestRunTokenAuth_BadIssuerDoesNotWriteAudit(t *testing.T) {
 			MaxBulkTriggerItems: 500,
 			JWTSigningKey:       testSigningKey,
 		},
-		Store: store,
+		Store: ms,
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, runTokenClaims{
-		Attempt: 1,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "strait:sse",
-			Subject:   "run-issuer-audit",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Attempt:   1,
+		Claim:     testTokenClaim,
+		Issuer:    "strait:sse",
+		Subject:   "run-issuer-audit",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 	})
 	signed, err := token.SignedString([]byte(testSigningKey))
 	require.NoError(t, err)
@@ -479,15 +486,15 @@ func TestRunTokenAuth_NoExpiration_Rejected(t *testing.T) {
 // and can keep writing logs/state/memory after the run is dead.
 func TestRunTokenAuth_TerminalRun_Rejected(t *testing.T) {
 	t.Parallel()
-	for _, status := range []domain.RunStatus{
-		domain.StatusCompleted,
-		domain.StatusFailed,
-		domain.StatusCanceled,
-		domain.StatusTimedOut,
-		domain.StatusCrashed,
-		domain.StatusSystemFailed,
-		domain.StatusExpired,
-		domain.StatusDeadLetter,
+	for _, status := range []domain.RunStateName{
+		domain.RunStateCompleted,
+		domain.RunStateFailed,
+		domain.RunStateCanceled,
+		domain.RunStateTimedOut,
+		domain.RunStateDeadLetter,
+		domain.RunStateDeadLetter,
+		domain.RunStateExpired,
+		domain.RunStateDeadLetter,
 	} {
 		t.Run(string(status), func(t *testing.T) {
 			t.Parallel()
@@ -503,7 +510,7 @@ func TestRunTokenAuth_TerminalRun_Rejected(t *testing.T) {
 				projectID:    "proj-1",
 			}
 			srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-			t.Cleanup(srv.Close)
+			closeOnCleanup(t, srv)
 			var called atomic.Bool
 			handler := srv.runTokenAuth(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 				called.Store(true)
@@ -532,12 +539,12 @@ func TestRunTokenAuth_StaleAttemptRejected(t *testing.T) {
 	}
 	ms := &workerTaskAPIStoreMock{
 		APIStoreMock: &APIStoreMock{},
-		status:       domain.StatusExecuting,
+		status:       domain.RunStateRunning,
 		attempt:      2,
 		projectID:    "proj-1",
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	var called atomic.Bool
 	handler := srv.runTokenAuth(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
@@ -549,7 +556,7 @@ func TestRunTokenAuth_StaleAttemptRejected(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.
-		StatusUnauthorized,
+		StatusConflict,
 		w.Code)
 	require.False(t, called.
 		Load())
@@ -615,19 +622,19 @@ func TestRunTokenAuth_AssignmentBoundTokenRequiresActiveMatchingWorkerTask(t *te
 			}
 			base := &APIStoreMock{
 				GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting, Attempt: 1}, nil
+					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 1}, nil
 				},
 			}
 			ms := &workerTaskAPIStoreMock{
 				APIStoreMock: base,
-				status:       domain.StatusExecuting,
+				status:       domain.RunStateRunning,
 				attempt:      1,
 				projectID:    "proj-1",
 				task:         tt.task,
 				err:          tt.taskErr,
 			}
 			srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-			t.Cleanup(srv.Close)
+			closeOnCleanup(t, srv)
 
 			handler := srv.runTokenAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
@@ -659,7 +666,7 @@ func TestRunTokenAuth_RunNotFound_Rejected(t *testing.T) {
 		stateErr:     store.ErrRunNotFound,
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	var called atomic.Bool
 	handler := srv.runTokenAuth(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		called.Store(true)
@@ -696,7 +703,7 @@ func TestRunTokenAuth_SubjectMismatch(t *testing.T) {
 		Load())
 }
 
-func TestRunTokenAuth_EmptySubject(t *testing.T) {
+func TestRunTokenAuth_EmptySubject_ACC087(t *testing.T) {
 	t.Parallel()
 	srv := newAuthTestServer(t)
 	var called atomic.Bool
@@ -911,9 +918,9 @@ func TestSDKMemory_TTLZero(t *testing.T) {
 	// TTL of 0 should not set an expiration.
 	srv := newTestServer(t, &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, mem *domain.JobMemory, _, _ int) error {
@@ -947,9 +954,9 @@ func TestSDKMemory_TTLNegative(t *testing.T) {
 	// Negative TTL should not set an expiration (same as zero).
 	srv := newTestServer(t, &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, mem *domain.JobMemory, _, _ int) error {
@@ -983,9 +990,9 @@ func TestSDKMemory_TTLMaxInt(t *testing.T) {
 	// MaxInt TTL should still set a TTLExpiresAt (far future) without panicking.
 	srv := newTestServer(t, &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, mem *domain.JobMemory, _, _ int) error {
@@ -1016,14 +1023,14 @@ func TestSDKMemory_TTLMaxInt(t *testing.T) {
 		Code)
 }
 
-func TestSDKMemory_KeyAtMaxLength(t *testing.T) {
+func TestSDKMemory_KeyAtMaxLength_RUNS250(t *testing.T) {
 	t.Parallel()
 	// Max memory key length is 256.
 	srv := newTestServer(t, &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, _ *domain.JobMemory, _, _ int) error {
@@ -1060,6 +1067,7 @@ func TestSDKMutations_RevalidateAfterAtomicGuardConflict(t *testing.T) {
 		body   string
 	}{
 		{name: "log", method: http.MethodPost, path: "/sdk/v1/runs/run-1/log", body: `{"message":"late"}`},
+		{name: "events", method: http.MethodPost, path: "/sdk/v1/runs/run-1/events", body: `{"events":[{"message":"late"}]}`},
 		{name: "progress", method: http.MethodPost, path: "/sdk/v1/runs/run-1/progress", body: `{"percent":50,"message":"late"}`},
 		{name: "annotate", method: http.MethodPost, path: "/sdk/v1/runs/run-1/annotate", body: `{"annotations":{"late":"true"}}`},
 		{name: "heartbeat", method: http.MethodPost, path: "/sdk/v1/runs/run-1/heartbeat", body: ""},
@@ -1081,15 +1089,16 @@ func TestSDKMutations_RevalidateAfterAtomicGuardConflict(t *testing.T) {
 			ms := &racingTerminalSDKStore{
 				APIStoreMock: &APIStoreMock{
 					GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-						return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting, Attempt: 1}, nil
+						return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 1}, nil
 					},
 					GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 						return &domain.Job{ID: id, ProjectID: "proj-1", Slug: "child"}, nil
 					},
-					GetJobBySlugFunc: func(_ context.Context, projectID, slug string) (*domain.Job, error) {
+					GetJobBySlugFunc: func(_ context.Context, scope store.TenantScope, slug string) (*domain.Job, error) {
+						projectID := scope.ProjectID()
 						return &domain.Job{ID: "child-job", ProjectID: projectID, Slug: slug}, nil
 					},
-					GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) {
+					GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 						return nil, nil
 					},
 				},
@@ -1113,7 +1122,7 @@ func FuzzSDKStateKeyValue(f *testing.F) {
 	f.Add(strings.Repeat("a", 257), `"v"`)
 	f.Add("null\x00byte", `"v"`)
 	f.Add("key", strings.Repeat("x", 70000))
-	f.Fuzz(func(t *testing.T, key, value string) {
+	f.Fuzz(func(_ *testing.T, key, value string) {
 		// Exercise the validation path without panicking.
 		input := &SDKSetStateInput{
 			RunID: "run-fuzz",

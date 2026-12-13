@@ -15,39 +15,7 @@ import (
 // have a README.md following the module template. Remove a package from this
 // list in the same pull request that writes its README; the test fails while a
 // documented or deleted package stays listed, so the list only shrinks.
-var undocumented = []string{
-	"api",
-	"apikeycache",
-	"billing",
-	"bundle",
-	"cache",
-	"cdc",
-	"clickhouse",
-	"config",
-	"crypto",
-	"dbscan",
-	"debug",
-	"domain",
-	"e2e",
-	"errors",
-	"eventfilter",
-	"health",
-	"httputil",
-	"logdrain",
-	"migrationlint",
-	"notification",
-	"pubsub",
-	"queue",
-	"ratelimit",
-	"scheduler",
-	"store",
-	"telemetry",
-	"testutil",
-	"transactional",
-	"webhook",
-	"worker",
-	"workflow",
-}
+var undocumented = []string{}
 
 const templateDoc = "apps/strait/docs/contributing/module-readme.md"
 

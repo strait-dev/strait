@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func makeE2ERunToken(t *testing.T, runID string) string {
@@ -19,6 +19,7 @@ func makeE2ERunToken(t *testing.T, runID string) string {
 		"iss":     "strait:run-token",
 		"sub":     runID,
 		"attempt": 1,
+		"claim":   1,
 		"iat":     time.Now().Unix(),
 		"exp":     time.Now().Add(time.Hour).Unix(),
 	})
@@ -35,15 +36,7 @@ func activateE2ERun(t *testing.T, runID string) {
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx, runID,
 			domain.
-				StatusQueued, domain.StatusDequeued,
+				RunStateQueued, domain.RunStateRunning,
 
 			map[string]any{"started_at": time.Now().UTC()}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx, runID,
-			domain.
-				StatusDequeued, domain.StatusExecuting,
-
-			map[string]any{}),
-	)
-
 }

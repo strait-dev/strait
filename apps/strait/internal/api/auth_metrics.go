@@ -15,7 +15,21 @@ type authRuntimeMetrics struct {
 	decisions metric.Int64Counter
 	tokenAge  metric.Float64Histogram
 	throttled metric.Int64Counter
+	keyHints  metric.Int64Counter
 }
+
+// Results of the guess about which project an API key belongs to, made so the
+// quota can be read in the round trip that reads the key.
+const (
+	// authKeyHintHit: the guess named the key's project and its quota read was used.
+	authKeyHintHit = "hit"
+	// authKeyHintMiss: the process had not seen the key, so no quota was guessed.
+	authKeyHintMiss = "miss"
+	// authKeyHintMismatch: the guess named another project and its quota read was dropped.
+	authKeyHintMismatch = "mismatch"
+	// authKeyHintRefused: the request was refused, so its quota read was dropped.
+	authKeyHintRefused = "refused"
+)
 
 func newAuthRuntimeMetrics(meter metric.Meter) authRuntimeMetrics {
 	decisions, _ := meter.Int64Counter(
@@ -34,15 +48,25 @@ func newAuthRuntimeMetrics(meter metric.Meter) authRuntimeMetrics {
 		metric.WithDescription("Total authentication attempts rejected by brute-force throttling"),
 		metric.WithUnit("1"),
 	)
+	keyHints, _ := meter.Int64Counter(
+		"strait_auth_key_hint_total",
+		metric.WithDescription("Guesses of the project of an API key made to read its quota with the key, by result"),
+		metric.WithUnit("1"),
+	)
 	return authRuntimeMetrics{
 		decisions: decisions,
 		tokenAge:  tokenAge,
 		throttled: throttled,
+		keyHints:  keyHints,
 	}
 }
 
 func recordAuthDecision(ctx context.Context, kind, outcome string) {
 	authMetrics.recordDecision(ctx, kind, outcome)
+}
+
+func recordAuthKeyHint(ctx context.Context, result string) {
+	authMetrics.keyHints.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 }
 
 func recordAuthTokenAge(ctx context.Context, kind string, issuedAt time.Time) {
@@ -75,33 +99,33 @@ func (m authRuntimeMetrics) recordTokenAge(ctx context.Context, kind string, iss
 
 func (m authRuntimeMetrics) recordRateLimitThrottled(ctx context.Context, scope string) {
 	m.throttled.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("scope", normalizeAuthThrottleScope(scope)),
+		attribute.String(fieldScope, normalizeAuthThrottleScope(scope)),
 	))
 }
 
 func normalizeAuthKind(kind string) string {
 	switch kind {
-	case "api_key", "jwt", "oidc", "internal_secret":
+	case fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret:
 		return kind
 	default:
-		return "unknown"
+		return wordUnknown
 	}
 }
 
 func normalizeAuthOutcome(outcome string) string {
 	switch outcome {
-	case "success", "failure", "throttled":
+	case fieldSuccess, fieldFailure, "throttled":
 		return outcome
 	default:
-		return "failure"
+		return fieldFailure
 	}
 }
 
 func normalizeAuthThrottleScope(scope string) string {
 	switch scope {
-	case "api_key", "jwt", "oidc", "internal_secret", "auth":
+	case fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret, fieldAuth:
 		return scope
 	default:
-		return "auth"
+		return fieldAuth
 	}
 }

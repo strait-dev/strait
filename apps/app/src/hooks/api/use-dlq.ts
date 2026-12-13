@@ -6,7 +6,12 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
-import type { JobRun, ListParams, PaginatedResponse } from "@/hooks/api/types";
+import type {
+  JobRun,
+  ListParams,
+  PaginatedResponse,
+  RunSummary,
+} from "@/hooks/api/types";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
@@ -22,11 +27,10 @@ const fetchDlqRuns = createServerFn({ method: "GET" })
   .inputValidator((data: ListParams & { search?: string }) => data)
   .middleware([authMiddleware])
   .handler(
-    // @ts-expect-error tsgo cannot resolve createServerFn handler generics
-    async ({ context, data }): Promise<PaginatedResponse<JobRun>> => {
+    async ({ context, data }): Promise<PaginatedResponse<RunSummary>> => {
       await requireActiveProjectAccess(context);
       return await runWithSentryReport(
-        apiEffect<PaginatedResponse<JobRun>>("/v1/runs/dlq", {
+        apiEffect<PaginatedResponse<RunSummary>>("/v1/runs/dlq", {
           params: {
             limit: data.limit,
             cursor: data.cursor,
@@ -100,7 +104,7 @@ const removeIdsFromDlqLists = (
   ids: string[]
 ) => {
   const idSet = new Set(ids);
-  queryClient.setQueriesData<PaginatedResponse<JobRun>>(
+  queryClient.setQueriesData<PaginatedResponse<RunSummary>>(
     { queryKey: queryKeys.dlq.list._def },
     (old) =>
       old ? { ...old, data: old.data.filter((r) => !idSet.has(r.id)) } : old
@@ -108,7 +112,7 @@ const removeIdsFromDlqLists = (
 };
 
 const snapshotDlqLists = (queryClient: ReturnType<typeof useQueryClient>) =>
-  queryClient.getQueriesData<PaginatedResponse<JobRun>>({
+  queryClient.getQueriesData<PaginatedResponse<RunSummary>>({
     queryKey: queryKeys.dlq.list._def,
   });
 

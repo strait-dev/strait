@@ -12,13 +12,13 @@ import (
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
-// TestValidateRegistration covers every rejection branch in
+// TestValidateRegistration_WRK024_WRK028_WRK029_WRK030 covers every rejection branch in
 // validateRegistration plus a handful of accepted boundary cases. Slot-
-// count checks defend the dispatcher: PickWorkerForQueue ranks workers
+// count checks defend the dispatcher: reserveStreamForQueue ranks workers
 // by SlotsAvailable, so an unbounded value would let a malicious worker
 // monopolize a project's dispatch, and a negative or inconsistent value
 // could wedge it.
-func TestValidateRegistration(t *testing.T) {
+func TestValidateRegistration_WRK024_WRK028_WRK029_WRK030(t *testing.T) {
 	t.Parallel()
 
 	base := func() *workerv1.WorkerRegistration {
@@ -111,7 +111,7 @@ func TestValidateRegistration(t *testing.T) {
 			name: "too many job_slugs",
 			mutate: func(r *workerv1.WorkerRegistration) {
 				r.JobSlugs = make([]string, maxJobSlugsPerWorker+1)
-				for i := range r.JobSlugs {
+				for i := range r.GetJobSlugs() {
 					r.JobSlugs[i] = "job"
 				}
 			},
@@ -149,7 +149,7 @@ func TestValidateRegistration(t *testing.T) {
 			name: "boundary job_slug count (=max)",
 			mutate: func(r *workerv1.WorkerRegistration) {
 				r.JobSlugs = make([]string, maxJobSlugsPerWorker)
-				for i := range r.JobSlugs {
+				for i := range r.GetJobSlugs() {
 					r.JobSlugs[i] = "job"
 				}
 			},
@@ -248,14 +248,14 @@ func TestValidateRegistration(t *testing.T) {
 		},
 		{
 			name:       "slots_available > slots_total",
-			mutate:     func(r *workerv1.WorkerRegistration) { r.SlotsAvailable = r.SlotsTotal + 1 },
+			mutate:     func(r *workerv1.WorkerRegistration) { r.SlotsAvailable = r.GetSlotsTotal() + 1 },
 			wantErr:    true,
 			wantSubstr: "exceeds slots_total",
 			wantCode:   codes.InvalidArgument,
 		},
 		{
 			name:       "slots_available == slots_total",
-			mutate:     func(r *workerv1.WorkerRegistration) { r.SlotsAvailable = r.SlotsTotal },
+			mutate:     func(r *workerv1.WorkerRegistration) { r.SlotsAvailable = r.GetSlotsTotal() },
 			isAccepted: true,
 		},
 		{

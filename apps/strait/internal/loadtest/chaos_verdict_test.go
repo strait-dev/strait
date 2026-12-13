@@ -167,6 +167,58 @@ func TestChaosVerdict(t *testing.T) {
 			want: "no run completed while the fault was on",
 		},
 		{
+			name:     "DUR-102 disk_full passes when writes are refused on a full disk and nothing is corrupt",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+			},
+		},
+		{
+			name:     "DUR-102 disk_full fails when no write was refused, so the disk was not full",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.Measurements.DiskFullError = ""
+			},
+			want: "no write was refused for lack of space",
+		},
+		{
+			name:     "DUR-102 disk_full fails when the corruption check finds damage",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.Measurements.CorruptionError = "heap table damaged"
+			},
+			want: "corruption check failed: heap table damaged",
+		},
+		{
+			name:     "DUR-102 disk_full fails when the corruption check did not run",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.Measurements.CorruptionChecked = false
+			},
+			want: "corruption was not checked",
+		},
+		{
+			name:     "DUR-102 disk_full fails when the engine crashed on the full disk",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.Measurements.EngineRestarts = 2
+			},
+			want: "the engine restarted 2 times",
+		},
+		{
+			name:     "DUR-102 disk_full fails when runs take more than 30 s to resume",
+			scenario: "disk_full",
+			mutate: func(r *ChaosResult) {
+				r.Measurements = ChaosMeasurements{DiskFilledBytes: 1 << 30, DiskFullError: "No space left on device", CorruptionChecked: true}
+				r.FirstProgressAfterClear = 31 * time.Second
+			},
+			want: "first completed run 31s after the fault cleared exceeds 30s",
+		},
+		{
 			name:     "DUR-103 clock_skew fails when a future-dated run is delivered early",
 			scenario: "clock_skew",
 			mutate: func(r *ChaosResult) {
@@ -285,14 +337,14 @@ func TestSummarizeOutcomes(t *testing.T) {
 
 	faultStart := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	faultCleared := faultStart.Add(30 * time.Second)
-	at := func(d time.Duration) time.Time { return faultStart.Add(d) }
+	at := faultStart.Add
 
 	t.Run("DUR-098 a run with no row or no terminal state counts as lost", func(t *testing.T) {
 		t.Parallel()
 		accepted := []string{"done", "missing", "stuck"}
 		outcomes := map[string]RunOutcome{
 			"done":  {Status: "completed", FinishedAt: at(40 * time.Second)},
-			"stuck": {Status: "executing"},
+			"stuck": {Status: "running"},
 		}
 		s := summarizeOutcomes(accepted, outcomes, nil, faultStart, faultCleared)
 		assert.EqualValues(t, 2, s.Lost)
@@ -315,19 +367,19 @@ func TestSummarizeOutcomes(t *testing.T) {
 
 	t.Run("DUR-099 progress is measured from the fault window", func(t *testing.T) {
 		t.Parallel()
-		accepted := []string{"before", "during", "after1", "after2", "crashed"}
+		accepted := []string{"before", "during", "after1", "after2", "dead"}
 		outcomes := map[string]RunOutcome{
-			"before":  {Status: "completed", FinishedAt: at(-time.Second)},
-			"during":  {Status: "completed", FinishedAt: at(10 * time.Second)},
-			"after1":  {Status: "completed", FinishedAt: at(37 * time.Second)},
-			"after2":  {Status: "completed", FinishedAt: at(34 * time.Second)},
-			"crashed": {Status: "crashed", FinishedAt: at(90 * time.Second)},
+			"before": {Status: "completed", FinishedAt: at(-time.Second)},
+			"during": {Status: "completed", FinishedAt: at(10 * time.Second)},
+			"after1": {Status: "completed", FinishedAt: at(37 * time.Second)},
+			"after2": {Status: "completed", FinishedAt: at(34 * time.Second)},
+			"dead":   {Status: "dead_letter", FinishedAt: at(90 * time.Second)},
 		}
 		s := summarizeOutcomes(accepted, outcomes, nil, faultStart, faultCleared)
 		assert.Zero(t, s.Lost)
 		assert.EqualValues(t, 4, s.Completed)
 		assert.EqualValues(t, 1, s.EndedNotCompleted)
-		assert.Equal(t, map[string]int64{"completed": 4, "crashed": 1}, s.EndedBy)
+		assert.Equal(t, map[string]int64{"completed": 4, "dead_letter": 1}, s.EndedBy)
 		assert.EqualValues(t, 1, s.ProgressDuringFault)
 		assert.True(t, s.ProgressAfterClear)
 		assert.Equal(t, 4*time.Second, s.FirstProgressAfterClear)
@@ -350,8 +402,8 @@ func TestDUR098_DispatchLedgerCountsDeliveriesPerRun(t *testing.T) {
 	ts := NewTestServer(0, WithUnsignedDispatch())
 	handler := ts.srv.Handler
 	deliver := func(runID string) {
-		req := httptest.NewRequest(http.MethodPost, "/fast-echo", strings.NewReader(`{}`))
-		req.Header.Set("X-Run-ID", runID)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/fast-echo", strings.NewReader(`{}`))
+		req.Header.Set("X-Run-Id", runID)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code)

@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -10,20 +11,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
-func TestHandleDeviceCode_Success(t *testing.T) {
+func TestHandleDeviceCode_Success_ACC067(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/device-code", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -71,7 +72,7 @@ func TestHandleDeviceCode_CodesAreUnique(t *testing.T) {
 	var codes [2]deviceCodeResponse
 	for i := range codes {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/device-code", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
 		r.Header.Set("Content-Type", "application/json")
 
 		srv.ServeHTTP(w, r)
@@ -107,7 +108,7 @@ func TestHandleDeviceCode_CleansExpiredCodesBeforeCreate(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/device-code", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
@@ -135,7 +136,7 @@ func TestHandleDeviceCode_CleanupFailurePreventsCreate(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/device-code", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusInternalServerError,
@@ -168,7 +169,7 @@ func TestHandleDeviceToken_CleansExpiredCodesBeforeLookup(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusBadRequest,
@@ -198,11 +199,11 @@ func TestHandleDeviceToken_Pending(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", nil)
 	r.Header.Set("Content-Type", "application/json")
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
-	r = httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -244,7 +245,7 @@ func TestHandleDeviceToken_Approved(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -263,11 +264,11 @@ func TestHandleDeviceToken_Approved(t *testing.T) {
 	)
 }
 
-// TestHandleDeviceToken_ApprovedButExpiredDuringExchange is the regression guard
+// TestHandleDeviceToken_ApprovedButExpiredDuringExchange_ACC068 is the regression guard
 // for the misleading-error race: when an approved code expires between the
 // expiry check and the atomic exchange, the store returns ErrDeviceCodeExpired
 // and the handler must report expired_token, not token_already_exchanged.
-func TestHandleDeviceToken_ApprovedButExpiredDuringExchange(t *testing.T) {
+func TestHandleDeviceToken_ApprovedButExpiredDuringExchange_ACC068(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -292,7 +293,7 @@ func TestHandleDeviceToken_ApprovedButExpiredDuringExchange(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -321,7 +322,7 @@ func TestHandleDeviceToken_Expired(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -355,7 +356,7 @@ func TestHandleDeviceToken_AlreadyUsed(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -372,7 +373,7 @@ func TestHandleDeviceToken_AlreadyUsed(t *testing.T) {
 		resp["error"])
 }
 
-func TestHandleDeviceToken_InvalidGrantType(t *testing.T) {
+func TestHandleDeviceToken_InvalidGrantType_ACC069(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -380,7 +381,7 @@ func TestHandleDeviceToken_InvalidGrantType(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"authorization_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -397,7 +398,7 @@ func TestHandleDeviceToken_MissingDeviceCode(t *testing.T) {
 
 	body := `{"grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -474,7 +475,8 @@ func TestHandleApproveDeviceCode_EnvironmentScopedCallerCreatesEnvironmentScoped
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "proj-1", projectID)
 
 			return &store.ProjectQuota{ProjectID: projectID}, nil
@@ -520,7 +522,8 @@ func TestHandleApproveDeviceCode_AppliesProjectMaxKeyLifetime(t *testing.T) {
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 7}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -598,7 +601,7 @@ func TestHandleApproveDeviceCode_RejectsDeviceCodeOnly(t *testing.T) {
 	)
 }
 
-func TestHandleApproveDeviceCode_LimitedCallerCannotGrantCLIScopes(t *testing.T) {
+func TestHandleApproveDeviceCode_LimitedCallerCannotGrantCLIScopes_ACC070(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

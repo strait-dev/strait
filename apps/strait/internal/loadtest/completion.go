@@ -70,6 +70,35 @@ func (ct *CompletionTracker) Run(ctx context.Context) {
 	}
 }
 
+// Stats returns a snapshot of current completion statistics.
+func (ct *CompletionTracker) Stats() CompletionStats {
+	ct.mu.Lock()
+	pending := int64(len(ct.pending))
+	times := make([]time.Duration, len(ct.completionTimes))
+	copy(times, ct.completionTimes)
+	ct.mu.Unlock()
+
+	stats := CompletionStats{
+		Completed: ct.completed.Load(),
+		Failed:    ct.failed.Load(),
+		TimedOut:  ct.timedOut.Load(),
+		Pending:   pending,
+	}
+
+	if len(times) > 0 {
+		var total time.Duration
+		for _, d := range times {
+			total += d
+		}
+		stats.AvgCompletionTime = total / time.Duration(len(times))
+		stats.P50 = percentileDuration(times, 50)
+		stats.P95 = percentileDuration(times, 95)
+		stats.P99 = percentileDuration(times, 99)
+	}
+
+	return stats
+}
+
 func (ct *CompletionTracker) poll(ctx context.Context) {
 	ct.mu.Lock()
 	// Snapshot the pending map so we can release the lock during HTTP calls.
@@ -108,35 +137,6 @@ func (ct *CompletionTracker) poll(ctx context.Context) {
 			ct.failed.Add(1)
 		}
 	}
-}
-
-// Stats returns a snapshot of current completion statistics.
-func (ct *CompletionTracker) Stats() CompletionStats {
-	ct.mu.Lock()
-	pending := int64(len(ct.pending))
-	times := make([]time.Duration, len(ct.completionTimes))
-	copy(times, ct.completionTimes)
-	ct.mu.Unlock()
-
-	stats := CompletionStats{
-		Completed: ct.completed.Load(),
-		Failed:    ct.failed.Load(),
-		TimedOut:  ct.timedOut.Load(),
-		Pending:   pending,
-	}
-
-	if len(times) > 0 {
-		var total time.Duration
-		for _, d := range times {
-			total += d
-		}
-		stats.AvgCompletionTime = total / time.Duration(len(times))
-		stats.P50 = percentileDuration(times, 50)
-		stats.P95 = percentileDuration(times, 95)
-		stats.P99 = percentileDuration(times, 99)
-	}
-
-	return stats
 }
 
 // percentileDuration computes the p-th percentile from an unsorted slice of durations.

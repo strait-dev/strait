@@ -1,5 +1,41 @@
 name: Setup Go toolchain
-description: Install Go from go.mod and cache modules. Requires actions/checkout to run first.
+description: >-
+  Install Go from go.mod and restore the shared module and build caches. Runs on
+  pushes to master and v2 save them (the cache job of ci.yml); every other run
+  only restores. Requires actions/checkout to run first.
+
+inputs:
+  cache:
+    description: Build cache to restore (default, race, integration, crash or fuzz), or "none" for the modules alone.
+    required: false
+    default: default
+  modules:
+    description: When "false", restore no module cache, for a job that builds only standard library imports.
+    required: false
+    default: "true"
+
+outputs:
+  mod-path:
+    description: Module cache directory.
+    value: ${{ steps.env.outputs.mod }}
+  mod-key:
+    description: Module cache key.
+    value: ${{ steps.env.outputs.mod-key }}
+  build-path:
+    description: Build cache directory.
+    value: ${{ steps.env.outputs.build }}
+  build-key:
+    description: Build cache key of today and these dependencies.
+    value: ${{ steps.env.outputs.build-key }}
+  mod-hit:
+    description: Whether a module cache of that exact key exists.
+    value: ${{ steps.mod.outputs.cache-hit }}
+  build-hit:
+    description: Whether a build cache of that exact key exists.
+    value: ${{ steps.build.outputs.cache-hit }}
+  day:
+    description: The UTC date, which a cache key uses to be written once a day.
+    value: ${{ steps.env.outputs.day }}
 
 runs:
   using: composite
@@ -7,6 +43,45 @@ runs:
     - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
       with:
         go-version-file: apps/strait/go.mod
-        cache: true
-        cache-dependency-path: |
-          apps/strait/go.sum
+        # Its cache is written once per go.sum and then goes stale; the steps
+        # below keep one build cache per suite instead.
+        cache: false
+
+    - id: env
+      shell: bash
+      env:
+        MOD_HASH: ${{ hashFiles('apps/strait/go.sum') }}
+        BUILD_HASH: ${{ hashFiles('apps/strait/go.mod', 'apps/strait/go.sum') }}
+        FLAVOR: ${{ inputs.cache }}
+      run: |
+        # The repository holds 10 GB of caches, so a build cache is written once
+        # a day, not once a commit.
+        day="$(date -u +%Y-%m-%d)"
+        {
+          echo "day=$day"
+          echo "mod=$(go env GOMODCACHE)"
+          echo "build=$(go env GOCACHE)"
+          echo "mod-key=go-mod-$RUNNER_OS-$MOD_HASH"
+          echo "build-key=go-build-$RUNNER_OS-$FLAVOR-$BUILD_HASH-$day"
+          echo "build-prefix=go-build-$RUNNER_OS-$FLAVOR-"
+          echo "build-same=go-build-$RUNNER_OS-$FLAVOR-$BUILD_HASH-"
+        } >> "$GITHUB_OUTPUT"
+
+    - id: mod
+      if: ${{ inputs.modules == 'true' }}
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      with:
+        path: ${{ steps.env.outputs.mod }}
+        key: ${{ steps.env.outputs.mod-key }}
+        restore-keys: |
+          go-mod-${{ runner.os }}-
+
+    - id: build
+      if: ${{ inputs.cache != 'none' }}
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      with:
+        path: ${{ steps.env.outputs.build }}
+        key: ${{ steps.env.outputs.build-key }}
+        restore-keys: |
+          ${{ steps.env.outputs.build-same }}
+          ${{ steps.env.outputs.build-prefix }}

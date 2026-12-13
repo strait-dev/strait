@@ -13,7 +13,9 @@ import (
 
 var metricNameRE = regexp.MustCompile(`^strait_[a-z0-9_]+$`)
 
-func TestMetricsPolicy_NamingConvention(t *testing.T) {
+func TestMetricsPolicy_NamingConvention_OBS021(t *testing.T) {
+	t.Parallel()
+
 	registered := registeredMetricNames(t)
 	for name := range registered {
 		assert.True(t,
@@ -22,6 +24,8 @@ func TestMetricsPolicy_NamingConvention(t *testing.T) {
 }
 
 func TestMetricsPolicy_HistogramSuffixes(t *testing.T) {
+	t.Parallel()
+
 	registered := registeredMetricTypes(t)
 	for name, typ := range registered {
 		if typ != "histogram" {

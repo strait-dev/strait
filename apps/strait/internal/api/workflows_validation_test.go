@@ -1,11 +1,12 @@
 package api
 
 import (
+	"fmt"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestValidateWorkflowSteps_MaxStepLimit(t *testing.T) {
@@ -16,11 +17,34 @@ func TestValidateWorkflowSteps_MaxStepLimit(t *testing.T) {
 		steps[i] = workflowStepRequest{StepRef: "s", JobID: "job-1"}
 	}
 
-	err := validateWorkflowSteps(steps)
+	err := strictURLServer().validateWorkflowSteps(t.Context(), steps)
 	require.Error(t, err)
 }
 
-func TestValidateWorkflowSteps_InvalidResourceClass(t *testing.T) {
+func TestValidateWorkflowSteps_StepLimit(t *testing.T) {
+	t.Parallel()
+
+	build := func(n int) []workflowStepRequest {
+		steps := make([]workflowStepRequest, n)
+		for i := range steps {
+			steps[i] = workflowStepRequest{StepRef: fmt.Sprintf("s%d", i), JobID: "job-1"}
+		}
+		return steps
+	}
+
+	t.Run("PIPE-015 exactly the limit is accepted", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, strictURLServer().validateWorkflowSteps(t.Context(), build(maxWorkflowSteps)))
+	})
+
+	t.Run("PIPE-015 one over the limit is rejected and names the limit", func(t *testing.T) {
+		t.Parallel()
+		err := strictURLServer().validateWorkflowSteps(t.Context(), build(maxWorkflowSteps+1))
+		require.ErrorContains(t, err, fmt.Sprintf("more than %d steps", maxWorkflowSteps))
+	})
+}
+
+func TestValidateWorkflowSteps_InvalidResourceClass_PIPE016(t *testing.T) {
 	t.Parallel()
 
 	steps := []workflowStepRequest{{
@@ -29,11 +53,11 @@ func TestValidateWorkflowSteps_InvalidResourceClass(t *testing.T) {
 		ResourceClass: "xlarge",
 	}}
 
-	err := validateWorkflowSteps(steps)
+	err := strictURLServer().validateWorkflowSteps(t.Context(), steps)
 	require.Error(t, err)
 }
 
-func TestValidateWorkflowSteps_RejectsUnknownStepType(t *testing.T) {
+func TestValidateWorkflowSteps_RejectsUnknownStepType_PIPE004(t *testing.T) {
 	t.Parallel()
 
 	steps := []workflowStepRequest{{
@@ -42,13 +66,13 @@ func TestValidateWorkflowSteps_RejectsUnknownStepType(t *testing.T) {
 		JobID:    "job-1",
 	}}
 
-	err := validateWorkflowSteps(steps)
+	err := strictURLServer().validateWorkflowSteps(t.Context(), steps)
 	require.Error(t, err)
 	require.Contains(
 		t, err.Error(), "invalid step_type")
 }
 
-func TestValidateWorkflowSteps_RejectsOversizedSleepDuration(t *testing.T) {
+func TestValidateWorkflowSteps_RejectsOversizedSleepDuration_PIPE017(t *testing.T) {
 	t.Parallel()
 
 	steps := []workflowStepRequest{{
@@ -57,7 +81,7 @@ func TestValidateWorkflowSteps_RejectsOversizedSleepDuration(t *testing.T) {
 		SleepDurationSecs: domain.MaxSleepDurationSecs + 1,
 	}}
 
-	err := validateWorkflowSteps(steps)
+	err := strictURLServer().validateWorkflowSteps(t.Context(), steps)
 	require.Error(t, err)
 	require.Contains(
 		t, err.Error(), "sleep_duration_secs must be <=")
@@ -71,12 +95,11 @@ func TestValidateWorkflowSteps_AllowsMaxSleepDuration(t *testing.T) {
 		StepType:          domain.WorkflowStepTypeSleep,
 		SleepDurationSecs: domain.MaxSleepDurationSecs,
 	}}
-	require.NoError(t, validateWorkflowSteps(steps))
+	require.NoError(t, strictURLServer().validateWorkflowSteps(t.Context(), steps))
 }
 
-func TestValidateWorkflowSteps_RejectsInvalidEventNotifyURL(t *testing.T) {
-	globalAllowPrivateEndpoints.Store(false)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
+func TestValidateWorkflowSteps_RejectsInvalidEventNotifyURL_PIPE018(t *testing.T) {
+	t.Parallel()
 
 	tests := []struct {
 		name      string
@@ -107,6 +130,8 @@ func TestValidateWorkflowSteps_RejectsInvalidEventNotifyURL(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			steps := []workflowStepRequest{{
 				StepRef:        "wait",
 				StepType:       domain.WorkflowStepTypeWaitForEvent,
@@ -114,7 +139,7 @@ func TestValidateWorkflowSteps_RejectsInvalidEventNotifyURL(t *testing.T) {
 				EventNotifyURL: tt.notifyURL,
 			}}
 
-			err := validateWorkflowSteps(steps)
+			err := strictURLServer().validateWorkflowSteps(t.Context(), steps)
 			require.Error(t, err)
 			require.Contains(
 				t, err.Error(), tt.want,
@@ -132,15 +157,15 @@ func TestValidateWorkflowSteps_AllowsValidEventNotifyURL(t *testing.T) {
 		EventKey:       "external.signal",
 		EventNotifyURL: "https://example.com:443/hook",
 	}}
-	require.NoError(t, validateWorkflowSteps(steps))
+	require.NoError(t, strictURLServer().validateWorkflowSteps(t.Context(), steps))
 }
 
-func TestValidateWorkflowStepAcyclic_DuplicateDependencyIsNotCycle(t *testing.T) {
+func TestValidateWorkflowStepAcyclic_DuplicateDependencyIsNotCycle_PIPE012(t *testing.T) {
 	t.Parallel()
 
 	steps := []workflowStepRequest{
 		{StepRef: "a", JobID: "job-a"},
 		{StepRef: "b", JobID: "job-b", DependsOn: []string{"a", "a"}},
 	}
-	require.NoError(t, validateWorkflowSteps(steps))
+	require.NoError(t, strictURLServer().validateWorkflowSteps(t.Context(), steps))
 }

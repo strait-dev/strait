@@ -41,7 +41,7 @@ func TestRedisPublisher_PublishBatchSingleMessage(t *testing.T) {
 func TestRedisPublisher_SubscribeReceiveFailureClosesSubscription(t *testing.T) {
 	t.Parallel()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := listener.Addr().String()
 	require.NoError(t, listener.Close())

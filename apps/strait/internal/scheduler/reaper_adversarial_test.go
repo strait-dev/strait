@@ -3,13 +3,14 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick verifies that
@@ -31,11 +32,11 @@ func TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick(t *testing.T) {
 			}
 			// Second call: return a stale run so the reaper processes it.
 			return []domain.JobRun{
-				{ID: "run-stale", JobID: "job-1", Status: domain.StatusExecuting},
+				{ID: "run-stale", JobID: "job-1", Status: domain.RunStateRunning},
 			}, nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-			if to == domain.StatusCrashed {
+		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+			if to == domain.RunStateDeadLetter {
 				transitioned.Add(1)
 			}
 			return nil
@@ -44,7 +45,7 @@ func TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick(t *testing.T) {
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 
-	// First tick: DB fails — must not panic, must return cleanly.
+	// First tick: DB fails; must not panic, must return cleanly.
 	r.reapStale(context.Background())
 	require.EqualValues(t, 1,
 		callCount.
@@ -53,7 +54,7 @@ func TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick(t *testing.T) {
 		transitioned.
 			Load())
 
-	// Second tick: DB succeeds — run must be processed.
+	// Second tick: DB succeeds; run must be processed.
 	r.reapStale(context.Background())
 	require.EqualValues(t, 2,
 		callCount.
@@ -61,4 +62,30 @@ func TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick(t *testing.T) {
 	require.EqualValues(t, 1,
 		transitioned.
 			Load())
+}
+
+// RUNS-270: concurrent reap passes on one reaper complete without panic or
+// data corruption and each pass reads the stale run list.
+func TestReaper_ConcurrentReaping(t *testing.T) {
+	t.Parallel()
+
+	var staleCallCount atomic.Int32
+	ms := &mockReaperStore{
+		listStaleRunsFn: func(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
+			staleCallCount.Add(1)
+			return nil, nil
+		},
+	}
+
+	r := NewReaper(ms, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
+
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			r.ReapOnce(context.Background())
+		})
+	}
+	wg.Wait()
+
+	require.GreaterOrEqual(t, staleCallCount.Load(), int32(5))
 }

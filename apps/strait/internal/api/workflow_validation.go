@@ -4,18 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
-	"time"
 
-	"github.com/robfig/cron/v3"
-	"github.com/samber/lo"
+	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
+	"strait/internal/store"
+	"strait/internal/workflow"
 )
 
 func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.WorkflowStep {
 	steps := make([]domain.WorkflowStep, 0, len(stepReqs))
-	for _, stepReq := range stepReqs {
+	for i := range stepReqs {
+		stepReq := &stepReqs[i]
 		steps = append(steps, domain.WorkflowStep{
 			JobID:                   stepReq.JobID,
 			StepRef:                 stepReq.StepRef,
@@ -37,6 +38,7 @@ func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.Workflow
 			EventKey:                stepReq.EventKey,
 			EventTimeoutSecs:        stepReq.EventTimeoutSecs,
 			EventNotifyURL:          stepReq.EventNotifyURL,
+			EventFilterExpr:         stepReq.EventFilterExpr,
 			EventEmitKey:            stepReq.EventEmitKey,
 			SleepDurationSecs:       stepReq.SleepDurationSecs,
 			ConcurrencyKey:          stepReq.ConcurrencyKey,
@@ -50,9 +52,12 @@ func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.Workflow
 	return steps
 }
 
+// validateWorkflowStepProjectReferences holds every job and sub-workflow of the
+// steps to the workflow's project. Its errors name their status.
 func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, projectID string, steps []workflowStepRequest) error {
 	seenJobs := make(map[string]struct{})
-	for _, step := range steps {
+	for i := range steps {
+		step := &steps[i]
 		for _, jobID := range []string{step.JobID, step.CompensationJobID} {
 			if jobID == "" {
 				continue
@@ -61,176 +66,76 @@ func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, proj
 				continue
 			}
 			seenJobs[jobID] = struct{}{}
-			job, err := s.store.GetJob(ctx, jobID)
-			if err != nil {
-				return fmt.Errorf("step %s references unknown job %s", step.StepRef, jobID)
-			}
-			if job != nil && job.ProjectID != projectID {
-				return fmt.Errorf("step %s references job outside workflow project", step.StepRef)
+			if err := s.checkStepJob(ctx, projectID, step.StepRef, jobID); err != nil {
+				return err
 			}
 		}
-		if step.SubWorkflowID == "" {
-			continue
+		if err := s.checkStepSubWorkflow(ctx, projectID, *step); err != nil {
+			return err
 		}
-		wf, err := s.store.GetWorkflow(ctx, step.SubWorkflowID)
-		if err != nil {
-			return fmt.Errorf("step %s references unknown sub_workflow %s", step.StepRef, step.SubWorkflowID)
-		}
-		if wf != nil && wf.ProjectID != projectID {
-			return fmt.Errorf("step %s references sub_workflow outside workflow project", step.StepRef)
-		}
+	}
+	return nil
+}
+
+func (s *Server) checkStepJob(ctx context.Context, projectID, stepRef, jobID string) error {
+	job, err := s.projectJob(ctx, jobID)
+	if errors.Is(err, store.ErrJobNotFound) {
+		return huma.Error400BadRequest(fmt.Sprintf("step %s references unknown job %s", stepRef, jobID))
+	}
+	if err != nil {
+		return internalError("failed to check the jobs of the workflow", fmt.Errorf("get job of step %s: %w", stepRef, err))
+	}
+	if job != nil && job.ProjectID != projectID {
+		return huma.Error400BadRequest(fmt.Sprintf("step %s references job outside workflow project", stepRef))
+	}
+	return nil
+}
+
+func (s *Server) checkStepSubWorkflow(ctx context.Context, projectID string, step workflowStepRequest) error {
+	if step.SubWorkflowID == "" {
+		return nil
+	}
+	wf, err := s.tenantWorkflow(ctx, step.SubWorkflowID)
+	if errors.Is(err, store.ErrWorkflowNotFound) {
+		return huma.Error400BadRequest(fmt.Sprintf("step %s references unknown sub_workflow %s", step.StepRef, step.SubWorkflowID))
+	}
+	if err != nil {
+		return internalError("failed to check the sub-workflows of the workflow", fmt.Errorf("get sub_workflow of step %s: %w", step.StepRef, err))
+	}
+	if wf != nil && wf.ProjectID != projectID {
+		return huma.Error400BadRequest(fmt.Sprintf("step %s references sub_workflow outside workflow project", step.StepRef))
 	}
 	return nil
 }
 
 func (s *Server) validateWorkflowPolicy(ctx context.Context, projectID string, steps []domain.WorkflowStep) error {
-	policy, err := s.store.GetWorkflowPolicyByProject(ctx, projectID)
+	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
 		return fmt.Errorf("load workflow policy: %w", err)
 	}
-	if policy == nil {
-		return nil
+	policy, err := s.workflowStore().GetWorkflowPolicyByProjectScoped(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("load workflow policy: %w", err)
 	}
-
-	if err := validateWorkflowPolicyFanOut(policy, steps); err != nil {
-		return err
-	}
-	if err := validateWorkflowPolicyDepth(policy, steps); err != nil {
-		return err
-	}
-	if err := validateWorkflowPolicyForbiddenTypes(policy, steps); err != nil {
-		return err
-	}
-	if err := validateWorkflowPolicyDeployApproval(policy, steps); err != nil {
-		return err
-	}
-
-	return nil
+	return policy.CheckSteps(steps)
 }
 
-func validateWorkflowPolicyFanOut(policy *domain.WorkflowPolicy, steps []domain.WorkflowStep) error {
-	if policy.MaxFanOut <= 0 {
-		return nil
+// workflowPolicyError answers a failed validateWorkflowPolicy: status with the
+// rule a definition breaks, and a server error when the policy could not be read.
+func workflowPolicyError(err error, status int) error {
+	if errors.Is(err, domain.ErrWorkflowPolicyViolation) {
+		return huma.NewError(status, err.Error())
 	}
-	fanOutByRef := make(map[string]int, len(steps))
-	for _, step := range steps {
-		for _, dep := range step.DependsOn {
-			fanOutByRef[dep]++
-		}
-	}
-	for ref, fanOut := range fanOutByRef {
-		if fanOut > policy.MaxFanOut {
-			return fmt.Errorf("workflow policy violation: step %s fan-out %d exceeds max_fan_out %d", ref, fanOut, policy.MaxFanOut)
-		}
-	}
-	return nil
-}
-
-func validateWorkflowPolicyDepth(policy *domain.WorkflowPolicy, steps []domain.WorkflowStep) error {
-	if policy.MaxDepth <= 0 {
-		return nil
-	}
-
-	stepByRef := lo.KeyBy(steps, func(step domain.WorkflowStep) string { return step.StepRef })
-	memo := make(map[string]int, len(steps))
-	visiting := make(map[string]bool, len(steps))
-
-	maxDepth := 0
-	for _, step := range steps {
-		depth, err := workflowStepDepth(step.StepRef, stepByRef, memo, visiting)
-		if err != nil {
-			return fmt.Errorf("workflow policy violation: %w", err)
-		}
-		if depth > maxDepth {
-			maxDepth = depth
-		}
-	}
-	if maxDepth > policy.MaxDepth {
-		return fmt.Errorf("workflow policy violation: workflow depth %d exceeds max_depth %d", maxDepth, policy.MaxDepth)
-	}
-	return nil
-}
-
-func workflowStepDepth(
-	ref string,
-	stepByRef map[string]domain.WorkflowStep,
-	memo map[string]int,
-	visiting map[string]bool,
-) (int, error) {
-	if depth, ok := memo[ref]; ok {
-		return depth, nil
-	}
-	if visiting[ref] {
-		return 0, fmt.Errorf("cycle detected at step_ref %q", ref)
-	}
-	step, ok := stepByRef[ref]
-	if !ok {
-		return 0, nil
-	}
-
-	visiting[ref] = true
-	maxParentDepth := 0
-	for _, dep := range step.DependsOn {
-		depDepth, err := workflowStepDepth(dep, stepByRef, memo, visiting)
-		if err != nil {
-			return 0, err
-		}
-		if depDepth > maxParentDepth {
-			maxParentDepth = depDepth
-		}
-	}
-	visiting[ref] = false
-	memo[ref] = maxParentDepth + 1
-	return memo[ref], nil
-}
-
-func validateWorkflowPolicyForbiddenTypes(policy *domain.WorkflowPolicy, steps []domain.WorkflowStep) error {
-	if len(policy.ForbiddenStepTypes) == 0 {
-		return nil
-	}
-	forbidden := make(map[string]struct{}, len(policy.ForbiddenStepTypes))
-	for _, stepType := range policy.ForbiddenStepTypes {
-		forbidden[strings.ToLower(strings.TrimSpace(stepType))] = struct{}{}
-	}
-	for _, step := range steps {
-		stepType := normalizedWorkflowStepType(step.StepType)
-		if _, blocked := forbidden[strings.ToLower(string(stepType))]; blocked {
-			return fmt.Errorf("workflow policy violation: step %s uses forbidden step_type %s", step.StepRef, stepType)
-		}
-	}
-	return nil
-}
-
-func validateWorkflowPolicyDeployApproval(policy *domain.WorkflowPolicy, steps []domain.WorkflowStep) error {
-	if !policy.RequireApprovalForDeploy {
-		return nil
-	}
-	hasApproval := lo.ContainsBy(steps, func(step domain.WorkflowStep) bool {
-		return step.StepType == domain.WorkflowStepTypeApproval
-	})
-	hasDeployLikeStep := lo.ContainsBy(steps, func(step domain.WorkflowStep) bool {
-		if normalizedWorkflowStepType(step.StepType) != domain.WorkflowStepTypeJob {
-			return false
-		}
-		ref := strings.ToLower(step.StepRef)
-		return strings.Contains(ref, "deploy") || strings.Contains(ref, "release")
-	})
-	if hasDeployLikeStep && !hasApproval {
-		return fmt.Errorf("workflow policy violation: approval step is required for deploy-like workflows")
-	}
-	return nil
-}
-
-func normalizedWorkflowStepType(stepType domain.WorkflowStepType) domain.WorkflowStepType {
-	if stepType == "" {
-		return domain.WorkflowStepTypeJob
-	}
-	return stepType
+	return internalError("failed to check the workflow policy", err)
 }
 
 const maxWorkflowSteps = 1000
 
-func validateWorkflowSteps(steps []workflowStepRequest) error {
+// maxStepRetryAttempts is the bound of max_attempts on a job and on a trigger,
+// which a step's retry_max_attempts replaces for its runs.
+const maxStepRetryAttempts = 100
+
+func (s *Server) validateWorkflowSteps(ctx context.Context, steps []workflowStepRequest) error {
 	if len(steps) > maxWorkflowSteps {
 		return fmt.Errorf("workflow cannot have more than %d steps", maxWorkflowSteps)
 	}
@@ -239,17 +144,22 @@ func validateWorkflowSteps(steps []workflowStepRequest) error {
 	if err != nil {
 		return err
 	}
-	for _, step := range steps {
-		if err := validateWorkflowStepFields(step, knownRefs); err != nil {
+	for i := range steps {
+		step := &steps[i]
+		if err := s.validateWorkflowStepFields(ctx, *step, knownRefs); err != nil {
 			return err
 		}
 	}
-	return validateWorkflowStepAcyclic(steps)
+	if !workflow.Acyclic(workflowStepsFromRequests(steps)) {
+		return errors.New("workflow has circular dependencies")
+	}
+	return nil
 }
 
 func workflowStepRefs(steps []workflowStepRequest) (map[string]bool, error) {
 	knownRefs := make(map[string]bool, len(steps))
-	for _, step := range steps {
+	for i := range steps {
+		step := &steps[i]
 		if step.StepRef == "" {
 			return nil, errors.New("each step requires step_ref")
 		}
@@ -261,8 +171,25 @@ func workflowStepRefs(steps []workflowStepRequest) (map[string]bool, error) {
 	return knownRefs, nil
 }
 
-func validateWorkflowStepFields(step workflowStepRequest, knownRefs map[string]bool) error {
-	stepType := normalizedWorkflowStepType(step.StepType)
+// validateWorkflowStepEventFilter refuses a filter that cannot be read, and one
+// on a step that waits for no event, where it would be ignored.
+func validateWorkflowStepEventFilter(step workflowStepRequest, stepType domain.WorkflowStepType) error {
+	if len(step.EventFilterExpr) == 0 {
+		return nil
+	}
+	if stepType != domain.WorkflowStepTypeWaitForEvent {
+		return fmt.Errorf("step %s: event_filter_expr is only allowed on a wait_for_event step", step.StepRef)
+	}
+	if err := eventfilter.Validate(step.EventFilterExpr); err != nil {
+		return fmt.Errorf("step %s has invalid event_filter_expr: %w", step.StepRef, err)
+	}
+	return nil
+}
+
+const maxStepConcurrencyKeyLength = 128
+
+func (s *Server) validateWorkflowStepFields(ctx context.Context, step workflowStepRequest, knownRefs map[string]bool) error {
+	stepType := step.StepType.OrJob()
 	if !isValidWorkflowStepType(stepType) {
 		return fmt.Errorf("step %s has invalid step_type %q", step.StepRef, stepType)
 	}
@@ -270,14 +197,23 @@ func validateWorkflowStepFields(step workflowStepRequest, knownRefs map[string]b
 		return err
 	}
 	if step.EventNotifyURL != "" {
-		if err := validateURL(step.EventNotifyURL); err != nil {
+		if err := s.validateURL(ctx, step.EventNotifyURL); err != nil {
 			return fmt.Errorf("step %s has invalid event_notify_url: %w", step.StepRef, err)
 		}
+	}
+	if err := validateWorkflowStepEventFilter(step, stepType); err != nil {
+		return err
+	}
+	if step.RetryMaxAttempts < 0 {
+		return fmt.Errorf("step %s: retry_max_attempts must be >= 0", step.StepRef)
+	}
+	if step.RetryMaxAttempts > maxStepRetryAttempts {
+		return fmt.Errorf("step %s: retry_max_attempts must be <= %d", step.StepRef, maxStepRetryAttempts)
 	}
 	if step.TimeoutSecsOverride < 0 {
 		return errors.New("timeout_secs_override must be >= 0")
 	}
-	if len(step.ConcurrencyKey) > 128 {
+	if len(step.ConcurrencyKey) > maxStepConcurrencyKeyLength {
 		return errors.New("concurrency_key must be at most 128 characters")
 	}
 	if !isValidResourceClass(step.ResourceClass) {
@@ -302,36 +238,56 @@ func validateWorkflowStepTypeFields(step workflowStepRequest, stepType domain.Wo
 			return errors.New("job steps require job_id")
 		}
 	case domain.WorkflowStepTypeApproval:
-		if len(step.ApprovalApprovers) == 0 {
-			return errors.New("approval steps require approval_approvers")
-		}
-		if step.ApprovalTimeoutSecs < 0 {
-			return errors.New("approval_timeout_secs must be >= 0")
-		}
+		return checkApprovalStep(step)
 	case domain.WorkflowStepTypeSubWorkflow:
-		if step.SubWorkflowID == "" {
-			return errors.New("sub_workflow steps require sub_workflow_id")
-		}
-		if step.JobID != "" {
-			return errors.New("sub_workflow steps must not have job_id")
-		}
-		if step.MaxNestingDepth < 0 {
-			return errors.New("max_nesting_depth must be >= 0")
-		}
+		return checkSubWorkflowStep(step)
 	case domain.WorkflowStepTypeWaitForEvent:
-		if step.EventKey == "" {
-			return errors.New("wait_for_event steps require event_key")
-		}
-		if len(step.EventKey) > 512 {
-			return errors.New("event_key must be at most 512 characters")
-		}
+		return checkWaitStep(step)
 	case domain.WorkflowStepTypeSleep:
-		if step.SleepDurationSecs <= 0 {
-			return errors.New("sleep steps require sleep_duration_secs > 0")
-		}
-		if step.SleepDurationSecs > domain.MaxSleepDurationSecs {
-			return fmt.Errorf("sleep_duration_secs must be <= %d", domain.MaxSleepDurationSecs)
-		}
+		return checkSleepStep(step)
+	}
+	return nil
+}
+
+func checkApprovalStep(step workflowStepRequest) error {
+	if len(step.ApprovalApprovers) == 0 {
+		return errors.New("approval steps require approval_approvers")
+	}
+	if step.ApprovalTimeoutSecs < 0 {
+		return errors.New("approval_timeout_secs must be >= 0")
+	}
+	return nil
+}
+
+func checkSubWorkflowStep(step workflowStepRequest) error {
+	if step.SubWorkflowID == "" {
+		return errors.New("sub_workflow steps require sub_workflow_id")
+	}
+	if step.JobID != "" {
+		return errors.New("sub_workflow steps must not have job_id")
+	}
+	if step.MaxNestingDepth < 0 {
+		return errors.New("max_nesting_depth must be >= 0")
+	}
+	return nil
+}
+
+func checkWaitStep(step workflowStepRequest) error {
+	if step.EventKey == "" {
+		return errors.New("wait_for_event steps require event_key")
+	}
+	if len(step.EventKey) > maxEventKeyLength {
+		return errors.New("event_key must be at most 512 characters")
+	}
+	return nil
+}
+
+func checkSleepStep(step workflowStepRequest) error {
+	if step.SleepDurationSecs <= 0 {
+		return errors.New("sleep steps require sleep_duration_secs > 0")
+	}
+	if step.SleepDurationSecs > domain.MaxSleepDurationSecs {
+		return fmt.Errorf("sleep_duration_secs must be <= %d", domain.MaxSleepDurationSecs)
 	}
 	return nil
 }
@@ -347,42 +303,6 @@ func validateWorkflowStepDependencies(step workflowStepRequest, knownRefs map[st
 		if !knownRefs[dep] {
 			return fmt.Errorf("step %q depends on unknown step %q", step.StepRef, dep)
 		}
-	}
-	return nil
-}
-
-func validateWorkflowStepAcyclic(steps []workflowStepRequest) error {
-	inDegree := make(map[string]int, len(steps))
-	adj := make(map[string][]string, len(steps))
-	for _, step := range steps {
-		if _, ok := inDegree[step.StepRef]; !ok {
-			inDegree[step.StepRef] = 0
-		}
-		for _, dep := range step.DependsOn {
-			adj[dep] = append(adj[dep], step.StepRef)
-			inDegree[step.StepRef]++
-		}
-	}
-	queue := make([]string, 0, len(steps))
-	for ref, deg := range inDegree {
-		if deg == 0 {
-			queue = append(queue, ref)
-		}
-	}
-	visited := 0
-	for len(queue) > 0 {
-		node := queue[0]
-		queue = queue[1:]
-		visited++
-		for _, next := range adj[node] {
-			inDegree[next]--
-			if inDegree[next] == 0 {
-				queue = append(queue, next)
-			}
-		}
-	}
-	if visited != len(steps) {
-		return errors.New("workflow has circular dependencies")
 	}
 	return nil
 }
@@ -407,13 +327,8 @@ func validateWorkflowConfig(cronExpr, cronTimezone string, maxParallelSteps int)
 	if cronExpr == "" {
 		return nil
 	}
-	if cronTimezone != "" {
-		if _, err := time.LoadLocation(cronTimezone); err != nil {
-			return errors.New("invalid cron_timezone")
-		}
+	if err := domain.CheckCron(cronExpr, cronTimezone); err != nil {
+		return err
 	}
-	if _, err := cron.ParseStandard(cronExpr); err != nil {
-		return errors.New("invalid cron expression")
-	}
-	return nil
+	return checkScheduleInterval(cronExpr)
 }

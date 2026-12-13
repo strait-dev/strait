@@ -39,7 +39,11 @@ import {
 } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { JobRun, PaginatedResponse, RunStatus } from "@/hooks/api/types";
+import type {
+  PaginatedResponse,
+  RunStatus,
+  RunSummary,
+} from "@/hooks/api/types";
 import {
   runsQueryOptions,
   useCancelRun,
@@ -59,7 +63,7 @@ import {
 import { runResourcePermissions } from "@/lib/resource-permissions";
 import { seo } from "@/lib/seo";
 import { RUN_STATUS_OPTIONS } from "@/lib/status";
-import { stopInteractiveRowClick } from "@/lib/table-interactions";
+import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 const searchArraySchema = z.preprocess(
@@ -98,14 +102,14 @@ export const Route = createFileRoute("/app/runs/")({
 
 const EMPTY_ARRAY: never[] = [];
 
-function getRunSummary(runs: JobRun[]) {
+function getRunSummary(runs: RunSummary[]) {
   const totalRuns = runs.length;
   const succeeded = runs.filter((run) => run.status === "completed").length;
   const failed = runs.filter((run) =>
-    ["failed", "crashed", "timed_out", "system_failed"].includes(run.status)
+    ["failed", "timed_out", "dead_letter"].includes(run.status)
   ).length;
   const running = runs.filter((run) =>
-    ["executing", "queued", "waiting"].includes(run.status)
+    ["running", "queued", "waiting"].includes(run.status)
   ).length;
   const successRate =
     totalRuns > 0 ? Math.round((succeeded / totalRuns) * 100) : 0;
@@ -114,6 +118,7 @@ function getRunSummary(runs: JobRun[]) {
 }
 
 function RunsPage() {
+  const rowClickGuard = useInteractiveRowClickGuard();
   const { hasProject, session } = Route.useLoaderData();
   const search = Route.useSearch();
   usePageEvent("runs_list_viewed", {
@@ -133,7 +138,7 @@ function RunsPage() {
     }),
     enabled: hasProject,
   });
-  const [selectedRun, setSelectedRun] = useState<JobRun | null>(null);
+  const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const retryRun = useRetryRun();
   const cancelRun = useCancelRun();
@@ -143,7 +148,7 @@ function RunsPage() {
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const selectedStatuses = (search.status ?? EMPTY_ARRAY) as RunStatus[];
 
-  const typed = data as PaginatedResponse<JobRun> | undefined;
+  const typed = data as PaginatedResponse<RunSummary> | undefined;
   const filteredData = (() => {
     let runs = hasProject ? (typed?.data ?? []) : [];
     const query = search.query?.trim().toLowerCase();
@@ -212,7 +217,7 @@ function RunsPage() {
     });
   }
 
-  function handleRowClick(run: JobRun) {
+  function handleRowClick(run: RunSummary) {
     setSelectedRun(run);
     setSheetOpen(true);
   }
@@ -298,11 +303,11 @@ function RunsPage() {
         />
       </div>
 
-      <section aria-label="Runs" onClickCapture={stopInteractiveRowClick}>
+      <section aria-label="Runs" onClickCapture={rowClickGuard.onClickCapture}>
         <DataGrid
           emptyMessage={emptyState}
           loading={tableData.isLoading}
-          onRowClick={handleRowClick}
+          onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
           recordCount={
             tableData.isHydrated ? table.getRowModel().rows.length : 0
           }

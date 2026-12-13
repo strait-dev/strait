@@ -11,13 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestHandleStraitJSONSchema_Returns200 verifies the schema endpoint returns 200.
-func TestHandleStraitJSONSchema_Returns200(t *testing.T) {
+// TestHandleStraitJSONSchema_Returns200_REST138 verifies the schema endpoint returns 200.
+func TestHandleStraitJSONSchema_Returns200_REST138(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/schemas/v1/strait.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/v1/strait.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -31,7 +31,7 @@ func TestHandleStraitJSONSchema_ContentType(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/schemas/v1/strait.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/v1/strait.json", nil)
 	srv.ServeHTTP(w, r)
 
 	ct := w.Header().Get("Content-Type")
@@ -45,7 +45,7 @@ func TestHandleStraitJSONSchema_CacheControl(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/schemas/v1/strait.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/v1/strait.json", nil)
 	srv.ServeHTTP(w, r)
 
 	cc := w.Header().Get("Cache-Control")
@@ -61,7 +61,7 @@ func TestHandleStraitJSONSchema_IsValidJSON(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/schemas/v1/strait.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/v1/strait.json", nil)
 	srv.ServeHTTP(w, r)
 
 	var schema map[string]any
@@ -72,13 +72,13 @@ func TestHandleStraitJSONSchema_IsValidJSON(t *testing.T) {
 }
 
 // TestHandleStraitJSONSchema_HasRequiredTopLevelKeys verifies the schema
-// contains the fields required for JSON Schema tooling to recognise it.
+// contains the fields required for JSON Schema tooling to recognize it.
 func TestHandleStraitJSONSchema_HasRequiredTopLevelKeys(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/schemas/v1/strait.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/v1/strait.json", nil)
 	srv.ServeHTTP(w, r)
 
 	var schema map[string]any
@@ -102,7 +102,7 @@ func TestHandleStraitJSONSchema_SchemaIDMatchesRoute(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/schemas/v1/strait.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/v1/strait.json", nil)
 	srv.ServeHTTP(w, r)
 
 	var schema map[string]any
@@ -110,12 +110,12 @@ func TestHandleStraitJSONSchema_SchemaIDMatchesRoute(t *testing.T) {
 		json.Unmarshal(w.Body.Bytes(), &schema))
 
 	id, _ := schema["$id"].(string)
-	const want = "https://api.strait.dev/schemas/v1/strait.json"
+	const want = "https://raw.githubusercontent.com/strait-dev/strait/master/apps/strait/schemas/strait.json"
 	assert.Equal(t, want,
 		id)
 }
 
-// TestHandleStraitJSONSchema_NoAuthRequired verifies the endpoint is public —
+// TestHandleStraitJSONSchema_NoAuthRequired verifies the endpoint is public:
 // an unauthenticated request must return 200, not 401.
 func TestHandleStraitJSONSchema_NoAuthRequired(t *testing.T) {
 	t.Parallel()
@@ -123,7 +123,7 @@ func TestHandleStraitJSONSchema_NoAuthRequired(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	// Deliberately send no Authorization header.
-	r := httptest.NewRequest(http.MethodGet, "/schemas/v1/strait.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/v1/strait.json", nil)
 	srv.ServeHTTP(w, r)
 	require.NotEqual(t,
 		http.StatusUnauthorized,
@@ -138,7 +138,7 @@ func TestHandleStraitJSONSchema_DoesNotAdvertiseManagedRuntimeBuilds(t *testing.
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/schemas/v1/strait.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/schemas/v1/strait.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,

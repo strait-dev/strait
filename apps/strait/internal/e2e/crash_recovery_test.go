@@ -10,16 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-	"strait/internal/store"
-
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // TestCrashRecovery_MigrationIdempotency verifies that running migrations a
@@ -37,7 +38,6 @@ func TestCrashRecovery_MigrationIdempotency(t *testing.T) {
 			err, migrate.
 				ErrNoChange,
 		))
-
 }
 
 // TestCrashRecovery_TransactionIsolation verifies that concurrent reads see a
@@ -45,7 +45,7 @@ func TestCrashRecovery_MigrationIdempotency(t *testing.T) {
 func TestCrashRecovery_TransactionIsolation(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-txn-iso-" + newID()
+	projectID := testutil.ID("proj-txn-iso-" + newID())
 	job := createJob(t, projectID, "Txn Iso", "txn-iso-"+newID())
 	jobID := asString(t, job, "id")
 	run := triggerJob(t, jobID, `{"payload":{"iso":true}}`, "")
@@ -58,16 +58,16 @@ func TestCrashRecovery_TransactionIsolation(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx) //nolint:errcheck
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit.
 
-	_, err = tx.Exec(ctx, `UPDATE job_runs SET status = 'executing', started_at = NOW() WHERE id = $1`, runID)
+	_, err = tx.Exec(ctx, `UPDATE runs SET state = 'running', started_at = NOW() WHERE id = $1`, runID)
 	require.NoError(t, err)
 
 	// In a separate connection (not the tx), read the run.
 	got, err := testStore.GetRun(ctx, runID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		got.
 			Status)
 	require.NoError(t, tx.
@@ -80,10 +80,9 @@ func TestCrashRecovery_TransactionIsolation(t *testing.T) {
 	got, err = testStore.GetRun(ctx, runID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		got.
 			Status)
-
 }
 
 // TestCrashRecovery_AdvisoryLockTimeout acquires an advisory lock in one
@@ -117,7 +116,6 @@ func TestCrashRecovery_AdvisoryLockTimeout(t *testing.T) {
 		))
 
 	// Clean up.
-
 }
 
 // TestCrashRecovery_ProjectQuotaAtomicity performs concurrent quota reads and
@@ -126,16 +124,13 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-quota-atom-" + newID()
+	projectID := testutil.ID("proj-quota-atom-" + newID())
 
 	// Create project and quota.
-	_, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO projects (id, org_id, name, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW())`,
-		projectID, "org-"+newID(), "Quota Atomicity")
-	require.NoError(t, err)
+	insertE2EProject(t, projectID, "org-"+newID(), "Quota Atomicity")
 
-	_, err = testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO project_quotas (project_id, max_queued_runs, max_executing_runs, max_jobs)
+	_, err := testEnv.DB.Pool.Exec(ctx,
+		`INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs, max_jobs)
 		 VALUES ($1, 100, 50, 20)`, projectID)
 	require.NoError(t, err)
 
@@ -145,7 +140,7 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 		val := i
 		wg.Go(func() {
 			_, execErr := testEnv.DB.Pool.Exec(ctx,
-				`UPDATE project_quotas SET max_queued_runs = $1 WHERE project_id = $2`,
+				`UPDATE project_settings SET max_queued_runs = $1 WHERE project_id = $2`,
 				100+val, projectID)
 			if execErr != nil {
 				t.Logf("concurrent quota update: %v", execErr)
@@ -155,7 +150,9 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 	wg.Wait()
 
 	// Verify the quota row still exists and has a valid value.
-	quota, err := testStore.GetProjectQuota(ctx, projectID)
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	quota, err := testStore.GetProjectQuota(ctx, scope)
 	require.NoError(t, err)
 	require.False(t, quota.
 		MaxQueuedRuns <
@@ -163,7 +160,6 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 		quota.
 			MaxQueuedRuns >
 			109)
-
 }
 
 // TestCrashRecovery_JobDependencyRace creates and deletes the same job
@@ -171,7 +167,7 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 func TestCrashRecovery_JobDependencyRace(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-dep-race-" + newID()
+	projectID := testutil.ID("proj-dep-race-" + newID())
 	job1 := createJob(t, projectID, "Dep Parent", "dep-parent-"+newID())
 	job1ID := asString(t, job1, "id")
 	job2 := createJob(t, projectID, "Dep Child", "dep-child-"+newID())
@@ -215,7 +211,6 @@ func TestCrashRecovery_JobDependencyRace(t *testing.T) {
 
 		count, 1,
 	)
-
 }
 
 // TestCrashRecovery_WorkflowRunVersionUpdate creates a workflow run while a
@@ -224,13 +219,10 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-wf-version-" + newID()
+	projectID := testutil.ID("proj-wf-version-" + newID())
 
 	// Create project.
-	_, err := testEnv.DB.Pool.Exec(ctx,
-		`INSERT INTO projects (id, org_id, name, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW())`,
-		projectID, "org-"+newID(), "WF Version")
-	require.NoError(t, err)
+	insertE2EProject(t, projectID, "org-"+newID(), "WF Version")
 
 	wf := &domain.Workflow{
 		ProjectID: projectID,
@@ -281,12 +273,11 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 
 	// Verify the workflow is in a consistent state.
 	var version int
-	err = testEnv.DB.Pool.QueryRow(ctx,
+	err := testEnv.DB.Pool.QueryRow(ctx,
 		`SELECT version FROM workflows WHERE id = $1`, wf.ID).Scan(&version)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, version,
 		1)
-
 }
 
 // TestCrashRecovery_PubSubLossResilience publishes messages to Redis, flushes
@@ -315,7 +306,6 @@ func TestCrashRecovery_PubSubLossResilience(t *testing.T) {
 				fmt.
 					Sprintf("msg-%d", i)).
 			Err())
-
 	}
 
 	// Read some messages.
@@ -334,10 +324,10 @@ loop:
 			break loop
 		}
 	}
-	require.NoError(t, client.
-		FlushAll(ctx).Err())
-
-	// Flush Redis.
+	// Flush this package's database only. The server is shared with the
+	// packages that test at the same time, and FLUSHALL on it would take their
+	// keys too.
+	require.NoError(t, testEnv.Redis.FlushAll(ctx))
 
 	// Publish more messages after flush. The subscriber should handle the
 	// gap without panicking. We create a new subscriber since the old one
@@ -389,14 +379,12 @@ func TestCrashRecovery_ExporterFlushRetry(t *testing.T) {
 				fmt.
 					Sprintf(`{"record":%d}`,
 						i)).Err())
-
 	}
 	require.NoError(t, client.
 		Ping(
 			ctx).Err())
 
 	// Verify Redis is still healthy.
-
 }
 
 // Ensure imports are used.

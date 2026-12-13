@@ -6,10 +6,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.T) {
@@ -17,7 +18,7 @@ func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.
 	env := mustEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const projectID = "proj-run-token-state"
+	projectID := testutil.ID("proj-run-token-state")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID, OrgID: "org-1",
@@ -36,28 +37,21 @@ func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.
 		job))
 
 	run := &domain.JobRun{
-		ID:        "run-token-state",
+		ID:        testutil.ID("run-token-state"),
 		JobID:     job.ID,
 		ProjectID: projectID,
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   2,
 		Payload:   []byte(`{"ok":true}`),
 	}
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	status, attempt, gotProjectID, err := q.GetRunTokenState(ctx, run.ID)
+	got, err := q.GetRunTokenState(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.
-		StatusExecuting,
-		status,
-	)
-	require.EqualValues(t, 2, attempt)
-	require.Equal(t, projectID,
-
-		gotProjectID,
-	)
-
+	require.Equal(t, store.RunTokenState{
+		State: domain.RunStateRunning, Attempt: 2, ClaimGeneration: 1, ProjectID: projectID,
+	}, got)
 }
 
 func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
@@ -65,7 +59,7 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 	env := mustEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const projectID = "proj-run-token-state-split"
+	projectID := testutil.ID("proj-run-token-state-split")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID, OrgID: "org-1",
@@ -84,10 +78,10 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 		job))
 
 	run := &domain.JobRun{
-		ID:        "run-token-state-split",
+		ID:        testutil.ID("run-token-state-split"),
 		JobID:     job.ID,
 		ProjectID: projectID,
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 		Attempt:   1,
 		Payload:   []byte(`{"ok":true}`),
 	}
@@ -95,22 +89,16 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
 		ID, domain.
-		StatusQueued, domain.StatusExecuting,
+		RunStateQueued, domain.RunStateRunning,
 		map[string]any{
-			"attempt": 2}))
+			"attempt": 2,
+		}))
 
-	status, attempt, gotProjectID, err := q.GetRunTokenState(ctx, run.ID)
+	got, err := q.GetRunTokenState(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.
-		StatusExecuting,
-		status,
-	)
-	require.EqualValues(t, 2, attempt)
-	require.Equal(t, projectID,
-
-		gotProjectID,
-	)
-	require.NoError(t, q.EnsureRunActiveForAttempt(ctx, run.
+	require.Equal(t, store.RunTokenState{
+		State: domain.RunStateRunning, Attempt: 2, ClaimGeneration: 1, ProjectID: projectID,
+	}, got)
+	require.NoError(t, q.EnsureRunActiveForAttempt(ctx, scopedProject(projectID), run.
 		ID, 2))
-
 }

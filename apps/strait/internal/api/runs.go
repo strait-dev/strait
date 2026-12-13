@@ -1,14 +1,18 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -27,7 +31,7 @@ type GetRunOutput struct {
 }
 
 func (s *Server) handleGetRun(ctx context.Context, input *GetRunInput) (*GetRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -45,16 +49,17 @@ type ListRunsInput struct {
 	MetadataValue   string   `query:"metadata_value"`
 	TriggeredBy     string   `query:"triggered_by"`
 	BatchID         string   `query:"batch_id"`
+	JobID           string   `query:"job_id" doc:"Lists only the runs of this job. A job of another project lists nothing."`
 	PayloadContains string   `query:"payload_contains"`
 	ExecutionMode   string   `query:"execution_mode"`
-	ErrorClass      string   `query:"error_class"`
+	FailureReason   string   `query:"failure_reason"`
 	Limit           string   `query:"limit"`
 	Cursor          string   `query:"cursor"`
 }
 
 // ListRunsOutput is the typed output for listing runs.
 type ListRunsOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*ListRunsOutput, error) {
@@ -67,52 +72,28 @@ func (s *Server) handleListRuns(ctx context.Context, input *ListRunsInput) (*Lis
 	if err != nil {
 		return nil, err
 	}
-
-	var (
-		runs    []domain.JobRun
-		listErr error
-	)
-	if query.usesFilteredStorePath(environmentIDFromContext(ctx)) {
-		runs, listErr = s.listRunsWithFilters(
-			ctx,
-			projectID,
-			query.statusQuery,
-			query.statuses,
-			query.tagKey,
-			query.tagValue,
-			query.metadataKey,
-			query.metadataValue,
-			query.triggeredBy,
-			query.batchID,
-			query.payloadContains,
-			query.executionMode,
-			query.errorClass,
-			query.limit+1,
-			query.cursor,
-		)
-	} else {
-		runs, listErr = s.store.ListRunsByProject(ctx, projectID, query.statusQuery, query.metadataKey, query.metadataValue, query.triggeredBy, query.batchID, query.payloadContains, query.executionMode, query.errorClass, query.limit+1, query.cursor)
-	}
-	if listErr != nil {
-		return nil, huma.Error500InternalServerError("failed to list runs")
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
 	}
 
-	return &ListRunsOutput{
-		Body: paginatedResult(runs, query.limit, func(run domain.JobRun) string {
-			return run.CreatedAt.Format(time.RFC3339Nano)
-		}),
-	}, nil
+	runs, err := s.runStore().ListRunsByProjectScoped(ctx, scope, query.storeFilter())
+	if err != nil {
+		return nil, internalError("failed to list runs", err)
+	}
+
+	return &ListRunsOutput{Body: runListPage(runs, query.limit)}, nil
 }
 
-func buildRunStatusFilter(status string, statuses []string) (map[domain.RunStatus]struct{}, *domain.RunStatus, error) {
+func buildRunStatusFilter(status string, statuses []string) (map[domain.RunStateName]struct{}, *domain.RunStateName, error) {
 	if status == "" && len(statuses) == 0 {
 		return nil, nil, nil
 	}
 
-	filter := make(map[domain.RunStatus]struct{}, 1+len(statuses))
+	filter := make(map[domain.RunStateName]struct{}, 1+len(statuses))
 	addStatus := func(raw string) error {
-		parsed := domain.RunStatus(raw)
-		if !parsed.IsValid() {
+		parsed, err := domain.ParseRunState(raw)
+		if err != nil {
 			return huma.Error400BadRequest("status is invalid")
 		}
 		filter[parsed] = struct{}{}
@@ -140,9 +121,27 @@ func buildRunStatusFilter(status string, statuses []string) (map[domain.RunStatu
 	return filter, nil, nil
 }
 
+// moveRunForRequest moves a run the handler has already checked, with the write kept to the
+// caller's scope.
+func (s *Server) moveRunForRequest(ctx context.Context, run *domain.JobRun, from, to domain.RunStateName, fields map[string]any) error {
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
+		return err
+	}
+	return s.runStore().UpdateRunStatusScoped(ctx, scope, run.ID, from, to, fields)
+}
+
+// CancelRunRequest is the optional body of a cancel. A body, not a query
+// parameter, so the free text stays out of request logs.
+type CancelRunRequest struct {
+	Reason string `json:"reason,omitempty" maxLength:"500" doc:"Why the run is canceled. Stored as the run's error; \"canceled by user\" when absent."`
+}
+
 // CancelRunInput is the typed input for canceling a run.
 type CancelRunInput struct {
 	RunID string `path:"runID"`
+	// A pointer so the schema marks the body optional.
+	Body *CancelRunRequest
 }
 
 // CancelRunOutput is the typed output for canceling a run.
@@ -150,49 +149,95 @@ type CancelRunOutput struct {
 	Body *domain.JobRun
 }
 
+// cancelMoveAttempts bounds how often a cancel re-reads a run that moved
+// between the read and the move, for example a queued run a worker claims.
+const cancelMoveAttempts = 3
+
+// maxCancelReasonLen is counted in characters, as the maxLength of the schema is.
+const maxCancelReasonLen = 500
+
+const defaultCancelReason = "canceled by user"
+
+//nolint:gocognit,gocyclo,maintidx,cyclop // Access checks and the finalization of a canceled run stay together.
 func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*CancelRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	var given string
+	if input.Body != nil {
+		given = input.Body.Reason
+	}
+	if utf8.RuneCountInString(given) > maxCancelReasonLen {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("reason must be %d characters or fewer", maxCancelReasonLen))
+	}
+	reason := cmp.Or(strings.TrimSpace(given), defaultCancelReason)
+
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
 
-	if run.Status.IsTerminal() {
-		return nil, huma.Error400BadRequest("run already in terminal state")
+	if run.Status.IsFinal() {
+		return cancelOfFinalRun(run)
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.StatusCanceled, map[string]any{
-		"finished_at": time.Now(),
-		"error":       "canceled by user",
-	}); err != nil {
-		return nil, huma.Error409Conflict("failed to cancel run")
+	for attempt := 1; ; attempt++ {
+		err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateCanceled, map[string]any{
+			fieldFinishedAt: time.Now(),
+			fieldError:      reason,
+		})
+		if err == nil {
+			break
+		}
+		// The run may have finished, been canceled, or moved on, for example
+		// a queued run a worker claimed, since it was read.
+		current, getErr := s.tenantRun(ctx, run.ID)
+		if getErr == nil && current.Status.IsFinal() {
+			return cancelOfFinalRun(current)
+		}
+		if getErr != nil || current.Status == run.Status || attempt >= cancelMoveAttempts {
+			return nil, huma.Error409Conflict("failed to cancel run")
+		}
+		run = current
 	}
 
 	if s.workflowCallback != nil {
 		canceledRun := *run
-		canceledRun.Status = domain.StatusCanceled
-		canceledRun.Error = "canceled by user"
+		canceledRun.Status = domain.RunStateCanceled
+		canceledRun.Error = reason
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &canceledRun); cbErr != nil {
-			slog.Error("workflow callback failed", "error", cbErr)
+			slog.Error("workflow callback failed", fieldError, cbErr)
 		}
 	}
 
-	canceledCount := s.cancelChildRunsRecursive(ctx, run.ID)
+	childScope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	canceledCount := s.cancelChildRunsRecursive(ctx, childScope, run.ID)
 	if canceledCount > 0 && s.metrics != nil {
 		s.metrics.ChildCancellationsTotal.Add(ctx, canceledCount)
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, run.ID)
+	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunCancelled, "run", run.ID, map[string]any{
-		"job_id":            run.JobID,
-		"previous_status":   string(run.Status),
+		fieldJobID:          run.JobID,
+		fieldPreviousStatus: string(run.Status),
 		"children_canceled": canceledCount,
+		fieldReason:         reason,
 	})
 
 	return &CancelRunOutput{Body: updatedRun}, nil
+}
+
+// cancelOfFinalRun answers a cancel of a finished run. Canceling a canceled run
+// again returns it unchanged.
+func cancelOfFinalRun(run *domain.JobRun) (*CancelRunOutput, error) {
+	if run.Status == domain.RunStateCanceled {
+		return &CancelRunOutput{Body: run}, nil
+	}
+	return nil, invalidRunState(run.Status, runOperationCancel)
 }
 
 // GetRunDependencyStatusInput is the typed input for getting run dependency status.
@@ -206,25 +251,29 @@ type GetRunDependencyStatusOutput struct {
 }
 
 func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRunDependencyStatusInput) (*GetRunDependencyStatusOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
 
-	deps, err := s.listCachedJobDependencies(ctx, run.JobID, 1000)
+	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list job dependencies")
+		return nil, err
+	}
+	deps, err := s.listCachedJobDependencies(ctx, scope, run.JobID, 1000)
+	if err != nil {
+		return nil, internalError("failed to list job dependencies", err)
 	}
 
-	satisfied, err := s.store.AreJobDependenciesSatisfied(ctx, run)
+	satisfied, err := s.jobDependencyStore().AreJobDependenciesSatisfied(ctx, run)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to evaluate dependencies")
+		return nil, internalError("failed to evaluate dependencies", err)
 	}
 
 	return &GetRunDependencyStatusOutput{Body: map[string]any{
-		"run_id":                 run.ID,
-		"job_id":                 run.JobID,
-		"status":                 run.Status,
+		fieldRunID:               run.ID,
+		fieldJobID:               run.JobID,
+		fieldStatus:              string(run.Status),
 		"dependencies":           deps,
 		"dependencies_satisfied": satisfied,
 	}}, nil
@@ -234,6 +283,7 @@ func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRun
 type ReplayRunInput struct {
 	RunID          string `path:"runID"`
 	FromCheckpoint string `query:"from_checkpoint"`
+	Version        string `query:"version"`
 }
 
 // ReplayRunOutput is the typed output for replaying a run.
@@ -241,29 +291,24 @@ type ReplayRunOutput struct {
 	Body *domain.JobRun
 }
 
+//nolint:gocognit,gocyclo,cyclop // Access, admission and idempotency of a replay stay in one place.
 func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*ReplayRunOutput, error) {
-	originalRun, err := s.getRunForAccess(ctx, input.RunID)
+	originalRun, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
-
-	if !isReplayableRunStatus(originalRun.Status) {
-		return nil, huma.Error400BadRequest("run is not replayable")
+	if !originalRun.Status.IsTerminal() {
+		return nil, invalidRunState(originalRun.Status, runOperationReplay)
 	}
 
-	job, err := s.store.GetJob(ctx, originalRun.JobID)
+	version, err := parseReplayVersion(input.Version)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error400BadRequest("job not found for run")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, err
 	}
-	if !job.Enabled {
-		return nil, huma.Error400BadRequest("job is disabled")
+	replayRun, err := s.newReplayRun(ctx, originalRun, replayRequest{version: version, route: "POST /v1/runs/{runID}/replay"})
+	if err != nil {
+		return nil, err
 	}
-
-	payload := originalRun.Payload
-	debugMode := false
 
 	// Checkpoint-based replay: restore from a specific checkpoint sequence
 	if input.FromCheckpoint != "" {
@@ -271,14 +316,14 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		if parseErr != nil || seq <= 0 {
 			return nil, huma.Error400BadRequest("from_checkpoint must be a positive integer")
 		}
-		checkpoints, listErr := s.store.ListRunCheckpoints(ctx, input.RunID, 1000, nil)
+		checkpoints, listErr := s.runDataStore().ListRunCheckpoints(ctx, input.RunID, 1000, nil)
 		if listErr != nil {
-			return nil, huma.Error500InternalServerError("failed to list checkpoints")
+			return nil, internalError("failed to list checkpoints", listErr)
 		}
 		var found bool
 		for _, cp := range checkpoints {
 			if cp.Sequence == seq {
-				payload = cp.State
+				replayRun.Payload = cp.State
 				found = true
 				break
 			}
@@ -286,56 +331,18 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		if !found {
 			return nil, huma.Error404NotFound("checkpoint not found")
 		}
-		debugMode = true
+		replayRun.DebugMode = true
 	}
-
-	now := time.Now()
-	var expiresAt time.Time
-	if job.RunTTLSecs > 0 {
-		expiresAt = now.Add(time.Duration(job.RunTTLSecs) * time.Second)
-	} else {
-		expiresAt = now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-	}
-
-	replayRun := &domain.JobRun{
-		JobID:       originalRun.JobID,
-		ProjectID:   originalRun.ProjectID,
-		Attempt:     1,
-		Payload:     payload,
-		TriggeredBy: domain.TriggerManual,
-		Priority:    originalRun.Priority,
-		// Deliberately do NOT copy IdempotencyKey: replays are independent
-		// operations. Copying the key would conflict with any active run
-		// that shares the same key (the DB unique partial index only covers
-		// non-terminal statuses).
-		JobVersion:   originalRun.JobVersion,
-		JobVersionID: job.VersionID,
-		Tags:         originalRun.Tags,
-		CreatedBy:    actorFromContext(ctx),
-		ExpiresAt:    &expiresAt,
-		DebugMode:    debugMode,
-		Metadata:     sentryRunMetadata(ctx, "POST /v1/runs/{runID}/replay", nil),
-	}
-	stampRunJobConfig(replayRun, job)
 
 	if err := s.queue.Enqueue(ctx, replayRun); err != nil {
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
-			slog.Warn("replay idempotency conflict",
-				"original_run_id", input.RunID,
-				"replay_run_id", replayRun.ID)
-			return nil, huma.Error409Conflict("idempotency key conflict: a run with this key is already active")
-		}
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return nil, apiErr
-		}
-		return nil, huma.Error500InternalServerError("failed to enqueue replay run")
+		return nil, replayError(err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunReplayed, "run", replayRun.ID, map[string]any{
-		"original_run_id": input.RunID,
-		"job_id":          originalRun.JobID,
-		"from_checkpoint": input.FromCheckpoint,
-		"debug_mode":      debugMode,
+		fieldOriginalRunID: input.RunID,
+		fieldJobID:         originalRun.JobID,
+		"from_checkpoint":  input.FromCheckpoint,
+		"debug_mode":       replayRun.DebugMode,
 	})
 
 	return &ReplayRunOutput{Body: replayRun}, nil
@@ -349,7 +356,7 @@ type ListDeadLetterRunsInput struct {
 
 // ListDeadLetterRunsOutput is the typed output for listing dead letter runs.
 type ListDeadLetterRunsOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLetterRunsInput) (*ListDeadLetterRunsOutput, error) {
@@ -363,24 +370,23 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	var runs []domain.JobRun
-	if environmentIDFromContext(ctx) != "" {
-		runs, err = s.listDeadLetterRunsForEnvironment(ctx, projectID, limit+1, cursor)
-	} else {
-		runs, err = s.store.ListDeadLetterRuns(ctx, projectID, limit+1, cursor)
-	}
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list dead letter runs")
+		return nil, err
 	}
 
-	return &ListDeadLetterRunsOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
-	})}, nil
+	runs, err := s.deadLetterStore().ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list dead letter runs", err)
+	}
+
+	return &ListDeadLetterRunsOutput{Body: runListPage(runs, limit)}, nil
 }
 
 // ReplayDeadLetterRunInput is the typed input for replaying a dead letter run.
 type ReplayDeadLetterRunInput struct {
-	RunID string `path:"runID"`
+	RunID   string `path:"runID"`
+	Version string `query:"version"`
 }
 
 // ReplayDeadLetterRunOutput is the typed output for replaying a dead letter run.
@@ -388,50 +394,32 @@ type ReplayDeadLetterRunOutput struct {
 	Body *domain.JobRun
 }
 
-type existingRunEnqueuer interface {
-	EnqueueExisting(context.Context, *domain.JobRun) error
-}
-
-func (s *Server) enqueueExistingRunIfSupported(ctx context.Context, run *domain.JobRun) error {
-	if run == nil || run.Status != domain.StatusQueued {
-		return nil
-	}
-	enqueuer, ok := s.queue.(existingRunEnqueuer)
-	if !ok {
-		return nil
-	}
-	return enqueuer.EnqueueExisting(ctx, run)
-}
-
 func (s *Server) handleReplayDeadLetterRun(ctx context.Context, input *ReplayDeadLetterRunInput) (*ReplayDeadLetterRunOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	original, err := s.ownedRun(ctx, input.RunID)
+	if err != nil {
 		return nil, err
 	}
-
-	run, err := s.store.ReplayDeadLetterRun(ctx, input.RunID)
+	if !original.Status.IsDeadLetter() {
+		return nil, invalidRunState(original.Status, runOperationReplay)
+	}
+	version, err := parseReplayVersion(input.Version)
 	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrRunNotFound):
-			return nil, huma.Error404NotFound("run not found")
-		case errors.Is(err, store.ErrRunConflict):
-			return nil, huma.Error409Conflict("run is not in dead_letter status")
-		default:
-			return nil, huma.Error500InternalServerError("failed to replay dead letter run")
-		}
+		return nil, err
 	}
-	if err := s.enqueueExistingRunIfSupported(ctx, run); err != nil {
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return nil, apiErr
-		}
-		return nil, huma.Error500InternalServerError("failed to enqueue replayed run")
+	replayRun, err := s.newReplayRun(ctx, original, replayRequest{version: version, route: "POST /v1/runs/{runID}/dlq-replay"})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.replayDeadLetter(ctx, original, replayRun, nil); err != nil {
+		return nil, replayError(err)
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionRunReplayedDeadletter, "run", run.ID, map[string]any{
-		"original_run_id": input.RunID,
-		"job_id":          run.JobID,
+	s.emitAuditEvent(ctx, domain.AuditActionRunReplayedDeadletter, "run", replayRun.ID, map[string]any{
+		fieldOriginalRunID: input.RunID,
+		fieldJobID:         original.JobID,
 	})
 
-	return &ReplayDeadLetterRunOutput{Body: run}, nil
+	return &ReplayDeadLetterRunOutput{Body: replayRun}, nil
 }
 
 // BulkReplayDeadLetterRunsRequest is the request body for bulk replaying dead letter runs.
@@ -451,6 +439,10 @@ type BulkReplayDeadLetterRunsOutput struct {
 	Body map[string]any
 }
 
+// maxBulkRuns is the most runs one bulk request names or changes.
+const maxBulkRuns = 500
+
+//nolint:gocognit,nestif,gocyclo,maintidx,cyclop // Tenant checks of every run precede the durable replay in one place.
 func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *BulkReplayDeadLetterRunsInput) (*BulkReplayDeadLetterRunsOutput, error) {
 	req := input.Body
 
@@ -475,7 +467,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 
 	// Enforce tenant isolation: if run_ids are supplied, verify each belongs to the caller's project.
 	if hasRunIDs {
-		if len(req.RunIDs) > 500 {
+		if len(req.RunIDs) > maxBulkRuns {
 			return nil, &typedAPIError{
 				status: http.StatusUnprocessableEntity,
 				apiError: APIError{
@@ -484,8 +476,11 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 				},
 			}
 		}
+		if err := s.checkIDList(req.RunIDs); err != nil {
+			return nil, err
+		}
 		for _, runID := range req.RunIDs {
-			if _, err := s.getRunForAccess(ctx, runID); err != nil {
+			if _, err := s.ownedRun(ctx, runID); err != nil {
 				return nil, err
 			}
 		}
@@ -493,71 +488,125 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		if req.Limit <= 0 {
 			req.Limit = 100
 		}
-		if req.Limit > 500 {
+		if req.Limit > maxBulkRuns {
 			return nil, &typedAPIError{
 				status: http.StatusUnprocessableEntity,
 				apiError: APIError{
 					Code:    ErrorCodeValidationFailed,
-					Message: "limit must be <= 500",
+					Message: "limit must be <= maxBulkRuns",
 				},
 			}
 		}
 	}
 
-	var (
-		runs []domain.JobRun
-		err  error
-	)
-	if !hasRunIDs && environmentIDFromContext(ctx) != "" {
-		runs, err = s.bulkReplayDeadLetterRunsForEnvironment(ctx, projectIDFromContext(ctx), req.Limit)
-	} else if hasRunIDs {
-		runs, err = s.store.BulkReplayDeadLetterRuns(ctx, req.RunIDs, "", 0)
-	} else {
-		// Scope bulk replay to the caller's project when using project_id mode.
-		runs, err = s.store.BulkReplayDeadLetterRuns(ctx, nil, req.ProjectID, req.Limit)
-	}
-	if err != nil {
-		errMsg := err.Error()
-		switch {
-		case strings.Contains(errMsg, "at least one") || strings.Contains(errMsg, "provide either"):
-			return nil, &typedAPIError{
-				status:   http.StatusUnprocessableEntity,
-				apiError: APIError{Code: ErrorCodeValidationFailed, Message: errMsg},
-			}
-		case strings.Contains(errMsg, "no dead_letter"):
-			return nil, &typedAPIError{
-				status:   http.StatusConflict,
-				apiError: APIError{Code: ErrorCodeConflict, Message: errMsg},
-			}
-		default:
-			return nil, huma.Error500InternalServerError("failed to bulk replay dead letter runs")
+	runIDs := req.RunIDs
+	if !hasRunIDs {
+		var err error
+		runIDs, err = s.deadLetterRunIDs(ctx, req.ProjectID, req.Limit)
+		if err != nil {
+			return nil, internalError("failed to bulk replay dead letter runs", err)
 		}
 	}
-	for i := range runs {
-		if err := s.enqueueExistingRunIfSupported(ctx, &runs[i]); err != nil {
-			if apiErr := enqueueAPIError(err); apiErr != nil {
-				return nil, apiErr
-			}
-			return nil, huma.Error500InternalServerError("failed to enqueue replayed run")
+
+	if err := s.lockDeadLetterRuns(ctx, runIDs); err != nil {
+		return nil, internalError("failed to bulk replay dead letter runs", err)
+	}
+	replays := make([]*domain.JobRun, len(runIDs))
+	failures := make([]*itemFailure, len(runIDs))
+	for _, i := range orderOfIDs(runIDs) {
+		failures[i] = s.runItem(ctx, "bulk replay dead letter run", func(itemCtx context.Context) error {
+			var err error
+			replays[i], err = s.bulkReplayDeadLetterRun(itemCtx, runIDs[i])
+			return err
+		}, fieldRunID, runIDs[i])
+	}
+
+	runs := make([]domain.JobRun, 0, len(runIDs))
+	skipped := make([]string, 0)
+	var firstErr error
+	for i, failure := range failures {
+		if failure == nil {
+			runs = append(runs, *replays[i])
+			continue
+		}
+		skipped = append(skipped, runIDs[i])
+		if firstErr == nil && !errors.Is(failure.err, errRunNotReplayable) {
+			firstErr = failure.err
+		}
+	}
+	if len(runs) == 0 {
+		if firstErr != nil {
+			return nil, replayError(firstErr)
+		}
+		return nil, &typedAPIError{
+			status:   http.StatusConflict,
+			apiError: APIError{Code: ErrorCodeConflict, Message: "no dead_letter runs available for replay"},
 		}
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayedDeadletter, "run", "", map[string]any{
-		"count":      len(runs),
-		"project_id": projectIDFromContext(ctx),
-		"run_ids":    req.RunIDs,
+		fieldCount:     len(runs),
+		fieldProjectID: projectIDFromContext(ctx),
+		fieldRunIDs:    req.RunIDs,
 	})
 
-	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{"replayed": runs, "count": len(runs)}}, nil
+	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{fieldReplayed: runs, fieldCount: len(runs), wordSkipped: skipped}}, nil
 }
 
-func isReplayableRunStatus(status domain.RunStatus) bool {
-	switch status {
-	case domain.StatusFailed, domain.StatusTimedOut, domain.StatusCrashed, domain.StatusSystemFailed:
-		return true
-	default:
-		return false
+// lockDeadLetterRuns locks the runs of a bulk replay before the first is
+// replayed. Without a request transaction each replay commits on its own and
+// nothing is locked here.
+func (s *Server) lockDeadLetterRuns(ctx context.Context, runIDs []string) error {
+	if _, held := store.TxFromContext(ctx); !held {
+		return nil
 	}
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return err
+	}
+	return s.deadLetterStore().LockDeadLetterRuns(ctx, scope, runIDs)
+}
+
+// orderOfIDs is the indexes of ids in the order of the ids, an id named twice in
+// the order of the request.
+func orderOfIDs(ids []string) []int {
+	order := make([]int, len(ids))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(ids[a], ids[b]) })
+	return order
+}
+
+// deadLetterRunIDs picks up to limit runs of the project's dead letter queue,
+// among those an environment-bound key may touch.
+func (s *Server) deadLetterRunIDs(ctx context.Context, projectID string, limit int) ([]string, error) {
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.deadLetterStore().ListDeadLetterRunIDs(ctx, scope, limit)
+}
+
+func (s *Server) bulkReplayDeadLetterRun(ctx context.Context, runID string) (*domain.JobRun, error) {
+	original, err := s.ownedRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if !original.Status.IsDeadLetter() {
+		return nil, errRunNotReplayable
+	}
+	replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-dlq-replay"})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.replayDeadLetter(ctx, original, replayRun, nil); err != nil {
+		if errors.Is(err, store.ErrRunConflict) && !errors.Is(err, store.ErrRunAlreadyReplayed) {
+			return nil, errRunNotReplayable
+		}
+		return nil, replayError(err)
+	}
+	return replayRun, nil
 }
 
 // ListChildRunsInput is the typed input for listing child runs.
@@ -569,11 +618,12 @@ type ListChildRunsInput struct {
 
 // ListChildRunsOutput is the typed output for listing child runs.
 type ListChildRunsOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsInput) (*ListChildRunsOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	run, err := s.ownedRun(ctx, input.RunID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -581,15 +631,17 @@ func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsIn
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-
-	children, err := s.store.ListChildRuns(ctx, input.RunID, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, run.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list children")
+		return nil, err
 	}
 
-	return &ListChildRunsOutput{Body: paginatedResult(children, limit, func(run domain.JobRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
-	})}, nil
+	children, err := s.runStore().ListChildRunsScoped(ctx, scope, input.RunID, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list children", err)
+	}
+
+	return &ListChildRunsOutput{Body: runListPage(children, limit)}, nil
 }
 
 // GetDebugBundleInput is the typed input for getting a debug bundle.
@@ -607,12 +659,12 @@ func (s *Server) handleGetDebugBundle(ctx context.Context, input *GetDebugBundle
 		return nil, err
 	}
 
-	bundle, err := s.store.GetDebugBundle(ctx, input.RunID)
+	bundle, err := s.runStore().GetDebugBundle(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get debug bundle")
+		return nil, internalError("failed to get debug bundle", err)
 	}
 
 	return &GetDebugBundleOutput{Body: bundle}, nil
@@ -635,22 +687,27 @@ type SetDebugModeOutput struct {
 }
 
 func (s *Server) handleSetDebugMode(ctx context.Context, input *SetDebugModeInput) (*SetDebugModeOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	run, err := s.ownedRun(ctx, input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := s.store.UpdateRunDebugMode(ctx, input.RunID, input.Body.DebugMode); err != nil {
+	if err := s.runStore().UpdateRunDebugMode(ctx, scope, input.RunID, input.Body.DebugMode); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update debug mode")
+		return nil, internalError("failed to update debug mode", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunDebugModeSet, "run", input.RunID, map[string]any{
-		"enabled": input.Body.DebugMode,
+		fieldEnabled: input.Body.DebugMode,
 	})
 
-	return &SetDebugModeOutput{Body: map[string]string{"status": "ok"}}, nil
+	return &SetDebugModeOutput{Body: map[string]string{fieldStatus: "ok"}}, nil
 }
 
 // ListRunLineageInput is the typed input for listing run lineage.
@@ -662,11 +719,12 @@ type ListRunLineageInput struct {
 
 // ListRunLineageOutput is the typed output for listing run lineage.
 type ListRunLineageOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineageInput) (*ListRunLineageOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	run, err := s.ownedRun(ctx, input.RunID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -674,15 +732,17 @@ func (s *Server) handleListRunLineage(ctx context.Context, input *ListRunLineage
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-
-	runs, err := s.store.ListRunLineage(ctx, input.RunID, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, run.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list run lineage")
+		return nil, err
 	}
 
-	return &ListRunLineageOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
-	})}, nil
+	runs, err := s.runStore().ListRunLineageScoped(ctx, scope, input.RunID, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list run lineage", err)
+	}
+
+	return &ListRunLineageOutput{Body: runListPage(runs, limit)}, nil
 }
 
 // ResetIdempotencyKeyInput is the typed input for resetting a run's idempotency key.
@@ -696,20 +756,25 @@ type ResetIdempotencyKeyOutput struct {
 }
 
 func (s *Server) handleResetIdempotencyKey(ctx context.Context, input *ResetIdempotencyKeyInput) (*ResetIdempotencyKeyOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	run, err := s.ownedRun(ctx, input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := s.store.ResetRunIdempotencyKey(ctx, input.RunID); err != nil {
+	if err := s.runStore().ResetRunIdempotencyKey(ctx, scope, input.RunID); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found or not eligible for idempotency reset")
 		}
-		return nil, huma.Error500InternalServerError("failed to reset idempotency key")
+		return nil, internalError("failed to reset idempotency key", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunIdempotencyKeyReset, "run", input.RunID, nil)
 
-	return &ResetIdempotencyKeyOutput{Body: map[string]string{"status": "reset", "run_id": input.RunID}}, nil
+	return &ResetIdempotencyKeyOutput{Body: map[string]string{fieldStatus: "reset", fieldRunID: input.RunID}}, nil
 }
 
 // RescheduleRunRequest is the request body for rescheduling a run.
@@ -731,29 +796,36 @@ type RescheduleRunOutput struct {
 
 func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunInput) (*RescheduleRunOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validatePayloadSize(req.Payload); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
+		return nil, err
+	}
 
-	if err := s.store.RescheduleRun(ctx, input.RunID, req.ScheduledAt, req.Payload); err != nil {
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.runStore().RescheduleRun(ctx, scope, input.RunID, req.ScheduledAt, req.Payload); err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found or not eligible for rescheduling")
 		}
-		return nil, huma.Error500InternalServerError("failed to reschedule run")
+		return nil, internalError("failed to reschedule run", err)
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, input.RunID)
+	updatedRun, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to fetch rescheduled run")
+		return nil, internalError("failed to fetch rescheduled run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunRescheduled, "run", input.RunID, map[string]any{
-		"job_id":           run.JobID,
+		fieldJobID:         run.JobID,
 		"new_scheduled_at": req.ScheduledAt,
 		"payload_changed":  len(req.Payload) > 0,
 	})
@@ -778,8 +850,8 @@ type BulkReplayRunsOutput struct {
 
 func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRunsInput) (*BulkReplayRunsOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := s.checkIDList(req.RunIDs); err != nil {
+		return nil, err
 	}
 
 	type replayResult struct {
@@ -789,76 +861,55 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 		Error         string `json:"error,omitempty"`
 	}
 
-	const replayJobUnavailable = "job not found or disabled"
-
 	results := make([]replayResult, 0, len(req.RunIDs))
 	replayed := 0
 
 	for _, runID := range req.RunIDs {
-		original, err := s.getRunForAccess(ctx, runID)
-		if err != nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: "run not found"})
-			continue
+		var replayRun *domain.JobRun
+		failure := s.runItem(ctx, "bulk replay run", func(itemCtx context.Context) error {
+			var err error
+			replayRun, err = s.bulkReplayRun(itemCtx, runID)
+			return err
+		}, fieldRunID, runID)
+		switch {
+		case failure == nil:
+			results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: fieldReplayed}) //nolint:nilaway // a nil failure means bulkReplayRun returned a run
+			replayed++
+		case errors.Is(failure.err, errRunNotReplayable):
+			results = append(results, replayResult{OriginalRunID: runID, Status: wordSkipped, Error: failure.message})
+		case errors.Is(failure.err, errReplayJobMissing), errors.Is(failure.err, errReplayJobDisabled):
+			results = append(results, replayResult{OriginalRunID: runID, Status: wordFailed, Error: "job not found or disabled"})
+		default:
+			results = append(results, replayResult{OriginalRunID: runID, Status: wordFailed, Error: failure.message})
 		}
-		if !isReplayableRunStatus(original.Status) {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "skipped", Error: "run is not replayable"})
-			continue
-		}
-
-		job, err := s.store.GetJob(ctx, original.JobID)
-		if err != nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayJobUnavailable})
-			continue
-		}
-		if job == nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayJobUnavailable})
-			continue
-		}
-		if !job.Enabled {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: replayJobUnavailable})
-			continue
-		}
-
-		now := time.Now()
-		var expiresAt time.Time
-		if job.RunTTLSecs > 0 {
-			expiresAt = now.Add(time.Duration(job.RunTTLSecs) * time.Second)
-		} else {
-			expiresAt = now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-		}
-
-		replayRun := &domain.JobRun{
-			JobID:        original.JobID,
-			ProjectID:    original.ProjectID,
-			Attempt:      1,
-			Payload:      original.Payload,
-			TriggeredBy:  domain.TriggerManual,
-			Priority:     original.Priority,
-			JobVersion:   original.JobVersion,
-			JobVersionID: job.VersionID,
-			Tags:         original.Tags,
-			CreatedBy:    actorFromContext(ctx),
-			ExpiresAt:    &expiresAt,
-			Metadata:     sentryRunMetadata(ctx, "POST /v1/runs/bulk-replay", nil),
-		}
-		stampRunJobConfig(replayRun, job)
-
-		if err := s.queue.Enqueue(ctx, replayRun); err != nil {
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: "enqueue failed"})
-			continue
-		}
-
-		results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: "replayed"})
-		replayed++
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayed, "run", "", map[string]any{
-		"count":   replayed,
-		"total":   len(req.RunIDs),
-		"run_ids": req.RunIDs,
+		fieldCount:  replayed,
+		fieldTotal:  len(req.RunIDs),
+		fieldRunIDs: req.RunIDs,
 	})
 
-	return &BulkReplayRunsOutput{Body: map[string]any{"results": results, "total": len(req.RunIDs), "replayed": replayed}}, nil
+	return &BulkReplayRunsOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(req.RunIDs), fieldReplayed: replayed}}, nil
+}
+
+// bulkReplayRun creates the replay of one run of a bulk replay.
+func (s *Server) bulkReplayRun(ctx context.Context, runID string) (*domain.JobRun, error) {
+	original, err := s.ownedRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if !original.Status.IsTerminal() {
+		return nil, errRunNotReplayable
+	}
+	replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-replay"})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.queue.Enqueue(ctx, replayRun); err != nil {
+		return nil, replayError(err)
+	}
+	return replayRun, nil
 }
 
 // PauseRunInput is the typed input for pausing a run.
@@ -872,31 +923,31 @@ type PauseRunOutput struct {
 }
 
 func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*PauseRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
 
-	if run.Status == domain.StatusPaused {
+	if run.Status == domain.RunStatePaused {
 		return &PauseRunOutput{Body: run}, nil
 	}
-	if run.Status != domain.StatusExecuting {
-		return nil, huma.Error400BadRequest("run must be in executing state to pause")
+	if run.Status != domain.RunStateRunning {
+		return nil, invalidRunState(run.Status, runOperationPause)
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusPaused, map[string]any{
-		"metadata": map[string]string{},
+	if err := s.moveRunForRequest(ctx, run, domain.RunStateRunning, domain.RunStatePaused, map[string]any{
+		fieldMetadata: map[string]string{},
 	}); err != nil {
 		return nil, huma.Error409Conflict("failed to pause run")
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, run.ID)
+	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunPaused, "run", run.ID, map[string]any{
-		"job_id": run.JobID,
+		fieldJobID: run.JobID,
 	})
 
 	return &PauseRunOutput{Body: updatedRun}, nil
@@ -913,30 +964,33 @@ type ResumeRunOutput struct {
 }
 
 func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*ResumeRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
-
-	if run.Status != domain.StatusPaused {
-		return nil, huma.Error400BadRequest("run is not paused")
+	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
+		return nil, err
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, domain.StatusPaused, domain.StatusQueued, map[string]any{
-		"started_at":  nil,
-		"finished_at": nil,
-		"metadata":    map[string]string{},
+	if run.Status != domain.RunStatePaused {
+		return nil, invalidRunState(run.Status, runOperationResume)
+	}
+
+	if err := s.moveRunForRequest(ctx, run, domain.RunStatePaused, domain.RunStateQueued, map[string]any{
+		fieldStartedAt:  nil,
+		fieldFinishedAt: nil,
+		fieldMetadata:   map[string]string{},
 	}); err != nil {
 		return nil, huma.Error409Conflict("failed to resume run")
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, run.ID)
+	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunResumed, "run", run.ID, map[string]any{
-		"job_id": run.JobID,
+		fieldJobID: run.JobID,
 	})
 
 	return &ResumeRunOutput{Body: updatedRun}, nil
@@ -956,181 +1010,43 @@ type RestartRunOutput struct {
 type restartRunRequest struct{}
 
 func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (*RestartRunOutput, error) {
-	run, err := s.getRunForAccess(ctx, input.RunID)
+	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
 		return nil, err
 	}
 
 	if !isRestartableRunStatus(run.Status) {
-		return nil, huma.Error400BadRequest("run must be executing or paused to restart")
+		return nil, huma.Error400BadRequest("run must be running or paused to restart")
 	}
 
-	if err := s.store.UpdateRunStatus(ctx, run.ID, run.Status, domain.StatusQueued, map[string]any{
-		"started_at":  nil,
-		"finished_at": nil,
-		"metadata":    map[string]string{},
+	if err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateQueued, map[string]any{
+		fieldStartedAt:  nil,
+		fieldFinishedAt: nil,
+		fieldMetadata:   map[string]string{},
 	}); err != nil {
 		return nil, huma.Error409Conflict("failed to restart run")
 	}
 
-	updatedRun, err := s.store.GetRun(ctx, run.ID)
+	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunRestarted, "run", run.ID, map[string]any{
-		"job_id": run.JobID,
+		fieldJobID: run.JobID,
 	})
 
 	return &RestartRunOutput{Body: updatedRun}, nil
 }
 
-func isRestartableRunStatus(status domain.RunStatus) bool {
+func isRestartableRunStatus(status domain.RunStateName) bool {
 	switch status {
-	case domain.StatusExecuting, domain.StatusPaused:
+	case domain.RunStateRunning, domain.RunStatePaused:
 		return true
 	default:
 		return false
 	}
-}
-
-// parseBracketParam extracts the key from bracket notation params like "metadata[key]".
-// Returns the inner key and true if the param matches "prefix[key]".
-func parseBracketParam(param, prefix string) (string, bool) {
-	if !strings.HasPrefix(param, prefix+"[") || !strings.HasSuffix(param, "]") {
-		return "", false
-	}
-	key := param[len(prefix)+1 : len(param)-1]
-	if key == "" {
-		return "", false
-	}
-	return key, true
-}
-
-func (s *Server) listRunsWithFilters(
-	ctx context.Context,
-	projectID string,
-	statusQuery *domain.RunStatus,
-	statuses map[domain.RunStatus]struct{},
-	tagKey, tagValue string,
-	metadataKey, metadataValue, triggeredBy, batchID *string,
-	payloadContains json.RawMessage,
-	executionMode *domain.ExecutionMode,
-	errorClass *string,
-	limit int,
-	cursor *time.Time,
-) ([]domain.JobRun, error) {
-	if lister, ok := s.store.(interface {
-		ListRunsByProjectFiltered(context.Context, string, *domain.RunStatus, []domain.RunStatus, string, string, *string, *string, *string, *string, *string, json.RawMessage, *domain.ExecutionMode, *string, int, *time.Time) ([]domain.JobRun, error)
-	}); ok {
-		statusList := make([]domain.RunStatus, 0, len(statuses))
-		for status := range statuses {
-			statusList = append(statusList, status)
-		}
-		envID := environmentIDFromContext(ctx)
-		var envFilter *string
-		if envID != "" {
-			envFilter = &envID
-		}
-		return lister.ListRunsByProjectFiltered(
-			ctx,
-			projectID,
-			statusQuery,
-			statusList,
-			tagKey,
-			tagValue,
-			envFilter,
-			metadataKey,
-			metadataValue,
-			triggeredBy,
-			batchID,
-			payloadContains,
-			executionMode,
-			errorClass,
-			limit,
-			cursor,
-		)
-	}
-
-	jobEnvCache := make(map[string]bool)
-	filtered := make([]domain.JobRun, 0, limit)
-	pageCursor := cursor
-	fetchLimit := max(limit, 25)
-
-	for {
-		var (
-			page []domain.JobRun
-			err  error
-		)
-		page, err = s.store.ListRunsByProject(
-			ctx,
-			projectID,
-			statusQuery,
-			metadataKey,
-			metadataValue,
-			triggeredBy,
-			batchID,
-			payloadContains,
-			executionMode,
-			errorClass,
-			fetchLimit,
-			pageCursor,
-		)
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			return filtered, nil
-		}
-
-		for _, run := range page {
-			if !runMatchesTagFilter(run, tagKey, tagValue) || !runMatchesStatusFilter(run, statuses) {
-				continue
-			}
-			if environmentIDFromContext(ctx) != "" {
-				allowed, err := s.runMatchesEnvironment(ctx, run, jobEnvCache)
-				if err != nil {
-					return nil, err
-				}
-				if !allowed {
-					continue
-				}
-			}
-			filtered = append(filtered, run)
-			if len(filtered) >= limit {
-				return filtered, nil
-			}
-		}
-
-		if len(page) < fetchLimit {
-			return filtered, nil
-		}
-		lastCreatedAt := page[len(page)-1].CreatedAt
-		pageCursor = &lastCreatedAt
-	}
-}
-
-func runMatchesStatusFilter(run domain.JobRun, statuses map[domain.RunStatus]struct{}) bool {
-	if len(statuses) == 0 {
-		return true
-	}
-	_, ok := statuses[run.Status]
-	return ok
-}
-
-func runMatchesTagFilter(run domain.JobRun, tagKey, tagValue string) bool {
-	if tagKey == "" {
-		return true
-	}
-	if len(run.Tags) == 0 {
-		return false
-	}
-	value, ok := run.Tags[tagKey]
-	if !ok {
-		return false
-	}
-	if tagValue == "" {
-		return true
-	}
-	return value == tagValue
 }

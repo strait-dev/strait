@@ -1,4 +1,4 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
@@ -7,12 +7,11 @@ import (
 )
 
 func TestAnalytics_GetPerformance(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-perf-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
-	tgt := newProjectTargeter("GET", "/v1/analytics/performance", projectID, nil)
+	tgt := newTargeter("GET", "/v1/analytics/performance", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "analytics-performance", tgt)
@@ -21,23 +20,22 @@ func TestAnalytics_GetPerformance(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "analytics-performance", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "analytics-performance", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestAnalytics_GetPerformanceWithPeriod(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-perf-period-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
-	tgt := newProjectTargeter("GET", "/v1/analytics/performance?period_hours=72", projectID, nil)
+	tgt := newTargeter("GET", "/v1/analytics/performance?period_hours=72", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "analytics-performance-period", tgt)
@@ -46,12 +44,12 @@ func TestAnalytics_GetPerformanceWithPeriod(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "analytics-performance-period", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "analytics-performance-period", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }

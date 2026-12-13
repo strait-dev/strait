@@ -1,17 +1,15 @@
 ---
 title: "Environments"
-description: "Run the same job against different endpoints: staging vs production, US vs EU, or any configuration your deployment needs."
+description: "Run the same job against different endpoints: staging vs production, or US vs EU."
 ---
 
 ## Common Tasks
 
-- [Set up a Cloud project](/guides/cloud-project-setup)
+- [Set up a project](/guides/project-setup)
 - [Configure SDKs](/sdks/configuration)
 - [Manage authentication](/guides/authentication)
 
-Environments let you run the same job against different endpoints (staging vs production, US vs EU, or any variation your deployment needs). Instead of duplicating job definitions, you create environments with different configuration and point jobs at them.
-
-Cloud plans cap the number of active environments in an organization. Free and Starter include one active environment, Pro includes three, Scale includes ten, and Business is unlimited. The additional environments add-on is available on Pro and Scale.
+Environments let you run the same job against different endpoints (staging vs production, US vs EU, or any variation your deployment needs). Instead of duplicating job definitions, you create environments with different endpoint URLs and point jobs at them.
 
 ## When to Use It
 
@@ -19,19 +17,27 @@ You have an `order-processing` job that calls your API. In development, it shoul
 
 ## How It Works
 
-An environment is a named set of key-value variables attached to a project. When you set `environment_id` on a job, Strait injects that environment's variables at execution time. If the environment defines an `ENDPOINT_URL` variable, Strait routes the job to that URL instead of the job's default `endpoint_url`.
+An environment is a named set of key-value variables attached to a project. When you set `environment_id` on a job, a dispatch reads one of its variables, `ENDPOINT_URL`, and sends the run to that URL instead of the job's `endpoint_url`. The `ENDPOINT_URL` value follows the same rules as a job `endpoint_url`: Strait refuses a private, loopback, or malformed address with `400` when you create or update the environment, and checks it again at dispatch. A self-hosted instance with `ALLOW_PRIVATE_ENDPOINTS=true` accepts and uses a private address.
+
+No other variable reaches your endpoint or your worker. To send a value with each HTTP call, use a [job secret](/concepts/jobs), which arrives as an `X-Secret-<name>` header.
+
+A job that has secrets keeps its own `endpoint_url`: Strait ignores `ENDPOINT_URL` for it, so a change to an environment cannot move a job's secrets to another address. Give such a job its endpoint directly.
+
+Writing any variable needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v1/secrets` without a `job_id`, because `ENDPOINT_URL` moves where the environment's jobs are dispatched. A secret that belongs to one job needs `secrets:write` only.
+
+Slugs are unique within a project. Creating an environment, or renaming one, onto a slug that is already taken returns `409`.
 
 ## Example: Staging vs Production
 
-On plans with room for more than one active environment, create two environments:
+Create two environments:
 
 ```bash
 # Create staging environment
-curl -X POST https://api.strait.dev/v1/environments \
+curl -X POST http://localhost:8080/v1/environments \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "my-project",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "Staging",
     "slug": "staging",
     "variables": {
@@ -40,11 +46,11 @@ curl -X POST https://api.strait.dev/v1/environments \
   }'
 
 # Create production environment
-curl -X POST https://api.strait.dev/v1/environments \
+curl -X POST http://localhost:8080/v1/environments \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "my-project",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "Production",
     "slug": "production",
     "variables": {
@@ -56,7 +62,7 @@ curl -X POST https://api.strait.dev/v1/environments \
 Then bind a job to an environment:
 
 ```bash
-curl -X PATCH https://api.strait.dev/v1/jobs/{jobId} \
+curl -X PATCH http://localhost:8080/v1/jobs/{jobId} \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "environment_id": "env_staging_id" }'
@@ -71,27 +77,90 @@ Environments can have parents. A child environment inherits all variables from i
 ```text
 Production (parent)
   ENDPOINT_URL=https://api.myapp.com/jobs
-  API_KEY=prod-key-123
-  TIMEOUT=30
+  REGION=us
 
 Production-EU (child, parent_id = Production)
   ENDPOINT_URL=https://eu.api.myapp.com/jobs  ← overrides parent
-  # API_KEY and TIMEOUT inherited from parent
+  # REGION inherited from parent
 ```
 
-Strait resolves variables by walking up the parent chain and flattening the result. Child values win on conflicts.
+Strait resolves variables by walking up the parent chain and flattening the result. Child values win on conflicts. A parent must be an environment of the same project, a chain holds at most 10 environments, and a parent that has children cannot be deleted.
 
-## Plan Limits
+## Creating Environments
 
-Environments are created explicitly through the API or dashboard. New projects do not auto-provision development, staging, or production environments at launch.
+Every new project has the `development`, `staging`, and `production` environments, which cannot be deleted. Create others through the API or dashboard.
 
-When an organization reaches its plan's active environment cap, new environment creation is rejected with a structured billing error. Existing environments are not renamed or deleted during normal use. If a plan downgrade leaves the organization above its new cap, Strait keeps the newest environments and removes the oldest excess environments during downgrade cleanup.
+## Archiving
+
+`POST /v1/environments/{envID}/archive` pauses an environment's jobs. Triggers, schedules, replays, inbound events, and runs started by another run are refused for them, and the environment's variables and secrets are kept. Runs that already exist are not touched. A workflow step that names one of these jobs still starts a run, as it does for any paused job. `POST /v1/environments/{envID}/unarchive` resumes the jobs that archiving paused. A job paused for another reason stays paused.
+
+## Reading Variables
+
+Variable values are write-only. Environment responses list variable names, and `GET /v1/environments/{envID}/variables` returns every name, inherited ones included, with the value `[redacted]`. Writing `[redacted]` back as a value is refused with `400`.
+
+An update that includes `variables` replaces the whole set.
 
 ## URL Validation
 
-When an environment defines `ENDPOINT_URL`, Strait validates the URL to prevent requests to private networks. Private IP ranges (`10.0.0.0/8`, `192.168.0.0/16`) and loopback addresses (`127.0.0.1`) are blocked. Validation runs both when you update the environment and when the job dispatches.
+When an environment defines `ENDPOINT_URL`, Strait validates the URL to prevent requests to private networks. Private IP ranges (`10.0.0.0/8`, `192.168.0.0/16`) and loopback addresses (`127.0.0.1`) are blocked unless the instance sets `ALLOW_PRIVATE_ENDPOINTS=true`; cloud metadata and link-local addresses are always blocked. Validation runs when you update the environment and again when the job dispatches. At dispatch, a value the rules refuse is ignored and the run goes to the job's `endpoint_url`. A host name is checked against the addresses it resolves to on every connection.
 
-Environment variables are encrypted at rest when `SECRET_ENCRYPTION_KEY` is configured.
+Every variable value is sealed at rest with its own data key, wrapped by the configured [key provider](/configuration/environment-variables). If `ENDPOINT_URL` cannot be opened at dispatch, for example while the key store is unavailable, the run is not sent and is retried. A dispatch opens no other variable of the environment.
+
+With the `aws-kms` provider, an environment can use its own KMS key: set `kms_key_arn` when you update it. Only a request that carries the internal secret may set that field. Values written afterwards use the new key.
+
+## Environment-scoped API keys
+
+An API key scoped to one environment is held to that environment when it starts, changes, or wires up work:
+
+| Action | What must be in the key's environment |
+| :--- | :--- |
+| Trigger a job | The job |
+| [Dispatch events or subscribe to an event source](/concepts/event-sources#environment-scoped-api-keys) | Every target |
+| Trigger or retry a workflow, including single steps, subtrees, and bulk replay | The workflow |
+| Approve, skip, or force-complete a step; resume, pause, cancel, or compensate a run, including bulk cancel | The workflow, as the run started it |
+| Create, edit, delete, or clone a workflow, or create, change, or roll back its canary | The workflow before the change and after it |
+| Create, edit, or clone a job that [chains](/concepts/job-chaining) to another job or workflow | Every chain target of the saved job |
+
+A workflow created by an environment-scoped key is pinned to that environment, and so are its runs. A key of another environment cannot see or change a pinned workflow or run.
+
+Whether a key may start or change a workflow also depends on the jobs it can run, pinned or not. A workflow is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-workflows, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
+
+Starting or changing a workflow that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key. A key can still read such a workflow when it is pinned to the key's environment.
+
+A key outside the environment gets `404`, the same answer as for something that does not exist. A key that reads a workflow run pinned to its environment, but may not act on it because the workflow runs jobs elsewhere or runs none, gets `403`. A bulk cancel leaves out the runs a key may not act on.
+
+An `event_emit_key` step wakes only a matching wait in its own environment. A wait is in the environment of its job run, or of the jobs of the workflow it holds up. An emitting workflow is in the environment of the jobs it can run. A workflow of project-wide jobs, or of none, wakes only waits of that kind. A workflow whose jobs span environments, or that runs no job, is in none too. Each wait records its environment when it is created, and a step wakes only a wait recorded in its own environment, so a wait in another environment ends by its own timeout.
+
+## What a key reads
+
+What an environment-scoped key creates is pinned to its environment, and the key reads only what is in that environment: jobs, job versions, runs, workflows, workflow runs, [batch operations](/concepts/batch-operations), deployment versions, [notification channels](/concepts/notifications) and their deliveries, webhook deliveries, workers and their tasks, and the exports. A row of the whole project, such as a notification channel created by a project-wide key, is not listed for it. A page of a list is full whenever its environment has enough rows to fill it.
+
+A run keeps the environment it was created in. When its job moves to another environment, a key of the run's environment still lists, reads, exports and cancels the run, with its events, debug bundle and webhook deliveries, and a key of the job's new environment answers `404` for it. This covers every run, including a pipeline step's: when a step's job has moved since the workflow was pinned, a key of the pinned environment reads the workflow run without that step run in its steps, graph, timeline, debug view, comparison and compensation plan. The lists of child runs, lineage and dead letters show a key only the runs of its environment. Payload deduplication counts only runs of the environment the job is in.
+
+`GET /v1/stats` counts only the runs of an environment-scoped key's environment. [Log drains](/concepts/log-drains) refuse such a key, and creating, updating, or deleting an [event source](/concepts/event-sources#environment-scoped-api-keys) needs a project-wide key. Its subscriptions are listed and deleted by the environment of what they start.
+
+An action that runs an old run again uses the job as it is now, so the key must reach both the run and the job's current environment. That covers [replay](/concepts/runs#replay) and dead letter replay, single or bulk, rescheduling, resuming and restarting a run, and sending the event a run waits for. After a job has moved, only a project-wide key can do these to a run created before the move: a key of the run's environment gets `403`, and a key of the job's new environment gets `404`. A bulk replay reports such a run as failed, and an event sent by prefix leaves its wait out.
+
+A workflow of the whole project can still be read by its id when every job it can run is in the key's environment, but it is not listed.
+
+Each environment has its own promoted deployment for each environment label. A promotion by a project-wide key demotes every other deployment of that label, and a promotion by an environment-scoped key demotes only its own.
+
+A worker ID cannot move to another environment while the worker is connected or has unfinished tasks. Strait refuses the registration.
+
+A notification channel pinned to an environment receives only that environment's events. Alerts about the whole project, such as budget and anomaly alerts, go only to channels of the whole project.
+
+### What the limit does not cover
+
+The limit applies to what the key asks for, not to what saved work does later.
+
+| Behavior | What it means |
+| :--- | :--- |
+| A [chain](/concepts/job-chaining) saved by a project-wide key | It runs when an environment-scoped key triggers its source job, and its target may be in another environment. |
+| [Usage meters](/api-reference/usage) | A key with `projects:read` reads the meters of its whole project, not only of its environment. |
+
+## Runs and their run tokens
+
+A run belongs to the environment its job was in when the run was created, whatever happens to the job later. Through the SDK it can [spawn or continue into](/concepts/runs#child-runs) jobs of that environment only: any other job in the project, including one in no environment, answers `404`. So a staging run cannot start a production job. A run in no environment is not limited, and a spawn into another project is limited by the environment of the `target_api_key` it names.
 
 ## Related
 

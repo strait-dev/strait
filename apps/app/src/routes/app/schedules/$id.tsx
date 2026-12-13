@@ -44,7 +44,7 @@ import ErrorComponent from "@/components/common/error-component";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { Job, JobRun, PaginatedResponse } from "@/hooks/api/types";
+import type { Job, PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import {
   jobQueryOptions,
   usePauseJob,
@@ -66,23 +66,31 @@ import {
   RefreshIcon,
   TagIcon,
 } from "@/lib/icons";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/schedules/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await Promise.all([
-      context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
-      context.queryClient.ensureQueryData(
-        runsQueryOptions({ job_id: params.id })
-      ),
-    ]);
+    await loadEntityOrNotFound(
+      params.id,
+      () => context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
+      () =>
+        context.queryClient.ensureQueryData(
+          runsQueryOptions({ job_id: params.id })
+        )
+    );
     return { session };
   },
   head: () => ({ meta: seo({ title: "Schedule" }) }),
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
+  notFoundComponent: () => (
+    <Shell>
+      <EntityNotFound backTo="/app/schedules" entity="Schedule" />
+    </Shell>
+  ),
   component: ScheduleDetailPage,
 });
 
@@ -94,7 +102,7 @@ function ScheduleDetailPage() {
     data: Job | undefined;
   };
   const { data: runs } = useSuspenseQuery(runsQueryOptions({ job_id: id })) as {
-    data: PaginatedResponse<JobRun> | undefined;
+    data: PaginatedResponse<RunSummary> | undefined;
   };
   const [activeTab, setActiveTab] = useState("history");
   const isHydrated = useIsHydrated();

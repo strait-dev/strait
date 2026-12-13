@@ -3,6 +3,7 @@ package testing
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -57,7 +58,7 @@ type AssertionResult struct {
 // Validate checks that a test suite definition is well-formed.
 func (s *TestSuite) Validate() error {
 	if len(s.Tests) == 0 {
-		return fmt.Errorf("test suite has no tests")
+		return errors.New("test suite has no tests")
 	}
 
 	for i, tc := range s.Tests {

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type recordingSlogHandler struct {
@@ -40,7 +40,8 @@ func (h *recordingSlogHandler) dispatchRecords() []slog.Record {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make([]slog.Record, 0, len(h.records))
-	for _, r := range h.records {
+	for i := range h.records {
+		r := &h.records[i]
 		if r.Message == "worker dispatch trace" {
 			out = append(out, r.Clone())
 		}
@@ -66,6 +67,7 @@ func (h debugDiscardHandler) WithGroup(string) slog.Handler {
 	return h
 }
 
+//nolint:paralleltest // swaps the process default logger.
 func TestWorkerDispatch_EmitsOneDebugTrace(t *testing.T) {
 	handler := &recordingSlogHandler{}
 	oldLogger := slog.Default()

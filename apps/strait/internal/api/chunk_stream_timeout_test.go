@@ -8,12 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/pubsub"
 )
 
 func newChunkStreamServerWithDuration(t *testing.T, ms *APIStoreMock, pub *mockPublisher, maxDuration time.Duration) *Server {
@@ -32,13 +31,12 @@ func newChunkStreamServerWithDuration(t *testing.T, ms *APIStoreMock, pub *mockP
 		p = pub
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  p,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: p,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

@@ -11,6 +11,8 @@ import (
 )
 
 func TestExitCodeReportsRunError(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -22,6 +24,8 @@ func TestExitCodeReportsRunError(t *testing.T) {
 }
 
 func TestRunWritesMarkdownToStdout(t *testing.T) {
+	t.Parallel()
+
 	input := writeBenchmarkInput(t, `
 ignored line
 BenchmarkNoPackage-8 10 0.750 ns/op
@@ -45,6 +49,8 @@ BenchmarkExternal 7 10.5 ns/op
 }
 
 func TestRunWritesMarkdownToOutputFile(t *testing.T) {
+	t.Parallel()
+
 	input := writeBenchmarkInput(t, `BenchmarkOnly 1 1 ns/op`)
 	output := filepath.Join(t.TempDir(), "bench.md")
 	var stdout bytes.Buffer
@@ -57,6 +63,8 @@ func TestRunWritesMarkdownToOutputFile(t *testing.T) {
 }
 
 func TestRunReturnsCreateError(t *testing.T) {
+	t.Parallel()
+
 	input := writeBenchmarkInput(t, `BenchmarkOnly 1 1 ns/op`)
 
 	err := run([]string{input, "out.md"}, &bytes.Buffer{}, func(string) (*os.File, error) {
@@ -68,6 +76,8 @@ func TestRunReturnsCreateError(t *testing.T) {
 }
 
 func TestParseReturnsOpenAndScannerErrors(t *testing.T) {
+	t.Parallel()
+
 	_, err := parse(filepath.Join(t.TempDir(), "missing.txt"))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "open")
@@ -82,6 +92,8 @@ func TestParseReturnsOpenAndScannerErrors(t *testing.T) {
 }
 
 func TestWriteMarkdownHandlesEmptyAndSingleIterationResults(t *testing.T) {
+	t.Parallel()
+
 	var out bytes.Buffer
 
 	writeMarkdown(&out, map[string][]*result{
@@ -100,6 +112,8 @@ func TestWriteMarkdownHandlesEmptyAndSingleIterationResults(t *testing.T) {
 }
 
 func TestAggregateMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	ops, nsOp, bOp, allocs := aggregate(nil)
 	require.Zero(t, ops)
 	require.Zero(t, nsOp)
@@ -123,6 +137,8 @@ func TestAggregateMutationEdges(t *testing.T) {
 }
 
 func TestFormattingHelpersMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	require.Equal(t, "0", formatInt(0))
 	require.Equal(t, "999", formatInt(999))
 	require.Equal(t, "1,000", formatInt(1000))

@@ -2,6 +2,7 @@ package httputil
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -33,7 +34,8 @@ func mockLookupHost(host string) ([]string, error) {
 	}
 }
 
-func TestValidateExternalURL(t *testing.T) {
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
+func TestValidateExternalURL_DISP019_DISP020_DISP023_DISP033_DISP037(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
@@ -146,6 +148,8 @@ func TestRedactURLForLog(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, tt.want, RedactURLForLog(tt.in))
 		})
 	}
@@ -157,7 +161,7 @@ func TestSanitizeHTTPClientError_RemovesURLSecrets(t *testing.T) {
 	err := &url.Error{
 		Op:  "Post",
 		URL: "https://user:pass@hooks.example.com/private/path?token=secret#frag",
-		Err: fmt.Errorf("dial tcp: lookup failed"),
+		Err: errors.New("dial tcp: lookup failed"),
 	}
 
 	got := SanitizeHTTPClientError(err)
@@ -179,7 +183,7 @@ func TestSanitizeHTTPClientError_RemovesNestedURLSecrets(t *testing.T) {
 		Err: &url.Error{
 			Op:  "Get",
 			URL: "https://user:pass@internal.example.com/redirect?inner=secret",
-			Err: fmt.Errorf("redirect blocked"),
+			Err: errors.New("redirect blocked"),
 		},
 	}
 
@@ -199,7 +203,8 @@ func TestSanitizeHTTPClientError_Nil(t *testing.T) {
 	assert.Empty(t, SanitizeHTTPClientError(nil))
 }
 
-func TestValidateExternalURL_DNSResolvesToPrivate(t *testing.T) {
+//nolint:paralleltest,tparallel // changes the package variable lookupHost
+func TestValidateExternalURL_DNSResolvesToPrivate_DISP048(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
@@ -226,6 +231,7 @@ func TestValidateExternalURL_DNSResolvesToPrivate(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSafeDialContext_RejectsUnusableDNSAnswers(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
@@ -234,24 +240,24 @@ func TestSafeDialContext_RejectsUnusableDNSAnswers(t *testing.T) {
 		return []string{"not-an-ip"}, nil
 	}
 
-	dial := SafeDialContext(false)
+	dial := testSafeDial(nil)
 	_, err := dial(t.Context(), "tcp", "bad-dns.example.com:443")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no usable IP addresses")
 }
 
-func TestFirstPublicResolvedIP(t *testing.T) {
+func TestFirstPublicResolvedIP_DISP050(t *testing.T) {
 	t.Parallel()
 
-	got, err := firstPublicResolvedIP([]string{"not-an-ip", "93.184.216.34", "8.8.8.8"})
+	got, _, err := permittedResolvedIPs([]string{"not-an-ip", "93.184.216.34", "8.8.8.8"}, nil, false)
 	require.NoError(t, err)
-	assert.Equal(t, net.ParseIP("93.184.216.34"), got)
+	assert.Equal(t, net.ParseIP("93.184.216.34"), got[0])
 
-	_, err = firstPublicResolvedIP([]string{"93.184.216.34", "10.0.0.1"})
+	_, _, err = permittedResolvedIPs([]string{"93.184.216.34", "10.0.0.1"}, nil, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "resolves to private")
 
-	_, err = firstPublicResolvedIP([]string{"not-an-ip"})
+	_, _, err = permittedResolvedIPs([]string{"not-an-ip"}, nil, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no usable IP addresses")
 }
@@ -259,7 +265,7 @@ func TestFirstPublicResolvedIP(t *testing.T) {
 func TestNewExternalTransport_UsesSSRFHardenedDefaults(t *testing.T) {
 	t.Parallel()
 
-	tr := NewExternalTransport(false)
+	tr := NewExternalTransport(Strict())
 	require.NotNil(t, tr.DialContext)
 	require.NotNil(t, tr.TLSClientConfig)
 	assert.Equal(t, uint16(tls.VersionTLS12), tr.TLSClientConfig.MinVersion)
@@ -269,6 +275,7 @@ func TestNewExternalTransport_UsesSSRFHardenedDefaults(t *testing.T) {
 	assert.True(t, tr.ForceAttemptHTTP2)
 }
 
+//nolint:paralleltest // changes the package variable lookupHost
 func TestValidateExternalURL_DNSLookupFailure(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
@@ -277,19 +284,20 @@ func TestValidateExternalURL_DNSLookupFailure(t *testing.T) {
 
 	// "unknown.example.com" is not in the mock, so lookup returns an error.
 	// The SSRF check must reject the URL to prevent DNS rebinding attacks.
-	err := ValidateExternalURL("https://unknown.example.com/hook")
+	err := validateStrict("https://unknown.example.com/hook")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DNS lookup failed")
 	assert.NotContains(t, err.Error(), "unknown.example.com")
 }
 
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSafeDialContext_BlocksPrivateResolvedAddresses(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
 	lookupHost = mockLookupHost
 
-	dial := SafeDialContext(false)
+	dial := testSafeDial(nil)
 	_, err := dial(t.Context(), "tcp", "internal.example.com:80")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "resolves to private")
@@ -297,16 +305,16 @@ func TestSafeDialContext_BlocksPrivateResolvedAddresses(t *testing.T) {
 	assert.NotContains(t, err.Error(), "10.0.0.5")
 }
 
-func TestSafeDialContext_BlocksPrivateLiteralAddresses(t *testing.T) {
+func TestSafeDialContext_BlocksPrivateLiteralAddresses_DISP029(t *testing.T) {
 	t.Parallel()
 
-	dial := SafeDialContext(false)
+	dial := testSafeDial(nil)
 	_, err := dial(t.Context(), "tcp", "169.254.169.254:80")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "blocked private")
 }
 
-func TestIsPrivateIP(t *testing.T) {
+func TestIsPrivateIP_DISP027_DISP038(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -345,7 +353,7 @@ func TestIsPrivateIP(t *testing.T) {
 	}
 }
 
-func TestIsPrivateIP_IPv4CompatibleIPv6(t *testing.T) {
+func TestIsPrivateIP_IPv4CompatibleIPv6_DISP041(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -399,11 +407,12 @@ func TestIsPrivateIP_IPv4CompatibleIPv6(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // changes the package variable lookupHost
 func TestValidateExternalURL_OctalIPBypass(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
-	lookupHost = func(host string) ([]string, error) {
+	lookupHost = func(_ string) ([]string, error) {
 		return []string{"93.184.216.34"}, nil
 	}
 
@@ -420,7 +429,7 @@ func TestValidateExternalURL_OctalIPBypass(t *testing.T) {
 
 	for _, payload := range octalPayloads {
 		t.Run(payload, func(t *testing.T) {
-			err := ValidateExternalURL(payload)
+			err := validateStrict(payload)
 			assert.Error(t, err)
 		})
 	}
@@ -433,7 +442,7 @@ func TestValidateExternalURL_OctalIPBypass(t *testing.T) {
 	}
 	for _, u := range validURLs {
 		t.Run("valid:"+u, func(t *testing.T) {
-			assert.NoError(t, ValidateExternalURL(u))
+			assert.NoError(t, validateStrict(u))
 		})
 	}
 }
@@ -484,7 +493,7 @@ func TestLooksLikeNonStandardIP(t *testing.T) {
 func assertExternalURLValidation(t *testing.T, rawURL string, wantErr bool, errMsg string) {
 	t.Helper()
 
-	err := ValidateExternalURL(rawURL)
+	err := validateStrict(rawURL)
 	if wantErr {
 		require.Error(t, err)
 		if errMsg != "" {

@@ -6,18 +6,30 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
+// cronFireRunIndex is the unique index on the fire key of cron workflow runs.
+const cronFireRunIndex = "idx_workflow_runs_cron_fire_key"
+
+// chainSourceRunIndex is the unique index on the source run of the workflow runs that a job chain
+// starts.
+const chainSourceRunIndex = "idx_workflow_runs_chain_source"
+
+//nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the defaults and encodings of its columns.
 func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error {
+	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRun")
 	defer span.End()
 
@@ -66,16 +78,25 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 	}
 
 	query := `
-		INSERT INTO workflow_runs (
-			id, workflow_id, project_id, status, triggered_by, payload,
-			workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-			retry_of_run_id, parent_workflow_run_id, parent_step_run_id,
-			tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id,
-			expected_completion_at
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-			$16::jsonb, $17, $18, $19::jsonb, $20, $21)
-		RETURNING created_at`
+		WITH created AS (
+			INSERT INTO workflow_runs (
+				id, workflow_id, project_id, status, triggered_by, payload,
+				workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
+				retry_of_run_id, parent_workflow_run_id, parent_step_run_id,
+				tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id,
+				expected_completion_at, environment_id
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+				$16::jsonb, $17, $18, $19::jsonb, $20, $21,
+				COALESCE(
+					(SELECT w.environment_id FROM workflows w WHERE w.id = $2),
+					NULLIF($22::text, '')::uuid,
+					(SELECT p.environment_id FROM workflow_runs p WHERE p.id = $14)))
+			RETURNING id, project_id, environment_id, expires_at, created_at
+		),
+		timer AS (` + timerInsert(`SELECT 'workflow_timeout', id::text, project_id, environment_id, expires_at
+			FROM created WHERE expires_at IS NOT NULL`) + `)
+		SELECT created_at FROM created`
 
 	err := q.db.QueryRow(
 		ctx,
@@ -101,23 +122,34 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 		traceContextJSON,
 		dbscan.NilIfEmptyString(run.WorkflowSnapshotID),
 		run.ExpectedCompletionAt,
+		callerEnvironment(ctx),
 	).Scan(&run.CreatedAt)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == cronFireRunIndex {
+			return fmt.Errorf("create workflow run: %w", domain.ErrCronFireAlreadyRun)
+		}
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == chainSourceRunIndex {
+			return fmt.Errorf("create workflow run: %w", domain.ErrChainAlreadyStarted)
+		}
 		return fmt.Errorf("create workflow run snapshot_id=%q: %w", run.WorkflowSnapshotID, err)
 	}
 
 	return nil
 }
 
+// workflowRunSelect is the columns scanWorkflowRun reads.
+const workflowRunSelect = `
+		SELECT id, workflow_id, project_id, status, triggered_by, payload,
+		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
+		FROM workflow_runs`
+
 func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRun")
 	defer span.End()
 
-	query := `
-		SELECT id, workflow_id, project_id, status, triggered_by, payload,
-		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-		FROM workflow_runs
+	query := workflowRunSelect + `
 		WHERE id = $1`
 
 	run, err := scanWorkflowRun(q.db.QueryRow(ctx, query, id))
@@ -138,7 +170,7 @@ func (q *Queries) GetWorkflowRunWithCacheVersion(ctx context.Context, id string)
 	query := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, cache_version
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), cache_version
 		FROM workflow_runs
 		WHERE id = $1`
 
@@ -153,35 +185,45 @@ func (q *Queries) GetWorkflowRunWithCacheVersion(ctx context.Context, id string)
 	return run, run.CacheVersion, nil
 }
 
-func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
+func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRuns")
 	defer span.End()
 
-	var rows pgx.Rows
-	var err error
+	return q.listRunsOfWorkflow(ctx, workflowID, "", "", limit, cursor)
+}
 
-	if cursor != nil {
-		query := `
-			SELECT id, workflow_id, project_id, status, triggered_by, payload,
-			       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-			       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-			FROM workflow_runs
-			WHERE workflow_id = $1 AND created_at < $3
-			ORDER BY created_at DESC
-			LIMIT $2`
-		rows, err = q.db.Query(ctx, query, workflowID, limit, *cursor)
-	} else {
-		query := `
-			SELECT id, workflow_id, project_id, status, triggered_by, payload,
-			       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-			       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-			FROM workflow_runs
-			WHERE workflow_id = $1
-			ORDER BY created_at DESC
-			LIMIT $2`
-		rows, err = q.db.Query(ctx, query, workflowID, limit)
+// ListWorkflowRunsScoped lists the runs of one workflow the scope can see,
+// newest first. A workflow of the whole project has runs in several
+// environments, so an environment-bound scope filters the runs themselves.
+func (q *Queries) ListWorkflowRunsScoped(ctx context.Context, scope TenantScope, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow runs: %w", err)
 	}
+	return q.listRunsOfWorkflow(ctx, workflowID, projectID, environmentID, limit, cursor)
+}
 
+// listRunsOfWorkflow reads the runs of a workflow, of one project when projectID
+// is not empty.
+func (q *Queries) listRunsOfWorkflow(ctx context.Context, workflowID, projectID, environmentID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	args := sqlArgs{workflowID}
+	inProject := ""
+	if projectID != "" {
+		inProject = " AND project_id = " + args.add(projectID)
+	}
+	query := `
+		SELECT id, workflow_id, project_id, status, triggered_by, payload,
+		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
+		FROM workflow_runs
+		WHERE workflow_id = $1` + inProject + inEnvironment(&args, "environment_id", environmentID) +
+		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
+		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
+
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs: %w", err)
 	}
@@ -203,34 +245,33 @@ func (q *Queries) ListWorkflowRuns(ctx context.Context, workflowID string, limit
 	return runs, nil
 }
 
-func (q *Queries) ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByProject")
+// ListWorkflowRunsByProjectScoped lists the workflow runs of the project, newest first, optionally
+// of one status. A soft-deleted project lists none.
+func (q *Queries) ListWorkflowRunsByProjectScoped(ctx context.Context, scope TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByProjectScoped")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow runs by project: %w", err)
+	}
 
 	baseQuery := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
 		FROM workflow_runs
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
+	baseQuery += inEnvironment(&args, "environment_id", environmentID)
 
 	if status != nil {
-		baseQuery += fmt.Sprintf(" AND status = $%d", param)
-		args = append(args, *status)
-		param++
+		baseQuery += " AND status = " + args.add(*status)
 	}
 
-	if cursor != nil {
-		baseQuery += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	baseQuery += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	baseQuery += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	baseQuery += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, baseQuery, args...)
 	if err != nil {
@@ -288,10 +329,32 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWorkflowRunStatus")
 	defer span.End()
 
+	return q.updateWorkflowRunStatus(ctx, id, from, to, fields, "")
+}
+
+// UpdateWorkflowRunStatusScoped is UpdateWorkflowRunStatus for a workflow run of the project. A run
+// outside the project is ErrWorkflowRunNotFound.
+func (q *Queries) UpdateWorkflowRunStatusScoped(ctx context.Context, scope ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWorkflowRunStatusScoped")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update workflow run status: %w", err)
+	}
+	return q.updateWorkflowRunStatus(ctx, id, from, to, fields, projectID)
+}
+
+// updateWorkflowRunStatus moves a workflow run. A projectID holds the move to that live project,
+// in the statement itself; "" is the engine's own call by id.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx,nestif // One fenced move and the reasons it can match no row.
+func (q *Queries) updateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any, projectID string) error {
 	if err := domain.ValidateWorkflowTransition(from, to); err != nil {
 		return fmt.Errorf("invalid workflow status transition: %w", err)
 	}
 
+	//nolint:goconst // SEC-066 reads the allowlist keys as literals.
 	allowedColumns := map[string]struct{}{
 		"triggered_by":           {},
 		"payload":                {},
@@ -302,7 +365,7 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 		"expected_completion_at": {},
 	}
 
-	setClauses := []string{"status = $1"}
+	setClauses := []string{setStatusClause}
 	args := []any{to, id, from}
 	param := 4
 
@@ -321,7 +384,7 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 		if raw, ok := value.(json.RawMessage); ok {
 			value = dbscan.NilIfEmptyRawMessage(raw)
 		}
-		if key == "error" {
+		if key == fieldError {
 			if text, ok := value.(string); ok {
 				value = dbscan.NilIfEmptyString(text)
 			}
@@ -332,10 +395,14 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 		param++
 	}
 
-	query := fmt.Sprintf(
-		"UPDATE workflow_runs SET %s WHERE id = $2 AND status = $3",
-		strings.Join(setClauses, ", "),
-	)
+	within, probeArgs := "", []any{id}
+	if projectID != "" {
+		args = append(args, projectID)
+		placeholder := "$" + strconv.Itoa(param)
+		within = " AND project_id = " + placeholder + " AND " + liveProject(placeholder)
+		probeArgs = append(probeArgs, projectID)
+	}
+	query := "UPDATE workflow_runs SET " + strings.Join(setClauses, ", ") + " WHERE id = $2 AND status = $3" + within
 
 	tag, err := q.db.Exec(ctx, query, args...)
 	if err != nil {
@@ -344,7 +411,11 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 
 	if tag.RowsAffected() == 0 {
 		var currentStatus domain.WorkflowRunStatus
-		err := q.db.QueryRow(ctx, "SELECT status FROM workflow_runs WHERE id = $1", id).Scan(&currentStatus)
+		probe := "SELECT status FROM workflow_runs WHERE id = $1"
+		if projectID != "" {
+			probe += " AND project_id = $2 AND " + liveProject("$2")
+		}
+		err := q.db.QueryRow(ctx, probe, probeArgs...).Scan(&currentStatus)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrWorkflowRunNotFound
@@ -354,10 +425,73 @@ func (q *Queries) UpdateWorkflowRunStatus(ctx context.Context, id string, from, 
 		if currentStatus == to {
 			return nil // idempotent: already in target state
 		}
-		return fmt.Errorf("update workflow run status conflict: id %s from %s", id, from)
+		return fmt.Errorf("%w: id %s from %s", ErrWorkflowRunStatusConflict, id, from)
 	}
 
 	return nil
+}
+
+// WorkflowRunHeld is a workflow run the caller holds the lock of, with the status it read.
+type WorkflowRunHeld struct {
+	ID     string
+	Status domain.WorkflowRunStatus
+}
+
+// CompleteFinishedWorkflowRuns completes the workflow runs of the project that have nothing left to
+// do, in one statement however many there are, and returns their ids. A run is completed when it is
+// still in the status given, no step of it is open and none failed, and it is not the child of
+// another run, so the answer to "did this step end its workflow" needs no read of its own. A run
+// that is not in the result is left as it was: the caller decides it the way it would a single run,
+// with the failure policy of its steps and its parent.
+func (q *Queries) CompleteFinishedWorkflowRuns(ctx context.Context, scope ProjectScope, runs []WorkflowRunHeld, finishedAt time.Time) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CompleteFinishedWorkflowRuns")
+	defer span.End()
+
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("complete finished workflow runs: %w", err)
+	}
+	ids := make([]string, len(runs))
+	statuses := make([]string, len(runs))
+	for i, run := range runs {
+		if err := domain.ValidateWorkflowTransition(run.Status, domain.WfStatusCompleted); err != nil {
+			return nil, fmt.Errorf("invalid workflow status transition: %w", err)
+		}
+		ids[i], statuses[i] = run.ID, string(run.Status)
+	}
+	rows, err := q.db.Query(ctx, `
+		WITH held AS (
+			SELECT * FROM unnest($1::uuid[], $2::text[]) AS h(id, status)
+		)
+		UPDATE workflow_runs w
+		SET status = 'completed', finished_at = $3
+		FROM held h
+		WHERE w.id = h.id AND w.status = h.status
+		  AND w.project_id = $4 AND `+liveProject("$4")+`
+		  AND w.parent_workflow_run_id IS NULL
+		  AND NOT EXISTS (
+			SELECT 1 FROM workflow_step_runs s
+			WHERE s.workflow_run_id = w.id AND s.status NOT IN ('completed', 'skipped', 'canceled'))
+		RETURNING w.id`, ids, statuses, finishedAt, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("complete finished workflow runs: %w", err)
+	}
+	defer rows.Close()
+	completed := make([]string, 0, len(runs))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan completed workflow run: %w", err)
+		}
+		completed = append(completed, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("complete finished workflow runs: %w", err)
+	}
+	return completed, nil
 }
 
 // GetWorkflowRunsByParent returns all child workflow runs for a given parent workflow run.
@@ -365,16 +499,36 @@ func (q *Queries) GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRun
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunsByParent")
 	defer span.End()
 
-	query := `
-		SELECT id, workflow_id, project_id, status, triggered_by, payload,
-		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-		FROM workflow_runs
-		WHERE parent_workflow_run_id = $1
+	return q.getWorkflowRunsByParent(ctx, parentWorkflowRunID, "")
+}
+
+// GetWorkflowRunsByParentScoped is GetWorkflowRunsByParent for child runs of the project.
+func (q *Queries) GetWorkflowRunsByParentScoped(ctx context.Context, scope ProjectScope, parentWorkflowRunID string) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunsByParentScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow runs by parent: %w", err)
+	}
+	return q.getWorkflowRunsByParent(ctx, parentWorkflowRunID, projectID)
+}
+
+// getWorkflowRunsByParent lists the child runs of a workflow run. A projectID holds them to that
+// project.
+func (q *Queries) getWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID, projectID string) ([]domain.WorkflowRun, error) {
+	args := sqlArgs{parentWorkflowRunID}
+	query := workflowRunSelect + `
+		WHERE parent_workflow_run_id = $1`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND project_id = " + project + " AND " + liveProject(project)
+	}
+	query += `
 		ORDER BY created_at ASC
 		LIMIT 10000`
 
-	rows, err := q.db.Query(ctx, query, parentWorkflowRunID)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow runs by parent: %w", err)
 	}
@@ -404,6 +558,7 @@ func scanWorkflowRunWithCacheVersion(scanner scanTarget) (*domain.WorkflowRun, e
 	return scanWorkflowRunFields(scanner, true)
 }
 
+//nolint:maintidx // One variable and one destination per column of the row.
 func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domain.WorkflowRun, error) {
 	var run domain.WorkflowRun
 	var payload []byte
@@ -443,6 +598,7 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 		&traceContextJSON,
 		&workflowSnapshotID,
 		&expectedCompletionAt,
+		&run.EnvironmentID,
 	}
 	if includeCacheVersion {
 		dest = append(dest, &run.CacheVersion)
@@ -453,21 +609,11 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 		return nil, err
 	}
 
-	if payload != nil {
-		run.Payload = json.RawMessage(payload)
-	}
-	if runError != nil {
-		run.Error = *runError
-	}
-	if retryOfRunID != nil {
-		run.RetryOfRunID = *retryOfRunID
-	}
-	if parentWorkflowRunID != nil {
-		run.ParentWorkflowRunID = *parentWorkflowRunID
-	}
-	if parentStepRunID != nil {
-		run.ParentStepRunID = *parentStepRunID
-	}
+	run.Payload = payload
+	run.Error = lo.FromPtr(runError)
+	run.RetryOfRunID = lo.FromPtr(retryOfRunID)
+	run.ParentWorkflowRunID = lo.FromPtr(parentWorkflowRunID)
+	run.ParentStepRunID = lo.FromPtr(parentStepRunID)
 	run.StartedAt = startedAt
 	run.FinishedAt = finishedAt
 	run.ExpiresAt = expiresAt
@@ -476,35 +622,40 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 			return nil, err
 		}
 	}
-	if workflowVersionID != nil {
-		run.WorkflowVersionID = *workflowVersionID
-	}
-	if createdBy != nil {
-		run.CreatedBy = *createdBy
-	}
+	run.WorkflowVersionID = lo.FromPtr(workflowVersionID)
+	run.CreatedBy = lo.FromPtr(createdBy)
 	if len(traceContextJSON) > 0 && string(traceContextJSON) != "{}" {
 		if err := json.Unmarshal(traceContextJSON, &run.TraceContext); err != nil {
 			return nil, err
 		}
 	}
-	if workflowSnapshotID != nil {
-		run.WorkflowSnapshotID = *workflowSnapshotID
-	}
+	run.WorkflowSnapshotID = lo.FromPtr(workflowSnapshotID)
 	run.ExpectedCompletionAt = expectedCompletionAt
 
 	return &run, nil
 }
 
-func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time) error {
+// CreateWorkflowRunBootstrap writes a running workflow run and its step runs in
+// one transaction. With maxRunning above 0 it refuses the run with
+// domain.ErrWorkflowRunLimit when the workflow already has that many running:
+// the count and the insert are made under one lock, so two callers cannot both
+// take the last place.
+//
+//nolint:cyclop,gocognit,gocyclo // One transaction: the run limit, the run and its step runs.
+func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error {
+	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRunBootstrap")
 	defer span.End()
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
+		if maxRunning > 0 {
+			return noTxSupportError("create workflow run with a run limit")
+		}
 		if err := q.CreateWorkflowRun(ctx, run); err != nil {
 			return err
 		}
-		if err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": startedAt}); err != nil {
+		if err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{fieldStartedAt: startedAt}); err != nil {
 			return err
 		}
 		for i := range stepRuns {
@@ -517,10 +668,15 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {
+		if maxRunning > 0 {
+			if err := txQ.takeWorkflowRunPlace(ctx, run, maxRunning); err != nil {
+				return err
+			}
+		}
 		if err := txQ.CreateWorkflowRun(ctx, run); err != nil {
 			return fmt.Errorf("create workflow run bootstrap: %w", err)
 		}
-		if err := txQ.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": startedAt}); err != nil {
+		if err := txQ.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{fieldStartedAt: startedAt}); err != nil {
 			return fmt.Errorf("mark workflow running bootstrap: %w", err)
 		}
 		for i := range stepRuns {
@@ -533,6 +689,68 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 	})
 }
 
+// takeWorkflowRunPlace holds the workflow's run-limit lock until the
+// transaction ends and refuses run when maxRunning runs are running.
+func (q *Queries) takeWorkflowRunPlace(ctx context.Context, run *domain.WorkflowRun, maxRunning int) error {
+	scope, err := NewProjectScope(run.ProjectID)
+	if err != nil {
+		return fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	running, err := q.lockRunningWorkflowRuns(ctx, scope, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	if running >= maxRunning {
+		return domain.WorkflowRunLimitReached(run.WorkflowID, maxRunning)
+	}
+	return nil
+}
+
+// lockRunningWorkflowRuns takes the workflow's run-limit lock for the rest of the
+// transaction and returns how many of its runs are running. The count is a
+// statement after the lock, so it sees the run of whoever held the lock before.
+func (q *Queries) lockRunningWorkflowRuns(ctx context.Context, scope ProjectScope, workflowID string) (int, error) {
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	if err := q.lockRunLimits(ctx, []string{workflowID}); err != nil {
+		return 0, err
+	}
+	var running int
+	if err := q.db.QueryRow(ctx,
+		`SELECT COUNT(*) FROM workflow_runs WHERE project_id = $1 AND workflow_id = $2 AND status = 'running'`,
+		projectID, workflowID,
+	).Scan(&running); err != nil {
+		return 0, fmt.Errorf("count running workflow runs: %w", err)
+	}
+	return running, nil
+}
+
+// LockWorkflowRunLimits takes the run limit locks of the workflows until the
+// transaction ends, in the order given. A caller that starts runs of several
+// workflows in one transaction takes them all with it first, so that every such
+// caller takes them in one order (specs/bulk-replay).
+func (q *Queries) LockWorkflowRunLimits(ctx context.Context, scope ProjectScope, workflowIDs []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunLimits")
+	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	return q.lockRunLimits(ctx, workflowIDs)
+}
+
+func (q *Queries) lockRunLimits(ctx context.Context, workflowIDs []string) error {
+	if _, err := q.db.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('workflow-run-limit:' || w.id, 0)) FROM unnest($1::text[]) AS w(id)`,
+		workflowIDs); err != nil {
+		return fmt.Errorf("lock workflow run limit: %w", err)
+	}
+	return nil
+}
+
 func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStalledWorkflowRuns")
 	defer span.End()
@@ -540,7 +758,7 @@ func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Du
 	query := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
 		FROM workflow_runs wr
 		WHERE wr.status = 'running'
 		  AND wr.started_at IS NOT NULL
@@ -574,56 +792,26 @@ func (q *Queries) ListStalledWorkflowRuns(ctx context.Context, threshold time.Du
 	return runs, nil
 }
 
-func (q *Queries) ListWorkflowRunsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.WorkflowRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByTag")
+// ListWorkflowRunsByTagScoped lists the workflow runs of the project that carry the tag, newest
+// first. An empty tagValue matches any value of the key.
+func (q *Queries) ListWorkflowRunsByTagScoped(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowRunsByTagScoped")
 	defer span.End()
 
-	base := `
-		SELECT id, workflow_id, project_id, status, triggered_by, payload,
-		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-		FROM workflow_runs
-		WHERE project_id = $1`
-
-	args := []any{projectID, tagKey}
-	param := 3
-	if tagValue == "" {
-		base += ` AND tags ? $2`
-	} else {
-		base += ` AND tags ->> $2 = $3`
-		args = append(args, tagValue)
-		param++
-	}
-
-	if cursor != nil {
-		base += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	base += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
-
-	rows, err := q.db.Query(ctx, base, args...)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs by tag: %w", err)
 	}
-	defer rows.Close()
 
-	runs := make([]domain.WorkflowRun, 0, limit)
-	for rows.Next() {
-		run, scanErr := scanWorkflowRun(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list workflow runs by tag scan: %w", scanErr)
-		}
-		runs = append(runs, *run)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list workflow runs by tag rows: %w", err)
-	}
-
-	return runs, nil
+	query := `
+		SELECT id, workflow_id, project_id, status, triggered_by, payload,
+		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
+		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
+		FROM workflow_runs
+		WHERE project_id = $1 AND ` + liveProject("$1")
+	return listTagged(ctx, q.db, taggedQuery[domain.WorkflowRun]{
+		op: "list workflow runs by tag", query: query, scan: scanWorkflowRun, environmentID: environmentID,
+	}, sqlArgs{projectID, tagKey}, tagValue, limit, cursor)
 }
 
 // CountActiveWorkflowRunsByVersion returns the number of non-terminal workflow runs for a specific version.
@@ -660,6 +848,31 @@ func (q *Queries) ListActiveWorkflowVersions(ctx context.Context, workflowID str
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListActiveWorkflowVersions")
 	defer span.End()
 
+	return q.listActiveWorkflowVersions(ctx, workflowID, "")
+}
+
+// ListActiveWorkflowVersionsScoped is ListActiveWorkflowVersions for the runs of a workflow of the
+// project.
+func (q *Queries) ListActiveWorkflowVersionsScoped(ctx context.Context, scope ProjectScope, workflowID string) ([]ActiveVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListActiveWorkflowVersionsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list active workflow versions: %w", err)
+	}
+	return q.listActiveWorkflowVersions(ctx, workflowID, projectID)
+}
+
+// listActiveWorkflowVersions groups the active runs of a workflow by version. A projectID holds the
+// runs to that project.
+func (q *Queries) listActiveWorkflowVersions(ctx context.Context, workflowID, projectID string) ([]ActiveVersion, error) {
+	within := ""
+	args := []any{workflowID}
+	if projectID != "" {
+		within = " AND project_id = $2 AND " + liveProject("$2")
+		args = append(args, projectID)
+	}
 	rows, err := q.db.Query(ctx, `
 		SELECT
 			COALESCE(workflow_version_id, ''),
@@ -670,10 +883,10 @@ func (q *Queries) ListActiveWorkflowVersions(ctx context.Context, workflowID str
 			COUNT(*) AS total
 		FROM workflow_runs
 		WHERE workflow_id = $1
-		  AND status IN ('pending', 'running', 'paused')
+		  AND status IN ('pending', 'running', 'paused')`+within+`
 		GROUP BY workflow_version_id, workflow_version
 		ORDER BY workflow_version DESC
-	`, workflowID)
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list active workflow versions: %w", err)
 	}
@@ -688,31 +901,4 @@ func (q *Queries) ListActiveWorkflowVersions(ctx context.Context, workflowID str
 		versions = append(versions, v)
 	}
 	return versions, rows.Err()
-}
-
-func (q *Queries) BulkCancelWorkflowRuns(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelWorkflowRuns")
-	defer span.End()
-
-	rows, err := q.db.Query(ctx, `
-		UPDATE workflow_runs
-		SET status = 'canceled', finished_at = $2, error = 'canceled by user (bulk)'
-		WHERE id = ANY($1) AND project_id = $3
-		  AND status NOT IN ('completed', 'failed', 'timed_out', 'canceled', 'compensated', 'compensation_failed')
-		RETURNING id
-	`, ids, now, projectID)
-	if err != nil {
-		return nil, fmt.Errorf("bulk cancel workflow runs: %w", err)
-	}
-	defer rows.Close()
-
-	var canceled []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("bulk cancel workflow runs scan: %w", err)
-		}
-		canceled = append(canceled, id)
-	}
-	return canceled, rows.Err()
 }

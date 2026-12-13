@@ -4,19 +4,19 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-// TestGenerateAPIKey_PrefixSliceIsExactlyAPIKeyPrefixLen proves a freshly
+// TestGenerateAPIKey_PrefixSliceIsExactlyAPIKeyPrefixLen_ACC038 proves a freshly
 // minted production key, sliced at domain.APIKeyPrefixLen, lands on the
 // canonical "strait_" + N-hex shape. This is the regression guard for
-// issue #7 — every mint site previously hard-coded :12 / :11 with no
+// issue #7: every mint site previously hard-coded :12 / :11 with no
 // shared definition, so a one-character drift in any one site produced
 // inconsistent prefixes that broke UI lookups by prefix.
-func TestGenerateAPIKey_PrefixSliceIsExactlyAPIKeyPrefixLen(t *testing.T) {
+func TestGenerateAPIKey_PrefixSliceIsExactlyAPIKeyPrefixLen_ACC038(t *testing.T) {
 	t.Parallel()
 
 	for range 8 {

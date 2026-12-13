@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 var seq atomic.Int64
@@ -42,7 +42,7 @@ func BuildJob(opts *JobOpts) *domain.Job {
 	n := nextSeq()
 	job := &domain.Job{
 		ID:            uuid.Must(uuid.NewV7()).String(),
-		ProjectID:     fmt.Sprintf("project-%d", n),
+		ProjectID:     ID(fmt.Sprintf("project-%d", n)),
 		Name:          fmt.Sprintf("job-%d", n),
 		Slug:          fmt.Sprintf("slug-%d", n),
 		PayloadSchema: json.RawMessage(`{"type":"object"}`),
@@ -99,12 +99,12 @@ func BuildJob(opts *JobOpts) *domain.Job {
 	return job
 }
 
-func MustCreateJob(t testing.TB, ctx context.Context, s store.Store, opts *JobOpts) *domain.Job {
-	t.Helper()
+func MustCreateJob(tb testing.TB, ctx context.Context, s store.Store, opts *JobOpts) *domain.Job {
+	tb.Helper()
 
 	job := BuildJob(opts)
 	if err := s.CreateJob(ctx, job); err != nil {
-		t.Fatalf("CreateJob() error = %v", err)
+		tb.Fatalf("CreateJob() error = %v", err)
 	}
 
 	return job
@@ -112,7 +112,7 @@ func MustCreateJob(t testing.TB, ctx context.Context, s store.Store, opts *JobOp
 
 type RunOpts struct {
 	ID             *string
-	Status         *domain.RunStatus
+	Status         *domain.RunStateName
 	Attempt        *int
 	Payload        []byte
 	TriggeredBy    *string
@@ -120,6 +120,15 @@ type RunOpts struct {
 	Priority       *int
 	IdempotencyKey *string
 	ParentRunID    *string
+}
+
+// FailureReasonFor returns the reason a seeded run needs in the given state:
+// job_error for failed and dead_letter, none otherwise.
+func FailureReasonFor(status domain.RunStateName) domain.FailureReason {
+	if status == domain.RunStateFailed || status == domain.RunStateDeadLetter {
+		return domain.FailureReasonJobError
+	}
+	return domain.FailureReasonNone
 }
 
 func BuildRun(job *domain.Job, opts *RunOpts) *domain.JobRun {
@@ -144,6 +153,7 @@ func BuildRun(job *domain.Job, opts *RunOpts) *domain.JobRun {
 	}
 	if opts.Status != nil {
 		run.Status = *opts.Status
+		run.FailureReason = FailureReasonFor(run.Status)
 	}
 	if opts.Attempt != nil {
 		run.Attempt = *opts.Attempt
@@ -171,23 +181,62 @@ func BuildRun(job *domain.Job, opts *RunOpts) *domain.JobRun {
 	return run
 }
 
-func MustCreateRun(t testing.TB, ctx context.Context, s store.Store, job *domain.Job, opts *RunOpts) *domain.JobRun {
-	t.Helper()
+func MustCreateRun(tb testing.TB, ctx context.Context, s store.Store, job *domain.Job, opts *RunOpts) *domain.JobRun {
+	tb.Helper()
 
 	run := BuildRun(job, opts)
 	if err := s.CreateRun(ctx, run); err != nil {
-		t.Fatalf("CreateRun() error = %v", err)
+		tb.Fatalf("CreateRun() error = %v", err)
 	}
 
 	return run
 }
 
-func MustEnqueueRun(t testing.TB, ctx context.Context, q queue.Queue, job *domain.Job, opts *RunOpts) *domain.JobRun {
-	t.Helper()
+// MustRecordCall records that the claim of a running run sent its call, as the executor does right
+// before it. A run owes its cost only when it has such a record.
+func MustRecordCall(tb testing.TB, ctx context.Context, q *store.Queries, run *domain.JobRun) {
+	tb.Helper()
+
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		tb.Fatalf("NewProjectScope() error = %v", err)
+	}
+	recorded, err := q.RecordCallSent(ctx, scope, run.ID, run.ClaimGeneration, store.CallPrimary)
+	if err != nil || !recorded {
+		tb.Fatalf("RecordCallSent() = %t, error = %v", recorded, err)
+	}
+}
+
+// MustAwaitChild makes the waiting parent wait for the child, as an awaited
+// spawn does: an event wait of its own and a place in the count of them.
+func MustAwaitChild(tb testing.TB, ctx context.Context, q *store.Queries, parent *domain.JobRun, childID string) {
+	tb.Helper()
+
+	err := q.CreateEventTrigger(ctx, &domain.EventTrigger{
+		ID:          uuid.Must(uuid.NewV7()).String(),
+		EventKey:    domain.SpawnAwaitEventKeyPrefix + childID,
+		ProjectID:   parent.ProjectID,
+		SourceType:  "job_run",
+		JobRunID:    parent.ID,
+		Status:      "waiting",
+		TimeoutSecs: 3600,
+		RequestedAt: time.Now(),
+		ExpiresAt:   time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		tb.Fatalf("CreateEventTrigger() error = %v", err)
+	}
+	if err := q.AwaitRunChild(ctx, parent.ID); err != nil {
+		tb.Fatalf("AwaitRunChild() error = %v", err)
+	}
+}
+
+func MustEnqueueRun(tb testing.TB, ctx context.Context, q queue.Queue, job *domain.Job, opts *RunOpts) *domain.JobRun {
+	tb.Helper()
 
 	run := BuildRun(job, opts)
 	if err := q.Enqueue(ctx, run); err != nil {
-		t.Fatalf("Enqueue() error = %v", err)
+		tb.Fatalf("Enqueue() error = %v", err)
 	}
 
 	return run
@@ -207,7 +256,7 @@ func BuildWorkflow(opts *WorkflowOpts) *domain.Workflow {
 	n := nextSeq()
 	wf := &domain.Workflow{
 		ID:        uuid.Must(uuid.NewV7()).String(),
-		ProjectID: fmt.Sprintf("project-%d", n),
+		ProjectID: ID(fmt.Sprintf("project-%d", n)),
 		Name:      fmt.Sprintf("workflow-%d", n),
 		Slug:      fmt.Sprintf("wf-slug-%d", n),
 		Enabled:   true,
@@ -243,12 +292,12 @@ func BuildWorkflow(opts *WorkflowOpts) *domain.Workflow {
 	return wf
 }
 
-func MustCreateWorkflow(t testing.TB, ctx context.Context, s store.Store, opts *WorkflowOpts) *domain.Workflow {
-	t.Helper()
+func MustCreateWorkflow(tb testing.TB, ctx context.Context, s store.Store, opts *WorkflowOpts) *domain.Workflow {
+	tb.Helper()
 
 	wf := BuildWorkflow(opts)
 	if err := s.CreateWorkflow(ctx, wf); err != nil {
-		t.Fatalf("CreateWorkflow() error = %v", err)
+		tb.Fatalf("CreateWorkflow() error = %v", err)
 	}
 
 	return wf
@@ -306,12 +355,12 @@ func BuildWorkflowStep(workflowID string, opts *WorkflowStepOpts) *domain.Workfl
 	return step
 }
 
-func MustCreateWorkflowStep(t testing.TB, ctx context.Context, s store.Store, workflowID string, opts *WorkflowStepOpts) *domain.WorkflowStep {
-	t.Helper()
+func MustCreateWorkflowStep(tb testing.TB, ctx context.Context, s store.Store, workflowID string, opts *WorkflowStepOpts) *domain.WorkflowStep {
+	tb.Helper()
 
 	step := BuildWorkflowStep(workflowID, opts)
 	if err := s.CreateWorkflowStep(ctx, step); err != nil {
-		t.Fatalf("CreateWorkflowStep() error = %v", err)
+		tb.Fatalf("CreateWorkflowStep() error = %v", err)
 	}
 
 	return step
@@ -331,7 +380,7 @@ func BuildWorkflowRun(workflowID string, opts *WorkflowRunOpts) *domain.Workflow
 	wfRun := &domain.WorkflowRun{
 		ID:          uuid.Must(uuid.NewV7()).String(),
 		WorkflowID:  workflowID,
-		ProjectID:   fmt.Sprintf("project-%d", n),
+		ProjectID:   ID(fmt.Sprintf("project-%d", n)),
 		Status:      domain.WfStatusPending,
 		TriggeredBy: domain.TriggerManual,
 	}
@@ -362,12 +411,12 @@ func BuildWorkflowRun(workflowID string, opts *WorkflowRunOpts) *domain.Workflow
 	return wfRun
 }
 
-func MustCreateWorkflowRun(t testing.TB, ctx context.Context, s store.Store, workflowID string, opts *WorkflowRunOpts) *domain.WorkflowRun {
-	t.Helper()
+func MustCreateWorkflowRun(tb testing.TB, ctx context.Context, s store.Store, workflowID string, opts *WorkflowRunOpts) *domain.WorkflowRun {
+	tb.Helper()
 
 	wfRun := BuildWorkflowRun(workflowID, opts)
 	if err := s.CreateWorkflowRun(ctx, wfRun); err != nil {
-		t.Fatalf("CreateWorkflowRun() error = %v", err)
+		tb.Fatalf("CreateWorkflowRun() error = %v", err)
 	}
 
 	return wfRun
@@ -434,12 +483,12 @@ func BuildWorkflowStepRun(workflowRunID, workflowStepID string, opts *WorkflowSt
 	return sr
 }
 
-func MustCreateWorkflowStepRun(t testing.TB, ctx context.Context, s store.Store, workflowRunID, workflowStepID string, opts *WorkflowStepRunOpts) *domain.WorkflowStepRun {
-	t.Helper()
+func MustCreateWorkflowStepRun(tb testing.TB, ctx context.Context, s store.Store, workflowRunID, workflowStepID string, opts *WorkflowStepRunOpts) *domain.WorkflowStepRun {
+	tb.Helper()
 
 	sr := BuildWorkflowStepRun(workflowRunID, workflowStepID, opts)
 	if err := s.CreateWorkflowStepRun(ctx, sr); err != nil {
-		t.Fatalf("CreateWorkflowStepRun() error = %v", err)
+		tb.Fatalf("CreateWorkflowStepRun() error = %v", err)
 	}
 
 	return sr
@@ -453,8 +502,8 @@ type EventOpts struct {
 	Data    []byte
 }
 
-func MustCreateEvent(t testing.TB, ctx context.Context, s store.Store, runID string, opts *EventOpts) *domain.RunEvent {
-	t.Helper()
+func MustCreateEvent(tb testing.TB, ctx context.Context, s store.Store, runID string, opts *EventOpts) *domain.RunEvent {
+	tb.Helper()
 
 	event := &domain.RunEvent{
 		ID:      uuid.Must(uuid.NewV7()).String(),
@@ -484,7 +533,7 @@ func MustCreateEvent(t testing.TB, ctx context.Context, s store.Store, runID str
 	}
 
 	if err := s.InsertEvent(ctx, event); err != nil {
-		t.Fatalf("InsertEvent() error = %v", err)
+		tb.Fatalf("InsertEvent() error = %v", err)
 	}
 
 	return event

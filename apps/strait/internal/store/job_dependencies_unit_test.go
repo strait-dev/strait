@@ -6,21 +6,21 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func jobDependencyScanFn(dep domain.JobDependency) func(dest ...any) error {
 	return func(dest ...any) error {
-		*(dest[0].(*string)) = dep.ID
-		*(dest[1].(*string)) = dep.JobID
-		*(dest[2].(*string)) = dep.DependsOnJobID
-		*(dest[3].(*string)) = dep.Condition
-		*(dest[4].(*time.Time)) = dep.CreatedAt
-		*(dest[5].(*int64)) = dep.CacheVersion
+		*mustBe[*string](dest[0]) = dep.ID
+		*mustBe[*string](dest[1]) = dep.JobID
+		*mustBe[*string](dest[2]) = dep.DependsOnJobID
+		*mustBe[*string](dest[3]) = dep.Condition
+		*mustBe[*time.Time](dest[4]) = dep.CreatedAt
+		*mustBe[*int64](dest[5]) = dep.CacheVersion
 		return nil
 	}
 }
@@ -58,8 +58,8 @@ func TestCreateJobDependencyUnit(t *testing.T) {
 				require.Contains(t, sql, "UPDATE jobs")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = now
-					*(dest[1].(*int64)) = 17
+					*mustBe[*time.Time](dest[0]) = now
+					*mustBe[*int64](dest[1]) = 17
 					return nil
 				}}
 			},
@@ -121,7 +121,7 @@ func TestListJobDependenciesUnit(t *testing.T) {
 			},
 		}
 
-		deps, err := New(db).ListJobDependencies(context.Background(), "job-1", 25, &cursor)
+		deps, err := New(db).ListJobDependencies(context.Background(), "job-1", 25, &domain.PageCursor{CreatedAt: cursor})
 
 		require.NoError(t, err)
 		require.Equal(t, []domain.JobDependency{dep}, deps)
@@ -199,13 +199,13 @@ func TestGetAndDeleteJobDependencyUnit(t *testing.T) {
 
 				db := &mockDBTX{
 					queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-						require.Contains(t, sql, "FROM job_dependencies WHERE id = $1")
-						require.Equal(t, []any{"dep-1"}, gotArgs)
+						require.Contains(t, sql, "WHERE d.id = $1 AND owner.project_id = $2")
+						require.Equal(t, []any{"dep-1", unitScopeProjectID, ""}, gotArgs)
 						return &mockRow{scanFn: func(...any) error { return tt.scanErr }}
 					},
 				}
 
-				dep, err := New(db).GetJobDependency(context.Background(), "dep-1")
+				dep, err := New(db).GetJobDependency(context.Background(), scopedProject(unitScopeProjectID), "dep-1")
 
 				require.Nil(t, dep)
 				if tt.wantErr != nil {
@@ -227,12 +227,25 @@ func TestGetAndDeleteJobDependencyUnit(t *testing.T) {
 				require.Contains(t, sql, "DELETE FROM job_dependencies")
 				require.Contains(t, sql, "UPDATE jobs")
 				args = append([]any(nil), gotArgs...)
-				return pgconn.CommandTag{}, nil
+				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
 
-		require.NoError(t, New(db).DeleteJobDependency(context.Background(), "dep-1"))
-		require.Equal(t, []any{"dep-1"}, args)
+		require.NoError(t, New(db).DeleteJobDependency(context.Background(), scopedProject(unitScopeProjectID), "dep-1"))
+		require.Equal(t, []any{"dep-1", unitScopeProjectID, ""}, args)
+	})
+
+	t.Run("DB-009 a delete that removes nothing answers not found", func(t *testing.T) {
+		t.Parallel()
+
+		db := &mockDBTX{
+			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+				return pgconn.NewCommandTag("UPDATE 0"), nil
+			},
+		}
+
+		err := New(db).DeleteJobDependency(context.Background(), scopedProject(unitScopeProjectID), "dep-1")
+		require.ErrorIs(t, err, ErrJobDependencyNotFound)
 	})
 }
 
@@ -247,7 +260,7 @@ func TestJobDependencyListVersionUnit(t *testing.T) {
 				require.Contains(t, sql, "SELECT cache_version FROM jobs")
 				require.Equal(t, []any{"job-1"}, gotArgs)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 42
+					*mustBe[*int64](dest[0]) = 42
 					return nil
 				}}
 			},
@@ -376,7 +389,7 @@ func TestListWaitingRunsByJobIDsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 				called = true
-				return nil, nil
+				return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 			},
 		}
 
@@ -394,7 +407,7 @@ func TestListWaitingRunsByJobIDsUnit(t *testing.T) {
 		var args []any
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, gotArgs ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "status = 'waiting'")
+				require.Contains(t, sql, "r.state = 'waiting'")
 				require.Contains(t, sql, "LIMIT $2")
 				args = append([]any(nil), gotArgs...)
 				return &mockRows{scanFns: []func(dest ...any) error{runScanFn(now, true)}}, nil
@@ -435,19 +448,19 @@ func TestAreJobDependenciesSatisfiedUnit(t *testing.T) {
 		tests := []struct {
 			name       string
 			condition  string
-			runStatus  domain.RunStatus
+			runStatus  domain.RunStateName
 			wantOK     bool
 			wantErr    string
 			wantFilter string
 			runMeta    map[string]string
 			runIDKey   string
 		}{
-			{name: "completed satisfied", condition: "completed", runStatus: domain.StatusCompleted, wantOK: true, wantFilter: "idempotency_key = $2", runIDKey: "idem-1"},
-			{name: "completed not satisfied", condition: "completed", runStatus: domain.StatusFailed, wantOK: false, wantFilter: "metadata->>'dependency_key' = $2", runMeta: map[string]string{"dependency_key": "batch-1"}},
-			{name: "failed satisfied", condition: "failed", runStatus: domain.StatusTimedOut, wantOK: true},
-			{name: "failed not satisfied by canceled", condition: "failed", runStatus: domain.StatusCanceled, wantOK: false},
-			{name: "any satisfied by terminal", condition: "any", runStatus: domain.StatusDeadLetter, wantOK: true},
-			{name: "unknown condition", condition: "mystery", runStatus: domain.StatusCompleted, wantErr: `unknown dependency condition "mystery"`},
+			{name: "completed satisfied", condition: "completed", runStatus: domain.RunStateCompleted, wantOK: true, wantFilter: "idempotency_key = $2", runIDKey: "idem-1"},
+			{name: "RUNS-239 a dependency key picks the run that decides", condition: "completed", runStatus: domain.RunStateFailed, wantOK: false, wantFilter: "metadata->>'dependency_key' = $2", runMeta: map[string]string{"dependency_key": "batch-1"}},
+			{name: "failed satisfied", condition: "failed", runStatus: domain.RunStateTimedOut, wantOK: true},
+			{name: "failed not satisfied by canceled", condition: "failed", runStatus: domain.RunStateCanceled, wantOK: false},
+			{name: "any satisfied by terminal", condition: "any", runStatus: domain.RunStateDeadLetter, wantOK: true},
+			{name: "unknown condition", condition: "mystery", runStatus: domain.RunStateCompleted, wantErr: `unknown dependency condition "mystery"`},
 		}
 
 		for _, tt := range tests {
@@ -467,15 +480,15 @@ func TestAreJobDependenciesSatisfiedUnit(t *testing.T) {
 					return &mockRows{scanFns: []func(dest ...any) error{jobDependencyScanFn(dep)}}, nil
 				}
 				db.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
-					require.Contains(t, sql, "FROM job_runs")
+					require.Contains(t, sql, "FROM runs")
 					require.Equal(t, "job-2", args[0])
 					if tt.wantFilter != "" {
 						require.Contains(t, sql, tt.wantFilter)
 					}
 					return &mockRow{scanFn: func(dest ...any) error {
 						fillRunScanDest(dest, now, true)
-						*(dest[1].(*string)) = "job-2"
-						*(dest[3].(*domain.RunStatus)) = tt.runStatus
+						*mustBe[*string](dest[1]) = "job-2"
+						*mustBe[*domain.RunStateName](dest[3]) = tt.runStatus
 						return nil
 					}}
 				}
@@ -544,17 +557,17 @@ func TestIsFailureTerminalStatusUnit(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		status domain.RunStatus
+		status domain.RunStateName
 		want   bool
 	}{
-		{name: "failed", status: domain.StatusFailed, want: true},
-		{name: "timed out", status: domain.StatusTimedOut, want: true},
-		{name: "crashed", status: domain.StatusCrashed, want: true},
-		{name: "system failed", status: domain.StatusSystemFailed, want: true},
-		{name: "expired", status: domain.StatusExpired, want: true},
-		{name: "dead letter", status: domain.StatusDeadLetter, want: true},
-		{name: "canceled", status: domain.StatusCanceled, want: false},
-		{name: "completed", status: domain.StatusCompleted, want: false},
+		{name: "failed", status: domain.RunStateFailed, want: true},
+		{name: "timed out", status: domain.RunStateTimedOut, want: true},
+		{name: "dead_letter", status: domain.RunStateDeadLetter, want: true},
+		{name: "system failed", status: domain.RunStateDeadLetter, want: true},
+		{name: "expired", status: domain.RunStateExpired, want: true},
+		{name: "dead letter", status: domain.RunStateDeadLetter, want: true},
+		{name: "canceled", status: domain.RunStateCanceled, want: false},
+		{name: "completed", status: domain.RunStateCompleted, want: false},
 	}
 
 	for _, tt := range tests {

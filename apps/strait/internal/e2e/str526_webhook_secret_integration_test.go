@@ -12,23 +12,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	grpcpkg "strait/internal/api/grpc"
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/worker"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestSTR526CreateJobWebhookSecretPersistsEncryptedSigningSecret(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-str526-create-" + newID()
+	projectID := testutil.ID("proj-str526-create-" + newID())
 	secret := "integration-serve-secret-32-bytes!!"
 	body := fmt.Sprintf(`{
 		"project_id": %q,
@@ -54,7 +55,7 @@ func TestSTR526CreateJobWebhookSecretPersistsEncryptedSigningSecret(t *testing.T
 func TestSTR526CreateJobWebhookSecretWinsOverEndpointSigningSecret(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-str526-conflict-" + newID()
+	projectID := testutil.ID("proj-str526-conflict-" + newID())
 	webhookSecret := "sdk-supplied-secret-32-bytes-ok"
 	endpointSecret := "ignored-endpoint-secret-32-bytes"
 	body := fmt.Sprintf(`{
@@ -80,7 +81,7 @@ func TestSTR526CreateJobWebhookSecretWinsOverEndpointSigningSecret(t *testing.T)
 func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-str526-batch-" + newID()
+	projectID := testutil.ID("proj-str526-batch-" + newID())
 	endpointSecret := "batch-endpoint-secret-32-bytes"
 	webhookSecret := "batch-webhook-secret-32-bytes-ok"
 	endpointSlug := "str526-batch-endpoint-" + newID()
@@ -109,10 +110,12 @@ func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
 		w.Code,
 	)
 
-	endpointJob, err := testStore.GetJobBySlug(context.Background(), projectID, endpointSlug)
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	endpointJob, err := testStore.GetJobBySlug(context.Background(), scope, endpointSlug)
 	require.NoError(t, err)
 
-	webhookJob, err := testStore.GetJobBySlug(context.Background(), projectID, webhookSlug)
+	webhookJob, err := testStore.GetJobBySlug(context.Background(), scope, webhookSlug)
 	require.NoError(t, err)
 
 	requirePersistedEndpointSigningSecret(t, endpointJob.ID, endpointSecret)
@@ -122,7 +125,7 @@ func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
 func TestSTR526UpdateJobWebhookSecretRotatesPersistedSigningSecret(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-str526-update-" + newID()
+	projectID := testutil.ID("proj-str526-update-" + newID())
 	initialSecret := "initial-endpoint-secret-32-bytes"
 	rotatedSecret := "rotated-webhook-secret-32-bytes"
 	body := fmt.Sprintf(`{
@@ -150,11 +153,11 @@ func TestSTR526UpdateJobWebhookSecretRotatesPersistedSigningSecret(t *testing.T)
 	requirePersistedEndpointSigningSecret(t, jobID, rotatedSecret)
 }
 
-func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret(t *testing.T) {
+func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret_SDK062(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-str526-http-dispatch-" + newID()
+	projectID := testutil.ID("proj-str526-http-dispatch-" + newID())
 	secret := "http-dispatch-secret-32-bytes-ok"
 	payload := `{"source":"str526","mode":"http"}`
 
@@ -215,6 +218,7 @@ func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret(t *testing.T) {
 		MaxDequeueBatchSize:   1,
 		AllowPrivateEndpoints: true,
 		SecretDecryptor:       newSTR526Encryptor(t),
+		JWTSigningKey:         testJWTSigningKey,
 	})
 	t.Cleanup(exec.CloseCache)
 	go exec.Run(execCtx)
@@ -223,7 +227,6 @@ func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret(t *testing.T) {
 		defer shutdownCancel()
 		require.NoError(t, exec.
 			Shutdown(shutdownCtx))
-
 	})
 
 	select {
@@ -255,7 +258,7 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-str526-worker-dispatch-" + newID()
+	projectID := testutil.ID("proj-str526-worker-dispatch-" + newID())
 	queueName := "str526-worker-" + newID()
 	secret := "worker-assignment-secret-32-bytes"
 	payload := `{"source":"str526","mode":"worker"}`
@@ -291,12 +294,14 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 	resultChannels := grpcpkg.NewResultChannelRegistry()
 	require.NoError(t, registry.
 		Register(&grpcpkg.
-			ConnectedWorker{WorkerID: workerID,
+			ConnectedWorker{
+			WorkerID:  workerID,
 			ProjectID: projectID,
-			APIKeyID:  "str526-api-key",
+			APIKeyID:  testutil.ID("str526-api-key"),
 
 			Queues: []string{queueName}, SlotsTotal: 1, SlotsAvailable: 1, Status: "active",
-			SendCh: sendCh}))
+			SendCh: sendCh,
+		}))
 
 	if _, err := testEnv.DB.Pool.Exec(ctx,
 		`INSERT INTO workers (id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at)
@@ -319,10 +324,10 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 	concWG.Go(func() {
 		defer dispatchWG.Done()
 		run, err := testStore.GetRun(ctx, runID)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		job, err := testStore.GetJob(ctx, jobID)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		result, err := dispatcher.WorkerDispatch(dispatchCtx, run, job)
 		assert.NoError(t, err)
@@ -331,39 +336,40 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 				result,
 				domain.WorkerTaskStatusCompleted,
 			))
-
 	})
 
 	select {
 	case msg := <-sendCh:
-		assignmentMsg, ok := msg.Payload.(*workerv1.ServerMessage_TaskAssignment)
+		assignmentMsg, ok := msg.GetPayload().(*workerv1.ServerMessage_TaskAssignment)
 		if !ok {
 			require.Failf(t, "test failure",
 
-				"message payload = %T, want task assignment", msg.Payload)
+				"message payload = %T, want task assignment", msg.GetPayload())
 		}
 		assignment := assignmentMsg.TaskAssignment
-		if assignment.HmacTimestamp == "" {
+		if assignment.GetHmacTimestamp() == "" {
 			require.Fail(t,
 
 				"missing hmac_timestamp")
 		}
-		if assignment.HmacSignature == "" {
+		if assignment.GetHmacSignature() == "" {
 			require.Fail(t,
 
 				"missing hmac_signature")
 		}
-		if got, want := assignment.HmacSignature, worker.SignHTTPDispatch(secret, assignment.HmacTimestamp, assignment.PayloadJson); got != want {
+		if got, want := assignment.GetHmacSignature(), straitcrypto.SignRequest([]byte(secret), assignment.GetHmacTimestamp(), assignment.GetRunId(), assignment.GetPayloadJson()); got != want {
 			require.Failf(t, "test failure",
 
 				"hmac_signature = %q, want %q", got, want)
 		}
-		resultChannels.Send(runID, projectID, workerID, &workerv1.TaskResult{
+		delivered, err := resultChannels.SendAfterHandoff(runID, projectID, workerID, &workerv1.TaskResult{
 			RunId:        runID,
 			Status:       "success",
-			AssignmentId: assignment.AssignmentId,
-			Attempt:      assignment.Attempt,
-		})
+			AssignmentId: assignment.GetAssignmentId(),
+			Attempt:      assignment.GetAttempt(),
+		}, deliverWithoutHandoff)
+		require.NoError(t, err)
+		require.True(t, delivered, "the result reaches the waiting dispatch")
 	case <-dispatchCtx.Done():
 		require.Fail(t, "timed out waiting for task assignment")
 	}
@@ -375,10 +381,7 @@ func requirePersistedEndpointSigningSecret(t *testing.T, jobID, want string) {
 
 	job, err := testStore.GetJob(context.Background(), jobID)
 	require.NoError(t, err)
-	require.NotEqual(t, "",
-
-		job.EndpointSigningSecret,
-	)
+	require.NotEmpty(t, job.EndpointSigningSecret)
 	require.NotEqual(t, want,
 
 		job.EndpointSigningSecret,
@@ -393,11 +396,9 @@ func requirePersistedEndpointSigningSecret(t *testing.T, jobID, want string) {
 	require.Equal(t, want,
 
 		got)
-	require.Equal(t, "",
-		job.
-			WebhookSecret,
+	require.Empty(t, job.
+		WebhookSecret,
 	)
-
 }
 
 func requireCreateResponseDoesNotLeakSigningSecret(t *testing.T, resp map[string]any) {
@@ -418,3 +419,7 @@ func newSTR526Encryptor(t *testing.T) *straitcrypto.KeyRotator {
 
 	return enc
 }
+
+// deliverWithoutHandoff stands in for the durable store a production stream writes
+// before it publishes a result; these tests only need the in-memory delivery.
+func deliverWithoutHandoff() (bool, error) { return true, nil }

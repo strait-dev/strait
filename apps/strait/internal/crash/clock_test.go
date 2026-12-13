@@ -1,5 +1,6 @@
 //go:build crash
 
+//nolint:paralleltest // crash tests each run a whole stack and kill its processes, one at a time
 package crash
 
 import (
@@ -10,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // clockLease is the claim lease (STALE_THRESHOLD) of the clock tests: short
@@ -39,18 +40,18 @@ const (
 // retry timer.
 type clockProbe struct {
 	okJob   string
-	okEP    *TimerEndpoint
-	retryEP *TimerEndpoint
+	okEP    *Endpoint
+	retryEP *Endpoint
 }
 
 func newClockProbe(ctx context.Context, t *testing.T, s *Stack, name string) clockProbe {
 	t.Helper()
 	p := clockProbe{
-		okEP:    NewTimerEndpoint(t, TimerEndpointConfig{}),
-		retryEP: NewTimerEndpoint(t, TimerEndpointConfig{FailAttempts: 1}),
+		okEP:    s.NewEndpoint(EndpointConfig{}),
+		retryEP: s.NewEndpoint(EndpointConfig{FailAttempts: 1}),
 	}
 	var err error
-	p.okJob, err = s.CreateTimerJob(ctx, TimerJobSpec{Name: name + "-ok", URL: p.okEP.URL(), TimeoutSecs: 600})
+	p.okJob, err = s.CreateJobWith(ctx, JobSpec{Name: name + "-ok", TimeoutSecs: 600}, JobOptions{EndpointURL: p.okEP.URL()})
 	require.NoError(t, err)
 	return p
 }
@@ -65,12 +66,14 @@ func (p clockProbe) delayed(ctx context.Context, t *testing.T, s *Stack, prefix 
 	require.NoError(t, err)
 	require.Less(t, time.Now(), first, "scheduling took longer than the lead time")
 	require.NoError(t, waitUntil(ctx, first.Add(window)))
-	_, err = s.WaitFinished(ctx, nil, 2*time.Minute)
+	rep, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 	require.NoError(t, err)
+	assert.Empty(t, rep.Problems(), rep.String())
 	all, err := s.TimerWakes(ctx)
 	require.NoError(t, err)
 	var out []TimerWake
-	for _, w := range all {
+	for i := range all {
+		w := all[i]
 		if strings.HasPrefix(w.Key, prefix+"-") {
 			out = append(out, w)
 		}
@@ -82,21 +85,49 @@ func (p clockProbe) delayed(ctx context.Context, t *testing.T, s *Stack, prefix 
 // retryResult is what the retry timer did for a batch of runs whose first
 // attempt failed.
 type retryResult struct {
-	ids   []string
-	calls map[string][]TimerCall
-	runs  map[string]RunState
+	// report is the invariant report once every run was terminal.
+	report Report
+	ids    []string
+	calls  map[string][]Call
+	runs   map[string]RunState
 	// shifts is, per scheduled retry, how far its due time sits from the
-	// database clock: next_retry_at (stamped by the engine process that
-	// failed the attempt) minus scheduled_at (the database's NOW() in the
-	// same insert) minus the 1 s default delay. Jitter adds up to 200 ms.
+	// database clock: next_retry_at (the delay the engine process that
+	// failed the attempt computed, added to the database's now()) minus
+	// scheduled_at (the database's NOW() in the same insert) minus the 1 s default delay. Jitter adds up to 200 ms.
 	shifts []time.Duration
+	// shiftIDs names the run of each entry of shifts.
+	shiftIDs []string
 	// gaps is, per run, the time from the failed first answer to the second
 	// attempt's call, on the test's clock.
 	gaps []time.Duration
+	// gapIDs names the run of each entry of gaps.
+	gapIDs []string
 }
 
-// explain logs, for each listed run, its state, its calls, its retry rows,
-// and its lifecycle events.
+// without lists the ids that are not in skip.
+func without(ids, skip []string) []string {
+	var out []string
+	for _, id := range ids {
+		if !slices.Contains(skip, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (r retryResult) String() string {
+	var lowest time.Duration
+	if len(r.shifts) > 0 {
+		lowest = slices.Min(r.shifts)
+	}
+	return fmt.Sprintf("retries=%d due-time shift min=%s p50=%s max=%s; failed answer to retry call p50=%s max=%s",
+		len(r.shifts),
+		lowest.Round(time.Millisecond), Percentile(r.shifts, 50).Round(time.Millisecond), Percentile(r.shifts, 100).Round(time.Millisecond),
+		Percentile(r.gaps, 50).Round(time.Millisecond), Percentile(r.gaps, 100).Round(time.Millisecond))
+}
+
+// explain logs, for each listed run, its state, its calls, its attempts, and
+// its timeline.
 func (r retryResult) explain(ctx context.Context, t *testing.T, s *Stack, lines []string) {
 	t.Helper()
 	for _, line := range lines {
@@ -106,32 +137,31 @@ func (r retryResult) explain(ctx context.Context, t *testing.T, s *Stack, lines 
 			calls = append(calls, fmt.Sprintf("attempt=%d status=%d at=%s answered=%s", c.Attempt, c.Status, c.At.Format("15:04:05.000"), c.AnsweredAt.Format("15:04:05.000")))
 		}
 		rows, err := s.DB.Query(ctx, `
-			SELECT rt.attempt, rt.cleared, COALESCE(to_char(rt.next_retry_at, 'HH24:MI:SS.MS'), '-'), to_char(rt.scheduled_at, 'HH24:MI:SS.MS')
-			FROM job_retries rt WHERE rt.run_id = $1 ORDER BY rt.id`, id)
+			SELECT attempt_number, COALESCE(outcome, 'open'), to_char(started_at, 'HH24:MI:SS.MS'), COALESCE(to_char(finished_at, 'HH24:MI:SS.MS'), '-')
+			FROM run_attempts WHERE run_id = $1 ORDER BY attempt_number`, id)
 		require.NoError(t, err)
-		var retries []string
+		var attempts []string
 		for rows.Next() {
 			var attempt int
-			var cleared bool
-			var next, at string
-			require.NoError(t, rows.Scan(&attempt, &cleared, &next, &at))
-			retries = append(retries, fmt.Sprintf("attempt=%d cleared=%t next=%s written=%s", attempt, cleared, next, at))
+			var outcome, started, finished string
+			require.NoError(t, rows.Scan(&attempt, &outcome, &started, &finished))
+			attempts = append(attempts, fmt.Sprintf("attempt=%d outcome=%s started=%s finished=%s", attempt, outcome, started, finished))
 		}
 		rows.Close()
 		var events []string
 		erows, err := s.DB.Query(ctx, `
-			SELECT COALESCE(from_status, '-'), to_status, attempt, to_char(created_at, 'HH24:MI:SS.MS')
-			FROM job_run_lifecycle_events WHERE run_id = $1 ORDER BY id`, id)
+			SELECT COALESCE(data->>'from', '-'), data->>'to', (data->>'attempt')::int, to_char(created_at, 'HH24:MI:SS.MS'), COALESCE(data->>'next_retry_at', '-')
+			FROM run_events WHERE run_id = $1 AND type = 'state_changed' ORDER BY created_at, id`, id)
 		require.NoError(t, err)
 		for erows.Next() {
-			var from, to, at string
+			var from, to, at, retryAt string
 			var attempt int
-			require.NoError(t, erows.Scan(&from, &to, &attempt, &at))
-			events = append(events, fmt.Sprintf("%s>%s#%d@%s", from, to, attempt, at))
+			require.NoError(t, erows.Scan(&from, &to, &attempt, &at, &retryAt))
+			events = append(events, fmt.Sprintf("%s>%s#%d@%s retry_at=%s", from, to, attempt, at, retryAt))
 		}
 		erows.Close()
-		t.Logf("run %s ends %s attempt=%d; calls: %s; retries: %s; events: %s", id, r.runs[id].Status, r.runs[id].Attempt,
-			strings.Join(calls, ", "), strings.Join(retries, ", "), strings.Join(events, " "))
+		t.Logf("run %s ends %s attempt=%d; calls: %s; attempts: %s; events: %s", id, r.runs[id].Status, r.runs[id].Attempt,
+			strings.Join(calls, ", "), strings.Join(attempts, ", "), strings.Join(events, " "))
 	}
 }
 
@@ -168,28 +198,22 @@ func (r retryResult) lost() []string {
 	return out
 }
 
-// check asserts that no retry fired twice, the clock rows' bar, and logs
-// retries that never fired as a finding with each run's history: a retry
-// already due when it is written can be promoted before its requeue commits,
-// and the run then waits for its expiry.
+// check asserts that every run's retry fired exactly once and that every run
+// completed, and that the due-time and gap percentiles are over one sample per
+// retry: a percentile over only the retries that fired would pass while the
+// others never ran.
 func (r retryResult) check(ctx context.Context, t *testing.T, s *Stack, id string) {
 	t.Helper()
 	assert.Empty(t, r.duplicated(), "retries that fired more than once")
-	if lost := r.lost(); len(lost) > 0 {
+	lost := r.lost()
+	if len(lost) > 0 {
 		t.Logf("%s finding: %d of %d retries never fired", id, len(lost), len(r.ids))
 		r.explain(ctx, t, s, lost)
 	}
-}
-
-func (r retryResult) String() string {
-	var lowest time.Duration
-	if len(r.shifts) > 0 {
-		lowest = slices.Min(r.shifts)
-	}
-	return fmt.Sprintf("retries=%d due-time shift min=%s p50=%s max=%s; failed answer to retry call p50=%s max=%s",
-		len(r.shifts),
-		lowest.Round(time.Millisecond), Percentile(r.shifts, 50).Round(time.Millisecond), Percentile(r.shifts, 100).Round(time.Millisecond),
-		Percentile(r.gaps, 50).Round(time.Millisecond), Percentile(r.gaps, 100).Round(time.Millisecond))
+	assert.Empty(t, lost, "retries that never fired")
+	assert.Empty(t, without(r.ids, r.shiftIDs), "runs without a due-time sample")
+	assert.Empty(t, without(r.ids, r.gapIDs), "runs without a failed-answer-to-retry-call sample")
+	assert.Empty(t, r.report.Problems(), r.report.String())
 }
 
 // retries triggers n runs whose first attempt fails, waits until all are
@@ -199,24 +223,25 @@ func (r retryResult) String() string {
 // snooze the retries for a minute.
 func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix string, n int) retryResult {
 	t.Helper()
-	res := retryResult{}
+	var res retryResult
 	for i := range n {
 		key := fmt.Sprintf("%s-%03d", prefix, i)
-		jobID, err := s.CreateTimerJob(ctx, TimerJobSpec{Name: key, URL: p.retryEP.URL() + "/" + key})
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: key}, JobOptions{EndpointURL: p.retryEP.URL() + "/" + key})
 		require.NoError(t, err)
 		id, err := s.TriggerRun(ctx, jobID, key)
 		require.NoError(t, err)
 		res.ids = append(res.ids, id)
 	}
-	_, err := s.WaitFinished(ctx, nil, 2*time.Minute)
+	rep, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 	require.NoError(t, err)
+	res.report = rep
 	runs, err := s.Runs(ctx)
 	require.NoError(t, err)
 	res.runs = make(map[string]RunState)
 	for _, r := range runs {
 		res.runs[r.ID] = r
 	}
-	res.calls = callsByRun(p.retryEP.Arrivals())
+	res.calls = ByKey(p.retryEP.Calls())
 	for _, id := range res.ids {
 		var failedAt, retriedAt time.Time
 		for _, c := range res.calls[id] {
@@ -229,17 +254,21 @@ func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix 
 		}
 		if !failedAt.IsZero() && !retriedAt.IsZero() {
 			res.gaps = append(res.gaps, retriedAt.Sub(failedAt))
+			res.gapIDs = append(res.gapIDs, id)
 		}
 	}
 	rows, err := s.DB.Query(ctx, `
-		SELECT EXTRACT(EPOCH FROM (rt.next_retry_at - rt.scheduled_at))::float8
-		FROM job_retries rt
-		WHERE rt.run_id = ANY($1) AND NOT rt.cleared AND rt.attempt = 2`, res.ids)
+		SELECT run_id, EXTRACT(EPOCH FROM ((data->>'next_retry_at')::timestamptz - created_at))::float8
+		FROM run_events
+		WHERE run_id = ANY($1) AND type = 'state_changed' AND data->>'to' = 'queued'
+		  AND data ? 'next_retry_at' AND (data->>'attempt')::int = 2`, res.ids)
 	require.NoError(t, err)
 	defer rows.Close()
 	for rows.Next() {
+		var runID string
 		var secs float64
-		require.NoError(t, rows.Scan(&secs))
+		require.NoError(t, rows.Scan(&runID, &secs))
+		res.shiftIDs = append(res.shiftIDs, runID)
 		res.shifts = append(res.shifts, time.Duration(secs*float64(time.Second))-firstRetryDelay)
 	}
 	require.NoError(t, rows.Err())
@@ -248,11 +277,17 @@ func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix 
 
 // clockStack starts api, worker-1, and worker-2 from the clock binary, each
 // with its own clock at zero offset.
-func clockStack(ctx context.Context, t *testing.T) (*Stack, map[string]*Clock) {
+func clockStack(ctx context.Context, t *testing.T) (s *Stack, clocks map[string]*Clock) {
+	t.Helper()
+	return clockStackWith(ctx, t, clockLeaseEnv)
+}
+
+// clockStackWith is clockStack with the environment of every process.
+func clockStackWith(ctx context.Context, t *testing.T, env map[string]string) (s *Stack, clocks map[string]*Clock) {
 	t.Helper()
 	bin := ClockBinary(t)
-	s := Start(t, Config{Env: clockLeaseEnv})
-	clocks := make(map[string]*Clock)
+	s = Start(t, Config{Env: env})
+	clocks = make(map[string]*Clock)
 	for _, p := range s.Processes() {
 		c := NewClock(t)
 		clocks[p.Name()] = c
@@ -262,20 +297,27 @@ func clockStack(ctx context.Context, t *testing.T) (*Stack, map[string]*Clock) {
 	return s, clocks
 }
 
-// setClocks sets each named clock and returns a func that puts every clock
-// back to zero.
+// setClocks sets each named clock, waits until its process confirms it applied
+// the offset, and returns a func that puts every clock back to zero and waits
+// the same way.
+//
+//nolint:contextcheck,nolintlint // each clock change has its own deadline, also when restoring in cleanup
 func setClocks(t *testing.T, clocks map[string]*Clock, offsets map[string]time.Duration) func() {
 	t.Helper()
-	for name, d := range offsets {
-		require.NoError(t, clocks[name].Set(d))
+	apply := func(c *Clock, d time.Duration) {
+		t.Helper()
+		require.NoError(t, c.Set(d))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		require.NoError(t, c.WaitApplied(ctx))
 	}
-	// The processes read their offset file every 50 ms.
-	time.Sleep(200 * time.Millisecond)
+	for name, d := range offsets {
+		apply(clocks[name], d)
+	}
 	return func() {
 		for _, c := range clocks {
-			require.NoError(t, c.Set(0))
+			apply(c, 0)
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
 }
 
@@ -293,13 +335,14 @@ func absDuration(d time.Duration) time.Duration {
 // time.Now adds an offset the test sets live; monotonic time stays real, as
 // it does when an operating system steps its clock.
 //
-// Which clock decides what, in today's engine: a delayed run comes due when
+// Which clock decides what, in the engine: a delayed run comes due when
 // the database's NOW() passes its scheduled_at, and a claim's lease expires
 // when the database's NOW() passes its last heartbeat (also stamped with
-// NOW()) by STALE_THRESHOLD. A retry's due time is stamped by the engine
-// process that failed the attempt, from its own clock, and compared with the
-// database's NOW(); a run's expiry is stamped by the API process the same way.
-// DUR-Q1 decides the database clock for all of them.
+// NOW()) by STALE_THRESHOLD. A retry's due time and a run's expiry are
+// computed by the process that fails the attempt or takes the trigger, from its
+// own clock, as a delay from now; the store writes the delay added to the
+// database's NOW(), so a process clock that is off moves neither. DUR-Q1
+// decides the database clock for all of them.
 func TestEngineProcessClocks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -316,7 +359,7 @@ func TestEngineProcessClocks(t *testing.T) {
 		t.Logf("delayed: late p50=%s p99=%s max=%s", Percentile(late, 50).Round(time.Millisecond), Percentile(late, 99).Round(time.Millisecond), Percentile(late, 100).Round(time.Millisecond))
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
-		assert.Less(t, Percentile(late, 99), timerWakeBound, "delayed wake p99")
+		assert.Less(t, samplePercentile(t, late, len(wakes), 99, "delayed wake"), timerWakeBound, "delayed wake p99")
 
 		rr := p.retries(ctx, t, s, "skew5-retry", 20)
 		t.Logf("retry timer: %s", rr)
@@ -326,14 +369,20 @@ func TestEngineProcessClocks(t *testing.T) {
 		assert.Empty(t, inside.takenOverBeforeResume(), "runs of a +5 s process taken over inside the lease")
 		for _, id := range inside.ids {
 			assert.Len(t, inside.calls[id], 1, "calls for run %s inside the lease", id)
-			assert.Equal(t, domain.StatusCompleted, inside.runs[id].Status, "run %s", id)
+			assert.Equal(t, domain.RunStateCompleted, inside.runs[id].Status, "run %s", id)
 		}
+		assert.Empty(t, inside.report.Problems(), inside.report.String())
 		past := stall(ctx, t, s, p.okEP, p.okJob, "skew5-past", 5, w2, w1, clockPausePast, 3*time.Second, false)
 		assert.Len(t, past.takenOverBeforeResume(), 5, "runs of a -5 s process taken over past the lease")
 		for _, id := range past.ids {
 			assert.LessOrEqual(t, len(past.calls[id]), 2, "calls for run %s past the lease", id)
-			assert.True(t, past.runs[id].Status.IsTerminal(), "run %s ends %s", id, past.runs[id].Status)
+			assert.True(t, past.runs[id].Status.IsFinal(), "run %s ends %s", id, past.runs[id].Status)
 		}
+		// A process paused past its lease answers the call it made and the next
+		// owner calls again, so the endpoint legitimately has two effects for each
+		// of these runs: the report's repeated effects are not a finding here.
+		assert.Empty(t, past.report.NotFinished, "runs that never finished")
+		s.Exclude(past.ids...)
 	})
 
 	t.Run("DUR-093 a backward clock jump of one hour stalls no timer and fires none twice", func(t *testing.T) {
@@ -345,9 +394,11 @@ func TestEngineProcessClocks(t *testing.T) {
 		reset := setClocks(t, clocks, map[string]time.Duration{"worker-1": -time.Hour, "worker-2": -time.Hour})
 		defer reset()
 		rr := p.retries(ctx, t, s, "jump-retry", 20)
+		rr.check(ctx, t, s, "DUR-093")
 		require.NoError(t, waitUntil(ctx, first.Add(10*time.Second)))
-		_, err = s.WaitFinished(ctx, nil, 2*time.Minute)
+		finished, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 		require.NoError(t, err)
+		assert.Empty(t, finished.Problems(), finished.String())
 		all, err := s.TimerWakes(ctx)
 		require.NoError(t, err)
 		var wakes []TimerWake
@@ -360,14 +411,13 @@ func TestEngineProcessClocks(t *testing.T) {
 		t.Logf("delayed after the jump: late p50=%s p99=%s max=%s", Percentile(late, 50).Round(time.Millisecond), Percentile(late, 99).Round(time.Millisecond), Percentile(late, 100).Round(time.Millisecond))
 		t.Logf("retry timer after the jump: %s", rr)
 		if Percentile(rr.gaps, 50) < firstRetryDelay*8/10 {
-			t.Logf("DUR-093 finding: after a -1 h jump a retry fires as soon as it is scheduled (failed answer to retry call p50=%s) instead of after its 1 s delay: the due time comes from the process clock", Percentile(rr.gaps, 50).Round(time.Millisecond))
+			t.Errorf("DUR-093: after a -1 h jump a retry fires as soon as it is scheduled (failed answer to retry call p50=%s) instead of after its 1 s delay: the due time comes from the process clock", Percentile(rr.gaps, 50).Round(time.Millisecond))
 		}
 
 		require.Len(t, wakes, 300)
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
-		assert.Less(t, Percentile(late, 100), timerWakeBound, "latest delayed wake after the jump")
-		rr.check(ctx, t, s, "DUR-093")
+		assert.Less(t, samplePercentile(t, late, len(wakes), 100, "delayed wake after the jump"), timerWakeBound, "latest delayed wake after the jump")
 		assert.Less(t, Percentile(rr.gaps, 100), 5*time.Second, "slowest retry after the jump")
 	})
 
@@ -388,26 +438,27 @@ func TestEngineProcessClocks(t *testing.T) {
 		}
 		t.Logf("delayed: late p50=%s p99=%s max=%s (due time decided by the database clock)",
 			Percentile(late, 50).Round(time.Millisecond), Percentile(late, 99).Round(time.Millisecond), Percentile(late, 100).Round(time.Millisecond))
-		t.Logf("retry timer: %s; %d retries due on the +10 s clock, %d on the real clock (due time decided by the clock of the process that failed the attempt)", rr, slow, fast)
+		t.Logf("retry timer: %s; %d retries due 5 s or more late, %d on time (due time decided by the database clock)", rr, slow, fast)
 
 		assert.Empty(t, unwoken, "timers that never woke")
 		assert.Empty(t, firedMoreThanOnce(wakes), "timers promoted more than once")
-		assert.Less(t, Percentile(late, 99), timerWakeBound, "delayed wake p99")
+		assert.Less(t, samplePercentile(t, late, len(wakes), 99, "delayed wake"), timerWakeBound, "delayed wake p99")
 		rr.check(ctx, t, s, "DUR-094")
 	})
 
 	t.Run("DUR-095 expiry and due decisions use the database clock, not the engine process clock", func(t *testing.T) {
-		reset := setClocks(t, clocks, map[string]time.Duration{"worker-1": -time.Hour, "worker-2": -time.Hour, "api": -time.Hour})
+		reset := setClocks(t, clocks, map[string]time.Duration{"worker-1": -time.Hour, "worker-2": -time.Hour})
 		defer reset()
 		p := newClockProbe(ctx, t, s, "dbclock")
 
 		wakes := p.delayed(ctx, t, s, "dbclock", 100, 10*time.Second)
 		late, unwoken := lateness(wakes)
 		assert.Empty(t, unwoken, "timers that never woke")
-		assert.Less(t, Percentile(late, 100), timerWakeBound, "delayed wake on engine clocks 1 h behind the database")
+		assert.Less(t, samplePercentile(t, late, len(wakes), 100, "delayed wake"), timerWakeBound, "delayed wake on engine clocks 1 h behind the database")
 
 		inside := stall(ctx, t, s, p.okEP, p.okJob, "dbclock-inside", 5, w1, w2, clockPauseInside, 3*time.Second, false)
 		assert.Empty(t, inside.takenOverBeforeResume(), "runs taken over inside the lease on engine clocks 1 h behind the database")
+		assert.Empty(t, inside.report.Problems(), inside.report.String())
 
 		rr := p.retries(ctx, t, s, "dbclock-retry", 10)
 		t.Logf("retry timer: %s", rr)
@@ -415,6 +466,9 @@ func TestEngineProcessClocks(t *testing.T) {
 		require.NotEmpty(t, rr.shifts)
 		checkBar(t, "DUR-095", absDuration(Percentile(rr.shifts, 50)), timerWakeBound, "retry due time shift from the database clock with engine clocks at -1 h")
 
+		// The API clock is moved only now, so the runs above are made on a clock
+		// that is on time and the expiry of this last run is what it measures.
+		setClocks(t, clocks, map[string]time.Duration{"api": -time.Hour})
 		var expiryShift float64
 		var out struct {
 			ID string `json:"id"`
@@ -424,11 +478,12 @@ func TestEngineProcessClocks(t *testing.T) {
 		require.Contains(t, []int{200, 201}, status)
 		require.NoError(t, s.DB.QueryRow(ctx, `
 			SELECT EXTRACT(EPOCH FROM (expires_at - NOW() - interval '600 seconds'))::float8
-			FROM job_run_state WHERE run_id = $1`, out.ID).Scan(&expiryShift))
+			FROM runs WHERE id = $1`, out.ID).Scan(&expiryShift))
 		shift := time.Duration(expiryShift * float64(time.Second))
 		t.Logf("run expiry stamped by an API process at -1 h: expires_at sits %s from the database clock", shift.Round(time.Millisecond))
 		checkBar(t, "DUR-095", absDuration(shift), timerWakeBound, "run expiry shift from the database clock with the API clock at -1 h")
-		_, err = s.WaitFinished(ctx, nil, 2*time.Minute)
+		finished, err := s.WaitFinished(ctx, nil, 2*time.Minute)
 		require.NoError(t, err)
+		assert.Empty(t, finished.Problems(), finished.String())
 	})
 }

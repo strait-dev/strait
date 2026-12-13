@@ -1,0 +1,317 @@
+name: CI
+
+# One plan job decides what runs, and one job, ci-gate, reports the result: it is
+# the only check branch protection requires. The decision is code with tests
+# (apps/strait/cmd/ciplan); apps/strait/docs/contributing/ci.md explains the flow
+# and the labels.
+#
+# A run starts at most 30 jobs, every matrix leg of the called workflows counted,
+# and a pull request that asks for no suite at most 8. The planner refuses a plan
+# over that, and a test counts the jobs of these files.
+#
+# Some events start no work: a label that is not a ci: label, a draft change on a
+# pull request that is not the release one, and an edit that keeps the base
+# branch. A new base branch arrives as an edit only, and changes the merge commit
+# the checks ran on, so that edit runs them again. Such a run must not cancel the
+# run that is checking the commit, nor report a ci-gate of its own, because the
+# newest ci-gate of a commit is the one that counts. The same condition appears
+# four times below for that reason.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review, converted_to_draft, edited]
+  push:
+    branches: [master, v2]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Suite to run on this branch, on top of the fast checks
+        type: choice
+        default: none
+        options: [none, test, integration, e2e, crash, load, full]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}-${{ ((contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !startsWith(github.event.label.name, 'ci:')) || (contains(fromJSON('["ready_for_review","converted_to_draft"]'), github.event.action) && !startsWith(github.head_ref, 'release-please--')) || (github.event.action == 'edited' && !github.event.changes.base)) && github.run_id || 'checks' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# GitHub runs 20 jobs at once and, in practice, starts them in this order. A full
+# run has 23 after the plan, so the long suites come first, and three of the four
+# fast checks are the ones that wait for a runner.
+
+jobs:
+  plan:
+    if: ${{ !((contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !startsWith(github.event.label.name, 'ci:')) || (contains(fromJSON('["ready_for_review","converted_to_draft"]'), github.event.action) && !startsWith(github.head_ref, 'release-please--')) || (github.event.action == 'edited' && !github.event.changes.base)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # A pull request is checked out as its merge commit, so the first
+          # parent is enough to list what it changes.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+        with:
+          cache: none
+
+      - id: plan
+        name: Plan the run
+        working-directory: apps/strait
+        run: |
+          set -euo pipefail
+          timings=../../.github/test-timings.json
+          packages="$(go run ./cmd/ciplan integration-packages)"
+          mapfile -t packages <<<"$packages"
+          go run ./cmd/testtimings plan -suite integration -timings "$timings" -shards 2 -parallel 2 \
+            "${packages[@]}" >"$RUNNER_TEMP/integration.json"
+          # The race detector at least doubles the times, so it gets more shards.
+          go run ./cmd/testtimings plan -suite integration -timings "$timings" -shards 3 -parallel 2 \
+            "${packages[@]}" >"$RUNNER_TEMP/integration-race.json"
+
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # -z: without it git quotes a path with non-ASCII bytes, which then
+            # matches no prefix.
+            git diff --name-only --no-renames -z HEAD^1 HEAD >"$RUNNER_TEMP/changed.txt"
+            args+=(-changed "$RUNNER_TEMP/changed.txt")
+            # The head is the second parent of that merge. The two trees differ
+            # when the base has commits the head lacks.
+            merge_tree="$(git rev-parse 'HEAD^{tree}')"
+            head_tree="$(git rev-parse 'HEAD^2^{tree}')"
+            args+=(-merge-tree "$merge_tree" -head-tree "$head_tree")
+          fi
+          plan="$(go run ./cmd/ciplan plan -event "$GITHUB_EVENT_NAME" -payload "$GITHUB_EVENT_PATH" \
+            -integration "$RUNNER_TEMP/integration.json" \
+            -integration-race "$RUNNER_TEMP/integration-race.json" "${args[@]}")"
+          echo "plan=$plan" >>"$GITHUB_OUTPUT"
+          jq -r '"Planned: " + ([.run | to_entries[] | select(.value) | .key] | join(", "))' <<<"$plan" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Suites, run by a ci: label, a manual input or the release pull request.
+
+  crash:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['crash'] }}
+    uses: $/.github/workflows/crash.yml
+    with:
+      jobs: ${{ toJSON(fromJSON(needs.plan.outputs.plan).crash.jobs) }}
+      kills: ${{ fromJSON(needs.plan.outputs.plan).crash.kills }}
+      strict: ${{ fromJSON(needs.plan.outputs.plan).crash.strict }}
+      nightly: ${{ fromJSON(needs.plan.outputs.plan).crash.nightly }}
+
+  load:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['load'] }}
+    uses: $/.github/workflows/loadtest.yml
+    with:
+      e2e: ${{ fromJSON(needs.plan.outputs.plan).load.e2e }}
+
+  fuzz:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['fuzz'] }}
+    uses: $/.github/workflows/fuzz.yml
+    with:
+      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).fuzz) }}
+
+  e2e:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['e2e'] }}
+    uses: $/.github/workflows/e2e.yml
+
+  integration-race:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['integration-race'] }}
+    uses: $/.github/workflows/test.yml
+    with:
+      mode: integration
+      race: true
+      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).integration_race) }}
+
+  unit:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['unit'] }}
+    uses: $/.github/workflows/test.yml
+    with:
+      mode: unit
+
+  integration:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['integration'] }}
+    uses: $/.github/workflows/test.yml
+    with:
+      mode: integration
+      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).integration) }}
+
+  # Fast checks.
+
+  static:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['static'] }}
+    permissions:
+      contents: read
+      pull-requests: read # commitlint
+      actions: read # zizmor's online audits
+    uses: $/.github/workflows/static.yml
+    with:
+      checks: ${{ toJSON(fromJSON(needs.plan.outputs.plan).checks) }}
+    secrets:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
+  go-lint:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-lint'] }}
+    uses: $/.github/workflows/lint.yml
+    secrets:
+      V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }} # coveragecheck
+
+  go-security:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-security'] }}
+    uses: $/.github/workflows/security.yml
+
+  go-changed:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-changed'] }}
+    uses: $/.github/workflows/test.yml
+    with:
+      mode: changed
+      packages: ${{ fromJSON(needs.plan.outputs.plan).changed }}
+
+  # Pushes to master and v2 write the caches every other run restores.
+
+  cache:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['cache'] }}
+    name: cache (${{ matrix.flavor }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [default, race, integration, crash, fuzz]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - id: go
+        uses: $/.github/actions/setup-go
+        with:
+          cache: ${{ matrix.flavor }}
+
+      # -exec true compiles and links every test binary and runs none of them.
+      - name: Build everything the ${{ matrix.flavor }} jobs build
+        # A cache that exists is not written again, so there is nothing to build
+        # for. The default flavor also writes the modules.
+        if: ${{ steps.go.outputs.build-hit != 'true' || (matrix.flavor == 'default' && steps.go.outputs.mod-hit != 'true') }}
+        working-directory: apps/strait
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          FUZZ_SHARDS: ${{ toJSON(fromJSON(needs.plan.outputs.plan).fuzz) }}
+        run: |
+          set -euo pipefail
+          case "$FLAVOR" in
+            default)
+              # What the build and vet job and the static job build.
+              go build ./...
+              go build -tags=integration,longtest ./...
+              go build -tags=crash ./...
+              go build -tags=loadtest,integration ./...
+              go vet ./...
+              go vet -tags=loadtest,integration ./...
+              go vet -tags=integration,longtest ./...
+              go vet -tags=crash ./...
+              go test -exec true ./...
+              go test -tags=loadtest -exec true ./internal/loadtest/...
+              # The tools the static checks run from source.
+              go run mvdan.cc/gofumpt@v0.12.0 --version
+              go run github.com/bufbuild/buf/cmd/buf@v1.76.0 --version
+              GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/tools/cmd/deadcode@v0.54.0
+              ;;
+            race)
+              # -cover and the tag change what is compiled: the unit job adds
+              # the first and the integration race shards the second.
+              go test -race -cover -exec true ./...
+              go test -race -tags=integration -exec true ./...
+              ;;
+            integration) go test -tags=integration -exec true ./... ;;
+            crash)
+              go build -tags=crash ./...
+              go test -tags=crash -exec true ./internal/crash/...
+              # The clock tests build strait with a patched time package, which
+              # compiles most of the module again. The test binary builds it
+              # and runs no test.
+              STRAIT_CRASH_PREBUILD=1 go test -tags=crash -count=1 ./internal/crash/
+              ;;
+            fuzz)
+              TARGETS="$(jq -c '[.[].targets[]]' <<<"$FUZZ_SHARDS")" FUZZ_BUILD_ONLY=1 \
+                ../../.github/scripts/fuzz.sh
+              ;;
+          esac
+
+      - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        if: ${{ matrix.flavor == 'default' && steps.go.outputs.mod-hit != 'true' }}
+        with:
+          path: ${{ steps.go.outputs.mod-path }}
+          key: ${{ steps.go.outputs.mod-key }}
+
+      - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        if: ${{ steps.go.outputs.build-hit != 'true' }}
+        with:
+          path: ${{ steps.go.outputs.build-path }}
+          key: ${{ steps.go.outputs.build-key }}
+
+  ci-gate:
+    name: ${{ ((contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !startsWith(github.event.label.name, 'ci:')) || (contains(fromJSON('["ready_for_review","converted_to_draft"]'), github.event.action) && !startsWith(github.head_ref, 'release-please--')) || (github.event.action == 'edited' && !github.event.changes.base)) && 'ci-gate-ignored' || github.event_name == 'workflow_dispatch' && 'ci-gate-manual' || github.event_name == 'push' && 'ci-gate-push' || 'ci-gate' }}
+    needs:
+      - plan
+      - static
+      - go-lint
+      - go-security
+      - go-changed
+      - unit
+      - integration
+      - integration-race
+      - e2e
+      - crash
+      - load
+      - fuzz
+      - cache
+    # always(): a skipped required check counts as passed.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      IGNORED_EVENT: ${{ ((contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !startsWith(github.event.label.name, 'ci:')) || (contains(fromJSON('["ready_for_review","converted_to_draft"]'), github.event.action) && !startsWith(github.head_ref, 'release-please--')) || (github.event.action == 'edited' && !github.event.changes.base)) }}
+    steps:
+      # Every other event is checked, so a plan job that was skipped there fails
+      # the gate.
+      - if: ${{ always() && env.IGNORED_EVENT != 'true' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # ciplan imports the standard library only, so the gate needs no caches.
+      - if: ${{ always() && env.IGNORED_EVENT != 'true' }}
+        uses: $/.github/actions/setup-go
+        with:
+          cache: none
+          modules: "false"
+
+      - if: ${{ always() && env.IGNORED_EVENT != 'true' }}
+        name: Check every planned job
+        working-directory: apps/strait
+        env:
+          PLAN: ${{ needs.plan.outputs.plan }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: go run ./cmd/ciplan gate -plan "$PLAN" -needs "$NEEDS"
+
+      # This run reports ci-gate-ignored.
+      - if: ${{ env.IGNORED_EVENT == 'true' }}
+        run: echo "This event starts no checks; ci-gate keeps its last result."

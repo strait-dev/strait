@@ -16,18 +16,20 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
 	xhkdf "golang.org/x/crypto/hkdf"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestAuditExport_JSON_IncludesSignature(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			ev := &domain.AuditEvent{
 				ID: "ev-1", ProjectID: "proj-1", ActorID: "user-1", ActorType: "user",
 				Action: "job.created", ResourceType: "job", ResourceID: "job-1",
@@ -55,10 +57,11 @@ func TestAuditExport_JSON_IncludesSignature(t *testing.T) {
 func TestAuditExport_NoSigningKey_SkipsSignature(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{ID: "ev-1", ProjectID: "proj-1", CreatedAt: time.Now()})
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	// Build a server with an empty InternalSecret so signing is disabled.
@@ -73,10 +76,10 @@ func TestAuditExport_NoSigningKey_SkipsSignature(t *testing.T) {
 		SecretEncryptionKey: "some-encryption-key",
 	}
 	srv := NewServer(ServerDeps{Config: cfg, Store: ms})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	rawReq := httptest.NewRequest(http.MethodGet,
+	rawReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 		"/v1/audit-events/export?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z&format=ndjson", nil)
 	ctx := context.WithValue(rawReq.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxKeyResponseWriter, w)
@@ -94,11 +97,12 @@ func TestAuditExport_NoSigningKey_SkipsSignature(t *testing.T) {
 	require.Empty(t, sig)
 }
 
-func TestAuditExport_EnvironmentScopedKeyRejected(t *testing.T) {
+func TestAuditExport_EnvironmentScopedKeyRejected_REC098(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(context.Context, string, string, string, time.Time, time.Time, func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(context.Context, string, store.AuditStreamFilter, func(*domain.AuditEvent) error) error {
 			require.Fail(t,
 
 				"environment-scoped audit export must be rejected before streaming")
@@ -108,7 +112,7 @@ func TestAuditExport_EnvironmentScopedKeyRejected(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	w := httptest.NewRecorder()
-	rawReq := httptest.NewRequest(http.MethodGet,
+	rawReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 		"/v1/audit-events/export?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z&format=ndjson", nil)
 	ctx := context.WithValue(rawReq.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-staging")
@@ -125,12 +129,12 @@ func TestAuditExport_EnvironmentScopedKeyRejected(t *testing.T) {
 		t, err.Error(), "project-wide key")
 }
 
-func TestAuditExport_CreatesDurableAuditEventBeforeStreaming(t *testing.T) {
+func TestAuditExport_CreatesDurableAuditEventBeforeStreaming_REC096(t *testing.T) {
 	t.Parallel()
 
 	var auditCreated atomic.Bool
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			require.Equal(t, domain.AuditActionAuditExported,
 
 				ev.Action)
@@ -139,8 +143,9 @@ func TestAuditExport_CreatesDurableAuditEventBeforeStreaming(t *testing.T) {
 
 			auditCreated.Store(true)
 			return nil
-		},
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		}),
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			require.True(
 				t, auditCreated.
 					Load())
@@ -160,15 +165,16 @@ func TestAuditExport_CreatesDurableAuditEventBeforeStreaming(t *testing.T) {
 			Load())
 }
 
-func TestAuditExport_AuditWriteFailurePreventsStreaming(t *testing.T) {
+func TestAuditExport_AuditWriteFailurePreventsStreaming_REC097(t *testing.T) {
 	t.Parallel()
 
 	var streamCalled atomic.Bool
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return errors.New("audit store unavailable")
-		},
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, _ func(*domain.AuditEvent) error) error {
+		}),
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, _ func(*domain.AuditEvent) error) error {
 			streamCalled.Store(true)
 			return nil
 		},
@@ -185,12 +191,13 @@ func TestAuditExport_AuditWriteFailurePreventsStreaming(t *testing.T) {
 		Load())
 }
 
-func TestAuditExportCSV_EscapesFormulaCells(t *testing.T) {
+func TestAuditExportCSV_EscapesFormulaCells_REC102(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID:           "=ev-1",
 				ProjectID:    "+proj-1",
@@ -279,6 +286,8 @@ func TestSanitizeCSVCell_EscapesFormulaAfterLeadingWhitespace(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			require.Equal(t, tt.want, sanitizeCSVCell(tt.
 				value))
 		})
@@ -289,7 +298,8 @@ func TestAuditExport_SignatureVerifies(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			return fn(&domain.AuditEvent{
 				ID: "ev-1", ProjectID: "proj-1", ActorID: "user-1", ActorType: "user",
 				Action: "job.created", ResourceType: "job", ResourceID: "job-1",

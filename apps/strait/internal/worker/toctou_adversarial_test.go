@@ -3,8 +3,8 @@ package worker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -98,83 +98,6 @@ func TestTOCTOU_BackoffDelayStability(t *testing.T) {
 	}
 }
 
-// TestTOCTOU_CircuitBreakerHalfOpenTiming opens the circuit breaker, advances
-// past the open duration using a mock clock, and verifies that half-open
-// allows exactly one probe request before transitioning on success or failure.
-func TestTOCTOU_CircuitBreakerHalfOpenTiming(t *testing.T) {
-	t.Parallel()
-
-	openDuration := 100 * time.Millisecond
-	cb := NewCircuitBreaker(CircuitBreakerConfig{
-		FailureThreshold: 2,
-		OpenDuration:     openDuration,
-	})
-
-	// Trip the breaker.
-	cb.RecordFailure()
-	cb.RecordFailure()
-	require.Equal(t,
-		circuitOpen,
-		cb.
-			State())
-	require.False(t,
-		cb.Allow())
-
-	// Should not allow requests while open.
-
-	// Inject a mock clock that is past the open duration.
-	mockTime := time.Now().Add(openDuration + time.Millisecond)
-	cb.mu.Lock()
-	cb.now = func() time.Time { return mockTime }
-	cb.mu.Unlock()
-	require.True(t,
-		cb.Allow(),
-	)
-	require.Equal(t,
-		circuitHalfOpen,
-
-		cb.State())
-
-	// First Allow() after open duration should transition to half-open and allow.
-
-	// Record success to close the breaker.
-	cb.RecordSuccess()
-	require.Equal(t,
-		circuitClosed,
-		cb.
-			State())
-
-	// Verify re-opening from half-open on failure.
-	cb.RecordFailure()
-	cb.RecordFailure()
-	require.Equal(t,
-		circuitOpen,
-		cb.
-			State())
-
-	// Advance clock again past open duration.
-	mockTime2 := mockTime.Add(openDuration + time.Millisecond)
-	cb.mu.Lock()
-	cb.now = func() time.Time { return mockTime2 }
-	cb.mu.Unlock()
-	require.True(t,
-		cb.Allow(),
-	)
-	require.Equal(t,
-		circuitHalfOpen,
-
-		cb.State())
-
-	// Transition to half-open.
-
-	// Failure in half-open should reopen immediately.
-	cb.RecordFailure()
-	require.Equal(t,
-		circuitOpen,
-		cb.
-			State())
-}
-
 // TestTOCTOU_HealthScoreDecayTiming verifies that recording multiple consecutive
 // failures causes the EWMA-based health score components to decrease monotonically.
 func TestTOCTOU_HealthScoreDecayTiming(t *testing.T) {
@@ -232,7 +155,7 @@ func TestTOCTOU_PoisonPillThresholdBoundary(t *testing.T) {
 			}
 		}
 		metadata["_error_hash"] = hash
-		metadata["_error_hash_count"] = fmt.Sprintf("%d", count)
+		metadata["_error_hash_count"] = strconv.Itoa(count)
 
 		if count >= threshold {
 			poisonDetected = true
@@ -262,7 +185,7 @@ func TestTOCTOU_PoisonPillThresholdBoundary(t *testing.T) {
 			}
 		}
 		metadata2["_error_hash"] = hash
-		metadata2["_error_hash_count"] = fmt.Sprintf("%d", count)
+		metadata2["_error_hash_count"] = strconv.Itoa(count)
 		require.Less(t,
 			count, threshold,
 		)
@@ -367,66 +290,66 @@ func TestTOCTOU_BulkheadAcquireReleaseTiming(t *testing.T) {
 	// Verify active count.
 }
 
-// TestTOCTOU_ErrorClassificationStability verifies that classifyError returns
-// the same error class deterministically across 1000 invocations with no
+// TestTOCTOU_ErrorClassificationStability_DISP106 verifies that runFailureReason returns
+// the same reason deterministically across 1000 invocations with no
 // race conditions in the classification logic.
-func TestTOCTOU_ErrorClassificationStability(t *testing.T) {
+func TestTOCTOU_ErrorClassificationStability_DISP106(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
 		name     string
 		err      error
-		expected string
+		expected domain.FailureReason
 	}{
 		{
 			name:     "nil error",
 			err:      nil,
-			expected: domain.ErrorClassUnknown,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "deadline exceeded",
 			err:      context.DeadlineExceeded,
-			expected: domain.ErrorClassTimeout,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "context canceled",
 			err:      context.Canceled,
-			expected: domain.ErrorClassTransient,
+			expected: domain.FailureReasonSystemError,
 		},
 		{
 			name:     "rate limited endpoint",
 			err:      &domain.EndpointError{StatusCode: 429, Body: "too many requests"},
-			expected: domain.ErrorClassRateLimited,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "server error endpoint",
 			err:      &domain.EndpointError{StatusCode: 500, Body: "internal server error"},
-			expected: domain.ErrorClassServer,
+			expected: domain.FailureReasonJobError,
 		},
 		{
 			name:     "connection refused",
 			err:      errors.New("connection refused"),
-			expected: domain.ErrorClassConnection,
+			expected: domain.FailureReasonUnreachable,
 		},
 		{
 			name:     "oom error",
 			err:      errors.New("out of memory"),
-			expected: domain.ErrorClassOOM,
+			expected: domain.FailureReasonNonRetryable,
 		},
 		{
 			name:     "budget exceeded",
 			err:      errors.New("budget exceeded for project"),
-			expected: domain.ErrorClassBudget,
+			expected: domain.FailureReasonNonRetryable,
 		},
 		{
 			name:     "auth error",
 			err:      &domain.EndpointError{StatusCode: 401, Body: "unauthorized"},
-			expected: domain.ErrorClassAuth,
+			expected: domain.FailureReasonNonRetryable,
 		},
 		{
 			name:     "unknown error",
 			err:      errors.New("something unexpected happened"),
-			expected: domain.ErrorClassUnknown,
+			expected: domain.FailureReasonJobError,
 		},
 	}
 
@@ -434,14 +357,14 @@ func TestTOCTOU_ErrorClassificationStability(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			first := classifyError(tc.err)
+			first := runFailureReason(tc.err)
 			require.Equal(t,
 				tc.expected,
 				first,
 			)
 
 			for range 1000 {
-				got := classifyError(tc.err)
+				got := runFailureReason(tc.err)
 				require.Equal(t,
 					first, got,
 				)

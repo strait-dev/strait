@@ -3,11 +3,10 @@ package api
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -33,22 +32,21 @@ func (s *Server) handleGetAuditEvent(ctx context.Context, input *GetAuditEventIn
 	if err := requireProjectWideAuditAccess(ctx); err != nil {
 		return nil, err
 	}
-
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureAuditLogs, "Audit logs"); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
 		return nil, err
 	}
 
-	ev, err := s.store.GetAuditEvent(ctx, projectID, input.ID)
+	ev, err := s.auditStore().GetAuditEventScoped(ctx, scope, input.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrAuditEventNotFound) {
 			return nil, huma.Error404NotFound("audit event not found")
 		}
-		slog.Error("failed to get audit event", "project_id", projectID, "id", input.ID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to get audit event")
+		return nil, internalError("failed to get audit event", fmt.Errorf("audit event %s: %w", input.ID, err))
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionAuditSingleRead, "audit", ev.ID, map[string]any{
-		"target_id": ev.ID,
+		fieldTargetID: ev.ID,
 	})
 
 	return &GetAuditEventOutput{Body: ev}, nil

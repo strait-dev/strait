@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // TestGenerateDeviceCode_Format verifies that generateDeviceCode returns a
@@ -63,9 +63,9 @@ func TestGenerateUserCode_Format(t *testing.T) {
 		code, 8)
 }
 
-// TestGenerateUserCode_Alphabet verifies that all characters in the generated
+// TestGenerateUserCode_Alphabet_ACC073 verifies that all characters in the generated
 // user code belong to the allowed userCodeAlphabet.
-func TestGenerateUserCode_Alphabet(t *testing.T) {
+func TestGenerateUserCode_Alphabet_ACC073(t *testing.T) {
 	t.Parallel()
 
 	for range 1000 {
@@ -101,7 +101,7 @@ func TestDeviceToken_ExpiredCode(t *testing.T) {
 
 	body := `{"device_code":"abc123","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -135,7 +135,7 @@ func TestDeviceToken_AlreadyUsedCode(t *testing.T) {
 
 	body := `{"device_code":"abc123","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -163,7 +163,7 @@ func TestDeviceToken_InvalidGrantType(t *testing.T) {
 
 	body := `{"device_code":"abc123","grant_type":"authorization_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -186,7 +186,7 @@ func TestDeviceToken_EmptyDeviceCode(t *testing.T) {
 
 	body := `{"device_code":"","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)

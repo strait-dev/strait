@@ -5,13 +5,13 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 func TestCreateEventSource(t *testing.T) {
@@ -20,7 +20,7 @@ func TestCreateEventSource(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID:   "project-event-src-create",
+		ProjectID:   testutil.ID("project-event-src-create"),
 		Name:        "webhook-events",
 		Description: "Incoming webhooks",
 		Schema:      json.RawMessage(`{"type":"object"}`),
@@ -28,15 +28,13 @@ func TestCreateEventSource(t *testing.T) {
 	}
 	require.NoError(t, q.CreateEventSource(ctx,
 		src))
-	require.NotEqual(t, "",
-
-		src.ID)
+	require.NotEmpty(t, src.ID)
 	require.False(t, src.CreatedAt.
 		IsZero())
 	require.False(t, src.UpdatedAt.
 		IsZero())
 
-	got, err := q.GetEventSource(ctx, src.ID, src.ProjectID)
+	got, err := q.GetEventSourceScoped(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)
 	require.Equal(t, src.ID,
 
@@ -61,7 +59,6 @@ func TestCreateEventSource(t *testing.T) {
 
 		got.
 			Enabled)
-
 }
 
 func TestGetEventSource_NotFound(t *testing.T) {
@@ -69,11 +66,9 @@ func TestGetEventSource_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetEventSource(ctx, newID(), "project-not-found")
-	require.True(t, errors.Is(err, store.
-		ErrEventSourceNotFound,
-	))
-
+	_, err := q.GetEventSourceScoped(ctx, scopedProject(testutil.ID("project-not-found")), newID())
+	require.ErrorIs(t, err, store.
+		ErrEventSourceNotFound)
 }
 
 func TestGetEventSourceByName(t *testing.T) {
@@ -82,7 +77,7 @@ func TestGetEventSourceByName(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID:   "project-event-src-byname",
+		ProjectID:   testutil.ID("project-event-src-byname"),
 		Name:        "deploy-events",
 		Description: "Deployment events",
 		Enabled:     true,
@@ -90,12 +85,11 @@ func TestGetEventSourceByName(t *testing.T) {
 	require.NoError(t, q.CreateEventSource(ctx,
 		src))
 
-	got, err := q.GetEventSourceByName(ctx, src.ProjectID, src.Name)
+	got, err := q.GetEventSourceByNameScoped(ctx, scopedProject(src.ProjectID), src.Name)
 	require.NoError(t, err)
 	require.Equal(t, src.ID,
 
 		got.ID)
-
 }
 
 func TestListEventSources(t *testing.T) {
@@ -103,7 +97,7 @@ func TestListEventSources(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-event-src-list"
+	projectID := testutil.ID("project-event-src-list")
 
 	src1 := &domain.EventSource{
 		ProjectID: projectID,
@@ -121,7 +115,7 @@ func TestListEventSources(t *testing.T) {
 	require.NoError(t, q.CreateEventSource(ctx,
 		src2))
 
-	list, err := q.ListEventSources(ctx, projectID)
+	list, err := q.ListEventSourcesScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 	require.Equal(t, src2.ID,
@@ -134,7 +128,6 @@ func TestListEventSources(t *testing.T) {
 			ID)
 
 	// Ordered by created_at DESC: src2 first.
-
 }
 
 func TestUpdateEventSource(t *testing.T) {
@@ -143,7 +136,7 @@ func TestUpdateEventSource(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID:   "project-event-src-update",
+		ProjectID:   testutil.ID("project-event-src-update"),
 		Name:        "update-me",
 		Description: "Original desc",
 		Enabled:     true,
@@ -156,21 +149,18 @@ func TestUpdateEventSource(t *testing.T) {
 		src.ID, src.ProjectID,
 		map[string]any{
 			"description": "Updated desc",
-			"enabled":     false}))
+			"enabled":     false,
+		}))
 
-	got, err := q.GetEventSource(ctx, src.ID, src.ProjectID)
+	got, err := q.GetEventSourceScoped(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Updated desc",
 
 		got.Description,
 	)
-	require.Equal(t, false,
-
-		got.Enabled,
-	)
+	require.False(t, got.Enabled)
 	require.True(t, got.UpdatedAt.
 		After(originalUpdatedAt))
-
 }
 
 func TestDeleteEventSource(t *testing.T) {
@@ -179,7 +169,7 @@ func TestDeleteEventSource(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID: "project-event-src-delete",
+		ProjectID: testutil.ID("project-event-src-delete"),
 		Name:      "delete-me",
 		Enabled:   true,
 	}
@@ -189,11 +179,9 @@ func TestDeleteEventSource(t *testing.T) {
 		src.ID, src.ProjectID,
 	))
 
-	_, err := q.GetEventSource(ctx, src.ID, src.ProjectID)
-	require.True(t, errors.Is(err, store.
-		ErrEventSourceNotFound,
-	))
-
+	_, err := q.GetEventSourceScoped(ctx, scopedProject(src.ProjectID), src.ID)
+	require.ErrorIs(t, err, store.
+		ErrEventSourceNotFound)
 }
 
 func TestCreateEventSubscription(t *testing.T) {
@@ -202,7 +190,7 @@ func TestCreateEventSubscription(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID: "project-event-sub-create",
+		ProjectID: testutil.ID("project-event-sub-create"),
 		Name:      "sub-source",
 		Enabled:   true,
 	}
@@ -217,13 +205,11 @@ func TestCreateEventSubscription(t *testing.T) {
 		Enabled:    true,
 	}
 	require.NoError(t, q.CreateEventSubscription(ctx, sub))
-	require.NotEqual(t, "",
-
-		sub.ID)
+	require.NotEmpty(t, sub.ID)
 	require.False(t, sub.CreatedAt.
 		IsZero())
 
-	subs, err := q.ListEventSubscriptionsBySource(ctx, src.ID)
+	subs, err := q.ListEventSubscriptionsBySource(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)
 	require.Len(t, subs, 1)
 	require.Equal(t, sub.ID,
@@ -238,14 +224,11 @@ func TestCreateEventSubscription(t *testing.T) {
 
 		subs[0].TargetType,
 	)
-	require.Equal(t, true,
-		subs[0].Enabled,
-	)
+	require.True(t, subs[0].Enabled)
 	require.True(t, jsonEqual(subs[0].
 		FilterExpr,
 		json.RawMessage(`{"event":"push"}`)),
 	)
-
 }
 
 func TestDeleteEventSubscription(t *testing.T) {
@@ -254,7 +237,7 @@ func TestDeleteEventSubscription(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID: "project-event-sub-delete",
+		ProjectID: testutil.ID("project-event-sub-delete"),
 		Name:      "sub-delete-source",
 		Enabled:   true,
 	}
@@ -268,16 +251,14 @@ func TestDeleteEventSubscription(t *testing.T) {
 		Enabled:    true,
 	}
 	require.NoError(t, q.CreateEventSubscription(ctx, sub))
-	require.NoError(t, q.DeleteEventSubscription(ctx, sub.ID))
+	require.NoError(t, q.DeleteEventSubscription(ctx, scopedProject(src.ProjectID), sub.ID))
 
-	subs, err := q.ListEventSubscriptionsBySource(ctx, src.ID)
+	subs, err := q.ListEventSubscriptionsBySource(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)
-	require.Len(t, subs, 0)
+	require.Empty(t, subs)
 
 	// Deleting the same subscription again should return ErrEventSubscriptionNotFound.
-	err = q.DeleteEventSubscription(ctx, sub.ID)
-	require.True(t, errors.Is(err, store.
-		ErrEventSubscriptionNotFound,
-	))
-
+	err = q.DeleteEventSubscription(ctx, scopedProject(src.ProjectID), sub.ID)
+	require.ErrorIs(t, err, store.
+		ErrEventSubscriptionNotFound)
 }

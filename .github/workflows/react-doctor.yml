@@ -1,4 +1,4 @@
-# React Doctor — finds security, performance, correctness, accessibility,
+# React Doctor finds security, performance, correctness, accessibility,
 # bundle-size, and architecture issues in React codebases.
 #
 # Docs: https://www.react.doctor/ci
@@ -10,15 +10,14 @@ on:
   # Scans the PR's changed files and posts a sticky summary comment listing only the new issues introduced relative to the merge base of the target branch.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["apps/app/**", "packages/**", "doctor.config.ts", "package.json", "bun.lock"]
   # Scans `master` on every push to track the health-score trend and catch regressions that slipped past PR review.
   push:
     branches: ["master"]
+    paths: ["apps/app/**", "packages/**", "doctor.config.ts", "package.json", "bun.lock"]
 
 permissions:
   contents: read
-  pull-requests: write
-  issues: write
-  statuses: write
 
 # Cancels any in-flight scan for the same PR (or branch, on push) the moment a new commit arrives, so reviewers only ever see the latest run.
 concurrency:
@@ -28,6 +27,10 @@ concurrency:
 jobs:
   react-doctor:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # the summary and inline comments of a pull request
+      statuses: write # the commit status with the score
     steps:
       # fetch-depth: 0 gives React Doctor the full git history it needs to find the merge base with the target branch. Without it a shallow checkout has no merge base, so PR runs can't compare against the base and fall back to reporting every issue in the changed files (pre-existing ones included) instead of only the ones the PR introduced.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -36,19 +39,25 @@ jobs:
           persist-credentials: false
 
       - uses: millionco/react-doctor@f07ee37598360b7d761505afe6960f9fd2f93595 # v2.2.5
-        # Advisory by default: React Doctor reports findings on every PR — a
+        with:
+          # Pinned to 0.7.4, the last release whose JSON report uses schemaVersion 1 or 2.
+          # Action v2.2.5 (scripts/ensure-json-report.mjs) only accepts those two, so
+          # 0.7.5 and later (schemaVersion 3, including the current "latest" 0.9.23)
+          # are replaced by a failed-scan report and the check goes red. Move the pin
+          # when the action is upgraded to a release that reads schemaVersion 3.
+          version: "0.7.4"
+        # Advisory by default: React Doctor reports findings on every PR (a
         # sticky summary comment, inline review comments, and a commit status
-        # with the health score — but never fails the check, so it won't red-X
+        # with the health score), but never fails the check, so it won't red-X
         # a teammate's PR on day one. When your team trusts the signal, graduate
-        # the gate: uncomment the block below and set blocking to "error" (fail
+        # the gate: add the `blocking` input to the `with:` block above and set it to "error" (fail
         # on new error-severity findings) or "warning" (fail on any finding).
         # Full reference: https://www.react.doctor/ci
-        # with:
+        # Inputs you can add to the `with:` block above:
         #   blocking: error          # Gate level: "none" (advisory, the default) | "warning" | "error"
         #   scope: full              # On PRs, scan the whole project instead of just changed files
         #   comment: false           # Disable the sticky PR summary comment
         #   review-comments: false   # Disable inline review comments on changed lines
         #   commit-status: false     # Disable the commit status (score + counts, links to the run)
-        #   version: "0.4.0"         # Pin to a specific react-doctor version instead of "latest"
         #   directory: apps/web      # Scan a sub-directory (default: ".")
         #   project: "web,admin"     # In a monorepo, scan specific workspace project(s)

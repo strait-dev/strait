@@ -114,11 +114,13 @@ test.describe("Events and logs dashboard", () => {
         name: new RegExp(`Received ${escapeRegExp(eventKey)}`),
       })
     ).toBeVisible();
+    // The step logs when it starts waiting and again when the event resumes
+    // it, so the source cell appears once per entry.
     await expect(
-      logsRegion.getByRole("cell", { name: "workflow_step" })
+      logsRegion.getByRole("cell", { name: "workflow_step" }).first()
     ).toBeVisible();
     await expect(
-      logsRegion.getByRole("cell", { name: "event", exact: true })
+      logsRegion.getByRole("cell", { name: "event", exact: true }).first()
     ).toBeVisible();
   });
 });

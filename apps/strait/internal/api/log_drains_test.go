@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -8,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // handleCreateLogDrain.
 
-func TestHandleCreateLogDrain_Success(t *testing.T) {
+func TestHandleCreateLogDrain_Success_EVT183(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		CreateLogDrainFunc: func(_ context.Context, drain *domain.LogDrain) error {
@@ -50,7 +51,7 @@ func TestHandleCreateLogDrain_Success(t *testing.T) {
 		Name)
 }
 
-func TestHandleCreateLogDrain_InvalidBody(t *testing.T) {
+func TestHandleCreateLogDrain_InvalidBody_EVT184(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
@@ -128,7 +129,7 @@ func TestHandleGetLogDrain_Success(t *testing.T) {
 		ID)
 }
 
-func TestHandleGetLogDrain_NotFound(t *testing.T) {
+func TestHandleGetLogDrain_NotFound_EVT185(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetLogDrainFunc: func(_ context.Context, _, _ string) (*domain.LogDrain, error) {
@@ -297,13 +298,13 @@ func TestHandleLogDrain_AuthConfigRedactedOnList(t *testing.T) {
 
 // handleBulkReplayRuns.
 
-func TestHandleBulkReplayRuns_Success(t *testing.T) {
+func TestHandleBulkReplayRuns_Success_RUNS183(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusFailed, Payload: json.RawMessage(`{}`),
+				Status: domain.RunStateFailed, Payload: json.RawMessage(`{}`),
 				TriggeredBy: domain.TriggerManual, JobVersion: 1, JobVersionID: "jv-1",
 			}, nil
 		},
@@ -329,7 +330,7 @@ func TestHandleBulkReplayRuns_Success(t *testing.T) {
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Equal(t, 1, int(resp["replayed"].(float64)))
+	require.Equal(t, 1, int(mustBe[float64](t, resp["replayed"])))
 }
 
 func TestHandleBulkReplayRuns_NotReplayable(t *testing.T) {
@@ -338,7 +339,7 @@ func TestHandleBulkReplayRuns_NotReplayable(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusQueued,
+				Status: domain.RunStateQueued,
 			}, nil
 		},
 	}
@@ -353,18 +354,18 @@ func TestHandleBulkReplayRuns_NotReplayable(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 
-	results := resp["results"].([]any)
-	first := results[0].(map[string]any)
+	results := mustBe[[]any](t, resp["results"])
+	first := mustBe[map[string]any](t, results[0])
 	require.Equal(t, "skipped", first["status"])
 }
 
-func TestHandleBulkReplayRuns_NilJobReturnsItemFailure(t *testing.T) {
+func TestHandleBulkReplayRuns_NilJobReturnsItemFailure_RUNS184(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-missing", ProjectID: "proj-1",
-				Status: domain.StatusFailed, Payload: json.RawMessage(`{}`),
+				Status: domain.RunStateFailed, Payload: json.RawMessage(`{}`),
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -387,12 +388,12 @@ func TestHandleBulkReplayRuns_NilJobReturnsItemFailure(t *testing.T) {
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Equal(t, 0, int(resp["replayed"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["replayed"])))
 
-	results := resp["results"].([]any)
+	results := mustBe[[]any](t, resp["results"])
 	require.Len(t, results, 1)
 
-	result := results[0].(map[string]any)
+	result := mustBe[map[string]any](t, results[0])
 	require.Equal(t, "failed", result["status"])
 	require.Equal(t, "job not found or disabled", result["error"])
 }

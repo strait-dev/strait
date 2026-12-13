@@ -1,0 +1,72 @@
+{
+  "scenario": "c-fanout",
+  "binary": "master",
+  "round": 2,
+  "vcpu": 4,
+  "duration_secs": 26.694883638,
+  "accepted": 3,
+  "requests": 3,
+  "codes": {
+    "201": 3
+  },
+  "triggers_per_sec": 0,
+  "runs_completed": 3000,
+  "runs_not_completed": 0,
+  "completed_per_sec": 112.3810854799726,
+  "error_rate": 0,
+  "rate_429": 0,
+  "latencies": {
+    "child_start_spread": {
+      "n": 3,
+      "p50_ms": 7730.138712,
+      "p95_ms": 8061.501813,
+      "p99_ms": 8061.501813,
+      "max_ms": 8061.501813
+    },
+    "fan_out_total": {
+      "n": 3,
+      "p50_ms": 8766.747225,
+      "p95_ms": 8794.326285,
+      "p99_ms": 8794.326285,
+      "max_ms": 8794.326285
+    },
+    "last_child_to_join": {
+      "n": 3,
+      "p50_ms": 119.362892,
+      "p95_ms": 151.104393,
+      "p99_ms": 151.104393,
+      "max_ms": 151.104393
+    },
+    "root_to_first_child": {
+      "n": 3,
+      "p50_ms": 842.747173,
+      "p95_ms": 968.763259,
+      "p99_ms": 968.763259,
+      "max_ms": 968.763259
+    },
+    "trigger_to_start": {
+      "n": 3,
+      "p50_ms": 150.642255,
+      "p95_ms": 235.286568,
+      "p99_ms": 235.286568,
+      "max_ms": 235.286568
+    }
+  },
+  "values": {
+    "step_calls_unparsed": 0,
+    "steps_never_started": 0,
+    "steps_per_run": 1000
+  },
+  "statements_per_run": 78.99233333333333,
+  "commits_per_run": 24.043333333333333,
+  "wal_bytes_per_run": 20779.24,
+  "server_cpu_ms_per_run": 8.106666666666667,
+  "postgres_cpu_ms_per_run": 9.366898666666666,
+  "server_cpu_pct_of_one_core": 89.49782240309105,
+  "postgres_cpu_pct_of_one_core": 103.41081825704157,
+  "harness_cpu_pct_of_one_core": 1.3984034750482977,
+  "peak_connections": 48,
+  "avg_connections": 46.44444444444444,
+  "server_rss_mb": 139.33984375,
+  "duplicate_calls": 0
+}

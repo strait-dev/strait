@@ -12,21 +12,22 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-// TestWebhookResilience_ExactTimeoutBoundary verifies that a webhook endpoint
+// TestWebhookResilience_ExactTimeoutBoundary_EVT241 verifies that a webhook endpoint
 // sleeping for exactly the configured timeout duration triggers a client timeout.
-func TestWebhookResilience_ExactTimeoutBoundary(t *testing.T) {
+func TestWebhookResilience_ExactTimeoutBoundary_EVT241(t *testing.T) {
 	t.Parallel()
 
 	// The delivery worker uses a 5s timeout for first attempt.
@@ -70,9 +71,9 @@ func TestWebhookResilience_ExactTimeoutBoundary(t *testing.T) {
 		got.LastError, "http request:")
 }
 
-// TestWebhookResilience_PartialResponseHang verifies that an endpoint which
+// TestWebhookResilience_PartialResponseHang_EVT103 verifies that an endpoint which
 // writes one byte then hangs forever is handled by the client-side timeout.
-func TestWebhookResilience_PartialResponseHang(t *testing.T) {
+func TestWebhookResilience_PartialResponseHang_EVT103(t *testing.T) {
 	t.Parallel()
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,12 +128,12 @@ func TestWebhookResilience_PartialResponseHang(t *testing.T) {
 	// Either outcome is acceptable: delivered (got 200) or dead (timeout draining body).
 }
 
-// TestWebhookResilience_RedirectToLocalhost verifies that a 301 redirect
+// TestWebhookResilience_RedirectToLocalhost_EVT094 verifies that a 301 redirect
 // from the receiver is NOT followed. Following redirects would let a
 // receiver coerce the worker into hitting attacker-chosen URLs (SSRF
 // via redirect to 169.254.169.254, internal services, etc.), so the
 // worker treats any 3xx as a permanent delivery failure.
-func TestWebhookResilience_RedirectToLocalhost(t *testing.T) {
+func TestWebhookResilience_RedirectToLocalhost_EVT094(t *testing.T) {
 	t.Parallel()
 
 	var redirectTargetHits atomic.Int32
@@ -184,15 +185,15 @@ func TestWebhookResilience_RedirectToLocalhost(t *testing.T) {
 		LastError)
 }
 
-// TestWebhookResilience_ResponseBomb verifies that the delivery worker
+// TestWebhookResilience_ResponseBomb_EVT106 verifies that the delivery worker
 // caps response body reads to prevent memory exhaustion from large responses.
-func TestWebhookResilience_ResponseBomb(t *testing.T) {
+func TestWebhookResilience_ResponseBomb_EVT106(t *testing.T) {
 	t.Parallel()
 
 	// Serve 10 MB of zeros as the response body.
 	const bombSize = 10 * 1024 * 1024
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", fmt.Sprintf("%d", bombSize))
+		w.Header().Set("Content-Length", strconv.Itoa(bombSize))
 		w.WriteHeader(http.StatusOK)
 		// Write in chunks to avoid buffering the entire thing.
 		chunk := make([]byte, 32*1024)
@@ -238,9 +239,9 @@ func TestWebhookResilience_ResponseBomb(t *testing.T) {
 	// The delivery should succeed because the status code was 200.
 }
 
-// TestWebhookResilience_ConnectionCloseMidTransfer verifies that the worker
+// TestWebhookResilience_ConnectionCloseMidTransfer_EVT104 verifies that the worker
 // handles a server that closes the TCP connection mid-transfer gracefully.
-func TestWebhookResilience_ConnectionCloseMidTransfer(t *testing.T) {
+func TestWebhookResilience_ConnectionCloseMidTransfer_EVT104(t *testing.T) {
 	t.Parallel()
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -294,16 +295,16 @@ func TestWebhookResilience_ConnectionCloseMidTransfer(t *testing.T) {
 	// - dead (HTTP client detected the broken connection)
 }
 
-// TestWebhookResilience_ValidHTTPThenGarbage verifies that the worker handles
+// TestWebhookResilience_ValidHTTPThenGarbage_EVT105 verifies that the worker handles
 // an endpoint that writes valid HTTP headers followed by garbage bytes.
-func TestWebhookResilience_ValidHTTPThenGarbage(t *testing.T) {
+func TestWebhookResilience_ValidHTTPThenGarbage_EVT105(t *testing.T) {
 	var concWG conc.WaitGroup
 
 	// Use a raw TCP listener to send garbage after valid headers.
 	defer concWG.Wait()
 	t.Parallel()
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	defer ln.Close()
@@ -755,9 +756,9 @@ func TestWebhookResilience_ConcurrentDeliverySameEndpoint(t *testing.T) {
 	)
 }
 
-// TestWebhookResilience_SelfSignedTLS verifies that delivering to an endpoint
+// TestWebhookResilience_SelfSignedTLS_EVT108 verifies that delivering to an endpoint
 // with a self-signed TLS certificate is handled gracefully (TLS error, no panic).
-func TestWebhookResilience_SelfSignedTLS(t *testing.T) {
+func TestWebhookResilience_SelfSignedTLS_EVT108(t *testing.T) {
 	t.Parallel()
 
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

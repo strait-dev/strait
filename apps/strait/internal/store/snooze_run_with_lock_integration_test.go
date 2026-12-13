@@ -9,92 +9,81 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
-// TestSnoozeRunWithLock_HappyPath verifies a clean dequeued -> queued
+// TestSnoozeRunWithLock_HappyPath verifies a clean running -> queued
 // transition on a row that nobody else holds.
 func TestSnoozeRunWithLock_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-happy")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-happy"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.SnoozeRunWithLock(ctx, run.ID, domain.StatusDequeued, domain.StatusQueued, map[string]any{
-		"error":       "transient",
-		"error_class": "transient",
+	err := q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
+		"error": "transient",
 	})
 	require.NoError(t, err)
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		got.Status,
 	)
-
 }
 
-func TestSnoozeRunWithLock_RequeuesActiveClaimOverlay(t *testing.T) {
+// Snoozing a claimed run ends its claim: the next ready generation, no slot and
+// no open attempt. USE-066 backoff relies on the generation rising by one and on
+// the metadata of the move staying on the run.
+func TestSnoozeRunWithLock_RequeuesClaimedRun(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-active-claim")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-active-claim"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx, run))
+	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+	slots, open := runSlotsAndOpenAttempts(t, ctx, run.ID)
+	require.Equal(t, 1, slots)
+	require.Equal(t, 1, open)
 
 	var beforeGeneration int64
-	require.NoError(t, testDB.Pool.QueryRow(ctx, `
-		SELECT ready_generation
-		FROM job_run_state
-		WHERE run_id = $1`,
-		run.ID,
-	).Scan(&beforeGeneration))
-	started := time.Now().UTC().Add(-10 * time.Minute)
-	_, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-		VALUES ($1, $2, 1, $3)`,
-		run.ID, beforeGeneration, started,
-	)
-	require.NoError(t, err)
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT ready_generation FROM runs WHERE id = $1`, run.ID).Scan(&beforeGeneration))
 
-	err = q.SnoozeRunWithLock(ctx, run.ID, domain.StatusExecuting, domain.StatusQueued, map[string]any{
+	require.NoError(t, q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
 		"error":        nil,
-		"error_class":  nil,
 		"started_at":   nil,
 		"finished_at":  nil,
 		"heartbeat_at": nil,
-	})
-	require.NoError(t, err)
+		"metadata":     map[string]string{"admission_failures": "1"},
+	}))
 
-	var stateStatus domain.RunStatus
 	var afterGeneration int64
-	var activeClaims int
-	require.NoError(t, testDB.Pool.QueryRow(ctx, `
-		SELECT s.status, s.ready_generation,
-		       (SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = s.run_id)
-		FROM job_run_state s
-		WHERE s.run_id = $1`,
-		run.ID,
-	).Scan(&stateStatus, &afterGeneration, &activeClaims))
-	require.Equal(t, domain.StatusQueued, stateStatus)
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT ready_generation FROM runs WHERE id = $1`, run.ID).Scan(&afterGeneration))
 	require.Equal(t, beforeGeneration+1, afterGeneration)
-	require.Equal(t, 1, activeClaims)
+	slots, open = runSlotsAndOpenAttempts(t, ctx, run.ID)
+	require.Zero(t, slots)
+	require.Zero(t, open)
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.StatusQueued, got.Status)
+	require.Equal(t, domain.RunStateQueued, got.Status)
+	require.Equal(t, "1", got.Metadata["admission_failures"])
 }
 
 // TestSnoozeRunWithLock_RunNotFound verifies a missing row surfaces
@@ -104,11 +93,9 @@ func TestSnoozeRunWithLock_RunNotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.SnoozeRunWithLock(ctx, newID(), domain.StatusDequeued, domain.StatusQueued, nil)
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	err := q.SnoozeRunWithLock(ctx, newID(), domain.RunStateRunning, domain.RunStateQueued, nil)
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 // TestSnoozeRunWithLock_StatusConflictReturnsConflict verifies a row that
@@ -119,30 +106,28 @@ func TestSnoozeRunWithLock_StatusConflictReturnsConflict(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-conflict")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-conflict"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.SnoozeRunWithLock(ctx, run.ID, domain.StatusDequeued, domain.StatusQueued, nil)
-	require.True(t, errors.Is(err, store.
-		ErrRunConflict,
-	))
-
+	err := q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, nil)
+	require.ErrorIs(t, err, store.
+		ErrRunConflict)
 }
 
 // TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked verifies that when
 // another transaction holds the row, SnoozeRunWithLock returns ErrRunLocked
-// rather than blocking (the SELECT uses SKIP LOCKED) or erroring loudly.
+// rather than blocking (the SELECT uses NOWAIT) or erroring loudly.
 func TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-locked")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-locked"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -155,23 +140,20 @@ func TestSnoozeRunWithLock_LockedRowReturnsErrRunLocked(t *testing.T) {
 
 	var locked string
 	require.NoError(t, tx.QueryRow(ctx,
-		`SELECT run_id FROM job_run_state WHERE run_id = $1 FOR UPDATE`,
+		`SELECT id FROM runs WHERE id = $1 FOR UPDATE`,
 
 		run.ID).Scan(&locked))
 
-	snoozeErr := q.SnoozeRunWithLock(ctx, run.ID, domain.StatusDequeued, domain.StatusQueued, nil)
-	require.True(t, errors.Is(snoozeErr,
-		store.ErrRunLocked,
-	))
+	snoozeErr := q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, nil)
+	require.ErrorIs(t, snoozeErr, store.ErrRunLocked)
 
 	// Status must NOT have transitioned while the lock was held.
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDequeued,
+		RunStateRunning,
 		got.
 			Status)
-
 }
 
 // TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner is the regression
@@ -183,9 +165,9 @@ func TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-concurrent"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -197,7 +179,7 @@ func TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner(t *testing.T) {
 	for range n {
 		wg.Go(func() {
 			<-start
-			results <- q.SnoozeRunWithLock(ctx, run.ID, domain.StatusDequeued, domain.StatusQueued, nil)
+			results <- q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, nil)
 		})
 	}
 	close(start)
@@ -218,8 +200,8 @@ func TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner(t *testing.T) {
 			t.Logf("unexpected error: %v", err)
 		}
 	}
-	require.EqualValues(t, 1, winners)
-	require.EqualValues(t, 0, other)
+	require.Equal(t, 1, winners)
+	require.Equal(t, 0, other)
 	require.Equal(t, n-1,
 
 		locked+
@@ -228,28 +210,26 @@ func TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		got.Status,
 	)
-
 }
 
 // TestSnoozeRunWithLock_RacesWithCompletion simulates the original
-// production hazard: while the dispatcher is about to snooze a Dequeued
-// row, another tx flips the row to Executing (or Completed). The snooze
-// must observe ErrRunConflict and the terminal state must win.
+// production hazard: while the dispatcher is about to snooze a running
+// row, another tx completes it. Exactly one of the two moves wins.
 func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-race-completion")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-race-completion"))
 
 	const n = 10
 	runs := make([]*domain.JobRun, n)
 	for i := range n {
 		run := baseRun(job, newID())
-		run.Status = domain.StatusDequeued
+		run.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx,
 			run))
 
@@ -263,7 +243,7 @@ func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 	for _, run := range runs {
 		wg.Go(func() {
 			<-start
-			err := q.SnoozeRunWithLock(ctx, run.ID, domain.StatusDequeued, domain.StatusQueued, nil)
+			err := q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, nil)
 			if err == nil {
 				snoozeWins.Add(1)
 				return
@@ -274,19 +254,16 @@ func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 				!errors.Is(err,
 					store.ErrRunConflict,
 				))
-
 		})
 		wg.Go(func() {
 			<-start
-			err := q.UpdateRunStatus(ctx, run.ID, domain.StatusDequeued, domain.StatusExecuting, nil)
+			err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()})
 			if err == nil {
 				completionWins.Add(1)
 				return
 			}
-			assert.True(t, errors.Is(err, store.
-				ErrRunConflict,
-			))
-
+			assert.ErrorIs(t, err, store.
+				ErrRunConflict)
 		})
 	}
 	close(start)
@@ -303,11 +280,10 @@ func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, got.Status !=
 			domain.
-				StatusQueued &&
+				RunStateQueued &&
 			got.Status != domain.
-				StatusExecuting,
+				RunStateCompleted,
 		)
-
 	}
 }
 
@@ -320,13 +296,13 @@ func TestSnoozeRunWithLock_HighContention_NoDeadlock(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-snooze-lock-high-contention")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-snooze-lock-high-contention"))
 
 	const numRuns = 5
 	runs := make([]*domain.JobRun, numRuns)
 	for i := range numRuns {
 		run := baseRun(job, newID())
-		run.Status = domain.StatusDequeued
+		run.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx,
 			run))
 
@@ -342,9 +318,9 @@ func TestSnoozeRunWithLock_HighContention_NoDeadlock(t *testing.T) {
 		wg.Go(func() {
 			for time.Now().Before(deadline) {
 				run := runs[(w*7+int(time.Now().UnixNano()))%numRuns]
-				_ = q.SnoozeRunWithLock(ctx, run.ID, domain.StatusDequeued, domain.StatusQueued, nil)
+				_ = q.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, nil)
 				// Flip one back so contention persists.
-				_ = q.UpdateRunStatus(ctx, run.ID, domain.StatusQueued, domain.StatusDequeued, nil)
+				_ = q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil)
 			}
 		})
 	}
@@ -357,10 +333,9 @@ func TestSnoozeRunWithLock_HighContention_NoDeadlock(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, got.Status !=
 			domain.
-				StatusDequeued &&
+				RunStateRunning &&
 			got.Status !=
-				domain.StatusQueued,
+				domain.RunStateQueued,
 		)
-
 	}
 }

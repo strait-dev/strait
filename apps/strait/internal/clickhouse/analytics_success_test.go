@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 type scriptedQuery struct {
@@ -28,8 +28,15 @@ type scriptedQuery struct {
 	rowsErr error
 }
 
+// recordedStatement is one query the scripted driver received.
+type recordedStatement struct {
+	sql  string
+	args []driver.Value
+}
+
 type scriptedSQLState struct {
 	mu           sync.Mutex
+	statements   []recordedStatement
 	queries      []scriptedQuery
 	queryIndex   int
 	execErr      error
@@ -75,9 +82,15 @@ func (*scriptedConn) CheckNamedValue(*driver.NamedValue) error {
 	return nil
 }
 
-func (c *scriptedConn) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+func (c *scriptedConn) QueryContext(_ context.Context, statement string, args []driver.NamedValue) (driver.Rows, error) {
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
+
+	recorded := recordedStatement{sql: statement, args: make([]driver.Value, len(args))}
+	for i, a := range args {
+		recorded.args[i] = a.Value
+	}
+	c.state.statements = append(c.state.statements, recorded)
 
 	if c.state.queryIndex >= len(c.state.queries) {
 		return nil, fmt.Errorf("unexpected query %d", c.state.queryIndex+1)
@@ -191,14 +204,21 @@ type successfulPgHealthQuerier struct {
 	total  int
 	active int
 	depth  int
+
+	reported    []store.ReportedCostPoint
+	reportedErr error
 }
 
-func (q successfulPgHealthQuerier) CountJobs(context.Context, string) (int, int, error) {
+func (q successfulPgHealthQuerier) CountJobs(context.Context, string) (total, enabled int, err error) {
 	return q.total, q.active, nil
 }
 
 func (q successfulPgHealthQuerier) QueueDepth(context.Context, string) (int, error) {
 	return q.depth, nil
+}
+
+func (q successfulPgHealthQuerier) ReportedCostByPeriod(context.Context, string, time.Time, time.Time, bool) ([]store.ReportedCostPoint, error) {
+	return q.reported, q.reportedErr
 }
 
 func TestAnalyticsStore_GetPerformanceAnalyticsSuccess(t *testing.T) {
@@ -244,7 +264,7 @@ func TestAnalyticsStore_GetPerformanceAnalyticsSuccess(t *testing.T) {
 	}, got.HealthSummary)
 }
 
-func TestAnalyticsStore_GetCostAnalyticsSuccess(t *testing.T) {
+func TestAnalyticsStore_GetCostAnalyticsSuccess_INS002(t *testing.T) {
 	t.Parallel()
 
 	state := &scriptedSQLState{
@@ -269,7 +289,53 @@ func TestAnalyticsStore_GetCostAnalyticsSuccess(t *testing.T) {
 	}, got.ByJob[0])
 }
 
-func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {
+// Reported cost is not exported to ClickHouse, so it comes from Postgres and stays out of the
+// priced total. USE-061.
+func TestAnalyticsStore_GetCostAnalyticsReportedCost(t *testing.T) {
+	t.Parallel()
+	from, to := longRange()
+	costs := func(fallback successfulPgHealthQuerier) (*store.CostAnalytics, error) {
+		state := &scriptedSQLState{queries: []scriptedQuery{q(int64(1200), int64(3)), qRows()}}
+		return NewAnalyticsStore(newScriptedClient(t, state), fallback).GetCostAnalytics(context.Background(), "proj-1", from, to)
+	}
+
+	got, err := costs(successfulPgHealthQuerier{reported: []store.ReportedCostPoint{{MicroUSD: 50}, {MicroUSD: 5}}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(55), got.ReportedCostMicrousd)
+	assert.Equal(t, int64(1200), got.TotalSpendMicrousd)
+
+	boom := errors.New("boom")
+	_, err = costs(successfulPgHealthQuerier{reportedErr: boom})
+	require.ErrorIs(t, err, boom)
+}
+
+// A trend adds reported cost to its period and keeps a period that has nothing else, in
+// time order. USE-061.
+func TestAnalyticsStore_GetCostTrendsReportedCost(t *testing.T) {
+	t.Parallel()
+	from, to := longRange()
+	day := time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC)
+	trends := func(fallback successfulPgHealthQuerier) ([]store.CostTrendPoint, error) {
+		state := &scriptedSQLState{queries: []scriptedQuery{qRows(row(day, int64(100), int64(2)))}}
+		return NewAnalyticsStore(newScriptedClient(t, state), fallback).GetCostTrends(context.Background(), "proj-1", from, to)
+	}
+
+	got, err := trends(successfulPgHealthQuerier{reported: []store.ReportedCostPoint{
+		{Period: day.AddDate(0, 0, -1), MicroUSD: 7},
+		{Period: day, MicroUSD: 9},
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, []store.CostTrendPoint{
+		{Period: "2025-02-02T00:00:00Z", ReportedCostMicrousd: 7},
+		{Period: "2025-02-03T00:00:00Z", SpendMicrousd: 100, RunCount: 2, ReportedCostMicrousd: 9},
+	}, got)
+
+	boom := errors.New("boom")
+	_, err = trends(successfulPgHealthQuerier{reportedErr: boom})
+	require.ErrorIs(t, err, boom)
+}
+
+func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
 	t.Parallel()
 
 	period := time.Date(2025, 2, 3, 4, 0, 0, 0, time.UTC)
@@ -501,4 +567,22 @@ func TestPgHealthAdapter_QueryErrors(t *testing.T) {
 	_, err = adapter.QueueDepth(ctx, "proj-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "queue depth")
+}
+
+// A state change is not a failure reason, whatever its level: its message only
+// names the state the run moved to.
+func TestGetRunFailureReasonsLeavesOutStateChanges(t *testing.T) {
+	t.Parallel()
+
+	state := &scriptedSQLState{queries: []scriptedQuery{{
+		columns: []string{"message_class", "count", "last_seen", "example_run_id"},
+	}}}
+	s := NewAnalyticsStore(newScriptedClient(t, state), nil)
+	to := time.Now()
+
+	_, err := s.GetRunFailureReasons(context.Background(), "proj-1", to.Add(-time.Hour), to, 10)
+
+	require.NoError(t, err)
+	require.Len(t, state.statements, 1)
+	assert.Contains(t, state.statements[0].sql, "event_type != 'state_changed'")
 }

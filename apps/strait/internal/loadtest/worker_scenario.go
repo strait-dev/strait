@@ -15,12 +15,11 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
 
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc"
@@ -29,6 +28,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 // WorkerConfig holds all tunables for the worker-mode load test scenario.
@@ -59,7 +60,7 @@ type WorkerConfig struct {
 	SlotsPerWorker int
 
 	// FailRate is the fraction of dispatches that reply with Status="failed".
-	// Range: 0.0–1.0.  Default: 0.05
+	// Range: 0.0 to 1.0.  Default: 0.05
 	FailRate float64
 
 	// HMACSecret is the shared secret used to verify the X-Strait-Signature
@@ -142,7 +143,7 @@ func workerScenarioImpl(ctx context.Context, cfg WorkerConfig) (*WorkerScenarioR
 		dispatched atomic.Int64
 		succeeded  atomic.Int64
 		failed     atomic.Int64
-		errors     atomic.Int64
+		errCount   atomic.Int64
 	)
 
 	start := time.Now()
@@ -151,7 +152,7 @@ func workerScenarioImpl(ctx context.Context, cfg WorkerConfig) (*WorkerScenarioR
 	for i := range cfg.WorkerCount {
 		workerID := fmt.Sprintf("loadtest-worker-%04d", i)
 		wg.Add(1)
-		go runWorkerAndDone(ctx, cfg, workerID, &dispatched, &succeeded, &failed, &errors, &wg)
+		go runWorkerAndDone(ctx, cfg, workerID, &dispatched, &succeeded, &failed, &errCount, &wg)
 	}
 
 	wg.Wait()
@@ -167,7 +168,7 @@ func workerScenarioImpl(ctx context.Context, cfg WorkerConfig) (*WorkerScenarioR
 		Dispatched:    total,
 		Succeeded:     succeeded.Load(),
 		Failed:        failed.Load(),
-		Errors:        errors.Load(),
+		Errors:        errCount.Load(),
 		Duration:      elapsed,
 		ThroughputRPS: rps,
 	}, nil
@@ -178,11 +179,11 @@ func runWorkerAndDone(
 	ctx context.Context,
 	cfg WorkerConfig,
 	workerID string,
-	dispatched, succeeded, failed, errors *atomic.Int64,
+	dispatched, succeeded, failed, errCount *atomic.Int64,
 	wg *sync.WaitGroup,
 ) {
 	defer wg.Done()
-	runSimulatedWorker(ctx, cfg, workerID, dispatched, succeeded, failed, errors)
+	runSimulatedWorker(ctx, cfg, workerID, dispatched, succeeded, failed, errCount)
 }
 
 // runSimulatedWorker dials, registers, and processes tasks in a reconnect loop
@@ -192,7 +193,7 @@ func runSimulatedWorker(
 	ctx context.Context,
 	cfg WorkerConfig,
 	workerID string,
-	dispatched, succeeded, failed, errors *atomic.Int64,
+	dispatched, succeeded, failed, errCount *atomic.Int64,
 ) {
 	backoff := 250 * time.Millisecond
 
@@ -204,15 +205,15 @@ func runSimulatedWorker(
 		streamErr := connectAndStream(ctx, cfg, workerID, dispatched, succeeded, failed)
 		switch {
 		case streamErr == nil:
-			// Clean disconnect — either ctx was cancelled inside connectAndStream
+			// Clean disconnect: either ctx was cancelled inside connectAndStream
 			// or the server closed the stream gracefully (EOF). Exit the loop.
 			return
 		case ctx.Err() != nil:
 			// Our own cancellation raced with a stream error; treat as clean exit.
 			return
 		default:
-			// Transient error — reconnect with exponential backoff.
-			errors.Add(1)
+			// Transient error: reconnect with exponential backoff.
+			errCount.Add(1)
 			slog.Warn("worker stream error; reconnecting",
 				"worker_id", workerID,
 				"error", streamErr,
@@ -255,7 +256,7 @@ func connectAndStream(
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", cfg.GRPCAddr, err)
 	}
-	defer conn.Close() //nolint:errcheck
+	defer conn.Close()
 
 	client := workerv1.NewWorkerServiceClient(conn)
 
@@ -278,8 +279,8 @@ func connectAndStream(
 				WorkerId:       workerID,
 				Name:           "loadtest-worker",
 				Queues:         []string{cfg.QueueName},
-				SlotsTotal:     int32(cfg.SlotsPerWorker), //nolint:gosec
-				SlotsAvailable: int32(cfg.SlotsPerWorker), //nolint:gosec
+				SlotsTotal:     int32(cfg.SlotsPerWorker),
+				SlotsAvailable: int32(cfg.SlotsPerWorker),
 				SdkVersion:     "loadtest/1.0",
 				SdkLanguage:    "go",
 				Hostname:       "loadtest-host",
@@ -299,7 +300,7 @@ func connectAndStream(
 	// recvErr carries the first error from the recv goroutine.
 	recvErr := make(chan error, 1)
 
-	// Recv goroutine — must not call stream.Send().
+	// Recv goroutine: must not call stream.Send().
 	streamWG.Go(func() {
 		for {
 			msg, err := stream.Recv()
@@ -334,7 +335,7 @@ func connectAndStream(
 			if err := stream.Send(&workerv1.WorkerMessage{
 				Payload: &workerv1.WorkerMessage_Heartbeat{
 					Heartbeat: &workerv1.Heartbeat{
-						SlotsAvailable: int32(cfg.SlotsPerWorker), //nolint:gosec
+						SlotsAvailable: int32(cfg.SlotsPerWorker),
 						TimestampUnix:  time.Now().Unix(),
 					},
 				},
@@ -348,7 +349,7 @@ func connectAndStream(
 			}
 
 		case msg := <-inbound:
-			switch p := msg.Payload.(type) {
+			switch p := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
 				ta := p.TaskAssignment
 				dispatched.Add(1)
@@ -379,7 +380,7 @@ func connectAndStream(
 }
 
 // simulateTask simulates executing a dispatched task and returns the TaskResult message.
-// It sleeps for a random fraction (0.1–0.9) of the announced timeout (capped by
+// It sleeps for a random fraction (0.1 to 0.9) of the announced timeout (capped by
 // SimWorkMaxMs when set), then decides pass/fail based on FailRate.
 func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssignment) *workerv1.WorkerMessage {
 	timeoutSecs := ta.GetTimeoutSecs()
@@ -387,8 +388,8 @@ func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssign
 		timeoutSecs = 30
 	}
 
-	// Random work duration: 10%–90% of timeout, capped at 10s for load test sanity.
-	fraction := 0.1 + rand.Float64()*0.8 //nolint:gosec
+	// Random work duration: 10% to 90% of timeout, capped at 10s for load test sanity.
+	fraction := 0.1 + rand.Float64()*0.8
 	workDuration := time.Duration(float64(timeoutSecs) * fraction * float64(time.Second))
 	const defaultMaxWork = 10 * time.Second
 	maxWork := defaultMaxWork
@@ -403,18 +404,18 @@ func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssign
 
 	select {
 	case <-ctx.Done():
-		return taskResultMsg(ta.RunId, "failed", "context cancelled", time.Since(start))
+		return taskResultMsg(ta.GetRunId(), "failed", "context cancelled", time.Since(start))
 	case <-time.After(workDuration):
 	}
 
 	taskStatus := "success"
 	var errMsg string
-	if rand.Float64() < cfg.FailRate { //nolint:gosec
+	if rand.Float64() < cfg.FailRate {
 		taskStatus = "failed"
 		errMsg = "simulated failure (loadtest)"
 	}
 
-	return taskResultMsg(ta.RunId, taskStatus, errMsg, time.Since(start))
+	return taskResultMsg(ta.GetRunId(), taskStatus, errMsg, time.Since(start))
 }
 
 // taskResultMsg builds a WorkerMessage wrapping a TaskResult.
@@ -444,11 +445,8 @@ func isStreamClosedErr(err error) bool {
 	if !ok {
 		return false
 	}
-	switch s.Code() { //nolint:exhaustive // only clean terminal codes should bypass reconnect
-	case codes.OK:
-		return true
-	}
-	return false
+	// Only a clean end of the stream bypasses the reconnect.
+	return s.Code() == codes.OK
 }
 
 const (
@@ -506,8 +504,8 @@ func VerifyStraitDispatchSignature(secret string, body []byte, r *http.Request) 
 // SignStraitDispatch produces Strait dispatch signature header values for the
 // given body. The returned values must be sent as X-Strait-Timestamp and
 // X-Strait-Signature respectively.
-func SignStraitDispatch(secret string, body []byte) (string, string) {
-	ts := fmt.Sprintf("%d", time.Now().Unix())
+func SignStraitDispatch(secret string, body []byte) (timestamp, signature string) {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	payload := append([]byte(ts+"."), body...)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(payload)

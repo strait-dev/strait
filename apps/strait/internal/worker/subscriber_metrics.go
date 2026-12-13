@@ -2,12 +2,13 @@ package worker
 
 import (
 	"context"
-
-	"strait/internal/domain"
-	"strait/internal/telemetry"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 // MetricsSubscriber records run lifecycle metrics from events.
@@ -19,8 +20,8 @@ func MetricsSubscriber(m *telemetry.Metrics) RunEventSubscriber {
 		))
 
 		if event.ExecTrace != nil {
-			m.ExecutionTraceDispatch.Record(ctx, float64(event.ExecTrace.DispatchMs))
-			m.ExecutionTraceQueueWait.Record(ctx, float64(event.ExecTrace.QueueWaitMs))
+			m.ExecutionTraceDispatch.Record(ctx, millisecondsToSeconds(event.ExecTrace.DispatchMs))
+			m.ExecutionTraceQueueWait.Record(ctx, millisecondsToSeconds(event.ExecTrace.QueueWaitMs))
 		}
 
 		if event.Type == EventSnoozed {
@@ -31,9 +32,13 @@ func MetricsSubscriber(m *telemetry.Metrics) RunEventSubscriber {
 			recordTerminalMetrics(ctx, m, event)
 		}
 
-		// Latency anomaly detection stays in handleSuccess — it requires a
+		// Latency anomaly detection stays in handleSuccess: it requires a
 		// DB call (GetJobHealthStats) that events intentionally don't carry.
 	}
+}
+
+func millisecondsToSeconds(ms int64) float64 {
+	return (time.Duration(ms) * time.Millisecond).Seconds()
 }
 
 // recordTerminalMetrics emits duration and queue-lag metrics for a run that has
@@ -47,16 +52,12 @@ func recordTerminalMetrics(ctx context.Context, m *telemetry.Metrics, event RunL
 			statusAttr := attribute.String("status", string(event.ToStatus))
 			m.RunDuration.Record(ctx, dur, metric.WithAttributes(
 				statusAttr,
-				attribute.String("project_id", run.ProjectID),
 			))
 
-			// Per-tenant job duration tagged with execution mode for cost attribution.
-			// Guard on non-empty ProjectID — recording project_id="" creates a
-			// cardinality-polluting catch-all series with no actionable owner.
+			// Job duration split by execution mode.
 			if run.ProjectID != "" {
 				m.JobDuration.Record(ctx, dur, metric.WithAttributes(
 					statusAttr,
-					attribute.String("project_id", run.ProjectID),
 					attribute.String("tier", executionModeTier(event)),
 				))
 			}
@@ -73,11 +74,9 @@ func recordTerminalMetrics(ctx context.Context, m *telemetry.Metrics, event RunL
 		}
 	}
 
-	// Per-tenant queue lag: time the run waited before execution began.
+	// Queue lag: time the run waited before execution began.
 	if event.QueueWait > 0 && run.ProjectID != "" {
-		m.QueueLag.Record(ctx, event.QueueWait.Seconds(), metric.WithAttributes(
-			attribute.String("project_id", run.ProjectID),
-		))
+		m.QueueLag.Record(ctx, event.QueueWait.Seconds(), metric.WithAttributes())
 	}
 }
 
@@ -90,6 +89,6 @@ func executionModeTier(event RunLifecycleEvent) string {
 	return "unknown"
 }
 
-func isTerminalStatus(s domain.RunStatus) bool {
-	return s.IsTerminal()
+func isTerminalStatus(s domain.RunStateName) bool {
+	return s.IsFinal()
 }

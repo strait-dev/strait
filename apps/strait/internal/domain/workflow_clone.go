@@ -13,6 +13,7 @@ func CloneWorkflowSteps(steps []WorkflowStep) []WorkflowStep {
 		out[i].Payload = append([]byte(nil), steps[i].Payload...)
 		out[i].ApprovalApprovers = append([]string(nil), steps[i].ApprovalApprovers...)
 		out[i].StageNotifications = append([]byte(nil), steps[i].StageNotifications...)
+		out[i].EventFilterExpr = append([]byte(nil), steps[i].EventFilterExpr...)
 	}
 	return out
 }

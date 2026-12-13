@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestRespondError_AlwaysAPIError verifies respondError emits the canonical
+// TestRespondError_AlwaysAPIError_REST081 verifies respondError emits the canonical
 // {error: APIError, request_id?} envelope for every supported input shape.
 // The "error" field is never a bare string.
-func TestRespondError_AlwaysAPIError(t *testing.T) {
+func TestRespondError_AlwaysAPIError_REST081(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {

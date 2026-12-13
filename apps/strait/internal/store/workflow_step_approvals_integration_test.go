@@ -9,21 +9,21 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
-func TestUpdateWorkflowStepApproval(t *testing.T) {
+func TestUpdateWorkflowStepApproval_PIPE114(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-update-approval", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-update-approval"), domain.StepPending)
 
 	approval := &domain.WorkflowStepApproval{
 		ID:                newID(),
@@ -56,15 +56,14 @@ func TestUpdateWorkflowStepApproval(t *testing.T) {
 	// Not found.
 	err = q.UpdateWorkflowStepApproval(ctx, newID(), "approved", "user-a", &now, "")
 	require.Error(t, err)
-
 }
 
-func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
+func TestUpdateWorkflowStepApproval_RejectsStaleDecision_APPR026_PIPE118(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-update-approval-stale", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-update-approval-stale"), domain.StepPending)
 
 	approval := &domain.WorkflowStepApproval{
 		ID:                newID(),
@@ -85,9 +84,8 @@ func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
 	))
 
 	err := q.UpdateWorkflowStepApproval(ctx, approval.ID, domain.ApprovalStatusRejected, "user-b", &now, "late rejection")
-	require.True(t, errors.Is(err, store.
-		ErrRunConflict,
-	))
+	require.ErrorIs(t, err, store.
+		ErrRunConflict)
 
 	got, err := q.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
 	require.NoError(t, err)
@@ -100,15 +98,14 @@ func TestUpdateWorkflowStepApproval_RejectsStaleDecision(t *testing.T) {
 
 		got.ApprovedBy,
 	)
-
 }
 
-func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing.T) {
+func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner_APPR027(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-update-approval-race", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-update-approval-race"), domain.StepPending)
 
 	approval := &domain.WorkflowStepApproval{
 		ID:                newID(),
@@ -125,7 +122,6 @@ func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing
 	var conflicts int64
 	var wg conc.WaitGroup
 	for i := range contenders {
-		i := i
 		wg.Go(func() {
 			now := time.Now().UTC()
 			err := q.UpdateWorkflowStepApproval(ctx, approval.ID, domain.ApprovalStatusApproved, "user-"+newID(), &now, "")
@@ -152,15 +148,14 @@ func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner(t *testing
 
 		got.Status,
 	)
-
 }
 
-func TestListApprovalsPastReminderPoint(t *testing.T) {
+func TestListApprovalsPastReminderPoint_PIPE122(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-approvals-reminder", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-approvals-reminder"), domain.StepPending)
 
 	// Create an approval that is past the 50% reminder point.
 	requestedAt := time.Now().UTC().Add(-30 * time.Minute)
@@ -184,15 +179,14 @@ func TestListApprovalsPastReminderPoint(t *testing.T) {
 	require.Equal(t, approval.
 		ID, approvals[0].ID,
 	)
-
 }
 
-func TestGetApprovalStats(t *testing.T) {
+func TestGetApprovalStats_PIPE124(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-approval-stats"
+	projectID := testutil.ID("project-approval-stats")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -222,22 +216,21 @@ func TestGetApprovalStats(t *testing.T) {
 
 	from := now.Add(-1 * time.Hour)
 	to := now.Add(1 * time.Hour)
-	stats, err := q.GetApprovalStats(ctx, projectID, from, to)
+	stats, err := q.GetApprovalStatsScoped(ctx, scopedProject(projectID), from, to)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		TotalRequested,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		TotalPending,
 	)
 
 	// Empty range.
-	emptyStats, err := q.GetApprovalStats(ctx, projectID, now.Add(-2*time.Hour), now.Add(-1*time.Hour))
+	emptyStats, err := q.GetApprovalStatsScoped(ctx, scopedProject(projectID), now.Add(-2*time.Hour), now.Add(-1*time.Hour))
 	require.NoError(t, err)
-	require.EqualValues(t, 0, emptyStats.
+	require.Equal(t, 0, emptyStats.
 		TotalRequested,
 	)
-
 }
 
 func TestGetStepRunByWorkflowRunAndRef_LookupAndNotFound(t *testing.T) {
@@ -245,7 +238,7 @@ func TestGetStepRunByWorkflowRunAndRef_LookupAndNotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-step-run-by-ref", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-step-run-by-ref"), domain.StepPending)
 
 	got, err := q.GetStepRunByWorkflowRunAndRef(ctx, wfRun.ID, stepRun.StepRef)
 	require.NoError(t, err)
@@ -255,8 +248,7 @@ func TestGetStepRunByWorkflowRunAndRef_LookupAndNotFound(t *testing.T) {
 
 	// Not found.
 	_, err = q.GetStepRunByWorkflowRunAndRef(ctx, wfRun.ID, "nonexistent-ref")
-	require.Error(t, err)
-
+	require.ErrorIs(t, err, store.ErrWorkflowStepRunNotFound)
 }
 
 func TestGetWorkflowStepApprovalByStepRunID_NotFound(t *testing.T) {
@@ -267,38 +259,6 @@ func TestGetWorkflowStepApprovalByStepRunID_NotFound(t *testing.T) {
 	got, err := q.GetWorkflowStepApprovalByStepRunID(ctx, newID())
 	require.NoError(t, err)
 	require.Nil(t, got)
-
-}
-
-func TestListExpiredWorkflowStepApprovals_Integration(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-expired-approvals", domain.StepPending)
-
-	// Already expired.
-	expired := time.Now().UTC().Add(-1 * time.Minute)
-	approval := &domain.WorkflowStepApproval{
-		ID:                newID(),
-		WorkflowRunID:     wfRun.ID,
-		WorkflowStepRunID: stepRun.ID,
-		Approvers:         []string{"user-a"},
-		Status:            "pending",
-		RequestedAt:       time.Now().UTC().Add(-10 * time.Minute),
-		ExpiresAt:         &expired,
-	}
-	require.NoError(t, q.CreateWorkflowStepApproval(ctx, approval))
-
-	approvals, err := q.ListExpiredWorkflowStepApprovals(ctx)
-	require.NoError(t, err)
-	require.Len(t, approvals,
-
-		1)
-	require.Equal(t, approval.
-		ID, approvals[0].ID,
-	)
-
 }
 
 // mustCreateWorkflowStepFixtureApproval helper is intentionally not added;

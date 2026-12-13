@@ -16,6 +16,7 @@ import {
 } from "@strait/ui/components/tabs";
 import { useState } from "react";
 import { ArrowUpRightIcon, CheckCircleIcon, PlusIcon } from "@/lib/icons";
+import { DOCS_URL } from "@/lib/project-links";
 import type { AuthUser } from "@/routes/__root";
 import CreateProjectDialog from "../project/create-project-dialog";
 
@@ -207,11 +208,7 @@ export const GettingStarted = ({ user }: Props) => {
 
       {/* Docs link */}
       <div className="flex justify-center pb-4">
-        <a
-          href="https://docs.strait.dev"
-          rel="noopener noreferrer"
-          target="_blank"
-        >
+        <a href={DOCS_URL} rel="noopener noreferrer" target="_blank">
           <Button variant="outline">
             Read the full documentation
             <HugeiconsIcon className="size-4" icon={ArrowUpRightIcon} />

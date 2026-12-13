@@ -1,4 +1,4 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
@@ -6,11 +6,6 @@ package loadtest
 // DUR-008) measure today's engine end to end: the real strait binary in `all`
 // mode against this package's Postgres and Redis containers, dispatching HTTP
 // runs to a local endpoint that records when each run is first called.
-//
-// Sequin is replaced by a fake that reports a healthy consumer and returns
-// empty batches. CDC only feeds the dashboard path (LOAD-008, P3), so the run
-// path measured here is unchanged, but the CDC consumer's CPU cost is not in
-// these numbers.
 //
 // Tiers: LOADTEST_TIER=quick (default, for pushes that touch the engine) or
 // full (nightly and the recorded baseline). Environment variables named
@@ -33,6 +28,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,12 +38,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 const (
 	p0InternalSecret   = "p0-baseline-internal-secret-32-chars-min"
 	p0JWTSigningKey    = "p0-baseline-jwt-signing-key-32-chars-min"
-	p0SequinConsumer   = "strait-cdc"
 	p0ServerEnvPrefix  = "LOADTEST_SERVER_"
 	p0HealthTimeout    = 90 * time.Second
 	p0ShutdownTimeout  = 20 * time.Second
@@ -121,7 +118,7 @@ func p0TierFromEnv() p0Tier {
 	}
 }
 
-// p0Stack is one running strait server plus its fake Sequin and the endpoint
+// p0Stack is one running strait server plus the endpoint
 // that records run starts.
 type p0Stack struct {
 	URL       string
@@ -155,6 +152,7 @@ func p0ServerBinary(t *testing.T) string {
 			p0BinaryPath = bin
 			return
 		}
+		//nolint:usetesting // the binary is shared by every test of the run, and TestMain removes it
 		dir, err := os.MkdirTemp("", "strait-p0-bin-")
 		if err != nil {
 			p0BinaryErr = fmt.Errorf("create binary dir: %w", err)
@@ -162,7 +160,7 @@ func p0ServerBinary(t *testing.T) string {
 		}
 		p0BinaryDir = dir
 		p0BinaryPath = filepath.Join(dir, "strait")
-		cmd := exec.Command("go", "build", "-o", p0BinaryPath, "./cmd/strait")
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", p0BinaryPath, "./cmd/strait")
 		cmd.Dir = filepath.Join("..", "..")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -181,9 +179,6 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 	mustClean(t)
 	bin := p0ServerBinary(t)
 
-	sequin := httptest.NewServer(fakeSequinHandler())
-	t.Cleanup(sequin.Close)
-
 	recorder := newStartRecorder(t)
 
 	port := freeTCPPort(t)
@@ -191,8 +186,10 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 	logFile, err := os.Create(logPath)
 	require.NoError(t, err)
 
-	cmd := exec.Command(bin)
-	cmd.Env = p0ServerEnv(port, sequin.URL, extraEnv...)
+	// The test's cleanup stops the server gracefully; a context that ended
+	// with the test would kill it first.
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), bin)
+	cmd.Env = p0ServerEnv(port, extraEnv...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	require.NoError(t, cmd.Start())
@@ -221,7 +218,7 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 
 	stack := &p0Stack{
 		URL:       fmt.Sprintf("http://127.0.0.1:%d", port),
-		ProjectID: "proj-p0-" + newID(),
+		ProjectID: testutil.ID("proj-p0-" + newID()),
 		Endpoint:  recorder,
 		client: &http.Client{
 			Timeout:   p0AttackTimeout,
@@ -246,10 +243,10 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 	}
 }
 
-func p0ServerEnv(port int, sequinURL string, extraEnv ...map[string]string) []string {
+func p0ServerEnv(port int, extraEnv ...map[string]string) []string {
 	settings := map[string]string{
 		"MODE":                        "all",
-		"PORT":                        fmt.Sprintf("%d", port),
+		"PORT":                        strconv.Itoa(port),
 		"STRAIT_ENV":                  "development",
 		"LOG_LEVEL":                   "warn",
 		"DATABASE_URL":                testEnv.DB.ConnStr,
@@ -257,10 +254,6 @@ func p0ServerEnv(port int, sequinURL string, extraEnv ...map[string]string) []st
 		"INTERNAL_SECRET":             p0InternalSecret,
 		"JWT_SIGNING_KEY":             p0JWTSigningKey,
 		"SECRET_ENCRYPTION_KEY":       "p0-baseline-encryption-key-32chr",
-		"SEQUIN_BASE_URL":             sequinURL,
-		"SEQUIN_CONSUMER_NAME":        p0SequinConsumer,
-		"SEQUIN_API_TOKEN":            "p0-baseline-sequin-token",
-		"SEQUIN_WEBHOOK_SECRET":       "p0-baseline-sequin-webhook-secret",
 		"ALLOW_PRIVATE_ENDPOINTS":     "true",
 		"RATE_LIMIT_REQUESTS":         "10000000",
 		"TRIGGER_RATE_LIMIT_REQUESTS": "10000000",
@@ -285,7 +278,11 @@ func p0ServerEnv(port int, sequinURL string, extraEnv ...map[string]string) []st
 }
 
 func (s *p0Stack) healthy() bool {
-	resp, err := s.client.Get(s.URL + "/health")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL+"/health", http.NoBody)
+	if err != nil {
+		return false
+	}
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return false
 	}
@@ -295,31 +292,29 @@ func (s *p0Stack) healthy() bool {
 }
 
 // do sends an authenticated request to the server and decodes the JSON reply.
-func (s *p0Stack) do(t *testing.T, method, path string, body any, out any) {
+func (s *p0Stack) do(t *testing.T, method, path string, body, out any) {
 	t.Helper()
 	require.NoError(t, s.doErr(method, path, body, out))
 }
 
 // doErr is do for goroutines, where require must not be called.
-func (s *p0Stack) doErr(method, path string, body any, out any) error {
+func (s *p0Stack) doErr(method, path string, body, out any) error {
 	return s.send(method, path, body, out, true)
 }
 
 // doUnscopedErr sends the request without X-Project-Id, so the server does
-// not wrap it in a per-request RLS transaction. The bulk trigger needs this
-// today: inside that transaction its batch_operations row is not visible to
-// the queue's COPY on another connection, and the call fails with
-// job_runs_batch_id_fkey (recorded in docs/v2/research/10-baseline.md).
-func (s *p0Stack) doUnscopedErr(method, path string, body any, out any) error {
+// not wrap it in a per-request RLS transaction. The recorded baseline was
+// measured this way (docs/v2/research/10-baseline.md).
+func (s *p0Stack) doUnscopedErr(method, path string, body, out any) error {
 	return s.send(method, path, body, out, false)
 }
 
-func (s *p0Stack) send(method, path string, body any, out any, projectScoped bool) error {
+func (s *p0Stack) send(method, path string, body, out any, projectScoped bool) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("marshal %s %s: %w", method, path, err)
 	}
-	req, err := http.NewRequest(method, s.URL+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(context.Background(), method, s.URL+path, bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("build %s %s: %w", method, path, err)
 	}
@@ -387,11 +382,13 @@ type triggerSample struct {
 
 // attackResult is the outcome of one open-loop trigger load.
 type attackResult struct {
-	Load       p0Load
-	Samples    []triggerSample
-	Requests   int
-	Failures   int
-	Codes      map[string]int
+	Load     p0Load
+	Samples  []triggerSample
+	Requests int
+	Failures int
+	Codes    map[string]int
+	// FirstError is the body of the first reply that was not a success.
+	FirstError []byte
 	APILatency vegeta.LatencyMetrics
 	Started    time.Time
 	Ended      time.Time
@@ -401,9 +398,15 @@ type attackResult struct {
 // each request is the start of the trigger to start latency.
 func (s *p0Stack) attackTriggers(t *testing.T, jobID string, load p0Load) attackResult {
 	t.Helper()
+	return s.attackPath(t, "/v1/jobs/"+jobID+"/trigger", load)
+}
+
+// attackPath is attackTriggers for any trigger route that answers with the new run's id.
+func (s *p0Stack) attackPath(t *testing.T, path string, load p0Load) attackResult {
+	t.Helper()
 	targeter := vegeta.NewStaticTargeter(vegeta.Target{
 		Method: http.MethodPost,
-		URL:    s.URL + "/v1/jobs/" + jobID + "/trigger",
+		URL:    s.URL + path,
 		Body:   []byte(p0TriggerBody),
 		Header: http.Header{
 			"Content-Type":      []string{"application/json"},
@@ -426,9 +429,12 @@ func (s *p0Stack) attackTriggers(t *testing.T, jobID string, load p0Load) attack
 	for r := range attacker.Attack(targeter, pacer, load.Duration, load.Name) {
 		metrics.Add(r)
 		res.Requests++
-		res.Codes[fmt.Sprintf("%d", r.Code)]++
+		res.Codes[strconv.FormatUint(uint64(r.Code), 10)]++
 		if r.Code != http.StatusCreated && r.Code != http.StatusOK {
 			res.Failures++
+			if res.FirstError == nil {
+				res.FirstError = r.Body
+			}
 			continue
 		}
 		var run struct {
@@ -449,7 +455,7 @@ func (s *p0Stack) attackTriggers(t *testing.T, jobID string, load p0Load) attack
 // startLatencies waits until every sampled run reached the endpoint or the
 // timeout passed, then returns the trigger to start latency of each started
 // run and the count of runs that never started.
-func (s *p0Stack) startLatencies(samples []triggerSample, timeout time.Duration) ([]time.Duration, int) {
+func (s *p0Stack) startLatencies(samples []triggerSample, timeout time.Duration) (startDelays []time.Duration, unstarted int) {
 	deadline := time.Now().Add(timeout)
 	for s.Endpoint.countStarted(samples) < len(samples) && time.Now().Before(deadline) {
 		time.Sleep(p0PollInterval)
@@ -472,7 +478,7 @@ func countRuns(t *testing.T, jobID, status string) int {
 	t.Helper()
 	var n int
 	err := testEnv.DB.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM job_run_read_state WHERE job_id = $1 AND status = $2`,
+		`SELECT COUNT(*) FROM runs WHERE definition_id = $1 AND state = $2`,
 		jobID, status,
 	).Scan(&n)
 	require.NoError(t, err)
@@ -493,10 +499,12 @@ func waitRunCount(t *testing.T, jobID, status string, want int, timeout time.Dur
 	}
 }
 
-// startRecorder is the job endpoint. It answers 200 at once and records the
-// first time it saw each run ID (the X-Run-ID dispatch header).
+// startRecorder is the job endpoint. It answers 200 at once, unless a test
+// holds its calls, and records the first time it saw each run ID (the X-Run-ID
+// dispatch header).
 type startRecorder struct {
 	URL        string
+	hold       atomic.Pointer[chan struct{}]
 	mu         sync.Mutex
 	first      map[string]time.Time
 	calls      atomic.Int64
@@ -518,7 +526,7 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	now := time.Now()
 	_, _ = io.Copy(io.Discard, req.Body)
 	r.calls.Add(1)
-	if id := req.Header.Get("X-Run-ID"); id != "" {
+	if id := req.Header.Get("X-Run-Id"); id != "" {
 		r.mu.Lock()
 		if _, seen := r.first[id]; seen {
 			r.duplicates.Add(1)
@@ -527,9 +535,24 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		r.mu.Unlock()
 	}
+	if release := r.hold.Load(); release != nil {
+		select {
+		case <-*release:
+		case <-req.Context().Done():
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+// holdCalls makes every later call wait until the test ends.
+func (r *startRecorder) holdCalls(t *testing.T) {
+	t.Helper()
+	release := make(chan struct{})
+	r.hold.Store(&release)
+	t.Cleanup(func() { close(release) })
 }
 
 func (r *startRecorder) startedAt(runID string) (time.Time, bool) {
@@ -564,53 +587,10 @@ func (r *startRecorder) startedBetween(samples []triggerSample, from, to time.Ti
 	return n
 }
 
-// fakeSequinHandler answers the Sequin calls the server makes at startup and
-// while consuming: a healthy, active consumer with no messages.
-func fakeSequinHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("GET /api/sinks/{name}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"name":   r.PathValue("name"),
-			"status": "active",
-			"health": map[string]string{"status": "healthy"},
-		})
-	})
-	mux.HandleFunc("POST /api/sinks", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusCreated, map[string]string{"name": p0SequinConsumer})
-	})
-	mux.HandleFunc("POST /api/http_pull_consumers/{name}/receive", func(w http.ResponseWriter, r *http.Request) {
-		// Behave like a long poll with nothing to deliver, so the consumer
-		// does not spin.
-		var req struct {
-			WaitFor int `json:"wait_for"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		wait := min(max(time.Duration(req.WaitFor)*time.Millisecond, 100*time.Millisecond), time.Second)
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(wait):
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": []any{}})
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{})
-	})
-	return mux
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())

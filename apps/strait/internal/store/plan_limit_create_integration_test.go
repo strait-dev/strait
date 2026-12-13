@@ -9,10 +9,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 func TestCreateLogDrainWithOrgLimit_SerializesConcurrentCreates(t *testing.T) {
@@ -21,13 +22,15 @@ func TestCreateLogDrainWithOrgLimit_SerializesConcurrentCreates(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-log-drain-limit-" + newID()
-	projectID := "proj-log-drain-limit-" + newID()
+	projectID := testutil.ID("proj-log-drain-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 
-		Name: "P"}))
+		Name: "P",
+	}))
 
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup
@@ -36,7 +39,7 @@ func TestCreateLogDrainWithOrgLimit_SerializesConcurrentCreates(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			drain := &domain.LogDrain{
-				ID:          "drain-limit-" + newID(),
+				ID:          testutil.ID("drain-limit-" + newID()),
 				ProjectID:   projectID,
 				Name:        fmt.Sprintf("drain-%d", i),
 				DrainType:   "http",
@@ -54,8 +57,7 @@ func TestCreateLogDrainWithOrgLimit_SerializesConcurrentCreates(t *testing.T) {
 
 	count, err := q.CountLogDrainsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestCreateNotificationChannelWithProjectLimit_SerializesConcurrentCreates(t *testing.T) {
@@ -63,7 +65,7 @@ func TestCreateNotificationChannelWithProjectLimit_SerializesConcurrentCreates(t
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-channel-limit-" + newID()
+	projectID := testutil.ID("proj-channel-limit-" + newID())
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup
 	for i := range 20 {
@@ -71,7 +73,7 @@ func TestCreateNotificationChannelWithProjectLimit_SerializesConcurrentCreates(t
 		go func(i int) {
 			defer wg.Done()
 			channel := &domain.NotificationChannel{
-				ID:          "channel-limit-" + newID(),
+				ID:          testutil.ID("channel-limit-" + newID()),
 				ProjectID:   projectID,
 				ChannelType: domain.ChannelTypeWebhook,
 				Name:        fmt.Sprintf("ops-%d", i),
@@ -88,8 +90,7 @@ func TestCreateNotificationChannelWithProjectLimit_SerializesConcurrentCreates(t
 
 	count, err := q.CountNotificationChannelsByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
-
+	require.Equal(t, 3, count)
 }
 
 func TestCreateEnvironmentWithOrgLimit_SerializesConcurrentCreates(t *testing.T) {
@@ -98,13 +99,15 @@ func TestCreateEnvironmentWithOrgLimit_SerializesConcurrentCreates(t *testing.T)
 	mustClean(t, ctx)
 
 	orgID := "org-env-limit-" + newID()
-	projectID := "proj-env-limit-" + newID()
+	projectID := testutil.ID("proj-env-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 
-		Name: "P"}))
+		Name: "P",
+	}))
 
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup
@@ -113,12 +116,12 @@ func TestCreateEnvironmentWithOrgLimit_SerializesConcurrentCreates(t *testing.T)
 		go func(i int) {
 			defer wg.Done()
 			env := &domain.Environment{
-				ID:        "env-limit-" + newID(),
+				ID:        testutil.ID("env-limit-" + newID()),
 				ProjectID: projectID,
 				Name:      fmt.Sprintf("env-%d", i),
 				Slug:      fmt.Sprintf("env-%d-%s", i, newID()),
 			}
-			errs <- q.CreateEnvironmentWithOrgLimit(ctx, env, orgID, 2)
+			errs <- q.CreateEnvironmentWithOrgLimit(ctx, scopedProject(env.ProjectID), env, orgID, 2)
 		}(i)
 	}
 	wg.Wait()
@@ -128,8 +131,7 @@ func TestCreateEnvironmentWithOrgLimit_SerializesConcurrentCreates(t *testing.T)
 
 	count, err := q.CountEnvironmentsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestCreateJobWithCronScheduleLimit_SerializesConcurrentCreates(t *testing.T) {
@@ -138,13 +140,15 @@ func TestCreateJobWithCronScheduleLimit_SerializesConcurrentCreates(t *testing.T
 	mustClean(t, ctx)
 
 	orgID := "org-job-cron-limit-" + newID()
-	projectID := "proj-job-cron-limit-" + newID()
+	projectID := testutil.ID("proj-job-cron-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 
-		Name: "P"}))
+		Name: "P",
+	}))
 
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup
@@ -152,7 +156,7 @@ func TestCreateJobWithCronScheduleLimit_SerializesConcurrentCreates(t *testing.T
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			job := baseJob("job-cron-limit-"+newID(), projectID)
+			job := baseJob(testutil.ID("job-cron-limit-"+newID()), projectID)
 			job.Slug = fmt.Sprintf("job-%d-%s", i, newID())
 			job.Cron = "*/5 * * * *"
 			errs <- q.CreateJobWithCronScheduleLimit(ctx, job, orgID, 2)
@@ -165,8 +169,7 @@ func TestCreateJobWithCronScheduleLimit_SerializesConcurrentCreates(t *testing.T
 
 	count, err := q.CountCronJobsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
@@ -175,13 +178,15 @@ func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
 	mustClean(t, ctx)
 
 	orgID := "org-mixed-cron-limit-" + newID()
-	projectID := "proj-mixed-cron-limit-" + newID()
+	projectID := testutil.ID("proj-mixed-cron-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 
-		Name: "P"}))
+		Name: "P",
+	}))
 
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup
@@ -194,13 +199,13 @@ func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
 					return err
 				}
 				if i%2 == 0 {
-					job := baseJob("mixed-cron-job-"+newID(), projectID)
+					job := baseJob(testutil.ID("mixed-cron-job-"+newID()), projectID)
 					job.Slug = fmt.Sprintf("mixed-job-%d-%s", i, newID())
 					job.Cron = "*/5 * * * *"
 					return txq.CreateJob(ctx, job)
 				}
 				workflow := &domain.Workflow{
-					ID:        "mixed-cron-wf-" + newID(),
+					ID:        testutil.ID("mixed-cron-wf-" + newID()),
 					ProjectID: projectID,
 					Name:      fmt.Sprintf("workflow-%d", i),
 					Slug:      fmt.Sprintf("workflow-%d-%s", i, newID()),
@@ -218,8 +223,7 @@ func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
 
 	count, err := q.CountCronJobsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
-
+	require.Equal(t, 3, count)
 }
 
 func assertConcurrentLimitResults(t *testing.T, errs <-chan error, wantSuccesses int, limitErr error) {
@@ -244,5 +248,4 @@ func assertConcurrentLimitResults(t *testing.T, errs <-chan error, wantSuccesses
 	require.NotEqual(t, 0,
 		rejections,
 	)
-
 }

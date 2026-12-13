@@ -15,7 +15,7 @@ groups:
         expr: sum(rate(strait_http_request_duration_seconds_count{status=~"4..|5.."}[5m]))
 
       - record: strait:queue_depth
-        expr: sum(strait_queue_depth)
+        expr: sum(max by (status) (strait_queue_depth))
 
       - record: strait:pgque_consumer_lag_ticks
         expr: max(strait_queue_pgque_consumer_lag_ticks)
@@ -58,12 +58,6 @@ groups:
 
       - record: strait:cachebus_p95_lag_ms5m
         expr: histogram_quantile(0.95, sum(rate(strait_cachebus_lag_seconds_bucket[5m])) by (le))
-
-      - record: strait:cdc_shared_dedupe_fallback_rate5m
-        expr: sum(rate(strait_cdc_shared_dedupe_fallback_total[5m]))
-
-      - record: strait:billing_quota_block_rate5m
-        expr: sum(rate(strait_billing_quota_block_total[5m]))
 
       - record: strait:trigger_admission_direct_ratio5m
         expr: |
@@ -165,25 +159,92 @@ groups:
             invalidation may be delayed, although versioned Redis CAS still
             prevents monotonic status read models from moving backward.
 
-      - alert: StraitCDCSharedDedupeFallback
-        expr: strait:cdc_shared_dedupe_fallback_rate5m > 0
+      - alert: StraitEventOutboxStalled
+        expr: max(strait_events_outbox_oldest_unpublished_seconds) > 60
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Event outbox is not draining
+          description: |
+            The oldest unpublished event is more than 60 seconds old. Realtime
+            updates, subscription webhooks, notifications, run audit entries,
+            and cache invalidations are all late until the relay catches up.
+
+      - alert: StraitEventOutboxFailed
+        expr: max(strait_events_outbox_failed) > 0
         for: 5m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Strait CDC shared dedupe is falling back
+          summary: Events could not be published
           description: |
-            CDC or CDC webhook duplicate suppression has been falling back to
-            process-local memory because Redis SETNX failed. Cross-replica
-            duplicate suppression is degraded until Redis recovers.
+            At least one outbox event reached its attempt limit and is no longer
+            retried. Read last_error on the event_outbox rows with failed_at set
+            before the retention window removes them.
+
+  - name: strait.chains
+    interval: 30s
+    rules:
+      - alert: StraitJobChainGivenUp
+        expr: max(strait_scheduler_chain_relay_failed) > 0
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: A chained job or workflow was never started
+          description: |
+            The chain relay tried to start what at least one finished run
+            chains to and gave up after its last attempt, so the chained run
+            does not exist. Read last_error on the run_chains rows with
+            failed_at set; the row stays until the run is deleted by
+            retention.
+
+      - alert: StraitJobChainRelayBehind
+        expr: max(strait_scheduler_chain_relay_oldest_due_seconds) > 120
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: The chain relay is not starting the chains that are due
+          description: |
+            A chain has been due for more than 2 minutes, past the 15 second
+            grace given to the process that ended the run, for 10 minutes.
+            The relay is not running on any node, cannot take its lock, or
+            cannot start chains faster than they arrive. A crash between
+            the end of a run and the start of its chained run is not
+            repaired until the relay catches up.
+
+  - name: strait.secrets
+    interval: 30s
+    rules:
+      - alert: StraitSealKeyVersionUnavailable
+        expr: sum(increase(strait_seal_key_version_unavailable_total[5m])) > 0
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Sealed values cannot be opened because a key version is gone
+          description: |
+            A value was sealed with a key version that the key provider no
+            longer has. The server log names the key id and version. Restore
+            the KMS key, or put the old local key back in ENCRYPTION_KEY_OLD.
 
   - name: strait.queue
     interval: 30s
     rules:
       - alert: StraitQueueDepthHigh
-        expr: max(strait_queue_depth) > 10000
+        expr: max(strait_queue_depth{status="queued"}) > 10000
         for: 5m
         labels:
           app: strait
@@ -192,9 +253,8 @@ groups:
         annotations:
           summary: Strait queue depth is high
           description: |
-            Max queue depth has exceeded 10000 for 5 minutes. The hottest
-            partition is backing up and workers may not be keeping pace
-            with enqueue rate.
+            More than 10000 runs have been queued for 5 minutes. Workers may
+            not be keeping pace with the enqueue rate.
 
       - alert: StraitPgQueConsumerLagHigh
         expr: strait:pgque_consumer_lag_ticks > 30
@@ -225,9 +285,10 @@ groups:
         annotations:
           summary: Strait DLQ depth is growing
           description: |
-            The dead-letter queue has been monotonically increasing for 15
-            minutes. A recurring failure mode is likely parking runs in
-            the DLQ faster than operators are replaying or purging them.
+            The dead letters of jobs past their DLQ alert threshold have been
+            increasing for 15 minutes. A recurring failure mode is likely
+            parking runs in the DLQ faster than operators are replaying or
+            purging them. The reaper log names each job.
 
       - alert: StraitDLQOldestUnmaskedAged
         expr: max(strait_queue_dlq_oldest_unmasked_age_seconds) > 86400
@@ -269,7 +330,7 @@ groups:
           description: |
             Executor lifecycle events are being dropped because the event
             channel buffer is full or closed. Downstream consumers
-            (SSE, audit, CDC fan-out) are losing signal.
+            (SSE and audit) are losing signal.
 
       - alert: StraitSchedulerShutdownTimeout
         expr: increase(strait_scheduler_shutdown_timeouts_total[1h]) > 0
@@ -282,53 +343,9 @@ groups:
           summary: Scheduler component exceeded shutdown deadline
           description: |
             At least one scheduler component (reaper, retention, pruner,
-            cron, plan-drift monitor, partition tuner) exceeded its
+            cron, plan-drift monitor) exceeded its
             configured shutdown deadline in the past hour. Risks in-flight
             work loss on the next restart.
-
-      - alert: StraitOutboxLagHigh
-        expr: histogram_quantile(0.99, sum(rate(strait_queue_outbox_lag_seconds_bucket[5m])) by (le)) > 60
-        for: 10m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Outbox flush lag p99 exceeds 60s
-          description: |
-            The 99th percentile outbox row age at flush time is above 60
-            seconds for 10 minutes. Webhook / CDC / event-trigger
-            propagation is lagging behind run completion.
-
-      - alert: StraitOutboxQuarantinedRowsAppeared
-        expr: increase(strait_queue_outbox_quarantined_total[15m]) > 0
-        for: 5m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Outbox rows were quarantined
-          description: |
-            At least one outbox row was terminalized and quarantined in the
-            last 15 minutes. Event promotion for those rows will not retry
-            until an operator inspects the stored error and fixes the
-            underlying cause.
-
-      - alert: StraitCounterDriftHigh
-        expr: max(strait_queue_counter_drift) > 10
-        for: 15m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Trigger-maintained counters drifting from ground truth
-          description: |
-            The reconciler observed absolute drift above 10 between
-            trigger-maintained counters (job_active_counts, dlq_counts)
-            and the authoritative row counts. Admission control decisions
-            may be based on stale numbers.
 
       - alert: StraitHeartbeatReclaimsSurge
         expr: sum(rate(strait_queue_heartbeat_reclaims_total[5m])) > 1
@@ -423,6 +440,22 @@ groups:
             At least one manual compensation attempt failed while loading
             workflow state, building the plan, or transitioning the run.
             Operators should inspect the failed run before retrying.
+
+      - alert: StraitWorkflowDeadLetter
+        expr: sum by (kind) (increase(strait_workflow_dead_letters_total[15m])) > 0
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: A workflow event used up its retries
+          description: |
+            A workflow event of kind {{ $labels.kind }} failed on every
+            retry and is now a dead letter, so its pipeline run does not
+            move. Find the cause in the "moved to the dead letters" log
+            line, fix it, and replay the dead letter with
+            POST /v1/workflow-dead-letters/{id}/replay.
 
       - alert: StraitWorkflowActiveRunsSurge
         expr: sum(strait_workflow_active_runs) > 1000

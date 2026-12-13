@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestDeepSec_BulkTriggerRejectsCrossEnvironmentJob(t *testing.T) {
@@ -47,7 +47,7 @@ func TestDeepSec_BulkCancelAllEnvironmentScopedRequiresJobFilter(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		BulkCancelByFilterFunc: func(context.Context, string, store.BulkCancelFilter, time.Time, string) ([]string, error) {
+		BulkCancelByFilterScopedFunc: func(context.Context, store.TenantScope, store.BulkCancelFilter, time.Time, string) ([]string, error) {
 			require.Fail(t,
 
 				"environment-scoped bulk cancel without job_id must not reach store")
@@ -58,7 +58,7 @@ func TestDeepSec_BulkCancelAllEnvironmentScopedRequiresJobFilter(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
 
-	_, err := srv.handleBulkCancelAll(ctx, &BulkCancelAllInput{Body: BulkCancelAllRequest{Status: domain.StatusQueued}})
+	_, err := srv.handleBulkCancelAll(ctx, &BulkCancelAllInput{Body: BulkCancelAllRequest{Status: domain.RunStateQueued}})
 	require.True(
 		t, isHumaStatusError(err,
 			http.
@@ -73,7 +73,7 @@ func TestDeepSec_BulkCancelAllRejectsCrossEnvironmentJobFilter(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
 		},
-		BulkCancelByFilterFunc: func(context.Context, string, store.BulkCancelFilter, time.Time, string) ([]string, error) {
+		BulkCancelByFilterScopedFunc: func(context.Context, store.TenantScope, store.BulkCancelFilter, time.Time, string) ([]string, error) {
 			require.Fail(t,
 
 				"cross-environment bulk cancel must not reach store")
@@ -130,7 +130,7 @@ func TestDeepSec_UpdateJobRejectsEnvironmentScopedMove(t *testing.T) {
 			job.EnvironmentID = "env-prod"
 			return job, nil
 		},
-		UpdateJobFunc: func(context.Context, *domain.Job) error {
+		UpdateJobFunc: func(context.Context, store.TenantScope, *domain.Job) error {
 			require.Fail(t,
 
 				"environment-scoped update must not move the job to another environment")
@@ -153,32 +153,57 @@ func TestDeepSec_UpdateJobRejectsEnvironmentScopedMove(t *testing.T) {
 		))
 }
 
+// An environment-bound key's job reads carry its environment to the store,
+// which narrows the statement. TestScopedJobReadsHoldAnEnvironment proves the
+// statements.
 func TestDeepSec_ListJobsFiltersEnvironmentScopedResults(t *testing.T) {
 	t.Parallel()
 
+	var scopes []store.TenantScope
 	ms := &APIStoreMock{
-		ListJobsFunc: func(context.Context, string, int, *time.Time) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "job-prod", ProjectID: "proj-1", EnvironmentID: "env-prod", CreatedAt: time.Now()},
-				{ID: "job-staging", ProjectID: "proj-1", EnvironmentID: "env-staging", CreatedAt: time.Now()},
-				{ID: "job-unscoped", ProjectID: "proj-1", CreatedAt: time.Now()},
-			}, nil
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
+			scopes = append(scopes, scope)
+			return nil, nil
+		},
+		ListJobsByTagFunc: func(_ context.Context, scope store.TenantScope, _, _ string, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
+			scopes = append(scopes, scope)
+			return nil, nil
+		},
+		GetJobBySlugFunc: func(_ context.Context, scope store.TenantScope, _ string) (*domain.Job, error) {
+			scopes = append(scopes, scope)
+			return nil, store.ErrJobNotFound
+		},
+		ListBatchOperationsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.BatchOperation, error) {
+			scopes = append(scopes, scope)
+			return nil, nil
+		},
+		GetBatchOperationFunc: func(_ context.Context, scope store.TenantScope, _ string) (*domain.BatchOperation, error) {
+			scopes = append(scopes, scope)
+			return nil, store.ErrBatchOperationNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
 
-	out, err := srv.handleListJobs(ctx, &ListJobsInput{})
+	for _, input := range []*ListJobsInput{{}, {TagKey: "team"}, {Slug: "nightly"}} {
+		_, err := srv.handleListJobs(ctx, input)
+		require.NoError(t, err)
+	}
+	_, err := srv.handleListBatchOperations(ctx, &ListBatchOperationsInput{})
 	require.NoError(t, err)
+	_, err = srv.handleGetBatchOperation(ctx, &GetBatchOperationInput{BatchID: "batch-1"})
+	require.True(t, isHumaStatusError(err, http.StatusNotFound))
 
-	got := out.Body.Data.([]domain.Job)
-	require.False(t, len(got) !=
-		1 || got[0].ID !=
-		"job-prod")
+	want, err := store.NewScope("proj-1", "env-prod")
+	require.NoError(t, err)
+	require.Len(t, scopes, 5)
+	for _, scope := range scopes {
+		require.Equal(t, want, scope)
+	}
 }
 
-func TestDeepSec_BatchCreateRejectsInvalidCron(t *testing.T) {
+func TestDeepSec_BatchCreateRejectsInvalidCron_TRIG054(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -245,24 +270,4 @@ func TestDeepSec_UsageDateRangeRejectsMultiYearWindows(t *testing.T) {
 
 	_, _, err := parseDateRangeTyped("2024-01-01", "2026-01-01")
 	require.Error(t, err)
-}
-
-func TestDeepSec_ProjectScopedAPIKeyCannotMutateOrgSpendingLimit(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &mockBillingEnforcer{activeProjectOrgMap: map[string]string{"proj-1": "org-1"}}
-	srv := newUsageTestServer(t, enforcer, &mockUsageService{})
-	ctx := context.WithValue(context.Background(), ctxScopesKey, []string{domain.ScopeProjectsManage})
-	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
-
-	_, err := srv.handleUpdateSpendingLimit(ctx, &UpdateSpendingLimitInput{
-		OrgID: "org-1",
-		Body:  updateSpendingLimitRequest{LimitMicrousd: 1000, Action: "reject"},
-	})
-	require.True(
-		t, isHumaStatusError(err,
-			http.
-				StatusForbidden,
-		))
 }

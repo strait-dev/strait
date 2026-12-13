@@ -14,40 +14,85 @@ A run is one execution of a [job](/concepts/jobs). It records the payload, statu
 
 Runs are what you watch while work is happening: a job defines what can run, and the run shows what actually happened.
 
-Cloud run history is retained according to the organization's plan: Free retains 7 days, Starter 14 days, Pro 30 days, Scale 60 days, Business 90 days, and Enterprise is contract-defined. The extended run history add-on adds 30 days on eligible plans.
-
 ## Run States
 
 Most runs follow a simple path:
 
 ```text
-queued -> executing -> completed
+queued -> running -> completed
 ```
 
-When something fails, Strait retries according to the job policy. If the run still cannot complete, it moves to `dead_letter`.
+When an attempt fails, Strait retries according to the job policy. When no further attempt will be made, the run moves to `dead_letter`.
 
 | State | Meaning |
 |---|---|
-| `delayed` | The run is scheduled for a future time. |
-| `queued` | The run is waiting to start. |
-| `dequeued` | A worker claimed the run and is preparing execution. |
-| `executing` | Strait is calling your endpoint or connected worker. |
-| `waiting` | The run is paused on a durable wait, such as an external event or workflow dependency. |
+| `scheduled` | The run is due at a future time. |
+| `queued` | The run is waiting to start, waiting for its next retry, or held because your endpoint is failing. |
+| `running` | Strait is calling your endpoint or connected worker. |
+| `waiting` | The run is held on an external event or on child runs, or is snoozed until Strait can call your endpoint again. |
+| `paused` | The run is paused by an operator. |
 | `completed` | The work finished successfully. |
-| `failed` | The endpoint returned an error and no retry remains. |
-| `timed_out` | The endpoint did not finish before `timeout_secs`. |
-| `crashed` | The worker stopped while executing the run. |
-| `system_failed` | Strait failed the run because of an internal system error. |
+| `failed` | The run failed without being dead-lettered, for example because your code called the SDK `fail` endpoint. |
+| `timed_out` | The run timeout passed, or an awaited event did not arrive in time. |
+| `expired` | The run did not start before its start deadline. |
 | `canceled` | The run was canceled before completion. |
-| `expired` | The run was not picked up before its TTL. |
-| `dead_letter` | Retries were exhausted. The run can be inspected and replayed. |
-| `replay_staged` | A dead-letter replay is being staged before a new queued attempt is created. |
-| `paused` | The run is paused by an operator or policy. |
+| `dead_letter` | No further attempt will be made. The run can be inspected and replayed. |
+
+### Timeouts
+
+| Timeout | Field | What it limits |
+|---|---|---|
+| Attempt timeout | `timeout_secs` on the job; a trigger can shorten it | One call to your endpoint or worker; the most is 24 hours. A timed-out attempt is retried like any other failure. |
+| Run timeout | `run_timeout_secs` on the job or the trigger | The whole run, retries and waits included. `0` means no limit; the most is 30 days. The run ends `timed_out`. |
+| Start deadline | `ttl_secs` on the trigger | How long the run may wait for its first start. The run ends `expired`. Defaults to the job's attempt timeout plus 60 seconds. |
+
+When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored. A worker result for a run that ended any other way is ignored. The `strait_worker_late_results_total` metric counts both, by the state the run ended in.
+
+Canceling a run takes effect at once, and a cancel can [say why](/api-reference/runs#cancel). A run canceled after it was claimed but before Strait sends it is not sent to your endpoint or worker. A connected worker running it receives a cancel message within the server's heartbeat interval (10 seconds by default). A request to your HTTP endpoint that is already in flight is not interrupted.
+
+### Child Runs
+
+A running run starts further runs through the SDK: `spawn` creates a child run, and `continue`
+creates the next run of a chain.
+
+- A run that belongs to an [environment](/concepts/environments#runs-and-their-run-tokens) starts runs
+  only of jobs in that environment. Any other job in the project answers `404`.
+- `spawn` with `await_completion` moves the calling run to `waiting`. It is queued again when the
+  last child it awaits ends, however it ends: completed, failed, canceled, timed out, or dead
+  lettered. A child spawned without `await_completion` does not hold the run back, and neither do
+  the runs a child spawns. A run that also waits for an event stays `waiting`.
+- A run starts at most `max_child_runs` runs (default 1000), spawned and continued together. The
+  next call answers `409` with the reason `child_limit`. A run that retention has since deleted
+  still counts.
+- A chain goes at most `max_lineage_depth` runs (default 10) below its first run. A run at that depth
+  answers `400` with the reason `depth_limit` to `spawn` and `continue`.
+- Both are [settings](/concepts/projects#settings) of the calling run's project.
+- A new run passes the same limits as a trigger: the project quotas, the job rate limit and the
+  dead letter cap. A refused call creates nothing and leaves the calling run as it was.
+- A disabled job answers `400` with the reason `job_disabled`, and a paused job `409` with the
+  reason `job_paused`, as for a trigger.
+
+### Failure Reasons
+
+A `failed` or `dead_letter` run has a `failure_reason`. No other run has one.
+
+| Reason | Meaning |
+|---|---|
+| `job_error` | Your endpoint or worker failed: a `5xx`, `408`, `425`, or `429` answer, an attempt that ran out of time, or a reported failure. |
+| `non_retryable` | Another attempt cannot help: a `3xx` or other `4xx` answer, or a target address that is not allowed. Strait does not retry it. |
+| `unreachable` | The endpoint could not be reached, or no worker was available. |
+| `crash` | The attempt stopped without an answer, for example because a worker lost its heartbeat or reported the task as `abandoned` when it reconnected. |
+| `system_error` | Strait could not run the attempt. |
+| `code_changed` | The code a waiting run would resume has changed. |
+
+Filter runs by reason with `GET /v1/runs?failure_reason=unreachable`.
 
 ## Trigger a Run
 
+`$STRAIT_JOB_ID` is the job's `id`, not its slug.
+
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/send-welcome-email/trigger \
+curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -70,22 +115,39 @@ Response:
 ## Check Status
 
 ```bash
-curl https://api.strait.dev/v1/runs/run_abc123 \
+curl http://localhost:8080/v1/runs/run_abc123 \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-Completed runs include a `result`. Failed and timed-out runs include error details.
+Completed runs include a `result`. Failed, dead-lettered, and timed-out runs include error details.
+
+List the runs of one job with `GET /v1/runs?job_id={jobID}`. The filter combines with `status` and the other list filters. A job id that belongs to another project lists nothing.
 
 ## Watch Live Updates
 
 Use server-sent events when you want to wait for a run in a script or update a dashboard in real time.
 
 ```bash
-curl -N https://api.strait.dev/v1/runs/run_abc123/stream \
+curl -N http://localhost:8080/v1/runs/run_abc123/stream \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 See [Real-Time Streaming](/concepts/real-time) for browser authentication and event formats.
+
+## Run Timeline
+
+Every state change, log entry, and progress report of a run is an event on its timeline. The start of an attempt is on the timeline only when the run is in [debug mode](/concepts/debug-bundles); the run's `started_at` says when it started for every run. A timeline keeps 10,000 events. The next one is replaced by a single `timeline_truncated` event, and later events are not stored, except the one that ends the run. Live subscribers still receive logged events past that point, and the run itself is not affected.
+
+A job that logs often can send up to 500 entries in one request with its run token. The entries keep the order they have in the request.
+
+```bash
+curl -X POST "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/events" \
+  -H "Authorization: Bearer $STRAIT_RUN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"events":[{"message":"fetched 200 rows"},{"level":"warn","message":"upstream is slow","data":{"ms":1200}}]}'
+```
+
+The response says how many entries the timeline kept (`accepted`) and how many did not fit (`dropped`).
 
 ## Failed Runs
 
@@ -94,6 +156,7 @@ When a run fails, check:
 | Field | What to look for |
 |---|---|
 | `status` | Whether the run is retrying, terminal, or in `dead_letter`. |
+| `failure_reason` | What kind of failure ended the run. |
 | `attempt` | How many attempts have already run. |
 | `error` | The last error returned by your endpoint or worker. |
 | `execution_trace` | Timing information for the attempt. |
@@ -105,12 +168,16 @@ See [Handle Failed Runs](/guides/handle-failed-runs) for a practical recovery fl
 
 ## Replay
 
-Replay creates another attempt at the same work.
+Replay creates a new run from a finished one. The original is never changed, so its record stays as it was. The new run starts at attempt 1 with the same payload, priority, tags and concurrency key, and carries the original's ID in `replay_of_run_id`.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/runs/run_abc123/replay \
+curl -X POST http://localhost:8080/v1/runs/run_abc123/replay \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
+
+A run in any finished state can be replayed. The new run is in the environment the job is in now, so a key bound to one [environment](/concepts/environments#what-a-key-reads) can replay only a run and a job that are both in it. A run it reads whose job has moved elsewhere answers `403`. Rescheduling, resuming and restarting a run follow the same rule. By default the new run uses the job version the original ran. Add `?version=N` to run it on a newer version of the job.
+
+A `dead_letter` run replayed with `/dlq-replay` leaves the dead letter queue. A second dead-letter replay of it answers `409`.
 
 Use replay after you have fixed the endpoint, restored a dependency, or corrected bad configuration.
 
@@ -143,17 +210,28 @@ Use tags when you want to filter and group runs.
 You can override selected job defaults when triggering a run.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/import-users/trigger \
+curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "payload": { "batch_id": "batch_123" },
-    "timeout_secs_override": 600,
-    "max_attempts_override": 5
+    "timeout_secs": 120,
+    "max_attempts": 5
   }'
 ```
 
-Overrides apply only to that run. The job definition is unchanged.
+Overrides apply only to that run. The job definition and its version are unchanged. Bulk trigger
+items take the same fields.
+
+| Field | Overrides | Accepted values |
+|---|---|---|
+| `max_attempts` | The job's attempt budget. | 1 to 100. |
+| `timeout_secs` | The job's attempt timeout, for every attempt of the run. It can only shorten it. | 1 to the job's `timeout_secs`, and no longer than the run timeout the run has. `0` keeps the job's. Any other value answers `400`. If a canary starts the run on a version with a shorter timeout, the run has that one. |
+| `run_timeout_secs` | The job's run timeout. | 1 to 2592000. `0` keeps the job's. |
+
+A debounced or batched trigger creates its run later and does not carry these fields. A replay
+takes the job's settings. If the server stretches slow jobs' attempt timeouts to their usual
+duration (adaptive timeouts), it does not stretch a `timeout_secs` that the trigger asked for.
 
 ## Related
 

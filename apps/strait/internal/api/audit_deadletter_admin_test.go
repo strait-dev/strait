@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -9,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // adminCtx returns a context that satisfies requireAdmin (isInternalCaller
@@ -38,6 +39,7 @@ func nonAdminCtx(projectID string) context.Context {
 
 type atomicDropAPIStore struct {
 	*APIStoreMock
+
 	drop func(context.Context, string, string, *domain.AuditEvent) (bool, error)
 }
 
@@ -68,15 +70,15 @@ func TestListDeadletter_ReturnsEntriesForOwnProject(t *testing.T) {
 				{ID: "dlq-2", ProjectID: projectID, Action: domain.AuditActionJobTriggered, CreatedAt: time.Now().UTC(), Details: json.RawMessage(`{"run_id":"r-2"}`)},
 			}, []string{"dlq-1", "dlq-2"}, []string{"2026-04-01T00:00:00Z", "2026-04-01T00:00:01Z"}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	out, err := srv.handleListDeadletter(adminCtx("proj-a"), &ListDeadletterInput{})
 	require.NoError(t, err)
 	assert.Equal(
-		t, "proj-a", listProject.
-			Load().(string))
+		t, "proj-a", mustBe[string](t, listProject.
+			Load()))
 	assert.Len(t,
 		out.Body.Entries,
 		2)
@@ -123,7 +125,7 @@ func TestReplayDeadletter_MovesEventToChain(t *testing.T) {
 			}
 			return nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			createdEvents = append(createdEvents, *ev)
@@ -139,7 +141,7 @@ func TestReplayDeadletter_MovesEventToChain(t *testing.T) {
 				}
 			}
 			return nil
-		},
+		}),
 		DeleteAuditEventDeadletterFunc: func(_ context.Context, id, _ string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -285,7 +287,7 @@ func TestReplayDeadletter_ChainInsertFailure_LeavesInDLQ(t *testing.T) {
 			}
 			return nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if ev.Action == domain.AuditActionDeadletterReplayed {
@@ -294,7 +296,7 @@ func TestReplayDeadletter_ChainInsertFailure_LeavesInDLQ(t *testing.T) {
 			}
 			// Simulate a broken chain insert for the replayed event.
 			return errors.New("chain down")
-		},
+		}),
 		DeleteAuditEventDeadletterFunc: func(_ context.Context, _, _ string) error {
 			mu.Lock()
 			defer mu.Unlock()
@@ -329,12 +331,12 @@ func TestReplayDeadletter_MarkFailureFailsClosed(t *testing.T) {
 			}
 			return nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			if ev.Action == domain.AuditActionDeadletterReplayed {
 				selfAuditHit = true
 			}
 			return nil
-		},
+		}),
 		MarkAuditDeadletterReclaimedFunc: func(_ context.Context, _, _ string) error {
 			return errors.New("mark failed")
 		},
@@ -364,12 +366,12 @@ func TestReplayDeadletter_DeleteFailureFailsClosed(t *testing.T) {
 			}
 			return nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			if ev.Action == domain.AuditActionDeadletterReplayed {
 				selfAuditHit = true
 			}
 			return nil
-		},
+		}),
 		MarkAuditDeadletterReclaimedFunc: func(_ context.Context, _, _ string) error {
 			return nil
 		},
@@ -405,6 +407,8 @@ func TestRedactDeadletterFilter_StripsSecretShapes(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			out := redactDeadletterFilter(tc.projectID, tc.limit, tc.cursor)
 			assert.NotContains(
 				t, out, tc.
@@ -416,7 +420,7 @@ func TestRedactDeadletterFilter_StripsSecretShapes(t *testing.T) {
 }
 
 // TestRedactDeadletterFilter_PassesThroughPlainValues asserts normal
-// query params survive unchanged — the scanner must not false-positive
+// query params survive unchanged: the scanner must not false-positive
 // on UUID-shaped cursors, numeric limits, or short project ids.
 func TestRedactDeadletterFilter_PassesThroughPlainValues(t *testing.T) {
 	t.Parallel()

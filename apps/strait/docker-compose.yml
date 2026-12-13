@@ -11,16 +11,34 @@ services:
     ports:
       - "16379:6379"
 
-  sequin:
-    ports:
-      - "7376:7376"
-
   strait-migrate:
     build:
       context: ./apps/strait
     image: strait-dev-local:latest
     environment:
       STRAIT_ENV: development
+
+  # Gives the server's database roles their rights, as the owner, with the
+  # script the self-host stack uses. The passwords are for this machine only.
+  strait-roles:
+    profiles: ["core"]
+    container_name: strait-roles
+    image: postgres:19.0
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: strait
+      PGPASSWORD: ${POSTGRES_PASSWORD:-strait}
+      PGDATABASE: strait
+      STRAIT_APP_DB_PASSWORD: strait_app
+      STRAIT_PURGE_DB_PASSWORD: strait_purge
+      STRAIT_DASHBOARD_DB_PASSWORD: strait_dashboard
+    volumes:
+      - ./packages/configs/selfhost-roles.sql:/selfhost-roles.sql:ro
+    command: ["psql", "--no-psqlrc", "--set", "ON_ERROR_STOP=1", "--file", "/selfhost-roles.sql"]
+    depends_on:
+      strait-migrate:
+        condition: service_completed_successfully
 
   strait:
     build:
@@ -33,11 +51,17 @@ services:
       STRAIT_ENV: development
       ALLOW_PRIVATE_ENDPOINTS: "true"
       LOG_FORMAT: text
+      # The application role, as in an install. Migrations keep the owner.
+      DATABASE_URL: postgres://strait_app:strait_app@postgres:5432/strait?sslmode=disable
+      DATABASE_PURGE_URL: postgres://strait_purge:strait_purge@postgres:5432/strait?sslmode=disable
+    depends_on:
+      strait-roles:
+        condition: service_completed_successfully
 
   postgres-debug:
     profiles: ["debug"]
     container_name: strait-postgres-debug
-    image: adminer:4
+    image: adminer:6.3.2
     restart: unless-stopped
     ports:
       - "18080:8080"
@@ -48,7 +72,7 @@ services:
   redis-debug:
     profiles: ["debug"]
     container_name: strait-redis-debug
-    image: redis/redisinsight:latest
+    image: redis/redisinsight:3.10.2
     restart: unless-stopped
     ports:
       - "15540:5540"

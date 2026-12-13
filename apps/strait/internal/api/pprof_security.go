@@ -2,23 +2,22 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
-
-	"strait/internal/config"
-	"strait/internal/debug"
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-	"strait/internal/telemetry"
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/config"
+	"strait/internal/crypto"
+	"strait/internal/debug"
+	"strait/internal/ratelimit"
+	"strait/internal/telemetry"
 )
 
 const pprofAuthKind = "profiling"
@@ -31,7 +30,6 @@ type ProfilingHandlerDeps struct {
 	Config      *config.Config
 	RedisClient *redis.Client
 	Metrics     *telemetry.Metrics
-	Edition     domain.Edition
 	Version     string
 }
 
@@ -48,7 +46,6 @@ func NewProfilingHandler(deps ProfilingHandlerDeps) http.Handler {
 		config:      cfg,
 		metrics:     deps.Metrics,
 		authLimiter: ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
-		edition:     deps.Edition,
 		version:     deps.Version,
 		startedAt:   time.Now(),
 	}
@@ -74,11 +71,12 @@ func (s *Server) mountProfilingRoutes(r chi.Router) {
 func (s *Server) profilingAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
-		if blocked, retryAfter := s.authLimiter.IsBlockedScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling); blocked {
+		check := s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling)
+		if check.Blocked {
 			recordAuthDecision(r.Context(), pprofAuthKind, "throttled")
 			recordAuthRateLimitThrottled(r.Context(), pprofAuthKind)
-			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(retryAfter))
+			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
+			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
 
@@ -88,35 +86,40 @@ func (s *Server) profilingAuth(next http.Handler) http.Handler {
 		}
 
 		secret := internalSecretFromRequest(r)
-		if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(expectedSecret)) != 1 {
+		if secret == "" || !crypto.ConstantTimeEqualString(secret, expectedSecret) {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling)
-			recordAuthDecision(r.Context(), pprofAuthKind, "failure")
+			recordAuthDecision(r.Context(), pprofAuthKind, fieldFailure)
 			respondError(w, r, http.StatusUnauthorized, "invalid or missing profiling secret")
 			return
 		}
 
-		s.authLimiter.ResetScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling)
-		recordAuthDecision(r.Context(), pprofAuthKind, "success")
+		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeProfiling, check)
+		recordAuthDecision(r.Context(), pprofAuthKind, fieldSuccess)
 
 		// Throttle authenticated profiling too. Auth-failure lockout does not
 		// bound a secret-holder who issues unbounded back-to-back profiles; the
 		// CPU profiler is a singleton and each profile imposes continuous
-		// overhead, so cap the per-IP request rate as well.
+		// overhead, so cap the per-IP request rate as well. A limit that cannot
+		// be counted refuses: the management listener, which has no request
+		// limit and is not exposed by default, still serves during an outage.
 		if s.rateLimiter != nil {
 			res, rlErr := s.rateLimiter.AllowStrict(r.Context(), "profiling:"+clientIP, maxProfilingRequestsPerMinute, time.Minute)
 			if rlErr != nil {
-				slog.Warn("profiling rate limit check failed; allowing", "error", rlErr)
-			} else if !res.Allowed {
+				slog.ErrorContext(r.Context(), "profiling rate limiter error, failing closed", fieldError, rlErr)
+				respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
+				return
+			}
+			if !res.Allowed {
 				recordAuthDecision(r.Context(), pprofAuthKind, "throttled")
 				recordAuthRateLimitThrottled(r.Context(), pprofAuthKind)
-				w.Header().Set("Retry-After", "60")
+				w.Header().Set(headerRetryAfter, "60")
 				respondError(w, r, http.StatusTooManyRequests, "profiling request rate limit exceeded")
 				return
 			}
 		}
 
 		ctx := context.WithValue(r.Context(), ctxInternalCallerKey, true)
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
 }
 
@@ -148,27 +151,27 @@ func (s *Server) pprofAccessRecorder(next http.Handler) http.Handler {
 			status = http.StatusOK
 		}
 		endpoint := pprofEndpointName(r.URL.Path)
-		if endpoint != "unknown" && s.metrics != nil && s.metrics.PprofRequests != nil {
+		if endpoint != wordUnknown && s.metrics != nil && s.metrics.PprofRequests != nil {
 			s.metrics.PprofRequests.Add(r.Context(), 1, metric.WithAttributes(
 				attribute.String("endpoint", endpoint),
-				attribute.String("status", strconv.Itoa(status)),
+				attribute.String(fieldStatus, strconv.Itoa(status)),
 			))
 		}
 
 		attrs := []any{
-			"method", r.Method,
-			"path", r.URL.Path,
+			fieldMethod, r.Method,
+			fieldPath, r.URL.Path,
 			"endpoint", endpoint,
-			"status", status,
+			fieldStatus, status,
 			"duration_ms", time.Since(start).Milliseconds(),
 			"remote_ip", clientIPFromRequest(r, s.trustedProxies),
-			"request_id", chimw.GetReqID(r.Context()),
+			fieldRequestID, chimw.GetReqID(r.Context()),
 		}
 		if status >= http.StatusBadRequest {
 			slog.Warn("pprof access denied", attrs...)
 			return
 		}
-		if endpoint == "profile" {
+		if endpoint == fieldProfile {
 			slog.Info("pprof profile completed", attrs...)
 		}
 	})
@@ -176,12 +179,12 @@ func (s *Server) pprofAccessRecorder(next http.Handler) http.Handler {
 
 func (s *Server) pprofProfileStartLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if pprofEndpointName(r.URL.Path) == "profile" {
+		if pprofEndpointName(r.URL.Path) == fieldProfile {
 			slog.Info("pprof profile started",
-				"method", r.Method,
-				"path", r.URL.Path,
+				fieldMethod, r.Method,
+				fieldPath, r.URL.Path,
 				"remote_ip", clientIPFromRequest(r, s.trustedProxies),
-				"request_id", chimw.GetReqID(r.Context()),
+				fieldRequestID, chimw.GetReqID(r.Context()),
 			)
 		}
 		next.ServeHTTP(w, r)
@@ -191,7 +194,7 @@ func (s *Server) pprofProfileStartLogger(next http.Handler) http.Handler {
 func pprofEndpointName(path string) string {
 	switch path {
 	case "/debug/pprof/profile":
-		return "profile"
+		return fieldProfile
 	case "/debug/pprof/allocs":
 		return "allocs"
 	case "/debug/pprof/goroutine":
@@ -201,7 +204,7 @@ func pprofEndpointName(path string) string {
 	case "/debug/pprof/block":
 		return "block"
 	default:
-		return "unknown"
+		return wordUnknown
 	}
 }
 

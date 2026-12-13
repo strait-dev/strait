@@ -4,14 +4,14 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
-
-	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // Adversarial tests for concurrent and edge-case run operations.
@@ -23,7 +23,7 @@ func TestAdv_ConcurrentCreateRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-concurrent-create")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-concurrent-create"))
 
 	const n = 20
 	errs := make(chan error, n)
@@ -40,13 +40,11 @@ func TestAdv_ConcurrentCreateRuns(t *testing.T) {
 
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 
 	runs, err := q.ListRunsByJob(ctx, job.ID, 1000, 0)
 	require.NoError(t, err)
 	require.Len(t, runs, n)
-
 }
 
 // TestAdv_ConcurrentStatusTransitions verifies that concurrent status updates
@@ -57,9 +55,9 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-concurrent-status")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-concurrent-status"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -71,7 +69,7 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 	for range n {
 		wg.Go(func() {
 			<-start
-			results <- q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted, nil)
+			results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil)
 		})
 	}
 
@@ -81,17 +79,15 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 
 	for err := range results {
 		require.NoError(t, err)
-
 	}
 
 	// Verify the final state is completed.
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		got.
 			Status)
-
 }
 
 // TestAdv_DeleteJobWhileRunsExist ensures deletion fails when active runs exist.
@@ -100,17 +96,15 @@ func TestAdv_DeleteJobWhileRunsExist(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-delete-active")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-delete-active"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.DeleteJob(ctx, job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobHasActiveRuns,
-	))
-
+	err := q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID)
+	require.ErrorIs(t, err, store.
+		ErrJobHasActiveRuns)
 }
 
 // TestAdv_UpdateRunStatus_InvalidTransition verifies that an invalid
@@ -120,14 +114,14 @@ func TestAdv_UpdateRunStatus_InvalidTransition(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-invalid-transition")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-invalid-transition"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	// completed -> executing is not valid in practice, but depends on store implementation.
-	err := q.UpdateRunStatus(ctx, run.ID, domain.StatusCompleted, domain.StatusExecuting, nil)
+	err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateCompleted, domain.RunStateRunning, nil)
 	// Should either error or return a conflict-type error because completed is terminal.
 	if err == nil {
 		// Check if it actually changed.
@@ -136,9 +130,8 @@ func TestAdv_UpdateRunStatus_InvalidTransition(t *testing.T) {
 
 			nil && got.
 			Status ==
-			domain.StatusExecuting,
+			domain.RunStateRunning,
 		)
-
 	}
 }
 
@@ -148,17 +141,15 @@ func TestAdv_GetRunAfterJobDelete(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-run-after-delete")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-run-after-delete"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetRun(ctx, run.ID)
 	require.Error(t, err)
-
 }
 
 // TestAdv_ConcurrentBatchInserts ensures concurrent batch buffer inserts succeed.
@@ -167,7 +158,7 @@ func TestAdv_ConcurrentBatchInserts(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-batch-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-batch-concurrent"))
 
 	const n = 15
 	errs := make(chan error, n)
@@ -191,12 +182,10 @@ func TestAdv_ConcurrentBatchInserts(t *testing.T) {
 
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 
 	count, _ := q.CountBatchBufferItems(ctx, job.ID, "concurrent-key")
 	require.Equal(t, n, count)
-
 }
 
 // TestAdv_DrainBatchConcurrent ensures concurrent drains do not return duplicates.
@@ -205,7 +194,7 @@ func TestAdv_DrainBatchConcurrent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-drain-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-drain-concurrent"))
 	for range 10 {
 		item := &domain.BatchBufferItem{
 			JobID:       job.ID,
@@ -217,7 +206,6 @@ func TestAdv_DrainBatchConcurrent(t *testing.T) {
 		}
 		require.NoError(t, q.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	type result struct {
@@ -238,13 +226,12 @@ func TestAdv_DrainBatchConcurrent(t *testing.T) {
 
 	totalDrained := 0
 	for r := range results {
-		require.Nil(t, r.
+		require.NoError(t, r.
 			err)
 
 		totalDrained += len(r.items)
 	}
-	require.EqualValues(t, 10, totalDrained)
-
+	require.Equal(t, 10, totalDrained)
 }
 
 // TestAdv_CreateRunWithEmptyPayload validates that empty payloads are handled.
@@ -253,7 +240,7 @@ func TestAdv_CreateRunWithEmptyPayload(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-empty-payload")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-empty-payload"))
 	run := baseRun(job, newID())
 	run.Payload = nil
 	require.NoError(t, q.CreateRun(ctx,
@@ -262,7 +249,6 @@ func TestAdv_CreateRunWithEmptyPayload(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-
 }
 
 // TestAdv_ConcurrentJobMemoryUpserts ensures concurrent memory upserts
@@ -272,7 +258,7 @@ func TestAdv_ConcurrentJobMemoryUpserts(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-adv-mem-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-adv-mem-concurrent"))
 
 	const n = 10
 	errs := make(chan error, n)
@@ -287,7 +273,7 @@ func TestAdv_ConcurrentJobMemoryUpserts(t *testing.T) {
 				Value:     []byte(`"value"`),
 				SizeBytes: 7,
 			}
-			errs <- store.New(testDB.Pool).UpsertJobMemoryWithQuota(ctx, mem, 1024, 100)
+			errs <- store.New(testDB.Pool).UpsertJobMemoryWithQuota(ctx, scopedProject(mem.ProjectID), mem, 1024, 100)
 		})
 	}
 	wg.Wait()
@@ -295,6 +281,5 @@ func TestAdv_ConcurrentJobMemoryUpserts(t *testing.T) {
 
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 }

@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -7,16 +8,16 @@ import (
 	"testing"
 	"time"
 
-	straitcache "strait/internal/cache"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+
+	straitcache "strait/internal/cache"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-func newTestRedisCacheDeps(t *testing.T, registry *straitcache.Registry) (apiCacheDeps, func()) {
+func newTestRedisCacheDeps(t *testing.T, registry *straitcache.Registry) (deps apiCacheDeps, cleanup func()) {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -45,7 +46,7 @@ func TestAPIKeyCache_CacheEnabled(t *testing.T) {
 	t.Parallel()
 
 	enabled := newAPIKeyCache(time.Minute)
-	defer enabled.Stop()
+	t.Cleanup(enabled.Stop)
 
 	tests := []struct {
 		name  string
@@ -141,7 +142,7 @@ func TestAPIKeyCache_InvalidateForcesReload(t *testing.T) {
 
 			"Get() first error = %v", err)
 	}
-	cache.InvalidateWithVersion(t.Context(), "hash-1", 2)
+	require.NoError(t, cache.InvalidateWithVersion(t.Context(), "hash-1", 2))
 	loader = func(_ context.Context, _ string) (*domain.APIKey, error) {
 		loads.Add(1)
 		return &domain.APIKey{ID: "key", KeyHash: "hash-1", CacheVersion: 3}, nil
@@ -163,7 +164,7 @@ func TestStrongAPIKeyCache_BarrierAllowsNegativeDBConfirmation(t *testing.T) {
 	cache := newAPIKeyCache(time.Minute, deps)
 
 	cache.Set(t.Context(), &domain.APIKey{ID: "key-1", ProjectID: "proj-1", KeyHash: "hash-1", CacheVersion: 4})
-	cache.InvalidateWithVersion(t.Context(), "hash-1", 5)
+	require.NoError(t, cache.InvalidateWithVersion(t.Context(), "hash-1", 5))
 
 	var loads atomic.Int64
 	got, err := cache.Get(t.Context(), "hash-1", func(context.Context, string) (*domain.APIKey, error) {

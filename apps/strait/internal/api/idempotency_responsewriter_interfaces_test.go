@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCaptureWriterImplementsFlusher verifies the type assertion that
+// TestCaptureWriterImplementsFlusher_REST065 verifies the type assertion that
 // SSE handlers rely on. httptest.ResponseRecorder is itself a Flusher,
 // so a captureWriter wrapping one must also satisfy http.Flusher.
-func TestCaptureWriterImplementsFlusher(t *testing.T) {
+func TestCaptureWriterImplementsFlusher_REST065(t *testing.T) {
 	t.Parallel()
 
 	rec := httptest.NewRecorder()
@@ -72,8 +72,8 @@ func TestCaptureWriterHijackForwardsToUnderlying(t *testing.T) {
 }
 
 // TestCaptureWriterHijackReportsUnsupported pins the error sentinel:
-// callers using errors.Is(err, http.ErrNotSupported) — the stdlib
-// convention also followed by Push — must be able to detect the
+// callers using errors.Is(err, http.ErrNotSupported) (the stdlib
+// convention also followed by Push) must be able to detect the
 // missing-capability case. A bespoke errors.New string would silently
 // fail those checks.
 func TestCaptureWriterHijackReportsUnsupported(t *testing.T) {
@@ -163,6 +163,7 @@ func (n *nonFlushingWriter) WriteHeader(code int) { n.status = code }
 // hijackingWriter implements both ResponseWriter and Hijacker.
 type hijackingWriter struct {
 	nonFlushingWriter
+
 	hijacked bool
 }
 

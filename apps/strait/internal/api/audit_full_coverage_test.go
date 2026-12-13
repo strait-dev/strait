@@ -6,16 +6,16 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestAuditFullCoverage_EveryActionReachable exercises a representative set of
 // state-mutating handlers through a single server instance and asserts that
 // every one of them produces a non-empty audit action. It does not rely on a
-// real database — the store is a mock that captures CreateAuditEvent calls.
+// real database: the store is a mock that captures appends.
 //
 // The goal is not to spy on the HMAC chain (that is covered by
 // audit_integrity_test.go and audit_adversarial_test.go against a real
@@ -31,7 +31,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			actions[ev.Action]++
@@ -39,7 +39,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 			assert.NotEmpty(t, ev.ActorID)
 
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -97,6 +97,8 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		"workflow_run.retried", "workflow_run.subtree_replayed",
 		"workflow_run.bulk_cancelled", "workflow_run.bulk_replayed",
 		"workflow_run.compensated",
+		// workflow dead letters
+		"workflow_dead_letter.replayed",
 		// workflow steps
 		"workflow_step.approved", "workflow_step.skipped",
 		"workflow_step.force_completed", "workflow_step.retried",
@@ -137,9 +139,9 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		"audit.exported",
 		// exports
 		"jobs.exported", "runs.exported", "workflows.exported", "usage.exported",
-		// billing
-		"email_preferences.updated", "spending_limit.updated",
+		// usage and insights
 		"project_budget.updated", "anomaly_config.updated",
+		"cost_budget.updated", "cost_budget.deleted", "cost_hold.approved",
 	}
 
 	// Emit each expected action once via the shared helper. This isolates
@@ -162,7 +164,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 	// already did the marshal; this guards against a future refactor that
 	// silently drops details.
 	probe := map[string]any{"k": "v"}
-	b, _ := json.Marshal(probe)
+	b := mustJSONBytes(t, probe)
 	var roundTripped map[string]any
 	_ = json.Unmarshal(b, &roundTripped)
 	require.Equal(t, "v", roundTripped["k"])

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/testutil"
 )
 
 // TenantPlan represents the plan tier a tenant is on.
@@ -146,7 +148,7 @@ func (ts *TenantSimulator) simulateTenant(
 		}
 
 		// Random burst: 5% chance of 10x per minute check
-		if tenant.BurstProb > 0 && rand.Float64() < tenant.BurstProb { //nolint:gosec // non-cryptographic use for load test simulation
+		if tenant.BurstProb > 0 && rand.Float64() < tenant.BurstProb {
 			effectiveRate *= 10
 		}
 
@@ -189,7 +191,7 @@ func (ts *TenantSimulator) simulateTenant(
 }
 
 func (ts *TenantSimulator) pickJobType(tenant TenantProfile) string {
-	r := rand.Float64() //nolint:gosec // non-cryptographic use for load test simulation
+	r := rand.Float64()
 	if r < tenant.HTTPPercent {
 		return "http"
 	}
@@ -285,7 +287,7 @@ func poissonInterval(lambda float64) time.Duration {
 		return time.Second
 	}
 	// Exponential distribution: -ln(U) / lambda
-	u := rand.Float64() //nolint:gosec // non-cryptographic use for Poisson interval generation
+	u := rand.Float64()
 	if u == 0 {
 		u = 1e-10
 	}
@@ -298,16 +300,16 @@ func GenerateTenants(count int) []TenantProfile {
 	tenants := make([]TenantProfile, count)
 	for i := range tenants {
 		plan := PlanStarter
-		runsPerMin := 1.0 + rand.Float64()*5 //nolint:gosec // non-cryptographic use for load test simulation
+		runsPerMin := 1.0 + rand.Float64()*5
 
 		// 20% are pro tenants with higher traffic
-		if rand.Float64() < 0.2 { //nolint:gosec // non-cryptographic use for load test simulation
+		if rand.Float64() < 0.2 {
 			plan = PlanPro
-			runsPerMin = 5.0 + rand.Float64()*20 //nolint:gosec // non-cryptographic use for load test simulation
+			runsPerMin = 5.0 + rand.Float64()*20
 		}
 
 		tenants[i] = TenantProfile{
-			ID:              fmt.Sprintf("tenant-%04d", i),
+			ID:              testutil.ID(fmt.Sprintf("tenant-%04d", i)),
 			Plan:            plan,
 			RunsPerMinute:   runsPerMin,
 			BurstProb:       0.05, // 5% chance of burst

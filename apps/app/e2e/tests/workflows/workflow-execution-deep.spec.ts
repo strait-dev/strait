@@ -76,7 +76,9 @@ test.describe("Workflow execution edge cases", () => {
 
   test("bootstraps failure policies and independent branches", async () => {
     const toleratedFailure = await data.job("wf-continue-fail", {
-      endpoint_url: api.fakeEndpoint("/status/500"),
+      endpoint_url: api.fakeEndpoint(
+        `/status/500?name=wf-continue-fail-${Date.now()}`
+      ),
     });
     const independentSuccess = await data.job("wf-continue-success");
     const workflow = await api.createWorkflow({

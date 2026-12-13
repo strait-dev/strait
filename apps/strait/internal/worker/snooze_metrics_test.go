@@ -5,14 +5,14 @@ import (
 	"errors"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // setupSnoozeSkippedMetrics swaps in a fresh ManualReader-backed meter
@@ -75,87 +75,91 @@ func attrEq(set attribute.Set, key, want string) bool {
 	return ok && got.AsString() == want
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestSnoozeRun_LockedIncrementsCounter(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 
 	st := &mockExecutorStore{
-		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunLocked
 		},
 	}
 	exec := newSnoozeTestExecutor(t, st, 0)
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 
 	exec.snoozeRun(context.Background(), run, "raced with reaper", nil)
 	require.EqualValues(t, 1, snoozeSkippedSum(
 		t,
-		reader, string(domain.StatusDequeued), "locked"))
+		reader, string(domain.RunStateRunning), "locked"))
 	require.EqualValues(t, 0, snoozeSkippedSum(
 		t,
-		reader, string(domain.StatusDequeued), "conflict",
+		reader, string(domain.RunStateRunning), "conflict",
 	),
 	)
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestSnoozeRun_ConflictIncrementsCounter(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 
 	st := &mockExecutorStore{
-		snoozeRunWithLockFn: func(_ context.Context, _ string, from, _ domain.RunStatus, _ map[string]any) error {
+		snoozeRunWithLockFn: func(_ context.Context, _ string, from, _ domain.RunStateName, _ map[string]any) error {
 			return errors.Join(store.ErrRunConflict, errors.New("status moved on from "+string(from)))
 		},
 	}
 	exec := newSnoozeTestExecutor(t, st, 0)
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 
 	exec.snoozeRun(context.Background(), run, "raced with completion", nil)
 	require.EqualValues(t, 1, snoozeSkippedSum(
 		t,
-		reader, string(domain.StatusDequeued), "conflict",
+		reader, string(domain.RunStateRunning), "conflict",
 	),
 	)
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestSnoozeRunFromExecuting_LockedIncrementsCounter(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 
 	st := &mockExecutorStore{
-		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunLocked
 		},
 	}
 	exec := newSnoozeTestExecutor(t, st, 0)
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 
-	exec.snoozeRunFromExecuting(context.Background(), run, "watchdog tick", nil)
+	exec.snoozeRun(context.Background(), run, "watchdog tick", nil)
 	require.EqualValues(t, 1, snoozeSkippedSum(
 		t,
-		reader, string(domain.StatusExecuting), "locked"),
+		reader, string(domain.RunStateRunning), "locked"),
 	)
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestSnoozeRun_HappyPathDoesNotIncrementCounter(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 
 	st := &mockExecutorStore{
-		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		snoozeRunWithLockFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
 	exec := newSnoozeTestExecutor(t, st, 0)
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 
 	exec.snoozeRun(context.Background(), run, "normal retry", nil)
 	require.EqualValues(t, 0, snoozeSkippedSum(
 		t,
-		reader, string(domain.StatusDequeued), "locked"))
+		reader, string(domain.RunStateRunning), "locked"))
 	require.EqualValues(t, 0, snoozeSkippedSum(
 		t,
-		reader, string(domain.StatusDequeued), "conflict",
+		reader, string(domain.RunStateRunning), "conflict",
 	),
 	)
 }

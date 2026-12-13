@@ -9,8 +9,10 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-var errorResponseType = reflect.TypeFor[ErrorResponse]()
-var humaErrorOverrideOnce sync.Once
+var (
+	errorResponseType     = reflect.TypeFor[ErrorResponse]()
+	humaErrorOverrideOnce sync.Once
+)
 
 // humaStatusError carries an ErrorResponse together with its HTTP status so
 // it can flow through Huma's error pipeline. The JSON representation is the

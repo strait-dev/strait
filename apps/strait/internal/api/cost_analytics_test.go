@@ -3,16 +3,16 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 func TestHandleGetCostAnalytics_Success(t *testing.T) {
@@ -20,8 +20,9 @@ func TestHandleGetCostAnalytics_Success(t *testing.T) {
 	ms := &AnalyticsStoreMock{
 		GetCostAnalyticsFunc: func(_ context.Context, _ string, _, _ time.Time) (*store.CostAnalytics, error) {
 			return &store.CostAnalytics{
-				TotalSpendMicrousd: 456,
-				ByJob:              make([]store.CostByJob, 0),
+				TotalSpendMicrousd:   456,
+				ReportedCostMicrousd: 789,
+				ByJob:                make([]store.CostByJob, 0),
 			}, nil
 		},
 	}
@@ -41,6 +42,7 @@ func TestHandleGetCostAnalytics_Success(t *testing.T) {
 		&body))
 	require.InDelta(t, float64(456),
 		body["total_spend_microusd"], 1e-9)
+	require.InDelta(t, float64(789), body["reported_cost_microusd"], 1e-9, "USE-061 reported cost has its own field")
 
 	retiredCostField := strings.Join([]string{"total", "ai", "cost", "microusd"}, "_")
 	for _, stale := range []string{
@@ -69,6 +71,8 @@ func TestHandleGetCostTrends_SuccessUsesSpendFields(t *testing.T) {
 					Period:        "2026-06-04T10:00:00Z",
 					SpendMicrousd: 789,
 					RunCount:      3,
+
+					ReportedCostMicrousd: 55,
 				},
 			}, nil
 		},
@@ -91,6 +95,7 @@ func TestHandleGetCostTrends_SuccessUsesSpendFields(t *testing.T) {
 		body, 1)
 	require.InDelta(t, float64(789),
 		body[0]["spend_microusd"], 1e-9)
+	require.InDelta(t, float64(55), body[0]["reported_cost_microusd"], 1e-9, "USE-061 reported cost has its own field")
 
 	for _, stale := range []string{"usage_cost_microusd", "compute_cost_microusd"} {
 		if _, ok := body[0][stale]; ok {
@@ -246,7 +251,7 @@ func TestHandleGetTopCosts_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &AnalyticsStoreMock{
 		GetTopCostsFunc: func(_ context.Context, _ string, _, _ time.Time, _ int) ([]store.TopCostItem, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 	srv := newTestServerWithAnalytics(t, &APIStoreMock{}, ms, &mockQueue{})

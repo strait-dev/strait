@@ -5,12 +5,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	"github.com/stretchr/testify/require"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/store"
 )
 
 func newJobEndpointTestServer(t *testing.T, job *domain.Job, capture *atomic.Pointer[capturedEndpointUpdate]) *Server {
@@ -20,10 +20,10 @@ func newJobEndpointTestServer(t *testing.T, job *domain.Job, capture *atomic.Poi
 			snapshot := *job
 			return &snapshot, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			return nil, nil
 		},
-		UpdateJobEndpointFunc: func(_ context.Context, jobID, _, endpointURL, fallbackURL, signingSecret string) error {
+		UpdateJobEndpointFunc: func(_ context.Context, _ store.TenantScope, jobID, endpointURL, fallbackURL, signingSecret string) error {
 			capture.Store(&capturedEndpointUpdate{
 				JobID:         jobID,
 				EndpointURL:   endpointURL,
@@ -90,16 +90,16 @@ func TestSetJobEndpoint_URLOnlyUpdatePreservesSecret(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	cap := capture.Load()
-	require.NotNil(t, cap)
+	sent := capture.Load()
+	require.NotNil(t, sent)
 	require.NotEqual(t, "esec_preexisting_secret",
 
-		cap.
+		sent.
 			SigningSecret,
 	)
 	require.True(
 		t, straitcrypto.
-			IsEncryptedField(cap.
+			IsEncryptedField(sent.
 				SigningSecret,
 			))
 	require.Empty(t, out.
@@ -129,16 +129,16 @@ func TestSetJobEndpoint_RotateOptInReturnsNewSecret(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	cap := capture.Load()
-	require.NotNil(t, cap)
+	sent := capture.Load()
+	require.NotNil(t, sent)
 	require.NotEqual(t, "esec_preexisting_secret",
 
-		cap.
+		sent.
 			SigningSecret,
 	)
 	require.True(
 		t, straitcrypto.
-			IsEncryptedField(cap.
+			IsEncryptedField(sent.
 				SigningSecret,
 			))
 	require.NotEmpty(t, out.Body.SigningSecret)
@@ -148,7 +148,7 @@ func TestSetJobEndpoint_RotateOptInReturnsNewSecret(t *testing.T) {
 
 			"esec_",
 		))
-	require.NotEqual(t, cap.
+	require.NotEqual(t, sent.
 		SigningSecret,
 		out.Body.SigningSecret,
 	)

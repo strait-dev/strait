@@ -15,11 +15,13 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-// TestAttachAuditContext_RequestIDOnSpan is the regression test for STR-529.
+// TestAttachAuditContext_RequestIDOnSpan_REST134 is the regression test for STR-529.
 // The chi RequestID middleware sets a request id on the request context;
 // attachAuditContext must in turn stamp that value onto the active OTel span
 // so trace explorers can pivot to the matching log line.
-func TestAttachAuditContext_RequestIDOnSpan(t *testing.T) {
+//
+//nolint:paralleltest // swaps the global tracer provider.
+func TestAttachAuditContext_RequestIDOnSpan_REST134(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 	origTP := otel.GetTracerProvider()
@@ -38,7 +40,7 @@ func TestAttachAuditContext_RequestIDOnSpan(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})))
 
-	req := httptest.NewRequest(http.MethodGet, "/whatever", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/whatever", nil)
 	rr := httptest.NewRecorder()
 
 	tracer2 := tp.Tracer("outer")
@@ -50,7 +52,7 @@ func TestAttachAuditContext_RequestIDOnSpan(t *testing.T) {
 	spans := exporter.GetSpans()
 	require.NotEmpty(t, spans)
 
-	// Find the parent span (the one started here) — that's the active span
+	// Find the parent span (the one started here); that's the active span
 	// at the moment attachAuditContext stamps the attribute.
 	var parentAttrs []attribute.KeyValue
 	for _, s := range spans {
@@ -81,6 +83,8 @@ func TestAttachAuditContext_RequestIDOnSpan(t *testing.T) {
 // review item 2: the attribute key must be vendor-namespaced so it cannot
 // collide with the OTel semconv `http.request.id` if it graduates.
 func TestAttachAuditContext_AttrKeyIsVendorNamespaced(t *testing.T) {
+	t.Parallel()
+
 	require.Equal(t, "strait.request_id",
 		attrRequestID,
 	)
@@ -90,6 +94,8 @@ func TestAttachAuditContext_AttrKeyIsVendorNamespaced(t *testing.T) {
 // attachAuditContext without an active span does not panic and does not
 // leak attributes to a non-recording span.
 func TestAttachAuditContext_NoSpanWhenTracingDisabled(t *testing.T) {
+	t.Parallel()
+
 	srv := &Server{}
 
 	called := false
@@ -99,7 +105,7 @@ func TestAttachAuditContext_NoSpanWhenTracingDisabled(t *testing.T) {
 			Context()))
 	})))
 
-	req := httptest.NewRequest(http.MethodGet, "/whatever", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/whatever", nil)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	require.True(

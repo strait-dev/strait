@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBatch_MixedValidInvalid(t *testing.T) {
+func TestBatch_MixedValidInvalid_REST078(t *testing.T) {
 	t.Parallel()
 
 	// Validate that tag validation catches the bad item in a mixed batch.
@@ -34,7 +34,7 @@ func TestBatch_MixedValidInvalid(t *testing.T) {
 	}
 }
 
-func TestBatch_AtMaxItems(t *testing.T) {
+func TestBatch_AtMaxItems_REST076(t *testing.T) {
 	t.Parallel()
 
 	// Simulate validating exactly the max number of tags per item (20 tags).
@@ -47,7 +47,7 @@ func TestBatch_AtMaxItems(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestBatch_OverMaxItems(t *testing.T) {
+func TestBatch_OverMaxItems_REST077(t *testing.T) {
 	t.Parallel()
 
 	// One over the max tag count (21 tags).
@@ -61,7 +61,7 @@ func TestBatch_OverMaxItems(t *testing.T) {
 	assert.Contains(t, err.Error(), "too many tags")
 }
 
-func TestBatch_AllInvalid(t *testing.T) {
+func TestBatch_AllInvalid_REST080(t *testing.T) {
 	t.Parallel()
 
 	// Every item has an oversized tag key.
@@ -72,7 +72,7 @@ func TestBatch_AllInvalid(t *testing.T) {
 	}
 }
 
-func TestBatch_PerItemPayloadBomb(t *testing.T) {
+func TestBatch_PerItemPayloadBomb_REST079(t *testing.T) {
 	t.Parallel()
 
 	// A 5MB+ payload should be rejected by validatePayloadSize.
@@ -133,7 +133,7 @@ func FuzzBatchTriggerPayload(f *testing.F) {
 	f.Add([]byte(`{"a":` + strings.Repeat("[", 100) + strings.Repeat("]", 100) + `}`))
 	f.Add([]byte(strings.Repeat("a", 1024)))
 
-	f.Fuzz(func(t *testing.T, payload []byte) {
+	f.Fuzz(func(_ *testing.T, payload []byte) {
 		// validatePayloadSize should never panic.
 		_ = validatePayloadSize(json.RawMessage(payload))
 
@@ -155,66 +155,4 @@ func TestCanonicalizePayload_PreservesLargeJSONIntegers(t *testing.T) {
 		[]byte(`9007199254740993123456789`)))
 	require.True(t, bytes.Contains(canonical,
 		[]byte(`123456789012345678901234567890`)))
-}
-
-func TestBulkCancel_NonExistentIDs(t *testing.T) {
-	t.Parallel()
-
-	// Validate ID format checking rejects known-bad IDs.
-	badIDs := []string{
-		"",
-		strings.Repeat("x", 65),
-		"id/with/slashes",
-		"id..with..dots",
-		"id\x00null",
-	}
-
-	for _, id := range badIDs {
-		err := validateIDFormat(id)
-		assert.Error(t, err)
-	}
-}
-
-func TestBulkCancel_MixedExistingAndNot(t *testing.T) {
-	t.Parallel()
-
-	// Valid IDs should pass format validation.
-	validIDs := []string{
-		"01234567-abcd-efab-cdef-0123456789ab",
-		"run_abc123",
-		"valid-id-here",
-	}
-	for _, id := range validIDs {
-		err := validateIDFormat(id)
-		require.NoError(t, err)
-	}
-
-	// Invalid IDs should fail format validation.
-	invalidIDs := []string{
-		"",
-		"has/slash",
-		"has..double-dot",
-		"has\x00null",
-		strings.Repeat("a", 65),
-	}
-	for _, id := range invalidIDs {
-		err := validateIDFormat(id)
-		require.Error(t, err)
-	}
-
-	// Combined: iterate a mixed list and check partitioning.
-	mixed := make([]string, 0, len(validIDs)+len(invalidIDs))
-	mixed = append(mixed, validIDs...)
-	mixed = append(mixed, invalidIDs...)
-	validCount := 0
-	invalidCount := 0
-	for _, id := range mixed {
-		if validateIDFormat(id) == nil {
-			validCount++
-		} else {
-			invalidCount++
-		}
-	}
-	assert.Equal(t, len(validIDs), validCount)
-	assert.Equal(t, len(invalidIDs), invalidCount)
 }

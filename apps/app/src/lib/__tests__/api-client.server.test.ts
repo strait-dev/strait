@@ -177,4 +177,33 @@ describe("apiRequest path validation", () => {
       "API GET /v1/jobs/job-1 failed (409): job is in use"
     );
   });
+
+  it("carries the HTTP status of a failed API response as a typed field", async () => {
+    vi.stubEnv("INTERNAL_SECRET", "test-secret");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        text: async () => JSON.stringify({ message: "not found" }),
+      })
+    );
+
+    const error = await apiRequest("/v1/jobs/job-1").catch(
+      (caught: unknown) => caught
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ status: 404 });
+  });
+
+  it("sets no status on a failure that is not an HTTP response", async () => {
+    vi.stubEnv("INTERNAL_SECRET", "test-secret");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+
+    const error = await apiRequest("/v1/jobs/job-1").catch(
+      (caught: unknown) => caught
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toHaveProperty("status");
+  });
 });

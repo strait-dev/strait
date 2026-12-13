@@ -7,107 +7,171 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
+// selectRunEvents lists the events of the run bound to $1.
+const selectRunEvents = `
+		SELECT id, run_id, type, level, message, data, created_at
+		FROM run_events
+		WHERE run_id = $1`
+
+// timelineEventsSQL appends events to the timeline of the run `held` selects, counting them
+// against the cap of 10,000. It locks that run without writing it: the check `held` makes still
+// holds when the events commit, and a state move cannot count between the check and the count.
+// $1 to $5 are the events as arrays; `held` binds from $6, the run. It returns the time the rows
+// carry and how many events were kept, and no row when `held` selects no run.
+func timelineEventsSQL(held string) string {
+	return `
+		WITH held AS (
+			SELECT r.id FROM runs r WHERE ` + held + ` FOR NO KEY UPDATE
+		),
+		counted AS (
+			INSERT INTO run_timeline_counts AS c (run_id, events, dropped)
+			SELECT h.id, LEAST(cardinality($1::uuid[]), 10001), GREATEST(cardinality($1::uuid[]) - 10000, 0)
+			FROM held h
+			ON CONFLICT (run_id) DO UPDATE SET
+				events = LEAST(c.events + cardinality($1::uuid[]), 10001),
+				dropped = c.dropped + GREATEST(c.events + cardinality($1::uuid[]) - GREATEST(c.events, 10000), 0)
+			RETURNING new.run_id, COALESCE(old.events, 0) AS before, COALESCE(old.dropped, 0) AS dropped_before
+		),
+		inserted AS (
+			INSERT INTO run_events (id, run_id, type, level, message, data)
+			SELECT e.id, c.run_id,
+			       CASE WHEN c.before + e.n <= 10000 THEN e.type ELSE 'timeline_truncated' END,
+			       CASE WHEN c.before + e.n <= 10000 THEN e.level ELSE 'info' END,
+			       CASE WHEN c.before + e.n <= 10000 THEN e.message
+			            ELSE 'timeline is full; later events are dropped' END,
+			       CASE WHEN c.before + e.n <= 10000 THEN COALESCE(e.data::jsonb, '{}'::jsonb)
+			            ELSE '{}'::jsonb END
+			FROM counted c,
+			     unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[])
+			         WITH ORDINALITY AS e(id, type, level, message, data, n)
+			WHERE c.before + e.n <= 10000
+			   OR (c.dropped_before = 0 AND e.n = GREATEST(10000 - c.before, 0) + 1)
+		)
+		SELECT now(), LEAST(GREATEST(10000 - c.before, 0), cardinality($1::uuid[])) FROM counted c`
+}
+
+// timelineEventArgs binds events of one run to $1 to $6 of timelineEventsSQL, giving each event
+// without an id one that sorts in the order given.
+func timelineEventArgs(runID string, events []*domain.RunEvent) []any {
+	var (
+		ids      = make([]string, len(events))
+		types    = make([]string, len(events))
+		levels   = make([]*string, len(events))
+		messages = make([]string, len(events))
+		data     = make([]*string, len(events))
+	)
+	for i, event := range events {
+		if event.ID == "" {
+			event.ID = uuid.Must(uuid.NewV7()).String()
+		}
+		ids[i], types[i], messages[i] = event.ID, string(event.Type), event.Message
+		if event.Level != "" {
+			levels[i] = new(event.Level)
+		}
+		if len(event.Data) > 0 {
+			data[i] = new(string(event.Data))
+		}
+	}
+	return []any{ids, types, levels, messages, data, runID}
+}
+
+// insertTimelineEvents runs timelineEventsSQL and stamps the events with the time of their rows.
+// It returns pgx.ErrNoRows when `held` selects no run.
+func (q *Queries) insertTimelineEvents(ctx context.Context, held string, events []*domain.RunEvent, args []any) (int, error) {
+	var (
+		createdAt time.Time
+		kept      int
+	)
+	if err := q.db.QueryRow(ctx, timelineEventsSQL(held), args...).Scan(&createdAt, &kept); err != nil {
+		return 0, err
+	}
+	for _, event := range events {
+		event.CreatedAt = createdAt
+	}
+	return kept, nil
+}
+
+// InsertEvent appends an event to a run's timeline. Past the cap the event is counted and
+// dropped, and the call still succeeds.
 func (q *Queries) InsertEvent(ctx context.Context, event *domain.RunEvent) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEvent")
 	defer span.End()
 
-	if event.ID == "" {
-		event.ID = uuid.Must(uuid.NewV7()).String()
-	}
-
-	query := `
-		INSERT INTO run_events (id, run_id, type, level, message, data)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at`
-
-	err := q.db.QueryRow(
-		ctx,
-		query,
-		event.ID,
-		event.RunID,
-		event.Type,
-		dbscan.NilIfEmptyString(event.Level),
-		event.Message,
-		dbscan.NilIfEmptyRawMessage(event.Data),
-	).Scan(&event.CreatedAt)
+	events := []*domain.RunEvent{event}
+	_, err := q.insertTimelineEvents(ctx, "r.id = $6::uuid", events, timelineEventArgs(event.RunID, events))
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("insert event: %w", ErrRunNotFound)
+		}
 		return fmt.Errorf("insert event: %w", err)
 	}
 
 	return nil
 }
 
-func (q *Queries) InsertEventForActiveRun(ctx context.Context, event *domain.RunEvent, attempt int) error {
+// InsertEventForActiveRun is InsertEvent for the holder of one attempt of a running or waiting
+// run.
+func (q *Queries) InsertEventForActiveRun(ctx context.Context, scope ProjectScope, event *domain.RunEvent, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEventForActiveRun")
 	defer span.End()
 
-	if event.ID == "" {
-		event.ID = uuid.Must(uuid.NewV7()).String()
-	}
-
-	query := `
-		WITH active_run AS (
-			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-			WHERE jr.id = $2
-			  AND COALESCE(s.attempt, jr.attempt) = $7
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
-		)
-		INSERT INTO run_events (id, run_id, type, level, message, data)
-		SELECT $1, id, $3, $4, $5, $6
-		FROM active_run
-		RETURNING created_at`
-
-	err := q.db.QueryRow(
-		ctx,
-		query,
-		event.ID,
-		event.RunID,
-		event.Type,
-		dbscan.NilIfEmptyString(event.Level),
-		event.Message,
-		dbscan.NilIfEmptyRawMessage(event.Data),
-		attempt,
-	).Scan(&event.CreatedAt)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, event.RunID, attempt)
-		}
-		return fmt.Errorf("insert active run event: %w", err)
-	}
-
-	return nil
+	_, err := q.insertActiveRunEvents(ctx, scope, event.RunID, []*domain.RunEvent{event}, attempt)
+	return err
 }
 
-func (q *Queries) ListEvents(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunEvent, error) {
+// InsertEventsForActiveRun is InsertEventForActiveRun for several events of one run, written in
+// one statement and in the order given. It returns how many the timeline kept; the rest passed
+// its cap.
+func (q *Queries) InsertEventsForActiveRun(ctx context.Context, scope ProjectScope, runID string, events []*domain.RunEvent, attempt int) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertEventsForActiveRun")
+	defer span.End()
+
+	if len(events) == 0 {
+		return 0, nil
+	}
+	for _, event := range events {
+		event.RunID = runID
+	}
+	return q.insertActiveRunEvents(ctx, scope, runID, events, attempt)
+}
+
+func (q *Queries) insertActiveRunEvents(ctx context.Context, scope ProjectScope, runID string, events []*domain.RunEvent, attempt int) (int, error) {
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("insert active run events: %w", err)
+	}
+
+	args := append(timelineEventArgs(runID, events), attempt, runClaimParam(ctx, runID), projectID)
+	held := "r.id = $6::uuid AND r.attempt = $7 AND r.state IN ('running', 'waiting') AND " +
+		runHeldClaim("r", 8) + " AND " + runOfProject("r", 9)
+	kept, err := q.insertTimelineEvents(ctx, held, events, args)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, q.refusedRunTokenWrite(ctx, scope, runID, attempt)
+		}
+		return 0, fmt.Errorf("insert active run events: %w", err)
+	}
+
+	return kept, nil
+}
+
+func (q *Queries) ListEvents(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEvents")
 	defer span.End()
 
-	query := `
-		SELECT id, run_id, type, level, message, data, created_at
-		FROM run_events
-		WHERE run_id = $1`
+	query := selectRunEvents
 
-	args := []any{runID}
-	param := 2
+	args := sqlArgs{runID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at ASC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", oldestFirst)
+	query += keysetOrder("created_at", "id", oldestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -155,10 +219,7 @@ func (q *Queries) ListEventsAsc(ctx context.Context, runID string, limit int, af
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventsAsc")
 	defer span.End()
 
-	query := `
-		SELECT id, run_id, type, level, message, data, created_at
-		FROM run_events
-		WHERE run_id = $1`
+	query := selectRunEvents
 
 	args := []any{runID}
 	param := 2
@@ -214,38 +275,24 @@ func (q *Queries) ListEventsAsc(ctx context.Context, runID string, limit int, af
 	return events, nil
 }
 
-func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *time.Time) ([]domain.RunEvent, error) {
+func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventsByRunFiltered")
 	defer span.End()
 
-	baseQuery := `
-		SELECT id, run_id, type, level, message, data, created_at
-		FROM run_events
-		WHERE run_id = $1`
+	baseQuery := selectRunEvents
 
-	args := []any{runID}
-	param := 2
+	args := sqlArgs{runID}
 
 	if level != "" {
-		baseQuery += fmt.Sprintf(" AND level = $%d", param)
-		args = append(args, level)
-		param++
+		baseQuery += " AND level = " + args.add(level)
 	}
 
 	if eventType != "" {
-		baseQuery += fmt.Sprintf(" AND type = $%d", param)
-		args = append(args, eventType)
-		param++
+		baseQuery += " AND type = " + args.add(eventType)
 	}
 
-	if cursor != nil {
-		baseQuery += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	baseQuery += fmt.Sprintf(" ORDER BY created_at ASC LIMIT $%d", param)
-	args = append(args, limit)
+	baseQuery += keysetAfter(&args, cursor, "created_at", "id", oldestFirst)
+	baseQuery += keysetOrder("created_at", "id", oldestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, baseQuery, args...)
 	if err != nil {

@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
 )
 
 type SDKOutputRequest struct {
@@ -24,24 +24,16 @@ type SDKOutputOutput struct{ Body *domain.RunOutput }
 func (s *Server) handleSDKOutput(ctx context.Context, input *SDKOutputInput) (*SDKOutputOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := validatePayloadAgainstSchema(req.Value, req.Schema); err != nil {
 		return nil, huma.Error400BadRequest("output schema validation failed: " + err.Error())
 	}
 	output := &domain.RunOutput{ID: uuid.Must(uuid.NewV7()).String(), RunID: runID, OutputKey: req.OutputKey, Schema: req.Schema, Value: req.Value}
-	var err error
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpsertRunOutputForActiveRun(ctx, output, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpsertRunOutput(ctx, output)
-	}
+	err := s.sdkStore().UpsertRunOutputForActiveRun(ctx, runTokenScope(ctx), output, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to upsert run output")
+		return nil, internalError("failed to upsert run output", err)
 	}
 	return &SDKOutputOutput{Body: output}, nil
 }

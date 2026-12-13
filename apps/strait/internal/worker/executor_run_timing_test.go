@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestRunTimingHelpers(t *testing.T) {
@@ -15,6 +15,7 @@ func TestRunTimingHelpers(t *testing.T) {
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	startedAt := createdAt.Add(250 * time.Millisecond)
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}
@@ -30,7 +31,7 @@ func TestRunTimingHelpersHandleMissingTimes(t *testing.T) {
 	require.EqualValues(t, 0, runDequeueDurationUntil(&domain.JobRun{}, time.Now()))
 
 	startedAt := time.Now()
-	run := &domain.JobRun{StartedAt: &startedAt}
+	run := &domain.JobRun{ProjectID: testProjectID, StartedAt: &startedAt}
 	require.EqualValues(t, 0, runQueueWaitUntil(run, time.Now()))
 	require.EqualValues(t, 0, runDequeueDurationUntil(run, time.Time{}))
 }
@@ -41,6 +42,7 @@ func TestRunTimingHelpersClampClockSkew(t *testing.T) {
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	startedAt := createdAt.Add(-time.Second)
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}

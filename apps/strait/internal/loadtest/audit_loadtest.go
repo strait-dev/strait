@@ -1,15 +1,23 @@
 // Package loadtest exposes harnesses for load and chaos testing of
 // Strait subsystems. This file contains the audit-emit harness used by
 // audit_loadtest_test.go to exercise the async emit + DLQ + SIEM drain
-// pipeline under burst, store-outage, and SIEM-outage conditions.
+// pipeline under burst, backpressure, store-outage, and SIEM-outage conditions.
 //
-// The harness intentionally does NOT import internal/api. Re-implementing
-// the drainer here mirrors the production semantics of
-// processAuditAsyncEvent closely enough to measure the same failure
-// modes (buffer saturation, retry-then-DLQ, SIEM sub-DLQ growth) without
-// dragging the full api.Server dependency graph into the test package.
-// See processAuditAsyncEvent in apps/strait/internal/api/audit_emit.go
-// for the production path this mirrors.
+// The harness intentionally does NOT import internal/api. It re-implements the
+// group committer of apps/strait/internal/api/audit_emit.go closely enough to
+// measure the same failure modes (backpressure, retry-then-DLQ, SIEM sub-DLQ
+// growth) without dragging the full api.Server dependency graph into the test
+// package:
+//
+//   - Emit mirrors submitAuditEvent. Below three quarters of the queue's
+//     capacity it hands the event over without waiting. From there on the queue
+//     is saturated: Emit waits for room, then for the event to be committed, up
+//     to BackpressureWait. No event is dropped. After Stop the caller writes its
+//     own event, as a request does once the committer has stopped.
+//   - The drainer writes one event at a time with retries, then deadletters it:
+//     the path processAuditAsyncEvent takes. Production first appends what waits
+//     in the queue as one batch and falls back to that path only when the batch
+//     fails, so the harness measures the slower, per-event path.
 package loadtest
 
 import (
@@ -27,12 +35,12 @@ import (
 // store implementation. It mirrors the two methods processAuditAsyncEvent
 // calls against api.APIStore.
 type AuditEmitStore interface {
-	CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error
 }
 
 // AuditEmitSink is an optional post-persist hook invoked once per
-// successful CreateAuditEvent. Mirrors the siemDrain.Enqueue call on the
+// successful append. Mirrors the siemDrain.Enqueue call on the
 // happy path. May be nil.
 type AuditEmitSink interface {
 	Enqueue(ev domain.AuditEvent)
@@ -41,8 +49,9 @@ type AuditEmitSink interface {
 // AuditEmitHarnessConfig tunes harness behavior. Zero values select
 // production-equivalent defaults.
 type AuditEmitHarnessConfig struct {
-	// BufferSize is the capacity of the async channel. Defaults to 4096
-	// (the production value of auditAsyncBufferSize).
+	// BufferSize is the capacity of the async channel. Defaults to 16384
+	// (the production value of auditAsyncBufferSize). From three quarters of it
+	// an Emit waits.
 	BufferSize int
 
 	// RetryDelays is the per-attempt backoff schedule. Defaults to a
@@ -57,12 +66,17 @@ type AuditEmitHarnessConfig struct {
 	// QueuePollInterval is the cadence at which the harness samples
 	// len(ch) to compute PeakQueue. Defaults to 10ms.
 	QueuePollInterval time.Duration
+
+	// BackpressureWait bounds how long an Emit into a saturated queue waits
+	// for its event to be committed; the event stays queued when the wait
+	// ends. Defaults to 5s (the production auditBackpressureWait).
+	BackpressureWait time.Duration
 }
 
 func (c *AuditEmitHarnessConfig) withDefaults() AuditEmitHarnessConfig {
 	out := *c
 	if out.BufferSize <= 0 {
-		out.BufferSize = 4096
+		out.BufferSize = 16384
 	}
 	if len(out.RetryDelays) == 0 {
 		out.RetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
@@ -73,11 +87,14 @@ func (c *AuditEmitHarnessConfig) withDefaults() AuditEmitHarnessConfig {
 	if out.QueuePollInterval <= 0 {
 		out.QueuePollInterval = 10 * time.Millisecond
 	}
+	if out.BackpressureWait <= 0 {
+		out.BackpressureWait = 5 * time.Second
+	}
 	return out
 }
 
-// AuditEmitHarness mirrors the production async audit-emit drainer.
-// It is NOT a public API of Strait — it is a test-only construct. The
+// AuditEmitHarness mirrors the production audit group committer.
+// It is NOT a public API of Strait: it is a test-only construct. The
 // goal is to measure emit latency, queue depth, and deadletter behavior
 // under configurable store/SIEM failure modes.
 type AuditEmitHarness struct {
@@ -91,17 +108,21 @@ type AuditEmitHarness struct {
 	stopO   sync.Once
 	sendMu  sync.RWMutex
 	stopped atomic.Bool
+	// waiters holds, per event handed over under backpressure, the channel the
+	// drainer closes once that event is written or deadlettered.
+	waiters sync.Map
 
 	// Atomic counters.
-	emitted      atomic.Int64
-	persisted    atomic.Int64
-	deadlettered atomic.Int64
-	dropped      atomic.Int64
-	dlqFailed    atomic.Int64
-	inFlight     atomic.Int64
-	peakQueue    atomic.Int64
-	pollerStopCh chan struct{}
-	pollerDone   chan struct{}
+	emitted       atomic.Int64
+	persisted     atomic.Int64
+	deadlettered  atomic.Int64
+	backpressured atomic.Int64
+	direct        atomic.Int64
+	dlqFailed     atomic.Int64
+	inFlight      atomic.Int64
+	peakQueue     atomic.Int64
+	pollerStopCh  chan struct{}
+	pollerDone    chan struct{}
 
 	// Latency ring buffer. Guarded by latMu.
 	latMu   sync.Mutex
@@ -158,36 +179,43 @@ func (h *AuditEmitHarness) Stop() {
 	}
 }
 
-// Emit performs a non-blocking send mirroring emitAuditEventAsync.
-// If the buffer is full, the event is counted as dropped and discarded
-// (no sync-fallback — the harness measures buffer saturation directly).
+// Emit hands the event to the drainer as submitAuditEvent does. It never drops
+// an event: in a saturated queue it blocks for room and then for the commit, up
+// to BackpressureWait, and after Stop it writes the event itself. The latency it
+// records is the whole wait of the caller.
 func (h *AuditEmitHarness) Emit(ev *domain.AuditEvent) {
 	h.emitted.Add(1)
 	start := time.Now()
+	defer func() { h.recordLatency(time.Since(start)) }()
+
 	h.sendMu.RLock()
-	defer h.sendMu.RUnlock()
-	if h.stopped.Load() {
-		h.dropped.Add(1)
+	if h.stopped.Load() || h.ch == nil {
+		h.sendMu.RUnlock()
+		h.direct.Add(1)
+		h.processOne(ev)
 		return
 	}
 	h.inFlight.Add(1)
-	select {
-	case h.ch <- ev:
-		h.recordLatency(time.Since(start))
-	default:
-		h.inFlight.Add(-1)
-		h.dropped.Add(1)
+	if len(h.ch) < cap(h.ch)*3/4 {
+		select {
+		case h.ch <- ev:
+			h.sendMu.RUnlock()
+			return
+		default:
+		}
 	}
-}
+	h.backpressured.Add(1)
+	written := make(chan struct{})
+	h.waiters.Store(ev, written)
+	h.ch <- ev
+	h.sendMu.RUnlock()
 
-func (h *AuditEmitHarness) recordLatency(d time.Duration) {
-	h.latMu.Lock()
-	h.latBuf[h.latNext] = d
-	h.latNext = (h.latNext + 1) % h.latCap
-	if h.latSize < h.latCap {
-		h.latSize++
+	timer := time.NewTimer(h.cfg.BackpressureWait)
+	defer timer.Stop()
+	select {
+	case <-written:
+	case <-timer.C:
 	}
-	h.latMu.Unlock()
 }
 
 // LatencyPercentile returns the approximate latency at the given
@@ -219,23 +247,14 @@ func (h *AuditEmitHarness) LatencyPercentile(p float64) time.Duration {
 // Counters returns a snapshot of atomic counters.
 func (h *AuditEmitHarness) Counters() AuditEmitCounters {
 	return AuditEmitCounters{
-		Emitted:      h.emitted.Load(),
-		Persisted:    h.persisted.Load(),
-		Deadlettered: h.deadlettered.Load(),
-		Dropped:      h.dropped.Load(),
-		DLQFailed:    h.dlqFailed.Load(),
-		PeakQueue:    h.peakQueue.Load(),
+		Emitted:       h.emitted.Load(),
+		Persisted:     h.persisted.Load(),
+		Deadlettered:  h.deadlettered.Load(),
+		Backpressured: h.backpressured.Load(),
+		Direct:        h.direct.Load(),
+		DLQFailed:     h.dlqFailed.Load(),
+		PeakQueue:     h.peakQueue.Load(),
 	}
-}
-
-// AuditEmitCounters is the snapshot returned by Counters.
-type AuditEmitCounters struct {
-	Emitted      int64
-	Persisted    int64
-	Deadlettered int64
-	Dropped      int64
-	DLQFailed    int64
-	PeakQueue    int64
 }
 
 // WaitDrain blocks until the internal channel is empty or timeout
@@ -251,16 +270,44 @@ func (h *AuditEmitHarness) WaitDrain(timeout time.Duration) bool {
 	return len(h.ch) == 0 && h.inFlight.Load() == 0
 }
 
+// AuditEmitCounters is the snapshot returned by Counters.
+type AuditEmitCounters struct {
+	Emitted      int64
+	Persisted    int64
+	Deadlettered int64
+	// Backpressured counts the emits that found the queue saturated and waited.
+	Backpressured int64
+	// Direct counts the emits after Stop, which the caller wrote itself.
+	Direct    int64
+	DLQFailed int64
+	PeakQueue int64
+}
+
+func (h *AuditEmitHarness) recordLatency(d time.Duration) {
+	h.latMu.Lock()
+	h.latBuf[h.latNext] = d
+	h.latNext = (h.latNext + 1) % h.latCap
+	if h.latSize < h.latCap {
+		h.latSize++
+	}
+	h.latMu.Unlock()
+}
+
 func (h *AuditEmitHarness) drain() {
 	defer close(h.done)
 	for ev := range h.ch {
 		h.processOne(ev)
+		if written, ok := h.waiters.LoadAndDelete(ev); ok {
+			if ch, ok := written.(chan struct{}); ok {
+				close(ch)
+			}
+		}
 		h.inFlight.Add(-1)
 	}
 }
 
 // processOne mirrors the retry-then-DLQ logic in
-// api.Server.processAuditAsyncEvent. It is deliberately simpler
+// api.Server.commitAuditEvent. It is deliberately simpler
 // (no OTel spans, no slog) so harness overhead stays low.
 func (h *AuditEmitHarness) processOne(ev *domain.AuditEvent) {
 	var lastErr error
@@ -270,7 +317,7 @@ func (h *AuditEmitHarness) processOne(ev *domain.AuditEvent) {
 			time.Sleep(h.cfg.RetryDelays[attempt-1])
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := h.store.CreateAuditEvent(ctx, ev)
+		err := h.store.AppendAuditEvents(ctx, ev)
 		cancel()
 		if err == nil {
 			h.persisted.Add(1)
@@ -334,7 +381,7 @@ func NewMemoryAuditStore() *MemoryAuditStore {
 	return &MemoryAuditStore{}
 }
 
-// SetFail toggles failure mode. While true, CreateAuditEvent returns an
+// SetFail toggles failure mode. While true, AppendAuditEvents returns an
 // error; CreateAuditEventDeadletter continues to succeed so events can
 // still land in the DLQ.
 func (m *MemoryAuditStore) SetFail(v bool) { m.fail.Store(v) }
@@ -342,16 +389,18 @@ func (m *MemoryAuditStore) SetFail(v bool) { m.fail.Store(v) }
 // ErrMemoryStoreDown is returned when fail mode is active.
 var ErrMemoryStoreDown = errors.New("memory audit store: simulated outage")
 
-// CreateAuditEvent appends the event to the in-memory chain unless
+// AppendAuditEvents appends the events to the in-memory chain unless
 // fail mode is active.
-func (m *MemoryAuditStore) CreateAuditEvent(_ context.Context, ev *domain.AuditEvent) error {
+func (m *MemoryAuditStore) AppendAuditEvents(_ context.Context, events ...*domain.AuditEvent) error {
 	if m.fail.Load() {
 		return ErrMemoryStoreDown
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	clone := *ev
-	m.events = append(m.events, &clone)
+	for _, ev := range events {
+		clone := *ev
+		m.events = append(m.events, &clone)
+	}
 	return nil
 }
 

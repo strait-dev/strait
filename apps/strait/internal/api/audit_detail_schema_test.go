@@ -6,10 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestAuditActionSchemas_CompleteCoverage asserts every registered audit
@@ -52,8 +52,10 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionAuditSingleRead:                 {"target_id": "ev-1"},
 	domain.AuditActionAuditChainVerified:              {"events_checked": 500, "valid": true},
 	domain.AuditActionKeyRotated:                      {"previous_epoch": 1, "new_epoch": 2, "rotated_by": "actor-1"},
-	domain.AuditActionRetentionTrimmed:                {"deleted_count": 42, "trimmed_before": "2026-04-01T00:00:00Z", "previous_hash": "abc123"},
+	domain.AuditActionRetentionTrimmed:                {"deleted_count": 42, "trimmed_before": "2026-04-01T00:00:00Z", "anchor_seq": 42, "anchor_hash": "abc123"},
 	domain.AuditActionDeadletterRead:                  {"filter": "project_id=proj-1&limit=50&cursor=", "count": 3},
+	domain.AuditActionRecordPurged:                    {"project_id": "proj-1", "last_seq": 12, "last_hash": "ab"},
+	domain.AuditActionProjectDeleteRequested:          {"project_id": "proj-1", "deleted_at": "2026-01-01T00:00:00Z", "erase_after": "2026-01-31T00:00:00Z"},
 	domain.AuditActionDeadletterReplayed:              {"deadletter_id": "dlq-1", "new_event_id": "ev-new-1"},
 	domain.AuditActionDeadletterDropped:               {"deadletter_id": "dlq-1", "reason": "operator_drop"},
 	domain.AuditActionDeadletterAged:                  {"dropped_count": int64(7), "reason": "max_age_exceeded"},
@@ -62,10 +64,14 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionDeviceCodeApproved:              {"user_code": "ABCD-1234", "api_key_id": "key-1"},
 	domain.AuditActionProjectCreated:                  {"name": "My Project", "org_id": "org-1"},
 	domain.AuditActionProjectDeleted:                  nil,
+	domain.AuditActionProjectSuspended:                nil,
+	domain.AuditActionProjectResumed:                  nil,
 	domain.AuditActionProjectSettingsUpdated:          {"changes": map[string]any{"default_region": "iad"}},
 	domain.AuditActionEnvironmentCreated:              {"name": "prod", "slug": "prod", "parent_id": "", "variable_keys": []string{"DATABASE_URL"}},
 	domain.AuditActionEnvironmentUpdated:              {"changed_fields": []string{"name"}, "name": "prod", "variable_keys": []string{"DATABASE_URL"}},
 	domain.AuditActionEnvironmentDeleted:              {"name": "prod"},
+	domain.AuditActionEnvironmentArchived:             {"name": "prod"},
+	domain.AuditActionEnvironmentUnarchived:           {"name": "prod"},
 	domain.AuditActionJobCreated:                      {"name": "Daily", "slug": "daily", "execution_mode": "http"},
 	domain.AuditActionJobUpdated:                      {"changes": map[string]any{"name": "New"}},
 	domain.AuditActionJobCloned:                       {"source_job_id": "job-1", "new_name": "Daily Copy", "new_slug": "daily-copy"},
@@ -85,7 +91,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionJobGroupResumedAll:              {"name": "g1"},
 	domain.AuditActionJobDependencyCreated:            {"job_id": "job-1", "depends_on_job_id": "job-2", "condition": "completed"},
 	domain.AuditActionJobDependencyDeleted:            {"job_id": "job-1", "depends_on_job_id": "job-2"},
-	domain.AuditActionRunCancelled:                    {"job_id": "job-1", "previous_status": "executing", "children_canceled": int64(0)},
+	domain.AuditActionRunCancelled:                    {"job_id": "job-1", "previous_status": "running", "children_canceled": int64(0)},
 	domain.AuditActionRunReplayed:                     {"original_run_id": "run-old", "job_id": "job-1"},
 	domain.AuditActionRunReplayedDeadletter:           {"original_run_id": "run-old", "job_id": "job-1"},
 	domain.AuditActionRunBulkReplayedDeadletter:       {"count": 5, "project_id": "proj-1"},
@@ -102,6 +108,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionSecretCreated:                   {"secret_key": "DATABASE_URL", "environment": "prod"},
 	domain.AuditActionSecretDeleted:                   {"secret_key": "DATABASE_URL", "environment": "prod"},
 	domain.AuditActionSecretListRead:                  {"count": 5},
+	domain.AuditActionSecretUpdated:                   {"secret_key": "DATABASE_URL", "environment": "prod"},
 	domain.AuditActionSecretRead:                      {"secret_id": "sec-1", "name": "DATABASE_URL", "secret_key": "DATABASE_URL"},
 	domain.AuditActionSSETokenCreated:                 {"expires_at": "2026-04-11T12:05:00Z", "scope_count": 3},
 	domain.AuditActionRoleCreated:                     {"name": "admin", "permissions": []string{"*"}},
@@ -126,6 +133,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionWorkflowRunCancelled:            {"workflow_id": "wf-1"},
 	domain.AuditActionWorkflowRunPaused:               {"workflow_id": "wf-1"},
 	domain.AuditActionWorkflowRunResumed:              {"workflow_id": "wf-1"},
+	domain.AuditActionWorkflowDeadLetterReplayed:      {"kind": "sleep", "subject_id": "subject-1"},
 	domain.AuditActionWorkflowRunRetried:              {"original_run_id": "wf-run-old"},
 	domain.AuditActionWorkflowRunSubtreeReplayed:      {"from_step_ref": "step-a", "reset_steps": 3},
 	domain.AuditActionWorkflowRunBulkCancelled:        {"total": 5, "count": 5},
@@ -148,6 +156,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionLogDrainCreated:                 {"name": "datadog", "drain_type": "datadog", "endpoint_host": "logs.datadoghq.com"},
 	domain.AuditActionLogDrainUpdated:                 {"changed_fields": []string{"endpoint_url"}, "endpoint_host": "logs2.datadoghq.com"},
 	domain.AuditActionLogDrainDeleted:                 nil,
+	domain.AuditActionLogDrainRunsDropped:             {"run_count": 1, "reason": "endpoint_refused", "run_ids": []string{"run-1"}},
 	domain.AuditActionNotificationChannelCreated:      {"name": "#alerts", "channel_type": "slack"},
 	domain.AuditActionNotificationChannelUpdated:      {"name": "#alerts", "channel_type": "slack"},
 	domain.AuditActionNotificationChannelDeleted:      nil,
@@ -163,24 +172,29 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionEventTriggerPurged:              {"older_than_days": 30, "deleted": 100},
 	domain.AuditActionEndpointSet:                     {"job_id": "job-1", "endpoint_url_host": "example.com"},
 	domain.AuditActionEndpointVerified:                {"job_id": "job-1", "endpoint_url_host": "example.com", "success": true},
+	domain.AuditActionUsageExported:                   {"format": "csv", "from": "2026-04-01", "to": "2026-04-11"},
+	domain.AuditActionProjectBudgetUpdated:            {"budget_microusd": int64(5000000), "action": "warn"},
+	domain.AuditActionCostBudgetUpdated:               {"period": "day", "limit_microusd": int64(5000000), "on_breach": "hold"},
+	domain.AuditActionCostBudgetDeleted:               {"scope": "project"},
+	domain.AuditActionCostHoldApproved:                {"project_id": "proj-1"},
+	domain.AuditActionCostBudgetTimezoneUpdated:       {"timezone": "Asia/Tokyo"},
+	domain.AuditActionAnomalyConfigUpdated:            {"warning_threshold": 1.5, "critical_threshold": 2.0},
 	domain.AuditActionWorkerConnected:                 {"worker_id": "wkr-1", "hostname": "host-a"},
 	domain.AuditActionWorkerDisconnected:              {"worker_id": "wkr-1"},
 	domain.AuditActionWorkerForceDisconnected:         {"worker_id": "wkr-1", "reason": "operator_disconnect"},
-	domain.AuditActionWorkerTaskRouted:                {"run_id": "run-1", "worker_id": "wkr-1", "queue": "default", "project_id": "proj-1"},
 	domain.AuditActionWorkerDeleteAcked:               {"worker_id": "wkr-1"},
 	domain.AuditActionWorkerDeleteTimeout:             {"worker_id": "wkr-1", "timeout_ms": float64(5000)},
-	domain.AuditActionSubscriptionChanged:             {"org_id": "org-1", "plan_tier": "pro"},
-	domain.AuditActionUsageThresholdReached:           {"org_id": "org-1", "plan_tier": "pro", "metric": "monthly_runs", "threshold_pct": 80, "current": int64(800), "limit": int64(1000)},
+	domain.AuditActionOIDCMappingCreated:              {"claim_name": "azp", "claim_value": "deploy-bot", "role_id": "role-1", "scopes": []string{"jobs:read"}},
+	domain.AuditActionOIDCMappingDeleted:              nil,
 	domain.AuditActionInternalSecretBypass:            {"gate": "batch_enable_jobs.project_match", "caller": "internal_secret", "handler": "handleBatchEnableJobs"},
+	domain.AuditActionJobCanaryCreated:                {"job_id": "job-1", "source_version": 1, "target_version": 2, "traffic_pct": 10},
+	domain.AuditActionJobCanaryUpdated:                {"job_id": "job-1", "traffic_pct": 50},
+	domain.AuditActionJobCanaryRolledBack:             {"job_id": "job-1"},
+	domain.AuditActionInternalSecretWrite:             {"method": "POST", "route": "/v1/projects/", "path": "/v1/projects", "status": 201},
 	domain.AuditActionDeploymentVersionCreated:        {"environment": "prod"},
 	domain.AuditActionDeploymentVersionFinalized:      {"environment": "prod"},
 	domain.AuditActionDeploymentVersionPromoted:       {"environment": "prod"},
 	domain.AuditActionDeploymentVersionRolledBack:     {"environment": "prod"},
-	domain.AuditActionSpendingLimitUpdated:            {"limit_microusd": int64(1000000000), "action": "block"},
-	domain.AuditActionEmailPreferencesUpdated:         {"monthly_usage_email": true},
-	domain.AuditActionUsageExported:                   {"format": "csv", "from": "2026-04-01", "to": "2026-04-11"},
-	domain.AuditActionProjectBudgetUpdated:            {"budget_microusd": int64(5000000), "action": "warn"},
-	domain.AuditActionAnomalyConfigUpdated:            {"warning_threshold": 1.5, "critical_threshold": 2.0},
 }
 
 // TestAuditDetailSchema_RequiredKeysPresent exercises every registered
@@ -194,13 +208,13 @@ func TestAuditDetailSchema_RequiredKeysPresent(t *testing.T) {
 		captured = map[string]*domain.AuditEvent{}
 	)
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured[ev.Action] = &clone
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -275,7 +289,7 @@ func keysOf(m map[string]any) []string {
 	return keys
 }
 
-// isZero reports whether v is a go zero value for its type — nil, "",
+// isZero reports whether v is a go zero value for its type: nil, "",
 // 0, false, or an empty slice/map. Used to reject empty required keys.
 func isZero(v any) bool {
 	if v == nil {

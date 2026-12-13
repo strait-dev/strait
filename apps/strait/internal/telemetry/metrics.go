@@ -15,36 +15,35 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 )
 
 type Metrics struct {
-	RunTransitions           metric.Int64Counter
-	DequeueDuration          metric.Float64Histogram
-	DispatchDuration         metric.Float64Histogram
-	DispatchErrors           metric.Int64Counter
-	ReaperOperations         metric.Int64Counter
-	ReaperRecordsDeleted     metric.Int64Counter
-	CronTriggers             metric.Int64Counter
-	PollerRunsQueued         metric.Int64Counter
-	WorkflowTriggers         metric.Int64Counter
-	WorkflowStepProgressions metric.Int64Counter
-	QueueDepth               metric.Int64ObservableGauge
-	ExecutionTraceDispatch   metric.Float64Histogram
-	ExecutionTraceQueueWait  metric.Float64Histogram
-	WebhookDeliveriesTotal   metric.Int64Counter
-	WebhookDeliveryDuration  metric.Float64Histogram
-	WebhookDeliveryAttempts  metric.Int64Counter
-	WebhookRetryAttempts     metric.Int64Counter
-	WebhookCircuitBreaker    metric.Int64Gauge
-	EndpointHealthScore      metric.Float64Gauge
-	WebhookPayloadBytes      metric.Int64Histogram
-	AnalyticsQueryDuration   metric.Float64Histogram
-	BulkOperationsTotal      metric.Int64Counter
-	BulkItemsProcessed       metric.Int64Counter
-	ChildCancellationsTotal  metric.Int64Counter
-	LatencyAnomalies         metric.Int64Counter
-	SnoozeTotal              metric.Int64Counter
+	RunTransitions          metric.Int64Counter
+	DequeueDuration         metric.Float64Histogram
+	DispatchErrors          metric.Int64Counter
+	ReaperOperations        metric.Int64Counter
+	ReaperRecordsDeleted    metric.Int64Counter
+	CronTriggers            metric.Int64Counter
+	PollerRunsQueued        metric.Int64Counter
+	WorkflowTriggers        metric.Int64Counter
+	QueueDepth              metric.Int64ObservableGauge
+	ExecutionTraceDispatch  metric.Float64Histogram
+	ExecutionTraceQueueWait metric.Float64Histogram
+	WebhookDeliveriesTotal  metric.Int64Counter
+	WebhookDeliveryDuration metric.Float64Histogram
+	WebhookDeliveryAttempts metric.Int64Counter
+	WebhookRetryAttempts    metric.Int64Counter
+	WebhookBreakerEndpoints metric.Int64ObservableGauge
+	WebhookPayloadBytes     metric.Int64Histogram
+	ChildCancellationsTotal metric.Int64Counter
+	LatencyAnomalies        metric.Int64Counter
+	SnoozeTotal             metric.Int64Counter
+
+	// Completion coalescer metrics.
+	CompletionBatchItems    metric.Int64Histogram
+	CompletionFlushDuration metric.Float64Histogram
+	CompletionBatchSplits   metric.Int64Counter
 
 	// Event trigger metrics.
 	EventTriggersCreated     metric.Int64Counter
@@ -72,14 +71,14 @@ type Metrics struct {
 	DLQDepth            metric.Int64Gauge
 	QueueDepthPerJob    metric.Int64Gauge
 
-	NotificationDeliveryFailures metric.Int64Counter
-
-	// DB connection pool metrics.
-	DBPoolTotalConns    metric.Int64ObservableGauge
-	DBPoolIdleConns     metric.Int64ObservableGauge
-	DBPoolAcquiredConns metric.Int64ObservableGauge
-	DBPoolMaxConns      metric.Int64ObservableGauge
-	DBBackpressureShed  metric.Int64Counter
+	// DB admission control metrics. PoolSampler records the pool gauges.
+	DBBackpressureShed metric.Int64Counter
+	// DBAdmissionWait is the time a request spent in line for a database slot,
+	// labeled by class (read|write) and outcome (admitted|shed).
+	DBAdmissionWait metric.Float64Histogram
+	// DBAdmissionQueueDepth is the number of requests in line ahead of a request
+	// that had to wait, labeled by class.
+	DBAdmissionQueueDepth metric.Int64Histogram
 
 	// HTTP request metrics (otelchi only generates traces, not metrics).
 	HTTPRequestDuration  metric.Float64Histogram
@@ -96,15 +95,10 @@ type Metrics struct {
 	RunDuration metric.Float64Histogram
 	RunEndToEnd metric.Float64Histogram
 
-	// Per-tenant run metrics (project_id label). Used for per-tenant capacity
-	// governance, cost attribution, and the Grafana multi-tenant dashboard panels.
+	// JobDuration records execution wall-clock time by execution-mode tier and
+	// terminal status. Its buckets are coarser than RunDuration's.
 	//
-	// JobDuration records execution wall-clock time by project, execution-mode
-	// tier, and terminal status. Buckets are coarser than RunDuration to limit
-	// series count.
-	//
-	// QueueLag records the time each run spent queued before execution began,
-	// by project. Useful for per-tenant SLO monitoring (e.g. p99 queue lag < 5s).
+	// QueueLag records the time each run spent queued before execution began.
 	JobDuration metric.Float64Histogram
 	QueueLag    metric.Float64Histogram
 
@@ -120,9 +114,6 @@ type Metrics struct {
 
 	// Log drain metrics.
 	LogDrainEventsTotal metric.Int64Counter
-
-	// Pub/sub metrics.
-	PubSubPublishErrors metric.Int64Counter
 
 	// Audit event metrics.
 	AuditEventsEmitted      metric.Int64Counter
@@ -146,11 +137,10 @@ type Metrics struct {
 	// AuditSIEMBreakerStateProvider so operators can alert on a stuck
 	// "open" state rather than the cumulative AuditSIEMCircuitOpen count.
 	AuditSIEMBreakerState metric.Int64ObservableGauge
-	// AuditEventsSyncFallback counts emit-time backpressure fallbacks to a
-	// synchronous DB write, labeled by outcome ("success"|"failure"). Pairs
-	// with AuditEventsDropped{reason="backpressure_degraded"} which counts
-	// the trigger event regardless of outcome.
-	AuditEventsSyncFallback metric.Int64Counter
+	// AuditEventsBackpressure counts audit events whose emitter found the group
+	// committer's queue saturated and waited for it. None of them are lost, so
+	// they are not in AuditEventsDropped.
+	AuditEventsBackpressure metric.Int64Counter
 
 	// Audit async drainer queue saturation gauges (reported via
 	// ObserveAuditDrainer callback against an AuditDrainerStatsProvider).
@@ -158,8 +148,7 @@ type Metrics struct {
 	AuditDrainerQueueCapacity metric.Int64ObservableGauge
 
 	// Audit export row-cap metric. Incremented whenever an export stream
-	// terminates because it reached the configured row cap, labeled by
-	// project_id.
+	// terminates because it reached the configured row cap.
 	AuditEventsExportCapped metric.Int64Counter
 
 	// Audit chain verification counters. ChainVerifyTotal increments on
@@ -169,13 +158,9 @@ type Metrics struct {
 	AuditChainVerifyTotal  metric.Int64Counter
 	AuditChainVerifyFailed metric.Int64Counter
 
-	// AuditDMLRestrictionStatus is a startup counter incremented exactly
-	// once per process boot with the current migration 000187 enforcement
-	// posture. status=enforced means UPDATE on audit_events is restricted
-	// to the signature column for the database role; status=degraded
-	// means the migration is a no-op (strait_app role missing or the
-	// current role has full UPDATE). Alerts fire when degraded > 0 on
-	// any deployment that is supposed to be SOC 2 evidence-gating.
+	// AuditDMLRestrictionStatus is incremented once per process boot.
+	// status=enforced means the database role cannot change record_entries;
+	// status=degraded means it can, or the check failed.
 	AuditRetryAttempts        metric.Int64Counter
 	AuditDMLRestrictionStatus metric.Int64Counter
 }
@@ -188,7 +173,7 @@ func InitMetrics(serviceName, environment string) (*Metrics, http.Handler, func(
 	}
 	otel.SetMeterProvider(provider)
 
-	meter := otel.Meter(serviceName)
+	meter := newGuardedMeter(otel.Meter(serviceName))
 
 	m, err := initMetricInstruments(meter)
 	if err != nil {
@@ -226,10 +211,12 @@ func newPrometheusMeterProvider(serviceName, environment string) (*sdkmetric.Met
 	provider := sdkmetric.NewMeterProvider(
 		sdkmetric.WithReader(exporter),
 		sdkmetric.WithResource(res),
+		sdkmetric.WithView(tenantLabelDenyView()),
 	)
 	return provider, nil
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // one registration and its error check per instrument, in a flat list
 func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	runTransitions, err := meter.Int64Counter(
 		"strait_run_transitions_total",
@@ -248,16 +235,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create dequeue duration histogram: %w", err)
-	}
-
-	dispatchDuration, err := meter.Float64Histogram(
-		"strait_dispatch_duration_seconds",
-		metric.WithDescription("Duration of HTTP dispatch operations"),
-		metric.WithUnit("s"),
-		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create dispatch duration histogram: %w", err)
 	}
 
 	dispatchErrors, err := meter.Int64Counter(
@@ -314,19 +291,12 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create workflow triggers counter: %w", err)
 	}
 
-	workflowStepProgressions, err := meter.Int64Counter(
-		"strait_workflow_step_progressions_total",
-		metric.WithDescription("Total workflow step progressions by step type and status"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create workflow step progressions counter: %w", err)
-	}
-
+	// Gauges have no unit: the Prometheus exporter adds _ratio to the name of a
+	// gauge of unit "1", and the alert rules and dashboards query the names
+	// without it.
 	queueDepth, err := meter.Int64ObservableGauge(
 		"strait_queue_depth",
 		metric.WithDescription("Current queue depth by status"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create queue depth gauge: %w", err)
@@ -335,8 +305,8 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	executionTraceDispatch, err := meter.Float64Histogram(
 		"strait_execution_trace_dispatch_duration_seconds",
 		metric.WithDescription("HTTP dispatch roundtrip duration from execution trace"),
-		metric.WithUnit("ms"),
-		metric.WithExplicitBucketBoundaries(10, 50, 100, 250, 500, 1000, 2500, 5000, 10000),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create execution trace dispatch histogram: %w", err)
@@ -345,8 +315,8 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	executionTraceQueueWait, err := meter.Float64Histogram(
 		"strait_execution_trace_queue_wait_duration_seconds",
 		metric.WithDescription("Queue wait duration from execution trace"),
-		metric.WithUnit("ms"),
-		metric.WithExplicitBucketBoundaries(10, 50, 100, 250, 500, 1000, 2500, 5000, 10000),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create execution trace queue wait histogram: %w", err)
@@ -389,22 +359,12 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create webhook retry attempts counter: %w", err)
 	}
 
-	webhookCircuitBreaker, err := meter.Int64Gauge(
-		"strait_webhook_circuit_breaker_state",
-		metric.WithDescription("Webhook circuit breaker state (1=current state, 0=other states)"),
-		metric.WithUnit("1"),
+	webhookBreakerEndpoints, err := meter.Int64ObservableGauge(
+		"strait_webhook_circuit_breaker_endpoints",
+		metric.WithDescription("Webhook endpoints whose breaker on this node is not closed, by state"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create webhook circuit breaker gauge: %w", err)
-	}
-
-	endpointHealthScore, err := meter.Float64Gauge(
-		"strait_endpoint_health_score",
-		metric.WithDescription("Endpoint health score (0-100, lower is worse)"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create endpoint health score gauge: %w", err)
+		return nil, fmt.Errorf("create webhook breaker endpoints gauge: %w", err)
 	}
 
 	webhookPayloadBytes, err := meter.Int64Histogram(
@@ -452,34 +412,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create event trigger wait duration histogram: %w", err)
 	}
 
-	analyticsQueryDuration, err := meter.Float64Histogram(
-		"strait_analytics_query_duration_seconds",
-		metric.WithDescription("Duration of analytics query operations"),
-		metric.WithUnit("s"),
-		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create analytics query duration histogram: %w", err)
-	}
-
-	bulkOperationsTotal, err := meter.Int64Counter(
-		"strait_bulk_operations_total",
-		metric.WithDescription("Total bulk operations"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create bulk operations total counter: %w", err)
-	}
-
-	bulkItemsProcessed, err := meter.Int64Counter(
-		"strait_bulk_items_processed_total",
-		metric.WithDescription("Total items processed in bulk operations"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create bulk items processed counter: %w", err)
-	}
-
 	childCancellationsTotal, err := meter.Int64Counter(
 		"strait_bulk_child_cancellations_total",
 		metric.WithDescription("Total cascading child run cancellations"),
@@ -505,6 +437,35 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create snooze total counter: %w", err)
+	}
+
+	completionBatchItems, err := meter.Int64Histogram(
+		"strait_worker_completion_batch_items",
+		metric.WithDescription("Run completions written by one statement"),
+		metric.WithUnit("1"),
+		metric.WithExplicitBucketBoundaries(1, 2, 4, 8, 16, 32, 64, 128),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create completion batch size histogram: %w", err)
+	}
+
+	completionFlushDuration, err := meter.Float64Histogram(
+		"strait_worker_completion_flush_seconds",
+		metric.WithDescription("Time to write one batch of run completions"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.002, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 5, 30),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create completion flush histogram: %w", err)
+	}
+
+	completionBatchSplits, err := meter.Int64Counter(
+		"strait_worker_completion_batch_splits_total",
+		metric.WithDescription("Completion batches written one run at a time after the batch statement failed"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create completion batch splits counter: %w", err)
 	}
 
 	workflowDependencyWaits, err := meter.Int64Counter(
@@ -555,7 +516,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	poolRunning, err := meter.Int64ObservableGauge(
 		"strait_worker_pool_running",
 		metric.WithDescription("Number of goroutines currently executing tasks"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create pool running workers gauge: %w", err)
@@ -564,7 +524,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	poolWaiting, err := meter.Int64ObservableGauge(
 		"strait_worker_pool_waiting",
 		metric.WithDescription("Number of tasks waiting in the pool queue"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create pool waiting tasks gauge: %w", err)
@@ -626,28 +585,15 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 
 	dlqDepth, err := meter.Int64Gauge(
 		"strait_dlq_depth",
-		metric.WithDescription("Current DLQ depth per job"),
-		metric.WithUnit("1"),
+		metric.WithDescription("Dead letters held by jobs at or past their DLQ alert threshold"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create dlq depth gauge: %w", err)
 	}
 
-	queueDepthPerJob, _ := meter.Int64Gauge("strait_queue_depth_per_job", metric.WithDescription("Queue depth per job"), metric.WithUnit("1"))
+	queueDepthPerJob, _ := meter.Int64Gauge("strait_queue_depth_per_job",
+		metric.WithDescription("Queued runs held by jobs at or past their queue depth alert threshold"))
 
-	notifDeliveryFailures, err := meter.Int64Counter(
-		"strait_notification_delivery_failures_total",
-		metric.WithDescription("Total notification delivery creation failures"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create notification delivery failures counter: %w", err)
-	}
-
-	dbPoolTotal, _ := meter.Int64ObservableGauge("strait_db_pool_total_conns", metric.WithDescription("Total DB pool connections"))
-	dbPoolIdle, _ := meter.Int64ObservableGauge("strait_db_pool_idle_conns", metric.WithDescription("Idle DB pool connections"))
-	dbPoolAcquired, _ := meter.Int64ObservableGauge("strait_db_pool_acquired_conns", metric.WithDescription("Acquired DB pool connections"))
-	dbPoolMax, _ := meter.Int64ObservableGauge("strait_db_pool_max_conns", metric.WithDescription("Max DB pool connections"))
 	dbBackpressureShed, err := meter.Int64Counter(
 		"strait_db_backpressure_shed_total",
 		metric.WithDescription("Total requests shed by DB admission control, labeled by reason"),
@@ -655,6 +601,24 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create DB backpressure shed counter: %w", err)
+	}
+	dbAdmissionWait, err := meter.Float64Histogram(
+		"strait_db_admission_wait_seconds",
+		metric.WithDescription("Time a request waited for a database admission slot, labeled by class and outcome"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1, 2),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create DB admission wait histogram: %w", err)
+	}
+	dbAdmissionQueueDepth, err := meter.Int64Histogram(
+		"strait_db_admission_queue_items",
+		metric.WithDescription("Requests in line ahead of one that had to wait for a database admission slot, labeled by class"),
+		metric.WithUnit("1"),
+		metric.WithExplicitBucketBoundaries(0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create DB admission queue depth histogram: %w", err)
 	}
 
 	httpRequestDuration, _ := meter.Float64Histogram(
@@ -676,12 +640,10 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	webhookBacklogDepth, _ := meter.Int64Gauge(
 		"strait_webhook_backlog_depth",
 		metric.WithDescription("Number of pending webhook deliveries"),
-		metric.WithUnit("1"),
 	)
 	clickhouseExporterPending, _ := meter.Int64Gauge(
 		"strait_clickhouse_exporter_pending",
 		metric.WithDescription("Number of records buffered in ClickHouse exporter"),
-		metric.WithUnit("1"),
 	)
 	runDuration, _ := meter.Float64Histogram(
 		"strait_run_duration_seconds",
@@ -696,16 +658,16 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 5, 10, 30, 60, 300, 900, 3600),
 	)
 
-	// Per-tenant metrics. Coarser buckets than RunDuration to control cardinality.
+	// Coarser buckets than RunDuration.
 	jobDuration, _ := meter.Float64Histogram(
 		"strait_job_duration_seconds",
-		metric.WithDescription("Job execution duration by project, execution-mode tier, and terminal status"),
+		metric.WithDescription("Job execution duration by execution-mode tier and terminal status"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(1, 5, 15, 30, 60, 120, 300, 600, 900),
 	)
 	queueLag, _ := meter.Float64Histogram(
 		"strait_queue_lag_seconds",
-		metric.WithDescription("Time each run spent queued before execution began, by project"),
+		metric.WithDescription("Time each run spent queued before execution began"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
 	)
@@ -718,7 +680,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 
 	clickhouseDroppedRecords, _ := meter.Int64Counter(
 		"strait_clickhouse_dropped_records_total",
-		metric.WithDescription("Total records dropped by ClickHouse exporter after max retries"),
+		metric.WithDescription("Total records dropped by the ClickHouse exporter, by reason"),
 		metric.WithUnit("1"),
 	)
 	clickhouseFlushFailures, _ := meter.Int64Counter(
@@ -736,11 +698,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		metric.WithDescription("Total log drain events by status"),
 		metric.WithUnit("1"),
 	)
-	pubsubPublishErrors, _ := meter.Int64Counter(
-		"strait_pubsub_publish_errors_total",
-		metric.WithDescription("Total pub/sub publish failures"),
-		metric.WithUnit("1"),
-	)
 
 	auditEventsEmitted, _ := meter.Int64Counter(
 		"strait_audit_events_emitted_total",
@@ -749,7 +706,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	auditEventsDropped, _ := meter.Int64Counter(
 		"strait_audit_events_dropped_total",
-		metric.WithDescription("Total audit events dropped (async buffer full or write failure)"),
+		metric.WithDescription("Total audit events stored nowhere (rejected or unwritable), labeled by reason"),
 		metric.WithUnit("1"),
 	)
 	auditEventsTruncated, _ := meter.Int64Counter(
@@ -784,12 +741,12 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	auditDeadletterAged, _ := meter.Int64Counter(
 		"strait_audit_deadletter_aged_total",
-		metric.WithDescription("Total audit deadletter rows dropped by the DLQ retention reaper after exceeding AUDIT_DLQ_MAX_AGE_DAYS, labeled by project_id"),
+		metric.WithDescription("Total audit deadletter rows dropped by the DLQ retention reaper after exceeding AUDIT_DLQ_MAX_AGE_DAYS"),
 		metric.WithUnit("1"),
 	)
 	auditRetentionDeleted, _ := meter.Int64Counter(
 		"strait_audit_retention_deleted_total",
-		metric.WithDescription("Total audit events deleted by the retention reaper, labeled by project_id"),
+		metric.WithDescription("Total audit events deleted by the retention reaper"),
 		metric.WithUnit("1"),
 	)
 	auditSIEMDropped, _ := meter.Int64Counter(
@@ -820,26 +777,23 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	auditSIEMBreakerState, _ := meter.Int64ObservableGauge(
 		"strait_audit_siem_breaker_state",
 		metric.WithDescription("Current audit SIEM circuit-breaker state (0=closed, 1=half_open, 2=open)"),
-		metric.WithUnit("1"),
 	)
-	auditEventsSyncFallback, _ := meter.Int64Counter(
-		"strait_audit_events_sync_fallback_total",
-		metric.WithDescription("Total async-drainer backpressure events that fell back to a synchronous DB write, labeled by outcome (success|failure)"),
+	auditEventsBackpressure, _ := meter.Int64Counter(
+		"strait_audit_events_backpressure_total",
+		metric.WithDescription("Total audit events whose request waited on the saturated group committer"),
 		metric.WithUnit("1"),
 	)
 	auditDrainerQueueDepth, _ := meter.Int64ObservableGauge(
 		"strait_audit_drainer_queue_depth",
 		metric.WithDescription("Current depth of the async audit-emit drain channel"),
-		metric.WithUnit("1"),
 	)
 	auditDrainerQueueCapacity, _ := meter.Int64ObservableGauge(
 		"strait_audit_drainer_queue_capacity",
 		metric.WithDescription("Buffer capacity of the async audit-emit drain channel"),
-		metric.WithUnit("1"),
 	)
 	auditEventsExportCapped, _ := meter.Int64Counter(
 		"strait_audit_events_export_capped_total",
-		metric.WithDescription("Total audit exports that terminated because they hit the configured row cap, labeled by project_id"),
+		metric.WithDescription("Total audit exports that terminated because they hit the configured row cap"),
 		metric.WithUnit("1"),
 	)
 	auditChainVerifyTotal, _ := meter.Int64Counter(
@@ -859,101 +813,94 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	auditDMLRestrictionStatus, _ := meter.Int64Counter(
 		"strait_audit_dml_restriction_status",
-		metric.WithDescription("Startup posture of migration 000187 audit_events DML restrictions, labeled by status (enforced|degraded)"),
+		metric.WithDescription("Whether the database role can change record_entries, counted at startup, labeled by status (enforced|degraded)"),
 		metric.WithUnit("1"),
 	)
 
 	m := &Metrics{
-		RunTransitions:               runTransitions,
-		DequeueDuration:              dequeueDuration,
-		DispatchDuration:             dispatchDuration,
-		DispatchErrors:               dispatchErrors,
-		ReaperOperations:             reaperOperations,
-		ReaperRecordsDeleted:         reaperRecordsDeleted,
-		CronTriggers:                 cronTriggers,
-		PollerRunsQueued:             pollerRunsQueued,
-		WorkflowTriggers:             workflowTriggers,
-		WorkflowStepProgressions:     workflowStepProgressions,
-		QueueDepth:                   queueDepth,
-		ExecutionTraceDispatch:       executionTraceDispatch,
-		ExecutionTraceQueueWait:      executionTraceQueueWait,
-		WebhookDeliveriesTotal:       webhookDeliveriesTotal,
-		WebhookDeliveryDuration:      webhookDeliveryDuration,
-		WebhookDeliveryAttempts:      webhookDeliveryAttempts,
-		WebhookRetryAttempts:         webhookRetryAttempts,
-		WebhookCircuitBreaker:        webhookCircuitBreaker,
-		EndpointHealthScore:          endpointHealthScore,
-		WebhookPayloadBytes:          webhookPayloadBytes,
-		EventTriggersCreated:         eventTriggersCreated,
-		EventTriggersReceived:        eventTriggersReceived,
-		EventTriggersTimedOut:        eventTriggersTimedOut,
-		EventTriggerWaitDuration:     eventTriggerWaitDuration,
-		AnalyticsQueryDuration:       analyticsQueryDuration,
-		BulkOperationsTotal:          bulkOperationsTotal,
-		BulkItemsProcessed:           bulkItemsProcessed,
-		ChildCancellationsTotal:      childCancellationsTotal,
-		LatencyAnomalies:             latencyAnomalies,
-		SnoozeTotal:                  snoozeTotal,
-		TriggerAdmissionGuard:        triggerAdmissionGuard,
-		TriggerDependencyGate:        triggerDependencyGate,
-		WorkflowDependencyWaits:      workflowDependencyWaits,
-		WorkflowStepWaitDuration:     workflowStepWaitDuration,
-		WorkflowStalledRuns:          workflowStalledRuns,
-		PoolRunningWorkers:           poolRunning,
-		PoolWaitingTasks:             poolWaiting,
-		PoolSubmittedTasks:           poolSubmitted,
-		PoolCompletedTasks:           poolCompleted,
-		PoolSuccessfulTasks:          poolSuccessful,
-		PoolFailedTasks:              poolFailed,
-		PoolDroppedTasks:             poolDropped,
-		ShutdownTotal:                shutdownTotal,
-		DLQDepth:                     dlqDepth,
-		QueueDepthPerJob:             queueDepthPerJob,
-		NotificationDeliveryFailures: notifDeliveryFailures,
-		DBPoolTotalConns:             dbPoolTotal,
-		DBPoolIdleConns:              dbPoolIdle,
-		DBPoolAcquiredConns:          dbPoolAcquired,
-		DBPoolMaxConns:               dbPoolMax,
-		DBBackpressureShed:           dbBackpressureShed,
-		HTTPRequestDuration:          httpRequestDuration,
-		HTTPInflightRequests:         httpInflightRequests,
-		PprofRequests:                pprofRequests,
-		WebhookBacklogDepth:          webhookBacklogDepth,
-		ClickHouseExporterPending:    clickhouseExporterPending,
-		RunDuration:                  runDuration,
-		RunEndToEnd:                  runEndToEnd,
-		JobDuration:                  jobDuration,
-		QueueLag:                     queueLag,
-		CronDrift:                    cronDrift,
-		ClickHouseDroppedRecords:     clickhouseDroppedRecords,
-		ClickHouseFlushFailures:      clickhouseFlushFailures,
-		NotificationDeliveriesTotal:  notificationDeliveriesTotal,
-		LogDrainEventsTotal:          logDrainEventsTotal,
-		PubSubPublishErrors:          pubsubPublishErrors,
-		AuditEventsEmitted:           auditEventsEmitted,
-		AuditEventsDropped:           auditEventsDropped,
-		AuditEventsTruncated:         auditEventsTruncated,
-		AuditDetailsRedacted:         auditDetailsRedacted,
-		AuditEventsDeadlettered:      auditEventsDeadlettered,
-		AuditReclaimerSuccess:        auditReclaimerSuccess,
-		AuditReclaimerFailed:         auditReclaimerFailed,
-		AuditReclaimerAbandoned:      auditReclaimerAbandoned,
-		AuditDeadletterAged:          auditDeadletterAged,
-		AuditRetentionDeleted:        auditRetentionDeleted,
-		AuditSIEMDropped:             auditSIEMDropped,
-		AuditSIEMForwarded:           auditSIEMForwarded,
-		AuditSIEMFailed:              auditSIEMFailed,
-		AuditSIEMCircuitOpen:         auditSIEMCircuitOpen,
-		AuditSIEMBatchSize:           auditSIEMBatchSize,
-		AuditSIEMBreakerState:        auditSIEMBreakerState,
-		AuditEventsSyncFallback:      auditEventsSyncFallback,
-		AuditDrainerQueueDepth:       auditDrainerQueueDepth,
-		AuditDrainerQueueCapacity:    auditDrainerQueueCapacity,
-		AuditEventsExportCapped:      auditEventsExportCapped,
-		AuditChainVerifyTotal:        auditChainVerifyTotal,
-		AuditChainVerifyFailed:       auditChainVerifyFailed,
-		AuditRetryAttempts:           auditRetryAttempts,
-		AuditDMLRestrictionStatus:    auditDMLRestrictionStatus,
+		RunTransitions:              runTransitions,
+		DequeueDuration:             dequeueDuration,
+		DispatchErrors:              dispatchErrors,
+		ReaperOperations:            reaperOperations,
+		ReaperRecordsDeleted:        reaperRecordsDeleted,
+		CronTriggers:                cronTriggers,
+		PollerRunsQueued:            pollerRunsQueued,
+		WorkflowTriggers:            workflowTriggers,
+		QueueDepth:                  queueDepth,
+		ExecutionTraceDispatch:      executionTraceDispatch,
+		ExecutionTraceQueueWait:     executionTraceQueueWait,
+		WebhookDeliveriesTotal:      webhookDeliveriesTotal,
+		WebhookDeliveryDuration:     webhookDeliveryDuration,
+		WebhookDeliveryAttempts:     webhookDeliveryAttempts,
+		WebhookRetryAttempts:        webhookRetryAttempts,
+		WebhookBreakerEndpoints:     webhookBreakerEndpoints,
+		WebhookPayloadBytes:         webhookPayloadBytes,
+		EventTriggersCreated:        eventTriggersCreated,
+		EventTriggersReceived:       eventTriggersReceived,
+		EventTriggersTimedOut:       eventTriggersTimedOut,
+		EventTriggerWaitDuration:    eventTriggerWaitDuration,
+		ChildCancellationsTotal:     childCancellationsTotal,
+		LatencyAnomalies:            latencyAnomalies,
+		SnoozeTotal:                 snoozeTotal,
+		CompletionBatchItems:        completionBatchItems,
+		CompletionFlushDuration:     completionFlushDuration,
+		CompletionBatchSplits:       completionBatchSplits,
+		TriggerAdmissionGuard:       triggerAdmissionGuard,
+		TriggerDependencyGate:       triggerDependencyGate,
+		WorkflowDependencyWaits:     workflowDependencyWaits,
+		WorkflowStepWaitDuration:    workflowStepWaitDuration,
+		WorkflowStalledRuns:         workflowStalledRuns,
+		PoolRunningWorkers:          poolRunning,
+		PoolWaitingTasks:            poolWaiting,
+		PoolSubmittedTasks:          poolSubmitted,
+		PoolCompletedTasks:          poolCompleted,
+		PoolSuccessfulTasks:         poolSuccessful,
+		PoolFailedTasks:             poolFailed,
+		PoolDroppedTasks:            poolDropped,
+		ShutdownTotal:               shutdownTotal,
+		DLQDepth:                    dlqDepth,
+		QueueDepthPerJob:            queueDepthPerJob,
+		DBBackpressureShed:          dbBackpressureShed,
+		DBAdmissionWait:             dbAdmissionWait,
+		DBAdmissionQueueDepth:       dbAdmissionQueueDepth,
+		HTTPRequestDuration:         httpRequestDuration,
+		HTTPInflightRequests:        httpInflightRequests,
+		PprofRequests:               pprofRequests,
+		WebhookBacklogDepth:         webhookBacklogDepth,
+		ClickHouseExporterPending:   clickhouseExporterPending,
+		RunDuration:                 runDuration,
+		RunEndToEnd:                 runEndToEnd,
+		JobDuration:                 jobDuration,
+		QueueLag:                    queueLag,
+		CronDrift:                   cronDrift,
+		ClickHouseDroppedRecords:    clickhouseDroppedRecords,
+		ClickHouseFlushFailures:     clickhouseFlushFailures,
+		NotificationDeliveriesTotal: notificationDeliveriesTotal,
+		LogDrainEventsTotal:         logDrainEventsTotal,
+		AuditEventsEmitted:          auditEventsEmitted,
+		AuditEventsDropped:          auditEventsDropped,
+		AuditEventsTruncated:        auditEventsTruncated,
+		AuditDetailsRedacted:        auditDetailsRedacted,
+		AuditEventsDeadlettered:     auditEventsDeadlettered,
+		AuditReclaimerSuccess:       auditReclaimerSuccess,
+		AuditReclaimerFailed:        auditReclaimerFailed,
+		AuditReclaimerAbandoned:     auditReclaimerAbandoned,
+		AuditDeadletterAged:         auditDeadletterAged,
+		AuditRetentionDeleted:       auditRetentionDeleted,
+		AuditSIEMDropped:            auditSIEMDropped,
+		AuditSIEMForwarded:          auditSIEMForwarded,
+		AuditSIEMFailed:             auditSIEMFailed,
+		AuditSIEMCircuitOpen:        auditSIEMCircuitOpen,
+		AuditSIEMBatchSize:          auditSIEMBatchSize,
+		AuditSIEMBreakerState:       auditSIEMBreakerState,
+		AuditEventsBackpressure:     auditEventsBackpressure,
+		AuditDrainerQueueDepth:      auditDrainerQueueDepth,
+		AuditDrainerQueueCapacity:   auditDrainerQueueCapacity,
+		AuditEventsExportCapped:     auditEventsExportCapped,
+		AuditChainVerifyTotal:       auditChainVerifyTotal,
+		AuditChainVerifyFailed:      auditChainVerifyFailed,
+		AuditRetryAttempts:          auditRetryAttempts,
+		AuditDMLRestrictionStatus:   auditDMLRestrictionStatus,
 	}
 	return m, nil
 }
@@ -1008,6 +955,33 @@ func (m *Metrics) ObservePool(meter metric.Meter, pool PoolStatsProvider) error 
 		m.PoolSuccessfulTasks,
 		m.PoolFailedTasks,
 		m.PoolDroppedTasks,
+	)
+	return err
+}
+
+// WebhookBreakerCounter counts the endpoints whose webhook circuit breaker is
+// not closed. Implemented by *webhook.RedisWebhookCircuitBreaker.
+type WebhookBreakerCounter interface {
+	EndpointCounts() (open, halfOpen int64)
+}
+
+// ObserveWebhookBreakers reports the breaker counts on every scrape. The
+// endpoints themselves are customer hosts, unbounded in number, so they are
+// named in the delivery logs and never on a label.
+func (m *Metrics) ObserveWebhookBreakers(meter metric.Meter, breakers WebhookBreakerCounter) error {
+	if breakers == nil || m.WebhookBreakerEndpoints == nil {
+		return nil
+	}
+	open := metric.WithAttributes(attribute.String("state", "open"))
+	halfOpen := metric.WithAttributes(attribute.String("state", "half_open"))
+	_, err := meter.RegisterCallback(
+		func(_ context.Context, o metric.Observer) error {
+			openCount, halfOpenCount := breakers.EndpointCounts()
+			o.ObserveInt64(m.WebhookBreakerEndpoints, openCount, open)
+			o.ObserveInt64(m.WebhookBreakerEndpoints, halfOpenCount, halfOpen)
+			return nil
+		},
+		m.WebhookBreakerEndpoints,
 	)
 	return err
 }

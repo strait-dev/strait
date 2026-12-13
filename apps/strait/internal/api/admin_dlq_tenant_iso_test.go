@@ -6,13 +6,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestTenantIso_AdminDLQ_Unmask_UsesScopedFetch verifies that the unmask
-// handler routes the run lookup through getRunForAccess (single fetch +
+// handler routes the run lookup through ownedRun (single fetch +
 // scoped) rather than the prior pattern of requireRunAccess + raw GetRun.
 // Cross-project runs return 404 and the mutation does not run.
 func TestTenantIso_AdminDLQ_Unmask_UsesScopedFetch(t *testing.T) {
@@ -23,9 +24,9 @@ func TestTenantIso_AdminDLQ_Unmask_UsesScopedFetch(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getCalls++
-			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
+		UnmaskDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			unmaskCalled = true
 			return nil
 		},
@@ -51,9 +52,9 @@ func TestTenantIso_AdminDLQ_Purge_UsesScopedFetch(t *testing.T) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getCalls++
-			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-other", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
+		PurgeDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			purgeCalled = true
 			return nil
 		},

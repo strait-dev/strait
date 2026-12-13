@@ -2,19 +2,21 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
 
 const (
 	defaultPoolTunerInterval       = 5 * time.Minute
 	poolAdviceSampleConsistencyMin = 3
-	poolAdviceWaitDurationMin      = 50 * time.Millisecond
+	poolAdviceMinWait              = 50 * time.Millisecond
 )
 
 type poolProvider interface {
@@ -43,6 +45,8 @@ type PoolTuner struct {
 
 	maxConns int32
 	minConns int32
+	// attributes names the pool on every gauge once Named is called.
+	attributes []metric.RecordOption
 
 	acquiredGauge  metric.Int64Gauge
 	idleGauge      metric.Int64Gauge
@@ -54,7 +58,7 @@ type PoolTuner struct {
 
 func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns int32) (*PoolTuner, error) {
 	if pool == nil {
-		return nil, fmt.Errorf("new pool tuner: pool is required")
+		return nil, errors.New("new pool tuner: pool is required")
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -64,7 +68,6 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 	acquiredGauge, err := meter.Int64Gauge(
 		"strait_db_pool_acquired",
 		metric.WithDescription("Current number of acquired database connections"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new pool tuner: create acquired gauge: %w", err)
@@ -72,7 +75,6 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 	idleGauge, err := meter.Int64Gauge(
 		"strait_db_pool_idle",
 		metric.WithDescription("Current number of idle database connections"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new pool tuner: create idle gauge: %w", err)
@@ -80,7 +82,6 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 	totalGauge, err := meter.Int64Gauge(
 		"strait_db_pool_total",
 		metric.WithDescription("Current total number of database connections"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new pool tuner: create total gauge: %w", err)
@@ -88,7 +89,6 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 	waitCountGauge, err := meter.Int64Gauge(
 		"strait_db_pool_wait_count",
 		metric.WithDescription("Cumulative count of waits for an available DB connection"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new pool tuner: create wait count gauge: %w", err)
@@ -108,6 +108,13 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 			lastWaitCount: -1,
 		},
 	}, nil
+}
+
+// Named labels the tuner's gauges and advice with the pool it watches.
+func (t *PoolTuner) Named(class PoolClass) *PoolTuner {
+	t.attributes = []metric.RecordOption{metric.WithAttributes(attribute.String("pool", string(class)))}
+	t.logger = t.logger.With("pool", class)
+	return t
 }
 
 func (t *PoolTuner) Run(ctx context.Context) error {
@@ -136,10 +143,10 @@ func (t *PoolTuner) sample(ctx context.Context) {
 		WaitDuration: stat.EmptyAcquireWaitTime(),
 	}
 
-	t.acquiredGauge.Record(ctx, int64(snapshot.Acquired))
-	t.idleGauge.Record(ctx, int64(snapshot.Idle))
-	t.totalGauge.Record(ctx, int64(snapshot.Total))
-	t.waitCountGauge.Record(ctx, snapshot.WaitCount)
+	t.acquiredGauge.Record(ctx, int64(snapshot.Acquired), t.attributes...)
+	t.idleGauge.Record(ctx, int64(snapshot.Idle), t.attributes...)
+	t.totalGauge.Record(ctx, int64(snapshot.Total), t.attributes...)
+	t.waitCountGauge.Record(ctx, snapshot.WaitCount, t.attributes...)
 
 	recommendations := evaluatePoolRecommendations(snapshot, t.maxConns, t.minConns, &t.state)
 	for _, recommendation := range recommendations {
@@ -161,7 +168,7 @@ func evaluatePoolRecommendations(snapshot poolSnapshot, maxConns, minConns int32
 	waitCountIncreased := state.lastWaitCount >= 0 && snapshot.WaitCount > state.lastWaitCount
 	waitDurationDelta := snapshot.WaitDuration - state.lastWaitDuration
 	poolAtMax := maxConns > 0 && snapshot.Acquired >= maxConns
-	poolPressure := waitCountIncreased && (poolAtMax || waitDurationDelta >= poolAdviceWaitDurationMin)
+	poolPressure := waitCountIncreased && (poolAtMax || waitDurationDelta >= poolAdviceMinWait)
 
 	if poolAtMax {
 		state.acquiredAtMaxStreak++

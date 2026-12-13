@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // Unit tests for BuildCompensationPlan.
 
-func TestCompensation_ReverseOrder(t *testing.T) {
+func TestCompensation_ReverseOrder_PIPE150(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", CompensationJobID: "comp-a"},
@@ -42,7 +42,7 @@ func TestCompensation_ReverseOrder(t *testing.T) {
 	// b should be compensated before a (reverse order).
 }
 
-func TestCompensation_OnlyCompletedSteps(t *testing.T) {
+func TestCompensation_OnlyCompletedSteps_PIPE151(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", CompensationJobID: "comp-a"},
@@ -148,7 +148,7 @@ func TestCompensation_SkipsStepsWithoutCompensation(t *testing.T) {
 	// Only a has compensation (b has none, c failed).
 }
 
-func TestCompensation_PassesOriginalOutput(t *testing.T) {
+func TestCompensation_PassesOriginalOutput_PIPE152(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", CompensationJobID: "comp-a"},
@@ -168,7 +168,7 @@ func TestCompensation_PassesOriginalOutput(t *testing.T) {
 		))
 }
 
-func TestCompensation_DiamondDAG(t *testing.T) {
+func TestCompensation_DiamondDAG_PIPE153(t *testing.T) {
 	t.Parallel()
 	// A->(B,C)->D. D fails, compensate C, B, A in reverse order.
 	steps := []domain.WorkflowStep{
@@ -230,7 +230,7 @@ func TestCompensation_UnorderedDefinitionsUseTopologicalFallback(t *testing.T) {
 	}
 }
 
-func TestCompensation_NoCompensationNeeded(t *testing.T) {
+func TestCompensation_NoCompensationNeeded_PIPE154(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a"}, // no compensation_job_id
@@ -253,7 +253,7 @@ func TestCompensation_EmptySteps(t *testing.T) {
 	assert.Nil(t, plan)
 }
 
-func TestCompensation_TimeoutPropagated(t *testing.T) {
+func TestCompensation_TimeoutPropagated_PIPE155(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", CompensationJobID: "comp-a", CompensationTimeoutSecs: 60},
@@ -335,26 +335,26 @@ func TestFSM_CompensationFailedIsTerminal(t *testing.T) {
 
 func TestValidateCompensation_FailedRun(t *testing.T) {
 	t.Parallel()
-	run := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusFailed}
+	run := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusFailed}
 	assert.NoError(t, ValidateCompensationRequest(run))
 }
 
 func TestValidateCompensation_TimedOutRun(t *testing.T) {
 	t.Parallel()
-	run := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusTimedOut}
+	run := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusTimedOut}
 	assert.NoError(t, ValidateCompensationRequest(run))
 }
 
 func TestValidateCompensation_RunningRun(t *testing.T) {
 	t.Parallel()
-	run := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusRunning}
+	run := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusRunning}
 	err := ValidateCompensationRequest(run)
 	assert.Error(t, err)
 }
 
 func TestValidateCompensation_AlreadyCompensating(t *testing.T) {
 	t.Parallel()
-	run := &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusCompensating}
+	run := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wfr-1", Status: domain.WfStatusCompensating}
 	err := ValidateCompensationRequest(run)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already compensating")
@@ -373,7 +373,7 @@ func FuzzCompensation_ReverseTopologicalOrder(f *testing.F) {
 	f.Add(uint8(5), "a,b,c,d,e", ",a,a,b,c")
 	f.Add(uint8(1), "x", "")
 
-	f.Fuzz(func(t *testing.T, numSteps uint8, refsCSV, depsCSV string) {
+	f.Fuzz(func(_ *testing.T, numSteps uint8, refsCSV, depsCSV string) {
 		if numSteps == 0 || numSteps > 20 {
 			return
 		}
@@ -410,7 +410,7 @@ func FuzzCompensation_StatusTransitions(f *testing.F) {
 	f.Add("running", "compensated")
 	f.Add("completed", "compensating")
 
-	f.Fuzz(func(t *testing.T, from, to string) {
+	f.Fuzz(func(_ *testing.T, from, to string) {
 		// Must never panic.
 		_ = domain.ValidateWorkflowTransition(
 			domain.WorkflowRunStatus(from),
@@ -461,7 +461,7 @@ func TestCompensation_HugeOutput(t *testing.T) {
 	)
 }
 
-func TestCompensation_ManySteps(t *testing.T) {
+func TestCompensation_ManySteps_PIPE156(t *testing.T) {
 	t.Parallel()
 	n := 100
 	steps := make([]domain.WorkflowStep, n)
@@ -502,7 +502,7 @@ func TestCompensation_ManySteps(t *testing.T) {
 	// Last should be step-000.
 }
 
-func TestCompensation_CompensationOfCompensation(t *testing.T) {
+func TestCompensation_CompensationOfCompensation_PIPE157(t *testing.T) {
 	t.Parallel()
 	// A compensation job itself could have compensation config.
 	// BuildCompensationPlan should not recurse -- it only looks at the original workflow steps.
@@ -536,7 +536,7 @@ func TestBuildTopologicalOrder_Deterministic(t *testing.T) {
 			steps[i], steps[j] = steps[j], steps[i]
 		})
 
-		order := buildTopologicalOrder(steps)
+		order := topoRefs(steps)
 		sorted := make([]string, len(order))
 		copy(sorted, order)
 		sort.Strings(sorted)
@@ -559,7 +559,7 @@ func TestBuildTopologicalOrder_DuplicateDependencyRefs(t *testing.T) {
 		{StepRef: "b", DependsOn: []string{"a", "a"}},
 	}
 
-	order := buildTopologicalOrder(steps)
+	order := topoRefs(steps)
 	require.Equal(t, "a,b",
 		strings.Join(order,
 			","))

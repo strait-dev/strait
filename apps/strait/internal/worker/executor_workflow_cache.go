@@ -5,11 +5,14 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
-
-	"github.com/redis/go-redis/v9"
 )
+
+// maxCachedWorkflowSteps bounds the cache by the steps it holds.
+const maxCachedWorkflowSteps = 100_000
 
 type workflowStepsVersionKey struct {
 	WorkflowID string
@@ -95,13 +98,13 @@ func workerWorkflowStepsTierConfig(
 		Name:          workerWorkflowStepsCacheNamespace,
 		L2:            l2,
 		Consistency:   straitcache.Immutable,
-		MaximumWeight: 100_000,
+		MaximumWeight: maxCachedWorkflowSteps,
 		Weigher: func(_ workflowStepsVersionKey, steps []domain.WorkflowStep) uint32 {
 			if len(steps) == 0 {
 				return 1
 			}
-			if len(steps) > 100_000 {
-				return 100_000
+			if len(steps) > maxCachedWorkflowSteps {
+				return maxCachedWorkflowSteps
 			}
 			return uint32(len(steps)) // #nosec G115 -- bounded above before conversion.
 		},
@@ -112,13 +115,13 @@ func workerWorkflowStepsTierConfig(
 	}
 }
 
-func newWorkerWorkflowStepsL2(redis redis.Cmdable) straitcache.L2[workflowStepsVersionKey, []domain.WorkflowStep] {
-	if redis == nil {
+func newWorkerWorkflowStepsL2(client redis.Cmdable) straitcache.L2[workflowStepsVersionKey, []domain.WorkflowStep] {
+	if client == nil {
 		return nil
 	}
 	return straitcache.NewRedisL2[workflowStepsVersionKey, []domain.WorkflowStep](
 		straitcache.RedisL2Config[workflowStepsVersionKey, []domain.WorkflowStep]{
-			Client:    redis,
+			Client:    client,
 			Namespace: workerWorkflowStepsCacheNamespace,
 			Key:       workerWorkflowStepsKeyString,
 		},
@@ -129,8 +132,8 @@ func workerWorkflowStepsKeyString(key workflowStepsVersionKey) string {
 	const maxIntDigits = 20
 	const sepLen = 1
 	size := len(key.WorkflowID) + sepLen + maxIntDigits
-	if size <= 64 {
-		var buf [64]byte
+	if size <= stackKeyBytes {
+		var buf [stackKeyBytes]byte
 		out := append(buf[:0], key.WorkflowID...)
 		out = append(out, 0)
 		out = strconv.AppendInt(out, int64(key.Version), 10)

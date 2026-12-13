@@ -36,7 +36,7 @@ const SsoForm = (_props: SsoFormProps) => (
       </Button>
 
       <p className="text-center text-muted-foreground text-xs">
-        SSO is not available in launch plans. Please use another sign-in method.
+        SSO is not available. Please use another sign-in method.
       </p>
     </div>
   </form>

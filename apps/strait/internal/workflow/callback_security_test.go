@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package workflow
 
 import (
@@ -10,16 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-// TestCallback_StepOutputInjection verifies that malicious output in a step
+// TestCallback_StepOutputInjection_PIPE050 verifies that malicious output in a step
 // result is stored verbatim without being interpreted or causing corruption.
-func TestCallback_StepOutputInjection(t *testing.T) {
+func TestCallback_StepOutputInjection_PIPE050(t *testing.T) {
 	t.Parallel()
 
 	maliciousPayloads := []string{
@@ -46,6 +46,7 @@ func TestCallback_StepOutputInjection(t *testing.T) {
 				},
 				getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 					return &domain.WorkflowRun{
+						ProjectID:  "proj-1",
 						ID:         "wr-1",
 						WorkflowID: "wf-1",
 						Status:     domain.WfStatusRunning,
@@ -60,7 +61,7 @@ func TestCallback_StepOutputInjection(t *testing.T) {
 					}
 					return nil
 				},
-				incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+				incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 					return nil, nil
 				},
 				countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -78,7 +79,7 @@ func TestCallback_StepOutputInjection(t *testing.T) {
 			run := &domain.JobRun{
 				ID:                "jr-1",
 				JobID:             "job-1",
-				Status:            domain.StatusCompleted,
+				Status:            domain.RunStateCompleted,
 				Result:            json.RawMessage(payload),
 				WorkflowStepRunID: "sr-1",
 			}
@@ -108,6 +109,7 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
+				ProjectID:  "proj-1",
 				ID:         "wr-1",
 				WorkflowID: "wf-1",
 				Status:     domain.WfStatusRunning,
@@ -124,7 +126,7 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 			updateCalls.Add(1)
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -143,7 +145,7 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 			run := &domain.JobRun{
 				ID:                id,
 				JobID:             "job-1",
-				Status:            domain.StatusCompleted,
+				Status:            domain.RunStateCompleted,
 				Result:            json.RawMessage(`{"ok":true}`),
 				WorkflowStepRunID: "sr-" + id,
 			}
@@ -156,11 +158,12 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 		int32(3))
 }
 
-// TestCallback_OrphanedCallback verifies that a callback for a non-existent
-// workflow run returns an error rather than panicking.
-func TestCallback_OrphanedCallback(t *testing.T) {
+// TestCallback_OrphanedCallback_PIPE073 verifies that a callback for a step whose
+// workflow run is gone writes nothing.
+func TestCallback_OrphanedCallback_PIPE073(t *testing.T) {
 	t.Parallel()
 
+	var written bool
 	ms := &mockCallbackStore{
 		getStepRunByJobRunIDFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
 			return &domain.WorkflowStepRun{
@@ -173,24 +176,25 @@ func TestCallback_OrphanedCallback(t *testing.T) {
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return nil, nil // Not found.
 		},
+		updateStepRunStatusFn: func(context.Context, string, domain.StepRunStatus, map[string]any) error {
+			written = true
+			return nil
+		},
 	}
 
 	cb := newTestCallback(ms)
-	run := &domain.JobRun{
+	require.NoError(t, cb.OnJobRunTerminal(context.Background(), &domain.JobRun{
 		ID:                "jr-1",
 		JobID:             "job-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		WorkflowStepRunID: "sr-1",
-	}
-	err := cb.OnJobRunTerminal(context.Background(), run)
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "not found")
+	}))
+	require.False(t, written)
 }
 
-// TestCallback_TerminalWorkflowCallback verifies that a callback for a step in
+// TestCallback_TerminalWorkflowCallback_PIPE090 verifies that a callback for a step in
 // a completed workflow does not advance the workflow further.
-func TestCallback_TerminalWorkflowCallback(t *testing.T) {
+func TestCallback_TerminalWorkflowCallback_PIPE090(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockCallbackStore{
@@ -208,7 +212,7 @@ func TestCallback_TerminalWorkflowCallback(t *testing.T) {
 	run := &domain.JobRun{
 		ID:                "jr-1",
 		JobID:             "job-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		WorkflowStepRunID: "sr-1",
 	}
 	require.NoError(t,
@@ -218,7 +222,7 @@ func TestCallback_TerminalWorkflowCallback(t *testing.T) {
 	// Should return nil since step is already terminal.
 }
 
-func TestEmitEventIfConfigured_DoesNotResolveForeignProjectEventKey(t *testing.T) {
+func TestEmitEventIfConfigured_DoesNotResolveForeignProjectEventKey_WFL083(t *testing.T) {
 	t.Parallel()
 
 	var scopedLookupProject string
@@ -252,7 +256,7 @@ func TestEmitEventIfConfigured_DoesNotResolveForeignProjectEventKey(t *testing.T
 			updateCalled.Store(true)
 			return nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateCalled.Store(true)
 			return nil
 		},
@@ -294,7 +298,7 @@ func TestCallback_HugeStepOutput(t *testing.T) {
 			}, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{{StepRef: "step-a"}}, nil
@@ -305,7 +309,7 @@ func TestCallback_HugeStepOutput(t *testing.T) {
 			}
 			return nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 			return nil, nil
 		},
 		countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -323,7 +327,7 @@ func TestCallback_HugeStepOutput(t *testing.T) {
 	run := &domain.JobRun{
 		ID:                "jr-1",
 		JobID:             "job-1",
-		Status:            domain.StatusCompleted,
+		Status:            domain.RunStateCompleted,
 		Result:            json.RawMessage(hugeJSON),
 		WorkflowStepRunID: "sr-1",
 	}
@@ -344,7 +348,7 @@ func FuzzCallbackOutput(f *testing.F) {
 	f.Add([]byte(`[1,2,3]`))
 	f.Add([]byte{0x00, 0xff, 0xfe})
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		ms := &mockCallbackStore{
 			getStepRunByJobRunIDFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{
@@ -355,7 +359,7 @@ func FuzzCallbackOutput(f *testing.F) {
 				}, nil
 			},
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 			},
 			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 				return []domain.WorkflowStep{{StepRef: "step-a"}}, nil
@@ -363,7 +367,7 @@ func FuzzCallbackOutput(f *testing.F) {
 			updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 				return nil
 			},
-			incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]store.StepDepResult, error) {
+			incrementStepDepsFn: func(_ context.Context, _ string, _ string) ([]depResult, error) {
 				return nil, nil
 			},
 			countNonTerminalStepRunsFn: func(_ context.Context, _ string) (int, error) {
@@ -381,7 +385,7 @@ func FuzzCallbackOutput(f *testing.F) {
 		run := &domain.JobRun{
 			ID:                "jr-1",
 			JobID:             "job-1",
-			Status:            domain.StatusCompleted,
+			Status:            domain.RunStateCompleted,
 			Result:            json.RawMessage(data),
 			WorkflowStepRunID: "sr-1",
 		}
@@ -391,5 +395,7 @@ func FuzzCallbackOutput(f *testing.F) {
 }
 
 // Suppress unused import warnings.
-var _ = time.Now
-var _ = errors.New
+var (
+	_ = time.Now
+	_ = errors.New
+)

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSchedulerStop_ReturnsAfterComponentTimeout(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	store := &mockSchedulerStore{
@@ -50,6 +51,7 @@ func TestSchedulerStop_ReturnsAfterComponentTimeout(t *testing.T) {
 	s.wg.Wait()
 }
 
+//nolint:paralleltest // swaps the default logger
 func TestSchedulerStop_NoTimeoutWhenComponentsExitCleanly(t *testing.T) {
 	store := &mockSchedulerStore{
 		cron:   &mockCronStore{},
@@ -87,6 +89,7 @@ func TestSchedulerStop_NoTimeoutWhenComponentsExitCleanly(t *testing.T) {
 		logs.String(), "scheduler component exceeded shutdown deadline")
 }
 
+//nolint:paralleltest // swaps the default logger
 func TestSchedulerStop_ReportsTimedOutComponentCount(t *testing.T) {
 	store := &mockSchedulerStore{
 		cron:   &mockCronStore{},

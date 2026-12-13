@@ -3,13 +3,12 @@ package api
 import (
 	"context"
 	"errors"
-	"time"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type CreateJobDependencyRequest struct {
@@ -22,63 +21,60 @@ type CreateJobDependencyInput struct {
 }
 type CreateJobDependencyOutput struct{ Body *domain.JobDependency }
 
-type jobDependencyListVersionGetter interface {
-	GetJobDependencyListVersion(context.Context, string) (int64, error)
-}
-
 func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJobDependencyInput) (*CreateJobDependencyOutput, error) {
 	jobID := input.JobID
-	job, err := s.store.GetJob(ctx, jobID)
+	job, err := s.ownedJob(ctx, jobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if req.DependsOnJobID == jobID {
 		return nil, huma.Error400BadRequest("job cannot depend on itself")
 	}
-	depJob, err := s.store.GetJob(ctx, req.DependsOnJobID)
-	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error400BadRequest("depends_on_job_id does not exist")
-		}
-		return nil, huma.Error500InternalServerError("failed to get dependency job")
-	}
-	if depJob.ProjectID != job.ProjectID {
-		return nil, huma.Error400BadRequest("dependency jobs must belong to the same project")
-	}
-	if err := requireEnvironmentMatch(ctx, depJob.EnvironmentID); err != nil {
-		return nil, huma.Error400BadRequest("dependency job does not belong to the authenticated environment")
+	if err := s.checkDependencyJob(ctx, req.DependsOnJobID, job.ProjectID); err != nil {
+		return nil, err
 	}
 	condition := req.Condition
 	if condition == "" {
-		condition = "completed"
+		condition = wordCompleted
 	}
 	if !isValidDependencyCondition(condition) {
 		return nil, huma.Error400BadRequest("condition must be one of: completed, failed, any")
 	}
 	dep := &domain.JobDependency{JobID: jobID, DependsOnJobID: req.DependsOnJobID, Condition: condition}
-	if err := s.store.CreateJobDependency(ctx, dep); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create job dependency")
+	if err := s.jobDependencyStore().CreateJobDependency(ctx, dep); err != nil {
+		return nil, internalError("failed to create job dependency", err)
 	}
-	s.refreshJobDependencyCacheAfterMutation(ctx, jobID)
+	scope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	s.refreshJobDependencyCacheAfterMutation(ctx, scope, jobID)
 	s.emitAuditEvent(ctx, domain.AuditActionJobDependencyCreated, "job_dependency", dep.ID, map[string]any{
-		"job_id":            jobID,
+		fieldJobID:          jobID,
 		"depends_on_job_id": req.DependsOnJobID,
 		"condition":         condition,
 	})
 	return &CreateJobDependencyOutput{Body: dep}, nil
+}
+
+// checkDependencyJob refuses a dependency on a job outside the project or the
+// caller's environment.
+func (s *Server) checkDependencyJob(ctx context.Context, dependsOnJobID, projectID string) error {
+	depJob, err := s.projectJob(ctx, dependsOnJobID)
+	if err != nil {
+		if errors.Is(err, store.ErrJobNotFound) {
+			return huma.Error400BadRequest("depends_on_job_id does not exist")
+		}
+		return internalError("failed to get dependency job", err)
+	}
+	if depJob.ProjectID != projectID {
+		return huma.Error400BadRequest("dependency jobs must belong to the same project")
+	}
+	if err := requireEnvironmentMatch(ctx, depJob.EnvironmentID); err != nil {
+		return huma.Error400BadRequest("dependency job does not belong to the authenticated environment")
+	}
+	return nil
 }
 
 type ListJobDependenciesInput struct {
@@ -93,44 +89,44 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+	scope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
 	}
 	var deps []domain.JobDependency
 	if cursor == nil {
-		deps, err = s.listCachedJobDependencies(ctx, input.JobID, limit+1)
+		deps, err = s.listCachedJobDependencies(ctx, scope, input.JobID, limit+1)
 	} else {
-		deps, err = s.store.ListJobDependencies(ctx, input.JobID, limit+1, cursor)
+		deps, err = s.jobDependencyStore().ListJobDependenciesScoped(ctx, scope, input.JobID, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list job dependencies")
+		return nil, internalError("failed to list job dependencies", err)
 	}
-	return &ListJobDependenciesOutput{Body: paginatedResult(deps, limit, func(d domain.JobDependency) string { return d.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &ListJobDependenciesOutput{Body: paginatedResult(deps, limit, func(d domain.JobDependency) string { return rowCursor(d.CreatedAt, d.ID) })}, nil
 }
 
-func (s *Server) listCachedJobDependencies(ctx context.Context, jobID string, limit int) ([]domain.JobDependency, error) {
-	key := jobDepsCacheKey{JobID: jobID, Limit: limit}
-	loader := func(loadCtx context.Context, loadKey jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
-		deps, err := s.store.ListJobDependencies(loadCtx, loadKey.JobID, loadKey.Limit, nil)
+// jobDependencyLoader loads the dependencies of a job of the scope's project for the cache.
+func (s *Server) jobDependencyLoader(scope store.ProjectScope) func(context.Context, jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
+	return func(loadCtx context.Context, loadKey jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
+		deps, err := s.jobDependencyStore().ListJobDependenciesScoped(loadCtx, scope, loadKey.JobID, loadKey.Limit, nil)
 		if err != nil {
 			return straitcache.Versioned[[]domain.JobDependency]{}, err
 		}
-		version, err := s.jobDependencyListVersion(loadCtx, loadKey.JobID, deps)
+		version, err := s.jobDependencyListVersion(loadCtx, scope, loadKey.JobID, deps)
 		if err != nil {
 			return straitcache.Versioned[[]domain.JobDependency]{}, err
 		}
 		return straitcache.Versioned[[]domain.JobDependency]{Value: deps, Version: version}, nil
 	}
+}
+
+func (s *Server) listCachedJobDependencies(ctx context.Context, scope store.ProjectScope, jobID string, limit int) ([]domain.JobDependency, error) {
+	key := jobDepsCacheKey{JobID: jobID, Limit: limit}
+	loader := s.jobDependencyLoader(scope)
 	if s.jobDependencyCache == nil || !jobDependencyCacheableLimit(limit) {
 		loaded, err := loader(ctx, key)
 		return loaded.Value, err
@@ -138,32 +134,19 @@ func (s *Server) listCachedJobDependencies(ctx context.Context, jobID string, li
 	return s.jobDependencyCache.List(ctx, key, loader)
 }
 
-func (s *Server) refreshJobDependencyCacheAfterMutation(ctx context.Context, jobID string) {
+func (s *Server) refreshJobDependencyCacheAfterMutation(ctx context.Context, scope store.ProjectScope, jobID string) {
 	if s.jobDependencyCache == nil {
 		return
 	}
-	s.jobDependencyCache.RefreshJob(ctx, jobID, func(loadCtx context.Context, loadKey jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
-		deps, err := s.store.ListJobDependencies(loadCtx, loadKey.JobID, loadKey.Limit, nil)
-		if err != nil {
-			return straitcache.Versioned[[]domain.JobDependency]{}, err
-		}
-		version, err := s.jobDependencyListVersion(loadCtx, loadKey.JobID, deps)
-		if err != nil {
-			return straitcache.Versioned[[]domain.JobDependency]{}, err
-		}
-		return straitcache.Versioned[[]domain.JobDependency]{Value: deps, Version: version}, nil
-	})
+	s.jobDependencyCache.RefreshJob(ctx, jobID, s.jobDependencyLoader(scope))
 }
 
-func (s *Server) jobDependencyListVersion(ctx context.Context, jobID string, deps []domain.JobDependency) (int64, error) {
+func (s *Server) jobDependencyListVersion(ctx context.Context, scope store.ProjectScope, jobID string, deps []domain.JobDependency) (int64, error) {
 	version := jobDependenciesCacheVersion(deps)
 	if version > 0 {
 		return version, nil
 	}
-	if getter, ok := s.store.(jobDependencyListVersionGetter); ok {
-		return getter.GetJobDependencyListVersion(ctx, jobID)
-	}
-	return 0, nil
+	return s.jobDependencyStore().GetJobDependencyListVersionScoped(ctx, scope, jobID)
 }
 
 type DeleteJobDependencyInput struct {
@@ -172,43 +155,45 @@ type DeleteJobDependencyInput struct {
 }
 
 func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJobDependencyInput) (*struct{}, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return nil, err
 	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	dep, err := s.store.GetJobDependency(ctx, input.DepID)
+	dep, err := s.jobDependencyStore().GetJobDependency(ctx, scope, input.DepID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobDependencyNotFound) {
 			return nil, huma.Error404NotFound("job dependency not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get job dependency")
+		return nil, internalError("failed to get job dependency", err)
 	}
 	if dep.JobID != input.JobID {
 		return nil, huma.Error404NotFound("job dependency not found")
 	}
-	if err := s.store.DeleteJobDependency(ctx, input.DepID); err != nil {
-		return nil, huma.Error500InternalServerError("failed to delete job dependency")
+	if err := s.jobDependencyStore().DeleteJobDependency(ctx, scope, input.DepID); err != nil {
+		if errors.Is(err, store.ErrJobDependencyNotFound) {
+			return nil, huma.Error404NotFound("job dependency not found")
+		}
+		return nil, internalError("failed to delete job dependency", err)
 	}
-	s.refreshJobDependencyCacheAfterMutation(ctx, input.JobID)
+	cacheScope, err := requestProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	s.refreshJobDependencyCacheAfterMutation(ctx, cacheScope, input.JobID)
 	s.emitAuditEvent(ctx, domain.AuditActionJobDependencyDeleted, "job_dependency", input.DepID, map[string]any{
-		"job_id":            input.JobID,
+		fieldJobID:          input.JobID,
 		"depends_on_job_id": dep.DependsOnJobID,
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 func isValidDependencyCondition(condition string) bool {
 	switch condition {
-	case "completed", "failed", "any":
+	case wordCompleted, wordFailed, "any":
 		return true
 	default:
 		return false

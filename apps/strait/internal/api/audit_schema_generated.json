@@ -34,7 +34,7 @@
     },
     "api_key.created": {
       "type": "object",
-      "description": "API key created; records name, prefix, scopes, expiry — never the plaintext.",
+      "description": "API key created; records name, prefix, scopes, expiry, never the plaintext.",
       "properties": {
         "key_prefix": {
           "type": "string",
@@ -397,15 +397,52 @@
         "bearer"
       ]
     },
-    "audit.retention_trimmed": {
+    "audit.record_purged": {
       "type": "object",
-      "description": "Retention reaper trimmed old audit rows; writes a tombstone anchor row giving positive forensic proof of the trim (count, cutoff, and chain tail at trim time).",
+      "description": "The Record of a purged project was deleted; written to the platform chain with the seq and hash the deleted chain ended at.",
       "properties": {
-        "deleted_count": {
+        "last_hash": {
           "type": "string",
           "description": "required"
         },
-        "previous_hash": {
+        "last_seq": {
+          "type": "string",
+          "description": "required"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["project_id", "last_seq", "last_hash"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "audit.retention_trimmed": {
+      "type": "object",
+      "description": "Retention trimmed the oldest entries of a chain: how many, the cutoff, and the seq and hash of the last removed entry, which the retention anchor holds.",
+      "properties": {
+        "anchor_hash": {
+          "type": "string",
+          "description": "required"
+        },
+        "anchor_seq": {
+          "type": "string",
+          "description": "required"
+        },
+        "deleted_count": {
           "type": "string",
           "description": "required"
         },
@@ -414,7 +451,12 @@
           "description": "required"
         }
       },
-      "required": ["deleted_count", "trimmed_before", "previous_hash"],
+      "required": [
+        "deleted_count",
+        "trimmed_before",
+        "anchor_seq",
+        "anchor_hash"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -432,7 +474,7 @@
     },
     "audit.retention_updated": {
       "type": "object",
-      "description": "Admin operator updated the per-project audit retention window (days). 0 disables retention trimming for the project; a negative value is rejected at the API layer.",
+      "description": "Admin operator updated the per-project audit retention window (days). 0 keeps every event.",
       "properties": {
         "new_days": {
           "type": "string",
@@ -502,6 +544,43 @@
         }
       },
       "required": ["gate", "caller", "handler"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "auth.internal_secret_write": {
+      "type": "object",
+      "description": "A write the management secret authenticated that the handler did not audit itself, or one that ended in a server error. A request refused with a 4xx changed nothing and is not recorded.",
+      "properties": {
+        "method": {
+          "type": "string",
+          "description": "required"
+        },
+        "path": {
+          "type": "string",
+          "description": "required"
+        },
+        "route": {
+          "type": "string",
+          "description": "required"
+        },
+        "status": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["method", "route", "path", "status"],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -627,6 +706,114 @@
         }
       },
       "required": ["workflow_id", "traffic_pct"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "cost_budget.deleted": {
+      "type": "object",
+      "description": "Cost budget deleted.",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["scope"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "cost_budget.timezone_updated": {
+      "type": "object",
+      "description": "Time zone of an organization's cost budgets changed.",
+      "properties": {
+        "timezone": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["timezone"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "cost_budget.updated": {
+      "type": "object",
+      "description": "Cost budget created or changed.",
+      "properties": {
+        "limit_microusd": {
+          "type": "string",
+          "description": "required"
+        },
+        "on_breach": {
+          "type": "string",
+          "description": "required"
+        },
+        "period": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["period", "limit_microusd", "on_breach"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "cost_hold.approved": {
+      "type": "object",
+      "description": "Run held by a cost budget approved.",
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["project_id"],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -771,31 +958,6 @@
         "bearer"
       ]
     },
-    "email_preferences.updated": {
-      "type": "object",
-      "description": "Org email preferences updated.",
-      "properties": {
-        "monthly_usage_email": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["monthly_usage_email"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
     "endpoint.set": {
       "type": "object",
       "description": "Job HTTP endpoint URL updated; a fresh HMAC signing secret was generated.",
@@ -862,6 +1024,24 @@
         "bearer"
       ]
     },
+    "environment.archived": {
+      "type": "object",
+      "description": "Environment archived: its jobs are paused.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "environment.created": {
       "type": "object",
       "description": "Environment created. Variable keys only are recorded, never values.",
@@ -895,6 +1075,24 @@
     "environment.deleted": {
       "type": "object",
       "description": "Environment deleted.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "environment.unarchived": {
+      "type": "object",
+      "description": "Environment restored from the archive.",
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -1471,6 +1669,97 @@
         "bearer"
       ]
     },
+    "job_canary.created": {
+      "type": "object",
+      "description": "Job canary created.",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "source_version": {
+          "type": "string",
+          "description": "required"
+        },
+        "target_version": {
+          "type": "string",
+          "description": "required"
+        },
+        "traffic_pct": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["job_id", "source_version", "target_version", "traffic_pct"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "job_canary.rolled_back": {
+      "type": "object",
+      "description": "Job canary rolled back.",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["job_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "job_canary.updated": {
+      "type": "object",
+      "description": "Job canary traffic adjusted.",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "traffic_pct": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["job_id", "traffic_pct"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "job_dependency.created": {
       "type": "object",
       "description": "Job dependency edge created.",
@@ -1709,6 +1998,38 @@
         "bearer"
       ]
     },
+    "log_drain.runs_dropped": {
+      "type": "object",
+      "description": "A log drain gave up on runs and passed them without sending their events. run_ids names the first 100; reason is endpoint_refused or server_error_outlasted_retries.",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "required"
+        },
+        "run_count": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["run_count", "reason"],
+      "x-forbidden-keys": [
+        "endpoint_url",
+        "auth_config",
+        "auth_token",
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "log_drain.updated": {
       "type": "object",
       "description": "Log drain updated.",
@@ -1819,6 +2140,61 @@
         "bearer"
       ]
     },
+    "oidc_mapping.created": {
+      "type": "object",
+      "description": "Machine tokens carrying a claim value were let into a project.",
+      "properties": {
+        "claim_name": {
+          "type": "string",
+          "description": "required"
+        },
+        "claim_value": {
+          "type": "string",
+          "description": "required"
+        },
+        "role_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "scopes": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["claim_name", "claim_value", "role_id", "scopes"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "oidc_mapping.deleted": {
+      "type": "object",
+      "description": "A claim mapping for machine tokens was removed.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "permission.granted": {
       "type": "object",
       "description": "Role assigned to a member (permission grant).",
@@ -1906,9 +2282,78 @@
         "bearer"
       ]
     },
+    "project.delete_requested": {
+      "type": "object",
+      "description": "The database saw a project deleted; written to the platform chain, which outlives the project's own chain.",
+      "properties": {
+        "deleted_at": {
+          "type": "string",
+          "description": "required"
+        },
+        "erase_after": {
+          "type": "string",
+          "description": "required"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["project_id", "deleted_at", "erase_after"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "project.deleted": {
       "type": "object",
       "description": "Project deleted.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "project.resumed": {
+      "type": "object",
+      "description": "Project suspension lifted.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "project.suspended": {
+      "type": "object",
+      "description": "Project suspended: it takes no new runs or writes.",
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2601,21 +3046,20 @@
         "bearer"
       ]
     },
-    "spending_limit.updated": {
+    "secret.updated": {
       "type": "object",
-      "description": "Org spending limit updated.",
+      "description": "Secret value replaced. Key name only; never the value.",
       "properties": {
-        "action": {
-          "type": "string",
-          "description": "required"
-        },
-        "limit_microusd": {
+        "secret_key": {
           "type": "string",
           "description": "required"
         }
       },
-      "required": ["limit_microusd", "action"],
+      "required": ["secret_key"],
       "x-forbidden-keys": [
+        "value",
+        "encrypted_value",
+        "plaintext",
         "secret",
         "value",
         "password",
@@ -2642,35 +3086,6 @@
       "required": ["expires_at"],
       "x-forbidden-keys": [
         "token",
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "subscription.changed": {
-      "type": "object",
-      "description": "Org subscription changed (plan upgrade, downgrade, or renewal).",
-      "properties": {
-        "org_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "plan_tier": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["org_id", "plan_tier"],
-      "x-forbidden-keys": [
         "secret",
         "value",
         "password",
@@ -2758,58 +3173,6 @@
         }
       },
       "required": ["format", "from", "to"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "usage.threshold_reached": {
-      "type": "object",
-      "description": "Org crossed an 80%, 90%, or 100% threshold of a metered quota in the current billing period. Emitted at most once per (org, metric, threshold) per period.",
-      "properties": {
-        "current": {
-          "type": "string",
-          "description": "required"
-        },
-        "limit": {
-          "type": "string",
-          "description": "required"
-        },
-        "metric": {
-          "type": "string",
-          "description": "required"
-        },
-        "org_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "plan_tier": {
-          "type": "string",
-          "description": "required"
-        },
-        "threshold_pct": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": [
-        "org_id",
-        "plan_tier",
-        "metric",
-        "threshold_pct",
-        "current",
-        "limit"
-      ],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3122,43 +3485,6 @@
         "bearer"
       ]
     },
-    "worker.task_routed": {
-      "type": "object",
-      "description": "Worker-mode run routed to a connected gRPC worker.",
-      "properties": {
-        "project_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "queue": {
-          "type": "string",
-          "description": "required"
-        },
-        "run_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "worker_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["run_id", "worker_id", "queue", "project_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
     "workflow.cloned": {
       "type": "object",
       "description": "Workflow cloned from an existing definition.",
@@ -3335,6 +3661,35 @@
         }
       },
       "required": ["previous_version_id", "new_version"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "workflow_dead_letter.replayed": {
+      "type": "object",
+      "description": "Workflow dead letter replayed.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "required"
+        },
+        "subject_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["kind", "subject_id"],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -3725,5 +4080,5 @@
       ]
     }
   },
-  "version": "3"
+  "version": "1"
 }

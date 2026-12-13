@@ -14,15 +14,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/circuitbreaker"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
+	"github.com/sourcegraph/conc"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
+	"strait/internal/httputil"
+	"strait/internal/telemetry"
 )
+
+// siemBufferBatches is how many batches the event buffer holds.
+const siemBufferBatches = 4
 
 // Default batching and flushing tunables for the SIEM drain. These are used
 // when the constructor receives zero values.
@@ -31,18 +37,21 @@ const (
 	minSIEMBufferSize    = 256
 
 	// Resilience tunables. Retries follow 100ms → 400ms → 1.6s with full
-	// jitter, which is bounded above by roughly 2s + jitter — well under the
+	// jitter, which is bounded above by roughly 2s + jitter, well under the
 	// 30s HTTP client deadline. The breaker opens for 30s after 5 consecutive
 	// failures; a single probe is allowed in half-open.
 	siemMaxRetryAttempts         = 3
 	siemBreakerFailureThreshold  = 5
 	siemBreakerHalfOpenSuccesses = 1
-	siemSubDLQCapacity           = 1024
 )
 
 const (
 	defaultSIEMFlushInterval time.Duration = 10_000_000_000
 	siemShutdownTimeout      time.Duration = 5_000_000_000
+	// siemAbortGrace is how long Stop waits for the run loop to leave after it
+	// cut the in-flight forward. The cut ends the HTTP request at once, so the
+	// loop only has to move what is queued to the sub-DLQ.
+	siemAbortGrace time.Duration = 500_000_000
 )
 
 // Tunables exposed as vars (not consts) so tests can shrink timings.
@@ -60,7 +69,7 @@ var ErrSIEMCircuitOpen = errors.New("audit SIEM circuit open")
 
 // errRequestConstruct wraps failures to build the outbound HTTP request
 // (malformed URL, invalid method, etc.). These are deterministic and
-// must not burn the retry budget or flip the circuit breaker — a second
+// must not burn the retry budget or flip the circuit breaker: a second
 // attempt will produce the same error.
 var errRequestConstruct = errors.New("audit SIEM request construction failed")
 
@@ -102,7 +111,10 @@ type AuditSIEMDrain struct {
 	flushInterval     time.Duration
 
 	// Runtime state (populated by Start).
-	ch          chan domain.AuditEvent
+	ch chan domain.AuditEvent
+	// loop holds the run goroutine, and done closes just before it returns, so
+	// Stop can wait for it with a limit.
+	loop        conc.WaitGroup
 	done        chan struct{}
 	shutdownCh  chan struct{}
 	startOnce   sync.Once
@@ -110,10 +122,12 @@ type AuditSIEMDrain struct {
 	stopped     atomic.Bool
 	droppedFull metric.Int64Counter
 
-	// parentCtx is the long-lived context handed to Start. flush calls derive
-	// their per-batch 30s deadline from it so a Stop-driven cancellation
-	// reaches the in-flight HTTP request even mid-flush.
-	parentCtx context.Context
+	// parentCtx is the context the run loop forwards under, a child of the one
+	// handed to Start. flush calls derive their per-batch 30s deadline from it
+	// so cancelRun, which Stop calls when its budget is spent, reaches the
+	// in-flight HTTP request even mid-flush.
+	parentCtx context.Context //nolint:containedctx // the run loop context, kept so Stop can cancel a flush in flight
+	cancelRun context.CancelFunc
 
 	// flushMu guards FlushNow against the run loop's flush so a final
 	// synchronous flush never races with the goroutine reading from d.ch.
@@ -165,7 +179,7 @@ type FailedForward struct {
 
 func newFailureRingBuffer(capacity int) *failureRingBuffer {
 	if capacity <= 0 {
-		capacity = siemSubDLQCapacity
+		capacity = deadletter.SIEMFailureCapacity
 	}
 	return &failureRingBuffer{items: make([]FailedForward, capacity), cap: capacity}
 }
@@ -199,6 +213,8 @@ func (r *failureRingBuffer) len() int {
 
 // NewAuditSIEMDrain creates a new SIEM drain. Returns nil if endpoint is empty.
 // batchSize and flushInterval fall back to defaults when non-positive.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // defaults and delivery policy wiring of one constructor
 func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval time.Duration) *AuditSIEMDrain {
 	if endpoint == "" {
 		return nil
@@ -215,7 +231,7 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 		authToken:         authToken,
 		client: &http.Client{
 			Timeout:   30 * time.Second,
-			Transport: newAuditSIEMTransport(false),
+			Transport: newAuditSIEMTransport(httputil.Strict()),
 			// SIEM endpoint URL is validated, but a redirect target is not.
 			// Refuse redirects to prevent SSRF pivots from a compromised
 			// or misconfigured SIEM receiver.
@@ -226,8 +242,9 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 		logger:        slog.Default(),
 		batchSize:     batchSize,
 		flushInterval: flushInterval,
-		subDLQ:        newFailureRingBuffer(siemSubDLQCapacity),
+		subDLQ:        newFailureRingBuffer(deadletter.SIEMFailureCapacity),
 	}
+	//nolint:bodyclose // failsafe's generic policy builder holds no response
 	d.retryPolicy = retrypolicy.NewBuilder[*http.Response]().
 		WithMaxRetries(siemMaxRetryAttempts-1).
 		WithBackoffFactor(siemRetryInitialBackoff, siemRetryMaxBackoff, siemRetryBackoffFactor).
@@ -236,13 +253,12 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 			if err == nil {
 				return false
 			}
-			var terminal *terminalStatusError
 			// Terminal 4xx, request construction errors, and context
 			// cancellation / deadline from the caller are all
 			// deterministic or caller-directed. They must not burn the
 			// retry budget or open the circuit. Only transient network
 			// errors and retryableStatusError are retried.
-			if errors.As(err, &terminal) {
+			if _, ok := errors.AsType[*terminalStatusError](err); ok {
 				return false
 			}
 			if errors.Is(err, errRequestConstruct) {
@@ -255,6 +271,7 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 		}).
 		ReturnLastFailure().
 		Build()
+	//nolint:bodyclose // failsafe's generic policy builder holds no response
 	d.breaker = circuitbreaker.NewBuilder[*http.Response]().
 		WithFailureThreshold(siemBreakerFailureThreshold).
 		WithDelay(siemBreakerOpenDuration).
@@ -263,12 +280,11 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 			if err == nil {
 				return false
 			}
-			// Terminal 4xx does NOT count toward breaker failures — the SIEM
+			// Terminal 4xx does NOT count toward breaker failures: the SIEM
 			// is healthy, the payload was rejected. Request-construction
-			// errors and caller-context cancellations are also excluded —
+			// errors and caller-context cancellations are also excluded:
 			// they tell us nothing about SIEM health.
-			var terminal *terminalStatusError
-			if errors.As(err, &terminal) {
+			if _, ok := errors.AsType[*terminalStatusError](err); ok {
 				return false
 			}
 			if errors.Is(err, errRequestConstruct) {
@@ -370,7 +386,7 @@ func (d *AuditSIEMDrain) DrainedFailureCount() int {
 }
 
 // Start launches the background forwarder goroutine. Safe to call multiple
-// times — only the first call takes effect. The goroutine runs until Stop
+// times: only the first call takes effect. The goroutine runs until Stop
 // signals shutdown via shutdownCh and the queued backlog is drained.
 //
 // The parent context is retained on the struct so per-batch flush calls can
@@ -380,12 +396,14 @@ func (d *AuditSIEMDrain) Start(ctx context.Context) {
 		return
 	}
 	d.startOnce.Do(func() {
-		bufSize := max(d.batchSize*4, minSIEMBufferSize)
+		bufSize := max(d.batchSize*siemBufferBatches, minSIEMBufferSize)
 		d.ch = make(chan domain.AuditEvent, bufSize)
 		d.done = make(chan struct{})
 		d.shutdownCh = make(chan struct{})
-		d.parentCtx = ctx
-		go d.run(ctx)
+		runCtx, cancel := context.WithCancel(ctx)
+		d.parentCtx = runCtx
+		d.cancelRun = cancel
+		d.loop.Go(func() { d.run(runCtx) })
 	})
 }
 
@@ -403,7 +421,7 @@ func (d *AuditSIEMDrain) Enqueue(ev domain.AuditEvent) {
 	}
 	select {
 	case <-d.shutdownCh:
-		// Stop won the race; drop silently — the post-Stop FlushNow call
+		// Stop won the race, so drop silently: the post-Stop FlushNow call
 		// is the authoritative flush path and the goroutine is exiting.
 		return
 	case d.ch <- ev:
@@ -419,10 +437,12 @@ func (d *AuditSIEMDrain) Enqueue(ev domain.AuditEvent) {
 }
 
 // Stop signals shutdown to the run goroutine and waits for it to drain any
-// queued events. Bounded by a 5s timeout so a misbehaving SIEM endpoint
-// cannot indefinitely block shutdown. Stop never closes d.ch directly —
-// closing shutdownCh is sufficient and avoids a send-to-closed race with a
-// concurrent Enqueue.
+// queued events. It waits at most the shorter of ctx and siemShutdownTimeout,
+// so a misbehaving SIEM endpoint cannot hold shutdown. When that time is
+// spent, Stop cuts the in-flight forward, gives the loop a moment to leave,
+// and moves what is still queued to the sub-DLQ: the loop never outlives Stop
+// by a 30s HTTP deadline. Stop never closes d.ch directly: closing shutdownCh
+// is sufficient and avoids a send-to-closed race with a concurrent Enqueue.
 func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 	if d == nil {
 		return
@@ -436,43 +456,30 @@ func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 	if d.done == nil {
 		return
 	}
-	timeout := siemShutdownTimeout
+	timer := time.NewTimer(siemShutdownTimeout)
+	defer timer.Stop()
 	select {
 	case <-d.done:
-	case <-ctx.Done():
-	case <-time.After(timeout):
-		d.logger.Warn("audit SIEM drain did not finish within shutdown timeout",
-			"timeout", timeout)
-		d.drainRemainingToSubDLQ()
-	}
-}
-
-func (d *AuditSIEMDrain) drainRemainingToSubDLQ() {
-	if d.ch == nil {
+		d.loop.Wait()
 		return
+	case <-ctx.Done():
+		d.logger.Warn("audit SIEM drain stop budget ended before the drain finished", "error", ctx.Err())
+	case <-timer.C:
+		d.logger.Warn("audit SIEM drain did not finish within shutdown timeout",
+			"timeout", siemShutdownTimeout)
 	}
-	var abandoned int
-	for {
-		select {
-		case ev, ok := <-d.ch:
-			if !ok {
-				goto done
-			}
-			d.subDLQ.add(ev, "shutdown_timeout")
-			abandoned++
-		default:
-			goto done
-		}
+
+	if d.cancelRun != nil {
+		d.cancelRun()
 	}
-done:
-	if abandoned > 0 {
-		d.logger.Warn("audit SIEM drain: events moved to sub-DLQ on shutdown timeout",
-			"count", abandoned)
-		if d.failedCount != nil {
-			d.failedCount.Add(context.Background(), int64(abandoned),
-				metric.WithAttributes(attribute.String("reason", "shutdown_timeout")))
-		}
+	grace := time.NewTimer(siemAbortGrace)
+	defer grace.Stop()
+	select {
+	case <-d.done:
+		d.loop.Wait()
+	case <-grace.C:
 	}
+	d.drainRemainingToSubDLQ() //nolint:contextcheck // runs on shutdown, after ctx is cancelled
 }
 
 // FlushNow forwards every event currently buffered in the drain channel as
@@ -514,101 +521,6 @@ flush:
 	return d.ForwardBatch(flushCtx, batch)
 }
 
-// run reads from the channel and flushes whenever the batch is full or the
-// ticker fires. Exits when shutdownCh is closed (post-drain) or the parent
-// context is cancelled. Each flush call holds flushMu so a concurrent
-// FlushNow cannot interleave with a periodic flush.
-//
-// Per-batch flush ctx is derived from d.parentCtx (the context passed to
-// Start) so a Stop-driven cancellation reaches an in-flight HTTP request
-// instead of running to its 30s deadline.
-func (d *AuditSIEMDrain) run(ctx context.Context) {
-	defer close(d.done)
-	ticker := time.NewTicker(d.flushInterval)
-	defer ticker.Stop()
-
-	batch := make([]domain.AuditEvent, 0, d.batchSize)
-
-	// flushLocked forwards the current batch to the SIEM endpoint. Must be
-	// called with d.flushMu already held. Resets batch to empty on return.
-	flushLocked := func() {
-		if len(batch) == 0 {
-			return
-		}
-		parent := d.parentCtx
-		if parent == nil {
-			parent = context.Background()
-		}
-		flushCtx, cancel := context.WithTimeout(parent, 30*time.Second)
-		if err := d.ForwardBatch(flushCtx, batch); err != nil {
-			d.logger.Warn("audit SIEM batch forward failed",
-				"count", len(batch), "error", err)
-		}
-		cancel()
-		batch = batch[:0]
-	}
-
-	// flush acquires flushMu then delegates to flushLocked. Used on the
-	// normal ticker/batch-full paths where FlushNow may be concurrent.
-	flush := func() {
-		if len(batch) == 0 {
-			return
-		}
-		d.flushMu.Lock()
-		defer d.flushMu.Unlock()
-		flushLocked()
-	}
-
-	for {
-		select {
-		case ev := <-d.ch:
-			batch = append(batch, ev)
-			if len(batch) >= d.batchSize {
-				flush()
-			}
-		case <-ticker.C:
-			flush()
-		case <-d.shutdownCh:
-			// Drain any remaining queued events under a single lock
-			// acquisition so FlushNow cannot interleave with us while we
-			// dequeue from d.ch. Holding the lock for the full drain is safe
-			// here because shutdownCh is only closed once (by Stop) and the
-			// caller blocks waiting for d.done — no new events are enqueued.
-			d.flushMu.Lock()
-			for {
-				select {
-				case ev := <-d.ch:
-					batch = append(batch, ev)
-					if len(batch) >= d.batchSize {
-						flushLocked()
-					}
-				default:
-					flushLocked()
-					d.flushMu.Unlock()
-					return
-				}
-			}
-		case <-ctx.Done():
-			// Best-effort drain under a single lock acquisition — same
-			// rationale as the shutdownCh path above.
-			d.flushMu.Lock()
-			for {
-				select {
-				case ev := <-d.ch:
-					batch = append(batch, ev)
-					if len(batch) >= d.batchSize {
-						flushLocked()
-					}
-				default:
-					flushLocked()
-					d.flushMu.Unlock()
-					return
-				}
-			}
-		}
-	}
-}
-
 // ForwardBatch sends a slice of audit events to the SIEM endpoint as NDJSON.
 // The call is wrapped in a retry policy (3 attempts, exponential backoff with
 // full jitter, 5xx/network only) and a circuit breaker (opens after 5
@@ -639,19 +551,20 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		if herr != nil {
 			return nil, herr
 		}
-		// Drain and close immediately — we only care about the status code.
+		// Drain and close immediately: we only care about the status code.
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		if resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError {
 			return resp, &terminalStatusError{status: resp.StatusCode}
 		}
-		if resp.StatusCode >= 500 {
+		if resp.StatusCode >= http.StatusInternalServerError {
 			return resp, &retryableStatusError{status: resp.StatusCode}
 		}
 		return resp, nil
 	}
 
-	resp, execErr := failsafe.With[*http.Response](d.breaker, d.retryPolicy).
+	//nolint:bodyclose // doOnce drains and closes every response it returns
+	_, execErr := failsafe.With[*http.Response](d.breaker, d.retryPolicy).
 		WithContext(ctx).
 		GetWithExecution(func(_ failsafe.Execution[*http.Response]) (*http.Response, error) {
 			return doOnce()
@@ -661,11 +574,157 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		d.recordFailure(ctx, events, execErr)
 		return execErr
 	}
-	_ = resp
 	d.recordSuccess(ctx, len(events))
 	d.logger.Info("audit events forwarded to SIEM",
 		"count", len(events), "endpoint", d.endpointSanitized)
 	return nil
+}
+
+func (d *AuditSIEMDrain) drainRemainingToSubDLQ() {
+	if d.ch == nil {
+		return
+	}
+	var abandoned int
+	for {
+		select {
+		case ev, ok := <-d.ch:
+			if !ok {
+				goto done
+			}
+			d.subDLQ.add(ev, "shutdown_timeout")
+			abandoned++
+		default:
+			goto done
+		}
+	}
+done:
+	if abandoned > 0 {
+		d.logger.Warn("audit SIEM drain: events moved to sub-DLQ on shutdown timeout",
+			"count", abandoned)
+		if d.failedCount != nil {
+			d.failedCount.Add(context.Background(), int64(abandoned),
+				metric.WithAttributes(attribute.String("reason", "shutdown_timeout")))
+		}
+	}
+}
+
+// run reads from the channel and flushes whenever the batch is full or the
+// ticker fires. Exits when shutdownCh is closed (post-drain) or the parent
+// context is cancelled. Each flush call holds flushMu so a concurrent
+// FlushNow cannot interleave with a periodic flush.
+//
+// Per-batch flush ctx is derived from d.parentCtx (the context passed to
+// Start) so a Stop-driven cancellation reaches an in-flight HTTP request
+// instead of running to its 30s deadline.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // the loop and its flush closures share the batch and its lock
+func (d *AuditSIEMDrain) run(ctx context.Context) {
+	defer close(d.done)
+	if d.cancelRun != nil {
+		defer d.cancelRun()
+	}
+	ticker := time.NewTicker(d.flushInterval)
+	defer ticker.Stop()
+
+	batch := make([]domain.AuditEvent, 0, d.batchSize)
+
+	// flushLocked forwards the current batch to the SIEM endpoint. Must be
+	// called with d.flushMu already held. Resets batch to empty on return.
+	flushLocked := func() { //nolint:contextcheck // the last flush must outlive a cancelled ctx
+		if len(batch) == 0 {
+			return
+		}
+		parent := d.parentCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		flushCtx, cancel := context.WithTimeout(parent, 30*time.Second)
+		d.forwardRecovered(flushCtx, batch)
+		cancel()
+		batch = batch[:0]
+	}
+
+	// flush acquires flushMu then delegates to flushLocked. Used on the
+	// normal ticker/batch-full paths where FlushNow may be concurrent.
+	flush := func() {
+		if len(batch) == 0 {
+			return
+		}
+		d.flushMu.Lock()
+		defer d.flushMu.Unlock()
+		flushLocked()
+	}
+
+	for {
+		select {
+		case ev := <-d.ch:
+			batch = append(batch, ev)
+			if len(batch) >= d.batchSize {
+				flush()
+			}
+		case <-ticker.C:
+			flush()
+		case <-d.shutdownCh:
+			// Drain any remaining queued events under a single lock
+			// acquisition so FlushNow cannot interleave with us while we
+			// dequeue from d.ch. Holding the lock for the full drain is safe
+			// here because shutdownCh is only closed once (by Stop) and the
+			// caller blocks waiting for d.done: no new events are enqueued.
+			d.flushMu.Lock()
+			for {
+				select {
+				case ev := <-d.ch:
+					batch = append(batch, ev)
+					if len(batch) >= d.batchSize {
+						flushLocked()
+					}
+				default:
+					flushLocked()
+					d.flushMu.Unlock()
+					return
+				}
+			}
+		case <-ctx.Done():
+			// Best-effort drain under a single lock acquisition, same
+			// rationale as the shutdownCh path above.
+			d.flushMu.Lock()
+			for {
+				select {
+				case ev := <-d.ch:
+					batch = append(batch, ev)
+					if len(batch) >= d.batchSize {
+						flushLocked()
+					}
+				default:
+					flushLocked()
+					d.flushMu.Unlock()
+					return
+				}
+			}
+		}
+	}
+}
+
+// forwardRecovered forwards one batch of the run loop. A panic ends that batch
+// and not the loop: its events go to the sub-DLQ, as those of any other batch
+// the endpoint did not take.
+func (d *AuditSIEMDrain) forwardRecovered(ctx context.Context, batch []domain.AuditEvent) {
+	panicked := telemetry.RunRecovered("audit SIEM drain", func() {
+		if err := d.ForwardBatch(ctx, batch); err != nil {
+			d.logger.Warn("audit SIEM batch forward failed",
+				"count", len(batch), "error", err)
+		}
+	})
+	if !panicked {
+		return
+	}
+	for i := range batch {
+		d.subDLQ.add(batch[i], forwardPanicReason)
+	}
+	if d.failedCount != nil {
+		d.failedCount.Add(context.WithoutCancel(ctx), int64(len(batch)),
+			metric.WithAttributes(attribute.String("reason", forwardPanicReason)))
+	}
 }
 
 // sanitizeSIEMEndpoint returns a log-safe representation of the
@@ -681,7 +740,7 @@ func sanitizeSIEMEndpoint(raw string) string {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		// Unparseable — refuse to log the raw string because we cannot
+		// Unparseable: refuse to log the raw string because we cannot
 		// reason about what is in it.
 		return "[unparseable-endpoint]"
 	}
@@ -692,8 +751,8 @@ func sanitizeSIEMEndpoint(raw string) string {
 }
 
 // ndjsonEncodeBufPool reuses bytes.Buffer instances across batch
-// encodes. SIEM forward is a hot loop — one batch every few seconds
-// under sustained load — and each batch previously allocated a fresh
+// encodes. SIEM forward is a hot loop (one batch every few seconds
+// under sustained load) and each batch previously allocated a fresh
 // buffer plus a fresh json.Encoder. The pool keeps the Go heap quiet on
 // steady-state traffic and lets the GC collect a small fixed set of
 // buffers across the whole drain instead of one per batch.
@@ -761,7 +820,10 @@ func (d *AuditSIEMDrain) recordFailure(ctx context.Context, events []domain.Audi
 		"error", err)
 }
 
-// classifyForwardError maps a ForwardBatch error into one of the four
+// forwardPanicReason is the reason of events whose forward panicked.
+const forwardPanicReason = "panic"
+
+// classifyForwardError maps a ForwardBatch error into one of its four
 // metrics reasons: network_error, siem_4xx, siem_5xx_exhausted, circuit_open.
 func classifyForwardError(err error) string {
 	if err == nil {
@@ -770,12 +832,10 @@ func classifyForwardError(err error) string {
 	if errors.Is(err, ErrSIEMCircuitOpen) {
 		return "circuit_open"
 	}
-	var terminal *terminalStatusError
-	if errors.As(err, &terminal) {
+	if _, ok := errors.AsType[*terminalStatusError](err); ok {
 		return "siem_4xx"
 	}
-	var retryable *retryableStatusError
-	if errors.As(err, &retryable) {
+	if _, ok := errors.AsType[*retryableStatusError](err); ok {
 		return "siem_5xx_exhausted"
 	}
 	// failsafe-go's circuitbreaker.ErrOpen indicates the breaker short-

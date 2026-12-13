@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/golang-jwt/jwt/v5"
+
+	"strait/internal/domain"
 )
 
 const (
@@ -18,18 +18,21 @@ const (
 // SSETokenClaims extends standard JWT claims with the project, environment, and scopes.
 type SSETokenClaims struct {
 	jwt.RegisteredClaims
+
 	ProjectID     string   `json:"pid"`
 	EnvironmentID string   `json:"eid,omitempty"`
 	Scopes        []string `json:"scp,omitempty"`
 }
 
-type CreateSSETokenInput struct{}
-type CreateSSETokenOutput struct {
-	Body struct {
-		Token     string    `json:"token"`
-		ExpiresAt time.Time `json:"expires_at"`
+type (
+	CreateSSETokenInput  struct{}
+	CreateSSETokenOutput struct {
+		Body struct {
+			Token     string    `json:"token"`
+			ExpiresAt time.Time `json:"expires_at"`
+		}
 	}
-}
+)
 
 // handleCreateSSEToken issues a short-lived JWT (5 minutes) for use as a
 // query-param token in SSE endpoints. This avoids exposing the long-lived
@@ -48,12 +51,10 @@ func (s *Server) handleCreateSSEToken(ctx context.Context, _ *CreateSSETokenInpu
 	expiresAt := now.Add(sseTokenTTL)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   projectID,
-			ExpiresAt: jwt.NewNumericDate(expiresAt),
-			IssuedAt:  jwt.NewNumericDate(now),
-		},
+		Issuer:        sseTokenIssuer,
+		Subject:       projectID,
+		ExpiresAt:     jwt.NewNumericDate(expiresAt),
+		IssuedAt:      jwt.NewNumericDate(now),
 		ProjectID:     projectID,
 		EnvironmentID: environmentIDFromContext(ctx),
 		Scopes:        scopes,
@@ -62,13 +63,13 @@ func (s *Server) handleCreateSSEToken(ctx context.Context, _ *CreateSSETokenInpu
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenString, err := token.SignedString([]byte(s.config.JWTSigningKey))
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to create SSE token")
+		return nil, internalError("failed to create SSE token", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSSETokenCreated, "sse_token", projectID, map[string]any{
-		"expires_at":     expiresAt,
-		"scope_count":    len(scopes),
-		"environment_id": claims.EnvironmentID,
+		fieldExpiresAt:     expiresAt,
+		"scope_count":      len(scopes),
+		fieldEnvironmentID: claims.EnvironmentID,
 	})
 
 	out := &CreateSSETokenOutput{}
@@ -98,13 +99,13 @@ func (s *Server) scopesForSSEToken(ctx context.Context) ([]string, error) {
 		var err error
 		perms, version, err = s.loadUserPermissionsForCache(ctx, projectID, actorID)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to load permissions")
+			return nil, internalError("failed to load permissions", err)
 		}
 		if perms != nil {
 			s.permCache.SetWithVersionContext(ctx, projectID, actorID, perms, version)
 		}
 	}
-	if ctx.Value(ctxOIDCScopeClaimPresentKey) == true {
+	if oidcScopeClaimPresent(ctx) {
 		perms = intersectScopes(perms, scopes)
 	}
 	if len(perms) == 0 {
@@ -114,10 +115,10 @@ func (s *Server) scopesForSSEToken(ctx context.Context) ([]string, error) {
 }
 
 func intersectScopes(perms, scopes []string) []string {
-	if domain.HasScopeStrict(perms, domain.ScopeAll) {
+	if domain.HasScope(perms, domain.ScopeAll) {
 		return dedupeScopes(scopes)
 	}
-	if domain.HasScopeStrict(scopes, domain.ScopeAll) {
+	if domain.HasScope(scopes, domain.ScopeAll) {
 		return dedupeScopes(perms)
 	}
 

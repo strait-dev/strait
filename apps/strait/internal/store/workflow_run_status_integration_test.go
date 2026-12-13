@@ -4,15 +4,15 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 func TestUpdateWorkflowRunStatus_RunNotFound_ReturnsErrWorkflowRunNotFound(t *testing.T) {
@@ -22,7 +22,7 @@ func TestUpdateWorkflowRunStatus_RunNotFound_ReturnsErrWorkflowRunNotFound(t *te
 
 	nonExistentID := newID()
 	err := q.UpdateWorkflowRunStatus(ctx, nonExistentID, domain.WfStatusPending, domain.WfStatusRunning, nil)
-	assert.True(t, errors.Is(err, store.ErrWorkflowRunNotFound),
+	assert.ErrorIs(t, err, store.ErrWorkflowRunNotFound,
 		"expected ErrWorkflowRunNotFound for missing run, got: %v", err)
 }
 
@@ -31,7 +31,7 @@ func TestUpdateWorkflowRunStatus_WrongFromStatus_ReturnsConflictError(t *testing
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-run-status-conflict-" + newID()
+	projectID := testutil.ID("project-wf-run-status-conflict-" + newID())
 	wf := &domain.Workflow{
 		ID:        newID(),
 		ProjectID: projectID,
@@ -51,12 +51,12 @@ func TestUpdateWorkflowRunStatus_WrongFromStatus_ReturnsConflictError(t *testing
 	require.NoError(t, q.CreateWorkflowRun(ctx, run))
 	// run is now in WfStatusPending
 
-	// Attempt transition from WfStatusRunning (wrong) to WfStatusCompleted — run is actually pending.
+	// Attempt transition from WfStatusRunning (wrong) to WfStatusCompleted; run is actually pending.
 	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusCompleted, map[string]any{
 		"finished_at": time.Now().UTC(),
 	})
 	require.Error(t, err, "expected an error when from status does not match actual status")
-	assert.False(t, errors.Is(err, store.ErrWorkflowRunNotFound),
+	assert.NotErrorIs(t, err, store.ErrWorkflowRunNotFound,
 		"conflict error must not be ErrWorkflowRunNotFound, got: %v", err)
 }
 
@@ -65,7 +65,7 @@ func TestUpdateWorkflowRunStatus_AlreadyInTargetStatus_ReturnsNil(t *testing.T) 
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-run-status-idempotent-" + newID()
+	projectID := testutil.ID("project-wf-run-status-idempotent-" + newID())
 	wf := &domain.Workflow{
 		ID:        newID(),
 		ProjectID: projectID,
@@ -91,7 +91,7 @@ func TestUpdateWorkflowRunStatus_AlreadyInTargetStatus_ReturnsNil(t *testing.T) 
 	}))
 
 	// Call again with the same from=pending, to=running; the run is already running,
-	// so from does not match — but to matches the current state. The store should return nil (idempotent).
+	// so from does not match, but to matches the current state. The store should return nil (idempotent).
 	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})

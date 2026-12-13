@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -5,9 +6,9 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestTenantIso_Webhooks_ReplayDelivery_RejectsEmptyProjectID verifies that

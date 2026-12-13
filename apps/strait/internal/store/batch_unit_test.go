@@ -7,24 +7,24 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func fillBatchBufferItemDest(dest []any, id string, createdBy *string, createdAt time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "job-1"
-	*(dest[2].(*string)) = "project-1"
-	*(dest[3].(*string)) = "batch-key"
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"payload":true}`)
-	*(dest[5].(*json.RawMessage)) = json.RawMessage(`{"tags":["a"]}`)
-	*(dest[6].(*int)) = 7
-	*(dest[7].(*string)) = "api"
-	*(dest[8].(**string)) = createdBy
-	*(dest[9].(*time.Time)) = createdAt
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "job-1"
+	*mustBe[*string](dest[2]) = "project-1"
+	*mustBe[*string](dest[3]) = "batch-key"
+	*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(`{"payload":true}`)
+	*mustBe[*json.RawMessage](dest[5]) = json.RawMessage(`{"tags":["a"]}`)
+	*mustBe[*int](dest[6]) = 7
+	*mustBe[*string](dest[7]) = "api"
+	*mustBe[**string](dest[8]) = createdBy
+	*mustBe[*time.Time](dest[9]) = createdAt
 }
 
 func TestBatchBufferStore(t *testing.T) {
@@ -40,7 +40,7 @@ func TestBatchBufferStore(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO batch_buffer")
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
+					*mustBe[*time.Time](dest[0]) = createdAt
 					return nil
 				}}
 			},
@@ -69,9 +69,9 @@ func TestBatchBufferStore(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				require.Equal(t, "item-1", args[0])
 				require.NotNil(t, args[8])
-				require.Equal(t, "user-1", *args[8].(*string))
+				require.Equal(t, "user-1", *mustBe[*string](args[8]))
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
+					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -105,7 +105,7 @@ func TestBatchBufferStore(t *testing.T) {
 				require.Contains(t, sql, "COUNT(*)")
 				require.Equal(t, []any{"job-1", "batch-key"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 3
+					*mustBe[*int](dest[0]) = 3
 					return nil
 				}}
 			},
@@ -280,21 +280,24 @@ func TestBatchBufferDeleteAndFlushable(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "batch_max_size")
-				require.Empty(t, args)
+				require.Equal(t, []any{[]string{"project-2"}, []string{"job-2"}, []string{"held-key"}, FlushableBatchPage}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "job-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "batch-key"
-						*(dest[3].(*int)) = 3
-						*(dest[4].(*time.Time)) = oldestAt
+						*mustBe[*string](dest[0]) = "job-1"
+						*mustBe[*string](dest[1]) = "project-1"
+						*mustBe[*string](dest[2]) = "batch-key"
+						*mustBe[*int](dest[3]) = 3
+						*mustBe[*time.Time](dest[4]) = oldestAt
 						return nil
 					},
 				}}, nil
 			},
 		}
 
-		got, err := New(db).ListFlushableBatches(context.Background())
+		var held HeldBatches
+		held.HoldProject("project-2")
+		held.HoldBatch(FlushableBatch{JobID: "job-2", BatchKey: "held-key"})
+		got, err := New(db).ListFlushableBatches(context.Background(), held)
 		require.NoError(t, err)
 		require.Equal(t, []FlushableBatch{
 			{JobID: "job-1", ProjectID: "project-1", BatchKey: "batch-key", ItemCount: 3, OldestAt: oldestAt},
@@ -332,7 +335,7 @@ func TestBatchBufferDeleteAndFlushable(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListFlushableBatches(context.Background())
+				_, err := New(db).ListFlushableBatches(context.Background(), HeldBatches{})
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}

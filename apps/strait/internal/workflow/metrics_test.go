@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -14,8 +12,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-func TestWorkflowRuntimeMetrics_RecordStepLifecycle(t *testing.T) {
-	reader := setupWorkflowRuntimeMetrics(t, 100)
+//nolint:paralleltest // It swaps the package metrics.
+func TestWorkflowRuntimeMetrics_RecordStepLifecycle_PIPE184(t *testing.T) {
+	reader := setupWorkflowRuntimeMetrics(t)
 	ctx := context.Background()
 	startedAt := time.Date(2026, 5, 8, 10, 0, 0, 0, time.UTC)
 	finishedAt := startedAt.Add(2 * time.Second)
@@ -25,9 +24,9 @@ func TestWorkflowRuntimeMetrics_RecordStepLifecycle(t *testing.T) {
 	recordWorkflowStepDuration(ctx, "job", "success", &startedAt, finishedAt)
 	recordWorkflowDurableWait(ctx, &startedAt, startedAt.Add(10*time.Second))
 	RecordWorkflowCompensation(ctx, "success")
-	recordWorkflowActiveRunDelta(ctx, "project-a", 1)
-	recordWorkflowActiveRunDelta(ctx, "project-a", 1)
-	recordWorkflowActiveRunDelta(ctx, "project-a", -1)
+	recordWorkflowActiveRunDelta(ctx, 1)
+	recordWorkflowActiveRunDelta(ctx, 1)
+	recordWorkflowActiveRunDelta(ctx, -1)
 
 	transition := metricByName(t, reader, "strait_workflow_step_transitions_total")
 	transitionData, ok := transition.Data.(metricdata.Sum[int64])
@@ -63,43 +62,21 @@ func TestWorkflowRuntimeMetrics_RecordStepLifecycle(t *testing.T) {
 	)
 	require.EqualValues(t, 1,
 		sumInt64WithAttrs(
-			activeRunsData, map[string]string{"project": "project-a"}))
+			activeRunsData, nil))
 }
 
-func TestWorkflowRuntimeMetrics_BoundsProjectLabels(t *testing.T) {
-	reader := setupWorkflowRuntimeMetrics(t, 2)
-	ctx := context.Background()
-
-	recordWorkflowActiveRunDelta(ctx, "project-a", 1)
-	recordWorkflowActiveRunDelta(ctx, "project-b", 1)
-
-	activeRuns := metricByName(t, reader, "strait_workflow_active_runs")
-	activeRunsData, ok := activeRuns.Data.(metricdata.Sum[int64])
-	require.True(t, ok)
-	require.EqualValues(t, 1,
-		sumInt64WithAttrs(
-			activeRunsData, map[string]string{"project": "project-a"}))
-	require.EqualValues(t, 1,
-		sumInt64WithAttrs(
-			activeRunsData, map[string]string{"project": "_other"},
-		))
-}
-
-func setupWorkflowRuntimeMetrics(t *testing.T, projectLabelLimit int) *sdkmetric.ManualReader {
+func setupWorkflowRuntimeMetrics(t *testing.T) *sdkmetric.ManualReader {
 	t.Helper()
 	oldProvider := otel.GetMeterProvider()
 	oldMetrics := workflowMetrics
-	oldProjectLabels := workflowProjectLabels
 
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	otel.SetMeterProvider(provider)
-	workflowProjectLabels = queue.NewProjectLabelAllowlist(projectLabelLimit)
 	workflowMetrics = newWorkflowMetrics()
 
 	t.Cleanup(func() {
 		workflowMetrics = oldMetrics
-		workflowProjectLabels = oldProjectLabels
 		otel.SetMeterProvider(oldProvider)
 		require.NoError(t,
 			provider.Shutdown(

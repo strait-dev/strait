@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,9 +22,9 @@ func BenchmarkHandleTriggerJob_AsyncAudit(b *testing.B) {
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			return true, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	mq := &mockQueue{
 		enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil },
@@ -35,7 +34,7 @@ func BenchmarkHandleTriggerJob_AsyncAudit(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	body := `{"payload":{"key":"value"}}`
 	var reqCount atomic.Uint64
@@ -45,7 +44,7 @@ func BenchmarkHandleTriggerJob_AsyncAudit(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			r.RemoteAddr = uniqueRemoteAddr(&reqCount)
@@ -62,13 +61,13 @@ func BenchmarkHandleTriggerJob_AsyncAudit(b *testing.B) {
 // the cost of actor extraction + marshal + channel send.
 func BenchmarkEmitAuditEventAsync_EmptyDetails(b *testing.B) {
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := NewServer(ServerDeps{
 		Config: benchmarkConfig(),
 		Store:  ms,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-bench")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-bench")
@@ -85,13 +84,13 @@ func BenchmarkEmitAuditEventAsync_EmptyDetails(b *testing.B) {
 // production-size details payload (~256 bytes after marshal).
 func BenchmarkEmitAuditEventAsync_SmallDetails(b *testing.B) {
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := NewServer(ServerDeps{
 		Config: benchmarkConfig(),
 		Store:  ms,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-bench")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-bench")
@@ -113,47 +112,19 @@ func BenchmarkEmitAuditEventAsync_SmallDetails(b *testing.B) {
 	}
 }
 
-// BenchmarkEmitAuditEventRawAsync_ImmediateDetails measures the immediate
-// trigger fast path for known-safe audit details.
-func BenchmarkEmitAuditEventRawAsync_ImmediateDetails(b *testing.B) {
-	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
-	}
-	srv := NewServer(ServerDeps{
-		Config: benchmarkConfig(),
-		Store:  ms,
-	})
-	b.Cleanup(srv.Close)
-
-	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-bench")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-bench")
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-	detailsJSON := immediateTriggerAuditDetailsJSON(&domain.JobRun{
-		ID:          "01HXABCXYZ1234567890ABCDEF",
-		Priority:    5,
-		TriggeredBy: domain.TriggerManual,
-	}, nil, "", false)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		srv.emitAuditEventRawAsync(ctx, domain.AuditActionJobTriggered, "job", "job-1", detailsJSON)
-	}
-}
-
 // BenchmarkEmitAuditEvent_Sync measures the direct cost of the
 // synchronous emit path (used by low-rate handlers). This exists as a
-// comparison for the async path — the hot-path trigger handler must not
+// comparison for the async path: the hot-path trigger handler must not
 // pay this cost per request.
 func BenchmarkEmitAuditEvent_Sync(b *testing.B) {
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := NewServer(ServerDeps{
 		Config: benchmarkConfig(),
 		Store:  ms,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-bench")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-bench")
@@ -200,25 +171,4 @@ func BenchmarkMarshalAndCapDetails_OverCap(b *testing.B) {
 	for range b.N {
 		_, _ = srv.marshalAndCapDetails(context.Background(), domain.AuditActionJobCreated, big)
 	}
-}
-
-// BenchmarkComputeAuditSignature measures the HMAC compute cost per event.
-// Mirrors the bench that would normally live in internal/store/ but uses
-// the api package for local visibility into the hot path.
-func BenchmarkComputeAuditSignature(b *testing.B) {
-	details := json.RawMessage(`{"run_id":"r1","priority":5}`)
-	ev := &domain.AuditEvent{
-		ID:           "ev-1",
-		ProjectID:    "proj-1",
-		ActorID:      "actor-1",
-		ActorType:    "user",
-		Action:       domain.AuditActionJobTriggered,
-		ResourceType: "job",
-		ResourceID:   "job-1",
-		Details:      details,
-		PreviousHash: "0000000000000000000000000000000000000000000000000000000000000000",
-	}
-	_ = ev // placeholder: storing the sig bench in the store package is cleaner
-	// but we keep a doc marker here.
-	b.Skip("see internal/store benchmarks for HMAC compute cost")
 }

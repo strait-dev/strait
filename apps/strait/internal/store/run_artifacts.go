@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 func (q *Queries) CreateRunCheckpoint(ctx context.Context, checkpoint *domain.RunCheckpoint) error {
@@ -27,7 +27,7 @@ func (q *Queries) CreateRunCheckpoint(ctx context.Context, checkpoint *domain.Ru
 	}
 
 	err := q.WithTxQueries(ctx, func(txQ *Queries) error {
-		return txQ.createRunCheckpointLocked(ctx, checkpoint, 0, false)
+		return txQ.createRunCheckpointLocked(ctx, checkpoint, "", 0)
 	})
 	if err != nil {
 		return fmt.Errorf("create run checkpoint: %w", err)
@@ -36,9 +36,14 @@ func (q *Queries) CreateRunCheckpoint(ctx context.Context, checkpoint *domain.Ru
 	return nil
 }
 
-func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, checkpoint *domain.RunCheckpoint, attempt int) error {
+func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, scope ProjectScope, checkpoint *domain.RunCheckpoint, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRunCheckpointForActiveRun")
 	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("create active run checkpoint: %w", err)
+	}
 
 	if checkpoint.ID == "" {
 		checkpoint.ID = uuid.Must(uuid.NewV7()).String()
@@ -47,12 +52,12 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, checkpoin
 		checkpoint.Source = "sdk"
 	}
 
-	err := q.WithTxQueries(ctx, func(txQ *Queries) error {
-		return txQ.createRunCheckpointLocked(ctx, checkpoint, attempt, true)
+	err = q.WithTxQueries(ctx, func(txQ *Queries) error {
+		return txQ.createRunCheckpointLocked(ctx, checkpoint, projectID, attempt)
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, checkpoint.RunID, attempt)
+			return q.refusedRunTokenWrite(ctx, scope, checkpoint.RunID, attempt)
 		}
 		return fmt.Errorf("create active run checkpoint: %w", err)
 	}
@@ -60,23 +65,23 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, checkpoin
 	return nil
 }
 
-func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *domain.RunCheckpoint, attempt int, requireActive bool) error {
+func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *domain.RunCheckpoint, projectID string, attempt int) error {
 	lockQuery := `
 		SELECT id
-		FROM job_runs
+		FROM runs
 		WHERE id = $1
 		FOR UPDATE`
 	args := []any{checkpoint.RunID}
-	if requireActive {
+	if projectID != "" {
 		lockQuery = `
 			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $1
-			  AND COALESCE(s.attempt, jr.attempt) = $2
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND jr.attempt = $2
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 3) + `
+			  AND ` + runOfProject("jr", 4) + `
 			FOR UPDATE OF jr`
-		args = append(args, attempt)
+		args = append(args, attempt, runClaimParam(ctx, checkpoint.RunID), projectID)
 	}
 
 	var lockedRunID string
@@ -104,7 +109,7 @@ func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *dom
 	).Scan(&checkpoint.Sequence, &checkpoint.CreatedAt)
 }
 
-func (q *Queries) ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunCheckpoint, error) {
+func (q *Queries) ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunCheckpoints")
 	defer span.End()
 
@@ -117,17 +122,11 @@ func (q *Queries) ListRunCheckpoints(ctx context.Context, runID string, limit in
 		FROM run_checkpoints
 		WHERE run_id = $1`
 
-	args := []any{runID}
-	param := 2
-
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY sequence DESC LIMIT $%d", param)
-	args = append(args, limit)
+	args := sqlArgs{runID}
+	query += keysetAfterRank(&args, cursor, "sequence", "created_at", newestFirst, func(id string) string {
+		return "SELECT sequence FROM run_checkpoints WHERE run_id = $1 AND id = " + id
+	})
+	query += " ORDER BY sequence DESC LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -155,18 +154,42 @@ func (q *Queries) GetLatestCheckpoint(ctx context.Context, runID string) (*domai
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLatestCheckpoint")
 	defer span.End()
 
+	return q.getLatestCheckpoint(ctx, runID, "")
+}
+
+// GetLatestCheckpointScoped is GetLatestCheckpoint for a run of the project.
+func (q *Queries) GetLatestCheckpointScoped(ctx context.Context, scope ProjectScope, runID string) (*domain.RunCheckpoint, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLatestCheckpointScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get latest checkpoint: %w", err)
+	}
+	return q.getLatestCheckpoint(ctx, runID, projectID)
+}
+
+// getLatestCheckpoint reads the newest checkpoint of a run. A projectID holds the run to that project.
+func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID string) (*domain.RunCheckpoint, error) {
+	args := sqlArgs{runID}
 	query := `
 		SELECT id, run_id, sequence, source, state, created_at
 		FROM run_checkpoints
-		WHERE run_id = $1
+		WHERE run_id = $1`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += ` AND EXISTS (SELECT 1 FROM runs r WHERE r.id = run_checkpoints.run_id AND r.project_id = ` +
+			project + ` AND ` + liveProject(project) + `)`
+	}
+	query += `
 		ORDER BY sequence DESC
 		LIMIT 1`
 
-	row := q.db.QueryRow(ctx, query, runID)
+	row := q.db.QueryRow(ctx, query, args...)
 	cp, err := scanRunCheckpoint(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get latest checkpoint: %w", err)
 	}
@@ -233,9 +256,15 @@ func (q *Queries) UpsertRunOutput(ctx context.Context, output *domain.RunOutput)
 	return nil
 }
 
-func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domain.RunOutput, attempt int) error {
+//nolint:maintidx // One statement that checks the run and upserts the output.
+func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, scope ProjectScope, output *domain.RunOutput, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertRunOutputForActiveRun")
 	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("upsert active run output: %w", err)
+	}
 
 	if output.ID == "" {
 		output.ID = uuid.Must(uuid.NewV7()).String()
@@ -244,11 +273,12 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 	query := `
 		WITH active_run AS MATERIALIZED (
 			SELECT jr.id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+			FROM runs jr
 			WHERE jr.id = $2
-			  AND COALESCE(s.attempt, jr.attempt) = $6
-			  AND COALESCE(s.status, jr.status) IN ('executing', 'waiting')
+			  AND jr.attempt = $6
+			  AND jr.state IN ('running', 'waiting') AND ` + runHeldClaim("jr", 7) + `
+			  AND ` + runOfProject("jr", 8) + `
+			FOR UPDATE OF jr
 		),
 		inserted AS (
 			INSERT INTO run_outputs (id, run_id, output_key, schema, value)
@@ -286,18 +316,18 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 			  AND NOT EXISTS (SELECT 1 FROM updated)
 		)
 		SELECT EXISTS(SELECT 1 FROM active_run),
-		       COALESCE((SELECT id FROM selected LIMIT 1), ''),
+		       COALESCE((SELECT id::text FROM selected LIMIT 1), ''),
 		       (SELECT created_at FROM selected LIMIT 1)`
 
 	var active bool
 	var outputID string
 	var createdAt *time.Time
-	err := q.db.QueryRow(ctx, query, output.ID, output.RunID, output.OutputKey, dbscan.NilIfEmptyRawMessage(output.Schema), dbscan.NilIfEmptyRawMessage(output.Value), attempt).Scan(&active, &outputID, &createdAt)
+	err = q.db.QueryRow(ctx, query, output.ID, output.RunID, output.OutputKey, dbscan.NilIfEmptyRawMessage(output.Schema), dbscan.NilIfEmptyRawMessage(output.Value), attempt, runClaimParam(ctx, output.RunID), projectID).Scan(&active, &outputID, &createdAt)
 	if err != nil {
 		return fmt.Errorf("upsert active run output: %w", err)
 	}
 	if !active {
-		return fmt.Errorf("%w: run %s is not active for attempt %d", ErrRunConflict, output.RunID, attempt)
+		return q.refusedRunTokenWrite(ctx, scope, output.RunID, attempt)
 	}
 	if outputID != "" {
 		output.ID = outputID
@@ -308,7 +338,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, output *domai
 	return nil
 }
 
-func (q *Queries) ListRunOutputs(ctx context.Context, runID string, limit int, cursor *time.Time) ([]domain.RunOutput, error) {
+func (q *Queries) ListRunOutputs(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunOutputs")
 	defer span.End()
 
@@ -317,17 +347,11 @@ func (q *Queries) ListRunOutputs(ctx context.Context, runID string, limit int, c
 		FROM run_outputs
 		WHERE run_id = $1`
 
-	args := []any{runID}
-	param := 2
-
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY output_key ASC LIMIT $%d", param)
-	args = append(args, limit)
+	args := sqlArgs{runID}
+	query += keysetAfterRank(&args, cursor, "output_key", "created_at", oldestFirst, func(id string) string {
+		return "SELECT output_key FROM run_outputs WHERE run_id = $1 AND id = " + id
+	})
+	query += " ORDER BY output_key ASC LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

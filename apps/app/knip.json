@@ -8,8 +8,7 @@
     "!**/*.spec.{ts,tsx}"
   ],
   "paths": {
-    "@/*": ["./src/*"],
-    "@strait/transactional": ["../../packages/transactional/src/index.ts"]
+    "@/*": ["./src/*"]
   },
   "ignoreDependencies": ["@sentry/cli"],
   "ignoreBinaries": ["biome", "go", "openapi-typescript"],

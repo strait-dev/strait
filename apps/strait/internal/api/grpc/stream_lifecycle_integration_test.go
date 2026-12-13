@@ -10,19 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 type blockingWorkerStream struct {
@@ -140,6 +138,7 @@ func (failingSubscribePublisher) Publish(context.Context, string, []byte) error 
 func (failingSubscribePublisher) PublishBatch(context.Context, []pubsub.PubSubMessage) error {
 	return nil
 }
+
 func (failingSubscribePublisher) Subscribe(context.Context, string) (*pubsub.Subscription, error) {
 	return nil, errors.New("redis subscription unavailable")
 }
@@ -156,9 +155,11 @@ func seedGRPCAPIKeyWithExpiry(t *testing.T, ctx context.Context, q *store.Querie
 
 		q.CreateProject(ctx,
 			&domain.
-				Project{ID: projectID,
+				Project{
+				ID: projectID,
 				OrgID: "org-" +
-					projectID, Name: projectID},
+					projectID, Name: projectID,
+			},
 		))
 	require.NoError(t,
 
@@ -169,33 +170,44 @@ func seedGRPCAPIKeyWithExpiry(t *testing.T, ctx context.Context, q *store.Querie
 
 				Name: "worker-key", KeyHash: hashGRPCAPIKey(rawKey), KeyPrefix: "strait", Scopes: []string{"*"},
 
-				ExpiresAt: expiresAt}))
-
+				ExpiresAt: expiresAt,
+			}))
 }
 
-func newLifecycleBillingEnforcer(t *testing.T, env *testutil.TestEnv) *billing.Enforcer {
-	t.Helper()
-	require.False(t,
-		env ==
-			nil ||
-			env.Redis ==
-				nil ||
-			env.
-				Redis.Client ==
-				nil,
-	)
-
-	return billing.NewEnforcer(billing.NewPgStore(env.DB.Pool), env.Redis.Client, nil)
+// lifecycleConnectionLimit is an in-memory ConnectionLimit that tracks active
+// reservations, so lifecycle tests exercise reserve, renew, and release.
+type lifecycleConnectionLimit struct {
+	mu     sync.Mutex
+	active map[string]struct{}
 }
 
-func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker(t *testing.T) {
+func newLifecycleConnectionLimit() *lifecycleConnectionLimit {
+	return &lifecycleConnectionLimit{active: make(map[string]struct{})}
+}
+
+func (l *lifecycleConnectionLimit) ReserveConnection(_ context.Context, _, reservationID string, _ time.Duration) (func(), error) {
+	l.mu.Lock()
+	l.active[reservationID] = struct{}{}
+	l.mu.Unlock()
+	return func() {
+		l.mu.Lock()
+		delete(l.active, reservationID)
+		l.mu.Unlock()
+	}, nil
+}
+
+func (l *lifecycleConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
+	return make([]error, len(refs))
+}
+
+func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker_WRK153(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-subscribe-failure"
-		apiKeyID  = "key-subscribe-failure"
+	var (
+		projectID = testutil.ID("proj-subscribe-failure")
+		apiKeyID  = testutil.ID("key-subscribe-failure")
 		rawKey    = "strait_subscribeFailureKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -208,7 +220,7 @@ func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker(t *testing.T) {
 		pub:             failingSubscribePublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	err := svc.StreamTasks(stream)
@@ -233,10 +245,10 @@ func TestIntegration_StreamTasks_APIKeyRevokeReturnsWithoutClientRecv(t *testing
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-stream-revoke"
+	var (
+		projectID = testutil.ID("proj-stream-revoke")
 		workerID  = "worker-stream-revoke"
-		apiKeyID  = "key-stream-revoke"
+		apiKeyID  = testutil.ID("key-stream-revoke")
 		rawKey    = "strait_streamRevokeTestKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -263,7 +275,7 @@ func TestIntegration_StreamTasks_APIKeyRevokeReturnsWithoutClientRecv(t *testing
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -312,10 +324,10 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-pre-registration-revoke"
+	var (
+		projectID = testutil.ID("proj-pre-registration-revoke")
 		workerID  = "worker-pre-registration-revoke"
-		apiKeyID  = "key-pre-registration-revoke"
+		apiKeyID  = testutil.ID("key-pre-registration-revoke")
 		rawKey    = "strait_preRegistrationRevokeKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -329,7 +341,7 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 		pub:             pub,
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -346,7 +358,7 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 	}
 	require.NoError(t,
 
-		q.RevokeAPIKey(ctx,
+		q.RevokeAPIKey(ctx, mustAccessScope(t, projectID),
 			apiKeyID),
 	)
 	require.NoError(t,
@@ -401,10 +413,10 @@ func TestIntegration_StreamTasks_APIKeyExpiryClosesRegisteredStream(t *testing.T
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-stream-expiry"
+	var (
+		projectID = testutil.ID("proj-stream-expiry")
 		workerID  = "worker-stream-expiry"
-		apiKeyID  = "key-stream-expiry"
+		apiKeyID  = testutil.ID("key-stream-expiry")
 		rawKey    = "strait_streamExpiryTestKey"
 	)
 	expiresAt := time.Now().Add(750 * time.Millisecond)
@@ -432,7 +444,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryClosesRegisteredStream(t *testing.T
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -484,10 +496,10 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-stream-rotation-expiry"
+	var (
+		projectID = testutil.ID("proj-stream-rotation-expiry")
 		workerID  = "worker-stream-rotation-expiry"
-		apiKeyID  = "key-stream-rotation-expiry"
+		apiKeyID  = testutil.ID("key-stream-rotation-expiry")
 		rawKey    = "strait_streamRotationExpiryKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -515,7 +527,7 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 		pub:             pub,
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -567,16 +579,16 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 	}
 }
 
-func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker(t *testing.T) {
+func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker_WRK152(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-pre-registration-expiry"
-		apiKeyID  = "key-pre-registration-expiry"
+	var (
+		projectID = testutil.ID("proj-pre-registration-expiry")
+		apiKeyID  = testutil.ID("key-pre-registration-expiry")
 		rawKey    = "strait_preRegistrationExpiryKey"
 	)
 	expiresAt := time.Now().Add(250 * time.Millisecond)
@@ -590,7 +602,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker(t *
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -628,17 +640,17 @@ func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker(t *
 	}
 }
 
-func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration(t *testing.T) {
+func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration_WRK015(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-registration-revalidate"
+	var (
+		projectID = testutil.ID("proj-registration-revalidate")
 		workerID  = "worker-registration-revalidate"
-		apiKeyID  = "key-registration-revalidate"
+		apiKeyID  = testutil.ID("key-registration-revalidate")
 		rawKey    = "strait_registrationRevalidateKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -651,7 +663,7 @@ func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration(t *te
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	done := make(chan error, 1)
@@ -668,7 +680,7 @@ func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration(t *te
 	}
 	require.NoError(t,
 
-		q.RevokeAPIKey(ctx,
+		q.RevokeAPIKey(ctx, mustAccessScope(t, projectID),
 			apiKeyID),
 	)
 
@@ -711,9 +723,9 @@ func TestIntegration_StreamTasks_PreRegistrationStreamsCountTowardAPIKeyQuota(t 
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const (
-		projectID = "proj-pre-registration-quota"
-		apiKeyID  = "key-pre-registration-quota"
+	var (
+		projectID = testutil.ID("proj-pre-registration-quota")
+		apiKeyID  = testutil.ID("key-pre-registration-quota")
 		rawKey    = "strait_preRegistrationQuotaKey"
 	)
 	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
@@ -726,7 +738,7 @@ func TestIntegration_StreamTasks_PreRegistrationStreamsCountTowardAPIKeyQuota(t 
 		pub:             &noopPublisher{},
 		registry:        registry,
 		resultChannels:  NewResultChannelRegistry(),
-		billingEnforcer: newLifecycleBillingEnforcer(t, env),
+		connectionLimit: newLifecycleConnectionLimit(),
 	}
 
 	firstCtx, firstCancel := context.WithCancel(ctx)
@@ -769,4 +781,12 @@ func TestIntegration_StreamTasks_PreRegistrationStreamsCountTowardAPIKeyQuota(t 
 	)
 
 	svc.registry.ReleasePendingStream(projectID, apiKeyID)
+}
+
+// mustAccessScope is the project scope of projectID.
+func mustAccessScope(t *testing.T, projectID string) store.ProjectScope {
+	t.Helper()
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	return scope
 }

@@ -7,7 +7,7 @@ import {
   statsQueryOptions as statsQueryOptionsFn,
 } from "@/hooks/api/use-dashboard";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
-import { projectCostsQueryOptions } from "@/hooks/billing/use-project-costs";
+import { projectCostsQueryOptions } from "@/hooks/usage/use-project-costs";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 

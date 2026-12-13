@@ -61,22 +61,11 @@ export const queryKeys = createQueryKeyStore({
     list: null,
   },
 
-  subscription: {
-    current: null,
-    state: null,
-  },
-
-  billing: {
-    orgUsage: null,
-    spendingLimit: null,
-    anomalyAlerts: null,
+  usage: {
     projectCosts: null,
-    usageForecast: null,
-    usageHistory: null,
-    downgradePreview: (targetTier: string) => [targetTier],
     projectBudget: (projectId: string) => [projectId],
+    anomalyAlerts: null,
     anomalyConfig: null,
-    emailPreferences: null,
   },
 
   projects: {

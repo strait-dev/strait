@@ -17,16 +17,14 @@ import (
 )
 
 // chaosRunStatuses lists the run statuses that end a run. It mirrors
-// domain.RunStatus.IsTerminal so the verdict does not depend on the API.
+// domain.RunStateName.IsFinal so the verdict does not depend on the API.
 var chaosRunStatuses = map[string]bool{
-	"completed":     true,
-	"failed":        true,
-	"timed_out":     true,
-	"crashed":       true,
-	"system_failed": true,
-	"canceled":      true,
-	"expired":       true,
-	"dead_letter":   true,
+	"completed":   true,
+	"failed":      true,
+	"timed_out":   true,
+	"canceled":    true,
+	"expired":     true,
+	"dead_letter": true,
 }
 
 // chaosLedger records every trigger a chaos scenario sends: the run IDs the
@@ -70,7 +68,7 @@ func (l *chaosLedger) acceptedCount() int64 {
 }
 
 // snapshot returns copies of the accepted run IDs and the refusal counts.
-func (l *chaosLedger) snapshot() ([]string, map[string]int64) {
+func (l *chaosLedger) snapshot() (accepted []string, refusals map[string]int64) {
 	if l == nil {
 		return nil, map[string]int64{}
 	}
@@ -111,7 +109,7 @@ func (h *Harness) RunOutcomes(ctx context.Context, runIDs []string) (map[string]
 	for start := 0; start < len(runIDs); start += chunk {
 		ids := runIDs[start:min(start+chunk, len(runIDs))]
 		rows, err := h.Pool.Query(ctx,
-			`SELECT run_id, status, finished_at FROM job_run_read_state WHERE run_id = ANY($1)`, ids)
+			`SELECT id, state, finished_at FROM runs WHERE id = ANY($1)`, ids)
 		if err != nil {
 			return nil, fmt.Errorf("query run outcomes: %w", err)
 		}
@@ -141,7 +139,7 @@ func (h *Harness) RunOutcomes(ctx context.Context, runIDs []string) (map[string]
 
 // Healthy reports whether the Strait API answers its health check.
 func (h *Harness) Healthy(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/health", http.NoBody)
 	if err != nil {
 		return fmt.Errorf("creating health request: %w", err)
 	}
@@ -164,7 +162,7 @@ const reaperCyclesMetric = "strait_reaper_operations_total"
 // ReaperCycles reads the number of reaper leader cycles from the Strait
 // metrics endpoint. It returns 0 before the first cycle.
 func (h *Harness) ReaperCycles(ctx context.Context) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/metrics", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/metrics", http.NoBody)
 	if err != nil {
 		return 0, fmt.Errorf("creating metrics request: %w", err)
 	}
@@ -211,7 +209,7 @@ func parseReaperCycles(r io.Reader) (int64, error) {
 // data frame arrives. Run events reach the stream through Redis pub/sub, so a
 // frame proves the realtime path works end to end.
 func (h *Harness) WaitRunStreamEvent(ctx context.Context, projectID, runID string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/v1/runs/"+runID+"/stream", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/v1/runs/"+runID+"/stream", http.NoBody)
 	if err != nil {
 		return fmt.Errorf("creating stream request: %w", err)
 	}
@@ -358,6 +356,9 @@ type chaosExpectation struct {
 	maxLeaderRecovery time.Duration
 	// needProgressDuringFault requires runs to complete while the fault is on.
 	needProgressDuringFault bool
+	// needFullDisk requires a write refused for lack of space, a clean
+	// corruption check after it, and an engine that never restarted.
+	needFullDisk bool
 }
 
 // chaosExpectations holds each scenario's pass bar. The bounds come from the
@@ -389,6 +390,10 @@ var chaosExpectations = map[string]chaosExpectation{
 	"cascading_failure": {
 		allowRepeats:            true,
 		maxLastFinishAfterStart: 10 * time.Minute,
+	},
+	"disk_full": {
+		needFullDisk:               true,
+		maxFirstProgressAfterClear: 30 * time.Second,
 	},
 	"advisory_lock_hold": {
 		needAllCompleted:           true,
@@ -470,6 +475,20 @@ func evaluateChaos(exp chaosExpectation, r ChaosResult) []string {
 			add("flood insert reported success but stored %d of %d events", m.FloodEventsStored, m.FloodEvents)
 		case m.FloodInsertError != "" && m.FloodEventsStored != 0:
 			add("flood insert failed (%s) but left %d events behind", m.FloodInsertError, m.FloodEventsStored)
+		}
+	}
+	if exp.needFullDisk {
+		if m.DiskFullError == "" {
+			add("no write was refused for lack of space, so the disk was never full")
+		}
+		switch {
+		case !m.CorruptionChecked:
+			add("corruption was not checked after the disk filled")
+		case m.CorruptionError != "":
+			add("corruption check failed: %s", m.CorruptionError)
+		}
+		if m.EngineRestarts > 0 {
+			add("the engine restarted %d times", m.EngineRestarts)
 		}
 	}
 	if m.SkewRowsInserted > 0 {

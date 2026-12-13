@@ -6,15 +6,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/access"
 	"strait/internal/domain"
-	"strait/internal/eventfilter"
 	"strait/internal/store"
 	"strait/internal/webhook"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 const eventSourceSignatureReplayTTL = 5 * time.Minute
@@ -47,12 +48,6 @@ type SubscribeToEventSourceRequest struct {
 	Enabled    *bool           `json:"enabled,omitempty"`
 }
 
-type DispatchEventRequest struct {
-	Source    string          `json:"source" validate:"required"`
-	ProjectID string          `json:"project_id" validate:"required"`
-	Payload   json.RawMessage `json:"payload"`
-}
-
 type CreateEventSourceInput struct {
 	Body CreateEventSourceRequest
 }
@@ -62,12 +57,17 @@ type CreateEventSourceOutput struct {
 }
 
 func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEventSourceInput) (*CreateEventSourceOutput, error) {
+	// An event source belongs to the whole project, so only a project-wide key
+	// makes, changes or deletes one.
+	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	// A signature header or secret without an algorithm would be silently
 	// unverified at dispatch time; reject the misconfiguration up front.
@@ -89,34 +89,40 @@ func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEvent
 		}
 		enc, encErr := s.encryptor.Encrypt([]byte(req.SignatureSecret))
 		if encErr != nil {
-			return nil, huma.Error500InternalServerError("failed to encrypt signature secret")
+			return nil, internalError("failed to encrypt signature secret", encErr)
 		}
 		src.SignatureSecretEnc = enc
 	}
-	if err := s.store.CreateEventSource(ctx, src); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create event source")
+	if err := s.eventSourceStore().CreateEventSource(ctx, src); err != nil {
+		return nil, internalError("failed to create event source", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceCreated, "event_source", src.ID, map[string]any{
-		"name":                src.Name,
+		fieldName:             src.Name,
 		"signature_algorithm": src.SignatureAlgorithm,
-		"enabled":             src.Enabled,
+		fieldEnabled:          src.Enabled,
 	})
 	return &CreateEventSourceOutput{Body: src}, nil
 }
 
-type ListEventSourcesInput struct{}
-type ListEventSourcesOutput struct {
-	Body []domain.EventSource
-}
+type (
+	ListEventSourcesInput  struct{}
+	ListEventSourcesOutput struct {
+		Body []domain.EventSource
+	}
+)
 
 func (s *Server) handleListEventSources(ctx context.Context, _ *ListEventSourcesInput) (*ListEventSourcesOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	sources, err := s.store.ListEventSources(ctx, projectID)
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list event sources")
+		return nil, err
+	}
+	sources, err := s.eventSourceStore().ListEventSourcesScoped(ctx, scope)
+	if err != nil {
+		return nil, internalError("failed to list event sources", err)
 	}
 	return &ListEventSourcesOutput{Body: sources}, nil
 }
@@ -133,12 +139,16 @@ func (s *Server) handleGetEventSource(ctx context.Context, input *GetEventSource
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	src, err := s.store.GetEventSource(ctx, input.SourceID, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	src, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, input.SourceID)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event source")
+		return nil, internalError("failed to get event source", err)
 	}
 	return &GetEventSourceOutput{Body: src}, nil
 }
@@ -149,14 +159,44 @@ type UpdateEventSourceInput struct {
 }
 
 func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEventSourceInput) (*struct{}, error) {
+	// An event source belongs to the whole project: every environment's
+	// subscriptions fan out from it.
+	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
 	req := input.Body
+	patch := eventSourceFieldPatch(req)
+	if req.SignatureSecret != nil {
+		if err := s.patchSignatureSecret(patch, *req.SignatureSecret); err != nil {
+			return nil, err
+		}
+	}
+	if len(patch) == 0 {
+		return nil, huma.Error400BadRequest("no fields to update")
+	}
+	if err := s.eventSourceStore().UpdateEventSource(ctx, input.SourceID, projectID, patch); err != nil {
+		if errors.Is(err, store.ErrEventSourceNotFound) {
+			return nil, huma.Error404NotFound("event source not found")
+		}
+		return nil, internalError("failed to update event source", err)
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionEventSourceUpdated, "event_source", input.SourceID, map[string]any{
+		fieldChangedFields: changedEventSourceFields(patch),
+		"secret_changed":   req.SignatureSecret != nil,
+	})
+	return noBody[struct{}]()
+}
+
+// eventSourceFieldPatch is the columns the request sets, without the signature
+// secret.
+func eventSourceFieldPatch(req UpdateEventSourceRequest) map[string]any {
 	patch := make(map[string]any)
 	if req.Name != nil {
-		patch["name"] = *req.Name
+		patch[fieldName] = *req.Name
 	}
 	if req.Description != nil {
 		patch["description"] = *req.Description
@@ -165,7 +205,7 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 		patch["schema"] = *req.Schema
 	}
 	if req.Enabled != nil {
-		patch["enabled"] = *req.Enabled
+		patch[fieldEnabled] = *req.Enabled
 	}
 	if req.SignatureHeader != nil {
 		patch["signature_header"] = *req.SignatureHeader
@@ -173,41 +213,37 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 	if req.SignatureAlgorithm != nil {
 		patch["signature_algorithm"] = *req.SignatureAlgorithm
 	}
-	if req.SignatureSecret != nil {
-		if s.encryptor == nil {
-			return nil, huma.Error500InternalServerError("signature secret encryption is not configured")
-		}
-		if *req.SignatureSecret == "" {
-			patch["signature_secret_enc"] = nil
-		} else {
-			enc, encErr := s.encryptor.Encrypt([]byte(*req.SignatureSecret))
-			if encErr != nil {
-				return nil, huma.Error500InternalServerError("failed to encrypt signature secret")
-			}
-			patch["signature_secret_enc"] = enc
+	return patch
+}
+
+// patchSignatureSecret sets the stored secret to the new one, encrypted. An
+// empty secret clears it.
+func (s *Server) patchSignatureSecret(patch map[string]any, secret string) error {
+	if s.encryptor == nil {
+		return huma.Error500InternalServerError("signature secret encryption is not configured")
+	}
+	if secret == "" {
+		patch["signature_secret_enc"] = nil
+		return nil
+	}
+	enc, err := s.encryptor.Encrypt([]byte(secret))
+	if err != nil {
+		return internalError("failed to encrypt signature secret", err)
+	}
+	patch["signature_secret_enc"] = enc
+	return nil
+}
+
+// changedEventSourceFields names the changed columns for the audit event, which
+// records the secret separately.
+func changedEventSourceFields(patch map[string]any) []string {
+	fields := make([]string, 0, len(patch))
+	for column := range patch {
+		if column != "signature_secret_enc" {
+			fields = append(fields, column)
 		}
 	}
-	if len(patch) == 0 {
-		return nil, huma.Error400BadRequest("no fields to update")
-	}
-	if err := s.store.UpdateEventSource(ctx, input.SourceID, projectID, patch); err != nil {
-		if errors.Is(err, store.ErrEventSourceNotFound) {
-			return nil, huma.Error404NotFound("event source not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to update event source")
-	}
-	changedFields := make([]string, 0, len(patch))
-	for k := range patch {
-		if k == "signature_secret_enc" {
-			continue
-		}
-		changedFields = append(changedFields, k)
-	}
-	s.emitAuditEvent(ctx, domain.AuditActionEventSourceUpdated, "event_source", input.SourceID, map[string]any{
-		"changed_fields": changedFields,
-		"secret_changed": req.SignatureSecret != nil,
-	})
-	return nil, nil
+	return fields
 }
 
 type DeleteEventSourceInput struct {
@@ -215,18 +251,23 @@ type DeleteEventSourceInput struct {
 }
 
 func (s *Server) handleDeleteEventSource(ctx context.Context, input *DeleteEventSourceInput) (*struct{}, error) {
+	// An event source belongs to the whole project: every environment's
+	// subscriptions fan out from it.
+	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.store.DeleteEventSource(ctx, input.SourceID, projectID); err != nil {
+	if err := s.eventSourceStore().DeleteEventSource(ctx, input.SourceID, projectID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete event source")
+		return nil, internalError("failed to delete event source", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceDeleted, "event_source", input.SourceID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type SubscribeToEventSourceInput struct {
@@ -246,11 +287,15 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if _, err := s.store.GetEventSource(ctx, input.SourceID, projectID); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event source")
+		return nil, internalError("failed to get event source", err)
 	}
 	if err := s.validateEventSubscriptionTarget(ctx, req.TargetType, req.TargetID, projectID); err != nil {
 		return nil, err
@@ -262,45 +307,53 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 	sub := &domain.EventSubscription{
 		SourceID: input.SourceID, TargetType: req.TargetType,
 		TargetID: req.TargetID, FilterExpr: req.FilterExpr, Enabled: enabled,
+		CreatedBy: actorFromContext(ctx),
 	}
-	if err := s.store.CreateEventSubscription(ctx, sub); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create event subscription")
+	if err := s.admitSubscription(ctx, projectID, input.SourceID); err != nil {
+		return nil, err
+	}
+	if err := s.eventSourceStore().CreateEventSubscription(ctx, sub); err != nil {
+		return nil, internalError("failed to create event subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceSubscribed, "event_source", input.SourceID, map[string]any{
-		"subscription_id": sub.ID,
-		"target_type":     req.TargetType,
-		"target_id":       req.TargetID,
-		"enabled":         enabled,
+		fieldSubscriptionID: sub.ID,
+		fieldTargetType:     req.TargetType,
+		fieldTargetID:       req.TargetID,
+		fieldEnabled:        enabled,
 	})
 	return &SubscribeToEventSourceOutput{Body: sub}, nil
 }
 
+//nolint:gocognit,cyclop // The tenant and environment checks of a target stay in one place.
 func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType, targetID, projectID string) error {
 	switch targetType {
-	case "job":
-		job, err := s.store.GetJob(ctx, targetID)
+	case fieldJob:
+		job, err := s.tenantJob(ctx, targetID)
 		if err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				return huma.Error404NotFound("event subscription target not found")
 			}
-			return huma.Error500InternalServerError("failed to get event subscription target")
+			return internalError("failed to get event subscription target", err)
 		}
 		if job == nil || job.ProjectID != projectID {
 			return huma.Error404NotFound("event subscription target not found")
 		}
-	case "workflow":
-		wf, err := s.store.GetWorkflow(ctx, targetID)
+	case fieldWorkflow:
+		wf, err := s.tenantWorkflow(ctx, targetID)
 		if err != nil {
 			if errors.Is(err, store.ErrWorkflowNotFound) {
 				return huma.Error404NotFound("event subscription target not found")
 			}
-			return huma.Error500InternalServerError("failed to get event subscription target")
+			return internalError("failed to get event subscription target", err)
 		}
 		if wf == nil || wf.ProjectID != projectID {
 			return huma.Error404NotFound("event subscription target not found")
 		}
 	default:
 		return huma.Error400BadRequest("invalid event subscription target type")
+	}
+	if err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), targetType, targetID); err != nil {
+		return startEnvironmentError(err, "event subscription target not found")
 	}
 	return nil
 }
@@ -317,15 +370,23 @@ func (s *Server) handleListEventSourceSubscriptions(ctx context.Context, input *
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	if _, err := s.store.GetEventSource(ctx, input.SourceID, projectID); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event source")
+		return nil, internalError("failed to get event source", err)
 	}
-	subs, err := s.store.ListEventSubscriptionsBySource(ctx, input.SourceID)
+	reach, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list subscriptions")
+		return nil, err
+	}
+	subs, err := s.eventSourceStore().ListEventSubscriptionsBySource(ctx, reach, input.SourceID)
+	if err != nil {
+		return nil, internalError("failed to list subscriptions", err)
 	}
 	return &ListEventSourceSubscriptionsOutput{Body: subs}, nil
 }
@@ -340,91 +401,83 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	if _, err := s.store.GetEventSource(ctx, input.SourceID, projectID); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event source")
+		return nil, internalError("failed to get event source", err)
 	}
-	sub, err := s.store.GetEventSubscription(ctx, input.SubID)
+	reach, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := s.eventSourceStore().GetEventSubscription(ctx, reach, input.SubID)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get event subscription")
+		return nil, internalError("failed to get event subscription", err)
 	}
 	if sub.SourceID != input.SourceID {
 		return nil, huma.Error404NotFound("event subscription not found")
 	}
-	if err := s.store.DeleteEventSubscription(ctx, input.SubID); err != nil {
+	if err := s.requireOwnEventSubscription(ctx, sub); err != nil {
+		return nil, err
+	}
+	if err := s.eventSourceStore().DeleteEventSubscription(ctx, reach, input.SubID); err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete event subscription")
+		return nil, internalError("failed to delete event subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSubscriptionDeleted, "event_subscription", input.SubID, map[string]any{
-		"source_id":   input.SourceID,
-		"target_type": sub.TargetType,
-		"target_id":   sub.TargetID,
+		"source_id":     input.SourceID,
+		fieldTargetType: sub.TargetType,
+		fieldTargetID:   sub.TargetID,
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
-type DispatchEventInput struct {
-	Body DispatchEventRequest
-}
-
-type DispatchEventOutput struct {
-	Body map[string]any
-}
-
-func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventInput) (*DispatchEventOutput, error) {
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+// requireOwnEventSubscription refuses an environment-bound key a change to a
+// subscription of the whole project, which it only reads. A project-level
+// pipeline whose every job is in the key's environment counts as its own, as it
+// does when the key subscribes it.
+func (s *Server) requireOwnEventSubscription(ctx context.Context, sub *domain.EventSubscription) error {
+	environmentID := environmentIDFromContext(ctx)
+	if environmentID == "" || sub.EnvironmentID == environmentID {
+		return nil
 	}
-
-	source, err := s.loadDispatchEventSource(ctx, req)
+	err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), sub.TargetType, sub.TargetID)
+	if errors.Is(err, access.ErrForbidden) {
+		return huma.Error403Forbidden("a project-level event subscription requires a project-wide key")
+	}
 	if err != nil {
-		return nil, err
+		return accessError(err)
 	}
-	replayKey, err := s.verifyEventSourceSignature(ctx, source, req.Payload)
-	if err != nil {
-		return nil, err
-	}
-
-	subs, err := s.store.ListEventSubscriptionsBySource(ctx, source.ID)
-	if err != nil {
-		// verifyEventSourceSignature durably claimed a replay key before
-		// dispatch. Release it on failure so the caller's retry is not rejected
-		// as a replay, which would otherwise silently drop the event.
-		s.releaseEventSourceSignatureReplay(ctx, source.ProjectID, replayKey)
-		return nil, huma.Error500InternalServerError("failed to list subscriptions")
-	}
-
-	dispatched := 0
-	for _, sub := range subs {
-		if s.dispatchEventSubscription(ctx, source, req, sub) {
-			dispatched++
-		}
-	}
-
-	s.emitAuditEventAsync(ctx, domain.AuditActionEventSourceDispatched, "event_source", source.ID, map[string]any{
-		"source_name":  req.Source,
-		"dispatched":   dispatched,
-		"payload_size": len(req.Payload),
-	})
-
-	return &DispatchEventOutput{Body: map[string]any{"dispatched": dispatched, "source": req.Source}}, nil
+	return nil
 }
 
 func (s *Server) loadDispatchEventSource(ctx context.Context, req DispatchEventRequest) (*domain.EventSource, error) {
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("event source not found")
 	}
-	source, err := s.store.GetEventSourceByName(ctx, req.ProjectID, req.Source)
+	scope, err := requestProjectScope(req.ProjectID)
 	if err != nil {
-		return nil, huma.Error404NotFound("event source not found")
+		return nil, err
+	}
+	source, err := s.eventSourceStore().GetEventSourceByNameScoped(ctx, scope, req.Source)
+	if err != nil {
+		if errors.Is(err, store.ErrEventSourceNotFound) {
+			return nil, huma.Error404NotFound("event source not found")
+		}
+		// A store failure is not a missing source: answer with a retryable status
+		// so the sender keeps the event and tries again.
+		slog.Error("event dispatch: event source lookup failed", fieldProjectID, req.ProjectID, fieldError, err)
+		return nil, huma.Error503ServiceUnavailable("event source lookup unavailable")
 	}
 	if !source.Enabled {
 		return nil, huma.Error400BadRequest("event source is disabled")
@@ -472,11 +525,10 @@ func (s *Server) verifyEventSourceSignature(ctx context.Context, source *domain.
 
 	secret, err := s.encryptor.Decrypt(source.SignatureSecretEnc)
 	if err != nil {
-		slog.Error("failed to decrypt event source signature secret", "source_id", source.ID, "error", err)
-		return "", huma.Error500InternalServerError("signature verification failed")
+		return "", internalError("signature verification failed", fmt.Errorf("event source %s: %w", source.ID, err))
 	}
 	if err := webhook.ValidateSignature(source.SignatureAlgorithm, string(secret), payload, sigHeader); err != nil {
-		slog.Warn("event source signature validation failed", "source_id", source.ID, "error", err)
+		slog.Warn("event source signature validation failed", "source_id", source.ID, fieldError, err)
 		return "", huma.Error401Unauthorized("signature validation failed")
 	}
 	return s.claimEventSourceSignatureReplay(ctx, source, sigHeader)
@@ -490,21 +542,27 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 	// captured request is replayable until the TTL covers that window; claim a
 	// nonce for it too. hmac-sha256/github-sha256 embed no timestamp, so the nonce
 	// is the only replay control (it bounds rapid replay within the TTL; a fully
-	// expired nonce can still be replayed — a limitation inherent to timestampless
+	// expired nonce can still be replayed, a limitation inherent to timestampless
 	// signatures).
 	case "hmac-sha256", "github-sha256", "stripe-v1":
 	default:
 		return "", nil
 	}
 	key := eventSourceSignatureReplayKey(source.ID, source.SignatureAlgorithm, sigHeader)
-	status, _, _, _, err := s.store.TryAcquireIdempotencyKey(
+	scope, err := store.NewProjectScope(source.ProjectID)
+	if err != nil {
+		slog.Error("event source has no project", "source_id", source.ID, fieldError, err)
+		return "", huma.Error503ServiceUnavailable("signature replay guard unavailable")
+	}
+	status, _, _, _, err := s.idempotencyStore().TryAcquireIdempotencyKey(
 		store.ContextWithoutTx(ctx),
-		source.ProjectID,
+		scope,
 		key,
+		"",
 		eventSourceSignatureReplayTTL,
 	)
 	if err != nil {
-		slog.Error("event source signature replay guard failed", "source_id", source.ID, "error", err)
+		slog.Error("event source signature replay guard failed", "source_id", source.ID, fieldError, err)
 		return "", huma.Error503ServiceUnavailable("signature replay guard unavailable")
 	}
 	if status != store.IdempotencyAcquired {
@@ -521,8 +579,13 @@ func (s *Server) releaseEventSourceSignatureReplay(ctx context.Context, projectI
 	if key == "" {
 		return
 	}
-	if _, err := s.store.DeleteIdempotencyKey(store.ContextWithoutTx(ctx), projectID, key); err != nil {
-		slog.Warn("failed to release event source signature replay key", "project_id", projectID, "error", err)
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		slog.Warn("failed to release event source signature replay key", fieldProjectID, projectID, fieldError, err)
+		return
+	}
+	if _, err := s.idempotencyStore().DeleteIdempotencyKey(store.ContextWithoutTx(ctx), scope, key); err != nil {
+		slog.Warn("failed to release event source signature replay key", fieldProjectID, projectID, fieldError, err)
 	}
 }
 
@@ -546,132 +609,4 @@ func eventSourceSignatureReplayKey(sourceID, algorithm, sigHeader string) string
 	copy(out[:], prefix)
 	hex.Encode(out[len(prefix):], sum[:])
 	return string(out[:])
-}
-
-func (s *Server) dispatchEventSubscription(
-	ctx context.Context,
-	source *domain.EventSource,
-	req DispatchEventRequest,
-	sub domain.EventSubscription,
-) bool {
-	if !sub.Enabled {
-		return false
-	}
-	match, err := eventfilter.Eval(sub.FilterExpr, req.Payload)
-	if err != nil {
-		slog.Error("filter eval failed", "subscription_id", sub.ID, "source_id", source.ID, "project_id", source.ProjectID, "error", err)
-		return false
-	}
-	if !match {
-		return false
-	}
-
-	switch sub.TargetType {
-	case "job":
-		return s.dispatchEventToJob(ctx, source, req.Payload, sub)
-	case "workflow":
-		return s.dispatchEventToWorkflow(ctx, source, req.Payload, sub)
-	default:
-		return false
-	}
-}
-
-func (s *Server) dispatchEventToJob(
-	ctx context.Context,
-	source *domain.EventSource,
-	payload json.RawMessage,
-	sub domain.EventSubscription,
-) bool {
-	if !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
-		slog.Warn("event dispatch: caller lacks job trigger permission", "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
-	}
-
-	job, err := s.store.GetJob(ctx, sub.TargetID)
-	if err != nil {
-		slog.Error("event dispatch: target job lookup failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
-	}
-	if job == nil {
-		slog.Error("event dispatch: target job not found", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
-	}
-	if !job.Enabled {
-		slog.Error("event dispatch: target job disabled", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
-	}
-	if job.ProjectID != source.ProjectID {
-		slog.Warn("event dispatch: target job project mismatch", "target_id", sub.TargetID, "subscription_id", sub.ID, "source_project_id", source.ProjectID, "target_project_id", job.ProjectID)
-		return false
-	}
-	if job.Paused {
-		slog.Info("event dispatch: target job is paused, skipping", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
-	}
-
-	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
-	if err != nil {
-		slog.Error("event dispatch: quota load failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
-	}
-	if err := s.checkTriggerDispatchPriority(ctx, job.ProjectID, 0); err != nil {
-		slog.Warn("event dispatch: dispatch priority blocked", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
-	}
-	if err := s.checkTriggerDailyCostBudget(ctx, job.ProjectID, projectQuota); err != nil {
-		slog.Warn("event dispatch: daily cost budget blocked", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
-	}
-
-	run := &domain.JobRun{
-		JobID:        sub.TargetID,
-		ProjectID:    source.ProjectID,
-		Attempt:      1,
-		Payload:      payload,
-		TriggeredBy:  "event",
-		JobVersion:   job.Version,
-		JobVersionID: job.VersionID,
-	}
-	stampRunJobConfig(run, job)
-	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
-		return s.enqueueTriggerRun(guardCtx, tx, run)
-	}); err != nil {
-		slog.Error("event dispatch: enqueue failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
-	}
-	return true
-}
-
-func (s *Server) dispatchEventToWorkflow(
-	ctx context.Context,
-	source *domain.EventSource,
-	payload json.RawMessage,
-	sub domain.EventSubscription,
-) bool {
-	if !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
-		slog.Warn("event dispatch: caller lacks workflow trigger permission", "subscription_id", sub.ID, "project_id", source.ProjectID)
-		return false
-	}
-
-	wf, err := s.store.GetWorkflow(ctx, sub.TargetID)
-	if err != nil {
-		slog.Error("event dispatch: target workflow not found", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
-	}
-	if wf == nil || wf.ProjectID != source.ProjectID {
-		targetProjectID := ""
-		if wf != nil {
-			targetProjectID = wf.ProjectID
-		}
-		slog.Warn("event dispatch: target workflow project mismatch", "target_id", sub.TargetID, "subscription_id", sub.ID, "source_project_id", source.ProjectID, "target_project_id", targetProjectID)
-		return false
-	}
-	if s.workflowEngine == nil {
-		return false
-	}
-	if _, err := s.workflowEngine.TriggerWorkflow(ctx, sub.TargetID, source.ProjectID, payload, "event", nil, nil); err != nil {
-		slog.Error("event dispatch: workflow trigger failed", "target_id", sub.TargetID, "subscription_id", sub.ID, "project_id", source.ProjectID, "error", err)
-		return false
-	}
-	return true
 }

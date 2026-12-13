@@ -11,14 +11,14 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-func FuzzDecodeJSON(f *testing.F) {
+func FuzzDecodeBody_REST010(f *testing.F) {
 	f.Add([]byte(`{"key":"value"}`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"nested":{"a":1}}`))
@@ -32,13 +32,12 @@ func FuzzDecodeJSON(f *testing.F) {
 	f.Add([]byte(`{"emoji":"😀"}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
 
-		var target map[string]any
-		// decodeJSON should never panic regardless of input
+		// The decoder never panics, whatever the input.
 		srv := &Server{maxRequestBodySize: 1048576}
-		_ = srv.decodeJSON(r, &target)
+		_, _ = decodeBodyInto[map[string]any](srv, r)
 	})
 }
 
@@ -59,7 +58,7 @@ func FuzzValidatePayloadAgainstSchema(f *testing.F) {
 	f.Add([]byte(`true`), []byte(`{"type":"boolean"}`))
 	f.Add([]byte(`[1,2]`), []byte(`{"type":"array"}`))
 
-	f.Fuzz(func(t *testing.T, payload, schema []byte) {
+	f.Fuzz(func(_ *testing.T, payload, schema []byte) {
 		// validatePayloadAgainstSchema should never panic regardless of input
 		_ = validatePayloadAgainstSchema(json.RawMessage(payload), json.RawMessage(schema))
 	})
@@ -86,7 +85,7 @@ func FuzzUpdateWorkflowRequest(f *testing.F) {
 	ms := &APIStoreMock{
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 			return &domain.Workflow{
-				ID: id, Name: "old", Slug: "old", Enabled: true,
+				ID: id, ProjectID: "proj-1", Name: "old", Slug: "old", Enabled: true,
 				VersionID: "v-prev", Version: 3,
 			}, nil
 		},
@@ -102,9 +101,9 @@ func FuzzUpdateWorkflowRequest(f *testing.F) {
 		CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 3, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 
 	f.Fuzz(func(t *testing.T, body string) {
@@ -185,7 +184,7 @@ func FuzzBreakingChangeDetectionLogic(f *testing.F) {
 		ms := &APIStoreMock{
 			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 				return &domain.Workflow{
-					ID: id, Name: "old", Slug: "old",
+					ID: id, ProjectID: "proj-1", Name: "old", Slug: "old",
 					VersionID: versionID, Version: version,
 				}, nil
 			},
@@ -201,10 +200,10 @@ func FuzzBreakingChangeDetectionLogic(f *testing.F) {
 			CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 				return activeCount, nil
 			},
-			CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 				capturedAction = ev.Action
 				return nil
-			},
+			}),
 		}
 
 		body := `{"name":"updated"}`
@@ -257,7 +256,7 @@ func FuzzValidateJobName(f *testing.F) {
 	f.Add("job with spaces")
 	f.Add("\x00\xff")
 
-	f.Fuzz(func(t *testing.T, name string) {
+	f.Fuzz(func(_ *testing.T, name string) {
 		// validateJobName should never panic regardless of input.
 		_ = validateJobName(name)
 	})
@@ -270,7 +269,7 @@ func FuzzValidateJobSlug(f *testing.F) {
 	f.Add("slug/with/slashes")
 	f.Add("\t\n")
 
-	f.Fuzz(func(t *testing.T, slug string) {
+	f.Fuzz(func(_ *testing.T, slug string) {
 		// validateJobSlug should never panic regardless of input.
 		_ = validateJobSlug(slug)
 	})
@@ -288,7 +287,7 @@ func FuzzValidateURL(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, rawURL string) {
 		// validateURL should never panic regardless of input.
-		_ = validateURL(rawURL)
+		_ = strictURLServer().validateURL(t.Context(), rawURL)
 	})
 }
 
@@ -303,7 +302,7 @@ func FuzzParsePaginationFromStrings(f *testing.F) {
 	f.Add("999999", "")
 	f.Add("10", "2024-01-01T00:00:00.123456789Z")
 
-	f.Fuzz(func(t *testing.T, limitStr, cursorStr string) {
+	f.Fuzz(func(_ *testing.T, limitStr, cursorStr string) {
 		// parsePaginationFromStrings should never panic regardless of input.
 		_, _, _ = parsePaginationFromStrings(limitStr, cursorStr)
 	})
@@ -319,7 +318,7 @@ func FuzzValidateRetryConfig(f *testing.F) {
 	f.Add("exponential", 0)
 	f.Add("EXPONENTIAL", 1)
 
-	f.Fuzz(func(t *testing.T, strategy string, delay int) {
+	f.Fuzz(func(_ *testing.T, strategy string, delay int) {
 		// validateRetryConfig should never panic regardless of input.
 		_ = validateRetryConfig(strategy, []int{delay})
 	})
@@ -385,7 +384,7 @@ func FuzzValidateTags(f *testing.F) {
 	f.Add(strings.Repeat("k", 100), strings.Repeat("v", 300))
 	f.Add("normal-key", "normal-value")
 
-	f.Fuzz(func(t *testing.T, key, value string) {
+	f.Fuzz(func(_ *testing.T, key, value string) {
 		tags := map[string]string{key: value}
 		// validateTags should never panic regardless of input.
 		_ = validateTags(tags)

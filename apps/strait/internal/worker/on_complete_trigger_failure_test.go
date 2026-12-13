@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -140,7 +141,7 @@ func TestMaybeTriggerOnFailure_NoTriggerConfigured(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, nil, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusDeadLetter}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateDeadLetter}
 	job := &domain.Job{
 		ID:        "job-1",
 		ProjectID: "proj-1",
@@ -173,7 +174,7 @@ func TestMaybeTriggerOnFailure_TriggersJobAndWorkflow(t *testing.T) {
 
 	oct := NewOnCompleteTrigger(wfLookup, wfTrigger, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCrashed}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateDeadLetter}
 	job := &domain.Job{
 		ID:                       "job-1",
 		ProjectID:                "proj-1",
@@ -212,7 +213,7 @@ func TestMaybeTriggerOnFailure_WorkflowLookupError_ContinuesToJob(t *testing.T) 
 
 	oct := NewOnCompleteTrigger(wfLookup, wfTrigger, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusSystemFailed}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateDeadLetter}
 	job := &domain.Job{
 		ID:                       "job-1",
 		ProjectID:                "proj-1",
@@ -249,9 +250,10 @@ func TestMaybeTriggerOnFailure_ChainDepthLimit(t *testing.T) {
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
 	run := &domain.JobRun{
+		ProjectID:    testProjectID,
 		ID:           "run-deep",
-		Status:       domain.StatusDeadLetter,
-		LineageDepth: domain.MaxJobChainDepth, // already at max
+		Status:       domain.RunStateDeadLetter,
+		LineageDepth: domain.DefaultMaxLineageDepth, // already at max
 	}
 	job := &domain.Job{
 		ID:                  "job-1",
@@ -275,10 +277,10 @@ func TestMaybeTriggerOnFailure_JobEnqueueError_NoPanic(t *testing.T) {
 			"proj-1/handler": {ID: "job-h"},
 		},
 	}
-	enqueuer := &mockJobEnqueuer{err: fmt.Errorf("queue full")}
+	enqueuer := &mockJobEnqueuer{err: errors.New("queue full")}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCrashed}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateDeadLetter}
 	job := &domain.Job{
 		ID:                  "job-1",
 		ProjectID:           "proj-1",
@@ -301,16 +303,17 @@ func TestMaybeTriggerOnFailure_FailurePayloadMapping(t *testing.T) {
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
 	run := &domain.JobRun{
-		ID:         "run-1",
-		Status:     domain.StatusSystemFailed,
-		ErrorClass: "timeout",
-		Attempt:    5,
+		ProjectID:     testProjectID,
+		ID:            "run-1",
+		Status:        domain.RunStateDeadLetter,
+		FailureReason: domain.FailureReasonJobError,
+		Attempt:       5,
 	}
 	job := &domain.Job{
 		ID:                      "job-1",
 		ProjectID:               "proj-1",
 		OnFailureTriggerJob:     "handler",
-		OnFailurePayloadMapping: json.RawMessage(`{"err":"error","cls":"error_class"}`),
+		OnFailurePayloadMapping: json.RawMessage(`{"err":"error","cls":"failure_reason"}`),
 	}
 
 	oct.MaybeTriggerOnFailure(context.Background(), run, job, "request timeout")
@@ -329,7 +332,7 @@ func TestMaybeTriggerOnFailure_FailurePayloadMapping(t *testing.T) {
 		"request timeout",
 		payload["err"])
 	assert.Equal(t,
-		"timeout", payload["cls"])
+		"job_error", payload["cls"])
 
 	// Mapped payload should only have the mapped keys.
 	if _, has := payload["source_run_id"]; has {
@@ -359,7 +362,7 @@ func TestMaybeTrigger_BothWorkflowAndJob(t *testing.T) {
 
 	oct := NewOnCompleteTrigger(wfLookup, wfTrigger, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -389,7 +392,7 @@ func TestMaybeTrigger_NilInterfaces_NoPanic(t *testing.T) {
 	// All interfaces nil but triggers configured -- should not panic.
 	oct := NewOnCompleteTrigger(nil, nil, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -415,8 +418,9 @@ func TestMaybeTrigger_ConcurrentCalls(t *testing.T) {
 	for i := range 20 {
 		wg.Go(func() {
 			run := &domain.JobRun{
-				ID:     fmt.Sprintf("run-%d", i),
-				Status: domain.StatusCompleted,
+				ProjectID: testProjectID,
+				ID:        fmt.Sprintf("run-%d", i),
+				Status:    domain.RunStateCompleted,
 			}
 			job := &domain.Job{
 				ID:                        fmt.Sprintf("job-%d", i),

@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func envScopedRunCtx() context.Context {
@@ -28,7 +30,7 @@ func newEnvScopedRunServer(t *testing.T) *Server {
 				ID:        runID,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -86,9 +88,9 @@ func TestRunEnvironmentScope_MutatingHandlersRejectEnvironmentMismatch(t *testin
 		{
 			name: "resume",
 			call: func(s *Server, ctx context.Context) error {
-				ms := s.store.(*APIStoreMock)
+				ms := mustBe[*APIStoreMock](t, s.store)
 				ms.GetRunFunc = func(_ context.Context, runID string) (*domain.JobRun, error) {
-					return &domain.JobRun{ID: runID, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusPaused}, nil
+					return &domain.JobRun{ID: runID, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStatePaused}, nil
 				}
 				_, err := s.handleResumeRun(ctx, &ResumeRunInput{RunID: "run-1"})
 				return err
@@ -135,47 +137,44 @@ func TestRunEnvironmentScope_MutatingHandlersRejectEnvironmentMismatch(t *testin
 	}
 }
 
-func TestHandleListRuns_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
+// envListStore records the scope and filter the list handler hands to the
+// environment-aware store call, and lists what that store would: only the runs
+// of the scope's environment.
+type envListStore struct {
+	*APIStoreMock
+
+	environment string
+	filter      store.RunListFilter
+}
+
+func (s *envListStore) ListRunsByProjectScoped(_ context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error) {
+	s.environment = tenantEnvironmentID(scope)
+	s.filter = filter
+	return []domain.JobRun{{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", CreatedAt: time.Now().Add(-time.Minute)}}, nil
+}
+
+func TestHandleListRuns_EnvironmentScopeListsThroughTheEnvironmentScopedStoreCall(t *testing.T) {
 	t.Parallel()
 
-	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
-			return []domain.JobRun{
-				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", CreatedAt: time.Now().Add(-2 * time.Minute)},
-			}, nil
-		},
-		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {
-			switch jobID {
-			case "job-prod":
-				return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-prod"}, nil
-			case "job-staging":
-				return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
-			default:
-				return nil, nil
-			}
-		},
-	}
-
+	ms := &envListStore{APIStoreMock: &APIStoreMock{}}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	out, err := srv.handleListRuns(envScopedRunCtx(), &ListRunsInput{Limit: "10"})
+	out, err := srv.handleListRuns(envScopedRunCtx(), &ListRunsInput{Limit: "10", Status: "failed"})
 	require.NoError(t, err)
 
-	runs, ok := out.Body.Data.([]domain.JobRun)
-	require.True(
-		t, ok)
-	require.False(t, len(runs) !=
-		1 || runs[0].ID !=
-		"run-prod",
-	)
+	require.Len(t, out.Body.Data, 1)
+	require.Equal(t, "run-prod", out.Body.Data[0].ID)
+	require.Equal(t, "env-prod", ms.environment)
+	require.NotNil(t, ms.filter.Status)
+	require.Equal(t, domain.RunStateFailed, *ms.filter.Status)
+	require.Equal(t, 11, ms.filter.Limit)
 }
 
 func TestHandleBulkReplayDeadLetterRuns_ProjectModeFiltersEnvironment(t *testing.T) {
 	t.Parallel()
 
-	var replayedRunIDs []string
+	var replayed []string
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{
 				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", CreatedAt: time.Now().Add(-time.Minute)},
 				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", CreatedAt: time.Now().Add(-2 * time.Minute)},
@@ -184,34 +183,35 @@ func TestHandleBulkReplayDeadLetterRuns_ProjectModeFiltersEnvironment(t *testing
 		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {
 			switch jobID {
 			case "job-prod":
-				return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-prod"}, nil
+				return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-prod", Enabled: true}, nil
 			case "job-staging":
 				return &domain.Job{ID: jobID, ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
 			default:
 				return nil, nil
 			}
 		},
-		BulkReplayDeadLetterRunsFunc: func(_ context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error) {
-			replayedRunIDs = append([]string(nil), runIDs...)
-			return []domain.JobRun{{ID: "replayed-1", ProjectID: "proj-1"}}, nil
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			return &domain.JobRun{ID: id, JobID: "job-prod", ProjectID: "proj-1", Status: domain.RunStateDeadLetter}, nil
 		},
 	}
 
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	srv := newTestServer(t, ms, &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+		replayed = append(replayed, run.ReplayOfRunID)
+		return nil
+	}}, nil)
 	out, err := srv.handleBulkReplayDeadLetterRuns(envScopedRunCtx(), &BulkReplayDeadLetterRunsInput{
 		Body: BulkReplayDeadLetterRunsRequest{ProjectID: "proj-1", Limit: 10},
 	})
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	require.False(t, len(replayedRunIDs) != 1 ||
-		replayedRunIDs[0] != "run-prod")
+	require.Equal(t, []string{"run-prod"}, replayed)
 }
 
 func TestHandleListDeadLetterRuns_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{
 				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", CreatedAt: time.Now().Add(-time.Minute)},
 				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", CreatedAt: time.Now().Add(-2 * time.Minute)},
@@ -233,9 +233,7 @@ func TestHandleListDeadLetterRuns_EnvironmentScopeFiltersForeignRuns(t *testing.
 	out, err := srv.handleListDeadLetterRuns(envScopedRunCtx(), &ListDeadLetterRunsInput{Limit: "10"})
 	require.NoError(t, err)
 
-	runs, ok := out.Body.Data.([]domain.JobRun)
-	require.True(
-		t, ok)
+	runs := out.Body.Data
 	require.False(t, len(runs) !=
 		1 || runs[0].ID !=
 		"run-prod",

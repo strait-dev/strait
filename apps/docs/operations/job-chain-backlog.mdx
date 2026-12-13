@@ -1,0 +1,102 @@
+---
+title: "Job Chain Backlog"
+description: "Diagnose chained jobs and workflows that start late or never start after a run finishes."
+icon: "link"
+---
+
+Use this runbook when `StraitJobChainRelayBehind` or `StraitJobChainGivenUp` fires, or when a job with `on_complete_trigger_*` or `on_failure_trigger_*` finished and what it chains to did not start.
+
+When a run ends, the same commit records the chain it owes in the `run_chains` table. The process that ended the run starts the chain at once and deletes the row. If that process stops first, the chain relay starts it. The relay waits 15 seconds before it acts on a row, so the process that ended the run has its turn, and it runs in `worker` and `all` mode processes, one at a time. See [Job Chaining](/concepts/job-chaining).
+
+## Prerequisites
+
+- Access to service logs and metrics
+- Read access to the database. The queries below read `run_chains` and `runs`.
+
+## 1. Check the Backlog
+
+| Metric | Meaning |
+|---|---|
+| `strait_scheduler_chain_relay_oldest_due_seconds` | How long the oldest due chain has waited past its 15 second grace period. `StraitJobChainRelayBehind` fires above 120 for 10 minutes. |
+| `strait_scheduler_chain_relay_pending` | Chains the relay has not started yet, due or not. |
+| `strait_scheduler_chain_relay_failed` | Chains the relay gave up on. `StraitJobChainGivenUp` fires above 0 for 5 minutes. |
+| `strait_scheduler_chain_relay_runs_total` | Chains handled, by `outcome`: `started`, `retried` or `given_up`. |
+| `strait_scheduler_chain_relay_lag_seconds` | Time from the end of a run to the relay starting its chain. |
+
+Every node reports the same backlog, so read the maximum across nodes.
+
+## 2. If the Relay Is Behind
+
+Check:
+
+- a `worker` or `all` mode process is running
+- the logs for `maintenance loop started` with `name=chain_relay`, and for `chain relay pass failed`
+- `strait_scheduler_chain_relay_runs_total{outcome="retried"}` rising: starts are failing, and the log line `chain relay could not start a chain` names the error
+- database saturation, because the relay claims rows and starts chains with ordinary statements
+
+Expected result: the oldest due age returns to near zero and `started` rises. A chain the relay starts is created once even if the process that ended the run was only slow: the second start finds the first.
+
+## 3. If Chains Were Given Up
+
+A chain is retried 10 times with a delay that grows from 10 seconds to 5 minutes. After the last attempt the row stays, marked failed, and the chained run does not exist.
+
+```sql
+SELECT c.run_id, c.project_id, r.definition_id AS job_id, r.state,
+       c.attempts, c.last_error, c.failed_at
+FROM run_chains c
+JOIN runs r ON r.id = c.run_id
+WHERE c.failed_at IS NOT NULL
+ORDER BY c.failed_at;
+```
+
+`last_error` is the class of failure. The error itself is in the log line `chain relay gave up on a chain`, with the `run_id`. A start that a limit or the state of the project refuses for good, such as a missing target, a paused target, a rate limit or a project that does not accept runs, is not retried: its row is deleted and the reason is in the log as `chained job skipped` or a similar line.
+
+Fix the cause first, for example bring the workflow engine back or enable the target job. Then pick one:
+
+- Let the relay try again. This starts the chain from the source run, as the first try would have:
+
+```sql
+UPDATE run_chains
+SET failed_at = NULL, attempts = 0, next_attempt_at = now()
+WHERE run_id = '<run id>';
+```
+
+- Start the target yourself, then delete the row so the relay does not start it a second time:
+
+```sql
+DELETE FROM run_chains WHERE run_id = '<run id>';
+```
+
+Rows are deleted with their run by retention.
+
+## 4. Communicate User Impact
+
+Likely impact:
+
+- the source run is finished and correct; only what it chains to is late or missing
+- a chain given up never ran, so a run it should have started needs a manual trigger or the retry above
+
+## 5. Validate Recovery
+
+Check that the chained run exists:
+
+```sql
+SELECT id, state FROM runs WHERE parent_run_id = '<run id>';
+```
+
+For a chained workflow, look for a workflow run tagged `source_run_id` with the run id. Then check that `strait_scheduler_chain_relay_failed` and `strait_scheduler_chain_relay_oldest_due_seconds` are back to 0.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| No process runs the relay | Run a `worker` or `all` mode process and check its database connection. |
+| The relay runs but every start fails | Read `chain relay could not start a chain`, then check the target job, the workflow engine and the database. |
+| A chain started twice | It should not: a chained job and a chained workflow run each exist once per source run. Report it with both run ids. |
+| `failed` stays above 0 after the fix | Retry the row or delete it as above. The alert clears when no failed row is left. |
+
+## Next
+
+- [Job Chaining](/concepts/job-chaining)
+- [Queue Backlog](/operations/queue-backlog)
+- [Incident Response](/operations/incident-response)

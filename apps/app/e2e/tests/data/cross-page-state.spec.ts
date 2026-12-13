@@ -29,7 +29,7 @@ test.describe("Cross-page backend state", () => {
     page,
   }) => {
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText(runId.slice(0, 8))).toBeVisible({
+    await expect(page.getByText(runId.slice(-8))).toBeVisible({
       timeout: 15_000,
     });
 
@@ -37,13 +37,13 @@ test.describe("Cross-page backend state", () => {
     await expect(page.getByRole("heading", { name: jobName })).toBeVisible();
     await selectTab(page, "Recent runs");
     await expect(
-      page.getByRole("link", { name: runId.slice(0, 8) }).first()
+      page.getByRole("link", { name: runId.slice(-8) }).first()
     ).toBeVisible();
 
     await page.goto("/app/runs", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(runId.slice(0, 8));
+    await page.getByLabel("Search").fill(runId);
     await expect(
-      page.getByRole("link", { name: runId.slice(0, 8) }).first()
+      page.getByRole("link", { name: runId.slice(-8) }).first()
     ).toBeVisible();
 
     await gotoAndExpect(

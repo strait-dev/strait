@@ -41,9 +41,9 @@ func TestRequireJSONContentType(t *testing.T) {
 			t.Parallel()
 			var req *http.Request
 			if tc.body != "" {
-				req = httptest.NewRequest(tc.method, "/", strings.NewReader(tc.body))
+				req = httptest.NewRequestWithContext(t.Context(), tc.method, "/", strings.NewReader(tc.body))
 			} else {
-				req = httptest.NewRequest(tc.method, "/", nil)
+				req = httptest.NewRequestWithContext(t.Context(), tc.method, "/", nil)
 			}
 			if tc.contentType != "" {
 				req.Header.Set("Content-Type", tc.contentType)
@@ -69,7 +69,7 @@ func FuzzRequireJSONContentType(f *testing.F) {
 	handler := requireJSONContentType(inner)
 
 	f.Fuzz(func(t *testing.T, ct string) {
-		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("body"))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader("body"))
 		req.Header.Set("Content-Type", ct)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -117,9 +117,9 @@ func BenchmarkRequireJSONContentType(b *testing.B) {
 		b.Run(bm.name, func(b *testing.B) {
 			var req *http.Request
 			if bm.body != "" {
-				req = httptest.NewRequest(bm.method, "/", strings.NewReader(bm.body))
+				req = httptest.NewRequestWithContext(b.Context(), bm.method, "/", strings.NewReader(bm.body))
 			} else {
-				req = httptest.NewRequest(bm.method, "/", nil)
+				req = httptest.NewRequestWithContext(b.Context(), bm.method, "/", nil)
 			}
 			if bm.contentType != "" {
 				req.Header.Set("Content-Type", bm.contentType)

@@ -4,22 +4,24 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // Helpers local to this file
@@ -51,7 +53,9 @@ func stClean(t *testing.T, ctx context.Context) {
 		"job_slos",
 		"run_state",
 		"job_memory",
-		"audit_events",
+		"record_entries",
+		"record_heads",
+		"record_checkpoints",
 	} {
 		if _, err := testDB.Pool.Exec(ctx, "DELETE FROM "+tbl); err != nil {
 			require.Failf(t, "test failure",
@@ -117,7 +121,7 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToCompleted(t *testin
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-valid-transition-" + stID()
+	projectID := testutil.ID("proj-wf-valid-transition-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-valid-transition"),
@@ -154,7 +158,6 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToCompleted(t *testin
 		WfStatusCompleted,
 		got.
 			Status)
-
 }
 
 func TestWorkflowRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T) {
@@ -162,7 +165,7 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-fail-transition-" + stID()
+	projectID := testutil.ID("proj-wf-fail-transition-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-fail-transition"),
@@ -196,7 +199,6 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T
 
 		got.
 			Error)
-
 }
 
 func TestWorkflowRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
@@ -204,7 +206,7 @@ func TestWorkflowRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-invalid-completed-" + stID()
+	projectID := testutil.ID("proj-wf-invalid-completed-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-invalid-completed"),
@@ -219,9 +221,8 @@ func TestWorkflowRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
 	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusCompleted, domain.WfStatusRunning, nil)
 	require.Error(t, err)
 
-	var te *domain.TransitionError
-	require.True(t, errors.As(err, &te))
-
+	var te *domain.InvalidTransitionError
+	require.ErrorAs(t, err, &te)
 }
 
 func TestWorkflowRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
@@ -229,7 +230,7 @@ func TestWorkflowRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-invalid-failed-" + stID()
+	projectID := testutil.ID("proj-wf-invalid-failed-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-invalid-failed"),
@@ -244,9 +245,8 @@ func TestWorkflowRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
 	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusFailed, domain.WfStatusPending, nil)
 	require.Error(t, err)
 
-	var te *domain.TransitionError
-	require.True(t, errors.As(err, &te))
-
+	var te *domain.InvalidTransitionError
+	require.ErrorAs(t, err, &te)
 }
 
 func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
@@ -254,7 +254,7 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-concurrent-" + stID()
+	projectID := testutil.ID("proj-wf-concurrent-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-concurrent"),
@@ -302,8 +302,8 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 			conflicts++
 		}
 	}
-	require.EqualValues(t, 1, successes)
-	require.EqualValues(t, 1, conflicts)
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, conflicts)
 
 	// Final state must be terminal.
 	got, err := q.GetWorkflowRun(ctx, run.ID)
@@ -316,7 +316,6 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 			domain.
 				WfStatusFailed,
 	)
-
 }
 
 func TestWorkflowRunStatus_IdempotentTransition(t *testing.T) {
@@ -324,7 +323,7 @@ func TestWorkflowRunStatus_IdempotentTransition(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-wf-idempotent-" + stID()
+	projectID := testutil.ID("proj-wf-idempotent-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-idempotent"),
@@ -349,7 +348,6 @@ func TestWorkflowRunStatus_IdempotentTransition(t *testing.T) {
 	// This might fail with conflict because from=pending but current=running.
 	// The implementation checks: if rows affected == 0 and current == target, returns nil.
 	// But here from=pending, current=running, target=running -- it should return nil (idempotent).
-
 }
 
 // 2. Step run status transitions
@@ -359,7 +357,7 @@ func TestStepRunStatus_WaitingToRunningToCompleted(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-lifecycle-" + stID()
+	projectID := testutil.ID("proj-step-lifecycle-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-lifecycle"),
@@ -399,7 +397,6 @@ func TestStepRunStatus_WaitingToRunningToCompleted(t *testing.T) {
 		StepCompleted,
 		got.Status,
 	)
-
 }
 
 func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
@@ -407,7 +404,7 @@ func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-failure-" + stID()
+	projectID := testutil.ID("proj-step-failure-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-failure"),
@@ -444,7 +441,6 @@ func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
 
 		got.Error,
 	)
-
 }
 
 func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
@@ -452,7 +448,7 @@ func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-concurrent-" + stID()
+	projectID := testutil.ID("proj-step-concurrent-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-concurrent"),
@@ -503,7 +499,6 @@ func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
 
 	for err := range errCh {
 		require.NoError(t, err)
-
 	}
 
 	gotA, err := q.GetWorkflowStepRun(ctx, srA.ID)
@@ -519,7 +514,6 @@ func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
 		StepFailed,
 		gotB.Status,
 	)
-
 }
 
 func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
@@ -527,7 +521,7 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-conflict-" + stID()
+	projectID := testutil.ID("proj-step-conflict-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-conflict"),
@@ -571,8 +565,8 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 			conflicts++
 		}
 	}
-	require.EqualValues(t, 1, successes)
-	require.EqualValues(t, 1, conflicts)
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, conflicts)
 
 	got, err := q.GetWorkflowStepRun(ctx, sr.ID)
 	require.NoError(t, err)
@@ -583,7 +577,6 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 			domain.
 				StepFailed,
 	)
-
 }
 
 func TestStepRunStatus_UpdateStepRunStatus_SetsFields(t *testing.T) {
@@ -591,7 +584,7 @@ func TestStepRunStatus_UpdateStepRunStatus_SetsFields(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-fields-" + stID()
+	projectID := testutil.ID("proj-step-fields-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-fields"),
@@ -616,7 +609,6 @@ func TestStepRunStatus_UpdateStepRunStatus_SetsFields(t *testing.T) {
 		StepRunning,
 		got.Status,
 	)
-
 }
 
 func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
@@ -624,7 +616,7 @@ func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-noop-" + stID()
+	projectID := testutil.ID("proj-step-noop-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-noop"),
@@ -686,10 +678,9 @@ func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
 	require.Equal(t, domain.
 		StepRunning,
 		status)
-	require.EqualValues(t, 2, attempt)
+	require.Equal(t, 2, attempt)
 	require.True(t, gotStartedAt.
 		Equal(startedAt))
-
 }
 
 func TestStepRunStatus_RejectsDisallowedField(t *testing.T) {
@@ -697,7 +688,7 @@ func TestStepRunStatus_RejectsDisallowedField(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-step-bad-field-" + stID()
+	projectID := testutil.ID("proj-step-bad-field-" + stID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-bad-field"),
@@ -715,8 +706,7 @@ func TestStepRunStatus_RejectsDisallowedField(t *testing.T) {
 	require.Error(t, err)
 
 	var fe *domain.FieldError
-	require.True(t, errors.As(err, &fe))
-
+	require.ErrorAs(t, err, &fe)
 }
 
 // 3. Dequeue race conditions
@@ -727,12 +717,11 @@ func TestDequeue_ConcurrentDequeuesNoDuplicates(t *testing.T) {
 	st := stStore(t)
 	stClean(t, ctx)
 
-	job := stCreateJob(t, ctx, st, "proj-dequeue-race-"+stID())
+	job := stCreateJob(t, ctx, st, testutil.ID("proj-dequeue-race-"+stID()))
 	for range 20 {
 		run := &domain.JobRun{ID: stID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	var (
@@ -762,17 +751,24 @@ func TestDequeue_ConcurrentDequeuesNoDuplicates(t *testing.T) {
 
 	for err := range errCh {
 		require.NoError(t, err)
-
 	}
 
-	for _, count := range seen {
-		require.LessOrEqual(t,
-			count,
-			1)
+	// One caller reserves a whole batch, so the others may come back empty and
+	// the rest is claimed by later polls.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		runs, err := q.DequeueN(ctx, 10)
+		if !assert.NoError(c, err) {
+			return
+		}
+		for i := range runs {
+			seen[runs[i].ID]++
+		}
+		assert.Len(c, seen, 20)
+	}, 5*time.Second, 10*time.Millisecond)
 
+	for id, count := range seen {
+		require.Equal(t, 1, count, "run %s claimed more than once", id)
 	}
-	require.Len(t, seen, 20)
-
 }
 
 func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
@@ -781,8 +777,8 @@ func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
 	st := stStore(t)
 	stClean(t, ctx)
 
-	projA := "proj-dequeue-iso-a-" + stID()
-	projB := "proj-dequeue-iso-b-" + stID()
+	projA := testutil.ID("proj-dequeue-iso-a-" + stID())
+	projB := testutil.ID("proj-dequeue-iso-b-" + stID())
 
 	jobA := stCreateJob(t, ctx, st, projA)
 	jobB := stCreateJob(t, ctx, st, projB)
@@ -791,13 +787,11 @@ func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
 		run := &domain.JobRun{ID: stID(), JobID: jobA.ID, ProjectID: projA}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 	for range 5 {
 		run := &domain.JobRun{ID: stID(), JobID: jobB.ID, ProjectID: projB}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	// DequeueNByProject should only return runs from project A.
@@ -812,7 +806,6 @@ func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
 
 			dequeued[i].ProjectID,
 		)
-
 	}
 
 	// Project B runs should still be queued.
@@ -821,7 +814,6 @@ func TestDequeue_ByProjectRespectsIsolation(t *testing.T) {
 	require.Len(t, dequeuedB,
 
 		5)
-
 }
 
 func TestDequeue_EmptyQueueReturnsEmptySlice(t *testing.T) {
@@ -831,10 +823,7 @@ func TestDequeue_EmptyQueueReturnsEmptySlice(t *testing.T) {
 
 	dequeued, err := q.DequeueN(ctx, 10)
 	require.NoError(t, err)
-	require.Len(t, dequeued,
-
-		0)
-
+	require.Empty(t, dequeued)
 }
 
 func TestDequeue_RespectsPriorityOrdering(t *testing.T) {
@@ -843,7 +832,7 @@ func TestDequeue_RespectsPriorityOrdering(t *testing.T) {
 	st := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-dequeue-prio-" + stID()
+	projectID := testutil.ID("proj-dequeue-prio-" + stID())
 	job := stCreateJob(t, ctx, st, projectID)
 
 	// Enqueue runs with priorities 0, 5, 10 (higher = more urgent).
@@ -856,7 +845,6 @@ func TestDequeue_RespectsPriorityOrdering(t *testing.T) {
 		}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	dequeued, err := q.DequeueN(ctx, 3)
@@ -875,7 +863,6 @@ func TestDequeue_RespectsPriorityOrdering(t *testing.T) {
 	}
 	require.False(t, !priorities[10] ||
 		!priorities[5] || !priorities[0])
-
 }
 
 // 4. Audit event creation
@@ -885,7 +872,7 @@ func TestAuditEvent_CreateAndList(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-" + stID()
+	projectID := testutil.ID("proj-audit-" + stID())
 
 	ev := &domain.AuditEvent{
 		ProjectID:    projectID,
@@ -896,14 +883,12 @@ func TestAuditEvent_CreateAndList(t *testing.T) {
 		ResourceID:   stID(),
 		Details:      json.RawMessage(`{"name":"test-job"}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
-	require.NotEqual(t, "",
-
-		ev.ID)
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
+	require.NotEmpty(t, ev.ID)
 	require.False(t, ev.CreatedAt.
 		IsZero())
 
-	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 10, nil, nil, nil, false)
+	events, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, events,
 		1,
@@ -916,7 +901,6 @@ func TestAuditEvent_CreateAndList(t *testing.T) {
 
 		events[0].Action,
 	)
-
 }
 
 func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
@@ -924,7 +908,7 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-filter-" + stID()
+	projectID := testutil.ID("proj-audit-filter-" + stID())
 
 	// Create events from different actors and resource types.
 	events := []domain.AuditEvent{
@@ -934,26 +918,25 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 		{ProjectID: projectID, ActorID: "system", ActorType: "system", Action: "run.complete", ResourceType: "run", ResourceID: stID()},
 	}
 	for i := range events {
-		require.NoError(t, q.CreateAuditEvent(ctx, &events[i]))
-
+		require.NoError(t, q.AppendAuditEvents(ctx, &events[i]))
 	}
 
 	// Filter by actor.
-	byActor, err := q.ListAuditEvents(ctx, projectID, "user-1", "", "", 10, nil, nil, nil, false)
+	byActor, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "user-1", "", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, byActor,
 
 		2)
 
 	// Filter by resource type.
-	byResource, err := q.ListAuditEvents(ctx, projectID, "", "job", "", 10, nil, nil, nil, false)
+	byResource, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "job", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, byResource,
 
 		2)
 
 	// Filter by both actor and resource type.
-	byBoth, err := q.ListAuditEvents(ctx, projectID, "user-1", "job", "", 10, nil, nil, nil, false)
+	byBoth, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "user-1", "job", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, byBoth,
 		1,
@@ -962,7 +945,6 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 
 		byBoth[0].Action,
 	)
-
 }
 
 func TestAuditEvent_StreamAuditEvents(t *testing.T) {
@@ -970,7 +952,7 @@ func TestAuditEvent_StreamAuditEvents(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-stream-" + stID()
+	projectID := testutil.ID("proj-audit-stream-" + stID())
 
 	for i := range 5 {
 		ev := &domain.AuditEvent{
@@ -982,15 +964,14 @@ func TestAuditEvent_StreamAuditEvents(t *testing.T) {
 			ResourceID:   stID(),
 			Details:      json.RawMessage(fmt.Sprintf(`{"index":%d}`, i)),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
-
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 	}
 
 	from := time.Now().UTC().Add(-1 * time.Hour)
 	to := time.Now().UTC().Add(1 * time.Hour)
 
 	var streamed []domain.AuditEvent
-	err := q.StreamAuditEvents(ctx, projectID, "", "", from, to, func(ev *domain.AuditEvent) error {
+	err := q.StreamAuditEvents(ctx, projectID, store.AuditStreamFilter{From: from, To: to}, func(ev *domain.AuditEvent) error {
 		streamed = append(streamed, *ev)
 		return nil
 	})
@@ -1003,7 +984,6 @@ func TestAuditEvent_StreamAuditEvents(t *testing.T) {
 	for i := 1; i < len(streamed); i++ {
 		require.False(t, streamed[i].CreatedAt.
 			Before(streamed[i-1].CreatedAt))
-
 	}
 }
 
@@ -1012,7 +992,7 @@ func TestAuditEvent_StreamFiltersByActor(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-stream-actor-" + stID()
+	projectID := testutil.ID("proj-audit-stream-actor-" + stID())
 
 	ev1 := &domain.AuditEvent{
 		ProjectID: projectID, ActorID: "actor-a", ActorType: "user",
@@ -1023,15 +1003,14 @@ func TestAuditEvent_StreamFiltersByActor(t *testing.T) {
 		Action: "job.delete", ResourceType: "job", ResourceID: stID(),
 	}
 	for _, ev := range []*domain.AuditEvent{ev1, ev2} {
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
-
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 	}
 
 	from := time.Now().UTC().Add(-1 * time.Hour)
 	to := time.Now().UTC().Add(1 * time.Hour)
 
 	var streamed []domain.AuditEvent
-	err := q.StreamAuditEvents(ctx, projectID, "actor-a", "", from, to, func(ev *domain.AuditEvent) error {
+	err := q.StreamAuditEvents(ctx, projectID, store.AuditStreamFilter{ActorID: "actor-a", From: from, To: to}, func(ev *domain.AuditEvent) error {
 		streamed = append(streamed, *ev)
 		return nil
 	})
@@ -1043,7 +1022,6 @@ func TestAuditEvent_StreamFiltersByActor(t *testing.T) {
 
 		streamed[0].ActorID,
 	)
-
 }
 
 func TestAuditEvent_LargePayload(t *testing.T) {
@@ -1051,9 +1029,10 @@ func TestAuditEvent_LargePayload(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-large-" + stID()
+	projectID := testutil.ID("proj-audit-large-" + stID())
 
-	// Build a large JSON payload (~100KB).
+	// Entry data over the cap is stored as a marker that names the size and the
+	// hash of the full data.
 	largeValue := strings.Repeat("x", 100_000)
 	details := json.RawMessage(`{"data":"` + largeValue + `"}`)
 
@@ -1066,17 +1045,24 @@ func TestAuditEvent_LargePayload(t *testing.T) {
 		ResourceID:   stID(),
 		Details:      details,
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
-	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 1, nil, nil, nil, false)
+	events, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 1, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, events,
 		1,
 	)
-	require.GreaterOrEqual(
-		t,
-		len(events[0].Details), 100_000)
-
+	var marker struct {
+		Truncated     bool   `json:"_truncated"`
+		OriginalBytes int    `json:"original_bytes"`
+		FullSHA256    string `json:"full_sha256"`
+	}
+	require.NoError(t, json.Unmarshal(events[0].Details, &marker))
+	sum := sha256.Sum256(details)
+	assert.True(t, marker.Truncated)
+	assert.Equal(t, len(details), marker.OriginalBytes)
+	assert.Equal(t, hex.EncodeToString(sum[:]), marker.FullSHA256)
+	assert.NotContains(t, string(events[0].Details), largeValue)
 }
 
 func TestAuditEvent_EmptyDetails(t *testing.T) {
@@ -1084,7 +1070,7 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 	q := stStore(t)
 	stClean(t, ctx)
 
-	projectID := "proj-audit-empty-" + stID()
+	projectID := testutil.ID("proj-audit-empty-" + stID())
 
 	ev := &domain.AuditEvent{
 		ProjectID:    projectID,
@@ -1094,9 +1080,9 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 		ResourceType: "job",
 		ResourceID:   stID(),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
 
-	events, err := q.ListAuditEvents(ctx, projectID, "", "", "", 1, nil, nil, nil, false)
+	events, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 1, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, events,
 		1,
@@ -1105,5 +1091,4 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 		string(events[0].Details))
 
 	// Empty details should be stored as {}.
-
 }

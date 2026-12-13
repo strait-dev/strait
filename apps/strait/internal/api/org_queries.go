@@ -3,18 +3,18 @@ package api
 import (
 	"context"
 	"log/slog"
-	"time"
-
-	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+
+	"strait/internal/access"
+	"strait/internal/domain"
 )
 
 // validateOrgIDForInternalCaller is the gate used by org-query handlers when
 // the caller authenticated with the internal management secret (callerOrgID
-// empty AND scopes nil). Internal callers can list across any organization,
-// so the supplied identifier must be a well-formed UUID before it reaches
+// empty AND scopes nil). An internal caller that names no project can list any
+// organization, so the supplied identifier must be a well-formed UUID before it reaches
 // the store; this prevents a typo or empty value from silently dispatching
 // an unscoped query through the privileged path. An audit-style log entry
 // is emitted so every cross-org listing exercised through the internal path
@@ -29,10 +29,23 @@ func validateOrgIDForInternalCaller(ctx context.Context, orgID, op string) error
 	}
 	slog.Info("org_queries internal-secret listing",
 		"op", op,
-		"org_id", orgID,
+		fieldOrgID, orgID,
 		"actor", actorFromContext(ctx),
-		"request_id", requestIDFromContext(ctx),
+		fieldRequestID, requestIDFromContext(ctx),
 	)
+	return nil
+}
+
+// admitOrgRead checks a cross-project read of an organization and logs the ones
+// made with the management secret.
+func admitOrgRead(ctx context.Context, orgID, op string) error {
+	actor := accessActor(ctx)
+	if err := access.CanReadOrg(actor, orgID); err != nil {
+		return accessError(err)
+	}
+	if actor.Kind == access.KindInternal {
+		return validateOrgIDForInternalCaller(ctx, orgID, op)
+	}
 	return nil
 }
 
@@ -41,35 +54,32 @@ type ListOrgRunsInput struct {
 	Limit  string `query:"limit"`
 	Cursor string `query:"cursor"`
 }
-type ListOrgRunsOutput struct{ Body PaginatedResponse }
+type ListOrgRunsOutput struct{ Body RunListResponse }
 
 func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput) (*ListOrgRunsOutput, error) {
 	orgID := input.OrgID
-	callerOrgID := orgIDFromContext(ctx)
-	if callerOrgID == "" {
-		if scopesFromContext(ctx) != nil {
-			return nil, huma.Error403Forbidden("org-scoped api key required for cross-project queries")
-		}
-		if err := validateOrgIDForInternalCaller(ctx, orgID, "ListOrgRuns"); err != nil {
-			return nil, err
-		}
-	} else {
-		if orgID == "" {
-			return nil, huma.Error400BadRequest("org_id is required")
-		}
-		if callerOrgID != orgID {
-			return nil, huma.Error403Forbidden("api key does not belong to this organization")
-		}
+	if err := admitOrgRead(ctx, orgID, "ListOrgRuns"); err != nil {
+		return nil, err
 	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	runs, err := s.store.ListRunsByOrg(ctx, orgID, limit+1, cursor)
+	org, err := s.requestOrgScope(ctx, orgID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list runs")
+		return nil, err
 	}
-	return &ListOrgRunsOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string { return run.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	// An org-scoped key was already held to its own organization above.
+	if isInternalCaller(ctx) {
+		if err := requireCallerProjectInOrg(ctx, org); err != nil {
+			return nil, err
+		}
+	}
+	runs, err := s.orgReadStore().ListRunsByOrg(ctx, org, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list runs", err)
+	}
+	return &ListOrgRunsOutput{Body: runListPage(runs, limit)}, nil
 }
 
 type ListOrgJobsInput struct {
@@ -81,29 +91,26 @@ type ListOrgJobsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListOrgJobs(ctx context.Context, input *ListOrgJobsInput) (*ListOrgJobsOutput, error) {
 	orgID := input.OrgID
-	callerOrgID := orgIDFromContext(ctx)
-	if callerOrgID == "" {
-		if scopesFromContext(ctx) != nil {
-			return nil, huma.Error403Forbidden("org-scoped api key required for cross-project queries")
-		}
-		if err := validateOrgIDForInternalCaller(ctx, orgID, "ListOrgJobs"); err != nil {
-			return nil, err
-		}
-	} else {
-		if orgID == "" {
-			return nil, huma.Error400BadRequest("org_id is required")
-		}
-		if callerOrgID != orgID {
-			return nil, huma.Error403Forbidden("api key does not belong to this organization")
-		}
+	if err := admitOrgRead(ctx, orgID, "ListOrgJobs"); err != nil {
+		return nil, err
 	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	jobs, err := s.store.ListJobsByOrg(ctx, orgID, limit+1, cursor)
+	org, err := s.requestOrgScope(ctx, orgID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list jobs")
+		return nil, err
 	}
-	return &ListOrgJobsOutput{Body: paginatedResult(jobs, limit, func(job domain.Job) string { return job.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	// An org-scoped key was already held to its own organization above.
+	if isInternalCaller(ctx) {
+		if err := requireCallerProjectInOrg(ctx, org); err != nil {
+			return nil, err
+		}
+	}
+	jobs, err := s.orgReadStore().ListJobsByOrg(ctx, org, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list jobs", err)
+	}
+	return &ListOrgJobsOutput{Body: paginatedResult(jobs, limit, func(job domain.Job) string { return rowCursor(job.CreatedAt, job.ID) })}, nil
 }

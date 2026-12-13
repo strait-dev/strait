@@ -13,7 +13,7 @@ pre-commit:
   follow: true
   commands:
     react-doctor:
-      run: react_doctor_output=$(mktemp "${TMPDIR:-/tmp}/react-doctor-hook.XXXXXX"); if react-doctor --staged --blocking warning > "$react_doctor_output" 2>&1; then rm -f "$react_doctor_output"; else cat "$react_doctor_output" >&2; rm -f "$react_doctor_output"; printf "%s\n" "React Doctor found staged regressions." "Run react-doctor --staged --blocking warning to inspect." "Want them fixed? Ask your agent to run that command and resolve the findings." >&2; fi
+      run: react_doctor_output=$(mktemp "${TMPDIR:-/tmp}/react-doctor-hook.XXXXXX"); if bunx --no-install react-doctor --staged --blocking warning > "$react_doctor_output" 2>&1; then rm -f "$react_doctor_output"; else cat "$react_doctor_output" >&2; rm -f "$react_doctor_output"; printf "%s\n" "React Doctor found staged regressions." "Run bunx react-doctor --staged --blocking warning to inspect." "Want them fixed? Ask your agent to run that command and resolve the findings." >&2; fi
     gitleaks:
       priority: 1
       run: |
@@ -110,5 +110,11 @@ pre-push:
 commit-msg:
   commands:
     conventional_commits:
-      run: "grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert|style)(\\(.+\\))?!?: .{1,}$' {1} || (echo 'Commit message must follow Conventional Commits: type(scope): message' && exit 1)"
-      fail_text: "Commit message must follow Conventional Commits format: type(scope): message"
+      # The header is the first line, at most 100 characters, as commitlint
+      # (config-conventional) checks it in CI. perl counts characters, not
+      # bytes, whatever the locale: awk length() counts bytes in the C locale,
+      # so a header with accents or CJK text was measured longer than commitlint
+      # measures it. A character outside the BMP counts as two, as it does in
+      # the JavaScript string length commitlint uses.
+      run: "head -n 1 {1} | grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert|style)(\\(.+\\))?!?: .{1,}$' && perl -CS -e 'my $h = <STDIN>; chomp $h; my $n = length $h; $n += () = $h =~ /[\\x{10000}-\\x{10FFFF}]/g; exit($n <= 100 ? 0 : 1)' < {1} || (echo 'Commit message must follow Conventional Commits: type(scope): message, header at most 100 characters' && exit 1)"
+      fail_text: "Commit message must follow Conventional Commits format: type(scope): message, with a header of at most 100 characters"

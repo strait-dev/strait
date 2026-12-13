@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func FuzzParsePagination_Additional(f *testing.F) {
@@ -44,43 +43,6 @@ func FuzzParsePagination_Additional(f *testing.F) {
 	})
 }
 
-func FuzzValidateIDFormat_Additional(f *testing.F) {
-	f.Add("abc123def456")
-	f.Add("")
-	f.Add("../../etc/passwd")
-	f.Add("../secret")
-	f.Add("job/123")
-	f.Add("job\x00-123")
-	f.Add(strings.Repeat("a", 300))
-	f.Add(strings.Repeat("a", maxIDLength))
-	f.Add(strings.Repeat("a", maxIDLength+1))
-	f.Add("valid-id-with-dashes")
-	f.Add("\t\n\r")
-	f.Add("id with spaces")
-	f.Add("\xff\xfe")
-	f.Add("env-" + strings.Repeat("\u0000", 10))
-
-	f.Fuzz(func(t *testing.T, id string) {
-		// validateIDFormat must never panic regardless of input.
-		err := validateIDFormat(id)
-		require.False(t, id == "" &&
-			err == nil)
-		require.False(t, strings.ContainsRune(id, '\x00') && err == nil)
-		require.False(t, len(id) >
-
-			maxIDLength && err == nil)
-		require.False(t, strings.Contains(id, "..") && err == nil)
-
-		// Invariant: empty IDs are always rejected.
-
-		// Invariant: IDs with null bytes are rejected.
-
-		// Invariant: IDs over max length are rejected.
-
-		// Invariant: path traversal patterns are rejected.
-	})
-}
-
 func FuzzValidateJobSlug_Additional(f *testing.F) {
 	f.Add("my-job-slug")
 	f.Add("")
@@ -98,7 +60,7 @@ func FuzzValidateJobSlug_Additional(f *testing.F) {
 	f.Add("ends-with-dash-")
 	f.Add("has--double--dashes")
 
-	f.Fuzz(func(t *testing.T, slug string) {
+	f.Fuzz(func(_ *testing.T, slug string) {
 		// validateJobSlug must never panic regardless of input.
 		_ = validateJobSlug(slug)
 	})

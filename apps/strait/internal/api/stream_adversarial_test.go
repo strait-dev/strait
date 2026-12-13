@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/pubsub"
-
-	"github.com/stretchr/testify/require"
 )
 
 // streamTestStore returns an APIStoreMock that yields a non-terminal run.
@@ -22,7 +22,7 @@ func streamTestStore() *APIStoreMock {
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusExecuting,
+				Status:    domain.RunStateRunning,
 				Attempt:   1,
 			}, nil
 		},

@@ -7,11 +7,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/config"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestHandleCreateNotificationChannel_Success(t *testing.T) {
@@ -69,7 +68,7 @@ func TestHandleCreateNotificationChannel_SuccessWebhook(t *testing.T) {
 	)
 }
 
-func TestHandleCreateNotificationChannel_RejectsPrivateIP(t *testing.T) {
+func TestHandleCreateNotificationChannel_RejectsPrivateIP_EVT169(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -105,7 +104,7 @@ func TestHandleCreateNotificationChannel_RejectsMetadataEndpoint(t *testing.T) {
 			Code)
 }
 
-func TestHandleCreateNotificationChannel_RejectsMissingWebhookURL(t *testing.T) {
+func TestHandleCreateNotificationChannel_RejectsMissingWebhookURL_EVT170(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -158,14 +157,74 @@ func TestHandleCreateNotificationChannel_RejectsUnsupportedChannelType(t *testin
 	ms := &APIStoreMock{}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	body := `{"channel_type":"email","name":"alerts","config":{"address":"test@example.com"}}`
+	body := `{"channel_type":"sms","name":"alerts","config":{"to":"+15550100"}}`
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/notification-channels", body, "proj-1"))
 	require.Equal(t, http.StatusUnprocessableEntity,
 
 		w.Code)
 }
 
-func TestHandleUpdateNotificationChannel_ValidatesNewConfig(t *testing.T) {
+func TestHandleCreateNotificationChannel_Email(t *testing.T) {
+	t.Parallel()
+
+	t.Run("INS-081 an email channel is rejected when the server has no email transport", func(t *testing.T) {
+		t.Parallel()
+		created := false
+		ms := &APIStoreMock{
+			CreateNotificationChannelFunc: func(_ context.Context, _ *domain.NotificationChannel) error {
+				created = true
+				return nil
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+		w := httptest.NewRecorder()
+		body := `{"channel_type":"email","name":"alerts","config":{"to":"ops@example.com"}}`
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/notification-channels", body, "proj-1"))
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Contains(t, w.Body.String(), "email transport is not configured")
+		require.False(t, created, "no channel row may be written without a transport")
+	})
+
+	t.Run("INS-081 an email channel is created when the server has an email transport", func(t *testing.T) {
+		t.Parallel()
+		ms := &APIStoreMock{
+			CreateNotificationChannelFunc: func(_ context.Context, ch *domain.NotificationChannel) error {
+				ch.ID = "ch-email"
+				require.Equal(t, domain.ChannelTypeEmail, ch.ChannelType)
+				return nil
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+		srv.config.ResendAPIKey = "re_test_key"
+		w := httptest.NewRecorder()
+		body := `{"channel_type":"email","name":"alerts","config":{"to":"ops@example.com"}}`
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/notification-channels", body, "proj-1"))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "ops@example.com", "the recipient is redacted in responses")
+	})
+
+	t.Run("INS-081 an email channel needs a plain recipient address", func(t *testing.T) {
+		t.Parallel()
+		for name, config := range map[string]string{
+			"missing":      `{}`,
+			"not a string": `{"to":42}`,
+			"not an email": `{"to":"nobody"}`,
+			"display name": `{"to":"Ops <ops@example.com>"}`,
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+				srv.config.ResendAPIKey = "re_test_key"
+				w := httptest.NewRecorder()
+				body := `{"channel_type":"email","name":"alerts","config":` + config + `}`
+				srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/notification-channels", body, "proj-1"))
+				require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			})
+		}
+	})
+}
+
+func TestHandleUpdateNotificationChannel_ValidatesNewConfig_EVT172(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetNotificationChannelFunc: func(_ context.Context, id, projectID string) (*domain.NotificationChannel, error) {
@@ -330,36 +389,11 @@ func TestHandleListNotificationChannels_ReturnsConfig(t *testing.T) {
 		t, w.Body.String(), `"config"`)
 }
 
-func TestGlobalAllowPrivateEndpoints_ResetBetweenServers(t *testing.T) {
-	cfg1 := &config.Config{
-		InternalSecret:        "test-secret-value",
-		MaxBulkTriggerItems:   500,
-		JWTSigningKey:         testJWTSigningKey,
-		AllowPrivateEndpoints: true,
-	}
-	srv1 := NewServer(ServerDeps{Config: cfg1, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	t.Cleanup(srv1.Close)
-	require.True(
-		t, globalAllowPrivateEndpoints.
-			Load())
-
-	cfg2 := &config.Config{
-		InternalSecret:        "test-secret-value",
-		MaxBulkTriggerItems:   500,
-		JWTSigningKey:         testJWTSigningKey,
-		AllowPrivateEndpoints: false,
-	}
-	srv2 := NewServer(ServerDeps{Config: cfg2, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	t.Cleanup(srv2.Close)
-	require.False(t, globalAllowPrivateEndpoints.
-		Load())
-}
-
 // Regression: notification channel config carries webhook URLs that act as
 // bearer secrets (Slack/Discord) and may include explicit secret fields.
 // The API must never echo them back to the caller verbatim.
 
-func TestHandleNotificationChannel_ConfigRedactedOnGet(t *testing.T) {
+func TestHandleNotificationChannel_ConfigRedactedOnGet_EVT171(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetNotificationChannelFunc: func(_ context.Context, id, projectID string) (*domain.NotificationChannel, error) {
@@ -398,16 +432,4 @@ func TestHandleNotificationChannel_ConfigRedactedOnList(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.NotContains(t, w.Body.String(), "LIST-LEAK-SECRET")
-}
-
-func TestGlobalAllowPrivateEndpoints_DefaultFalse(t *testing.T) {
-	cfg := &config.Config{
-		InternalSecret:      "test-secret-value",
-		MaxBulkTriggerItems: 500,
-		JWTSigningKey:       testJWTSigningKey,
-	}
-	srv := NewServer(ServerDeps{Config: cfg, Store: &APIStoreMock{}, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
-	require.False(t, globalAllowPrivateEndpoints.
-		Load())
 }

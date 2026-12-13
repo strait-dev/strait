@@ -12,6 +12,8 @@ import (
 )
 
 func TestAuthRuntimeMetrics_RecordDecisionLabels(t *testing.T) {
+	t.Parallel()
+
 	metrics, reader := newAuthMetricsHarness(t)
 
 	metrics.recordDecision(context.Background(), "api_key", "success")
@@ -29,6 +31,8 @@ func TestAuthRuntimeMetrics_RecordDecisionLabels(t *testing.T) {
 }
 
 func TestAuthRuntimeMetrics_RecordTokenAge(t *testing.T) {
+	t.Parallel()
+
 	metrics, reader := newAuthMetricsHarness(t)
 
 	metrics.recordTokenAge(context.Background(), "jwt", time.Now().Add(-2*time.Minute))
@@ -50,6 +54,8 @@ func TestAuthRuntimeMetrics_RecordTokenAge(t *testing.T) {
 }
 
 func TestAuthRuntimeMetrics_RecordRateLimitThrottled(t *testing.T) {
+	t.Parallel()
+
 	metrics, reader := newAuthMetricsHarness(t)
 
 	metrics.recordRateLimitThrottled(context.Background(), "oidc")

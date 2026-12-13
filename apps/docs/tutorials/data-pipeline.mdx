@@ -8,7 +8,7 @@ Build a four-step ETL pipeline that extracts data from an API, transforms it, lo
 
 ## Prerequisites
 
-- Strait running locally or on Strait Cloud
+- Strait running on your own machine or servers
 - A project created (you'll need the project ID)
 - TypeScript SDK installed: `npm install @strait/ts`
 - An API key from Settings > API Keys
@@ -33,14 +33,14 @@ Each pipeline stage is a separate job. Here is the extract job in full; the othe
 import { defineJob, createClient } from "@strait/ts";
 
 const client = createClient({
-  baseUrl: "https://api.strait.dev",
+  baseUrl: "http://localhost:8080",
   auth: { type: "bearer", token: process.env.STRAIT_API_KEY! },
 });
 
 const extractJob = defineJob({
   name: "Extract Data",
   slug: "extract-data",
-  projectId: "proj_abc123",
+  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   maxAttempts: 3,
   retryStrategy: "exponential",
   timeoutSecs: 120,
@@ -65,7 +65,7 @@ Define the remaining jobs with the same structure. Each needs a slug, timeout, a
 const transformJob = defineJob({
   name: "Transform Data",
   slug: "transform-data",
-  projectId: "proj_abc123",
+  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   maxAttempts: 3,
   retryStrategy: "exponential",
   timeoutSecs: 180,
@@ -78,7 +78,7 @@ const transformJob = defineJob({
 const loadJob = defineJob({
   name: "Load Data",
   slug: "load-data",
-  projectId: "proj_abc123",
+  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   maxAttempts: 3,
   retryStrategy: "exponential",
   timeoutSecs: 300,
@@ -91,7 +91,7 @@ const loadJob = defineJob({
 const summaryJob = defineJob({
   name: "Send Summary",
   slug: "send-summary",
-  projectId: "proj_abc123",
+  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   maxAttempts: 2,
   retryStrategy: "fixed",
   timeoutSecs: 30,
@@ -114,7 +114,7 @@ import { defineWorkflow, step } from "@strait/ts";
 const pipeline = defineWorkflow({
   name: "Daily ETL Pipeline",
   slug: "daily-etl",
-  projectId: "proj_abc123",
+  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   cron: "0 2 * * *",
   steps: [
     step.job({ ref: "extract", jobId: extractJob.id }),
@@ -160,7 +160,7 @@ If `load` fails after exhausting all 3 retry attempts, the compensation job runs
 const cleanupJob = defineJob({
   name: "Cleanup Partial Load",
   slug: "cleanup-partial-load",
-  projectId: "proj_abc123",
+  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   maxAttempts: 3,
   retryStrategy: "exponential",
   timeoutSecs: 120,
@@ -180,14 +180,14 @@ Register all jobs and the workflow, then trigger a run:
 
 ```typescript
 // Register jobs
-await extractJob.register(client, { projectId: "proj_abc123" });
-await transformJob.register(client, { projectId: "proj_abc123" });
-await loadJob.register(client, { projectId: "proj_abc123" });
-await summaryJob.register(client, { projectId: "proj_abc123" });
-await cleanupJob.register(client, { projectId: "proj_abc123" });
+await extractJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
+await transformJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
+await loadJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
+await summaryJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
+await cleanupJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
 
 // Register and trigger the workflow
-await pipeline.register(client, { projectId: "proj_abc123" });
+await pipeline.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
 const run = await pipeline.trigger(client, {
   payload: { source: "external-api", date: "2026-03-15" },
 });
@@ -197,7 +197,7 @@ console.log("Pipeline started:", run.id);
 Check workflow run status with the API:
 
 ```bash
-curl -s https://api.strait.dev/v1/workflow-runs/{run_id} \
+curl -s http://localhost:8080/v1/workflow-runs/{run_id} \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.status, .steps'
 ```
 

@@ -46,6 +46,8 @@ Verify the `X-Strait-Timestamp` and `X-Strait-Signature` headers before processi
 
 Repeated `5xx` responses can open the delivery circuit. Fix the receiver first. Strait resumes after a successful probe.
 
+A `429` response is retried like a `5xx`: Strait waits at least the number of seconds (or until the date) in your `Retry-After` header, up to 30 minutes, and does not count the `429` against the circuit. Other `4xx` responses and any `3xx` are not retried and the delivery is marked dead.
+
 ## 5. Replay Delivery
 
 Replay only after the receiver is fixed. Use the webhook delivery tools in the dashboard or API reference.

@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func makeVersionedJob(id string, version int) *domain.Job {
@@ -28,7 +29,7 @@ func makeVersionedJob(id string, version int) *domain.Job {
 	}
 }
 
-func TestTriggerJob_StampsJobVersion(t *testing.T) {
+func TestTriggerJob_StampsJobVersion_RUNS215(t *testing.T) {
 	t.Parallel()
 	var capturedRun *domain.JobRun
 
@@ -224,7 +225,7 @@ func TestCreateJob_ReturnsVersion(t *testing.T) {
 	require.InDelta(t, float64(1), resp["version"], 1e-9)
 }
 
-func TestUpdateJob_IncrementsVersion(t *testing.T) {
+func TestUpdateJob_IncrementsVersion_RUNS216(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -233,7 +234,7 @@ func TestUpdateJob_IncrementsVersion(t *testing.T) {
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 			return true, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			job.Version = 3
 			job.UpdatedAt = time.Now()
 			return nil
@@ -260,7 +261,7 @@ func TestListJobVersions_Success(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		ListJobVersionsByJobFunc: func(_ context.Context, jobID string, _ int, _ *time.Time) ([]domain.JobVersion, error) {
+		ListJobVersionsByJobFunc: func(_ context.Context, _ store.TenantScope, jobID string, _ int, _ *domain.PageCursor) ([]domain.JobVersion, error) {
 			return []domain.JobVersion{
 				{ID: "v3", JobID: jobID, Version: 3, Name: "name-v3", Slug: "slug-v3", EndpointURL: "https://example.com"},
 				{ID: "v2", JobID: jobID, Version: 2, Name: "name-v2", Slug: "slug-v2", EndpointURL: "https://example.com"},
@@ -291,7 +292,7 @@ func TestListJobVersions_Empty(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		ListJobVersionsByJobFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobVersion, error) {
+		ListJobVersionsByJobFunc: func(_ context.Context, _ store.TenantScope, _ string, _ int, _ *domain.PageCursor) ([]domain.JobVersion, error) {
 			return []domain.JobVersion{}, nil
 		},
 	}
@@ -314,7 +315,7 @@ func TestListJobVersions_StoreError(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-123", ProjectID: "proj-1"}, nil
 		},
-		ListJobVersionsByJobFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobVersion, error) {
+		ListJobVersionsByJobFunc: func(_ context.Context, _ store.TenantScope, _ string, _ int, _ *domain.PageCursor) ([]domain.JobVersion, error) {
 			return nil, errors.New("boom")
 		},
 	}
@@ -355,7 +356,7 @@ func TestGetJob_IncludesVersion(t *testing.T) {
 func TestListJobs_IncludesVersion(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{
 				*makeVersionedJob("job-1", 2),
 				*makeVersionedJob("job-2", 7),
@@ -387,7 +388,7 @@ func TestGetRun_IncludesJobVersion(t *testing.T) {
 				ID:          id,
 				JobID:       "job-1",
 				ProjectID:   "proj-1",
-				Status:      domain.StatusQueued,
+				Status:      domain.RunStateQueued,
 				Attempt:     1,
 				TriggeredBy: domain.TriggerManual,
 				JobVersion:  3,
@@ -411,10 +412,10 @@ func TestGetRun_IncludesJobVersion(t *testing.T) {
 func TestListRuns_IncludesJobVersion(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusQueued, Attempt: 1, TriggeredBy: domain.TriggerManual, JobVersion: 2},
-				{ID: "run-2", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusQueued, Attempt: 1, TriggeredBy: domain.TriggerManual, JobVersion: 4},
+				{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateQueued, Attempt: 1, TriggeredBy: domain.TriggerManual, JobVersion: 2},
+				{ID: "run-2", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateQueued, Attempt: 1, TriggeredBy: domain.TriggerManual, JobVersion: 4},
 			}, nil
 		},
 	}
@@ -441,7 +442,7 @@ func TestListJobVersions_ReturnsExpectedVersionNumbers(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		ListJobVersionsByJobFunc: func(_ context.Context, jobID string, _ int, _ *time.Time) ([]domain.JobVersion, error) {
+		ListJobVersionsByJobFunc: func(_ context.Context, _ store.TenantScope, jobID string, _ int, _ *domain.PageCursor) ([]domain.JobVersion, error) {
 			return []domain.JobVersion{
 				{ID: "v3", JobID: jobID, Version: 3, Name: "name-v3", Slug: "slug-v3", EndpointURL: "https://example.com"},
 				{ID: "v2", JobID: jobID, Version: 2, Name: "name-v2", Slug: "slug-v2", EndpointURL: "https://example.com"},

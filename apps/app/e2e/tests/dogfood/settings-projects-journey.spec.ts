@@ -176,7 +176,11 @@ async function openProjectMenu(
   await expect(trigger).toBeEnabled({ timeout: 15_000 });
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await trigger.click();
-    if (await expectedItem.isVisible({ timeout: 2000 }).catch(() => false)) {
+    const opened = await expectedItem
+      .waitFor({ state: "visible", timeout: 3000 })
+      .then(() => true)
+      .catch(() => false);
+    if (opened) {
       break;
     }
   }

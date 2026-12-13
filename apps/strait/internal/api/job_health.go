@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -12,10 +11,11 @@ import (
 
 // JobHealthResponse wraps health stats with the time window.
 type JobHealthResponse struct {
+	*store.JobHealthStats
+
 	JobID  string    `json:"job_id"`
 	Window string    `json:"window"`
 	Since  time.Time `json:"since"`
-	*store.JobHealthStats
 }
 
 // GetJobHealthInput is the typed input for getting job health stats.
@@ -30,18 +30,9 @@ type GetJobHealthOutput struct {
 }
 
 func (s *Server) handleGetJobHealth(ctx context.Context, input *GetJobHealthInput) (*GetJobHealthOutput, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 
 	window := input.Window
@@ -60,9 +51,13 @@ func (s *Server) handleGetJobHealth(ctx context.Context, input *GetJobHealthInpu
 		return nil, huma.Error400BadRequest("invalid window: must be 1h, 1d, 7d, or 30d")
 	}
 
-	stats, err := s.store.GetJobHealthStats(ctx, input.JobID, since)
+	scope, err := requestProjectScope(job.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to compute health stats")
+		return nil, err
+	}
+	stats, err := s.jobStore().GetJobHealthStatsScoped(ctx, scope, input.JobID, since)
+	if err != nil {
+		return nil, internalError("failed to compute health stats", err)
 	}
 
 	return &GetJobHealthOutput{Body: JobHealthResponse{

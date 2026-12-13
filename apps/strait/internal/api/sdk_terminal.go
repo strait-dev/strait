@@ -6,15 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
-
-	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/runs"
+	"strait/internal/store"
 )
 
 type SDKCompleteRequest struct {
@@ -29,79 +31,78 @@ type SDKCompleteOutput struct{ Body *domain.JobRun }
 func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput) (*SDKCompleteOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if s.config != nil && s.config.MaxResultSize > 0 && int64(len(req.Result)) > s.config.MaxResultSize {
 		return nil, huma.Error413RequestEntityTooLarge(fmt.Sprintf("result size %d exceeds maximum %d bytes", len(req.Result), s.config.MaxResultSize))
 	}
-	run, err := s.store.GetRun(ctx, runID)
+	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
-	if len(req.Result) > 0 {
-		job, jobErr := s.store.GetJob(ctx, run.JobID)
-		if jobErr == nil && job != nil && len(job.ResultSchema) > 0 {
-			if schemaErr := validatePayloadAgainstSchema(req.Result, job.ResultSchema); schemaErr != nil {
-				return nil, &typedAPIError{
-					status: 422,
-					apiError: APIError{
-						Code:    "result_schema_validation_failed",
-						Message: "result schema validation failed",
-						Details: []string{schemaErr.Error()},
-					},
-				}
-			}
-		}
+	if err := s.checkRunResultSchema(ctx, run.JobID, req.Result); err != nil {
+		return nil, err
 	}
 	now := time.Now()
-	fields := map[string]any{"finished_at": now}
+	fields := map[string]any{fieldFinishedAt: now}
 	if len(req.Result) > 0 {
 		fields["result"] = req.Result
 	}
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateRunStatusForActiveRun(ctx, runID, run.Status, domain.StatusCompleted, fields, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpdateRunStatus(ctx, runID, run.Status, domain.StatusCompleted, fields)
-	}
+	err = s.sdkStore().UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
 	if err != nil {
-		slog.Error("failed to complete run", "run_id", runID, "error", err)
-		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
-			return nil, sdkErr
-		}
-		if errors.Is(err, store.ErrRunConflict) {
-			return nil, huma.Error409Conflict("run status conflict")
-		}
-		return nil, huma.Error500InternalServerError("failed to update run")
+		return nil, s.completeRunError(ctx, runID, err)
 	}
-	if s.workflowCallback != nil {
-		completedRun := *run
-		completedRun.Status = domain.StatusCompleted
-		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); cbErr != nil {
-			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
-		}
-	}
-	if err := s.resumeWaitingParentIfReady(ctx, run); err != nil {
-		slog.Error("failed to resume waiting parent", "run_id", runID, "error", err)
-	}
-	if s.pubsub != nil {
-		payload, err := marshalSDKStatusChangePayload(runID, string(run.Status), "completed", now.UTC())
-		if err != nil {
-			slog.Warn("failed to marshal status change payload", "run_id", runID, "error", err)
-		} else {
-			if err := s.pubsub.Publish(ctx, apiRunPubSubChannel(runID), payload); err != nil {
-				slog.Warn("failed to publish event", "run_id", runID, "error", err)
-			}
-		}
-	}
-	updatedRun, err := s.store.GetRun(ctx, runID)
+	s.notifyWorkflowOfCompletion(ctx, runID, run)
+	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 	return &SDKCompleteOutput{Body: updatedRun}, nil
+}
+
+// checkRunResultSchema holds a result to the job's schema, when it has one.
+func (s *Server) checkRunResultSchema(ctx context.Context, jobID string, result json.RawMessage) error {
+	if len(result) == 0 {
+		return nil
+	}
+	job, err := s.tenantJob(ctx, jobID)
+	if err != nil || job == nil || len(job.ResultSchema) == 0 {
+		return nil //nolint:nilerr // a job that cannot be read does not block the completion
+	}
+	if schemaErr := validatePayloadAgainstSchema(result, job.ResultSchema); schemaErr != nil {
+		return &typedAPIError{
+			status: http.StatusUnprocessableEntity,
+			apiError: APIError{
+				Code:    "result_schema_validation_failed",
+				Message: "result schema validation failed",
+				Details: []string{schemaErr.Error()},
+			},
+		}
+	}
+	return nil
+}
+
+func (s *Server) completeRunError(ctx context.Context, runID string, err error) error {
+	slog.Error("failed to complete run", fieldRunID, runID, fieldError, err)
+	if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
+		return sdkErr
+	}
+	if errors.Is(err, store.ErrRunConflict) {
+		return huma.Error409Conflict("run status conflict")
+	}
+	return internalError("failed to update run", err)
+}
+
+func (s *Server) notifyWorkflowOfCompletion(ctx context.Context, runID string, run *domain.JobRun) {
+	if s.workflowCallback == nil {
+		return
+	}
+	completedRun := *run
+	completedRun.Status = domain.RunStateCompleted
+	if err := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
+		slog.Error("workflow callback failed", fieldRunID, runID, fieldError, err)
+	}
 }
 
 type SDKFailRequest struct {
@@ -116,57 +117,42 @@ type SDKFailOutput struct{ Body *domain.JobRun }
 func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFailOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	run, err := s.store.GetRun(ctx, runID)
+	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	now := time.Now()
-	failFields := map[string]any{"finished_at": now, "error": req.Error}
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpdateRunStatusForActiveRun(ctx, runID, run.Status, domain.StatusFailed, failFields, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpdateRunStatus(ctx, runID, run.Status, domain.StatusFailed, failFields)
+	failFields := map[string]any{
+		fieldFinishedAt:  now,
+		fieldError:       req.Error,
+		"failure_reason": domain.FailureReasonJobError,
 	}
+	err = s.sdkStore().UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
 	if err != nil {
-		slog.Error("failed to fail run", "run_id", runID, "error", err)
+		slog.Error("failed to fail run", fieldRunID, runID, fieldError, err)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
 		if errors.Is(err, store.ErrRunConflict) {
 			return nil, huma.Error409Conflict("run status conflict")
 		}
-		return nil, huma.Error500InternalServerError("failed to update run")
+		return nil, internalError("failed to update run", err)
 	}
 	if s.workflowCallback != nil {
 		failedRun := *run
-		failedRun.Status = domain.StatusFailed
+		failedRun.Status = domain.RunStateFailed
 		failedRun.Error = req.Error
+		failedRun.FailureReason = domain.FailureReasonJobError
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
-			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
+			slog.Error("workflow callback failed", fieldRunID, runID, fieldError, cbErr)
 		}
 	}
-	if err := s.resumeWaitingParentIfReady(ctx, run); err != nil {
-		slog.Error("failed to resume waiting parent", "run_id", runID, "error", err)
-	}
-	if s.pubsub != nil {
-		payload, err := marshalSDKFailedStatusChangePayload(runID, string(run.Status), "failed", req.Error, now.UTC())
-		if err != nil {
-			slog.Warn("failed to marshal status change payload", "run_id", runID, "error", err)
-		} else {
-			if err := s.pubsub.Publish(ctx, apiRunPubSubChannel(runID), payload); err != nil {
-				slog.Warn("failed to publish event", "run_id", runID, "error", err)
-			}
-		}
-	}
-	updatedRun, err := s.store.GetRun(ctx, runID)
+	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated run")
+		return nil, internalError("failed to get updated run", err)
 	}
 	return &SDKFailOutput{Body: updatedRun}, nil
 }
@@ -185,18 +171,16 @@ type SDKSpawnInput struct {
 }
 type SDKSpawnOutput struct{ Body any }
 
+//nolint:gocognit,nestif,gocyclo,maintidx,cyclop // The cross-project key checks and the admission of the child run stay whole.
 func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDKSpawnOutput, error) {
 	parentRunID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	parentRun, err := s.store.GetRun(ctx, parentRunID)
+	parentRun, err := s.tenantRun(ctx, parentRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("parent run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get parent run")
+		return nil, internalError("failed to get parent run", err)
 	}
 	if parentRun == nil {
 		return nil, huma.Error404NotFound("parent run not found")
@@ -216,8 +200,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		if apiKey.RevokedAt != nil {
 			return nil, huma.Error401Unauthorized("target api key has been revoked")
 		}
-		now := time.Now()
-		if apiKey.ExpiresAt != nil && apiKey.ExpiresAt.Before(now) {
+		if apiKey.ExpiredAt(s.authNow()) {
 			return nil, huma.Error401Unauthorized("target api key has expired")
 		}
 		if apiKey.ProjectID != req.ProjectID {
@@ -227,9 +210,15 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 			return nil, huma.Error403Forbidden("target api key cannot trigger jobs")
 		}
 	}
-	job, err := s.store.GetJobBySlug(ctx, req.ProjectID, req.JobSlug)
+	// The whole project: a cross-project spawn checks the target key's
+	// environment against the job below.
+	targetScope, err := requestProjectScope(req.ProjectID)
 	if err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
+	}
+	job, err := s.jobStore().GetJobBySlug(ctx, targetScope, req.JobSlug)
+	if err != nil {
+		return nil, lookupError(err, store.ErrJobNotFound, "job not found", "failed to get job")
 	}
 	if job == nil {
 		return nil, huma.Error404NotFound("job not found")
@@ -242,7 +231,6 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 	if err := validateRunCreationJobID(job.ID); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	_ = isCrossProject
 	awaitTimeoutSecs := 0
 	if req.AwaitCompletion {
 		var timeoutErr error
@@ -251,67 +239,55 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 			return nil, huma.Error400BadRequest("await_" + timeoutErr.Error())
 		}
 	}
-	if req.AwaitCompletion && parentRun.Status == domain.StatusExecuting {
-		if err := s.ensureSDKRunActive(ctx, parentRun.ID); err != nil {
-			return nil, err
-		}
-		if err := s.store.UpdateRunStatus(ctx, parentRun.ID, domain.StatusExecuting, domain.StatusWaiting, map[string]any{}); err != nil {
-			slog.Error("failed to transition parent run to waiting", "parent_run_id", parentRun.ID, "error", err)
-			return nil, huma.Error500InternalServerError("failed to transition parent to waiting")
-		}
-	}
-	run := &domain.JobRun{JobID: job.ID, ProjectID: job.ProjectID, Payload: req.Payload, TriggeredBy: domain.TriggerSpawn, ParentRunID: parentRunID}
-	stampRunJobConfig(run, job)
-	if err := s.ensureSDKRunActive(ctx, parentRunID); err != nil {
-		return nil, err
-	}
-	if err := s.queue.Enqueue(ctx, run); err != nil {
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
-			slog.Warn("spawn idempotency conflict", "parent_run_id", parentRunID, "child_run_id", run.ID)
-			return nil, huma.Error409Conflict("idempotency key conflict: a run with this key is already active")
-		}
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return nil, apiErr
-		}
-		return nil, huma.Error500InternalServerError("failed to enqueue child run")
-	}
+	run := runs.NewRun(job, runs.Spec{
+		Run: domain.JobRun{Payload: req.Payload, TriggeredBy: domain.TriggerSpawn, ParentRunID: parentRunID},
+	})
+	var wait *domain.EventTrigger
 	if req.AwaitCompletion {
-		eventKey := fmt.Sprintf("spawn-await:%s", run.ID)
+		waitEnvironment, envErr := s.runWaitEnvironment(ctx, parentRun)
+		if envErr != nil {
+			return nil, envErr
+		}
 		now := time.Now()
-		expiresAt := now.Add(time.Duration(awaitTimeoutSecs) * time.Second)
-		trigger := &domain.EventTrigger{
+		wait = &domain.EventTrigger{
 			ID:            uuid.Must(uuid.NewV7()).String(),
-			EventKey:      eventKey,
 			ProjectID:     parentRun.ProjectID,
-			EnvironmentID: environmentIDFromContext(ctx),
+			EnvironmentID: waitEnvironment,
 			SourceType:    domain.EventSourceJobRun,
 			JobRunID:      parentRun.ID,
 			Status:        domain.EventTriggerStatusWaiting,
 			TimeoutSecs:   awaitTimeoutSecs,
 			RequestedAt:   now,
-			ExpiresAt:     expiresAt,
-			TriggerType:   "event",
+			ExpiresAt:     now.Add(time.Duration(awaitTimeoutSecs) * time.Second),
+			TriggerType:   fieldEvent,
 		}
-		if err := s.store.CreateEventTrigger(ctx, trigger); err != nil {
-			slog.Warn("failed to create await event trigger", "parent_run_id", parentRun.ID, "child_run_id", run.ID, "event_key", eventKey, "error", err)
-		} else if s.metrics != nil {
-			s.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("source_type", trigger.SourceType),
-				attribute.String("project_id", trigger.ProjectID),
-			))
-		}
+	}
+	err = s.createChildRun(ctx, childRun{
+		parent:  parentRun,
+		job:     job,
+		run:     run,
+		wait:    wait,
+		failure: "failed to enqueue child run",
+	})
+	if err != nil {
+		return nil, err
+	}
+	if wait != nil && s.metrics != nil {
+		s.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("source_type", wait.SourceType),
+		))
 	}
 	resp := map[string]any{
-		"id":            run.ID,
-		"job_id":        run.JobID,
-		"project_id":    run.ProjectID,
-		"status":        run.Status,
-		"parent_run_id": run.ParentRunID,
-		"triggered_by":  run.TriggeredBy,
+		"id":             run.ID,
+		fieldJobID:       run.JobID,
+		fieldProjectID:   run.ProjectID,
+		fieldStatus:      string(run.Status),
+		"parent_run_id":  run.ParentRunID,
+		fieldTriggeredBy: run.TriggeredBy,
 	}
-	if req.AwaitCompletion {
+	if wait != nil {
 		resp["await_completion"] = true
-		resp["await_event_key"] = fmt.Sprintf("spawn-await:%s", run.ID)
+		resp["await_event_key"] = wait.EventKey
 	}
 	return &SDKSpawnOutput{Body: resp}, nil
 }
@@ -338,26 +314,19 @@ type SDKContinueOutput struct{ Body *domain.JobRun }
 func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput) (*SDKContinueOutput, error) {
 	parentRunID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	parentRun, err := s.store.GetRun(ctx, parentRunID)
+	parentRun, err := s.tenantRun(ctx, parentRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	if !canContinueSDKParentRun(parentRun.Status) {
-		return nil, huma.Error409Conflict("run must be executing or waiting to continue")
+		return nil, huma.Error409Conflict("run must be running or waiting to continue")
 	}
-	const maxLineageDepth = 10
-	if parentRun.LineageDepth >= maxLineageDepth {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("max lineage depth (%d) exceeded", maxLineageDepth))
-	}
-	job, err := s.store.GetJob(ctx, parentRun.JobID)
+	job, err := s.tenantJob(ctx, parentRun.JobID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, internalError("failed to get job", err)
 	}
 	if err := validateRunCreationJobID(job.ID); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
@@ -366,65 +335,31 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	if len(payload) == 0 {
 		payload = parentRun.Payload
 	}
-	continuationRun := &domain.JobRun{
-		JobID:          job.ID,
-		ProjectID:      job.ProjectID,
-		Payload:        payload,
-		TriggeredBy:    domain.TriggerManual,
-		ContinuationOf: parentRunID,
-		LineageDepth:   parentRun.LineageDepth + 1,
-		Priority:       parentRun.Priority,
-	}
-	stampRunJobConfig(continuationRun, job)
-	if err := s.ensureSDKRunActive(ctx, parentRunID); err != nil {
+	continuationRun := runs.NewRun(job, runs.Spec{
+		Run: domain.JobRun{
+			Payload:        payload,
+			TriggeredBy:    domain.TriggerManual,
+			ContinuationOf: parentRunID,
+			Priority:       parentRun.Priority,
+		},
+	})
+	err = s.createChildRun(ctx, childRun{
+		parent:  parentRun,
+		job:     job,
+		run:     continuationRun,
+		failure: "failed to enqueue continuation run",
+	})
+	if err != nil {
 		return nil, err
-	}
-	if err := s.queue.Enqueue(ctx, continuationRun); err != nil {
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
-			slog.Warn("continuation idempotency conflict", "parent_run_id", parentRunID, "continuation_run_id", continuationRun.ID)
-			return nil, huma.Error409Conflict("idempotency key conflict: a run with this key is already active")
-		}
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return nil, apiErr
-		}
-		return nil, huma.Error500InternalServerError("failed to enqueue continuation run")
 	}
 	return &SDKContinueOutput{Body: continuationRun}, nil
 }
 
-func canContinueSDKParentRun(status domain.RunStatus) bool {
+func canContinueSDKParentRun(status domain.RunStateName) bool {
 	switch status {
-	case domain.StatusExecuting, domain.StatusWaiting:
+	case domain.RunStateRunning, domain.RunStateWaiting:
 		return true
 	default:
 		return false
 	}
-}
-
-func (s *Server) resumeWaitingParentIfReady(ctx context.Context, run *domain.JobRun) error {
-	if run == nil || run.ParentRunID == "" {
-		return nil
-	}
-	allTerminal, err := s.store.AreAllDescendantsTerminal(ctx, run.ParentRunID)
-	if err != nil {
-		return err
-	}
-	if !allTerminal {
-		return nil
-	}
-	parent, err := s.store.GetRun(ctx, run.ParentRunID)
-	if err != nil {
-		if errors.Is(err, store.ErrRunNotFound) {
-			return nil
-		}
-		return err
-	}
-	if parent.Status != domain.StatusWaiting {
-		return nil
-	}
-	return s.store.UpdateRunStatus(ctx, parent.ID, domain.StatusWaiting, domain.StatusQueued, map[string]any{
-		"started_at":    nil,
-		"finished_at":   nil,
-		"next_retry_at": nil,
-	})
 }

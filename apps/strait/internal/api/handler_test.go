@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -14,14 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // decodePaginatedList decodes a PaginatedResponse body into the given slice pointer.
@@ -52,44 +53,33 @@ func newTestServer(t *testing.T, s APIStore, q *mockQueue, pub *mockPublisher) *
 		p = pub
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   s,
-		Queue:   q,
-		PubSub:  p,
-		Edition: domain.EditionCommunity,
-	})
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-func newTestServerWithPinger(t *testing.T, s APIStore, q *mockQueue, pub *mockPublisher, pinger Pinger) *Server {
-	t.Helper()
-	cfg := &config.Config{
-		InternalSecret:      "test-secret-value",
-		MaxBulkTriggerItems: 500,
-		JWTSigningKey:       testJWTSigningKey,
-	}
-	var p pubsub.Publisher
-	if pub != nil {
-		p = pub
-	}
-	srv := NewServer(ServerDeps{
 		Config: cfg,
 		Store:  s,
 		Queue:  q,
 		PubSub: p,
-		Pinger: pinger,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
-func authedRequest(method, path string, body string) *http.Request {
+// closeOnCleanup closes srv when the test ends. It lets go of the Server after
+// closing it: the testing package keeps a finished test's cleanup functions
+// until the test binary exits, and a function holding the Server would keep
+// its route tree, audit buffer and caches alive for the whole run.
+func closeOnCleanup(tb testing.TB, srv *Server) {
+	tb.Helper()
+	tb.Cleanup(func() {
+		srv.Close()
+		srv = nil
+	})
+}
+
+func authedRequest(method, path, body string) *http.Request {
 	var r *http.Request
 	if body != "" {
-		r = httptest.NewRequest(method, path, strings.NewReader(body))
+		r = httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
 	} else {
-		r = httptest.NewRequest(method, path, nil)
+		r = httptest.NewRequestWithContext(context.Background(), method, path, nil)
 	}
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("Content-Type", "application/json")
@@ -108,7 +98,7 @@ func TestHandleHealth(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/health", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
@@ -129,15 +119,14 @@ func TestHandleHealth_PublicResponseFields(t *testing.T) {
 		JWTSigningKey:       testJWTSigningKey,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/health", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
@@ -170,7 +159,7 @@ func TestHandleAuth_MissingSecret(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs/", nil)
 	// No X-Internal-Secret header
 
 	srv.ServeHTTP(w, r)
@@ -345,7 +334,8 @@ func TestHandleGetJob_NotFound(t *testing.T) {
 func TestHandleListJobs_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
+			projectID := scope.ProjectID()
 			return []domain.Job{
 				{ID: "job-1", ProjectID: projectID, Name: "Job 1"},
 				{ID: "job-2", ProjectID: projectID, Name: "Job 2"},
@@ -379,7 +369,7 @@ func TestHandleCreateJobGroup_Success(t *testing.T) {
 	t.Parallel()
 	var created atomic.Bool
 	ms := &APIStoreMock{
-		CreateJobGroupFunc: func(_ context.Context, group *domain.JobGroup) error {
+		CreateJobGroupFunc: func(_ context.Context, _ store.ProjectScope, group *domain.JobGroup) error {
 			created.Store(true)
 			group.ID = "group-123"
 			group.CreatedAt = time.Now()
@@ -433,14 +423,14 @@ func TestHandleCreateJobGroup_MissingFields(t *testing.T) {
 func TestHandleGetJobGroup_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "proj-1", Name: "Core", Slug: "core"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/group-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/group-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 }
@@ -448,14 +438,14 @@ func TestHandleGetJobGroup_Success(t *testing.T) {
 func TestHandleGetJobGroup_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, _ string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.JobGroup, error) {
 			return nil, store.ErrJobGroupNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/missing", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/missing", "", "proj-1"))
 	require.Equal(t, http.StatusNotFound,
 		w.
 			Code)
@@ -464,7 +454,8 @@ func TestHandleGetJobGroup_NotFound(t *testing.T) {
 func TestHandleListJobGroups_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobGroupsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.JobGroup, error) {
+		ListJobGroupsFunc: func(_ context.Context, tenant store.ProjectScope, _ int, _ *domain.PageCursor) ([]domain.JobGroup, error) {
+			projectID := tenant.ProjectID()
 			return []domain.JobGroup{
 				{ID: "group-1", ProjectID: projectID, Name: "Core", Slug: "core"},
 				{ID: "group-2", ProjectID: projectID, Name: "Ops", Slug: "ops"},
@@ -474,7 +465,7 @@ func TestHandleListJobGroups_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/?project_id=proj-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/?project_id=proj-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -488,10 +479,10 @@ func TestHandleDeleteJobGroup_Success(t *testing.T) {
 	t.Parallel()
 	var deletedID string
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "test-project"}, nil
 		},
-		DeleteJobGroupFunc: func(_ context.Context, id string) error {
+		DeleteJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) error {
 			deletedID = id
 			return nil
 		},
@@ -499,7 +490,7 @@ func TestHandleDeleteJobGroup_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/job-groups/group-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/job-groups/group-123", "", "test-project"))
 	require.Equal(t, http.StatusNoContent,
 		w.
 			Code)
@@ -510,17 +501,17 @@ func TestHandleDeleteJobGroup_Success(t *testing.T) {
 func TestHandleListJobsByGroup_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "test-project"}, nil
 		},
-		ListJobsByGroupFunc: func(_ context.Context, groupID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByGroupFunc: func(_ context.Context, _ store.ProjectScope, groupID string, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{{ID: "job-1", GroupID: groupID, ProjectID: "proj-1", Name: "Job 1"}}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/job-groups/group-1/jobs", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/job-groups/group-1/jobs", "", "test-project"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -533,7 +524,8 @@ func TestHandleListJobsByGroup_Success(t *testing.T) {
 func TestHandleListJobs_FilterByTag(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsByTagFunc: func(_ context.Context, projectID, tagKey, tagValue string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByTagFunc: func(_ context.Context, scope store.TenantScope, tagKey string, tagValue string, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
+			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
 				tagKey !=
@@ -639,7 +631,7 @@ func TestHandleListJobDependencies_Success(t *testing.T) {
 	ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
 		return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 	}
-	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, _ int, _ *time.Time) ([]domain.JobDependency, error) {
+	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 		return []domain.JobDependency{{ID: "dep-1", JobID: jobID, DependsOnJobID: "job-2", Condition: "completed", CreatedAt: time.Now()}}, nil
 	}
 
@@ -665,7 +657,7 @@ func TestHandleListJobDependencies_UsesCacheForFirstPage(t *testing.T) {
 	}
 	var listCalls atomic.Int64
 	createdAt := time.Now().UTC()
-	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error) {
+	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 		listCalls.Add(1)
 		require.Equal(t, 51, limit)
 		require.Nil(t, cursor)
@@ -695,7 +687,7 @@ func TestHandleListJobDependencies_CursorBypassesCache(t *testing.T) {
 	}
 	var listCalls atomic.Int64
 	createdAt := time.Now().UTC()
-	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, _ int, cursor *time.Time) ([]domain.JobDependency, error) {
+	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, _ int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 		listCalls.Add(1)
 		require.NotNil(t, cursor)
 
@@ -725,7 +717,7 @@ func TestHandleListJobDependencies_CustomLimitBypassesCache(t *testing.T) {
 	}
 	var listCalls atomic.Int64
 	createdAt := time.Now().UTC()
-	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, limit int, cursor *time.Time) ([]domain.JobDependency, error) {
+	ms.ListJobDependenciesFunc = func(_ context.Context, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
 		listCalls.Add(1)
 		require.Equal(t, 11, limit)
 		require.Nil(t, cursor)
@@ -752,11 +744,11 @@ func TestHandleDeleteJobDependency_Success(t *testing.T) {
 	ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
 		return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true}, nil
 	}
-	ms.GetJobDependencyFunc = func(_ context.Context, id string) (*domain.JobDependency, error) {
+	ms.GetJobDependencyFunc = func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
 		return &domain.JobDependency{ID: id, JobID: "job-1", DependsOnJobID: "job-other", Condition: "completed"}, nil
 	}
 	deletedID := ""
-	ms.DeleteJobDependencyFunc = func(_ context.Context, id string) error {
+	ms.DeleteJobDependencyFunc = func(_ context.Context, _ store.TenantScope, id string) error {
 		deletedID = id
 		return nil
 	}
@@ -820,44 +812,48 @@ func TestHandleTriggerJob_Success(t *testing.T) {
 func TestHandleTriggerJob_WaitsForUnsatisfiedDependencies(t *testing.T) {
 	t.Parallel()
 
-	createdRunStatus := domain.StatusQueued
-	enqueueCalled := false
-	ms := &APIStoreMock{
-		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{
-				ID:          id,
-				ProjectID:   "proj-1",
-				Name:        "Dependent",
-				Slug:        "dependent",
-				EndpointURL: "https://example.com/callback",
-				Enabled:     true,
-				TimeoutSecs: 300,
-				MaxAttempts: 3,
-			}, nil
-		},
-		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
-			return false, nil
-		},
-		CreateRunFunc: func(_ context.Context, run *domain.JobRun) error {
-			createdRunStatus = run.Status
-			return nil
-		},
-	}
-	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
-		enqueueCalled = true
-		return nil
-	}}
+	t.Run("RUNS-239 a run with unmet dependencies waits", func(t *testing.T) {
+		t.Parallel()
 
-	srv := newTestServer(t, ms, mq, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger", `{}`))
-	require.Equal(t, http.StatusCreated,
-		w.Code,
-	)
-	require.Equal(t, domain.StatusWaiting,
-		createdRunStatus,
-	)
-	require.False(t, enqueueCalled)
+		createdRunStatus := domain.RunStateQueued
+		enqueueCalled := false
+		ms := &APIStoreMock{
+			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+				return &domain.Job{
+					ID:        id,
+					ProjectID: "proj-1",
+					Name:      "Dependent", Slug: "dependent",
+					EndpointURL: "https://example.com/callback",
+					Enabled:     true,
+					TimeoutSecs: 300,
+					MaxAttempts: 3,
+				}, nil
+			},
+			ListJobDependenciesFunc: oneDependency,
+			AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
+				return false, nil
+			},
+			CreateRunFunc: func(_ context.Context, run *domain.JobRun) error {
+				createdRunStatus = run.Status
+				return nil
+			},
+		}
+		mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
+			enqueueCalled = true
+			return nil
+		}}
+
+		srv := newTestServer(t, ms, mq, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger", `{}`))
+		require.Equal(t, http.StatusCreated,
+			w.Code,
+		)
+		require.Equal(t, domain.RunStateWaiting,
+			createdRunStatus,
+		)
+		require.False(t, enqueueCalled)
+	})
 }
 
 func TestHandleTriggerJob_WaitingDependencyConflictReturnsIdempotentHit(t *testing.T) {
@@ -891,7 +887,7 @@ func TestHandleTriggerJob_WaitingDependencyConflictReturnsIdempotentHit(t *testi
 					"same-key",
 			)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusWaiting}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateWaiting}, nil
 		},
 	}
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
@@ -917,7 +913,7 @@ func TestHandleTriggerJob_WaitingDependencyConflictReturnsIdempotentHit(t *testi
 	require.Equal(t, "run-existing",
 		resp["id"])
 	require.Equal(t, string(domain.
-		StatusWaiting,
+		RunStateWaiting,
 	),
 		resp["status"])
 
@@ -1021,7 +1017,7 @@ func TestHandleTriggerJob_QueuesWhenDependenciesSatisfied(t *testing.T) {
 	require.False(t, createRunCalled)
 }
 
-func TestHandleTriggerJob_DisabledJob(t *testing.T) {
+func TestHandleTriggerJob_DisabledJob_RUNS003(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -1048,9 +1044,9 @@ func TestHandleGetRunDependencyStatus_Success(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, JobID: "job-1", Status: domain.StatusWaiting}, nil
+			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateWaiting}, nil
 		},
-		ListJobDependenciesFunc: func(_ context.Context, jobID string, _ int, _ *time.Time) ([]domain.JobDependency, error) {
+		ListJobDependenciesFunc: func(_ context.Context, jobID string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 			require.Equal(t, "job-1", jobID)
 
 			return []domain.JobDependency{{ID: "dep-1", JobID: "job-1", DependsOnJobID: "job-2", Condition: "completed"}}, nil
@@ -1080,7 +1076,7 @@ func TestHandleStats_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 5, Executing: 2, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 5, Running: 2, Scheduled: 1}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -1108,25 +1104,25 @@ func TestHandleCancelRun_Success(t *testing.T) {
 					ID:        id,
 					JobID:     "job-1",
 					ProjectID: "proj-1",
-					Status:    domain.StatusExecuting,
+					Status:    domain.RunStateRunning,
 				}, nil
 			}
 			return &domain.JobRun{
 				ID:        id,
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusCanceled,
+				Status:    domain.RunStateCanceled,
 			}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
 			assert.Equal(
-				t, domain.StatusCanceled,
+				t, domain.RunStateCanceled,
 				to,
 			)
 
 			return nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, nil
 		},
 	}
@@ -1145,7 +1141,7 @@ func TestHandleDeleteJob_Success(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		DeleteJobFunc: func(_ context.Context, id string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, id string) error {
 			deletedID = id
 			return nil
 		},
@@ -1166,7 +1162,7 @@ func TestHandleDeleteJob_ActiveRuns(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		DeleteJobFunc: func(_ context.Context, _ string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrJobHasActiveRuns
 		},
 	}
@@ -1193,7 +1189,7 @@ func TestHandleUpdateJob_ValidEndpointURL(t *testing.T) {
 				Enabled:     true,
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			updated = true
 			return nil
 		},
@@ -1329,7 +1325,7 @@ func TestHandleUpdateJob_NilEndpointURL_SkipsValidation(t *testing.T) {
 				Enabled:     true,
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			updated = true
 			return nil
 		},
@@ -1351,7 +1347,7 @@ func TestHandleUpdateJob_ValidateTagsValueTooLong(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Test", Slug: "test", EndpointURL: "https://example.com", Enabled: true}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			require.Fail(t,
 
 				"UpdateJob should not be called for invalid tags")
@@ -1384,7 +1380,7 @@ func TestHandleUpdateJob_ValidateTagsEmptyKey(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Test", Slug: "test", EndpointURL: "https://example.com", Enabled: true}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			require.Fail(t,
 
 				"UpdateJob should not be called for invalid tags")
@@ -1418,7 +1414,7 @@ func TestHandleReplayRun_Success(t *testing.T) {
 		ID:             "run-123",
 		JobID:          "job-1",
 		ProjectID:      "proj-1",
-		Status:         domain.StatusFailed,
+		Status:         domain.RunStateFailed,
 		Attempt:        3,
 		Payload:        originalPayload,
 		IdempotencyKey: "idem-123",
@@ -1435,7 +1431,7 @@ func TestHandleReplayRun_Success(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			require.Equal(t, "job-1", id)
 
-			return &domain.Job{ID: id, TimeoutSecs: 60, RunTTLSecs: 0, Enabled: true}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", TimeoutSecs: 60, RunTTLSecs: 0, Enabled: true, Version: 5}, nil
 		},
 	}
 
@@ -1477,11 +1473,11 @@ func TestHandleReplayRun_Success(t *testing.T) {
 	// conflicts with active runs sharing the same key.
 }
 
-func TestHandleReplayRun_DisabledJob(t *testing.T) {
+func TestHandleReplayRun_DisabledJob_RUNS178(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-123", JobID: "job-1", Status: domain.StatusFailed}, nil
+			return &domain.JobRun{ID: "run-123", JobID: "job-1", Status: domain.RunStateFailed}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", Enabled: false, TimeoutSecs: 60}, nil
@@ -1503,7 +1499,7 @@ func TestHandleReplayRun_NonReplayableStatus(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-123", JobID: "job-1", Status: domain.StatusCompleted}, nil
+			return &domain.JobRun{ID: "run-123", JobID: "job-1", Status: domain.RunStateCompleted}, nil
 		},
 	}
 
@@ -1515,16 +1511,16 @@ func TestHandleReplayRun_NonReplayableStatus(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleListDeadLetterRuns_Success(t *testing.T) {
+func TestHandleListDeadLetterRuns_Success_RUNS145(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, limit int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, limit int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			require.Equal(t, "proj-1", projectID)
 			require.Equal(t, 26, limit)
 
 			// handler passes limit+1 for has_more detection
 
-			return []domain.JobRun{{ID: "run-dlq-1", ProjectID: "proj-1", Status: domain.StatusDeadLetter}}, nil
+			return []domain.JobRun{{ID: "run-dlq-1", ProjectID: "proj-1", Status: domain.RunStateDeadLetter}}, nil
 		},
 	}
 
@@ -1539,149 +1535,10 @@ func TestHandleListDeadLetterRuns_Success(t *testing.T) {
 	decodePaginatedList(t, w.Body.Bytes(), &runs)
 	require.Len(t,
 		runs, 1)
-	require.Equal(t, domain.StatusDeadLetter,
+	require.Equal(t, domain.RunStateDeadLetter,
 
 		runs[0].Status,
 	)
-}
-
-func TestHandleReplayDeadLetterRun_Success(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusDeadLetter, ProjectID: "proj-1"}, nil
-		},
-		ReplayDeadLetterRunFunc: func(_ context.Context, runID string) (*domain.JobRun, error) {
-			require.Equal(t, "run-123", runID)
-
-			return &domain.JobRun{ID: runID, Status: domain.StatusQueued, Attempt: 1}, nil
-		},
-	}
-	var enqueuedExisting []string
-
-	srv := newTestServer(t, ms, &mockQueue{
-		enqueueExistingFn: func(_ context.Context, run *domain.JobRun) error {
-			enqueuedExisting = append(enqueuedExisting, run.ID)
-			return nil
-		},
-	}, nil)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-123/dlq-replay", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	var run domain.JobRun
-	require.NoError(t, json.Unmarshal(w.Body.
-		Bytes(), &run,
-	))
-	require.Equal(t, domain.StatusQueued,
-		run.
-			Status,
-	)
-	require.True(
-		t, slices.Equal(enqueuedExisting,
-
-			[]string{"run-123"}))
-}
-
-func TestHandleReplayDeadLetterRun_NotDeadLetter(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusFailed, ProjectID: "proj-1"}, nil
-		},
-		ReplayDeadLetterRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return nil, fmt.Errorf("replay dead letter run: %w: run run-123 has status failed, expected dead_letter", store.ErrRunConflict)
-		},
-	}
-
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/run-123/dlq-replay", ""))
-	require.Equal(t, http.StatusConflict,
-		w.
-			Code)
-}
-
-func TestHandleBulkReplayDeadLetterRuns_Success(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusDeadLetter, ProjectID: "proj-1"}, nil
-		},
-		BulkReplayDeadLetterRunsFunc: func(_ context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error) {
-			require.False(t, len(runIDs) !=
-				2 || runIDs[0] !=
-				"run-1" ||
-				runIDs[1] != "run-2")
-			require.Empty(t, projectID)
-			require.Equal(t, 0, limit)
-
-			return []domain.JobRun{
-				{ID: "run-1", Status: domain.StatusQueued, Attempt: 1},
-				{ID: "run-2", Status: domain.StatusQueued, Attempt: 1},
-			}, nil
-		},
-	}
-	var enqueuedExisting []string
-
-	srv := newTestServer(t, ms, &mockQueue{
-		enqueueExistingFn: func(_ context.Context, run *domain.JobRun) error {
-			enqueuedExisting = append(enqueuedExisting, run.ID)
-			return nil
-		},
-	}, nil)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/bulk-dlq-replay", `{"run_ids":["run-1","run-2"]}`))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	var resp struct {
-		Count    int             `json:"count"`
-		Replayed []domain.JobRun `json:"replayed"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.
-		Bytes(), &resp,
-	))
-	require.Equal(t, 2, resp.Count)
-	require.Len(t,
-		resp.Replayed,
-		2)
-	require.True(
-		t, slices.Equal(enqueuedExisting,
-
-			[]string{"run-1",
-				"run-2"}))
-}
-
-func TestHandleBulkReplayDeadLetterRuns_RunIDsModeDoesNotSendProjectIDOrLimit(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusDeadLetter, ProjectID: "proj-1"}, nil
-		},
-		BulkReplayDeadLetterRunsFunc: func(_ context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error) {
-			require.False(t, len(runIDs) !=
-				1 || runIDs[0] !=
-				"run-1",
-			)
-			require.Empty(t, projectID)
-			require.Equal(t, 0, limit)
-
-			return []domain.JobRun{{ID: "run-1", Status: domain.StatusQueued, Attempt: 1}}, nil
-		},
-	}
-
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/runs/bulk-dlq-replay", `{"run_ids":["run-1"],"limit":123}`))
-	require.Equal(t, http.StatusOK,
-		w.Code)
 }
 
 func TestHandleTriggerJob_DryRunMode(t *testing.T) {
@@ -1699,10 +1556,11 @@ func TestHandleTriggerJob_DryRunMode(t *testing.T) {
 				MaxAttempts: 3,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
-		CountProjectQueuedRunsFunc: func(_ context.Context, projectID string) (int, error) {
+		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
 			return 5, nil
 		},
 	}
@@ -1938,7 +1796,7 @@ func TestHandleBatchCreateJobs_TooManyJobs(t *testing.T) {
 			"endpoint_url": "https://example.com/hook",
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"jobs": jobs})
+	body := mustJSONBytes(t, map[string]any{"jobs": jobs})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/batch", string(body)))
 	require.Equal(t, http.StatusBadRequest,
@@ -1955,7 +1813,8 @@ func TestHandleBatchEnableJobs_Success(t *testing.T) {
 	var capturedIDs []string
 	var capturedProject string
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, enabled bool, projectID string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error) {
+			projectID := scope.ProjectID()
 			capturedIDs = ids
 			capturedEnabled = enabled
 			capturedProject = projectID
@@ -1986,7 +1845,7 @@ func TestHandleBatchDisableJobs_Success(t *testing.T) {
 	t.Parallel()
 	var capturedEnabled bool
 	ms := &APIStoreMock{
-		BatchUpdateJobsEnabledFunc: func(_ context.Context, ids []string, enabled bool, _ string) (int64, error) {
+		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, enabled bool) (int64, error) {
 			capturedEnabled = enabled
 			return int64(len(ids)), nil
 		},
@@ -2028,7 +1887,7 @@ func TestHandleBatchDisableJobs_TooManyIDs(t *testing.T) {
 	for i := range ids {
 		ids[i] = fmt.Sprintf("job-%d", i)
 	}
-	body, _ := json.Marshal(map[string]any{"ids": ids})
+	body := mustJSONBytes(t, map[string]any{"ids": ids})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/batch-disable", string(body)))
 	require.Equal(t, http.StatusBadRequest,
@@ -2047,7 +1906,7 @@ func TestHandleGetJobHealth_Success(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Test"}, nil
 		},
-		GetJobHealthStatsFunc: func(_ context.Context, jobID string, since time.Time) (*store.JobHealthStats, error) {
+		GetJobHealthStatsFunc: func(_ context.Context, _ string, _ time.Time) (*store.JobHealthStats, error) {
 			return &store.JobHealthStats{
 				TotalRuns:       100,
 				CompletedRuns:   85,
@@ -2142,7 +2001,7 @@ func TestHandleCreateEnvironment_Success(t *testing.T) {
 	t.Parallel()
 	var created atomic.Bool
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 			created.Store(true)
 			env.ID = "env-123"
 			env.CreatedAt = time.Now()
@@ -2184,7 +2043,7 @@ func TestHandleCreateEnvironment_MissingFields(t *testing.T) {
 func TestHandleGetEnvironment_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -2193,16 +2052,16 @@ func TestHandleGetEnvironment_Success(t *testing.T) {
 				Variables: map[string]string{"LOG_LEVEL": "debug"},
 			}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, id string) (map[string]string, error) {
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, id string) ([]string, error) {
 			require.Equal(t, "env-1", id)
 
-			return map[string]string{"LOG_LEVEL": "debug", "REGION": "us-east-1"}, nil
+			return []string{"LOG_LEVEL", "REGION"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/env-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/env-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -2225,7 +2084,8 @@ func TestHandleGetEnvironment_Success(t *testing.T) {
 func TestHandleListEnvironments_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListEnvironmentsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
+			projectID := tenant.ProjectID()
 			return []domain.Environment{
 				{ID: "env-1", ProjectID: projectID, Name: "Development", Slug: "dev"},
 				{ID: "env-2", ProjectID: projectID, Name: "Production", Slug: "production"},
@@ -2235,7 +2095,7 @@ func TestHandleListEnvironments_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/?project_id=proj-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/?project_id=proj-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -2248,19 +2108,19 @@ func TestHandleListEnvironments_Success(t *testing.T) {
 func TestHandleGetResolvedVariables_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "test", Slug: "test"}, nil
 		},
-		GetResolvedEnvironmentVariablesFunc: func(_ context.Context, _ string, id string) (map[string]string, error) {
+		ListResolvedEnvironmentVariableNamesFunc: func(_ context.Context, _ store.TenantScope, id string) ([]string, error) {
 			require.Equal(t, "env-1", id)
 
-			return map[string]string{"API_URL": "https://api.example.com", "LOG_LEVEL": "debug"}, nil
+			return []string{"API_URL", "LOG_LEVEL"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/environments/env-1/variables", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/env-1/variables", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -2268,19 +2128,19 @@ func TestHandleGetResolvedVariables_Success(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &resp,
 	))
-	require.Equal(t, "https://api.example.com",
+	require.Equal(t, maskedVariableValue,
 
 		resp["variables"]["API_URL"])
 }
 
-func TestHandleGetDebugBundle_Success(t *testing.T) {
+func TestHandleGetDebugBundle_Success_DBG010(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetDebugBundleFunc: func(_ context.Context, runID string) (*domain.DebugBundle, error) {
 			require.Equal(t, "run-1", runID)
 
 			return &domain.DebugBundle{
-				Run:         &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted},
+				Run:         &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted},
 				Events:      []domain.RunEvent{{ID: "evt-1", RunID: "run-1", Message: "started"}},
 				Checkpoints: []domain.RunCheckpoint{{ID: "cp-1", RunID: "run-1", Sequence: 1}},
 				Outputs:     []domain.RunOutput{},
@@ -2309,7 +2169,7 @@ func TestHandleGetDebugBundle_Success(t *testing.T) {
 		1)
 }
 
-func TestHandleGetDebugBundle_RunNotFound(t *testing.T) {
+func TestHandleGetDebugBundle_RunNotFound_DBG030(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetDebugBundleFunc: func(_ context.Context, _ string) (*domain.DebugBundle, error) {
@@ -2331,7 +2191,8 @@ func TestHandleSetDebugMode_Success(t *testing.T) {
 	var calledRunID string
 	var calledDebugMode bool
 	ms := &APIStoreMock{
-		UpdateRunDebugModeFunc: func(_ context.Context, runID string, debugMode bool) error {
+		GetRunFunc: runInOneProject,
+		UpdateRunDebugModeFunc: func(_ context.Context, _ store.TenantScope, runID string, debugMode bool) error {
 			calledRunID = runID
 			calledDebugMode = debugMode
 			return nil
@@ -2350,10 +2211,11 @@ func TestHandleSetDebugMode_Success(t *testing.T) {
 	)
 }
 
-func TestHandleSetDebugMode_RunNotFound(t *testing.T) {
+func TestHandleSetDebugMode_RunNotFound_DBG003(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		UpdateRunDebugModeFunc: func(_ context.Context, _ string, _ bool) error {
+		GetRunFunc: runInOneProject,
+		UpdateRunDebugModeFunc: func(_ context.Context, _ store.TenantScope, _ string, _ bool) error {
 			return store.ErrRunNotFound
 		},
 	}
@@ -2376,14 +2238,14 @@ func TestHandleReplayRun_WithCheckpoint(t *testing.T) {
 				ID:        "run-1",
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusFailed,
+				Status:    domain.RunStateFailed,
 				Payload:   json.RawMessage(`{"original":true}`),
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
-		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			require.Equal(t, "run-1", runID)
 
 			return []domain.RunCheckpoint{
@@ -2423,13 +2285,13 @@ func TestHandleReplayRun_WithCheckpoint_NotFound(t *testing.T) {
 				ID:        "run-1",
 				JobID:     "job-1",
 				ProjectID: "proj-1",
-				Status:    domain.StatusFailed,
+				Status:    domain.RunStateFailed,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
-		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			return []domain.RunCheckpoint{
 				{ID: "cp-1", RunID: "run-1", Sequence: 1, State: json.RawMessage(`{"step":1}`)},
 			}, nil
@@ -2452,7 +2314,7 @@ func TestHandleReplayRun_InvalidCheckpointParam(t *testing.T) {
 			return &domain.JobRun{
 				ID:     "run-1",
 				JobID:  "job-1",
-				Status: domain.StatusFailed,
+				Status: domain.RunStateFailed,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -2472,7 +2334,10 @@ func TestHandleReplayRun_InvalidCheckpointParam(t *testing.T) {
 func TestHandleListRunLineage_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunLineageFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			return &domain.JobRun{ID: id, ProjectID: "proj-1"}, nil
+		},
+		ListRunLineageFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			require.Equal(t, "run-1", runID)
 
 			return []domain.JobRun{
@@ -2498,8 +2363,8 @@ func TestHandleListRunLineage_Success(t *testing.T) {
 func TestHandleListRunLineage_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunLineageFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
-			return nil, fmt.Errorf("db error")
+		ListRunLineageFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
+			return nil, errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -2517,24 +2382,25 @@ func TestHandleListRunLineage_StoreError(t *testing.T) {
 // -race happy. Time.Duration is stored as int64 nanoseconds.
 type mockPoolStatter struct {
 	acquired         atomic.Int32
-	max              atomic.Int32
+	maxConns         atomic.Int32
 	emptyAcquire     atomic.Int64
 	emptyAcquireWait atomic.Int64 // nanoseconds
 }
 
 func (m *mockPoolStatter) AcquiredConns() int32 { return m.acquired.Load() }
-func (m *mockPoolStatter) MaxConns() int32      { return m.max.Load() }
+func (m *mockPoolStatter) MaxConns() int32      { return m.maxConns.Load() }
 func (m *mockPoolStatter) EmptyAcquireCount() int64 {
 	return m.emptyAcquire.Load()
 }
+
 func (m *mockPoolStatter) EmptyAcquireWaitTime() time.Duration {
 	return time.Duration(m.emptyAcquireWait.Load())
 }
 
-func newMockPoolStatter(acquired, max int32) *mockPoolStatter {
+func newMockPoolStatter(acquired, maxConns int32) *mockPoolStatter {
 	m := &mockPoolStatter{}
 	m.acquired.Store(acquired)
-	m.max.Store(max)
+	m.maxConns.Store(maxConns)
 	return m
 }
 
@@ -2552,11 +2418,11 @@ func TestDBBackpressure_DoesNotThrottleHealthWhenPoolExhausted(t *testing.T) {
 		Queue:       &mockQueue{},
 		PoolStatter: newMockPoolStatter(24, 25), // 96% > 90%
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for _, path := range []string{"/health", "/health/ready"} {
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		require.NotEqual(t, http.StatusTooManyRequests, w.Code)
 	}
 }
@@ -2581,10 +2447,10 @@ func TestDBBackpressure_TriggerRouteShortCircuitsBeforeAuthAndStore(t *testing.T
 		Queue:       &mockQueue{},
 		PoolStatter: newMockPoolStatter(24, 25), // 96% > 90%
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
 	r.Header.Set("Authorization", "Bearer strait_test")
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
@@ -2618,10 +2484,10 @@ func TestDBBackpressure_DisabledDoesNotShortCircuitTriggerRoute(t *testing.T) {
 		Queue:       &mockQueue{},
 		PoolStatter: newMockPoolStatter(24, 25), // would shed if DB backpressure were enabled
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
 	r.Header.Set("Authorization", "Bearer strait_test")
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
@@ -2644,10 +2510,10 @@ func TestDBBackpressure_AllowsRequestsWhenPoolHealthy(t *testing.T) {
 		Queue:       &mockQueue{},
 		PoolStatter: newMockPoolStatter(10, 25), // 40% < 90%
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 	require.NotEqual(t, http.StatusTooManyRequests,
 
 		w.
@@ -2669,7 +2535,7 @@ func TestDBBackpressure_DoesNotThrottleHealthWhenAcquireWaitSpikes(t *testing.T)
 		Queue:       &mockQueue{},
 		PoolStatter: statter,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// Stop the async sampler so we can drive a single deterministic sample
 	// without racing the ticker; the published shedding atomic is what the
@@ -2681,7 +2547,7 @@ func TestDBBackpressure_DoesNotThrottleHealthWhenAcquireWaitSpikes(t *testing.T)
 
 	for _, path := range []string{"/health", "/health/ready"} {
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		require.NotEqual(t, http.StatusTooManyRequests, w.Code)
 	}
 }
@@ -2701,7 +2567,7 @@ func TestDBBackpressure_AllowsSmallAcquireWait(t *testing.T) {
 		Queue:       &mockQueue{},
 		PoolStatter: statter,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	srv.poolBackpressure.Stop()
 	statter.emptyAcquire.Store(10)
@@ -2709,7 +2575,7 @@ func TestDBBackpressure_AllowsSmallAcquireWait(t *testing.T) {
 	srv.poolBackpressure.sampleOnce()
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 	require.NotEqual(t, http.StatusTooManyRequests,
 
 		w.
@@ -2731,7 +2597,7 @@ func TestHandleUpdateJob_VersionConflict_Returns409(t *testing.T) {
 				Version:     1,
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			return store.ErrJobVersionConflict
 		},
 	}
@@ -2776,13 +2642,12 @@ func TestMetrics_Unauthenticated_Returns401(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		Edition:        domain.EditionCloud,
-		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
+		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	require.Equal(t, http.StatusUnauthorized,
 
 		w.Code,
@@ -2799,13 +2664,12 @@ func TestMetrics_Authenticated_Returns200(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		Edition:        domain.EditionCloud,
-		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
+		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
@@ -2822,13 +2686,12 @@ func TestMetrics_AuthorizationBearerInternalSecret_Returns200(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		Edition:        domain.EditionCloud,
-		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
+		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 	r.Header.Set("Authorization", "Bearer test-secret-value")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
@@ -2855,7 +2718,7 @@ func TestHandleTriggerJob_NullByteInPayload_DoesNotCrash(t *testing.T) {
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
 			return nil, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
@@ -2877,7 +2740,7 @@ func TestHandleTriggerJob_NullByteInPayload_DoesNotCrash(t *testing.T) {
 	// Should not return 500 -- 201 or 200 means null byte was stripped
 }
 
-func TestHandleTriggerJob_PastScheduledAt_Returns400(t *testing.T) {
+func TestHandleTriggerJob_PastScheduledAt_Returns400_RUNS053(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -2887,7 +2750,7 @@ func TestHandleTriggerJob_PastScheduledAt_Returns400(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	pastTime := time.Now().Add(-1 * time.Hour).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, pastTime)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, pastTime)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body))
 	require.Equal(t, http.StatusBadRequest,
@@ -2908,7 +2771,7 @@ func TestHandleTriggerJob_ScheduledAtTooFar_Returns400(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	futureTime := time.Now().Add(31 * 24 * time.Hour).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, futureTime)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, futureTime)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body))
 	require.Equal(t, http.StatusBadRequest,

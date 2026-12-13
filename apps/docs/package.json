@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "mintlify dev --port 3001",
     "build": "echo 'Mintlify builds are handled by the Mintlify platform'",
+    "generate:openapi": "cd ../strait && go run ./scripts/dump-openapi ../docs/api-reference/openapi.json",
     "generate:api-fields": "bun scripts/generate-api-field-tables.mjs",
     "check:api-fields": "bun scripts/generate-api-field-tables.mjs --check",
     "coverage": "bun scripts/report-docs-coverage.mjs",

@@ -77,7 +77,7 @@ const client = createClientFromEnv();
 import { createClient } from "@strait/ts";
 
 const client = createClient({
-  baseUrl: "https://api.strait.dev",
+  baseUrl: "http://localhost:8080",
   auth: { type: "bearer", token: process.env.STRAIT_API_KEY! },
   timeoutMs: 30_000,
 });
@@ -95,7 +95,7 @@ const syncInventory = defineJob({
   name: "Sync Inventory",
   slug: "sync-inventory",
   endpointUrl: "https://worker.dev/jobs/sync",
-  projectId: "proj_abc123",
+  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
 
   // Schema validation via adapter: Zod, ArkType, or Valibot.
   schema: zodSchema(z.object({ sku: z.string() })),
@@ -161,7 +161,7 @@ import { defineWorkflow, step } from "@strait/ts";
 const pipeline = defineWorkflow({
   name: "Order Pipeline",
   slug: "order-pipeline",
-  projectId: "proj_abc123",
+  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   steps: [
     step.job("validate", "job_validate"),
     step.job("charge", "job_charge", { dependsOn: ["validate"] }),
@@ -405,7 +405,7 @@ Non-GET operations have `*Result` variants that return `{ ok, data, error }` ins
 ```ts
 const result = await client.createJobResult({
   body: {
-    project_id: "proj_abc123",
+    project_id: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     name: "Sync",
     slug: "sync",
     endpoint_url: "https://worker.dev/sync",
@@ -427,7 +427,7 @@ Attach middleware hooks when creating a client. Each hook fires on every request
 ```ts
 const client = createClient(
   {
-    baseUrl: "https://api.strait.dev",
+    baseUrl: "http://localhost:8080",
     auth: { type: "bearer", token: "..." },
   },
   {
@@ -458,7 +458,7 @@ Replace the default `fetch` implementation for environments that need a custom H
 import { createClient } from "@strait/ts";
 
 const client = createClient({
-  baseUrl: "https://api.strait.dev",
+  baseUrl: "http://localhost:8080",
   auth: { type: "bearer", token: "..." },
   fetch: customFetchImplementation,
 });

@@ -28,11 +28,6 @@ func newRootCommand() *cobra.Command {
 	cmd.AddCommand(newMigrateCommand())
 	cmd.AddCommand(newVersionCommand())
 	cmd.AddCommand(newHealthCommand())
-	cmd.AddCommand(newBackfillHistoryCommand())
-	cmd.AddCommand(newBackfillEntitlementsCommand())
-	// Pentest seeding/cleanup commands are compiled in only under the `pentest`
-	// build tag, so production binaries do not ship them.
-	registerPentestCommands(cmd)
 
 	rawArgs := os.Args[1:]
 	cmd.SetArgs(normalizeLegacyArgs(rawArgs))
@@ -46,16 +41,12 @@ func normalizeLegacyArgs(args []string) []string {
 	}
 
 	subcommands := map[string]struct{}{
-		"serve":                 {},
-		"server":                {},
-		"migrate":               {},
-		"version":               {},
-		"health":                {},
-		"help":                  {},
-		"backfill-history":      {},
-		"backfill-entitlements": {},
-		"seed-pentest":          {},
-		"revoke-pentest":        {},
+		serveCommand: {},
+		"server":     {},
+		"migrate":    {},
+		"version":    {},
+		"health":     {},
+		"help":       {},
 	}
 
 	first := args[0]
@@ -64,7 +55,7 @@ func normalizeLegacyArgs(args []string) []string {
 	}
 
 	if strings.HasPrefix(first, "-") || containsModeFlag(args) {
-		return append([]string{"serve"}, args...)
+		return append([]string{serveCommand}, args...)
 	}
 
 	return args
@@ -84,7 +75,7 @@ func newServeCommand() *cobra.Command {
 	var mode string
 
 	cmd := &cobra.Command{
-		Use:   "serve",
+		Use:   serveCommand,
 		Short: "Start strait server components",
 		Long:  "Starts strait runtime in api, worker, or all mode.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -105,7 +96,7 @@ func newHealthCommand() *cobra.Command {
 		Use:   "health",
 		Short: "Check strait readiness",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, healthURL, nil)
+			req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, healthURL, http.NoBody)
 			if err != nil {
 				return fmt.Errorf("create health request: %w", err)
 			}

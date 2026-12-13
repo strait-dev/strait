@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,20 @@ import (
 type fakeNoRowsRow struct{}
 
 func (fakeNoRowsRow) Scan(_ ...any) error { return pgx.ErrNoRows }
+
+// rowExistsRow answers a claim that got both locks and found a row with the key.
+type rowExistsRow struct{}
+
+func (rowExistsRow) Scan(dest ...any) error {
+	for i, taken := range []bool{true, true, false} {
+		d, ok := dest[i].(*bool)
+		if !ok {
+			return fmt.Errorf("rowExistsRow: cannot scan into %T", dest[i])
+		}
+		*d = taken
+	}
+	return nil
+}
 
 type idempotencyDeleteErrBeginner struct {
 	tx *idempotencyDeleteErrTx
@@ -39,9 +55,10 @@ func (b *idempotencyDeleteErrBeginner) Begin(context.Context) (pgx.Tx, error) {
 }
 
 // idempotencyDeleteErrTx drives the advisory-lock path through:
-// advisory lock -> insert no row -> select no row -> delete failure.
+// claim without a row of its own -> select no row -> delete failure.
 type idempotencyDeleteErrTx struct {
 	pgx.Tx
+
 	deleteErr  error
 	calls      []string
 	rolledBack bool
@@ -49,9 +66,6 @@ type idempotencyDeleteErrTx struct {
 
 func (d *idempotencyDeleteErrTx) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	switch {
-	case strings.Contains(sql, "pg_advisory_xact_lock"):
-		d.calls = append(d.calls, "advisory_lock")
-		return pgconn.CommandTag{}, nil
 	case strings.Contains(sql, "DELETE FROM idempotency_keys"):
 		d.calls = append(d.calls, "delete")
 		return pgconn.CommandTag{}, d.deleteErr
@@ -66,6 +80,9 @@ func (d *idempotencyDeleteErrTx) Query(_ context.Context, _ string, _ ...any) (p
 
 func (d *idempotencyDeleteErrTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	switch {
+	case strings.Contains(sql, "pg_try_advisory_xact_lock"):
+		d.calls = append(d.calls, "claim")
+		return rowExistsRow{}
 	case strings.Contains(sql, "INSERT INTO idempotency_keys"):
 		d.calls = append(d.calls, "insert")
 	case strings.Contains(sql, "SELECT status"):
@@ -101,12 +118,7 @@ func (d *idempotencyDeleteErrTx) attemptedRetryInsertAfterDelete() bool {
 }
 
 func (d *idempotencyDeleteErrTx) hasCall(name string) bool {
-	for _, call := range d.calls {
-		if call == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(d.calls, name)
 }
 
 // TestTryAcquireIdempotencyKeyLegacy_DeletePropagatesError verifies the
@@ -122,7 +134,7 @@ func TestTryAcquireIdempotencyKeyLegacy_DeletePropagatesError(t *testing.T) {
 	tx := &idempotencyDeleteErrTx{deleteErr: rootCause}
 	q := New(&idempotencyDeleteErrBeginner{tx: tx})
 
-	_, _, _, _, err := q.TryAcquireIdempotencyKey(context.Background(), "proj-1", "key-1", time.Minute)
+	_, _, _, _, err := q.TryAcquireIdempotencyKey(context.Background(), scopedProject(unitScopeProjectID), "key-1", "", time.Minute)
 	require.Error(t,
 		err)
 	require.ErrorIs(t,
@@ -132,7 +144,7 @@ func TestTryAcquireIdempotencyKeyLegacy_DeletePropagatesError(t *testing.T) {
 			Error(), "delete expired idempotency key")
 
 	// Belt-and-suspenders: the function must NOT have attempted the retry
-	// insert after a failed delete — otherwise the original error semantics
+	// insert after a failed delete; otherwise the original error semantics
 	// (broken connection masquerading as a transient conflict) creep back in.
 	require.True(t, tx.hasCall("delete"))
 	require.False(t, tx.attemptedRetryInsertAfterDelete())

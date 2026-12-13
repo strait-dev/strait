@@ -1,45 +1,38 @@
 // Canonical frontend types for the orchestration data model.
-// Run `bun run generate:api` to regenerate the schema from the live Go API.
+// Run `bun run generate:api` to regenerate the schema from the Go API.
 
 import type { components } from "@/lib/api/schema";
 
 type Schema = components["schemas"];
 
-/** Matches Go domain.RunStatus constants. */
-export type RunStatus =
-  | "delayed"
-  | "queued"
-  | "dequeued"
-  | "executing"
-  | "waiting"
-  | "completed"
-  | "failed"
-  | "timed_out"
-  | "crashed"
-  | "system_failed"
-  | "canceled"
-  | "expired"
-  | "dead_letter";
+/**
+ * Every API shape below is read from the generated schema, so a field or an
+ * enum value the server changes breaks `bun run typecheck` here instead of
+ * showing up as a wrong screen. Only types the API does not describe stay
+ * hand-written, and they say so.
+ */
 
-/** Matches Go domain.WorkflowRunStatus constants. */
-export type WorkflowRunStatus =
-  | "pending"
-  | "running"
-  | "paused"
-  | "completed"
-  | "failed"
-  | "timed_out"
-  | "canceled";
+/** The eleven states of a run. */
+export type RunStatus = Schema["JobRun"]["status"];
 
-/** Matches Go domain.WorkflowStepType constants. */
-export type WorkflowStepType =
-  | "job"
-  | "approval"
-  | "sub_workflow"
-  | "wait_for_event"
-  | "sleep";
+/** Why a run ended failed or dead_letter. */
+export type FailureReason = NonNullable<Schema["JobRun"]["failure_reason"]>;
 
-/** Matches Go domain.StepRunStatus constants. */
+/** The states of a workflow run. */
+export type WorkflowRunStatus = Schema["WorkflowRun"]["status"];
+
+/** The kinds of workflow step. */
+export type WorkflowStepType = NonNullable<Schema["WorkflowStep"]["step_type"]>;
+
+/** How a workflow picks the version a run uses. */
+export type VersionPolicy = NonNullable<
+  Schema["WorkflowResponse"]["version_policy"]
+>;
+
+/**
+ * Status of a step node in the workflow graph. The graph is drawn from the
+ * workflow definition, which carries no step runs, so the dashboard owns it.
+ */
 export type StepRunStatus =
   | "pending"
   | "waiting"
@@ -49,9 +42,6 @@ export type StepRunStatus =
   | "skipped"
   | "canceled";
 
-/** Matches Go domain.VersionPolicy. */
-export type VersionPolicy = "pin" | "latest" | "minor";
-
 /** Timing breakdown for a job run execution. */
 export type ExecutionTrace = Schema["ExecutionTrace"];
 
@@ -60,6 +50,12 @@ export type Job = Schema["Job"];
 
 /** Job run. */
 export type JobRun = Schema["JobRun"];
+
+/**
+ * A run as the list endpoints return it. Payload, result and execution trace
+ * only come from GET /v1/runs/:id.
+ */
+export type RunSummary = Schema["RunListResponse"]["data"][number];
 
 /** Workflow step (node in a workflow DAG). */
 export type WorkflowStep = Schema["WorkflowStep"];
@@ -82,39 +78,18 @@ export type EventTrigger = Schema["EventTrigger"];
 /** API key (create response includes the key field). */
 export type APIKey = Schema["CreateAPIKeyResponse"];
 
-/** Workflow DAG definition. Extracted from WorkflowResponse. */
-export type Workflow = {
-  id: string;
-  project_id: string;
-  name: string;
-  slug: string;
-  description: string;
-  tags: Record<string, string>;
-  enabled: boolean;
-  version: number;
-  timeout_secs: number;
-  max_concurrent_runs: number;
-  max_parallel_steps: number;
-  cron: string;
-  cron_timezone: string;
-  skip_if_running: boolean;
-  version_id: string;
-  version_policy: VersionPolicy;
-  backwards_compatible: boolean;
-  created_by: string;
-  updated_by: string;
-  created_at: string;
-  updated_at: string;
-};
+/** Workflow definition. Its steps come from the steps endpoint. */
+export type Workflow = Omit<Schema["WorkflowResponse"], "steps">;
 
 /** Union of RunStatus and WorkflowRunStatus, used by StatusBadge. */
 export type DisplayStatus = RunStatus | WorkflowRunStatus;
 
 /** Cursor-based paginated response matching the Go API envelope. */
-export type PaginatedResponse<T> = {
+export type PaginatedResponse<T> = Omit<
+  Schema["PaginatedResponse"],
+  "$schema" | "data"
+> & {
   data: T[];
-  next_cursor?: string;
-  has_more: boolean;
 };
 
 /** Common search/filter params for list endpoints (cursor-based). */
@@ -124,23 +99,7 @@ export type ListParams = {
 };
 
 /** Job health stats from GET /v1/jobs/:id/health. */
-export type JobHealthResponse = {
-  job_id: string;
-  window: string;
-  since: string;
-  total_runs: number;
-  completed_runs: number;
-  failed_runs: number;
-  timed_out_runs: number;
-  crashed_runs: number;
-  canceled_runs: number;
-  expired_runs: number;
-  success_rate: number;
-  avg_duration_secs: number;
-  p95_duration_secs: number;
-  p99_duration_secs: number;
-  health_score: number;
-};
+export type JobHealthResponse = Schema["JobHealthResponse"];
 
 /** Frontend-managed project entity (stored in the auth DB). */
 export type Project = {
@@ -155,43 +114,16 @@ export type Project = {
 };
 
 /** Queue stats from GET /v1/stats. */
-export type QueueStatsResponse = {
-  queued: number;
-  executing: number;
-  delayed: number;
-};
+export type QueueStatsResponse = Schema["QueueStats"];
 
 /** Individual job performance metrics from analytics. */
-export type JobPerformance = {
-  job_id: string;
-  job_slug: string;
-  avg_duration_secs: number;
-  p95_duration_secs: number;
-  total_runs: number;
-  failed_runs: number;
-};
+export type JobPerformance = Schema["JobPerformance"];
 
 /** Run throughput broken down by status. */
-export type ThroughputStats = {
-  completed: number;
-  failed: number;
-  timed_out: number;
-  canceled: number;
-  period_hours: number;
-};
+export type ThroughputStats = Schema["ThroughputStats"];
 
 /** Overall health summary from analytics. */
-export type HealthSummary = {
-  total_jobs: number;
-  active_jobs: number;
-  success_rate: number;
-  avg_duration_secs: number;
-  queue_depth: number;
-};
+export type HealthSummary = Schema["HealthSummary"];
 
 /** Performance analytics from GET /v1/analytics/performance. */
-export type PerformanceAnalytics = {
-  slowest_jobs: JobPerformance[];
-  throughput: ThroughputStats;
-  health_summary: HealthSummary;
-};
+export type PerformanceAnalytics = Schema["PerformanceAnalytics"];

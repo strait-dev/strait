@@ -4,7 +4,7 @@ description: "Query and export audit logs to investigate incidents, meet complia
 icon: "scroll"
 ---
 
-Audit events record every change in your Strait project. Query them to investigate incidents, meet compliance requirements, or build activity feeds. In Strait Cloud, audit log access, export, and chain verification require Scale or above. Self-hosted deployments have no billing gate.
+Audit events record every change in your Strait project. Query them to investigate incidents, meet compliance requirements, or build activity feeds.
 
 ## What Gets Recorded
 
@@ -14,19 +14,20 @@ Strait logs every change, organized by category:
 - **Run operations**: state transitions, retries, cancellations
 - **Workflow operations**: creation, updates, approval actions, step transitions
 - **Auth operations**: API key creation, rotation, revocation, OIDC token exchanges
-- **Settings changes**: project configuration, retention policy updates, quota changes
+- **Settings changes**: project configuration, retention policy updates, limit changes
 - **Webhook operations**: subscription creation, deletion, delivery replays, endpoint tests
-- **Worker operations**: worker connections, force-disconnect requests, and worker-mode task routing
+- **Worker operations**: worker connections and force-disconnect requests. Handing a run to a worker is not an audit event; the run's worker task records which worker received it.
+- **Management secret writes**: a write made with the internal secret that records no event of its own, or ends in a server error, is recorded as `auth.internal_secret_write`. Reads with the secret go to the server log, not to the audit log.
 
 Each event includes the actor, timestamp, resource type, resource ID, and a description of the change.
 
 ## Querying Events
 
-List audit events with `GET /v1/audit-events`. Requires the `rbac.manage` permission and, in Strait Cloud, the Scale plan or above.
+List audit events with `GET /v1/audit-events`. Requires the `rbac.manage` permission.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?limit=25"
+  "http://localhost:8080/v1/audit-events?limit=25"
 ```
 
 ### Filtering
@@ -45,21 +46,21 @@ All filters combine with AND logic. Every filter is optional.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?actor_id=user_abc123"
+  "http://localhost:8080/v1/audit-events?actor_id=user_abc123"
 ```
 
 **Find all job changes in a specific week:**
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?resource_type=job&from=2026-06-01T00:00:00Z&to=2026-06-08T00:00:00Z"
+  "http://localhost:8080/v1/audit-events?resource_type=job&from=2026-06-01T00:00:00Z&to=2026-06-08T00:00:00Z"
 ```
 
 **Track the full history of a single run:**
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?resource_type=run&resource_id=run_abc123&order=asc"
+  "http://localhost:8080/v1/audit-events?resource_type=run&resource_id=run_abc123&order=asc"
 ```
 
 <Warning>
@@ -72,12 +73,12 @@ Results are cursor-based. The response includes `next_cursor` when more pages ex
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?limit=25&cursor=2026-06-15T10:30:00.000000000Z"
+  "http://localhost:8080/v1/audit-events?limit=25&cursor=2026-06-15T10:30:00.000000Z~0198f1a2-7c3e-7b10-9f21-4a6d2c1e8b55"
 ```
 
 ## Exporting
 
-Export audit events with `GET /v1/audit-events/export`. Both `from` and `to` are required (maximum 90-day window). The response is streamed. In Strait Cloud, export uses the same Scale+ audit log gate as audit queries.
+Export audit events with `GET /v1/audit-events/export`. Both `from` and `to` are required (maximum 90-day window). The response is streamed.
 
 | Format | Content-Type | Description |
 | :--- | :--- | :--- |
@@ -88,10 +89,21 @@ Export audit events with `GET /v1/audit-events/export`. Both `from` and `to` are
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
   -o audit-events.json \
-  "https://api.strait.dev/v1/audit-events/export?from=2026-06-01T00:00:00Z&to=2026-06-30T00:00:00Z&format=ndjson"
+  "http://localhost:8080/v1/audit-events/export?from=2026-06-01T00:00:00Z&to=2026-06-30T00:00:00Z&format=ndjson"
 ```
 
-Exports support the same `actor_id` and `resource_type` filters as the list endpoint. Large exports should use narrow time windows.
+Exports support the same `actor_id` and `resource_type` filters as the list endpoint. Events come out in chain order. Each one carries `seq`, `previous_hash`, `entry_hash`, and `signature`.
+
+### Capped exports
+
+One response holds at most the project's export row cap (`AUDIT_EXPORT_ROW_CAP_DEFAULT`, 1,000,000 by default). When there is more, the response ends with a marker:
+
+| Format | Last item |
+| :--- | :--- |
+| `json`, `ndjson` | `{"_capped": true, "exported": 1000000, "next": "1000000-1204511"}` |
+| `csv` | a row whose first three cells are `_capped`, the number exported, and the cursor |
+
+Request the same export again with `cursor=<next>` to continue it. The end of the export is fixed by the first request, so events recorded while you page through are left out. Each page counts toward the hourly export limit.
 
 ## Chain Verification
 
@@ -99,18 +111,18 @@ Verify the audit log when you need evidence that history has not been changed:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events/verify"
+  "http://localhost:8080/v1/audit-events/verify"
 ```
 
-For large audit logs, use incremental mode to check only events added since the last verification:
+Verification always checks the whole chain. Add `incremental=true` to also save a checkpoint of a valid result, which lets a later check find events removed from the end:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events/verify?incremental=true"
+  "http://localhost:8080/v1/audit-events/verify?incremental=true"
 ```
 
 <Tip>
-Run full verification periodically (e.g. weekly) and incremental checks more frequently.
+Run a check with `incremental=true` on a schedule, so there is always a recent checkpoint to compare against.
 </Tip>
 
 ## Key Rotation
@@ -119,17 +131,17 @@ Rotate the audit signing key with `POST /v1/projects/{id}/audit/rotate-key`. Exi
 
 ## Retention
 
-Audit events are pruned automatically after 365 days by default (`AUDIT_RETENTION_DEFAULT_DAYS`). Per-project overrides are available:
+Audit events are kept for at least 365 days and are pruned from the oldest end after the retention window, 365 days by default (`AUDIT_RETENTION_DEFAULT_DAYS`). A project can keep them longer:
 
 ```bash
 curl -X PUT \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"days": 730}' \
-  "https://api.strait.dev/v1/projects/proj_abc123/audit/retention"
+  "http://localhost:8080/v1/projects/019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f/audit/retention"
 ```
 
-Set `days` to `0` to disable retention trimming entirely.
+Set `days` to `0` to keep them forever. The same values are the `retention_record_days` and `retention_record_forever` [project settings](/concepts/projects).
 
 ## Related
 

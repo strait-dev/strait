@@ -6,28 +6,27 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/health"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/health"
 )
 
-func TestHandleHealth_PublicFields(t *testing.T) {
+func TestHandleHealth_PublicFields_REST135(t *testing.T) {
 	t.Parallel()
 	s := &Server{
-		edition:   domain.EditionCommunity,
 		version:   "v1.2.3",
 		startedAt: time.Now().Add(-10 * time.Second),
 		config:    &config.Config{InternalSecret: "test-secret"},
 	}
 
 	rr := httptest.NewRecorder()
-	s.handleHealth(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
+	s.handleHealth(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 	require.Equal(t, http.StatusOK,
 		rr.Code)
 
@@ -60,29 +59,28 @@ func TestHandleHealth_PublicFields(t *testing.T) {
 	}
 }
 
-func TestHandleHealth_InternalSecret_ShowsDetails(t *testing.T) {
+func TestHandleHealth_InternalSecret_ShowsDetails_REST136(t *testing.T) {
 	t.Parallel()
 	reg := health.NewRegistry()
 	reg.Register(health.NewChecker("database", func(_ context.Context) error { return nil }))
 	reg.Register(health.NewChecker("redis", func(_ context.Context) error { return nil }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
-		version:        "dev",
-		startedAt:      time.Now().Add(-10 * time.Second),
-		config:         &config.Config{InternalSecret: "test-secret"},
-		healthRegistry: reg,
+		version:       "dev",
+		startedAt:     time.Now().Add(-10 * time.Second),
+		config:        &config.Config{InternalSecret: "test-secret"},
+		healthSampler: sampled(t, reg),
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret")
 	rr := httptest.NewRecorder()
 	s.handleHealth(rr, req)
 
 	var resp map[string]any
 	_ = json.NewDecoder(rr.Body).Decode(&resp)
-	assert.Equal(
-		t, "community", resp["edition"])
+	_, hasEdition := resp["edition"]
+	assert.False(t, hasEdition, "health no longer reports an edition")
 
 	uptime, ok := resp["uptime_seconds"].(float64)
 	assert.False(
@@ -104,14 +102,13 @@ func TestHandleHealth_WrongSecret_NoDetails(t *testing.T) {
 	reg.Register(health.NewChecker("database", func(_ context.Context) error { return nil }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
-		version:        "dev",
-		startedAt:      time.Now(),
-		config:         &config.Config{InternalSecret: "real-secret"},
-		healthRegistry: reg,
+		version:       "dev",
+		startedAt:     time.Now(),
+		config:        &config.Config{InternalSecret: "real-secret"},
+		healthSampler: sampled(t, reg),
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	req.Header.Set("X-Internal-Secret", "wrong-secret")
 	rr := httptest.NewRecorder()
 	s.handleHealth(rr, req)
@@ -134,14 +131,13 @@ func TestHandleHealth_WrongSecret_NoDetails(t *testing.T) {
 func TestHandleHealth_NoRegistry_NoSubsystems(t *testing.T) {
 	t.Parallel()
 	s := &Server{
-		edition:   domain.EditionCloud,
 		version:   "dev",
 		startedAt: time.Now(),
 		config:    &config.Config{InternalSecret: "test-secret"},
 	}
 
 	rr := httptest.NewRecorder()
-	s.handleHealth(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
+	s.handleHealth(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 
 	var resp map[string]any
 	_ = json.NewDecoder(rr.Body).Decode(&resp)
@@ -166,15 +162,14 @@ func TestHandleHealthReady_PublicHidesSubsystems(t *testing.T) {
 	reg.Register(health.NewChecker("redis", func(_ context.Context) error { return errors.New("redis is down") }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
-		version:        "dev",
-		startedAt:      time.Now(),
-		config:         &config.Config{InternalSecret: "real-secret"},
-		healthRegistry: reg,
+		version:       "dev",
+		startedAt:     time.Now(),
+		config:        &config.Config{InternalSecret: "real-secret"},
+		healthSampler: sampled(t, reg),
 	}
 
 	rr := httptest.NewRecorder()
-	s.handleHealthReady(rr, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+	s.handleHealthReady(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health/ready", nil))
 
 	body := rr.Body.String()
 	require.False(t, rr.Code != http.
@@ -206,14 +201,13 @@ func TestHandleHealthReady_InternalSecretShowsDetails(t *testing.T) {
 	reg.Register(health.NewChecker("redis", func(_ context.Context) error { return errors.New("redis is down") }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
-		version:        "dev",
-		startedAt:      time.Now(),
-		config:         &config.Config{InternalSecret: "real-secret"},
-		healthRegistry: reg,
+		version:       "dev",
+		startedAt:     time.Now(),
+		config:        &config.Config{InternalSecret: "real-secret"},
+		healthSampler: sampled(t, reg),
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health/ready", nil)
 	req.Header.Set("X-Internal-Secret", "real-secret")
 	rr := httptest.NewRecorder()
 	s.handleHealthReady(rr, req)
@@ -233,26 +227,78 @@ func TestHandleHealthReady_InternalSecretShowsDetails(t *testing.T) {
 	}
 }
 
-func TestHandleHealth_DegradedSubsystem(t *testing.T) {
+func TestHandleHealth_DegradedSubsystem_REST137(t *testing.T) {
 	t.Parallel()
 	reg := health.NewRegistry()
 	reg.Register(health.NewChecker("database", func(_ context.Context) error { return nil }))
 	reg.Register(health.NewChecker("redis", func(_ context.Context) error { return errors.New("connection refused") }))
 
 	s := &Server{
-		edition:        domain.EditionCommunity,
-		version:        "dev",
-		startedAt:      time.Now(),
-		config:         &config.Config{InternalSecret: "test-secret"},
-		healthRegistry: reg,
+		version:       "dev",
+		startedAt:     time.Now(),
+		config:        &config.Config{InternalSecret: "test-secret"},
+		healthSampler: sampled(t, reg),
 	}
 
 	rr := httptest.NewRecorder()
-	s.handleHealth(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
+	s.handleHealth(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 	require.Equal(t, http.StatusOK,
 		rr.Code)
 
 	var resp map[string]any
 	_ = json.NewDecoder(rr.Body).Decode(&resp)
 	assert.NotEqual(t, "ok", resp["status"])
+}
+
+// sampled returns a sampler of reg that has taken one sample.
+func sampled(t *testing.T, reg *health.Registry) *health.Sampler {
+	t.Helper()
+	sampler := health.NewSampler(reg, health.SamplerConfig{Interval: time.Hour})
+	sampler.Sample(t.Context())
+	return sampler
+}
+
+func TestREST169_AProbeDoesNotWaitForADependency(t *testing.T) {
+	t.Parallel()
+	hung := health.NewRegistry()
+	var calls atomic.Int64
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	hung.Register(health.NewChecker("database", func(context.Context) error {
+		calls.Add(1)
+		<-release
+		return nil
+	}))
+	server := func() *Server {
+		return &Server{
+			config:        &config.Config{},
+			healthSampler: health.NewSampler(hung, health.SamplerConfig{Timeout: 50 * time.Millisecond}),
+		}
+	}
+	probe := func(handler http.HandlerFunc) (int, time.Duration) {
+		rr := httptest.NewRecorder()
+		start := time.Now()
+		handler(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil))
+		return rr.Code, time.Since(start)
+	}
+
+	t.Run("REST-169 liveness answers without running a check", func(t *testing.T) {
+		t.Parallel()
+
+		code, took := probe(server().handleHealth)
+
+		assert.Equal(t, http.StatusOK, code)
+		assert.Less(t, took, 50*time.Millisecond)
+		assert.Zero(t, calls.Load())
+	})
+
+	t.Run("REST-169 readiness gives up at its deadline", func(t *testing.T) {
+		t.Parallel()
+
+		code, took := probe(server().handleHealthReady)
+
+		assert.Equal(t, http.StatusServiceUnavailable, code)
+		assert.Less(t, took, time.Second)
+		assert.Zero(t, calls.Load(), "only the sampler runs checks")
+	})
 }

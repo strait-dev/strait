@@ -21,8 +21,7 @@ func (s *Server) registerHumaOperations(api huma.API) {
 
 type HealthCheckOutput struct {
 	Body struct {
-		Status  string `json:"status" example:"ok" doc:"Service health status"`
-		Edition string `json:"edition,omitempty" example:"cloud" doc:"Service edition"`
+		Status string `json:"status" example:"ok" doc:"Service health status"`
 	}
 }
 
@@ -53,63 +52,70 @@ func (s *Server) registerHealthOps(api huma.API) {
 // registerStreamOps registers SSE stream and raw handler operations that
 // cannot use RegisterTypedOp because they are not TypedHandler routes.
 func (s *Server) registerStreamOps(api huma.API) {
-	huma.Register(api, huma.Operation{
+	registerStreamDoc[struct {
+		EventKey string `path:"eventKey" doc:"Event key" example:"order.completed.12345"`
+	}](api, huma.Operation{
 		OperationID: "stream-event-trigger",
-		Method:      http.MethodGet,
 		Path:        "/v1/events/{eventKey}/stream",
 		Summary:     "Stream event trigger updates",
 		Description: "Opens an SSE stream for real-time updates on an event trigger.",
-		Tags:        []string{"Events"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Tags:        []string{tagEvents},
 		Errors:      []int{401, 404, 500},
-	}, func(_ context.Context, _ *struct {
-		EventKey string `path:"eventKey" doc:"Event key" example:"order.completed.12345"`
-	}) (*struct{}, error) {
-		return nil, nil //nolint:nilnil // doc-only stub
 	})
 
-	huma.Register(api, huma.Operation{
+	registerStreamDoc[struct {
+		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
+	}](api, huma.Operation{
 		OperationID: "stream-run",
-		Method:      http.MethodGet,
 		Path:        "/v1/runs/{runID}/stream",
 		Summary:     "Stream run updates",
 		Description: "Opens an SSE stream for real-time updates on a run's execution.",
-		Tags:        []string{"Runs"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Tags:        []string{tagRuns},
 		Errors:      []int{401, 404, 500},
-	}, func(_ context.Context, _ *struct {
-		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
-	}) (*struct{}, error) {
-		return nil, nil //nolint:nilnil // doc-only stub
 	})
 
-	huma.Register(api, huma.Operation{
+	registerStreamDoc[struct {
+		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
+	}](api, huma.Operation{
+		OperationID: "stream-run-logs",
+		Path:        "/v1/runs/{runID}/stream/logs",
+		Summary:     "Stream run logs",
+		Description: "Opens an SSE stream of the log lines a worker sends for a run. Each line is an event named log whose data holds run_id, level, message and timestamp_unix_ms. Lines are forwarded as they arrive and are not replayed. A run in http execution mode sends none.",
+		Tags:        []string{tagRuns},
+		Errors:      []int{401, 404, 500, 503},
+	})
+
+	// The operation ID keeps its first name, which generated clients use.
+	registerStreamDoc[struct {
+		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
+	}](api, huma.Operation{
 		OperationID: "get-run-chunk-stream",
-		Method:      http.MethodGet,
 		Path:        "/v1/runs/{runID}/stream/chunks",
-		Summary:     "Get run stream chunks",
-		Description: "Returns stored run streaming chunks for a run.",
-		Tags:        []string{"Runs"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
-		Errors:      []int{401, 404, 500},
-	}, func(_ context.Context, _ *struct {
-		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
-	}) (*struct{ Body any }, error) {
-		return nil, nil //nolint:nilnil // doc-only stub
+		Summary:     "Stream run chunks",
+		Description: "Opens an SSE stream of the output chunks published for a run. Chunks are forwarded as they are published and are not stored or replayed. A run in a terminal state answers 410.",
+		Tags:        []string{tagRuns},
+		Errors:      []int{401, 404, 410, 500, 503},
 	})
 
-	huma.Register(api, huma.Operation{
+	registerStreamDoc[struct {
+		ProjectID string `path:"projectID" doc:"Project ID" example:"proj_01HX8BQNP4"`
+	}](api, huma.Operation{
 		OperationID: "stream-project-activity",
-		Method:      http.MethodGet,
 		Path:        "/v1/projects/{projectID}/activity/stream",
 		Summary:     "Stream project activity",
 		Description: "Opens an SSE stream for real-time updates on all project activity including job runs, workflow runs, and event triggers.",
-		Tags:        []string{"Projects"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Tags:        []string{tagProjects},
 		Errors:      []int{400, 401, 500, 503},
-	}, func(_ context.Context, _ *struct {
-		ProjectID string `path:"projectID" doc:"Project ID" example:"proj_01HX8BQNP4"`
-	}) (*struct{}, error) {
+	})
+}
+
+// registerStreamDoc documents an SSE route, which the router serves itself. I
+// names the path parameters.
+func registerStreamDoc[I any](api huma.API, op huma.Operation) {
+	op.Method = http.MethodGet
+	op.Errors = errorsOfPath(op.Path, op.Errors)
+	op.Security = []map[string][]string{{securitySchemeBearer: {}}}
+	huma.Register(api, op, func(_ context.Context, _ *I) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 }

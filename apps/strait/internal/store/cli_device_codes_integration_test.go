@@ -4,22 +4,21 @@ package store_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crypto"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 func storedDeviceCodeForTest(deviceCode string) string {
-	sum := sha256.Sum256([]byte(deviceCode))
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return "sha256:" + crypto.HashToken(crypto.TokenKindDeviceCode, deviceCode)
 }
 
 func TestCreateDeviceCode(t *testing.T) {
@@ -30,7 +29,7 @@ func TestCreateDeviceCode(t *testing.T) {
 
 	deviceCode := newID()
 	userCode := "ABCD-1234"
-	projectID := "project-device-code-create"
+	projectID := testutil.ID("project-device-code-create")
 	scopes := []string{"read", "write"}
 	expiresAt := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, q.CreateDeviceCode(ctx, deviceCode,
@@ -74,7 +73,6 @@ func TestCreateDeviceCode(t *testing.T) {
 		storedDeviceCode,
 	)
 	require.Equal(t, storedDeviceCodeForTest(deviceCode), storedDeviceCode)
-
 }
 
 func TestGetDeviceCodeByDeviceCode_NotFound(t *testing.T) {
@@ -83,10 +81,8 @@ func TestGetDeviceCodeByDeviceCode_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetDeviceCodeByDeviceCode(ctx, "nonexistent")
-	require.True(t, errors.Is(err, store.
-		ErrDeviceCodeNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrDeviceCodeNotFound)
 }
 
 func TestGetDeviceCodeByUserCode(t *testing.T) {
@@ -100,7 +96,7 @@ func TestGetDeviceCodeByUserCode(t *testing.T) {
 	expiresAt := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, q.CreateDeviceCode(ctx, deviceCode,
 		userCode,
-		"project-user-code",
+		testutil.ID("project-user-code"),
 		[]string{"read"}, expiresAt,
 	))
 
@@ -120,7 +116,6 @@ func TestGetDeviceCodeByUserCode(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 func TestGetDeviceCodeByUserCode_NotFoundForNonPendingRows(t *testing.T) {
@@ -136,14 +131,14 @@ func TestGetDeviceCodeByUserCode_NotFoundForNonPendingRows(t *testing.T) {
 	require.NoError(t, q.CreateDeviceCode(ctx, approvedDeviceCode,
 
 		"USER-APPROVED",
-		"project-approved-user-code",
+		testutil.ID("project-approved-user-code"),
 
 		[]string{"read"}, time.Now().UTC().
 			Add(10*time.Minute)))
 	require.NoError(t, q.ApproveDeviceCode(ctx,
 		approvedDeviceCode,
 		newID(), "raw-key",
-		"project-approved-user-code",
+		testutil.ID("project-approved-user-code"),
 
 		[]string{"read"}))
 
@@ -153,7 +148,7 @@ func TestGetDeviceCodeByUserCode_NotFoundForNonPendingRows(t *testing.T) {
 			"GetDeviceCodeByUserCode(approved) error = %v, want ErrDeviceCodeNotFound", err)
 	}
 	require.NoError(t, q.CreateDeviceCode(ctx, newID(), "USER-EXPIRED",
-		"project-expired-user-code",
+		testutil.ID("project-expired-user-code"),
 
 		[]string{"read"}, time.
 			Now().UTC().Add(-time.Minute)))
@@ -175,7 +170,7 @@ func TestApproveDeviceCode(t *testing.T) {
 	expiresAt := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, q.CreateDeviceCode(ctx, deviceCode,
 		"USER-1",
-		"project-approve",
+		testutil.ID("project-approve"),
 		[]string{"read"}, expiresAt,
 	))
 
@@ -184,7 +179,7 @@ func TestApproveDeviceCode(t *testing.T) {
 	require.NoError(t, q.ApproveDeviceCode(ctx,
 		deviceCode, apiKeyID,
 		rawAPIKey,
-		"project-approve",
+		testutil.ID("project-approve"),
 		[]string{"read"}))
 
 	got, err := q.GetDeviceCodeByDeviceCode(ctx, deviceCode)
@@ -216,7 +211,7 @@ func TestApproveDeviceCode(t *testing.T) {
 	require.True(t, strings.HasPrefix(storedRawAPIKey,
 		"enc:v1:"),
 	)
-	require.Equal(t, "project-approve",
+	require.Equal(t, testutil.ID("project-approve"),
 
 		got.ProjectID,
 	)
@@ -225,7 +220,6 @@ func TestApproveDeviceCode(t *testing.T) {
 		1 || got.
 		Scopes[0] != "read",
 	)
-
 }
 
 func TestApproveDeviceCodeByUserCode(t *testing.T) {
@@ -239,7 +233,7 @@ func TestApproveDeviceCodeByUserCode(t *testing.T) {
 	expiresAt := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, q.CreateDeviceCode(ctx, deviceCode,
 		userCode,
-		"project-approve-user-code",
+		testutil.ID("project-approve-user-code"),
 
 		[]string{"read"}, expiresAt,
 	))
@@ -248,7 +242,7 @@ func TestApproveDeviceCodeByUserCode(t *testing.T) {
 	rawAPIKey := "sk-test-user-code-raw-key"
 	require.NoError(t, q.ApproveDeviceCodeByUserCode(ctx, userCode,
 		apiKeyID, rawAPIKey,
-		"project-approve-user-code",
+		testutil.ID("project-approve-user-code"),
 
 		[]string{"read", "runs:read"},
 	))
@@ -287,7 +281,6 @@ func TestApproveDeviceCodeByUserCode(t *testing.T) {
 	require.True(t, strings.HasPrefix(storedRawAPIKey,
 		"enc:v1:"),
 	)
-
 }
 
 func TestApproveDeviceCode_NotFound(t *testing.T) {
@@ -296,11 +289,9 @@ func TestApproveDeviceCode_NotFound(t *testing.T) {
 	q.SetSecretEncryptionKey("test-device-flow-key")
 	mustClean(t, ctx)
 
-	err := q.ApproveDeviceCode(ctx, "nonexistent", newID(), "key", "project-missing", []string{"read"})
-	require.True(t, errors.Is(err, store.
-		ErrDeviceCodeNotFound,
-	))
-
+	err := q.ApproveDeviceCode(ctx, "nonexistent", newID(), "key", testutil.ID("project-missing"), []string{"read"})
+	require.ErrorIs(t, err, store.
+		ErrDeviceCodeNotFound)
 }
 
 func TestApproveDeviceCodeByUserCode_NotFound(t *testing.T) {
@@ -309,11 +300,9 @@ func TestApproveDeviceCodeByUserCode_NotFound(t *testing.T) {
 	q.SetSecretEncryptionKey("test-device-flow-key")
 	mustClean(t, ctx)
 
-	err := q.ApproveDeviceCodeByUserCode(ctx, "missing-user-code", newID(), "key", "project-missing", []string{"read"})
-	require.True(t, errors.Is(err, store.
-		ErrDeviceCodeNotFound,
-	))
-
+	err := q.ApproveDeviceCodeByUserCode(ctx, "missing-user-code", newID(), "key", testutil.ID("project-missing"), []string{"read"})
+	require.ErrorIs(t, err, store.
+		ErrDeviceCodeNotFound)
 }
 
 func TestExchangeDeviceCode(t *testing.T) {
@@ -326,7 +315,7 @@ func TestExchangeDeviceCode(t *testing.T) {
 	expiresAt := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, q.CreateDeviceCode(ctx, deviceCode,
 		"USER-2",
-		"project-exchange",
+		testutil.ID("project-exchange"),
 		[]string{"write"}, expiresAt,
 	))
 
@@ -334,7 +323,7 @@ func TestExchangeDeviceCode(t *testing.T) {
 	require.NoError(t, q.ApproveDeviceCode(ctx,
 		deviceCode, apiKeyID,
 		"raw-key",
-		"project-exchange",
+		testutil.ID("project-exchange"),
 		[]string{"write"}))
 
 	gotKeyID, err := q.ExchangeDeviceCode(ctx, deviceCode)
@@ -351,7 +340,7 @@ func TestExchangeDeviceCode(t *testing.T) {
 
 		got.Status,
 	)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		RawAPIKey,
 	)
 
@@ -363,7 +352,6 @@ func TestExchangeDeviceCode(t *testing.T) {
 		"USER-2",
 	).Scan(&storedRawAPIKey))
 	require.Nil(t, storedRawAPIKey)
-
 }
 
 func TestExchangeDeviceCode_NotFound(t *testing.T) {
@@ -373,13 +361,11 @@ func TestExchangeDeviceCode_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.ExchangeDeviceCode(ctx, "nonexistent")
-	require.True(t, errors.Is(err, store.
-		ErrDeviceCodeNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrDeviceCodeNotFound)
 }
 
-func TestGetDeviceCodeByDeviceCode_RejectsPlaintextRawAPIKey(t *testing.T) {
+func TestGetDeviceCodeByDeviceCode_RejectsPlaintextRawAPIKey_ACC072(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	q.SetSecretEncryptionKey("test-device-flow-key")
@@ -389,7 +375,7 @@ func TestGetDeviceCodeByDeviceCode_RejectsPlaintextRawAPIKey(t *testing.T) {
 	_, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO cli_device_codes (device_code, user_code, project_id, api_key_id, raw_api_key, status, scopes, expires_at)
 		VALUES ($1, $2, $3, $4, $5, 'approved', $6, $7)`,
-		storedDeviceCodeForTest(deviceCode), "USER-PLAIN", "project-plaintext", newID(), "plaintext-live-key", []string{"read"}, time.Now().UTC().Add(10*time.Minute),
+		storedDeviceCodeForTest(deviceCode), "USER-PLAIN", testutil.ID("project-plaintext"), newID(), "plaintext-live-key", []string{"read"}, time.Now().UTC().Add(10*time.Minute),
 	)
 	require.NoError(t, err)
 
@@ -398,7 +384,6 @@ func TestGetDeviceCodeByDeviceCode_RejectsPlaintextRawAPIKey(t *testing.T) {
 	assert.Contains(t, err.
 		Error(), "not encrypted",
 	)
-
 }
 
 func TestApproveDeviceCode_RequiresSecretEncryptionKey(t *testing.T) {
@@ -410,12 +395,12 @@ func TestApproveDeviceCode_RequiresSecretEncryptionKey(t *testing.T) {
 	expiresAt := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, q.CreateDeviceCode(ctx, deviceCode,
 		"USER-NOKEY",
-		"project-no-key",
+		testutil.ID("project-no-key"),
 
 		[]string{"read"}, expiresAt,
 	))
 
-	err := q.ApproveDeviceCode(ctx, deviceCode, newID(), "raw-key", "project-no-key", []string{"read"})
+	err := q.ApproveDeviceCode(ctx, deviceCode, newID(), "raw-key", testutil.ID("project-no-key"), []string{"read"})
 	require.Error(t, err)
 	assert.Contains(t, err.
 		Error(), "secret encryption key is not configured",
@@ -430,7 +415,6 @@ func TestApproveDeviceCode_RequiresSecretEncryptionKey(t *testing.T) {
 	).Scan(&storedRawAPIKey),
 	)
 	require.Nil(t, storedRawAPIKey)
-
 }
 
 func TestCleanupExpiredDeviceCodes(t *testing.T) {
@@ -441,21 +425,20 @@ func TestCleanupExpiredDeviceCodes(t *testing.T) {
 	// Create an already-expired device code.
 	expired := time.Now().UTC().Add(-1 * time.Minute)
 	require.NoError(t, q.CreateDeviceCode(ctx, newID(), "USER-3",
-		"project-cleanup",
+		testutil.ID("project-cleanup"),
 		[]string{}, expired,
 	))
 
 	// Create a non-expired device code.
 	notExpired := time.Now().UTC().Add(10 * time.Minute)
 	require.NoError(t, q.CreateDeviceCode(ctx, newID(), "USER-4",
-		"project-cleanup",
+		testutil.ID("project-cleanup"),
 		[]string{}, notExpired,
 	))
 
 	deleted, err := q.CleanupExpiredDeviceCodes(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
-
 }
 
 // TestExchangeDeviceCode_ExpiredReturnsExpiredError guards the race-window
@@ -470,9 +453,9 @@ func TestExchangeDeviceCode_ExpiredReturnsExpiredError(t *testing.T) {
 
 	deviceCode := newID()
 	require.NoError(t, q.CreateDeviceCode(ctx, deviceCode, "USER-EXP-EXCH",
-		"project-exchange", []string{"write"}, time.Now().UTC().Add(10*time.Minute)))
+		testutil.ID("project-exchange"), []string{"write"}, time.Now().UTC().Add(10*time.Minute)))
 	require.NoError(t, q.ApproveDeviceCode(ctx, deviceCode, newID(),
-		"raw-key", "project-exchange", []string{"write"}))
+		"raw-key", testutil.ID("project-exchange"), []string{"write"}))
 
 	// Force the approved code to be expired, simulating expiry racing past the
 	// handler's pre-check.

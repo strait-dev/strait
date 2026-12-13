@@ -14,8 +14,6 @@ Short definitions for the terms used throughout these docs. Each links to the pa
 
 **Durable wait.** A pause in a workflow that survives restarts, used for timers, approvals, or waiting on an external event without holding a process open. See [Durable Workflows](/concepts/durable-workflows).
 
-**Edition.** Which build of Strait you run: community (open source, self-hosted) or cloud (the hosted service with billing). The edition is fixed at compile time. See [Self-Hosting](/guides/self-hosting).
-
 **Event trigger.** A rule that starts a job or workflow when a matching event arrives, instead of on a schedule or a manual trigger. See [Event Triggers](/concepts/event-triggers).
 
 **Execution mode.** How Strait reaches your code: HTTP mode POSTs to an endpoint you expose, worker mode streams runs to a long-lived worker over gRPC. See [Execution Modes](/concepts/execution-modes).
@@ -32,7 +30,7 @@ Short definitions for the terms used throughout these docs. Each links to the pa
 
 **Retry policy.** The rules that govern how a failed run is retried: strategy, attempt count, delay, and bounds. See [Retry Strategies](/concepts/retry-strategies).
 
-**Run.** A single execution of a job or workflow. A run moves through `queued` and `executing` states to a terminal state such as `completed`, `failed`, or `dead_letter`. See [Runs](/concepts/runs).
+**Run.** A single execution of a job or workflow. A run moves through `queued` and `running` states to a terminal state such as `completed`, `failed`, or `dead_letter`. See [Runs](/concepts/runs).
 
 **Run token.** A short-lived credential the SDK uses to report progress and results for a specific run, separate from your long-lived API key. See [SDK Integration](/guides/sdk-integration).
 

@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // Backoff tests (9).
@@ -51,7 +51,7 @@ func FuzzNextRetryDelayWithPolicy_Overflow(f *testing.F) {
 	f.Add(math.MaxInt, math.MaxInt, math.MaxInt)
 	f.Add(1, -1, -1)
 	f.Add(0, 0, 0)
-	f.Fuzz(func(t *testing.T, attempt, initialDelay, maxDelay int) {
+	f.Fuzz(func(_ *testing.T, attempt, initialDelay, maxDelay int) {
 		// Must not panic regardless of input.
 		_ = NextRetryDelayWithPolicy(attempt, domain.RetryBackoffExponential, initialDelay, maxDelay)
 	})
@@ -141,134 +141,6 @@ func TestBackoff_CustomDelaysOverflow(t *testing.T) {
 }
 
 // Circuit breaker tests (5).
-
-// TestCircuitBreaker_ConcurrentTransitions hammers the circuit breaker from 100 goroutines.
-func TestCircuitBreaker_ConcurrentTransitions(t *testing.T) {
-	t.Parallel()
-	cb := NewCircuitBreaker(CircuitBreakerConfig{
-		FailureThreshold: 5,
-		OpenDuration:     time.Millisecond,
-	})
-
-	var wg conc.WaitGroup
-	for i := range 100 {
-		wg.Go(func() {
-			for j := range 100 {
-				_ = cb.Allow()
-				if (i+j)%3 == 0 {
-					cb.RecordFailure()
-				} else {
-					cb.RecordSuccess()
-				}
-				_ = cb.State()
-			}
-		})
-	}
-	wg.Wait()
-
-	// State must be one of the valid states.
-	state := cb.State()
-	switch state {
-	case circuitClosed, circuitOpen, circuitHalfOpen:
-		// Valid.
-	default:
-		require.Failf(t, "test failure", "unexpected state %q after concurrent transitions", state)
-	}
-}
-
-// TestCircuitBreaker_ExactThreshold verifies the breaker opens at exactly the threshold.
-func TestCircuitBreaker_ExactThreshold(t *testing.T) {
-	t.Parallel()
-	threshold := 5
-	cb := NewCircuitBreaker(CircuitBreakerConfig{
-		FailureThreshold: threshold,
-		OpenDuration:     time.Hour,
-	})
-
-	for i := range threshold {
-		cb.RecordFailure()
-		if i < threshold-1 {
-			require.Equal(t, circuitClosed,
-				cb.
-					State())
-		}
-	}
-	require.Equal(t, circuitOpen,
-		cb.State())
-}
-
-// TestCircuitBreaker_ThresholdMinusOne verifies the breaker stays closed at threshold-1 failures.
-func TestCircuitBreaker_ThresholdMinusOne(t *testing.T) {
-	t.Parallel()
-	threshold := 5
-	cb := NewCircuitBreaker(CircuitBreakerConfig{
-		FailureThreshold: threshold,
-		OpenDuration:     time.Hour,
-	})
-
-	for range threshold - 1 {
-		cb.RecordFailure()
-	}
-	require.Equal(t, circuitClosed,
-		cb.
-			State())
-	require.Equal(t, threshold-
-		1, cb.
-		ConsecutiveFailures())
-}
-
-// TestCircuitBreaker_RapidOpenClose cycles the breaker through 1000 open/close transitions.
-func TestCircuitBreaker_RapidOpenClose(t *testing.T) {
-	t.Parallel()
-	cb := NewCircuitBreaker(CircuitBreakerConfig{
-		FailureThreshold: 1,
-		OpenDuration:     time.Nanosecond,
-	})
-
-	for range 1000 {
-		// Open it.
-		cb.RecordFailure()
-		require.Equal(t, circuitOpen,
-			cb.State())
-
-		// Wait for open duration to elapse, then Allow transitions to half-open.
-		time.Sleep(time.Microsecond)
-		require.True(
-			t, cb.Allow())
-		require.Equal(t, circuitHalfOpen,
-			cb.
-				State(),
-		)
-
-		// Close it.
-		cb.RecordSuccess()
-		require.Equal(t, circuitClosed,
-			cb.
-				State())
-	}
-}
-
-// TestCircuitBreaker_ZeroThreshold verifies that a zero threshold uses the default.
-func TestCircuitBreaker_ZeroThreshold(t *testing.T) {
-	t.Parallel()
-	cb := NewCircuitBreaker(CircuitBreakerConfig{
-		FailureThreshold: 0,
-		OpenDuration:     time.Hour,
-	})
-
-	// Should use defaultCircuitFailureThreshold (5). Record 4 failures: should stay closed.
-	for range 4 {
-		cb.RecordFailure()
-	}
-	require.Equal(t, circuitClosed,
-		cb.
-			State())
-
-	// The fifth failure should trip it open (default threshold is 5).
-	cb.RecordFailure()
-	require.Equal(t, circuitOpen,
-		cb.State())
-}
 
 // Health score tests (5).
 
@@ -440,104 +312,4 @@ func TestBulkhead_ConcurrentAcquireRelease(t *testing.T) {
 	}
 	wg.Wait()
 	require.Equal(t, 0, b.ActiveCount(jobID))
-}
-
-// URL validation tests (4).
-
-// FuzzValidateEndpointURL_SSRFBypasses fuzzes the URL validator with SSRF bypass patterns.
-func FuzzValidateEndpointURL_SSRFBypasses(f *testing.F) {
-	f.Add("http://127.0.0.1")
-	f.Add("http://0x7f000001")
-	f.Add("http://0177.0.0.1")
-	f.Add("http://[::1]")
-	f.Add("http://localhost")
-	f.Add("http://169.254.169.254/latest/meta-data/")
-	f.Add("http://2130706433") // decimal for 127.0.0.1
-	f.Add("http://0")
-	f.Add("http://127.1")
-	f.Add("https://valid.example.com")
-	f.Add("")
-	f.Add("ftp://example.com")
-	f.Fuzz(func(t *testing.T, rawURL string) {
-		// Should never panic.
-		_ = ValidateEndpointURL(rawURL)
-	})
-}
-
-// TestValidateEndpointURL_AlternateIPFormats tests hex IP, IPv6 loopback, and related formats.
-func TestValidateEndpointURL_AlternateIPFormats(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name    string
-		url     string
-		wantErr bool
-	}{
-		{"ipv4 loopback", "http://127.0.0.1/path", true},
-		{"ipv6 loopback", "http://[::1]/path", true},
-		{"ipv4 private 10.x", "http://10.0.0.1/path", true},
-		{"ipv4 private 192.168", "http://192.168.1.1/path", true},
-		{"ipv4 private 172.16", "http://172.16.0.1/path", true},
-		{"ipv6 link-local", "http://[fe80::1]/path", true},
-		{"ipv6 ULA", "http://[fd00::1]/path", true},
-		{"CGNAT 100.64", "http://100.64.0.1/path", true},
-		{"public IP", "http://8.8.8.8/path", false},
-		{"public ipv6", "http://[2607:f8b0:4004:800::200e]/path", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			err := ValidateEndpointURL(tc.url)
-			assert.False(
-				t, tc.wantErr &&
-					err ==
-						nil)
-			assert.False(
-				t, !tc.wantErr &&
-					err !=
-						nil)
-		})
-	}
-}
-
-// TestValidateEndpointURL_InternalMetadataURLs tests cloud metadata endpoint blocking.
-func TestValidateEndpointURL_InternalMetadataURLs(t *testing.T) {
-	t.Parallel()
-	metadataURLs := []string{
-		"http://169.254.169.254/latest/meta-data/",
-		"http://169.254.169.254/computeMetadata/v1/",
-		"http://169.254.0.1/metadata",
-	}
-	for _, u := range metadataURLs {
-		t.Run(u, func(t *testing.T) {
-			t.Parallel()
-			err := ValidateEndpointURL(u)
-			assert.Error(
-				t, err)
-		})
-	}
-}
-
-// TestValidateEndpointURL_EmptyAndInvalid tests empty strings, whitespace, and schemeless URLs.
-func TestValidateEndpointURL_EmptyAndInvalid(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name string
-		url  string
-	}{
-		{"empty string", ""},
-		{"spaces only", "   "},
-		{"no scheme", "example.com/path"},
-		{"just scheme", "http://"},
-		{"scheme only no host", "https://"},
-		{"ftp scheme", "ftp://example.com"},
-		{"javascript scheme", "javascript:alert(1)"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			err := ValidateEndpointURL(tc.url)
-			assert.Error(
-				t, err)
-		})
-	}
 }

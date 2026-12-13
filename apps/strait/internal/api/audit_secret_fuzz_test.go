@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// FuzzSecretScanner_NeverPanics asserts the scanner is total — for any
+// FuzzSecretScanner_NeverPanics asserts the scanner is total: for any
 // input it either matches a shape (returns hits) or doesn't, but never
 // panics. Regex-based code rarely panics, but fuzzing catches edge cases
 // in map/slice traversal.
@@ -30,7 +30,7 @@ func FuzzSecretScanner_NeverPanics(f *testing.F) {
 		f.Add(s)
 	}
 
-	f.Fuzz(func(t *testing.T, s string) {
+	f.Fuzz(func(_ *testing.T, s string) {
 		// Must not panic.
 		_ = scanForSecrets(s)
 		_ = scanForSecrets(map[string]any{"key": s})

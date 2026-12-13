@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/telemetry"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/telemetry"
+	"strait/internal/testutil"
 )
 
 var (
@@ -30,7 +30,7 @@ func getTestDB(t *testing.T) *testutil.TestDB {
 	testDBOnce.Do(func() {
 		testDB, testDBErr = testutil.SetupSharedTestDB(context.Background(), "../../migrations", "telemetry-db-watchdog")
 	})
-	require.Nil(t, testDBErr)
+	require.NoError(t, testDBErr)
 
 	return testDB
 }
@@ -64,7 +64,7 @@ func captureLogger() (*slog.Logger, *safeBuffer) {
 	return slog.New(h), sb
 }
 
-func TestDBWatchdog_HappyPath_NoLongTxns(t *testing.T) {
+func TestDBWatchdog_HappyPath_NoLongTxns_OBS047(t *testing.T) {
 	tdb := getTestDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -79,11 +79,8 @@ func TestDBWatchdog_HappyPath_NoLongTxns(t *testing.T) {
 	// multiple chances to observe a clean state.
 	waitFor(t, 2*time.Second, func() bool { return wd.SampleCount() >= 3 })
 	assert.EqualValues(t, 0, wd.AlertCount())
-	assert.False(t, strings.Contains(logs.
-		String(),
-		"long-running transaction detected",
-	))
-
+	assert.NotContains(t, logs.
+		String(), "long-running transaction detected")
 }
 
 func TestDBWatchdog_DetectsLongTxn(t *testing.T) {
@@ -118,11 +115,8 @@ func TestDBWatchdog_DetectsLongTxn(t *testing.T) {
 	_ = tx.Commit(ctx)
 
 	waitFor(t, 3*time.Second, func() bool { return wd.AlertCount() >= 1 })
-	assert.True(t, strings.Contains(logs.
-		String(),
-		"long-running transaction detected",
-	))
-
+	assert.Contains(t, logs.
+		String(), "long-running transaction detected")
 }
 
 func TestDBWatchdog_IdleInTransactionTerminated(t *testing.T) {
@@ -154,7 +148,6 @@ func TestDBWatchdog_IdleInTransactionTerminated(t *testing.T) {
 	_, err = conn.Exec(ctx, "SELECT 1")
 	require.Error(t, err)
 	assert.False(t, !strings.Contains(strings.ToLower(err.Error()), "terminat") && !strings.Contains(strings.ToLower(err.Error()), "closed"))
-
 }
 
 // fakePool returns a controllable query result to drive adversarial tests.
@@ -192,7 +185,6 @@ func TestDBWatchdog_SurvivesQueryFailure(t *testing.T) {
 	assert.EqualValues(t, 0, wd.AlertCount())
 
 	// Never panicked; alert count stays zero.
-
 }
 
 func TestDBWatchdog_SurvivesPanic(t *testing.T) {
@@ -207,11 +199,8 @@ func TestDBWatchdog_SurvivesPanic(t *testing.T) {
 
 	// After a panicking first sample the watchdog must keep sampling.
 	waitFor(t, 1*time.Second, func() bool { return wd.SampleCount() >= 3 })
-	assert.True(t, strings.Contains(logs.
-		String(),
-		"db watchdog panic recovered",
-	))
-
+	assert.Contains(t, logs.
+		String(), "db watchdog panic recovered")
 }
 
 func TestNewDBWatchdog_ValidatesInput(t *testing.T) {

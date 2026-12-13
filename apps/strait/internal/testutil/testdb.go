@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	// Required for golang-migrate file source driver registration.
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -35,6 +37,49 @@ type TestDB struct {
 	Container *postgres.PostgresContainer
 	ConnStr   string
 	cleanup   func(context.Context) error
+}
+
+// PostgresImage is the container image test databases run on: the one
+// PostgreSQL release Strait supports.
+const PostgresImage = "postgres:19.0"
+
+// testPostgresSettings are the server settings of test databases, in the order
+// they are passed. Tests run on the settings production runs on (see
+// internal/pgtuning), except that fsync is off: a test needs no durability and
+// a disk flush would only slow it down.
+var testPostgresSettings = [][2]string{
+	{"fsync", "off"},
+	{"wal_level", "replica"},
+	{"wal_compression", "lz4"},
+	{"checkpoint_timeout", "15min"},
+	{"max_wal_size", "4GB"},
+	{"random_page_cost", "1.1"},
+	{"effective_io_concurrency", "200"},
+}
+
+// PostgresCommand is the command line of a test database container.
+// STRAIT_TEST_POSTGRES_ARGS, a space separated list of name=value pairs, adds
+// settings or replaces one of the defaults, which is how the benchmarks compare
+// server settings on one harness.
+func PostgresCommand() []string {
+	settings := slices.Clone(testPostgresSettings)
+	for pair := range strings.FieldsSeq(os.Getenv("STRAIT_TEST_POSTGRES_ARGS")) {
+		name, value, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		if i := slices.IndexFunc(settings, func(s [2]string) bool { return s[0] == name }); i >= 0 {
+			settings[i][1] = value
+			continue
+		}
+		settings = append(settings, [2]string{name, value})
+	}
+	command := make([]string, 1, 1+2*len(settings))
+	command[0] = "postgres"
+	for _, setting := range settings {
+		command = append(command, "-c", setting[0]+"="+setting[1])
+	}
+	return command
 }
 
 // SetupTestDB returns an isolated migrated database. By default it reuses a
@@ -49,8 +94,11 @@ func SetupTestDB(ctx context.Context, migrationsPath string) (*TestDB, error) {
 	return SetupSharedTestDB(ctx, migrationsPath, "default")
 }
 
+// SetupSharedTestDB returns a database of its own on the shared server, cloned
+// from the template of migrationsPath.
 func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*TestDB, error) {
-	defer testTiming("SetupSharedTestDB " + namespace)()
+	logTiming := testTiming("SetupSharedTestDB " + namespace)
+	defer logTiming()
 
 	shared, err := getSharedPostgres(ctx)
 	if err != nil {
@@ -63,31 +111,40 @@ func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*
 	}
 	templateDB := "template_strait_" + hash[:16]
 
-	adminPool, err := newTestDBPool(ctx, shared.ConnStr)
+	// A single connection, not a pool: the template lock belongs to the session
+	// that took it, and no connection stays open between setup and cleanup, so
+	// any number of test databases cost the server nothing here.
+	admin, err := pgx.Connect(ctx, shared.ConnStr)
 	if err != nil {
-		return nil, fmt.Errorf("create shared postgres admin pool: %w", err)
+		return nil, fmt.Errorf("connect to shared postgres: %w", err)
 	}
+	defer func() { _ = admin.Close(context.WithoutCancel(ctx)) }()
 
-	if err := ensureTemplateDB(ctx, adminPool, shared.ConnStr, templateDB, migrationsPath); err != nil {
-		adminPool.Close()
+	if err := ensureTemplateDB(ctx, admin, shared.ConnStr, templateDB, migrationsPath); err != nil {
 		return nil, err
 	}
 
 	dbName := isolatedDBName(namespace)
-	if _, err := adminPool.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", quoteIdent(dbName), quoteIdent(templateDB))); err != nil {
-		adminPool.Close()
+	if _, err := admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", quoteIdent(dbName), quoteIdent(templateDB))); err != nil {
 		return nil, fmt.Errorf("create isolated test database %s: %w", dbName, err)
+	}
+	drop := func(ctx context.Context) error {
+		conn, err := pgx.Connect(ctx, shared.ConnStr)
+		if err != nil {
+			return fmt.Errorf("connect to drop test database %s: %w", dbName, err)
+		}
+		defer func() { _ = conn.Close(ctx) }()
+		return dropDatabase(ctx, conn, dbName)
 	}
 
 	connStr, err := connStringForDB(shared.ConnStr, dbName)
 	if err != nil {
-		adminPool.Close()
+		_ = drop(ctx)
 		return nil, err
 	}
 	pool, err := newTestDBPool(ctx, connStr)
 	if err != nil {
-		_ = dropDatabase(ctx, adminPool, dbName)
-		adminPool.Close()
+		_ = drop(ctx)
 		return nil, fmt.Errorf("create isolated test pool: %w", err)
 	}
 
@@ -95,26 +152,21 @@ func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*
 		Pool:    pool,
 		ConnStr: connStr,
 		cleanup: func(ctx context.Context) error {
-			defer adminPool.Close()
-			return dropDatabase(ctx, adminPool, dbName)
+			recordIndexUsage(ctx, connStr)
+			return drop(ctx)
 		},
 	}, nil
 }
 
 func SetupFreshTestDB(ctx context.Context, migrationsPath string) (*TestDB, error) {
-	defer testTiming("SetupFreshTestDB")()
+	logTiming := testTiming("SetupFreshTestDB")
+	defer logTiming()
 
-	pgContainer, err := postgres.Run(ctx, "postgres:18-alpine",
+	pgContainer, err := postgres.Run(ctx, PostgresImage,
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
-		testcontainers.WithCmd(
-			"postgres",
-			"-c", "fsync=off",
-			"-c", "wal_level=logical",
-			"-c", "max_replication_slots=10",
-			"-c", "max_wal_senders=10",
-		),
+		testcontainers.WithCmd(PostgresCommand()...),
 		testcontainers.WithWaitStrategy(
 			wait.ForMappedPort("5432/tcp").
 				WithStartupTimeout(180*time.Second),
@@ -188,22 +240,16 @@ func getSharedPostgres(ctx context.Context) (*sharedPostgres, error) {
 		return nil, err
 	}
 
-	container, err := postgres.Run(ctx, "postgres:18-alpine",
+	container, err := postgres.Run(ctx, PostgresImage,
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
-		testcontainers.WithCmd(
-			"postgres",
-			"-c", "fsync=off",
-			"-c", "wal_level=logical",
-			"-c", "max_replication_slots=10",
-			"-c", "max_wal_senders=10",
-		),
-		testcontainers.WithReuseByName(sharedContainerName("postgres")),
+		testcontainers.WithCmd(PostgresCommand()...),
 		testcontainers.WithWaitStrategy(
 			wait.ForMappedPort("5432/tcp").
 				WithStartupTimeout(180*time.Second),
 		),
+		sharedContainerReuse("postgres"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("start shared postgres container: %w", err)
@@ -221,6 +267,18 @@ func getSharedPostgres(ctx context.Context) (*sharedPostgres, error) {
 	return sharedPostgresVal, nil
 }
 
+// sharedContainerReuse is the option that makes a shared container the one a later process finds by
+// name. Ryuk removes a container about ten seconds after the process that created it exits, so a
+// process that found it then would lose its database in the middle of its run. A process reuses
+// the container only when persistence has turned Ryuk off; otherwise it starts its own, which Ryuk
+// removes when that process is done.
+func sharedContainerReuse(kind string) testcontainers.ContainerCustomizer {
+	if os.Getenv("STRAIT_TEST_PERSIST_CONTAINERS") != "1" {
+		return testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { return nil })
+	}
+	return testcontainers.WithReuseByName(sharedContainerName(kind))
+}
+
 func configurePersistentTestcontainers() error {
 	persistentTestcontainersOnce.Do(func() {
 		if os.Getenv("STRAIT_TEST_PERSIST_CONTAINERS") != "1" {
@@ -233,6 +291,14 @@ func configurePersistentTestcontainers() error {
 		_ = os.Setenv("TESTCONTAINERS_RYUK_DISABLED", "true")
 	})
 	return errPersistentContainersConfig
+}
+
+// WaitForPostgres returns once connStr answers a ping. A container's port is mapped before the
+// server behind it takes connections, and a pooler listens before it can reach its upstream, so a
+// test that connects as soon as the port is open is reset by the peer now and then. A test that
+// starts a container of its own waits here, on the address it will use, before its first query.
+func WaitForPostgres(ctx context.Context, connStr string) error {
+	return waitForPostgresReady(ctx, connStr)
 }
 
 func waitForPostgresReady(ctx context.Context, connStr string) error {
@@ -255,81 +321,71 @@ func waitForPostgresReady(ctx context.Context, connStr string) error {
 	}
 }
 
-func ensureTemplateDB(ctx context.Context, adminPool *pgxpool.Pool, adminConnStr, templateDB, migrationsPath string) error {
-	defer testTiming("ensureTemplateDB " + templateDB)()
+// ensureTemplateDB builds, once per server, the migrated database that test
+// databases are cloned from. A finished template is sealed: marked as a
+// template and closed to connections, so no process can hold it open while
+// another clones it. A template that is not sealed was left by a process that
+// died while building it, and is built again.
+func ensureTemplateDB(ctx context.Context, admin *pgx.Conn, adminConnStr, templateDB, migrationsPath string) error {
+	logTiming := testTiming("ensureTemplateDB " + templateDB)
+	defer logTiming()
 
-	if _, err := adminPool.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, templateDB); err != nil {
+	if _, err := admin.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, templateDB); err != nil {
 		return fmt.Errorf("lock template database %s: %w", templateDB, err)
 	}
 	defer func() {
-		_, _ = adminPool.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, templateDB)
+		_, _ = admin.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtext($1))`, templateDB)
 	}()
 
-	var exists bool
-	if err := adminPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, templateDB).Scan(&exists); err != nil {
+	var sealed bool
+	err := admin.QueryRow(ctx, `SELECT datistemplate AND NOT datallowconn FROM pg_database WHERE datname = $1`, templateDB).Scan(&sealed)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
 		return fmt.Errorf("check template database %s: %w", templateDB, err)
-	}
-	if exists {
-		ready, err := templateDBReady(ctx, adminConnStr, templateDB)
-		if err != nil {
-			return fmt.Errorf("check template database readiness %s: %w", templateDB, err)
-		}
-		if ready {
-			return nil
-		}
-		if err := dropDatabase(ctx, adminPool, templateDB); err != nil {
+	case sealed:
+		return nil
+	default:
+		if err := dropDatabase(ctx, admin, templateDB); err != nil {
 			return err
 		}
 	}
 
-	if _, err := adminPool.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s", quoteIdent(templateDB))); err != nil {
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoteIdent(templateDB)); err != nil {
 		return fmt.Errorf("create template database %s: %w", templateDB, err)
 	}
+	if err := buildTemplateDB(ctx, adminConnStr, templateDB, migrationsPath); err != nil {
+		_ = dropDatabase(ctx, admin, templateDB)
+		return err
+	}
+	if _, err := admin.Exec(ctx, "ALTER DATABASE "+quoteIdent(templateDB)+" WITH ALLOW_CONNECTIONS false IS_TEMPLATE true"); err != nil {
+		return fmt.Errorf("seal template database %s: %w", templateDB, err)
+	}
+	return nil
+}
 
+// buildTemplateDB migrates the empty template and adds the application role,
+// and closes every connection it opened.
+func buildTemplateDB(ctx context.Context, adminConnStr, templateDB, migrationsPath string) error {
 	templateConnStr, err := connStringForDB(adminConnStr, templateDB)
 	if err != nil {
 		return err
 	}
 	m, err := runMigrationsWhenReady(templateConnStr, migrationsPath)
 	if err != nil {
-		_ = dropDatabase(ctx, adminPool, templateDB)
 		return err
 	}
 	_, _ = m.Close()
 
-	templatePool, err := newTestDBPool(ctx, templateConnStr)
+	pool, err := newTestDBPool(ctx, templateConnStr)
 	if err != nil {
-		_ = dropDatabase(ctx, adminPool, templateDB)
 		return fmt.Errorf("create template pool: %w", err)
 	}
-	defer templatePool.Close()
-	if err := setupRLSTestRole(ctx, templatePool); err != nil {
-		_ = dropDatabase(ctx, adminPool, templateDB)
+	defer pool.Close()
+	if err := setupRLSTestRole(ctx, pool); err != nil {
 		return fmt.Errorf("setup template rls role: %w", err)
 	}
 	return nil
-}
-
-func templateDBReady(ctx context.Context, adminConnStr, templateDB string) (bool, error) {
-	templateConnStr, err := connStringForDB(adminConnStr, templateDB)
-	if err != nil {
-		return false, err
-	}
-	pool, err := newTestDBPool(ctx, templateConnStr)
-	if err != nil {
-		return false, fmt.Errorf("create template readiness pool: %w", err)
-	}
-	defer pool.Close()
-
-	var dirty bool
-	err = pool.QueryRow(ctx, `SELECT dirty FROM schema_migrations LIMIT 1`).Scan(&dirty)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return !dirty, nil
 }
 
 func newTestDBPool(ctx context.Context, connStr string) (*pgxpool.Pool, error) {
@@ -338,6 +394,19 @@ func newTestDBPool(ctx context.Context, connStr string) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	cfg.MaxConns = testDBMaxConns()
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+// TracedPool returns a second pool on the same database whose connections report
+// to tracer, so a test can set up through Pool and measure through this one.
+// The caller closes it.
+func (tdb *TestDB) TracedPool(ctx context.Context, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(tdb.ConnStr)
+	if err != nil {
+		return nil, fmt.Errorf("parse traced pool config: %w", err)
+	}
+	cfg.MaxConns = testDBMaxConns()
+	cfg.ConnConfig.Tracer = tracer
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
@@ -354,8 +423,8 @@ func testDBMaxConns() int32 {
 	return int32(n)
 }
 
-func dropDatabase(ctx context.Context, pool *pgxpool.Pool, dbName string) error {
-	if _, err := pool.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", quoteIdent(dbName))); err != nil {
+func dropDatabase(ctx context.Context, conn *pgx.Conn, dbName string) error {
+	if _, err := conn.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", quoteIdent(dbName))); err != nil {
 		return fmt.Errorf("drop test database %s: %w", dbName, err)
 	}
 	return nil
@@ -366,6 +435,10 @@ func migrationHash(migrationsPath string) (string, error) {
 	err := filepath.WalkDir(migrationsPath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		// Only the folder itself is applied; subfolders hold frozen history.
+		if d.IsDir() && path != migrationsPath {
+			return fs.SkipDir
 		}
 		if d.IsDir() || !strings.HasSuffix(path, ".sql") {
 			return nil
@@ -409,21 +482,39 @@ func isolatedDBName(namespace string) string {
 	return "strait_" + name + "_" + randomHex(6)
 }
 
+// sharedContainerName names the container the packages of one test run share. The name holds
+// the testcontainers session, which is the same for every package of one `go test` invocation and
+// differs between invocations, so that a run never reuses the container of another. A container
+// belongs to the session that created it: when that session ends its reaper removes the container,
+// and a run that had picked it up by name loses its database in the middle of a test ("unexpected
+// postmaster exit", "connection reset by peer"). Two runs on one Docker host overlap whenever one
+// starts within the reaper's delay of another ending. STRAIT_TEST_PERSIST_CONTAINERS=1 turns the
+// reaper off and keeps one container for every run.
 func sharedContainerName(kind string) string {
+	session := ""
+	if os.Getenv("STRAIT_TEST_PERSIST_CONTAINERS") != "1" {
+		session = testcontainers.SessionID()
+	}
+	return containerNameFor(kind, session)
+}
+
+func containerNameFor(kind, session string) string {
 	scope := os.Getenv("STRAIT_TEST_CONTAINER_SCOPE")
 	if scope == "" {
 		scope = moduleRootForScope()
 	}
-	sum := sha256.Sum256([]byte(scope + "\x00" + kind + "\x00" + sharedContainerConfigVersion(kind)))
+	sum := sha256.Sum256([]byte(scope + "\x00" + kind + "\x00" + sharedContainerConfigVersion(kind) + "\x00" + session))
 	return "strait-test-" + kind + "-" + hex.EncodeToString(sum[:])[:12]
 }
 
 func sharedContainerConfigVersion(kind string) string {
 	switch kind {
 	case "postgres":
-		return "postgres18-template-v2"
+		// The image is part of the name, so a reused container never serves
+		// another release.
+		return PostgresImage + "-" + strings.Join(PostgresCommand(), " ") + "-template-v3"
 	case "redis":
-		return "redis8-db4096-v2"
+		return RedisImage + "-db4096-v2"
 	default:
 		return "default-v2"
 	}
@@ -468,7 +559,7 @@ func quoteIdent(s string) string {
 func randomHex(n int) string {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+		return strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
 	return hex.EncodeToString(b)
 }
@@ -518,6 +609,9 @@ func setupRLSTestRole(ctx context.Context, pool *pgxpool.Pool) error {
 		`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO strait_app`,
 		`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO strait_app`,
 		`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO strait_app`,
+		// The grant on all tables above would undo the append-only Record.
+		`SELECT record_restrict_role('strait_app')`,
+		`SELECT queue_grant_app_role('strait_app')`,
 	}
 	for _, s := range stmts {
 		if _, err := pool.Exec(ctx, s); err != nil {
@@ -527,47 +621,216 @@ func setupRLSTestRole(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
+// CleanTables empties every table the tests write.
+//
+// It runs between tests, so whatever is still writing to the database belongs to the test before:
+// an asynchronous audit event, a worker that has not stopped, a stream that closes late. A
+// TRUNCATE takes its tables one after the other, and a writer that holds a late table and then
+// needs an early one deadlocks with it, with the truncate as the likelier victim. So it first waits
+// for the other sessions of the database to finish what they are doing. A truncate that still
+// loses a deadlock to a write that began after that is run again, which loses nothing: it asserts
+// nothing and the second one starts from the same tables.
 func (tdb *TestDB) CleanTables(ctx context.Context) error {
 	if tdb == nil || tdb.Pool == nil {
 		return nil
 	}
 
-	_, err := tdb.Pool.Exec(ctx, `TRUNCATE TABLE
-		resource_policies, project_member_roles, project_roles,
-		known_actors,
-		workflow_run_labels, workflow_step_approvals,
-		workflow_progression_events,
-		workflow_step_runs, workflow_runs, workflow_version_steps,
-		workflow_versions, workflow_steps, workflows,
-		webhook_deliveries, webhook_subscriptions,
-		api_keys, cli_device_codes, job_versions, run_events,
-		event_triggers, audit_events, audit_events_deadletter, audit_signing_keys, audit_chain_checkpoints, tag_policies,
-		event_subscriptions, event_sources, log_drains, batch_operations,
-		worker_tasks, workers,
-		job_runs, job_secrets, job_dependencies, jobs, job_groups,
-		environments, endpoint_circuit_state, project_quotas,
-		run_checkpoints, run_outputs,
-		projects, organization_subscriptions, usage_records,
-		organization_addons, sent_usage_reports, processed_webhook_messages,
-		enterprise_contracts,
-		queue_entries, queue_batch_ticks, queue_batches, queue_batch_seal_state,
-		job_active_counts, dlq_counts, job_run_heartbeats, job_run_queue,
-		job_run_active_claims, job_run_lifecycle_events, job_run_ready_events,
-		job_run_priority_events, job_run_visibility_events, job_run_cache_versions,
-		job_run_terminal_state, job_run_state,
-		job_retries, outbox_claims, outbox_batches, enqueue_outbox,
-		enqueue_outbox_history, project_rate_limits,
-		strait_pgque_routes,
-		query_plan_baselines
-		CASCADE`)
-	if err != nil {
-		return fmt.Errorf("clean tables: %w", err)
+	const attempts = 5
+	var err error
+	for range attempts {
+		if waitErr := tdb.waitForQuietSessions(ctx); waitErr != nil {
+			return waitErr
+		}
+		if err = tdb.truncateWritten(ctx); !isDeadlock(err) {
+			break
+		}
 	}
-
-	if err := tdb.cleanPgQueTables(ctx); err != nil {
+	if err != nil {
 		return err
 	}
 
+	return tdb.cleanPgQueTables(ctx)
+}
+
+// isDeadlock reports whether err is PostgreSQL's deadlock_detected.
+func isDeadlock(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "40P01"
+}
+
+// quietSessionsTimeout bounds the wait for other sessions to finish. A session that is still busy
+// after it is a loop that never stops, and the truncate runs anyway so that its error can name it.
+const quietSessionsTimeout = 10 * time.Second
+
+func (tdb *TestDB) Cleanup(ctx context.Context) {
+	if tdb == nil {
+		return
+	}
+
+	if tdb.Pool != nil {
+		tdb.Pool.Close()
+	}
+
+	if tdb.cleanup != nil {
+		_ = tdb.cleanup(ctx)
+	}
+
+	if tdb.Container != nil {
+		_ = tdb.Container.Terminate(ctx)
+	}
+}
+
+// cleanedTables are the tables CleanTables empties, in the order TRUNCATE takes them. The first
+// three are in the order the audit writer locks them. A write still in flight from the previous
+// test, such as an asynchronous audit event, then finishes before the truncate holds anything it
+// needs. A table that migrations seed, such as the relay fence and the migration versions, is not
+// listed: CleanTables must leave it as migrations made it.
+var cleanedTables = []string{
+	"record_heads",
+	"audit_signing_keys",
+	"record_entries",
+	"resource_policies",
+	"project_member_roles",
+	"project_roles",
+	"known_actors",
+	"workflow_run_labels",
+	"workflow_step_approvals",
+	"timers",
+	"workflow_dead_letters",
+	"workflow_step_runs",
+	"workflow_runs",
+	"workflow_version_steps",
+	"workflow_versions",
+	"workflow_steps",
+	"workflows",
+	"webhook_deliveries",
+	"webhook_subscriptions",
+	"notification_deliveries",
+	"notification_channels",
+	"run_stats",
+	"api_keys",
+	"cli_device_codes",
+	"job_versions",
+	"run_events",
+	"event_triggers",
+	"record_checkpoints",
+	"record_legal_holds",
+	"audit_events_deadletter",
+	"tag_policies",
+	"event_subscriptions",
+	"event_sources",
+	"events",
+	"trigger_keys",
+	"log_drains",
+	"batch_operations",
+	"worker_tasks",
+	"workers",
+	"runs",
+	"run_attempts",
+	"run_slots",
+	"run_parked",
+	"run_chains",
+	"secrets",
+	"connections",
+	"job_dependencies",
+	"jobs",
+	"job_groups",
+	"environments",
+	"endpoint_circuit_state",
+	"project_settings",
+	"project_tombstones",
+	"organizations",
+	"org_members",
+	"org_former_members",
+	"run_checkpoints",
+	"run_outputs",
+	"projects",
+	"usage_daily",
+	"usage_leases",
+	"billing_cost_events",
+	"cost_budgets",
+	"cost_stats_hourly",
+	"outbox_claims",
+	"outbox_batches",
+	"enqueue_outbox",
+	"enqueue_outbox_history",
+	"project_rate_limits",
+	"strait_pgque_routes",
+	"query_plan_baselines",
+	"event_outbox",
+	"event_export_dead",
+	"log_drain_feed",
+	"schedules",
+	"anomaly_settings",
+	"cache_namespace_versions",
+	"deployment_versions",
+	"endpoint_health_scores",
+	"idempotency_keys",
+	"job_cost_estimates",
+	"job_memory",
+	"job_stats_hourly",
+	"revoked_sessions",
+	"run_child_waits",
+	"run_iterations",
+	"run_resource_snapshots",
+	"run_state",
+	"run_timeline_counts",
+	"strait_pgque_ready_events",
+	"workflow_policies",
+}
+
+// waitForQuietSessions returns once no other session of the database is running a statement or
+// holds a transaction open.
+func (tdb *TestDB) waitForQuietSessions(ctx context.Context) error {
+	const busy = `
+		SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND pid <> pg_backend_pid()
+		  AND backend_type = 'client backend'
+		  AND state IN ('active', 'idle in transaction', 'idle in transaction (aborted)')`
+	deadline := time.Now().Add(quietSessionsTimeout)
+	for {
+		var n int
+		if err := tdb.Pool.QueryRow(ctx, busy).Scan(&n); err != nil {
+			return fmt.Errorf("wait for quiet sessions: %w", err)
+		}
+		if n == 0 || time.Now().After(deadline) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for quiet sessions: %w", ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// pgqueTruncateChunk is how many queue tables one truncate statement names.
+const pgqueTruncateChunk = 50
+
+// truncateWritten empties the cleaned tables that hold something. A TRUNCATE
+// costs a new file per table and index whether or not the table has rows, and a
+// test writes a handful of the tables. A table with no pages, in itself and in
+// its partitions, was not written since migrations or the last truncate.
+func (tdb *TestDB) truncateWritten(ctx context.Context) error {
+	rows, err := tdb.Pool.Query(ctx, `
+		SELECT t.name
+		FROM unnest($1::text[]) WITH ORDINALITY AS t(name, position)
+		WHERE pg_relation_size(t.name::regclass) > 0
+		   OR EXISTS (SELECT 1 FROM pg_partition_tree(t.name::regclass) p WHERE pg_relation_size(p.relid) > 0)
+		ORDER BY t.position`, cleanedTables)
+	if err != nil {
+		return fmt.Errorf("list written tables: %w", err)
+	}
+	written, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list written tables: %w", err)
+	}
+	if len(written) == 0 {
+		return nil
+	}
+	if _, err := tdb.Pool.Exec(ctx, "TRUNCATE TABLE "+strings.Join(written, ", ")+" CASCADE"); err != nil {
+		return fmt.Errorf("clean tables: %w", err)
+	}
 	return nil
 }
 
@@ -601,26 +864,28 @@ func (tdb *TestDB) cleanPgQueTables(ctx context.Context) error {
 		return nil
 	}
 
-	if _, err := tdb.Pool.Exec(ctx, `TRUNCATE TABLE `+strings.Join(tables, ", ")+` CASCADE`); err != nil {
-		return fmt.Errorf("clean pgque tables: %w", err)
+	// A truncate locks every table it names, so a database that has seen many queues would run
+	// out of shared lock memory in one statement.
+	for chunk := range slices.Chunk(tables, pgqueTruncateChunk) {
+		if _, err := tdb.Pool.Exec(ctx, `TRUNCATE TABLE `+strings.Join(chunk, ", ")+` CASCADE`); err != nil {
+			return fmt.Errorf("clean pgque tables: %w", err)
+		}
 	}
-	return nil
+	return tdb.resetConsumers(ctx)
 }
 
-func (tdb *TestDB) Cleanup(ctx context.Context) {
-	if tdb == nil {
-		return
+// resetConsumers puts every consumer where a consumer registered now would stand: at the newest
+// tick of its queue, with no batch open. The events a consumer was reading are gone with the
+// truncate above, so a consumer that kept its position and its open batch would read nothing
+// until it finished a batch that no longer exists. A test that names its consumer after itself
+// meets that consumer again when it is repeated.
+func (tdb *TestDB) resetConsumers(ctx context.Context) error {
+	if _, err := tdb.Pool.Exec(ctx, `
+		UPDATE pgque.subscription s
+		SET sub_last_tick = latest.tick_id, sub_next_tick = NULL, sub_batch = NULL, sub_active = now()
+		FROM (SELECT tick_queue, max(tick_id) AS tick_id FROM pgque.tick GROUP BY tick_queue) latest
+		WHERE latest.tick_queue = s.sub_queue AND s.sub_last_tick IS NOT NULL`); err != nil {
+		return fmt.Errorf("reset pgque consumers: %w", err)
 	}
-
-	if tdb.Pool != nil {
-		tdb.Pool.Close()
-	}
-
-	if tdb.cleanup != nil {
-		_ = tdb.cleanup(ctx)
-	}
-
-	if tdb.Container != nil {
-		_ = tdb.Container.Terminate(ctx)
-	}
+	return nil
 }

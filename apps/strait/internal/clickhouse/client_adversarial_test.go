@@ -45,7 +45,7 @@ func TestNew_DefaultPoolSizes(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, c)
 
-	defer c.Close()
+	c.Close()
 }
 
 func TestNew_NilLogger(t *testing.T) {
@@ -57,7 +57,7 @@ func TestNew_NilLogger(t *testing.T) {
 	require.NotNil(t, c)
 	assert.NotNil(t, c.logger)
 
-	defer c.Close()
+	c.Close()
 }
 
 func TestNew_WithDatabase(t *testing.T) {
@@ -71,12 +71,12 @@ func TestNew_WithDatabase(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, c)
 
-	defer c.Close()
+	c.Close()
 }
 
 // buildConnURL adversarial inputs
 
-func TestBuildConnURL_MalformedURL(t *testing.T) {
+func TestBuildConnURL_MalformedURL_EVT230(t *testing.T) {
 	t.Parallel()
 
 	_, err := buildConnURL("://broken", "db")

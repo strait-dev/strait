@@ -13,13 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jarcoal/httpmock"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
+	"strait/internal/store"
 )
 
 // Helpers
@@ -34,9 +35,9 @@ type controllableNotificationStore struct {
 	updateFn  func(ctx context.Context, d *domain.NotificationDelivery) (bool, error)
 }
 
-func (s *controllableNotificationStore) ClaimPendingNotificationDeliveries(ctx context.Context, limit int, lease time.Duration) ([]domain.NotificationDelivery, error) {
+func (s *controllableNotificationStore) ClaimPendingNotificationDeliveries(ctx context.Context, room store.NotificationRoom, lease time.Duration) ([]domain.NotificationDelivery, error) {
 	if s.claimFn != nil {
-		return s.claimFn(ctx, limit, lease)
+		return s.claimFn(ctx, room.Total, lease)
 	}
 	return nil, nil
 }
@@ -87,7 +88,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // 1. Malformed notification payloads
 
-func TestWebhookSender_MalformedPayloads(t *testing.T) {
+func TestWebhookSender_MalformedPayloads_EVT166(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -146,7 +147,7 @@ func TestSlackSender_MalformedConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			sender := NewSlackSender(&http.Client{})
+			sender := NewSlackSender(&http.Client{}, httputil.Strict())
 			ch := &domain.NotificationChannel{
 				ID:          "ch-test",
 				ChannelType: domain.ChannelTypeSlack,
@@ -179,7 +180,7 @@ func TestDiscordSender_MalformedConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			sender := NewDiscordSender(&http.Client{})
+			sender := NewDiscordSender(&http.Client{}, httputil.Strict())
 			ch := &domain.NotificationChannel{
 				ID:          "ch-test",
 				ChannelType: domain.ChannelTypeDiscord,
@@ -240,7 +241,7 @@ func TestWebhookSender_SpecialCharacterPayloads(t *testing.T) {
 
 // 2. Delivery failures (worker errors, timeouts, partial delivery)
 
-func TestWorker_DispatchUnsupportedChannelType(t *testing.T) {
+func TestWorker_DispatchUnsupportedChannelType_EVT175(t *testing.T) {
 	t.Parallel()
 
 	var updatedDelivery *domain.NotificationDelivery
@@ -274,7 +275,7 @@ func TestWorker_DispatchUnsupportedChannelType(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
 	w.process(processCtx)
@@ -289,7 +290,7 @@ func TestWorker_DispatchUnsupportedChannelType(t *testing.T) {
 		LastError, "unsupported channel type")
 }
 
-func TestWorker_RedactsSenderURLSecretsFromLastError(t *testing.T) {
+func TestWorker_RedactsSenderURLSecretsFromLastError_EVT178(t *testing.T) {
 	t.Parallel()
 
 	var updatedDelivery *domain.NotificationDelivery
@@ -324,9 +325,9 @@ func TestWorker_RedactsSenderURLSecretsFromLastError(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeSlack, &failingSender{
-		err: fmt.Errorf("Post \"https://hooks.slack.com/services/T00/B00/secret-token\": dial tcp failed"),
+		err: errors.New("Post \"https://hooks.slack.com/services/T00/B00/secret-token\": dial tcp failed"),
 	})
 
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -350,7 +351,7 @@ func TestSlackSender_RedactsWebhookURLInTransportError(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("dial failed for %s", req.URL.String())
 	})}
-	sender := NewSlackSender(client)
+	sender := NewSlackSender(client, httputil.Strict())
 
 	err := sender.Send(context.Background(),
 		&domain.NotificationChannel{Config: json.RawMessage(`{"webhook_url":"https://hooks.slack.com/services/T00/B00/secret-token"}`)},
@@ -372,7 +373,7 @@ func TestDiscordSender_RedactsWebhookURLInTransportError(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("dial failed for %s", req.URL.String())
 	})}
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 
 	err := sender.Send(context.Background(),
 		&domain.NotificationChannel{Config: json.RawMessage(`{"webhook_url":"https://discord.com/api/webhooks/123/secret-token"}`)},
@@ -388,7 +389,7 @@ func TestDiscordSender_RedactsWebhookURLInTransportError(t *testing.T) {
 	require.Contains(t, msg, "[redacted-url]")
 }
 
-func TestWorker_DispatchChannelNotFound(t *testing.T) {
+func TestWorker_DispatchChannelNotFound_EVT173(t *testing.T) {
 	t.Parallel()
 
 	var updatedDelivery *domain.NotificationDelivery
@@ -415,7 +416,7 @@ func TestWorker_DispatchChannelNotFound(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
 	w.process(processCtx)
@@ -428,7 +429,7 @@ func TestWorker_DispatchChannelNotFound(t *testing.T) {
 	)
 }
 
-func TestWorker_DispatchSkipsDisabledChannel(t *testing.T) {
+func TestWorker_DispatchSkipsDisabledChannel_EVT174(t *testing.T) {
 	t.Parallel()
 
 	var updatedDelivery *domain.NotificationDelivery
@@ -464,7 +465,7 @@ func TestWorker_DispatchSkipsDisabledChannel(t *testing.T) {
 	}
 	sender := &recordingSender{}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, sender)
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -487,7 +488,7 @@ func TestWorker_DispatchSkipsDisabledChannel(t *testing.T) {
 		LastError, "disabled")
 }
 
-func TestWorker_DispatchSenderError_RetriesWithBackoff(t *testing.T) {
+func TestWorker_DispatchSenderError_RetriesWithBackoff_EVT176(t *testing.T) {
 	t.Parallel()
 
 	var updates []*domain.NotificationDelivery
@@ -529,7 +530,7 @@ func TestWorker_DispatchSenderError_RetriesWithBackoff(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, &failingSender{err: errors.New("connection refused")})
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -583,7 +584,7 @@ func TestWorker_DispatchSenderError_ExhaustsMaxAttempts(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, &failingSender{err: errors.New("still failing")})
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -639,7 +640,7 @@ func TestWorker_LeaseLostDuringUpdate(t *testing.T) {
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		httpmock.NewStringResponder(200, "ok"))
 
-	w := NewWorker(st, client)
+	w := NewWorker(st, client, httputil.Strict())
 	// Should not panic when lease is lost.
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -683,7 +684,7 @@ func TestWorker_UpdateClaimReturnsError(t *testing.T) {
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		httpmock.NewStringResponder(200, "ok"))
 
-	w := NewWorker(st, client)
+	w := NewWorker(st, client, httputil.Strict())
 	// Should not panic on update error.
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -699,7 +700,7 @@ func TestWorker_ClaimReturnsError(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	// Should not panic; should log and return gracefully.
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -719,7 +720,7 @@ func TestWorker_ContextCancelledDuringProcess(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	// Must not hang or panic.
 	w.process(ctx)
 }
@@ -770,7 +771,7 @@ func TestSlackSender_ConcurrentSends(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	sender := NewSlackSender(client)
+	sender := NewSlackSender(client, httputil.Strict())
 	cfg, _ := json.Marshal(slackConfig{WebhookURL: "https://hooks.slack.com/test"})
 	ch := &domain.NotificationChannel{
 		ID:          "ch-1",
@@ -805,7 +806,7 @@ func TestDiscordSender_ConcurrentSends(t *testing.T) {
 			return httpmock.NewStringResponse(204, ""), nil
 		})
 
-	sender := NewDiscordSender(client)
+	sender := NewDiscordSender(client, httputil.Strict())
 	cfg, _ := json.Marshal(discordConfig{WebhookURL: "https://discord.com/api/webhooks/test"})
 	ch := &domain.NotificationChannel{
 		ID:          "ch-1",
@@ -914,7 +915,7 @@ func TestWorker_BackoffCalculation(t *testing.T) {
 				},
 			}
 
-			w := NewWorker(st, &http.Client{})
+			w := NewWorker(st, &http.Client{}, httputil.Strict())
 			w.RegisterSender(domain.ChannelTypeWebhook, &failingSender{err: errors.New("timeout")})
 			processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer processCancel()
@@ -983,7 +984,7 @@ func TestWorker_ZeroMaxAttempts_FailsImmediately(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, &failingSender{err: errors.New("fail")})
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
@@ -1039,7 +1040,7 @@ func TestWorker_SuccessfulDelivery_SetsDeliveredAt(t *testing.T) {
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		httpmock.NewStringResponder(200, "ok"))
 
-	w := NewWorker(st, client)
+	w := NewWorker(st, client, httputil.Strict())
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
 	w.process(processCtx)
@@ -1105,7 +1106,7 @@ func TestWorker_ClaimsBatches(t *testing.T) {
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		httpmock.NewStringResponder(200, "ok"))
 
-	w := NewWorker(st, client)
+	w := NewWorker(st, client, httputil.Strict())
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer processCancel()
 	w.process(processCtx)
@@ -1114,7 +1115,7 @@ func TestWorker_ClaimsBatches(t *testing.T) {
 	defer mu.Unlock()
 
 	for _, limit := range claimedLimits {
-		assert.Equal(t, notificationClaimBatchSize, limit)
+		assert.Equal(t, notificationWorkerConcurrent, limit)
 	}
 }
 
@@ -1128,8 +1129,12 @@ func TestWorker_DispatchesClaimedDeliveriesConcurrently(t *testing.T) {
 	fastSent := make(chan struct{})
 	done := make(chan struct{})
 
+	var claimed atomic.Bool
 	st := &controllableNotificationStore{
 		claimFn: func(_ context.Context, _ int, _ time.Duration) ([]domain.NotificationDelivery, error) {
+			if claimed.Swap(true) {
+				return nil, nil
+			}
 			return []domain.NotificationDelivery{
 				{
 					ID:          "del-slow",
@@ -1164,7 +1169,7 @@ func TestWorker_DispatchesClaimedDeliveriesConcurrently(t *testing.T) {
 		},
 	}
 
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeWebhook, ChannelSenderFunc(func(_ context.Context, _ *domain.NotificationChannel, d *domain.NotificationDelivery) error {
 		switch d.ID {
 		case "del-slow":
@@ -1177,10 +1182,7 @@ func TestWorker_DispatchesClaimedDeliveriesConcurrently(t *testing.T) {
 	}))
 	concWG.Go(func() {
 		defer close(done)
-		w.dispatchBatch(context.Background(), []domain.NotificationDelivery{
-			{ID: "del-slow", ChannelID: "ch-1", ProjectID: "proj-slow", MaxAttempts: 3},
-			{ID: "del-fast", ChannelID: "ch-1", ProjectID: "proj-fast", MaxAttempts: 3},
-		})
+		w.process(context.Background())
 	})
 
 	select {
@@ -1213,16 +1215,18 @@ func TestEmailSender_XSSInPayloadFields(t *testing.T) {
 		Config: json.RawMessage(`{"to":"user@example.com"}`),
 	}
 
-	// Inject XSS via payload fields that get rendered in HTML.
+	// Payload fields are rendered into a plain-text body, never into markup.
 	payload, _ := json.Marshal(map[string]any{
-		"org_id":             `<script>alert("xss")</script>`,
-		"overage_pct":        80.0,
-		"spending_limit_usd": 100.0,
-		"current_spend_usd":  80.0,
+		"org_id":          `<script>alert("xss")</script>`,
+		"severity":        "high",
+		"spike_ratio":     3.5,
+		"today_spend":     50000.0,
+		"avg_7d_spend":    15000.0,
+		"top_contributor": "job-x",
 	})
 
 	delivery := &domain.NotificationDelivery{
-		EventType: domain.NotificationEventSpendingLimitWarning,
+		EventType: domain.NotificationEventCostAnomaly,
 		Payload:   payload,
 	}
 
@@ -1233,12 +1237,31 @@ func TestEmailSender_XSSInPayloadFields(t *testing.T) {
 	require.Len(t, mock.calls,
 		1)
 
-	assert.Equal(t, "notification.spending_limit_warning", string(mock.calls[0].Template))
-	props := transactionalPropsMap(t, mock.calls[0].Props)
-	assert.Equal(t, `<script>alert("xss")</script>`, props["orgId"])
+	assert.Equal(t, "Cost anomaly detected (high)", mock.calls[0].Subject)
+	assert.Contains(t, mock.calls[0].Text, `Organization: <script>alert("xss")</script>`)
 }
 
-func TestEmailSender_InvalidPayloadJSON(t *testing.T) {
+// The project-scoped email names a reported cost anomaly as such and holds no amounts.
+// INS-070 USE-061.
+func TestEmailSender_ReportedCostAnomaly(t *testing.T) {
+	t.Parallel()
+
+	mock := &mockNotificationEmailClient{}
+	sender := NewEmailSenderWithClient(mock, "alerts@strait.dev")
+	channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com"}`)}
+	delivery := &domain.NotificationDelivery{
+		EventType: domain.NotificationEventCostAnomaly,
+		Payload:   json.RawMessage(`{"kind":"reported_cost","project_id":"proj-1","severity":"high","is_top_contributor":true}`),
+	}
+
+	require.NoError(t, sender.Send(context.Background(), channel, delivery))
+
+	require.Len(t, mock.calls, 1)
+	assert.Equal(t, "Reported cost anomaly detected (high)", mock.calls[0].Subject)
+	assert.Contains(t, mock.calls[0].Text, "A reported cost anomaly with high severity was detected.")
+}
+
+func TestEmailSender_InvalidPayloadJSON_EVT158(t *testing.T) {
 	t.Parallel()
 
 	mock := &mockNotificationEmailClient{}
@@ -1248,7 +1271,7 @@ func TestEmailSender_InvalidPayloadJSON(t *testing.T) {
 		Config: json.RawMessage(`{"to":"user@example.com"}`),
 	}
 	delivery := &domain.NotificationDelivery{
-		EventType: domain.NotificationEventSpendingLimitWarning,
+		EventType: domain.NotificationEventCostAnomaly,
 		Payload:   json.RawMessage(`{not valid json`),
 	}
 
@@ -1259,9 +1282,8 @@ func TestEmailSender_InvalidPayloadJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, mock.calls,
 		1)
-	assert.Equal(t, "notification.generic", string(mock.calls[0].Template))
-	props := transactionalPropsMap(t, mock.calls[0].Props)
-	assert.Equal(t, "{not valid json", props["payload"])
+	assert.Equal(t, "Strait notification: "+domain.NotificationEventCostAnomaly, mock.calls[0].Subject)
+	assert.Contains(t, mock.calls[0].Text, "{not valid json")
 }
 
 func TestEmailSender_NilPayload(t *testing.T) {
@@ -1307,7 +1329,7 @@ func TestWorker_ConcurrentStartStop(t *testing.T) {
 	t.Parallel()
 
 	st := &stubNotificationStore{}
-	w := NewWorker(st, &http.Client{})
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 
 	w.Start(t.Context())
 

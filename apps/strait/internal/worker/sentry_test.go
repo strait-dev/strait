@@ -24,7 +24,7 @@ func TestWorkerSentryScopeAttachesDispatchRequestContext(t *testing.T) {
 		JobID:       "job-1",
 		ProjectID:   "proj-1",
 		Attempt:     2,
-		Status:      domain.StatusExecuting,
+		Status:      domain.RunStateRunning,
 		TriggeredBy: domain.TriggerManual,
 		CreatedBy:   "user-1",
 		Metadata: map[string]string{
@@ -99,7 +99,7 @@ func TestWorkerSentryCaptureContract(t *testing.T) {
 		JobID:       "job-1",
 		ProjectID:   "proj-1",
 		Attempt:     2,
-		Status:      domain.StatusExecuting,
+		Status:      domain.RunStateRunning,
 		TriggeredBy: domain.TriggerManual,
 		CreatedBy:   "user-1",
 		Metadata: map[string]string{
@@ -195,7 +195,7 @@ func TestAddWorkerRunBreadcrumbSkipsWorkWithoutHub(t *testing.T) {
 			JobID:         "job-1",
 			ProjectID:     "proj-1",
 			Attempt:       2,
-			Status:        domain.StatusExecuting,
+			Status:        domain.RunStateRunning,
 			ExecutionMode: domain.ExecutionModeHTTP,
 		},
 		&domain.Job{Version: 3, EnvironmentID: "env-1"},

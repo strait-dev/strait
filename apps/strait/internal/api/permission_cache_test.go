@@ -8,22 +8,22 @@ import (
 	"testing"
 	"time"
 
-	straitcache "strait/internal/cache"
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	straitcache "strait/internal/cache"
+	"strait/internal/domain"
 )
 
 func TestPermissionCache_CacheEnabled(t *testing.T) {
 	t.Parallel()
 
 	enabled := newPermissionCache(time.Minute)
-	defer enabled.Stop()
+	t.Cleanup(enabled.Stop)
 
 	disabled := newPermissionCache(0)
-	defer disabled.Stop()
+	t.Cleanup(disabled.Stop)
 
 	tests := []struct {
 		name  string
@@ -190,6 +190,27 @@ func TestStrongPermissionCache_BarrierRejectsStaleUpdate(t *testing.T) {
 	require.Contains(t, got, domain.ScopeJobsWrite)
 }
 
+// A revocation outranks whatever row version the shared cache holds, or the
+// revoked permissions would be served until they expire.
+func TestPermissionCache_RevocationOutranksCachedRowVersion(t *testing.T) {
+	t.Parallel()
+
+	registry := straitcache.NewRegistry(straitcache.RegistryConfig{Origin: "node-a"})
+	deps, cleanup := newTestRedisCacheDeps(t, registry)
+	t.Cleanup(cleanup)
+	s := &Server{permCache: newPermissionCache(time.Minute, deps)}
+	s.permCache.SetWithVersion("proj", "user", []string{domain.ScopeJobsWrite}, 1000)
+
+	t.Run("PROJ-040 access changes at once for a peer too", func(t *testing.T) {
+		t.Parallel()
+
+		s.invalidatePermissionCacheForUser(t.Context(), "proj", "user")
+
+		_, ok := newPermissionCache(time.Minute, deps).Get("proj", "user")
+		assert.False(t, ok)
+	})
+}
+
 func TestPermissionCache_ProjectInvalidationClearsRedisL2(t *testing.T) {
 	t.Parallel()
 
@@ -199,7 +220,7 @@ func TestPermissionCache_ProjectInvalidationClearsRedisL2(t *testing.T) {
 	cache := newPermissionCache(time.Minute, deps)
 	cache.Set("proj", "user-a", []string{"jobs:read"})
 	cache.Set("proj", "user-b", []string{"jobs:write"})
-	indexKey := cache.redisProjectIndexKey("proj")
+	const indexKey = "strait:cache:index:permission:proj"
 
 	members, err := deps.Redis.SMembers(t.Context(), indexKey).Result()
 	require.NoError(t, err)
@@ -226,42 +247,34 @@ func TestPermissionCache_ProjectInvalidationClearsRedisL2(t *testing.T) {
 func TestPermissionCache_ProjectKeyIndexGuards(t *testing.T) {
 	t.Parallel()
 
-	c := &permissionCache{
-		byProject: make(map[string]map[string]struct{}),
-	}
+	c := &permissionCache{stored: permissionProjectKeys{entryTTL: time.Minute}}
 
 	assert.False(t, c.canIndexProjectKey("", "key"))
 	assert.False(t, c.canIndexProjectKey("proj", ""))
 	assert.True(t, c.canIndexProjectKey("proj", "key"))
-	assert.False(t, c.canIndexRedisProject("proj"))
-	assert.False(t, c.canIndexRedisProjectKey("proj", "key"))
 
 	var nilCache *permissionCache
 	assert.False(t, nilCache.canIndexProjectKey("proj", "key"))
-	assert.False(t, nilCache.canIndexRedisProject("proj"))
-	assert.False(t, nilCache.canIndexRedisProjectKey("proj", "key"))
 }
 
 func TestPermissionCache_ProjectKeyTrackingSkipsInvalidKeys(t *testing.T) {
 	t.Parallel()
 
-	c := &permissionCache{
-		byProject: make(map[string]map[string]struct{}),
-	}
+	c := &permissionCache{stored: permissionProjectKeys{entryTTL: time.Minute}}
 
 	c.trackProjectKey(t.Context(), "", "key")
 	c.trackProjectKey(t.Context(), "proj", "")
-	require.Empty(t, c.projectKeys("proj"))
+	require.Empty(t, c.stored.of("proj"))
 
 	c.trackProjectKey(t.Context(), "proj", "key")
-	require.Equal(t, []string{"key"}, c.projectKeys("proj"))
+	require.Equal(t, []string{"key"}, c.stored.of("proj"))
 
 	c.untrackProjectKey(t.Context(), "", "key")
 	c.untrackProjectKey(t.Context(), "proj", "")
-	require.Equal(t, []string{"key"}, c.projectKeys("proj"))
+	require.Equal(t, []string{"key"}, c.stored.of("proj"))
 
 	c.untrackProjectKey(t.Context(), "proj", "key")
-	require.Empty(t, c.projectKeys("proj"))
+	require.Empty(t, c.stored.of("proj"))
 }
 
 func TestPermissionCache_IsolatesProjects(t *testing.T) {
@@ -344,7 +357,7 @@ func TestPermissionCache_EmptyPermissionsSlice(t *testing.T) {
 	c := newPermissionCache(5 * time.Second)
 	defer c.Stop()
 
-	// Set empty (non-nil) permissions — should be distinguishable from cache miss.
+	// Set empty (non-nil) permissions; should be distinguishable from cache miss.
 	c.Set("proj", "user", []string{})
 	perms, ok := c.Get("proj", "user")
 	require.True(
@@ -525,6 +538,8 @@ func TestPermissionCache_GetDoesNotBlockSet(t *testing.T) {
 }
 
 func TestPermissionCache_RefreshedBetweenRLockAndLock(t *testing.T) {
+	t.Parallel()
+
 	c := newPermissionCache(50 * time.Millisecond)
 	defer c.Stop()
 

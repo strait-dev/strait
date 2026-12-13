@@ -77,7 +77,7 @@ func newDatabaseAdmission429() *typedAPIError {
 			},
 		},
 		headers: map[string]string{
-			"Retry-After": retryAfter,
+			headerRetryAfter: retryAfter,
 		},
 	}
 }

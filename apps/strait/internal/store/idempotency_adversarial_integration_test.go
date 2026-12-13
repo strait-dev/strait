@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // TestIdempotency_SustainedHotKey_NoErrors hammers a single project_id/key
@@ -21,33 +22,22 @@ import (
 func TestIdempotency_SustainedHotKey_NoErrors(t *testing.T) {
 	ctx := context.Background()
 	cleanIdempotencyKeys(t, ctx)
-	q := mustStore(t)
-
-	if _, err := testDB.Pool.Exec(ctx, "SET lock_timeout = '500ms'"); err != nil {
-		require.Failf(t, "test failure",
-
-			"set lock_timeout: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = testDB.Pool.Exec(ctx, "RESET lock_timeout")
-	})
+	q := lockTimeoutStore(t, "500ms")
 
 	const concurrent = 32
 	const rounds = 4
-	projectID := "proj-sustain-" + newID()
+	projectID := testutil.ID("proj-sustain-" + newID())
 
 	var errs, acquired, pending int64
 	var wg conc.WaitGroup
 	for round := range rounds {
-		round := round
 		// Cycle through a small set of hot keys per round so contention is
 		// real but does not deadlock against itself across rounds.
 		keys := []string{"hot-a", "hot-b", "hot-c", "hot-d"}
 		for i := range concurrent {
-			i := i
 			wg.Go(func() {
 				key := keys[(i+round)%len(keys)]
-				status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Minute)
+				status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Minute)
 				if err != nil {
 					atomic.AddInt64(&errs, 1)
 					assert.Failf(t, "test failure",
@@ -73,7 +63,6 @@ func TestIdempotency_SustainedHotKey_NoErrors(t *testing.T) {
 			pending)
 
 	// Exactly len(keys) acquisitions; rest are pending replays.
-
 }
 
 // TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry walks the full
@@ -86,10 +75,10 @@ func TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry(t *testing.T) 
 	q := mustStore(t)
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 
-	projectID := "proj-lifecycle-" + newID()
+	projectID := testutil.ID("proj-lifecycle-" + newID())
 	key := "key-lifecycle-" + newID()
 
-	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+	status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Hour)
 	require.False(t, err !=
 
 		nil || status !=
@@ -97,13 +86,13 @@ func TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry(t *testing.T) 
 			IdempotencyAcquired,
 	)
 	require.NoError(t, q.CompleteIdempotencyKey(
-		ctx, projectID,
+		ctx, scopedProject(projectID),
 		key, 200,
 		nil, []byte(`"phase1"`)))
 
 	// Replay should see completed. JSONB stores quoted-string scalars with no
 	// extra whitespace, so an exact match is safe here.
-	status, _, _, body, err := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
+	status, _, _, body, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Hour)
 	require.False(t, err !=
 
 		nil || status !=
@@ -125,8 +114,8 @@ func TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry(t *testing.T) 
 	var wg conc.WaitGroup
 	for range concurrent {
 		wg.Go(func() {
-			s, _, _, _, e := q.TryAcquireIdempotencyKey(ctx, projectID, key, time.Hour)
-			assert.Nil(t, e)
+			s, _, _, _, e := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Hour)
+			require.NoError(t, e)
 
 			switch s {
 			case store.IdempotencyAcquired:
@@ -141,5 +130,4 @@ func TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry(t *testing.T) 
 	require.EqualValues(t, concurrent-
 		1,
 		pending)
-
 }

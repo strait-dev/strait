@@ -9,84 +9,87 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // activeRunReadMock implements activeRunMutationStore plus runTokenStateGetter.
 // It returns ErrRunConflict from every ForActiveRun method so the SDK guard
 // branches into revalidateRunTokenState, which then surfaces 410 (terminal)
-// or 401 (stale attempt) based on the configured token state.
+// or 409 (superseded claim) based on the configured token state.
 type activeRunReadMock struct {
 	*APIStoreMock
-	tokenStatus  domain.RunStatus
+
+	tokenStatus  domain.RunStateName
 	tokenAttempt int
 }
 
-func (m *activeRunReadMock) GetRunTokenState(_ context.Context, _ string) (domain.RunStatus, int, string, error) {
-	return m.tokenStatus, m.tokenAttempt, "proj-1", nil
+var _ activeRunMutationStore = (*activeRunReadMock)(nil)
+
+func (m *activeRunReadMock) GetRunTokenState(_ context.Context, _ string) (store.RunTokenState, error) {
+	return fakeRunTokenState(m.tokenStatus, m.tokenAttempt, "proj-1", nil)
 }
 
-func (m *activeRunReadMock) EnsureRunActiveForAttempt(context.Context, string, int) error {
+func (m *activeRunReadMock) EnsureRunActiveForAttempt(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) InsertEventForActiveRun(context.Context, *domain.RunEvent, int) error {
+func (m *activeRunReadMock) InsertEventForActiveRun(context.Context, store.ProjectScope, *domain.RunEvent, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpdateRunMetadataForActiveRun(context.Context, string, map[string]string, int) error {
+func (m *activeRunReadMock) UpdateRunMetadataForActiveRun(context.Context, store.ProjectScope, string, map[string]string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpdateHeartbeatForActiveRun(context.Context, string, int) error {
+func (m *activeRunReadMock) UpdateHeartbeatForActiveRun(context.Context, store.ProjectScope, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) CreateRunCheckpointForActiveRun(context.Context, *domain.RunCheckpoint, int) error {
+func (m *activeRunReadMock) CreateRunCheckpointForActiveRun(context.Context, store.ProjectScope, *domain.RunCheckpoint, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpsertRunStateForActiveRun(context.Context, *domain.RunState, int) error {
+func (m *activeRunReadMock) UpsertRunStateForActiveRun(context.Context, store.ProjectScope, *domain.RunState, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) GetRunStateForActiveRun(context.Context, string, string, int) (*domain.RunState, error) {
+func (m *activeRunReadMock) GetRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) (*domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) ListRunStateForActiveRun(context.Context, string, int) ([]domain.RunState, error) {
+func (m *activeRunReadMock) ListRunStateForActiveRun(context.Context, store.ProjectScope, string, int) ([]domain.RunState, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) DeleteRunStateForActiveRun(context.Context, string, string, int) error {
+func (m *activeRunReadMock) DeleteRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpsertRunOutputForActiveRun(context.Context, *domain.RunOutput, int) error {
+func (m *activeRunReadMock) UpsertRunOutputForActiveRun(context.Context, store.ProjectScope, *domain.RunOutput, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpsertJobMemoryWithQuotaForActiveRun(context.Context, string, *domain.JobMemory, int, int, int) error {
+func (m *activeRunReadMock) UpsertJobMemoryWithQuotaForActiveRun(context.Context, store.ProjectScope, string, *domain.JobMemory, int, int, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) GetJobMemoryForActiveRun(context.Context, string, string, string, int) (*domain.JobMemory, error) {
+func (m *activeRunReadMock) GetJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) (*domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) ListJobMemoryForActiveRun(context.Context, string, string, int) ([]domain.JobMemory, error) {
+func (m *activeRunReadMock) ListJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, int) ([]domain.JobMemory, error) {
 	return nil, store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) DeleteJobMemoryForActiveRun(context.Context, string, string, string, int) error {
+func (m *activeRunReadMock) DeleteJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) error {
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) CreateRunResourceSnapshotForActiveRun(context.Context, *domain.RunResourceSnapshot, int) error {
+func (m *activeRunReadMock) CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error {
 	return store.ErrRunConflict
 }
 
@@ -94,7 +97,7 @@ func (m *activeRunReadMock) CreateRunIterationForActiveRun(context.Context, *dom
 	return store.ErrRunConflict
 }
 
-func (m *activeRunReadMock) UpdateRunStatusForActiveRun(context.Context, string, domain.RunStatus, domain.RunStatus, map[string]any, int) error {
+func (m *activeRunReadMock) UpdateRunStatusForActiveRunScoped(context.Context, store.ProjectScope, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error {
 	return store.ErrRunConflict
 }
 
@@ -104,7 +107,7 @@ func sdkCtxForRun(runID string, attempt int) context.Context {
 	return ctx
 }
 
-func TestTenantIso_ListRunState_RejectsCrossProject(t *testing.T) {
+func TestTenantIso_ListRunState_RejectsCrossProject_ACC090(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
@@ -154,11 +157,11 @@ func TestTenantIso_ListRunState_RejectsCrossEnv(t *testing.T) {
 			StatusNotFound))
 }
 
-func TestTenantIso_SDKGetState_RejectsTerminalRun(t *testing.T) {
+func TestTenantIso_SDKGetState_RejectsTerminalRun_ACC088(t *testing.T) {
 	t.Parallel()
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{},
-		tokenStatus:  domain.StatusCompleted,
+		tokenStatus:  domain.RunStateCompleted,
 		tokenAttempt: 1,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -175,7 +178,7 @@ func TestTenantIso_SDKListState_RejectsTerminalRun(t *testing.T) {
 	t.Parallel()
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{},
-		tokenStatus:  domain.StatusFailed,
+		tokenStatus:  domain.RunStateFailed,
 		tokenAttempt: 1,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -196,7 +199,7 @@ func TestTenantIso_SDKGetMemory_RejectsTerminalRun(t *testing.T) {
 				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1"}, nil
 			},
 		},
-		tokenStatus:  domain.StatusCanceled,
+		tokenStatus:  domain.RunStateCanceled,
 		tokenAttempt: 1,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -217,7 +220,7 @@ func TestTenantIso_SDKListMemory_RejectsTerminalRun(t *testing.T) {
 				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1"}, nil
 			},
 		},
-		tokenStatus:  domain.StatusTimedOut,
+		tokenStatus:  domain.RunStateTimedOut,
 		tokenAttempt: 1,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -235,10 +238,10 @@ func TestTenantIso_SDKComplete_RejectsStaleAttempt(t *testing.T) {
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting, Attempt: 2}, nil
+				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 2}, nil
 			},
 		},
-		tokenStatus:  domain.StatusExecuting,
+		tokenStatus:  domain.RunStateRunning,
 		tokenAttempt: 2,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -248,7 +251,7 @@ func TestTenantIso_SDKComplete_RejectsStaleAttempt(t *testing.T) {
 	require.Error(t, err)
 	require.True(
 		t, isHumaStatusError(err, http.
-			StatusUnauthorized),
+			StatusConflict),
 	)
 }
 
@@ -257,10 +260,10 @@ func TestTenantIso_SDKFail_RejectsStaleAttempt(t *testing.T) {
 	ms := &activeRunReadMock{
 		APIStoreMock: &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting, Attempt: 2}, nil
+				return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 2}, nil
 			},
 		},
-		tokenStatus:  domain.StatusExecuting,
+		tokenStatus:  domain.RunStateRunning,
 		tokenAttempt: 2,
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -270,7 +273,7 @@ func TestTenantIso_SDKFail_RejectsStaleAttempt(t *testing.T) {
 	require.Error(t, err)
 	require.True(
 		t, isHumaStatusError(err, http.
-			StatusUnauthorized),
+			StatusConflict),
 	)
 }
 
@@ -297,9 +300,9 @@ func TestTenantIso_SDKAuth_FallbackAttemptDoesNotBypass(t *testing.T) {
 	// outer noRunTokenStateStore promotes only APIStore methods, leaving
 	// GetRunTokenState behind on the embedded mock and unreachable through
 	// the wrapper.
-	store := &noRunTokenStateStore{APIStore: &APIStoreMock{}}
-	srv := NewServer(ServerDeps{Config: cfg, Store: store, Queue: &mockQueue{}})
-	t.Cleanup(srv.Close)
+	ms := &noRunTokenStateStore{APIStore: &APIStoreMock{}}
+	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
+	closeOnCleanup(t, srv)
 
 	var called atomic.Bool
 	handler := srv.runTokenAuth(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {

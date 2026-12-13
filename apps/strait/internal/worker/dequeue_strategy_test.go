@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -8,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // mockStrategyQueue tracks which dequeue method was called.
@@ -35,6 +36,7 @@ func (m *mockStrategyQueue) Enqueue(context.Context, *domain.JobRun) error { ret
 func (m *mockStrategyQueue) EnqueueInTx(context.Context, store.DBTX, *domain.JobRun) error {
 	return nil
 }
+
 func (m *mockStrategyQueue) EnqueueBatch(context.Context, []*domain.JobRun) (int64, error) {
 	return 0, nil
 }
@@ -43,18 +45,18 @@ func (m *mockStrategyQueue) DequeueN(_ context.Context, _ int) ([]domain.JobRun,
 	m.dequeueNCalled.Add(1)
 	return m.dequeueNRuns, nil
 }
+
 func (m *mockStrategyQueue) DequeueNByProject(_ context.Context, _ int, _ string) ([]domain.JobRun, error) {
 	m.dequeueNByProject.Add(1)
 	return nil, nil
 }
+
 func (m *mockStrategyQueue) DequeueNForWorkerQueues(_ context.Context, n int, queues []domain.WorkerQueueRef) ([]domain.JobRun, error) {
 	m.workerQueueCalled.Add(1)
 	m.workerQueueN.Store(int32(n))
 	m.workerQueueInputs = queues
-	if m.workerErr != nil {
-		return nil, m.workerErr
-	}
-	return m.workerRuns[:min(n, len(m.workerRuns))], nil
+	// Like the real queue, a scan that fails on a later route returns what it claimed.
+	return m.workerRuns[:min(n, len(m.workerRuns))], m.workerErr
 }
 
 type staticStrategySnapshotter struct {
@@ -85,10 +87,11 @@ func TestPoll_DequeueUsesQueueDequeueN(t *testing.T) {
 	t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         p,
-		Queue:        q,
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          p,
+		Queue:         q,
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
 	})
 
 	exec.poll(context.Background())
@@ -106,11 +109,12 @@ func TestPoll_PartitionsOverrideAutoSelect(t *testing.T) {
 	t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         p,
-		Queue:        q,
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
-		Partitions:   []string{"proj-1"},
+		JWTSigningKey: testRunTokenKey,
+		Pool:          p,
+		Queue:         q,
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
+		Partitions:    []string{"proj-1"},
 	})
 
 	exec.poll(context.Background())
@@ -228,4 +232,77 @@ func TestDequeueRuns_CapsWorkerPassToAvailableWorkerSlots(t *testing.T) {
 	require.Len(t, runs, 2)
 	require.Equal(t, 2, requested)
 	require.EqualValues(t, 2, q.workerQueueN.Load())
+}
+
+// A claim is committed when its call returns it, so a later failure of the same poll must not
+// drop it: nothing else would run it before lease recovery.
+func TestDequeueRuns_LaterClaimFailureKeepsWhatWasClaimed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RUNS-197 worker route failure keeps the earlier routes' claims", func(t *testing.T) {
+		t.Parallel()
+		q := &mockStrategyQueue{
+			workerRuns: []domain.JobRun{{ID: "worker-1"}},
+			workerErr:  errors.New("second route unavailable"),
+		}
+		exec := &Executor{
+			queue:  q,
+			logger: slog.Default(),
+			queueSnapshotter: staticStrategySnapshotter{
+				queues: []domain.WorkerQueueRef{{ProjectID: "proj-1", QueueName: "default"}},
+			},
+		}
+
+		runs, _, err := exec.dequeueRuns(context.Background(), 3)
+		require.NoError(t, err)
+		require.Equal(t, []domain.JobRun{{ID: "worker-1"}}, runs)
+	})
+
+	t.Run("RUNS-197 project partition failure keeps the earlier partitions' claims", func(t *testing.T) {
+		t.Parallel()
+		q := &mockExecQueue{
+			dequeueNByProjectFn: func(_ context.Context, _ int, projectID string) ([]domain.JobRun, error) {
+				if projectID == "proj-2" {
+					return nil, errors.New("partition unavailable")
+				}
+				return []domain.JobRun{{ID: "run-1"}}, nil
+			},
+		}
+		exec := &Executor{queue: q, logger: slog.Default(), partitionCycle: []string{"proj-1", "proj-2"}}
+
+		runs, _, err := exec.dequeueRuns(context.Background(), 3)
+		require.NoError(t, err)
+		require.Equal(t, []domain.JobRun{{ID: "run-1"}}, runs)
+	})
+}
+
+// An api process runs an executor only for the workers connected to it, so it
+// must never take HTTP runs, with or without partitions.
+func TestWRK171_WorkerQueuesOnlyClaimsNoOtherRuns(t *testing.T) {
+	t.Parallel()
+
+	for name, partitions := range map[string][]string{"all projects": nil, "partitioned": {"proj-1"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := &mockStrategyQueue{dequeueNRuns: []domain.JobRun{{ID: "http-1"}}}
+			p := NewPool(4)
+			t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
+			exec := NewExecutor(ExecutorConfig{
+				JWTSigningKey:    testRunTokenKey,
+				Pool:             p,
+				Queue:            q,
+				Store:            &mockExecutorStore{},
+				PollInterval:     time.Hour,
+				Partitions:       partitions,
+				QueueSnapshotter: staticStrategySnapshotter{queues: []domain.WorkerQueueRef{{ProjectID: "proj-1", QueueName: "default"}}},
+				WorkerQueuesOnly: true,
+			})
+
+			exec.poll(context.Background())
+
+			require.EqualValues(t, 1, q.workerQueueCalled.Load())
+			require.EqualValues(t, 0, q.dequeueNCalled.Load())
+			require.EqualValues(t, 0, q.dequeueNByProject.Load())
+		})
+	}
 }

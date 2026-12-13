@@ -3,19 +3,19 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // scanForSecrets is the test-facing helper that surfaces shape hits as
 // labeled strings for easier debug output. It delegates to the production
-// scanner (auditSecretShapes + scanAndRedact) so regressions in either
+// scanner (store.SecretShapes + scanAndRedact) so regressions in either
 // the pattern set or the walker surface here.
 func scanForSecrets(value any) []string {
 	var hits []string
@@ -23,9 +23,9 @@ func scanForSecrets(value any) []string {
 	walk = func(v any) {
 		switch x := v.(type) {
 		case string:
-			for _, shape := range auditSecretShapes {
-				if shape.pattern.MatchString(x) {
-					hits = append(hits, shape.name+"="+truncateForLog(x))
+			for _, shape := range store.SecretShapes() {
+				if shape.Pattern.MatchString(x) {
+					hits = append(hits, shape.Name+"="+truncateForLog(x))
 				}
 			}
 		case map[string]any:
@@ -62,13 +62,13 @@ func TestAuditDetails_NoSecretLeakage(t *testing.T) {
 		captured []*domain.AuditEvent
 	)
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = append(captured, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -143,6 +143,8 @@ func TestAuditDetails_SecretScannerCatchesInjected(t *testing.T) {
 	// (or correctly passes the benign zero-byte case above).
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			hits := scanForSecrets(map[string]any{"leak": tc.value})
 			if tc.want == "" {
 				assert.Empty(t, hits)
@@ -163,7 +165,7 @@ func TestAuditDetails_SecretScannerCatchesInjected(t *testing.T) {
 
 	// Build the strait key case properly (40 hex chars).
 	hex := "abcdef0123456789abcdef0123456789abcdef01"
-	hits := scanForSecrets(fmt.Sprintf("strait_%s", hex))
+	hits := scanForSecrets("strait_" + hex)
 	assert.NotEmpty(t, hits)
 }
 
@@ -179,7 +181,7 @@ func TestAuditDetails_ScannerIgnoresBenign(t *testing.T) {
 		"proj_abc123",                          // project id
 		"my-job-slug",                          // slug
 		"2026-04-11T12:00:00Z",                 // timestamp
-		"abc123def456abc123def456abc123de",     // 32-char hex — not a key shape
+		"abc123def456abc123def456abc123de",     // 32-char hex, not a key shape
 		"/v1/jobs/job-123",                     // url path
 		"https://example.com/webhook",          // url
 		"user@example.com",                     // email
@@ -229,7 +231,7 @@ func TestScanAndRedact_RedactsJWT(t *testing.T) {
 		"token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456",
 	}
 	out, shapes := scanAndRedact(in)
-	m := out.(map[string]any)
+	m := mustBe[map[string]any](t, out)
 	if got, _ := m["token"].(string); got != "[redacted:jwt_like]" {
 		assert.Failf(t, "test failure",
 
@@ -250,7 +252,7 @@ func TestScanAndRedact_RedactsPEM(t *testing.T) {
 		"note": "leaked key: -----BEGIN RSA PRIVATE KEY-----\nfoo\n-----END RSA PRIVATE KEY-----",
 	}
 	out, shapes := scanAndRedact(in)
-	m := out.(map[string]any)
+	m := mustBe[map[string]any](t, out)
 	got, _ := m["note"].(string)
 	assert.NotEqual(t, in["note"],
 		got)
@@ -277,9 +279,9 @@ func TestScanAndRedact_RedactsNestedWithoutMutatingInput(t *testing.T) {
 		shapes[0] !=
 			"bearer_token",
 	)
-	require.Equal(t, secret, in["meta"].(map[string]any)["nested"].([]any)[1])
+	require.Equal(t, secret, mustBe[[]any](t, mustBe[map[string]any](t, in["meta"])["nested"])[1])
 
-	got := out.(map[string]any)["meta"].(map[string]any)["nested"].([]any)[1]
+	got := mustBe[[]any](t, mustBe[map[string]any](t, mustBe[map[string]any](t, out)["meta"])["nested"])[1]
 	require.Equal(t, "[redacted:bearer_token]",
 
 		got)
@@ -346,7 +348,7 @@ func TestMarshalAndCapDetails_EmitsRedactedMetric(t *testing.T) {
 	// (bearer_token, stripe_secret_key).
 	wantShapes := map[string]bool{"bearer_token": true, "stripe_secret_key": true}
 	for _, sh := range shapes {
-		delete(wantShapes, sh.(string))
+		delete(wantShapes, mustBe[string](t, sh))
 	}
 	assert.Empty(t, wantShapes)
 }

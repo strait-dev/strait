@@ -62,7 +62,7 @@ var orderingExempt = map[string]string{
 	"handleSkipWorkflowStep":          "callback-based, store call is inside callback",
 	"handleForceCompleteWorkflowStep": "callback-based, store call is inside callback",
 	"handleRetryWorkflowStep":         "callback-based, store call is inside callback",
-	"handleReplayWorkflowSubtree":     "iterates UpdateStepRunStatus",
+	"handleReplayWorkflowSubtree":     "callback-based, store call is inside callback",
 	"handleCompensateWorkflowRun":     "load-mutate-reload pattern",
 
 	// Job pause/resume: we call GetJob first, then PauseJob, then GetJob
@@ -94,7 +94,7 @@ var orderingExempt = map[string]string{
 
 	// Canary, workflow policy: Get before mutation.
 	"handleUpdateCanaryDeployment":   "Get before UpdateCanaryDeploymentTraffic",
-	"handleRollbackCanaryDeployment": "Get before UpdateCanaryDeploymentTraffic",
+	"handleRollbackCanaryDeployment": "Get before CompleteCanaryDeployment",
 
 	// Webhooks: test / replay both do reads first.
 	"handleTestWebhook":           "sends HTTP request; store write is irrelevant",
@@ -119,7 +119,27 @@ var orderingExempt = map[string]string{
 	"handleExportUsage":       "stream-based",
 }
 
-// mutationMethodPrefixes is the set of method-name prefixes on s.store that
+// isServerStore reports whether e is the server's store: s.store, or one of the
+// area accessors over it, such as s.jobStore().
+func isServerStore(e ast.Expr) bool {
+	accessor := false
+	if call, ok := e.(*ast.CallExpr); ok {
+		e, accessor = call.Fun, true
+	}
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	if ident, ok := sel.X.(*ast.Ident); !ok || ident.Name != "s" {
+		return false
+	}
+	if accessor {
+		return strings.HasSuffix(sel.Sel.Name, "Store")
+	}
+	return sel.Sel.Name == "store"
+}
+
+// mutationMethodPrefixes is the set of method-name prefixes on the store that
 // count as a mutation. The ordering check asserts the first such call on the
 // store in a handler textually precedes the emit call.
 var mutationMethodPrefixes = []string{
@@ -141,7 +161,7 @@ func isStoreMutation(name string) bool {
 
 // TestAuditEmitOrdering_AfterMutation asserts that in every mutation
 // handler, the first call to emitAuditEvent / emitAuditEventAsync appears
-// textually after the first call to s.store.<Mutation>. This catches
+// textually after the first mutation of the server's store. This catches
 // regressions where someone moves the emit line above the store call.
 func TestAuditEmitOrdering_AfterMutation(t *testing.T) {
 	t.Parallel()
@@ -161,6 +181,7 @@ func TestAuditEmitOrdering_AfterMutation(t *testing.T) {
 		reason  string
 	}
 	var violations []violation
+	ordered := 0
 
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -207,15 +228,9 @@ func TestAuditEmitOrdering_AfterMutation(t *testing.T) {
 					}
 					return true
 				}
-				// s.store.<Mutation>() call.
-				if inner, ok := sel.X.(*ast.SelectorExpr); ok {
-					if ident, ok := inner.X.(*ast.Ident); ok && ident.Name == "s" && inner.Sel.Name == "store" {
-						if isStoreMutation(sel.Sel.Name) {
-							if firstStorePos == token.NoPos {
-								firstStorePos = call.Pos()
-							}
-						}
-					}
+				// A mutation of the store.
+				if isServerStore(sel.X) && isStoreMutation(sel.Sel.Name) && firstStorePos == token.NoPos {
+					firstStorePos = call.Pos()
 				}
 				return true
 			})
@@ -226,6 +241,7 @@ func TestAuditEmitOrdering_AfterMutation(t *testing.T) {
 			if firstStorePos == token.NoPos {
 				continue // handler emits but does no store mutation; skip
 			}
+			ordered++
 			if firstEmitPos < firstStorePos {
 				pos := fset.Position(firstEmitPos)
 				violations = append(violations, violation{
@@ -238,6 +254,7 @@ func TestAuditEmitOrdering_AfterMutation(t *testing.T) {
 		}
 	}
 
+	require.Positive(t, ordered, "no handler was found to both mutate the store and emit: the matcher is stale")
 	if len(violations) == 0 {
 		return
 	}
@@ -258,7 +275,7 @@ func TestAuditEmitOrdering_AfterMutation(t *testing.T) {
 		b.WriteString(itoa(v.line))
 		b.WriteString("  ")
 		b.WriteString(v.handler)
-		b.WriteString(" — ")
+		b.WriteString(": ")
 		b.WriteString(v.reason)
 		b.WriteString("\n")
 	}

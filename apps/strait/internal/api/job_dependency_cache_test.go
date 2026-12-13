@@ -3,21 +3,24 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/store"
 )
 
 func TestJobDependencyCache_CacheEnabled(t *testing.T) {
 	t.Parallel()
 
 	enabled := newJobDependencyCache(time.Minute)
-	defer enabled.Stop()
+	t.Cleanup(enabled.Stop)
 
 	tests := []struct {
 		name  string
@@ -332,7 +335,46 @@ func TestJobDependenciesCacheVersion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			require.Equal(t, tt.want, jobDependenciesCacheVersion(tt.deps))
 		})
 	}
+}
+
+// openRequestTx is a transaction that has not ended.
+type openRequestTx struct{ pgx.Tx }
+
+func TestJobDependencyCache_RefreshJobWaitsForTheCommit(t *testing.T) {
+	t.Parallel()
+
+	version := func(v int64) func(context.Context, jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
+		return func(context.Context, jobDepsCacheKey) (straitcache.Versioned[[]domain.JobDependency], error) {
+			return straitcache.Versioned[[]domain.JobDependency]{
+				Value: []domain.JobDependency{{ID: "dep-" + strconv.FormatInt(v, 10), CacheVersion: v}}, Version: v,
+			}, nil
+		}
+	}
+	key := jobDepsCacheKey{JobID: "job-changed", Limit: defaultPageLimit + 1}
+	deps, cleanup := newTestRedisCacheDeps(t, nil)
+	defer cleanup()
+	cache := newJobDependencyCache(time.Minute, deps)
+	cached := func() string {
+		got, err := cache.List(t.Context(), key, version(1))
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		return got[0].ID
+	}
+	require.Equal(t, "dep-1", cached())
+
+	// A change that rolls back reports no end, so its list is never cached.
+	rolledBack, _ := store.ContextWithTxEnd(t.Context(), openRequestTx{})
+	cache.RefreshJob(rolledBack, key.JobID, version(2))
+	require.Equal(t, "dep-1", cached(), "a list that was not committed reached the cache")
+
+	committed, end := store.ContextWithTxEnd(t.Context(), openRequestTx{})
+	cache.RefreshJob(committed, key.JobID, version(3))
+	require.Equal(t, "dep-1", cached(), "the list was cached before the commit")
+	end.Committed(t.Context())
+	require.Equal(t, "dep-3", cached())
 }

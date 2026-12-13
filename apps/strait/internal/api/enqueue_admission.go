@@ -1,0 +1,129 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
+)
+
+// enqueueAdmitter takes a project's enqueue token on its own, outside any
+// transaction of the request.
+type enqueueAdmitter interface {
+	AdmitEnqueue(ctx context.Context, projectID string) error
+}
+
+// leasePreparer tops up a project's rate limit lease with no transaction held.
+type leasePreparer interface {
+	PrepareLeases(ctx context.Context, projectIDs []string)
+}
+
+// What follows the id in the path of a request that creates runs.
+const (
+	triggerAction     = "trigger"
+	bulkTriggerAction = "trigger/bulk"
+)
+
+// isWorkflowTriggerRequest reports whether r triggers a workflow, which creates the runs of its
+// first steps in the request's transaction.
+func isWorkflowTriggerRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/v1/workflows/")
+	if !ok {
+		return false
+	}
+	workflowID, tail, ok := strings.Cut(rest, "/")
+	return ok && workflowID != "" && tail == triggerAction
+}
+
+// prepareLeaseBeforeTx tops up the project's rate limit lease for a request that triggers a
+// workflow, before the request begins its transaction. The request then spends tokens from the
+// process lease and takes none from the bucket row, which it would otherwise lock until it commits
+// while every other trigger of the project waits for the row and holds a connection meanwhile.
+//
+// Nothing is spent and nothing is refused here: the tokens stay the project's, in memory, and the
+// enqueue in the transaction still asks the bucket when the lease is empty. A caller without the
+// permission to trigger prepares nothing.
+func (s *Server) prepareLeaseBeforeTx(r *http.Request, projectID string) {
+	ctx := r.Context()
+	if s.leasePreparer == nil || !isWorkflowTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
+		return
+	}
+	prepareCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)
+	defer cancel()
+	s.leasePreparer.PrepareLeases(prepareCtx, []string{projectID})
+}
+
+// isSingleTriggerRequest reports whether r triggers one run of a job.
+func isSingleTriggerRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/v1/jobs/")
+	if !ok {
+		return false
+	}
+	jobID, tail, ok := strings.Cut(rest, "/")
+	return ok && jobID != "" && tail == triggerAction
+}
+
+// admitEnqueueBeforeTx takes the project's enqueue token for a request that
+// triggers one run, before the request begins its transaction. It returns the
+// context to run the request with, and false when it already answered.
+//
+// The token is taken in a statement of its own: the bucket row is locked for
+// that statement, not until the request commits, so triggers of one project do
+// not queue on the row while each holds a connection of the pool. With a lease
+// in the process most triggers take no statement at all. The request holds no
+// connection while it waits for a refill, and holds one at a time afterwards.
+//
+// A caller without the permission to trigger takes nothing: the request goes on
+// to be refused, and a key that may not trigger cannot spend the bucket of a
+// project that may. A token the request does not spend is not given back.
+func (s *Server) admitEnqueueBeforeTx(w http.ResponseWriter, r *http.Request, projectID string) (context.Context, bool) {
+	ctx := r.Context()
+	if s.enqueueAdmitter == nil || !isSingleTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
+		return ctx, true
+	}
+	admitCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)
+	err := s.enqueueAdmitter.AdmitEnqueue(admitCtx, projectID)
+	cancel()
+	if err == nil {
+		s.recordEnqueueAdmission(ctx, "admitted")
+		return queue.WithAdmittedEnqueue(ctx, projectID, 1), true
+	}
+	if apiErr := enqueueAPIError(err); apiErr != nil {
+		if typed, ok := errors.AsType[*typedAPIError](apiErr); ok {
+			s.recordEnqueueAdmission(ctx, "throttled")
+			for key, value := range typed.headers {
+				w.Header().Set(key, value)
+			}
+			respondError(w, r, typed.status, typed.apiError)
+			return ctx, false
+		}
+	}
+	s.recordEnqueueAdmission(ctx, fieldError)
+	if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
+		slog.Info("retryable enqueue admission failure", fieldProjectID, projectID, fieldError, err)
+		respondDatabaseAdmission429(w, r)
+		return ctx, false
+	}
+	respondServerError(w, r, "failed to admit the trigger", err)
+	return ctx, false
+}
+
+func (s *Server) recordEnqueueAdmission(ctx context.Context, outcome string) {
+	if s.enqueueAdmissions != nil {
+		s.enqueueAdmissions.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+	}
+}

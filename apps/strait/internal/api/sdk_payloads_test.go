@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestSDKPayloadMarshalers(t *testing.T) {
@@ -27,14 +27,6 @@ func TestSDKPayloadMarshalers(t *testing.T) {
 	oomRisk, err := marshalSDKOOMRiskData(920, 1000)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"memory_mb":920,"memory_limit_mb":1000,"usage_percent":92}`, string(oomRisk))
-
-	status, err := marshalSDKStatusChangePayload("run-1", "executing", "completed", ts)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"executing","to":"completed","timestamp":"2026-06-07T12:00:00Z"}`, string(status))
-
-	failed, err := marshalSDKFailedStatusChangePayload("run-1", "executing", "failed", "boom", ts)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"executing","to":"failed","error":"boom","timestamp":"2026-06-07T12:00:00Z"}`, string(failed))
 
 	event, err := marshalSDKRunEventPayload(domain.EventLog, "run-1", "info", "hello", json.RawMessage(`{"ok":true}`), ts)
 	require.NoError(t, err)
@@ -57,15 +49,6 @@ func TestSDKProgressDataOmitsEmptyOptionalFields(t *testing.T) {
 	require.JSONEq(t, `{"percent":42.5}`, string(payload))
 }
 
-func TestSDKStatusChangePayloadPreservesNanosecondTimestamp(t *testing.T) {
-	t.Parallel()
-
-	ts := time.Date(2026, 6, 7, 12, 0, 0, 123456789, time.UTC)
-	payload, err := marshalSDKStatusChangePayload("run-1", "executing", "completed", ts)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"type":"status_change","run_id":"run-1","from":"executing","to":"completed","timestamp":"2026-06-07T12:00:00.123456789Z"}`, string(payload))
-}
-
 func TestSDKPayloadMarshalersEscapeEventFields(t *testing.T) {
 	t.Parallel()
 
@@ -74,10 +57,6 @@ func TestSDKPayloadMarshalersEscapeEventFields(t *testing.T) {
 	stream, err := marshalSDKStreamChunkPayload("hello \"\\\n<&>", "std<err>", true, ts)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"type":"stream_chunk","chunk":"hello \"\\\n<&>","stream_id":"std<err>","done":true,"timestamp":"2026-06-07T12:00:00.123456789-03:00"}`, string(stream))
-
-	status, err := marshalSDKFailedStatusChangePayload("run-\"1", "executing\n", "failed\\", "boom <&>", ts)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"type":"status_change","run_id":"run-\"1","from":"executing\n","to":"failed\\","error":"boom <&>","timestamp":"2026-06-07T12:00:00.123456789-03:00"}`, string(status))
 
 	event, err := marshalSDKRunEventPayload(domain.EventLog, "run-\"1", "info\n", "hello <&>", json.RawMessage(`[1,2,3]`), ts)
 	require.NoError(t, err)
@@ -162,32 +141,6 @@ func BenchmarkSDKPayloadMarshalers(b *testing.B) {
 			}
 			if len(payload) == 0 {
 				b.Fatal("marshalSDKOOMRiskData() returned empty payload")
-			}
-		}
-	})
-
-	b.Run("status_completed", func(b *testing.B) {
-		b.ReportAllocs()
-		for range b.N {
-			payload, err := marshalSDKStatusChangePayload("run-1", "executing", "completed", ts)
-			if err != nil {
-				b.Fatalf("marshalSDKStatusChangePayload() error = %v", err)
-			}
-			if len(payload) == 0 {
-				b.Fatal("marshalSDKStatusChangePayload() returned empty payload")
-			}
-		}
-	})
-
-	b.Run("status_failed", func(b *testing.B) {
-		b.ReportAllocs()
-		for range b.N {
-			payload, err := marshalSDKFailedStatusChangePayload("run-1", "executing", "failed", "boom", ts)
-			if err != nil {
-				b.Fatalf("marshalSDKFailedStatusChangePayload() error = %v", err)
-			}
-			if len(payload) == 0 {
-				b.Fatal("marshalSDKFailedStatusChangePayload() returned empty payload")
 			}
 		}
 	})

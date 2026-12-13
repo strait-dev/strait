@@ -11,10 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSSRF_AdversarialBypass is a comprehensive adversarial test that tries every
+// TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044 is a comprehensive adversarial test that tries every
 // known SSRF bypass technique against ValidateExternalURL. Each subtest represents
 // a real-world attack vector. If any of these pass (return nil), we have a bypass.
-func TestSSRF_AdversarialBypass(t *testing.T) {
+//
+//nolint:paralleltest // changes the package variable lookupHost
+func TestSSRF_AdversarialBypass_DISP021_DISP034_DISP040_DISP042_DISP043_DISP044(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
@@ -73,10 +75,14 @@ func TestSSRF_AdversarialBypass(t *testing.T) {
 		{"ipv6 compat v4 loopback", "http://[::127.0.0.1]/"},
 		{"ipv6 full zeros loopback", "http://[0000:0000:0000:0000:0000:0000:0000:0001]/"},
 
-		// === NAT64 well-known prefix (RFC 6052) — embedded IPv4 in low 32 bits ===
+		// === NAT64 well-known prefix (RFC 6052): embedded IPv4 in low 32 bits ===
 		// In NAT64/DNS64 deployments (AWS IPv6-only subnets, IPv6-mostly
 		// Kubernetes) an attacker hostname can resolve to these and reach
 		// IMDS, loopback, or RFC1918 ranges through the synthesized IPv6.
+		{"EVT-283 ipv4-translated imds", "http://[::ffff:0:a9fe:a9fe]/"},
+		{"EVT-283 ipv4-translated loopback", "http://[::ffff:0:7f00:1]/"},
+		{"EVT-283 ipv4-translated rfc1918", "http://[::ffff:0:10.0.0.1]/"},
+		{"EVT-283 ipv4-translated public-but-prefix-blocked", "http://[::ffff:0:8.8.8.8]/"},
 		{"nat64 imds", "http://[64:ff9b::a9fe:a9fe]/"},
 		{"nat64 loopback", "http://[64:ff9b::7f00:1]/"},
 		{"nat64 rfc1918 10.x", "http://[64:ff9b::a00:1]/"},
@@ -92,7 +98,7 @@ func TestSSRF_AdversarialBypass(t *testing.T) {
 		{"nat64 local-use rfc1918", "http://[64:ff9b:1::a00:1]/"},
 		{"nat64 local-use block elsewhere", "http://[64:ff9b:1:2:3:4:5:6]/"},
 
-		// === 6to4 (RFC 3056) — embedded IPv4 in bytes 2..6 ===
+		// === 6to4 (RFC 3056): embedded IPv4 in bytes 2..6 ===
 		{"6to4 loopback", "http://[2002:7f00:1::]/"},
 		{"6to4 rfc1918 10.x", "http://[2002:a00:1::]/"},
 		{"6to4 rfc1918 172.16", "http://[2002:ac10:1::]/"},
@@ -156,19 +162,21 @@ func TestSSRF_AdversarialBypass(t *testing.T) {
 
 	for _, att := range attacks {
 		t.Run(att.name, func(t *testing.T) {
-			err := ValidateExternalURL(att.url)
+			err := validateStrict(att.url)
 			assert.Error(t, err, "SSRF BYPASS: %q was accepted", att.url)
 		})
 	}
 }
 
-// TestSSRF_ValidURLsAccepted ensures we do not break legitimate external URLs.
-func TestSSRF_ValidURLsAccepted(t *testing.T) {
+// TestSSRF_ValidURLsAccepted_DISP032_DISP046 ensures we do not break legitimate external URLs.
+//
+//nolint:paralleltest // changes the package variable lookupHost
+func TestSSRF_ValidURLsAccepted_DISP032_DISP046(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
 
-	lookupHost = func(host string) ([]string, error) {
+	lookupHost = func(_ string) ([]string, error) {
 		// All test hostnames resolve to public IPs.
 		return []string{"93.184.216.34"}, nil
 	}
@@ -190,13 +198,13 @@ func TestSSRF_ValidURLsAccepted(t *testing.T) {
 
 	for _, u := range validURLs {
 		t.Run(u, func(t *testing.T) {
-			assert.NoError(t, ValidateExternalURL(u), "valid URL %q was rejected", u)
+			assert.NoError(t, validateStrict(u), "valid URL %q was rejected", u)
 		})
 	}
 }
 
-// TestSSRF_BoundaryIPs tests IPs at the exact boundaries of private ranges.
-func TestSSRF_BoundaryIPs(t *testing.T) {
+// TestSSRF_BoundaryIPs_DISP028_DISP031 tests IPs at the exact boundaries of private ranges.
+func TestSSRF_BoundaryIPs_DISP028_DISP031(t *testing.T) {
 	t.Parallel()
 
 	type boundaryTest struct {
@@ -340,11 +348,11 @@ func TestSSRF_NonStandardIPDetection(t *testing.T) {
 	}
 }
 
-// FuzzValidateExternalURL fuzzes the SSRF validator with random URLs.
+// FuzzValidateExternalURL_DISP026 fuzzes the SSRF validator with random URLs.
 // It asserts two invariants:
 // 1. The function never panics.
 // 2. Any URL that is accepted must not contain a private/loopback IP literal.
-func FuzzValidateExternalURL(f *testing.F) {
+func FuzzValidateExternalURL_DISP026(f *testing.F) {
 	// Seed corpus with known bypass attempts.
 	seeds := []string{
 		"https://example.com/",
@@ -388,7 +396,7 @@ func FuzzValidateExternalURL(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, input string) {
 		// Must not panic.
-		err := ValidateExternalURL(input)
+		err := validateStrict(input)
 
 		if err == nil {
 			// URL was accepted. Verify it does not contain an obvious
@@ -447,7 +455,7 @@ func FuzzLooksLikeNonStandardIP(f *testing.F) {
 		f.Add(s)
 	}
 
-	f.Fuzz(func(t *testing.T, host string) {
+	f.Fuzz(func(_ *testing.T, host string) {
 		// Must not panic.
 		_ = looksLikeNonStandardIP(host)
 	})

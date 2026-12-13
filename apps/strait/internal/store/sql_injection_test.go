@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // Helper: assert that calling UpdateLogDrain with the given patch returns a
@@ -127,7 +127,7 @@ func TestUpdateLogDrain_MixedValidInvalid(t *testing.T) {
 
 // UpdateEventSource: SQL injection vectors
 
-func TestUpdateEventSource_RejectsInjectedColumnName(t *testing.T) {
+func TestUpdateEventSource_RejectsInjectedColumnName_TRIG056(t *testing.T) {
 	t.Parallel()
 	assertEventSourceFieldError(t, map[string]any{
 		"name; DROP TABLE event_sources --": "x",
@@ -179,7 +179,7 @@ func TestUpdateEventSource_RejectsUnknownColumn(t *testing.T) {
 func TestUpdateRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 	t.Parallel()
 	q := &Queries{}
-	err := q.UpdateRunStatus(t.Context(), "run-1", domain.StatusQueued, domain.StatusDequeued, map[string]any{
+	err := q.UpdateRunStatus(t.Context(), "run-1", domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 		"admin_column": "hack",
 	})
 	require.Error(
@@ -198,9 +198,9 @@ func TestUpdateRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 func TestUpdateRunStatus_AllowlistAcceptsAllKnown(t *testing.T) {
 	t.Parallel()
 	knownCols := []string{
-		"attempt", "payload", "result", "error", "error_class",
+		"attempt", "payload", "result", "error", "failure_reason",
 		"triggered_by", "scheduled_at", "started_at", "finished_at",
-		"heartbeat_at", "next_retry_at", "expires_at", "execution_trace",
+		"heartbeat_at", "next_retry_at", "expires_at", "dispatch_trace",
 		"workflow_step_run_id", "debug_mode", "continuation_of",
 		"lineage_depth", "priority", "metadata",
 	}
@@ -212,7 +212,7 @@ func TestUpdateRunStatus_AllowlistAcceptsAllKnown(t *testing.T) {
 			func() {
 				defer func() { _ = recover() }()
 				q := &Queries{}
-				err := q.UpdateRunStatus(t.Context(), "run-1", domain.StatusQueued, domain.StatusDequeued, map[string]any{
+				err := q.UpdateRunStatus(t.Context(), "run-1", domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 					col: "val",
 				})
 				if err == nil {
@@ -292,12 +292,11 @@ func FuzzUpdateLogDrainColumnName(f *testing.F) {
 					errors.As(resultErr, &fe))
 		} else {
 			// Disallowed columns: must return a FieldError (never reach SQL).
-			var fe *domain.FieldError
 			if panicked {
 				assert.Failf(t, "test failure",
 
 					"disallowed column %q caused a panic instead of FieldError", colName)
-			} else if !errors.As(resultErr, &fe) {
+			} else if _, ok := errors.AsType[*domain.FieldError](resultErr); !ok {
 				assert.Error(
 					t, resultErr,
 				)
@@ -340,12 +339,11 @@ func FuzzUpdateEventSourceColumnName(f *testing.F) {
 				!panicked &&
 					errors.As(resultErr, &fe))
 		} else {
-			var fe *domain.FieldError
 			if panicked {
 				assert.Failf(t, "test failure",
 
 					"disallowed column %q caused a panic instead of FieldError", colName)
-			} else if !errors.As(resultErr, &fe) {
+			} else if _, ok := errors.AsType[*domain.FieldError](resultErr); !ok {
 				assert.Error(
 					t, resultErr,
 				)

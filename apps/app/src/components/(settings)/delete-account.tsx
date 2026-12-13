@@ -115,21 +115,21 @@ const DeleteAccount = ({ user }: Props) => {
             <form.Field name="email">
               {(field) => (
                 <Field>
-                  <FieldLabel htmlFor={field.name}>
+                  <FieldLabel htmlFor={`delete-account-${field.name}`}>
                     Confirm your email
                   </FieldLabel>
                   <Input
                     aria-describedby={
                       field.state.meta.isTouched &&
                       field.state.meta.errors.length > 0
-                        ? `${field.name}-error`
+                        ? `delete-account-${field.name}-error`
                         : undefined
                     }
                     aria-invalid={
                       field.state.meta.isTouched &&
                       field.state.meta.errors.length > 0
                     }
-                    id={field.name}
+                    id={`delete-account-${field.name}`}
                     onBlur={field.handleBlur}
                     onInput={(e) => field.handleChange(e.currentTarget.value)}
                     placeholder="Enter your email to confirm"
@@ -138,7 +138,7 @@ const DeleteAccount = ({ user }: Props) => {
                   />
                   {field.state.meta.isTouched &&
                     field.state.meta.errors.length > 0 && (
-                      <FieldError id={`${field.name}-error`}>
+                      <FieldError id={`delete-account-${field.name}-error`}>
                         {formatFieldErrors(field.state.meta.errors)}
                       </FieldError>
                     )}
@@ -149,19 +149,21 @@ const DeleteAccount = ({ user }: Props) => {
             <form.Field name="currentPassword">
               {(field) => (
                 <Field>
-                  <FieldLabel htmlFor={field.name}>Current password</FieldLabel>
+                  <FieldLabel htmlFor={`delete-account-${field.name}`}>
+                    Current password
+                  </FieldLabel>
                   <InputWithShowHidePassword
                     aria-describedby={
                       field.state.meta.isTouched &&
                       field.state.meta.errors.length > 0
-                        ? `${field.name}-error`
+                        ? `delete-account-${field.name}-error`
                         : undefined
                     }
                     aria-invalid={
                       field.state.meta.isTouched &&
                       field.state.meta.errors.length > 0
                     }
-                    id={field.name}
+                    id={`delete-account-${field.name}`}
                     onBlur={field.handleBlur}
                     onInput={(e) => field.handleChange(e.currentTarget.value)}
                     placeholder="Enter your current password"
@@ -169,7 +171,7 @@ const DeleteAccount = ({ user }: Props) => {
                   />
                   {field.state.meta.isTouched &&
                     field.state.meta.errors.length > 0 && (
-                      <FieldError id={`${field.name}-error`}>
+                      <FieldError id={`delete-account-${field.name}-error`}>
                         {formatFieldErrors(field.state.meta.errors)}
                       </FieldError>
                     )}
@@ -183,12 +185,12 @@ const DeleteAccount = ({ user }: Props) => {
                   <div className="flex items-center gap-2">
                     <Checkbox
                       checked={field.state.value}
-                      id={field.name}
+                      id={`delete-account-${field.name}`}
                       onCheckedChange={(checked) =>
                         field.handleChange(checked === true)
                       }
                     />
-                    <FieldLabel htmlFor={field.name}>
+                    <FieldLabel htmlFor={`delete-account-${field.name}`}>
                       I confirm that I want to delete my account
                     </FieldLabel>
                   </div>
@@ -200,25 +202,29 @@ const DeleteAccount = ({ user }: Props) => {
 
         <CardFooter className="flex justify-end gap-3 border-t px-6 py-4">
           <AlertDialog onOpenChange={setIsDialogOpen} open={isDialogOpen}>
-            <AlertDialogTrigger
-              render={
-                <Button
-                  className="w-fit"
-                  disabled={
-                    !(form.state.isDirty && form.state.canSubmit) || isPending
-                  }
-                  type="submit"
-                  variant="destructive"
-                />
-              }
+            <form.Subscribe
+              selector={(state) => state.isDirty && state.canSubmit}
             >
-              {isPending ? (
-                <Spinner />
-              ) : (
-                <HugeiconsIcon className="size-4" icon={TrashIcon} />
+              {(canDelete) => (
+                <AlertDialogTrigger
+                  render={
+                    <Button
+                      className="w-fit"
+                      disabled={!canDelete || isPending}
+                      type="submit"
+                      variant="destructive"
+                    />
+                  }
+                >
+                  {isPending ? (
+                    <Spinner />
+                  ) : (
+                    <HugeiconsIcon className="size-4" icon={TrashIcon} />
+                  )}
+                  Delete my account
+                </AlertDialogTrigger>
               )}
-              Delete my account
-            </AlertDialogTrigger>
+            </form.Subscribe>
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>

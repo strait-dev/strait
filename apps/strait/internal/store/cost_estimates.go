@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
 )
 
 // costHistoryLimit is the number of recent completed runs used to compute the
@@ -15,21 +16,38 @@ import (
 const costHistoryLimit = 30
 
 // flatRateCostMicrousd is the fallback per-run cost when no ClickHouse history
-// exists for a job. Mirrors billing.WorkerCostPerRunMicrousd (20 micro-USD =
-// $0.00002/run). Keep in sync with internal/billing/plans.go.
+// exists for a job. Mirrors usage.WorkerCostPerRunMicrousd (20 micro-USD =
+// $0.00002/run).
 const flatRateCostMicrousd int64 = 20
 
 // GetJobCostEstimate returns the rolling average compute cost for the given
 // job derived from the last 30 completed runs stored in ClickHouse
 // run_analytics. When ClickHouse is unavailable or no history exists for the
-// job, the function falls back to the plan-tier flat rate
+// job, the function falls back to the flat rate
 // (flatRateCostMicrousd, currently 20 micro-USD).
 func (q *Queries) GetJobCostEstimate(ctx context.Context, jobID string) (*domain.JobCostEstimate, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobCostEstimate")
 	defer span.End()
 
+	return q.getJobCostEstimate(ctx, span, jobID, "")
+}
+
+// GetJobCostEstimateScoped is GetJobCostEstimate over the runs of the project.
+func (q *Queries) GetJobCostEstimateScoped(ctx context.Context, scope ProjectScope, jobID string) (*domain.JobCostEstimate, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobCostEstimateScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job cost estimate: %w", err)
+	}
+	return q.getJobCostEstimate(ctx, span, jobID, projectID)
+}
+
+// getJobCostEstimate averages the history of a job. A projectID holds the history to that project.
+func (q *Queries) getJobCostEstimate(ctx context.Context, span trace.Span, jobID, projectID string) (*domain.JobCostEstimate, error) {
 	if q.chDB != nil {
-		est, err := q.jobCostEstimateFromClickHouse(ctx, jobID)
+		est, err := q.getJobCostEstimateFromClickHouse(ctx, jobID, projectID)
 		if err != nil {
 			// ClickHouse is optional; fall through to the flat-rate fallback,
 			// but record the failure on the span so an outage degrading every
@@ -50,24 +68,26 @@ func (q *Queries) GetJobCostEstimate(ctx context.Context, jobID string) (*domain
 	}, nil
 }
 
-// jobCostEstimateFromClickHouse queries run_analytics for the rolling average
+// getJobCostEstimateFromClickHouse queries run_analytics for the rolling average
 // compute_cost_microusd over the last costHistoryLimit completed runs of the
 // job. Returns nil (no error) when the job has no history yet.
-func (q *Queries) jobCostEstimateFromClickHouse(ctx context.Context, jobID string) (*domain.JobCostEstimate, error) {
+func (q *Queries) getJobCostEstimateFromClickHouse(ctx context.Context, jobID, projectID string) (*domain.JobCostEstimate, error) {
 	// The LIMIT is embedded so the average is over the most-recent
-	// 30 rows rather than a window across all history.
+	// 30 rows rather than a window across all history. An empty projectID
+	// reads every project's history of the job.
 	const chQuery = `
 		SELECT avg(compute_cost_microusd), count()
 		FROM (
 			SELECT compute_cost_microusd
 			FROM run_analytics
 			WHERE job_id = ?
+			  AND (? = '' OR project_id = ?)
 			  AND status = 'completed'
 			ORDER BY finished_at DESC
 			LIMIT ?
 		)`
 
-	row := q.chDB.QueryRowContext(ctx, chQuery, jobID, costHistoryLimit)
+	row := q.chDB.QueryRowContext(ctx, chQuery, jobID, projectID, projectID, costHistoryLimit)
 
 	var avgCost float64
 	var sampleCount int
@@ -75,7 +95,7 @@ func (q *Queries) jobCostEstimateFromClickHouse(ctx context.Context, jobID strin
 		return nil, fmt.Errorf("clickhouse job cost estimate scan: %w", err)
 	}
 	if sampleCount == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No samples is no estimate; the caller tests for nil.
 	}
 
 	return &domain.JobCostEstimate{

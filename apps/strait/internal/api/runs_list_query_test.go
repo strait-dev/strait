@@ -5,24 +5,24 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestNewListRunsQuery_BuildsFilters(t *testing.T) {
+func TestNewListRunsQuery_BuildsFilters_REST127(t *testing.T) {
 	t.Parallel()
 
 	cursor := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	query, err := newListRunsQuery(&ListRunsInput{
-		Statuses:        []string{string(domain.StatusFailed), string(domain.StatusTimedOut)},
+		Statuses:        []string{string(domain.RunStateFailed), string(domain.RunStateTimedOut)},
 		TagKey:          "team",
 		TagValue:        "infra",
 		TriggeredBy:     "api",
 		BatchID:         "batch-1",
 		PayloadContains: `{"customer":"acme"}`,
 		ExecutionMode:   string(domain.ExecutionModeWorker),
-		ErrorClass:      "timeout",
+		FailureReason:   "unreachable",
 		Limit:           "17",
 		Cursor:          cursor.Format(time.RFC3339Nano),
 	})
@@ -30,7 +30,7 @@ func TestNewListRunsQuery_BuildsFilters(t *testing.T) {
 		err)
 	require.Nil(t, query.statusQuery)
 
-	for _, status := range []domain.RunStatus{domain.StatusFailed, domain.StatusTimedOut} {
+	for _, status := range []domain.RunStateName{domain.RunStateFailed, domain.RunStateTimedOut} {
 		if _, ok := query.statuses[status]; !ok {
 			require.Failf(t, "test failure",
 
@@ -47,12 +47,13 @@ func TestNewListRunsQuery_BuildsFilters(t *testing.T) {
 	require.NotNil(t, query.executionMode)
 	require.Equal(t, domain.ExecutionModeWorker, *query.executionMode)
 
-	assertStringPtr(t, "errorClass", query.errorClass, "timeout")
+	require.NotNil(t, query.failureReason)
+	require.Equal(t, domain.FailureReasonUnreachable, *query.failureReason)
 	require.Equal(t, 17,
 		query.limit,
 	)
 	require.NotNil(t, query.cursor)
-	require.True(t, query.cursor.Equal(cursor))
+	require.True(t, query.cursor.CreatedAt.Equal(cursor))
 }
 
 func TestNewListRunsQuery_MetadataFilters(t *testing.T) {
@@ -72,13 +73,13 @@ func TestNewListRunsQuery_MetadataFilters(t *testing.T) {
 func TestNewListRunsQuery_SingleStatus(t *testing.T) {
 	t.Parallel()
 
-	query, err := newListRunsQuery(&ListRunsInput{Status: string(domain.StatusQueued)})
+	query, err := newListRunsQuery(&ListRunsInput{Status: string(domain.RunStateQueued)})
 	require.NoError(t,
 		err)
 	require.NotNil(t, query.statusQuery)
-	require.Equal(t, domain.StatusQueued, *query.statusQuery)
+	require.Equal(t, domain.RunStateQueued, *query.statusQuery)
 
-	if _, ok := query.statuses[domain.StatusQueued]; !ok {
+	if _, ok := query.statuses[domain.RunStateQueued]; !ok {
 		require.Failf(t, "test failure",
 
 			"statuses = %#v, want queued", query.statuses)
@@ -98,8 +99,8 @@ func TestNewListRunsQuery_InvalidFilters(t *testing.T) {
 		{name: "tag and metadata", input: ListRunsInput{TagKey: "team", MetadataKey: "env"}, want: "mutually exclusive"},
 		{name: "invalid payload", input: ListRunsInput{PayloadContains: "{"}, want: "payload_contains must be valid JSON"},
 		{name: "invalid execution mode", input: ListRunsInput{ExecutionMode: "invalid"}, want: "execution_mode is invalid"},
-		{name: "invalid error class", input: ListRunsInput{ErrorClass: "invalid"}, want: "error_class is invalid"},
-		{name: "invalid cursor", input: ListRunsInput{Cursor: "not-time"}, want: "cursor must be a valid RFC3339 timestamp"},
+		{name: "invalid failure reason", input: ListRunsInput{FailureReason: "invalid"}, want: "failure_reason is invalid"},
+		{name: "invalid cursor", input: ListRunsInput{Cursor: "not-time"}, want: "cursor must be a next_cursor value or an RFC3339 timestamp"},
 	}
 
 	for _, tt := range tests {
@@ -113,15 +114,27 @@ func TestNewListRunsQuery_InvalidFilters(t *testing.T) {
 	}
 }
 
-func TestListRunsQuery_UsesFilteredStorePath(t *testing.T) {
+func TestListRunsQuery_StoreFilter(t *testing.T) {
 	t.Parallel()
-	require.False(t, (listRunsQuery{}).usesFilteredStorePath(""))
-	require.True(t, (listRunsQuery{}).usesFilteredStorePath("env-prod"))
-	require.True(t, (listRunsQuery{tagKey: "team"}).usesFilteredStorePath(""))
-	require.True(t, (listRunsQuery{statuses: map[domain.
-		RunStatus]struct{}{domain.
-		StatusFailed: {}, domain.StatusTimedOut: {}}}).usesFilteredStorePath(""),
-	)
+
+	key := "team"
+	q := listRunsQuery{
+		tagKey:      "env",
+		tagValue:    "prod",
+		metadataKey: &key,
+		limit:       10,
+		statuses: map[domain.RunStateName]struct{}{
+			domain.RunStateTimedOut: {},
+			domain.RunStateFailed:   {},
+		},
+	}
+	got := q.storeFilter()
+	require.Equal(t, []domain.RunStateName{domain.RunStateFailed, domain.RunStateTimedOut}, got.Statuses)
+	require.Equal(t, "env", got.TagKey)
+	require.Equal(t, "prod", got.TagValue)
+	require.Equal(t, &key, got.MetadataKey)
+	require.Equal(t, 11, got.Limit, "one more than the page, to learn whether another page exists")
+	require.Empty(t, (listRunsQuery{}).storeFilter().Statuses)
 }
 
 func assertStringPtr(t *testing.T, name string, got *string, want string) {

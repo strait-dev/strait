@@ -11,7 +11,9 @@ test.describe("Dashboard Metrics", () => {
   });
 
   test("success rate card shows percentage", async ({ page }) => {
-    const card = page.getByText("Success rate").locator("../..");
+    const card = page
+      .getByText("Success rate")
+      .locator("xpath=ancestor::*[@data-slot='metric-card'][1]");
     await expect(card).toBeVisible();
     await expect(card).toContainText("%");
   });
@@ -33,8 +35,13 @@ test.describe("Dashboard Metrics", () => {
     await expect(cards.first()).toBeVisible();
   });
 
-  test("empty state shows zero values gracefully", async ({ page }) => {
-    await expect(page.getByText("Total runs (24h)")).toBeVisible();
-    await expect(page.getByText("0.0%")).toBeVisible();
+  test("success rate is a formatted percentage whatever runs exist", async ({
+    page,
+  }) => {
+    const value = page
+      .getByText("Success rate")
+      .locator("xpath=ancestor::*[@data-slot='metric-card'][1]")
+      .locator("[data-slot='metric-card-value']");
+    await expect(value).toHaveText(/^\d{1,3}\.\d%$/);
   });
 });

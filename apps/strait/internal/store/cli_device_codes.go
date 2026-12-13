@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/crypto"
 )
 
 // ErrDeviceCodeNotFound is returned when a device code lookup finds no rows.
@@ -21,8 +21,10 @@ var ErrDeviceCodeNotFound = errors.New("device code not found")
 // having already been exchanged), so callers can report the accurate error.
 var ErrDeviceCodeExpired = errors.New("device code expired")
 
-const encryptedDeviceAPIKeyPrefix = "enc:v1:"
-const hashedDeviceCodePrefix = "sha256:"
+const (
+	encryptedDeviceAPIKeyPrefix = "enc:v1:"
+	hashedDeviceCodePrefix      = "sha256:"
+)
 
 // DeviceCodeRow represents a row from the cli_device_codes table.
 type DeviceCodeRow struct {
@@ -46,7 +48,7 @@ func (q *Queries) CreateDeviceCode(ctx context.Context, deviceCode, userCode, pr
 	storedDeviceCode := hashDeviceCode(deviceCode)
 	query := `
 		INSERT INTO cli_device_codes (device_code, user_code, project_id, scopes, expires_at)
-		VALUES ($1, $2, $3, $4, $5)`
+		VALUES ($1, $2, NULLIF($3::text, '')::uuid, $4, $5)`
 
 	_, err := q.db.Exec(ctx, query, storedDeviceCode, userCode, projectID, scopes, expiresAt)
 	if err != nil {
@@ -62,8 +64,9 @@ func (q *Queries) GetDeviceCodeByDeviceCode(ctx context.Context, deviceCode stri
 
 	storedDeviceCode := hashDeviceCode(deviceCode)
 	query := `
-		SELECT id, device_code, user_code, project_id,
-		       COALESCE(api_key_id, ''), COALESCE(raw_api_key, ''),
+		SELECT id, device_code, user_code,
+		       COALESCE(project_id::text, ''),
+		       COALESCE(api_key_id::text, ''), COALESCE(raw_api_key, ''),
 		       status, scopes, expires_at, created_at
 		FROM cli_device_codes
 		WHERE device_code = $1`
@@ -97,8 +100,9 @@ func (q *Queries) GetDeviceCodeByUserCode(ctx context.Context, userCode string) 
 	defer span.End()
 
 	query := `
-		SELECT id, device_code, user_code, project_id,
-		       COALESCE(api_key_id, ''), COALESCE(raw_api_key, ''),
+		SELECT id, device_code, user_code,
+		       COALESCE(project_id::text, ''),
+		       COALESCE(api_key_id::text, ''), COALESCE(raw_api_key, ''),
 		       status, scopes, expires_at, created_at
 		FROM cli_device_codes
 		WHERE user_code = $1 AND status = 'pending' AND expires_at > NOW()`
@@ -197,7 +201,7 @@ func (q *Queries) decryptDeviceAPIKey(storedAPIKey string) (string, error) {
 		return "", nil
 	}
 	if !strings.HasPrefix(storedAPIKey, encryptedDeviceAPIKeyPrefix) {
-		return "", fmt.Errorf("stored device api key is not encrypted")
+		return "", errors.New("stored device api key is not encrypted")
 	}
 	ciphertext := strings.TrimPrefix(storedAPIKey, encryptedDeviceAPIKeyPrefix)
 	plaintext, err := q.decryptSecretWithFallback(ciphertext)
@@ -258,8 +262,7 @@ func (q *Queries) classifyFailedDeviceCodeExchange(ctx context.Context, deviceCo
 }
 
 func hashDeviceCode(deviceCode string) string {
-	sum := sha256.Sum256([]byte(deviceCode))
-	return hashedDeviceCodePrefix + hex.EncodeToString(sum[:])
+	return hashedDeviceCodePrefix + crypto.HashToken(crypto.TokenKindDeviceCode, deviceCode)
 }
 
 // CleanupExpiredDeviceCodes deletes device codes that have passed their expiration time.

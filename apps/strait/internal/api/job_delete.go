@@ -18,36 +18,31 @@ type DeleteJobInput struct {
 }
 
 func (s *Server) handleDeleteJob(ctx context.Context, input *DeleteJobInput) (*struct{}, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 
-	if err := s.store.DeleteJob(ctx, input.JobID); err != nil {
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.jobStore().DeleteJob(ctx, scope, input.JobID); err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
 		if errors.Is(err, store.ErrJobHasActiveRuns) {
-			return nil, huma.Error409Conflict("job has active runs — cancel them first or wait for completion")
+			return nil, huma.Error409Conflict("job has active runs: cancel them first or wait for completion")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete job")
+		return nil, internalError("failed to delete job", err)
 	}
 	s.invalidateWorkerJobCache(ctx, input.JobID, time.Now().UnixNano())
 
 	slog.Info("job deleted",
-		"job_id", input.JobID,
+		fieldJobID, input.JobID,
 		"actor", actorFromContext(ctx),
-		"project_id", projectIDFromContext(ctx))
-	s.emitAuditEvent(ctx, domain.AuditActionJobDeleted, "job", input.JobID, nil)
+		fieldProjectID, projectIDFromContext(ctx))
+	s.emitAuditEvent(ctx, domain.AuditActionJobDeleted, fieldJob, input.JobID, nil)
 
-	return nil, nil
+	return noBody[struct{}]()
 }

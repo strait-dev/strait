@@ -3,139 +3,19 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-// TestBulkTrigger_PriorityCheckedAfterIdempotencyHit_NotInvokedForCachedRun
-// confirms that an idempotency hit short-circuits the gate (the run already
-// exists, no new dispatch happens). This locks in the ordering: idempotency
-// → priority gate → enqueue.
-func TestBulkTrigger_PriorityCheckedAfterIdempotencyHit_NotInvokedForCachedRun(t *testing.T) {
-	t.Parallel()
-
-	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.StatusCompleted}
-	enforcer := &priorityRecordingEnforcer{maxPriority: 1}
-	ms := &APIStoreMock{
-		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return testEnabledJob(id), nil
-		},
-		GetRunByIdempotencyKeyFunc: func(_ context.Context, _ string, key string) (*domain.JobRun, error) {
-			if key == "cached" {
-				return existingRun, nil
-			}
-			return nil, nil
-		},
-	}
-	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
-	srv := newServerWithEnforcer(t, ms, mq, enforcer)
-
-	// Item 0: cached idempotency, priority 99 — must NOT be checked because
-	// the idempotency hit returns the cached run.
-	// Item 1: fresh, priority 1 — must be checked and pass.
-	body := `{"items":[{"priority":99,"idempotency_key":"cached"},{"priority":1,"idempotency_key":"fresh"}]}`
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", body))
-	require.Equal(t, http.StatusCreated,
-
-		w.Code)
-	require.EqualValues(t, 1, enforcer.calls.
-		Load())
-
-	// Only the fresh item should have triggered the gate.
-}
-
-// flakyEnforcer trips the gate on a specific item index. Used to simulate the
-// "smuggle one bad item" scenario where the Nth check fails.
-type flakyEnforcer struct {
-	mockBillingEnforcer
-	failOnCall int64
-	calls      atomic.Int64
-}
-
-func (f *flakyEnforcer) CheckMaxDispatchPriority(_ context.Context, _ string, _ int) error {
-	c := f.calls.Add(1)
-	if c == f.failOnCall {
-		return fmt.Errorf("priority over cap at call %d", c)
-	}
-	return nil
-}
-
-// TestBulkTrigger_FailureAtItemN_StopsAtFirstFailure verifies that when the
-// gate fails on item N of a batch, the loop bails immediately — no further
-// items are processed. The enclosing transaction (real Postgres path) rolls
-// back; the unit-mock here only proves the loop short-circuits on first
-// failure rather than swallowing the error and continuing.
-func TestBulkTrigger_FailureAtItemN_StopsAtFirstFailure(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &flakyEnforcer{failOnCall: 5}
-
-	ms := &APIStoreMock{
-		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return testEnabledJob(id), nil
-		},
-	}
-	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
-	srv := newServerWithEnforcer(t, ms, mq, enforcer)
-
-	items := make([]map[string]any, 0, 10)
-	for i := range 10 {
-		items = append(items, map[string]any{"priority": 1, "idempotency_key": fmt.Sprintf("k-%d", i)})
-	}
-	bodyBytes, _ := json.Marshal(map[string]any{"items": items})
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", string(bodyBytes)))
-	require.Equal(t, http.StatusPaymentRequired,
-
-		w.Code,
-	)
-	require.EqualValues(t, 5, enforcer.calls.
-		Load())
-
-	// Gate fired exactly 5 times: items 0..3 passed, item 4 failed and bailed.
-}
-
-// TestBulkTrigger_PerItemErrorMessageReferencesItemIndex verifies that the
-// error response identifies which item triggered the gate, so a tenant
-// submitting a 500-item batch can find the offending entry.
-func TestBulkTrigger_PerItemErrorMessageReferencesItemIndex(t *testing.T) {
-	t.Parallel()
-
-	enforcer := &priorityRecordingEnforcer{maxPriority: 5}
-	ms := &APIStoreMock{
-		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return testEnabledJob(id), nil
-		},
-	}
-	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
-	srv := newServerWithEnforcer(t, ms, mq, enforcer)
-
-	body := `{"items":[{"priority":1},{"priority":2},{"priority":99}]}`
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", body))
-	require.Equal(t, http.StatusPaymentRequired,
-
-		w.Code,
-	)
-
-	bodyStr := w.Body.String()
-	assert.Contains(t,
-		bodyStr, "item 2")
-}
-
-func TestBulkTrigger_RateLimitCountsPendingBatchItems(t *testing.T) {
+func TestBulkTrigger_RateLimitCountsPendingBatchItems_RUNS203(t *testing.T) {
 	t.Parallel()
 
 	var enqueued atomic.Bool
@@ -148,7 +28,8 @@ func TestBulkTrigger_RateLimitCountsPendingBatchItems(t *testing.T) {
 
 			return job, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
 		CountRunsForJobSinceFunc: func(_ context.Context, jobID string, _ time.Time) (int, error) {
@@ -181,7 +62,8 @@ func TestBulkTrigger_DailyCostBudgetExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, projectID string, timezone string) (int64, error) {
@@ -212,12 +94,13 @@ func TestBulkTrigger_DailyCostBudgetExceeded(t *testing.T) {
 func TestBulkTrigger_DailyCostBudgetAllIdempotencyHitsBypass(t *testing.T) {
 	t.Parallel()
 
-	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.StatusCompleted}
+	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.RunStateCompleted}
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _ string, _ string) (*domain.JobRun, error) {
@@ -261,16 +144,18 @@ func TestBulkTrigger_DailyCostBudgetAllIdempotencyHitsBypass(t *testing.T) {
 	}
 }
 
-func TestBulkTrigger_DailyCostBudgetCheckedOnceForNewBatch(t *testing.T) {
+func TestBulkTrigger_DailyCostBudgetCheckedOnceForNewBatch_RUNS243(t *testing.T) {
 	t.Parallel()
 
 	var budgetChecks atomic.Int64
 	var enqueued atomic.Int64
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, _ string, _ string) (int64, error) {

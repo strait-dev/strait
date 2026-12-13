@@ -12,7 +12,7 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/resource"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 )
 
 // InitLogBridge creates an slog handler that exports log records via OTLP to
@@ -26,12 +26,12 @@ func InitLogBridge(ctx context.Context, serviceName, endpoint, environment strin
 
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse otel log endpoint: %w", err)
+		return nil, nil, otlpEndpointParseError("log", err)
 	}
 	opts := []otlploghttp.Option{
 		otlploghttp.WithEndpoint(u.Host),
 	}
-	if u.Scheme == "http" {
+	if u.Scheme == schemeHTTP {
 		opts = append(opts, otlploghttp.WithInsecure())
 	}
 	exporter, err := otlploghttp.New(ctx, opts...)

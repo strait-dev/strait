@@ -5,92 +5,85 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
-
-	"strait/internal/billing"
-	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/access"
+	"strait/internal/domain"
+	"strait/internal/projects"
+	"strait/internal/record"
+	"strait/internal/store"
+	"strait/internal/usage"
 )
 
-// validateCallerCanGrantPermissions checks that the caller's effective
-// permissions are a superset of the requested permissions. This prevents
-// privilege escalation where a user with limited scopes creates a role
-// with broader permissions (e.g. wildcard). Internal secret auth (scopes
-// nil) bypasses this check since those requests are fully trusted.
+// validateCallerCanGrantPermissions checks that the caller holds every
+// permission it is about to give someone else; see access.CanGrant. A person's
+// own permissions are read from their role.
 func (s *Server) validateCallerCanGrantPermissions(ctx context.Context, requested []string) error {
-	callerScopes := scopesFromContext(ctx)
-	if callerScopes == nil {
-		// Internal secret auth -- fully trusted, no restriction.
-		return nil
+	actor := accessActor(ctx)
+	held, err := s.heldPermissions(ctx, actor)
+	if err != nil {
+		slog.Warn("failed to load caller permissions for escalation check", fieldError, err)
+		return huma.Error403Forbidden("unable to verify caller permissions")
 	}
-
-	// OIDC users carry no scopes on the token; load from the project's
-	// role assignments. Legacy API keys with no scopes predate the scope
-	// system and retain full access for backwards compatibility.
-	effectivePerms := callerScopes
-	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
-
-	if len(callerScopes) == 0 && actorType == "user" {
-		projectID := projectIDFromContext(ctx)
-		actorID := actorFromContext(ctx)
-		if projectID != "" && actorID != "" {
-			perms, err := s.store.GetUserPermissions(ctx, projectID, actorID)
-			if err != nil {
-				slog.Warn("failed to load caller permissions for escalation check", "error", err)
-				return huma.Error403Forbidden("unable to verify caller permissions")
-			}
-			effectivePerms = perms
-		}
-	} else if len(callerScopes) == 0 {
-		return nil
-	}
-
-	if slices.Contains(effectivePerms, domain.ScopeAll) {
-		return nil
-	}
-
-	permSet := make(map[string]bool, len(effectivePerms))
-	for _, p := range effectivePerms {
-		permSet[p] = true
-	}
-
-	for _, req := range requested {
-		if req == domain.ScopeAll {
-			return huma.Error403Forbidden("cannot grant wildcard permission: caller does not have wildcard scope")
-		}
-		if !permSet[req] {
-			return huma.Error403Forbidden("cannot grant permission " + req + ": caller does not have it")
-		}
+	if err := access.CanGrant(actor, held, requested); err != nil {
+		return huma.Error403Forbidden(access.Reason(err, "cannot grant permission"))
 	}
 	return nil
 }
+
+// heldPermissions is what the caller may pass on: a key's scopes, or what a
+// person's role in the project gives, which is nothing without both.
+func (s *Server) heldPermissions(ctx context.Context, actor access.Actor) ([]string, error) {
+	if actor.Kind != access.KindUser {
+		return actor.Scopes, nil
+	}
+	if actor.ProjectID == "" || actor.ID == "" {
+		return nil, nil
+	}
+	scope, err := store.NewProjectScope(actor.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.roleStore().GetUserPermissionsScoped(ctx, scope, actor.ID)
+}
+
+const (
+	maxRoleChainDepth = 20
+	// roleScanLimit is the most roles worth walking without an index.
+	roleScanLimit = 128
+)
 
 func (s *Server) rolePermissionsIncludingParents(ctx context.Context, projectID string, permissions []string, parentRoleID string) ([]string, error) {
 	effective := append([]string{}, permissions...)
 	if parentRoleID == "" {
 		return effective, nil
 	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]struct{}{}
 	currentParent := parentRoleID
 	for depth := 0; currentParent != ""; depth++ {
-		if depth >= 20 {
+		if depth >= maxRoleChainDepth {
 			return nil, huma.Error400BadRequest("parent role chain is too deep")
 		}
 		if _, ok := seen[currentParent]; ok {
 			return nil, huma.Error400BadRequest("parent role chain contains a cycle")
 		}
 		seen[currentParent] = struct{}{}
-		parent, err := s.store.GetProjectRole(ctx, currentParent)
+		parent, err := s.roleStore().GetProjectRole(ctx, scope, currentParent)
 		if err != nil {
 			if errors.Is(err, store.ErrRoleNotFound) {
 				return nil, huma.Error400BadRequest("parent role not found")
 			}
-			return nil, huma.Error500InternalServerError("failed to verify parent role")
+			return nil, internalError("failed to verify parent role", err)
 		}
 		if parent.ProjectID != "" && parent.ProjectID != projectID {
 			return nil, huma.Error400BadRequest("parent role not found")
@@ -107,7 +100,7 @@ func (s *Server) usersAffectedByRoleMutation(ctx context.Context, projectID, rol
 		return nil, err
 	}
 	affectedRoles := map[string]struct{}{roleID: {}}
-	if len(roles) <= 128 {
+	if len(roles) <= roleScanLimit {
 		markAffectedRolesByScan(roles, affectedRoles)
 		return usersWithAffectedRoles(ctx, s, projectID, affectedRoles)
 	}
@@ -170,37 +163,49 @@ func markAffectedRolesByScan(roles []domain.ProjectRole, affectedRoles map[strin
 	}
 }
 
+// usersWithAffectedRoles reads only the holders of the affected roles, however
+// many other members the project has.
 func usersWithAffectedRoles(ctx context.Context, s *Server, projectID string, affectedRoles map[string]struct{}) ([]string, error) {
-	members, err := s.listAllProjectMembersForInvalidation(ctx, projectID)
+	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	users := make([]string, 0, len(members))
-	for i := range members {
-		if _, ok := affectedRoles[members[i].RoleID]; ok {
-			users = append(users, members[i].UserID)
-		}
-	}
-	return users, nil
+	return s.roleStore().ListMemberUserIDsByRolesScoped(ctx, scope, slices.Collect(maps.Keys(affectedRoles)))
 }
 
 func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectRole, error) {
+	return listAllPages(ctx, projectID, s.roleStore().ListProjectRolesScoped, func(r *domain.ProjectRole) domain.PageCursor {
+		return domain.NewPageCursor(r.CreatedAt, r.ID)
+	})
+}
+
+// listAllPages reads every row of a project's listing, a page at a time.
+func listAllPages[T any](
+	ctx context.Context,
+	projectID string,
+	list func(context.Context, store.ProjectScope, int, *domain.PageCursor) ([]T, error),
+	after func(*T) domain.PageCursor,
+) ([]T, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	var (
-		out    []domain.ProjectRole
-		cursor *time.Time
+		out    []T
+		cursor *domain.PageCursor
 	)
 	for {
-		roles, err := s.store.ListProjectRoles(ctx, projectID, maxPageLimit+1, cursor)
+		rows, err := list(ctx, scope, maxPageLimit+1, cursor)
 		if err != nil {
 			return nil, err
 		}
-		if len(roles) == 0 {
+		if len(rows) == 0 {
 			return out, nil
 		}
-		page := roles
-		hasMore := len(roles) > maxPageLimit
+		page := rows
+		hasMore := len(rows) > maxPageLimit
 		if hasMore {
-			page = roles[:maxPageLimit]
+			page = rows[:maxPageLimit]
 		}
 		if cursor == nil && !hasMore {
 			return page, nil
@@ -209,70 +214,27 @@ func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, project
 		if !hasMore {
 			return out, nil
 		}
-		cursor = &page[len(page)-1].CreatedAt
+		cursor = new(after(&page[len(page)-1]))
 	}
 }
 
-func (s *Server) listAllProjectMembersForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectMemberRole, error) {
-	var (
-		out    []domain.ProjectMemberRole
-		cursor *time.Time
-	)
-	for {
-		members, err := s.store.ListProjectMembers(ctx, projectID, maxPageLimit+1, cursor)
-		if err != nil {
-			return nil, err
-		}
-		if len(members) == 0 {
-			return out, nil
-		}
-		page := members
-		hasMore := len(members) > maxPageLimit
-		if hasMore {
-			page = members[:maxPageLimit]
-		}
-		if cursor == nil && !hasMore {
-			return page, nil
-		}
-		out = append(out, page...)
-		if !hasMore {
-			return out, nil
-		}
-		cursor = &page[len(page)-1].CreatedAt
-	}
-}
-
+//nolint:contextcheck,nolintlint // a committed role change is invalidated even when the caller has gone.
 func (s *Server) invalidatePermissionCacheForUsers(projectID string, userIDs []string) {
 	for _, userID := range userIDs {
 		s.invalidatePermissionCacheForUser(context.Background(), projectID, userID)
 	}
 }
 
-type cacheNamespaceVersionBumper interface {
-	BumpCacheNamespaceVersion(ctx context.Context, namespace, cacheKey string) (int64, error)
-}
-
-type cacheNamespaceVersionGetter interface {
-	GetCacheNamespaceVersion(ctx context.Context, namespace, cacheKey string) (int64, error)
-}
-
+// invalidatePermissionCacheForUser bars every cached copy of a user's
+// permissions. The cache keeps the higher of two versions, so the barrier is a
+// timestamp, which outranks any row version a cache holds.
+//
+//nolint:contextcheck // a caller without a context still invalidates.
 func (s *Server) invalidatePermissionCacheForUser(ctx context.Context, projectID, userID string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	version := time.Now().UnixNano()
-	key := projectID + "\x00" + userID
-	if bumper, ok := s.store.(cacheNamespaceVersionBumper); ok {
-		if bumped, err := bumper.BumpCacheNamespaceVersion(ctx, permissionCacheNamespace, key); err == nil && bumped > 0 {
-			version = bumped
-		} else if err != nil {
-			slog.Warn("permission cache version bump failed; using time barrier",
-				"project_id", projectID,
-				"user_id", userID,
-				"error", err)
-		}
-	}
-	s.permCache.InvalidateWithVersionContext(ctx, projectID, userID, version)
+	s.permCache.InvalidateWithVersionContext(ctx, projectID, userID, time.Now().UnixNano())
 }
 
 type createRoleRequest struct {
@@ -295,12 +257,12 @@ var errAuditDetailsMarshal = errors.New("audit event details marshal failed")
 // persisting.
 //
 // Return shape:
-//   - (event, nil)     — caller should persist the event.
-//   - (nil,   nil)     — intentional skip (config disabled, unknown
+//   - (event, nil): caller should persist the event.
+//   - (nil,   nil): intentional skip (config disabled, unknown
 //     audit action, validateActorForEmit declined).
 //     Fire-and-forget callers ignore; tx callers
 //     simply do not insert.
-//   - (nil,   err)     — internal failure (currently only details
+//   - (nil,   err): internal failure (currently only details
 //     marshal). tx callers MUST abort so the
 //     surrounding mutation does not commit without
 //     an audit row. fire-and-forget callers log and
@@ -308,61 +270,53 @@ var errAuditDetailsMarshal = errors.New("audit event details marshal failed")
 //
 // This is split out so callers that need atomic-with-transaction audit
 // inserts can construct the event up front, pass it into the tx via
-// txStore.CreateAuditEvent, and have the whole unit roll back together.
+// record.Append, and have the whole unit roll back together.
 func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) (*domain.AuditEvent, error) {
 	if s.config == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
-	if !domain.IsKnownAuditAction(action) {
-		slog.Error("emitAuditEvent: unknown action rejected",
-			"action", action, "resource_type", resourceType, "resource_id", resourceID)
-		return nil, nil
+	if !s.knownAuditAction(ctx, action, resourceType, resourceID) {
+		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
 	actorID, actorType, ok := s.validateActorForEmit(ctx, action)
 	if !ok {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
 	detailsJSON, err := s.marshalAndCapDetails(ctx, action, details)
 	if err != nil {
-		slog.Warn("failed to marshal audit event details", "action", action, "error", err)
+		slog.Warn("failed to marshal audit event details", "action", action, fieldError, err)
 		return nil, errAuditDetailsMarshal
 	}
-	return &domain.AuditEvent{
-		ProjectID:     projectIDFromContext(ctx),
-		ActorID:       actorID,
-		ActorType:     actorType,
-		Action:        action,
-		ResourceType:  resourceType,
-		ResourceID:    resourceID,
-		Details:       detailsJSON,
-		RemoteIP:      remoteIPFromContext(ctx),
-		UserAgent:     userAgentFromContext(ctx),
-		RequestID:     requestIDFromContext(ctx),
-		TraceID:       traceIDFromContext(ctx),
-		SchemaVersion: domain.AuditEventSchemaVersionCurrent,
-	}, nil
+	return s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON), nil
+}
+
+// buildOrDropAuditEvent builds the event for a caller that cannot return an
+// error: a fire-and-forget emitter. It returns nil when there is nothing to
+// write. A rejected action or actor is dropped by buildAuditEvent; details that
+// cannot be marshaled are counted here as a drop with a reason of their own,
+// so a dashboard tells a marshal bug from a store outage.
+func (s *Server) buildOrDropAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) *domain.AuditEvent {
+	ev, err := s.buildAuditEvent(ctx, action, resourceType, resourceID, details)
+	if err != nil {
+		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
+			s.metrics.AuditEventsDropped.Add(ctx, 1,
+				metric.WithAttributes(attribute.String(fieldReason, "details_marshal_failed")))
+		}
+		return nil
+	}
+	return ev
 }
 
 func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) {
-	ev, err := s.buildAuditEvent(ctx, action, resourceType, resourceID, details)
-	if err != nil {
-		// Marshal failure is unrecoverable for a fire-and-forget caller;
-		// count it as a drop with a distinct reason so dashboards can
-		// distinguish marshal bugs from store-write outages.
-		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
-			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "details_marshal_failed")))
-		}
-		return
-	}
+	ev := s.buildOrDropAuditEvent(ctx, action, resourceType, resourceID, details)
 	if ev == nil {
 		return
 	}
-	if err := s.store.CreateAuditEvent(ctx, ev); err != nil {
-		slog.Warn("failed to create audit event", "action", action, "resource_type", resourceType, "resource_id", resourceID, "error", err)
+	if err := record.Append(ctx, s.auditStore(), ev); err != nil {
+		slog.Warn("failed to create audit event", "action", action, fieldResourceType, resourceType, "resource_id", resourceID, fieldError, err)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "sync_write_failed")))
+				metric.WithAttributes(attribute.String(fieldReason, "sync_write_failed")))
 		}
 	}
 }
@@ -380,28 +334,23 @@ func (s *Server) createRequiredAuditEvent(ctx context.Context, action, resourceT
 	}
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.store.CreateAuditEvent(auditCtx, ev)
+	return record.Append(auditCtx, s.auditStore(), ev)
 }
 
-type CreateRoleInput struct{ Body createRoleRequest }
-type CreateRoleOutput struct{ Body *domain.ProjectRole }
+type (
+	CreateRoleInput  struct{ Body createRoleRequest }
+	CreateRoleOutput struct{ Body *domain.ProjectRole }
+)
 
 func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (*CreateRoleOutput, error) {
-	if err := s.checkFeatureAllowed(ctx, projectIDFromContext(ctx), billing.FeatureRBAC, "Role management"); err != nil {
-		return nil, err
-	}
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "full", "Custom roles"); err != nil {
-		return nil, err
-	}
-
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := domain.ValidateScopes(req.Permissions); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	projectID := projectIDFromContext(ctx)
+	if projectID == "" {
+		return nil, huma.Error400BadRequest("project_id is required")
+	}
 	effectivePermissions, err := s.rolePermissionsIncludingParents(ctx, projectID, req.Permissions, req.ParentRoleID)
 	if err != nil {
 		return nil, err
@@ -410,10 +359,13 @@ func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (
 		return nil, err
 	}
 	role := &domain.ProjectRole{ProjectID: projectID, Name: req.Name, Description: req.Description, Permissions: req.Permissions, ParentRoleID: req.ParentRoleID}
-	if err := s.store.CreateProjectRole(ctx, role); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create role")
+	if err := s.roleStore().CreateProjectRole(ctx, role); err != nil {
+		if errors.Is(err, store.ErrRoleParentCycle) {
+			return nil, huma.Error400BadRequest("parent role would create a cycle")
+		}
+		return nil, internalError("failed to create role", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionRoleCreated, "role", role.ID, map[string]any{"name": role.Name, "description": role.Description, "permissions": role.Permissions, "parent_role": role.ParentRoleID, "project_id": role.ProjectID, "is_system": role.IsSystem, "change_source": "rbac_api"})
+	s.emitAuditEvent(ctx, domain.AuditActionRoleCreated, "role", role.ID, map[string]any{fieldName: role.Name, "description": role.Description, "permissions": role.Permissions, "parent_role": role.ParentRoleID, fieldProjectID: role.ProjectID, "is_system": role.IsSystem, "change_source": "rbac_api"})
 	return &CreateRoleOutput{Body: role}, nil
 }
 
@@ -429,11 +381,15 @@ func (s *Server) handleListRoles(ctx context.Context, input *ListRolesInput) (*L
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	roles, err := s.store.ListProjectRoles(ctx, projectID, limit+1, cursor)
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list roles")
+		return nil, err
 	}
-	return &ListRolesOutput{Body: paginatedResult(roles, limit, func(role domain.ProjectRole) string { return role.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	roles, err := s.roleStore().ListProjectRolesScoped(ctx, scope, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list roles", err)
+	}
+	return &ListRolesOutput{Body: paginatedResult(roles, limit, func(role domain.ProjectRole) string { return rowCursor(role.CreatedAt, role.ID) })}, nil
 }
 
 type GetRoleInput struct {
@@ -443,28 +399,35 @@ type GetRoleInput struct {
 type GetRoleOutput struct{ Body any }
 
 func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRoleOutput, error) {
-	role, err := s.store.GetProjectRole(ctx, input.RoleID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
-		if errors.Is(err, store.ErrRoleNotFound) {
-			return nil, huma.Error404NotFound("role not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get role")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, role.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("role not found")
+	role, err := ownedRole(ctx, s.roleStore(), scope, input.RoleID)
+	if err != nil {
+		return nil, err
 	}
 	if input.IncludeLineage != "true" {
 		return &GetRoleOutput{Body: role}, nil
 	}
+	lineage, err := s.roleLineage(ctx, scope, role.ParentRoleID)
+	if err != nil {
+		return nil, err
+	}
+	return &GetRoleOutput{Body: map[string]any{"role": role, "lineage": lineage}}, nil
+}
+
+// roleLineage is the parents of a role, nearest first, as far as the caller may
+// see them.
+func (s *Server) roleLineage(ctx context.Context, scope store.ProjectScope, currentParent string) ([]domain.ProjectRole, error) {
 	lineage := make([]domain.ProjectRole, 0, 4)
-	currentParent := role.ParentRoleID
 	for depth := 0; depth < 20 && currentParent != ""; depth++ {
-		parent, parentErr := s.store.GetProjectRole(ctx, currentParent)
+		parent, parentErr := s.roleStore().GetProjectRole(ctx, scope, currentParent)
 		if parentErr != nil {
 			if errors.Is(parentErr, store.ErrRoleNotFound) {
 				break
 			}
-			return nil, huma.Error500InternalServerError("failed to load role lineage")
+			return nil, internalError("failed to load role lineage", parentErr)
 		}
 		// Stop the lineage walk at the first parent that does not belong to
 		// the caller's project (system roles have empty ProjectID and are
@@ -478,7 +441,7 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 		lineage = append(lineage, *parent)
 		currentParent = parent.ParentRoleID
 	}
-	return &GetRoleOutput{Body: map[string]any{"role": role, "lineage": lineage}}, nil
+	return lineage, nil
 }
 
 type updateRoleRequest struct {
@@ -494,30 +457,18 @@ type UpdateRoleInput struct {
 type UpdateRoleOutput struct{ Body *domain.ProjectRole }
 
 func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (*UpdateRoleOutput, error) {
-	if err := s.checkFeatureAllowed(ctx, projectIDFromContext(ctx), billing.FeatureRBAC, "Role management"); err != nil {
-		return nil, err
-	}
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "full", "Custom roles"); err != nil {
-		return nil, err
-	}
-
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := domain.ValidateScopes(req.Permissions); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	roleID := input.RoleID
-	previousRole, err := s.store.GetProjectRole(ctx, roleID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
-		if errors.Is(err, store.ErrRoleNotFound) {
-			return nil, huma.Error404NotFound("role not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get role")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, previousRole.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("role not found")
+	previousRole, err := ownedRole(ctx, s.roleStore(), scope, roleID)
+	if err != nil {
+		return nil, err
 	}
 	effectivePermissions, err := s.rolePermissionsIncludingParents(ctx, previousRole.ProjectID, req.Permissions, req.ParentRoleID)
 	if err != nil {
@@ -528,28 +479,42 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 	}
 	affectedUsers, err := s.usersAffectedByRoleMutation(ctx, previousRole.ProjectID, roleID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load role assignments")
+		return nil, internalError("failed to load role assignments", err)
 	}
 	role := &domain.ProjectRole{ID: roleID, Name: req.Name, Description: req.Description, Permissions: req.Permissions, ParentRoleID: req.ParentRoleID}
-	if err := s.store.UpdateProjectRole(ctx, role); err != nil {
-		if errors.Is(err, store.ErrRoleNotFound) {
-			return nil, huma.Error404NotFound("role not found or is a system role")
-		}
-		return nil, huma.Error500InternalServerError("failed to update role")
+	updated, err := s.updateRole(ctx, scope, role)
+	if err != nil {
+		return nil, err
 	}
-	updated, err := s.store.GetProjectRole(ctx, roleID)
+	s.invalidatePermissionCacheForUsers(previousRole.ProjectID, affectedUsers)
+	s.emitAuditEvent(ctx, domain.AuditActionRoleUpdated, "role", roleID, map[string]any{fieldChanges: map[string]any{fieldBefore: previousRole, fieldAfter: updated}})
+	return &UpdateRoleOutput{Body: updated}, nil
+}
+
+// updateRole stores the role and returns it as it now reads.
+func (s *Server) updateRole(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) (*domain.ProjectRole, error) {
+	if err := s.roles().Update(ctx, scope, role); err != nil {
+		switch {
+		case errors.Is(err, access.ErrLastAdmin):
+			return nil, huma.Error409Conflict(access.LastAdminReason)
+		case errors.Is(err, store.ErrRoleNotFound):
+			return nil, huma.Error404NotFound("role not found or is a system role")
+		case errors.Is(err, store.ErrRoleParentCycle):
+			return nil, huma.Error400BadRequest("parent role would create a cycle")
+		}
+		return nil, internalError("failed to update role", err)
+	}
+	updated, err := s.roleStore().GetProjectRole(ctx, scope, role.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to load updated role")
+		return nil, internalError("failed to load updated role", err)
 	}
 	if updated == nil {
-		updated = role
+		return role, nil
 	}
-	s.invalidatePermissionCacheForUsers(previousRole.ProjectID, affectedUsers)
-	s.emitAuditEvent(ctx, domain.AuditActionRoleUpdated, "role", roleID, map[string]any{"changes": map[string]any{"before": previousRole, "after": updated}})
-	return &UpdateRoleOutput{Body: updated}, nil
+	return updated, nil
 }
 
 type DeleteRoleInput struct {
@@ -557,38 +522,32 @@ type DeleteRoleInput struct {
 }
 
 func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (*struct{}, error) {
-	if err := s.checkFeatureAllowed(ctx, projectIDFromContext(ctx), billing.FeatureRBAC, "Role management"); err != nil {
-		return nil, err
-	}
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "full", "Custom roles"); err != nil {
-		return nil, err
-	}
-
-	role, err := s.store.GetProjectRole(ctx, input.RoleID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
-		if errors.Is(err, store.ErrRoleNotFound) {
-			return nil, huma.Error404NotFound("role not found or is a system role")
-		}
-		return nil, huma.Error500InternalServerError("failed to get role")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, role.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("role not found or is a system role")
+	role, err := findRole(ctx, s.roleStore(), scope, input.RoleID)
+	if err != nil {
+		return nil, lookupError(err, store.ErrRoleNotFound, "role not found or is a system role", "failed to get role")
 	}
 
 	affectedUsers, err := s.usersAffectedByRoleMutation(ctx, role.ProjectID, input.RoleID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load role assignments")
+		return nil, internalError("failed to load role assignments", err)
 	}
-	if err := s.store.DeleteProjectRole(ctx, input.RoleID); err != nil {
+	if err := s.roles().Delete(ctx, scope, input.RoleID); err != nil {
+		if errors.Is(err, access.ErrLastAdmin) {
+			return nil, huma.Error409Conflict(access.LastAdminReason)
+		}
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found or is a system role")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete role")
+		return nil, internalError("failed to delete role", err)
 	}
 	s.invalidatePermissionCacheForUsers(role.ProjectID, affectedUsers)
-	slog.Info("role deleted", "role_id", input.RoleID, "actor", actorFromContext(ctx), "project_id", projectIDFromContext(ctx))
+	slog.Info("role deleted", "role_id", input.RoleID, "actor", actorFromContext(ctx), fieldProjectID, projectIDFromContext(ctx))
 	s.emitAuditEvent(ctx, domain.AuditActionRoleDeleted, "role", input.RoleID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 // Members.
@@ -606,29 +565,28 @@ type bulkAssignMemberResult struct {
 	Error  string `json:"error,omitempty"`
 }
 
-type AssignMemberInput struct{ Body assignMemberRequest }
-type AssignMemberOutput struct{ Body *domain.ProjectMemberRole }
-
-type orgLimitedMemberAssigner interface {
-	AssignMemberRoleWithOrgLimit(ctx context.Context, m *domain.ProjectMemberRole, orgID string, maxMembers int) error
-}
+type (
+	AssignMemberInput  struct{ Body assignMemberRequest }
+	AssignMemberOutput struct{ Body *domain.ProjectMemberRole }
+)
 
 func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInput) (*AssignMemberOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	// Prevent self-assignment: callers cannot assign roles to themselves.
 	caller := actorFromContext(ctx)
 	if caller != "" && caller == req.UserID {
 		return nil, huma.Error403Forbidden("cannot assign a role to yourself")
 	}
-	targetRole, err := s.store.GetProjectRole(ctx, req.RoleID)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	targetRole, err := s.roleStore().GetProjectRole(ctx, scope, req.RoleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error400BadRequest("role not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to verify role")
+		return nil, internalError("failed to verify role", err)
 	}
 	if targetRole.ProjectID != "" && targetRole.ProjectID != projectIDFromContext(ctx) {
 		return nil, huma.Error400BadRequest("role not found")
@@ -641,121 +599,185 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 		return nil, err
 	}
 	m := &domain.ProjectMemberRole{ProjectID: projectIDFromContext(ctx), UserID: req.UserID, RoleID: req.RoleID, GrantedBy: caller}
-	if err := s.assignMemberRoleWithBillingLimit(ctx, m); err != nil {
-		var le *billing.LimitError
-		if errors.As(err, &le) {
-			return nil, le
-		}
-		return nil, huma.Error500InternalServerError("failed to assign role")
+	if err := s.assignMemberRoleWithLimit(ctx, m); err != nil {
+		return nil, err
 	}
 	s.invalidatePermissionCacheForUser(ctx, m.ProjectID, m.UserID)
-	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", m.RoleID, map[string]any{"user_id": m.UserID, "project_id": m.ProjectID})
+	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", m.RoleID, map[string]any{fieldUserID: m.UserID, fieldProjectID: m.ProjectID})
 	return &AssignMemberOutput{Body: m}, nil
 }
 
-type BulkAssignMembersInput struct{ Body bulkAssignMembersRequest }
-type BulkAssignMembersOutput struct{ Body any }
+type selfGrantRoleRequest struct {
+	RoleID string `json:"role_id" validate:"required"`
+}
+
+type SelfGrantRoleInput struct{ Body selfGrantRoleRequest }
+
+// handleSelfGrantRole gives the calling organization owner a role in the
+// project. The grant and its audit event commit together.
+func (s *Server) handleSelfGrantRole(ctx context.Context, input *SelfGrantRoleInput) (*AssignMemberOutput, error) {
+	projectID := projectIDFromContext(ctx)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	actor := accessActor(ctx)
+	if err := s.organizations().CanSelfGrant(ctx, actor, projectID); err != nil {
+		return nil, accessError(err)
+	}
+	roleID := input.Body.RoleID
+	if _, err := s.roleStore().GetProjectRole(ctx, scope, roleID); err != nil {
+		if errors.Is(err, store.ErrRoleNotFound) {
+			return nil, huma.Error400BadRequest("role not found")
+		}
+		return nil, internalError("failed to verify role", err)
+	}
+	member := &domain.ProjectMemberRole{ProjectID: projectID, UserID: actor.ID, RoleID: roleID, GrantedBy: actor.ID}
+	event, err := s.buildAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", roleID, map[string]any{fieldUserID: actor.ID, fieldProjectID: projectID})
+	if err != nil || event == nil {
+		return nil, internalError("failed to build audit event", err)
+	}
+	err = s.runInTx(ctx, func(txStore APIStore) error {
+		if err := access.RoleError(projects.NewService(txStore).AssignRole(ctx, member)); err != nil {
+			return err
+		}
+		return txStore.AppendAuditEvents(ctx, event)
+	})
+	if err != nil {
+		return nil, assignRoleError(err)
+	}
+	s.invalidatePermissionCacheForUser(ctx, projectID, actor.ID)
+	return &AssignMemberOutput{Body: member}, nil
+}
+
+type (
+	BulkAssignMembersInput  struct{ Body bulkAssignMembersRequest }
+	BulkAssignMembersOutput struct{ Body any }
+)
 
 func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignMembersInput) (*BulkAssignMembersOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	projectID := projectIDFromContext(ctx)
 	actor := actorFromContext(ctx)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	// An item that adds a member takes the member limit lock, and every item takes
+	// the project admin lock: the first is taken before the second ever is
+	// (specs/bulk-item-locks).
+	if err := s.lockCreate(ctx, projectID, usage.LimitMembers); err != nil {
+		return nil, err
+	}
 	results := make([]bulkAssignMemberResult, 0, len(req.Items))
 	for _, item := range req.Items {
-		if item.UserID == "" || item.RoleID == "" {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "user_id and role_id are required"})
-			continue
-		}
-		if actor != "" && actor == item.UserID {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "cannot assign a role to yourself"})
-			continue
-		}
-		targetRole, err := s.store.GetProjectRole(ctx, item.RoleID)
+		reason, err := s.assignBulkMember(ctx, scope, projectID, actor, item)
 		if err != nil {
-			if errors.Is(err, store.ErrRoleNotFound) {
-				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "role not found"})
-				continue
-			}
-			return nil, huma.Error500InternalServerError("failed to verify role")
+			return nil, err
 		}
-		if targetRole.ProjectID != "" && targetRole.ProjectID != projectID {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "role not found"})
-			continue
+		result := bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "assigned"}
+		if reason != "" {
+			result.Status, result.Error = fieldError, reason
 		}
-		effectivePermissions, err := s.rolePermissionsIncludingParents(ctx, projectID, targetRole.Permissions, targetRole.ParentRoleID)
-		if err != nil {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: err.Error()})
-			continue
-		}
-		if err := s.validateCallerCanGrantPermissions(ctx, effectivePermissions); err != nil {
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: err.Error()})
-			continue
-		}
-		m := &domain.ProjectMemberRole{ProjectID: projectID, UserID: item.UserID, RoleID: item.RoleID, GrantedBy: actor}
-		if err := s.assignMemberRoleWithBillingLimit(ctx, m); err != nil {
-			var le *billing.LimitError
-			if errors.As(err, &le) {
-				results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: le.Message})
-				continue
-			}
-			results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "error", Error: "failed to assign role"})
-			continue
-		}
-		s.invalidatePermissionCacheForUser(ctx, projectID, item.UserID)
-		s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", item.RoleID, map[string]any{"user_id": item.UserID, "project_id": projectID, "bulk": true})
-		results = append(results, bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "assigned"})
+		results = append(results, result)
 	}
-	return &BulkAssignMembersOutput{Body: map[string]any{"results": results, "total": len(results)}}, nil
+	return &BulkAssignMembersOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(results)}}, nil
 }
 
-func (s *Server) assignMemberRoleWithBillingLimit(ctx context.Context, m *domain.ProjectMemberRole) error {
-	if s.billingEnforcer == nil {
-		if s.edition.RequiresHTTPModeGating() {
-			return planGateUnavailable("member_limit_enforcer", errors.New("billing enforcer not configured"))
+// assignBulkMember assigns one item. It returns why the item was refused, or ""
+// when the role was assigned. An error ends the whole request.
+func (s *Server) assignBulkMember(ctx context.Context, scope store.ProjectScope, projectID, actor string, item assignMemberRequest) (string, error) {
+	if item.UserID == "" || item.RoleID == "" {
+		return "user_id and role_id are required", nil
+	}
+	if actor != "" && actor == item.UserID {
+		return "cannot assign a role to yourself", nil
+	}
+	targetRole, err := s.roleStore().GetProjectRole(ctx, scope, item.RoleID)
+	if err != nil {
+		if errors.Is(err, store.ErrRoleNotFound) {
+			return "role not found", nil
 		}
-		return s.store.AssignMemberRole(ctx, m)
+		return "", internalError("failed to verify role", err)
 	}
-
-	orgID, err := s.billingEnforcer.GetActiveProjectOrgID(ctx, m.ProjectID)
-	if err != nil {
-		return planGateUnavailable("member_limit_org_lookup", err)
+	if targetRole.ProjectID != "" && targetRole.ProjectID != projectID {
+		return "role not found", nil
 	}
-	if orgID == "" {
-		return planGateUnavailable("member_limit_org_lookup", errors.New("project organization not found"))
-	}
-
-	limits, err := s.billingEnforcer.GetOrgPlanLimits(ctx, orgID)
-	if err != nil {
-		return planGateUnavailable("member_limit_plan_lookup", err)
-	}
-	if limits.MaxMembersPerOrg == -1 {
-		return s.store.AssignMemberRole(ctx, m)
-	}
-
-	if assigner, ok := s.store.(orgLimitedMemberAssigner); ok {
-		if err := assigner.AssignMemberRoleWithOrgLimit(ctx, m, orgID, limits.MaxMembersPerOrg); err != nil {
-			if errors.Is(err, store.ErrMemberLimitReached) {
-				return &billing.LimitError{
-					Code:       "member_limit_reached",
-					Message:    fmt.Sprintf("Your %s plan allows %d members per organization. Upgrade to add more.", limits.DisplayName, limits.MaxMembersPerOrg),
-					Limit:      int64(limits.MaxMembersPerOrg),
-					Plan:       string(limits.PlanTier),
-					UpgradeURL: "/upgrade",
-				}
-			}
+	failure := s.runItem(ctx, "bulk assign member", func(itemCtx context.Context) error {
+		effectivePermissions, err := s.rolePermissionsIncludingParents(itemCtx, projectID, targetRole.Permissions, targetRole.ParentRoleID)
+		if err != nil {
+			return fmt.Errorf("read role permissions: %w", err)
+		}
+		if err := s.validateCallerCanGrantPermissions(itemCtx, effectivePermissions); err != nil {
 			return err
 		}
-		return nil
+		return s.assignMemberRoleWithLimit(itemCtx, &domain.ProjectMemberRole{ProjectID: projectID, UserID: item.UserID, RoleID: item.RoleID, GrantedBy: actor})
+	}, "role_id", item.RoleID)
+	if failure != nil {
+		return failure.message, nil
 	}
+	s.invalidatePermissionCacheForUser(ctx, projectID, item.UserID)
+	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", item.RoleID, map[string]any{fieldUserID: item.UserID, fieldProjectID: projectID, "bulk": true})
+	return "", nil
+}
 
-	if err := s.billingEnforcer.CheckMemberLimit(ctx, orgID); err != nil {
+// assignRoleError is the answer to a role the store did not assign.
+func assignRoleError(err error) error {
+	var statusErr huma.StatusError
+	switch {
+	case errors.As(err, &statusErr):
+		return err
+	case errors.Is(err, projects.ErrNotOrgMember):
+		return huma.Error400BadRequest(notOrgMemberMessage)
+	case errors.Is(err, access.ErrLastAdmin):
+		return huma.Error409Conflict(access.LastAdminReason)
+	}
+	return internalError("failed to assign role", err)
+}
+
+// assignMemberRoleWithLimit assigns the role, first admitting a user who is not
+// yet a member of the project against the project's member limit. The count and
+// the insert run in the request transaction under a per-project lock (see
+// admitCreate), so two assignments at limit minus one cannot both pass. A user
+// who already holds a role is only being reassigned and takes no new slot. A
+// failed member lookup refuses the assignment instead of skipping the limit.
+// Every error it returns names its status.
+func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.ProjectMemberRole) error {
+	if err := s.admitNewMember(ctx, m); err != nil {
 		return err
 	}
-	return s.store.AssignMemberRole(ctx, m)
+	if err := access.RoleError(s.projectService().AssignRole(ctx, m)); err != nil {
+		return assignRoleError(err)
+	}
+	return nil
 }
+
+// admitNewMember counts a user who holds no role in the project against the
+// member limit.
+func (s *Server) admitNewMember(ctx context.Context, m *domain.ProjectMemberRole) error {
+	if s.resourceLimit == nil {
+		return nil
+	}
+	scope, err := requestProjectScope(m.ProjectID)
+	if err != nil {
+		return err
+	}
+	existing, err := s.roleStore().GetMemberRoleScoped(ctx, scope, m.UserID)
+	if err != nil {
+		return internalError("limit check failed", fmt.Errorf("read the current member of project %s: %w", m.ProjectID, err))
+	}
+	if existing != nil {
+		return nil
+	}
+	return s.admitCreate(ctx, m.ProjectID, usage.LimitMembers)
+}
+
+// roles is the access module's role changes over the server's store.
+func (s *Server) roles() access.Roles {
+	return access.Roles{Store: s.store}
+}
+
+const notOrgMemberMessage = "user is not a member of the project's organization"
 
 type ListMembersInput struct {
 	Limit  string `query:"limit"`
@@ -769,11 +791,15 @@ func (s *Server) handleListMembers(ctx context.Context, input *ListMembersInput)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	members, err := s.store.ListProjectMembers(ctx, projectID, limit+1, cursor)
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list members")
+		return nil, err
 	}
-	return &ListMembersOutput{Body: paginatedResult(members, limit, func(m domain.ProjectMemberRole) string { return m.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	members, err := s.roleStore().ListProjectMembersScoped(ctx, scope, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list members", err)
+	}
+	return &ListMembersOutput{Body: paginatedResult(members, limit, func(m domain.ProjectMemberRole) string { return rowCursor(m.CreatedAt, m.ID) })}, nil
 }
 
 type RemoveMemberInput struct {
@@ -783,49 +809,68 @@ type RemoveMemberInput struct {
 func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInput) (*struct{}, error) {
 	userID := input.UserID
 	projectID := projectIDFromContext(ctx)
-	memberRole, _ := s.store.GetMemberRole(ctx, projectID, userID)
-	if err := s.store.RemoveMemberRole(ctx, projectID, userID); err != nil {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	// A failed read aborts the request transaction, so its error is the answer:
+	// the removal after it could only report the abort.
+	memberRole, err := s.roleStore().GetMemberRoleScoped(ctx, scope, userID)
+	if err != nil {
+		return nil, internalError("failed to get member", err)
+	}
+	if err := s.roles().Remove(ctx, projectID, userID); err != nil {
+		if errors.Is(err, access.ErrLastAdmin) {
+			return nil, huma.Error409Conflict(access.LastAdminReason)
+		}
 		if errors.Is(err, store.ErrMemberNotFound) {
 			return nil, huma.Error404NotFound("member not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to remove member")
+		return nil, internalError("failed to remove member", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, projectID, userID)
-	slog.Info("member removed", "user_id", userID, "actor", actorFromContext(ctx), "project_id", projectID)
+	slog.Info("member removed", fieldUserID, userID, "actor", actorFromContext(ctx), fieldProjectID, projectID)
 	resourceID := userID
 	roleID := ""
 	if memberRole != nil && memberRole.RoleID != "" {
 		roleID = memberRole.RoleID
 		resourceID = memberRole.RoleID
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionPermissionRevoked, "role", resourceID, map[string]any{"user_id": userID, "project_id": projectID, "role_id": roleID})
-	return nil, nil
+	s.emitAuditEvent(ctx, domain.AuditActionPermissionRevoked, "role", resourceID, map[string]any{fieldUserID: userID, fieldProjectID: projectID, "role_id": roleID})
+	return noBody[struct{}]()
 }
 
 // System Roles.
-type SeedSystemRolesInput struct{}
-type SeedSystemRolesOutput struct{ Body []domain.ProjectRole }
+type (
+	SeedSystemRolesInput  struct{}
+	SeedSystemRolesOutput struct{ Body []domain.ProjectRole }
+)
 
 func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesInput) (*SeedSystemRolesOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.store.SeedProjectSystemRoles(ctx, projectID); err != nil {
-		return nil, huma.Error500InternalServerError("failed to seed system roles")
+	if err := s.roleStore().SeedProjectSystemRoles(ctx, projectID); err != nil {
+		return nil, internalError("failed to seed system roles", err)
 	}
-	roles, err := s.store.ListProjectRoles(ctx, projectID, 100, nil)
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list roles after seeding")
+		return nil, err
+	}
+	roles, err := s.roleStore().ListProjectRolesScoped(ctx, scope, 100, nil)
+	if err != nil {
+		return nil, internalError("failed to list roles after seeding", err)
 	}
 	roleNames := make([]string, 0, len(roles))
-	for _, r := range roles {
+	for i := range roles {
+		r := &roles[i]
 		if r.IsSystem {
 			roleNames = append(roleNames, r.Name)
 		}
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionRoleSystemSeeded, "role", projectID, map[string]any{
-		"project_id":     projectID,
+		fieldProjectID:   projectID,
 		"system_roles":   roleNames,
 		"roles_returned": len(roles),
 	})
@@ -840,18 +885,14 @@ type createResourcePolicyRequest struct {
 	UserID       string   `json:"user_id" validate:"required"`
 	Actions      []string `json:"actions" validate:"required,min=1"`
 }
-type CreateResourcePolicyInput struct{ Body createResourcePolicyRequest }
-type CreateResourcePolicyOutput struct{ Body *domain.ResourcePolicy }
+type (
+	CreateResourcePolicyInput  struct{ Body createResourcePolicyRequest }
+	CreateResourcePolicyOutput struct{ Body *domain.ResourcePolicy }
+)
 
 func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateResourcePolicyInput) (*CreateResourcePolicyOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
-	}
-	if err := s.checkRBACLevel(ctx, req.ProjectID, "advanced", "Resource policies"); err != nil {
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
 	}
 	for _, action := range req.Actions {
@@ -863,11 +904,11 @@ func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateRe
 		return nil, err
 	}
 	policy := &domain.ResourcePolicy{ProjectID: req.ProjectID, ResourceType: req.ResourceType, ResourceID: req.ResourceID, UserID: req.UserID, Actions: req.Actions}
-	if err := s.store.CreateResourcePolicy(ctx, policy); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create resource policy")
+	if err := s.policyStore().CreateResourcePolicy(ctx, policy); err != nil {
+		return nil, internalError("failed to create resource policy", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, req.ProjectID, req.UserID)
-	s.emitAuditEvent(ctx, domain.AuditActionResourcePolicyCreated, "resource_policy", policy.ID, map[string]any{"resource_type": req.ResourceType, "resource_id": req.ResourceID, "user_id": req.UserID, "actions": req.Actions})
+	s.emitAuditEvent(ctx, domain.AuditActionResourcePolicyCreated, "resource_policy", policy.ID, map[string]any{fieldResourceType: req.ResourceType, "resource_id": req.ResourceID, fieldUserID: req.UserID, "actions": req.Actions})
 	return &CreateResourcePolicyOutput{Body: policy}, nil
 }
 
@@ -880,9 +921,6 @@ type ListResourcePoliciesInput struct {
 type ListResourcePoliciesOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListResourcePolicies(ctx context.Context, input *ListResourcePoliciesInput) (*ListResourcePoliciesOutput, error) {
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "advanced", "Resource policies"); err != nil {
-		return nil, err
-	}
 	if input.ResourceType == "" || input.ResourceID == "" {
 		return nil, huma.Error400BadRequest("resource_type and resource_id are required")
 	}
@@ -890,11 +928,15 @@ func (s *Server) handleListResourcePolicies(ctx context.Context, input *ListReso
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	policies, err := s.store.ListResourcePolicies(ctx, projectIDFromContext(ctx), input.ResourceType, input.ResourceID, limit+1, cursor)
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list resource policies")
+		return nil, err
 	}
-	return &ListResourcePoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.ResourcePolicy) string { return p.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	policies, err := s.policyStore().ListResourcePoliciesScoped(ctx, scope, input.ResourceType, input.ResourceID, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list resource policies", err)
+	}
+	return &ListResourcePoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.ResourcePolicy) string { return rowCursor(p.CreatedAt, p.ID) })}, nil
 }
 
 type DeleteResourcePolicyInput struct {
@@ -902,22 +944,19 @@ type DeleteResourcePolicyInput struct {
 }
 
 func (s *Server) handleDeleteResourcePolicy(ctx context.Context, input *DeleteResourcePolicyInput) (*struct{}, error) {
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "advanced", "Resource policies"); err != nil {
-		return nil, err
-	}
-	projectID, userID, err := s.store.DeleteResourcePolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
+	projectID, userID, err := s.policyStore().DeleteResourcePolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
 	if err != nil {
 		if errors.Is(err, store.ErrResourcePolicyNotFound) {
 			return nil, huma.Error404NotFound("resource policy not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete resource policy")
+		return nil, internalError("failed to delete resource policy", err)
 	}
 	if projectID != "" && userID != "" {
 		s.invalidatePermissionCacheForUser(ctx, projectID, userID)
 	}
-	slog.Info("resource policy deleted", "policy_id", input.PolicyID, "actor", actorFromContext(ctx), "affected_user", userID, "project_id", projectID)
+	slog.Info("resource policy deleted", "policy_id", input.PolicyID, "actor", actorFromContext(ctx), "affected_user", userID, fieldProjectID, projectID)
 	s.emitAuditEvent(ctx, domain.AuditActionResourcePolicyDeleted, "resource_policy", input.PolicyID, map[string]any{"affected_user": userID})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type createTagPolicyRequest struct {
@@ -928,18 +967,14 @@ type createTagPolicyRequest struct {
 	TagValue     string   `json:"tag_value,omitempty"`
 	Actions      []string `json:"actions" validate:"required,min=1"`
 }
-type CreateTagPolicyInput struct{ Body createTagPolicyRequest }
-type CreateTagPolicyOutput struct{ Body *domain.TagPolicy }
+type (
+	CreateTagPolicyInput  struct{ Body createTagPolicyRequest }
+	CreateTagPolicyOutput struct{ Body *domain.TagPolicy }
+)
 
 func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPolicyInput) (*CreateTagPolicyOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
-	}
-	if err := s.checkRBACLevel(ctx, req.ProjectID, "advanced", "Tag policies"); err != nil {
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
 	}
 	if err := validateTags(map[string]string{req.TagKey: req.TagValue}); err != nil {
@@ -954,11 +989,11 @@ func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPoli
 		return nil, err
 	}
 	policy := &domain.TagPolicy{ProjectID: req.ProjectID, ResourceType: req.ResourceType, UserID: req.UserID, TagKey: req.TagKey, TagValue: req.TagValue, Actions: req.Actions}
-	if err := s.store.CreateTagPolicy(ctx, policy); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create tag policy")
+	if err := s.policyStore().CreateTagPolicy(ctx, policy); err != nil {
+		return nil, internalError("failed to create tag policy", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, req.ProjectID, req.UserID)
-	s.emitAuditEvent(ctx, domain.AuditActionTagPolicyCreated, "tag_policy", policy.ID, map[string]any{"tag_key": req.TagKey, "tag_value": req.TagValue, "resource_type": req.ResourceType, "user_id": req.UserID, "actions": req.Actions})
+	s.emitAuditEvent(ctx, domain.AuditActionTagPolicyCreated, "tag_policy", policy.ID, map[string]any{"tag_key": req.TagKey, "tag_value": req.TagValue, fieldResourceType: req.ResourceType, fieldUserID: req.UserID, "actions": req.Actions})
 	return &CreateTagPolicyOutput{Body: policy}, nil
 }
 
@@ -975,18 +1010,19 @@ func (s *Server) handleListTagPolicies(ctx context.Context, input *ListTagPolici
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.checkRBACLevel(ctx, projectID, "advanced", "Tag policies"); err != nil {
-		return nil, err
-	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	policies, err := s.store.ListTagPolicies(ctx, projectID, input.ResourceType, input.UserID, limit+1, cursor)
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list tag policies")
+		return nil, err
 	}
-	return &ListTagPoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.TagPolicy) string { return p.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	policies, err := s.policyStore().ListTagPoliciesScoped(ctx, scope, input.ResourceType, input.UserID, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list tag policies", err)
+	}
+	return &ListTagPoliciesOutput{Body: paginatedResult(policies, limit, func(p domain.TagPolicy) string { return rowCursor(p.CreatedAt, p.ID) })}, nil
 }
 
 type DeleteTagPolicyInput struct {
@@ -994,21 +1030,18 @@ type DeleteTagPolicyInput struct {
 }
 
 func (s *Server) handleDeleteTagPolicy(ctx context.Context, input *DeleteTagPolicyInput) (*struct{}, error) {
-	if err := s.checkRBACLevel(ctx, projectIDFromContext(ctx), "advanced", "Tag policies"); err != nil {
-		return nil, err
-	}
-	projectID, userID, err := s.store.DeleteTagPolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
+	projectID, userID, err := s.policyStore().DeleteTagPolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
 	if err != nil {
 		if errors.Is(err, store.ErrTagPolicyNotFound) {
 			return nil, huma.Error404NotFound("tag policy not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to delete tag policy")
+		return nil, internalError("failed to delete tag policy", err)
 	}
 	if projectID != "" && userID != "" {
 		s.invalidatePermissionCacheForUser(ctx, projectID, userID)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionTagPolicyDeleted, "tag_policy", input.PolicyID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type ListAuditEventsInput struct {
@@ -1032,10 +1065,6 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 		return nil, err
 	}
 
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureAuditLogs, "Audit logs"); err != nil {
-		return nil, err
-	}
-
 	ascending, err := parseAuditEventOrder(input.Order)
 	if err != nil {
 		return nil, err
@@ -1044,20 +1073,35 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	var from, to *time.Time
-	if input.From != "" {
-		parsed, parseErr := time.Parse(time.RFC3339Nano, input.From)
-		if parseErr != nil {
-			return nil, huma.Error400BadRequest("from must be a valid RFC3339 timestamp")
-		}
-		from = &parsed
+	from, to, err := parseAuditListWindow(input.From, input.To)
+	if err != nil {
+		return nil, err
 	}
-	if input.To != "" {
-		parsed, parseErr := time.Parse(time.RFC3339Nano, input.To)
-		if parseErr != nil {
-			return nil, huma.Error400BadRequest("to must be a valid RFC3339 timestamp")
-		}
-		to = &parsed
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	events, err := s.auditStore().ListAuditEventsScoped(ctx, scope, input.ActorID, input.ResourceType, input.ResourceID, limit+1, cursor, from, to, ascending)
+	if err != nil {
+		return nil, internalError("failed to list audit events", err)
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionAuditListRead, "audit", projectID, map[string]any{
+		fieldCount:     len(events),
+		"filter_actor": input.ActorID,
+		"filter_rtype": input.ResourceType,
+		"filter_rid":   input.ResourceID,
+	})
+	return &ListAuditEventsOutput{Body: paginatedResult(events, limit, func(ev domain.AuditEvent) string { return rowCursor(ev.CreatedAt, ev.ID) })}, nil
+}
+
+// parseAuditListWindow reads the window of an audit listing: 90 days at most,
+// ending now unless the request says otherwise.
+func parseAuditListWindow(fromParam, toParam string) (from, to *time.Time, err error) {
+	if from, err = parseAuditTime(fieldFrom, fromParam); err != nil {
+		return nil, nil, err
+	}
+	if to, err = parseAuditTime("to", toParam); err != nil {
+		return nil, nil, err
 	}
 	const maxListWindow = 90 * 24 * time.Hour
 	now := time.Now().UTC()
@@ -1069,22 +1113,24 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 		from = &defaultFrom
 	}
 	if from.After(*to) {
-		return nil, huma.Error400BadRequest("from must be <= to")
+		return nil, nil, huma.Error400BadRequest("from must be <= to")
 	}
 	if to.Sub(*from) > maxListWindow {
-		return nil, huma.Error400BadRequest("time window must not exceed 90 days")
+		return nil, nil, huma.Error400BadRequest("time window must not exceed 90 days")
 	}
-	events, err := s.store.ListAuditEvents(ctx, projectID, input.ActorID, input.ResourceType, input.ResourceID, limit+1, cursor, from, to, ascending)
+	return from, to, nil
+}
+
+// parseAuditTime is nil for a bound the request leaves out.
+func parseAuditTime(name, value string) (*time.Time, error) {
+	if value == "" {
+		return nil, nil //nolint:nilnil // an absent bound is not an error
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list audit events")
+		return nil, huma.Error400BadRequest(name + " must be a valid RFC3339 timestamp")
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionAuditListRead, "audit", projectID, map[string]any{
-		"count":        len(events),
-		"filter_actor": input.ActorID,
-		"filter_rtype": input.ResourceType,
-		"filter_rid":   input.ResourceID,
-	})
-	return &ListAuditEventsOutput{Body: paginatedResult(events, limit, func(ev domain.AuditEvent) string { return ev.CreatedAt.Format(time.RFC3339Nano) })}, nil
+	return &parsed, nil
 }
 
 func parseAuditEventOrder(order string) (bool, error) {
@@ -1118,33 +1164,21 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 		return nil, err
 	}
 
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureAuditLogs, "Audit logs"); err != nil {
-		return nil, err
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, huma.Error400BadRequest("project_id is required")
 	}
-
-	var (
-		result *domain.AuditChainVerification
-		err    error
-	)
-	if input != nil && input.Incremental {
-		result, err = s.store.VerifyAuditChainIncremental(ctx, projectID)
-	} else {
-		result, err = s.store.VerifyAuditChain(ctx, projectID)
-	}
+	result, err := record.New(s.auditStore()).Verify(ctx, scope, input != nil && input.Incremental)
 	if s.metrics != nil && s.metrics.AuditChainVerifyTotal != nil {
 		s.metrics.AuditChainVerifyTotal.Add(ctx, 1)
 	}
 	if err != nil {
-		slog.Error("failed to verify audit chain", "project_id", projectID, "error", err)
-		if s.metrics != nil && s.metrics.AuditChainVerifyFailed != nil {
-			s.metrics.AuditChainVerifyFailed.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "verifier_error")))
-		}
-		return nil, huma.Error500InternalServerError("failed to verify audit chain")
+		slog.Error("failed to verify audit chain", fieldProjectID, projectID, fieldError, err)
+		s.countAuditChainFailure(ctx, "verifier_error")
+		return nil, internalError("failed to verify audit chain", err)
 	}
-	if !result.Valid && s.metrics != nil && s.metrics.AuditChainVerifyFailed != nil {
-		s.metrics.AuditChainVerifyFailed.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("reason", "chain_broken")))
+	if !result.Valid {
+		s.countAuditChainFailure(ctx, "chain_broken")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionAuditChainVerified, "audit", projectID, map[string]any{
@@ -1154,4 +1188,10 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 	})
 
 	return &VerifyAuditChainOutput{Body: result}, nil
+}
+
+func (s *Server) countAuditChainFailure(ctx context.Context, reason string) {
+	if s.metrics != nil && s.metrics.AuditChainVerifyFailed != nil {
+		s.metrics.AuditChainVerifyFailed.Add(ctx, 1, metric.WithAttributes(attribute.String(fieldReason, reason)))
+	}
 }

@@ -3,33 +3,35 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-// TestEmitAuditEvent_DetailsSizeCap verifies that oversize details are
-// replaced with a truncation marker and the captured event is well-formed.
-func TestEmitAuditEvent_DetailsSizeCap(t *testing.T) {
+// TestEmitAuditEvent_PassesOversizedDetailsWhole keeps the full payload for the
+// Record, which applies the size cap.
+func TestEmitAuditEvent_PassesOversizedDetailsWhole(t *testing.T) {
 	t.Parallel()
 
 	var captured *domain.AuditEvent
 	var mu sync.Mutex
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = &clone
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -37,13 +39,12 @@ func TestEmitAuditEvent_DetailsSizeCap(t *testing.T) {
 	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 
-	// Build a payload that serializes to ~32 KiB.
-	bigValue := strings.Repeat("X", 32*1024)
+	// The Record truncates at its cap and keeps the hash of the full data, so
+	// the handler side must hand the whole payload on.
+	bigValue := strings.Repeat("X", store.RecordDataCapBytes+1)
 	srv.emitAuditEvent(ctx, domain.AuditActionJobCreated, "job", "job-1", map[string]any{
-		"name":           "job",
-		"slug":           "job",
-		"execution_mode": "http",
-		"bloat":          bigValue,
+		"name":  "job",
+		"bloat": bigValue,
 	})
 
 	mu.Lock()
@@ -51,40 +52,27 @@ func TestEmitAuditEvent_DetailsSizeCap(t *testing.T) {
 	require.NotNil(t, captured)
 
 	var details map[string]any
-	require.NoError(t, json.Unmarshal(captured.
-		Details,
-		&details))
-
-	if truncated, _ := details["_truncated"].(bool); !truncated {
-		assert.Failf(t, "test failure",
-
-			"expected _truncated=true, got %v", details)
-	}
-	origBytes, _ := details["original_bytes"].(float64)
-	assert.GreaterOrEqual(t, int(origBytes),
-		32*1024,
-	)
-	assert.LessOrEqual(t, len(captured.
-		Details,
-	), auditMaxDetailsBytes,
-	)
+	require.NoError(t, json.Unmarshal(captured.Details, &details))
+	assert.Equal(t, bigValue, details["bloat"])
 }
 
 // TestEmitAuditEvent_RejectsMissingActorOnUserRequest verifies emit is
 // blocked when the context claims to be a user/api_key request but the
-// actor ID is empty — this is a middleware bug and would ship an
+// actor ID is empty: this is a middleware bug and would ship an
 // unattributed audit row.
 func TestEmitAuditEvent_RejectsMissingActorOnUserRequest(t *testing.T) {
 	t.Parallel()
 
 	for _, actorType := range []string{"user", "api_key"} {
 		t.Run(actorType, func(t *testing.T) {
+			t.Parallel()
+
 			var called atomic.Int32
 			ms := &APIStoreMock{
-				CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 					called.Add(1)
 					return nil
-				},
+				}),
 			}
 			srv := newTestServer(t, ms, nil, nil)
 
@@ -107,10 +95,10 @@ func TestEmitAuditEvent_AllowsEmptyActorForInternal(t *testing.T) {
 
 	var called atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			called.Add(1)
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -130,10 +118,10 @@ func TestEmitAuditEvent_AllowsInternalActor(t *testing.T) {
 
 	var called atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			called.Add(1)
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -146,19 +134,25 @@ func TestEmitAuditEvent_AllowsInternalActor(t *testing.T) {
 }
 
 // TestEmitAuditEventAsync_DrainerPanicIsContained verifies a panic in one
-// event's store write does not take down the drainer.
+// event's store write does not take down the drainer, and does not lose it.
 func TestEmitAuditEventAsync_DrainerPanicIsContained(t *testing.T) {
 	t.Parallel()
 
 	var goodWrites atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
-			if ev.ResourceID == "boom" {
+		// All or nothing, as the store is.
+		AppendAuditEventsFunc: func(_ context.Context, events ...*domain.AuditEvent) error {
+			if slices.ContainsFunc(events, func(ev *domain.AuditEvent) bool { return ev.ResourceID == "boom" }) {
 				panic("simulated drainer panic")
 			}
-			goodWrites.Add(1)
+			goodWrites.Add(int32(len(events)))
 			return nil
 		},
+	}
+	var dead []string
+	ms.CreateAuditEventDeadletterFunc = func(_ context.Context, ev *domain.AuditEvent, _ string, _ int) error {
+		dead = append(dead, ev.ResourceID)
+		return nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -173,6 +167,7 @@ func TestEmitAuditEventAsync_DrainerPanicIsContained(t *testing.T) {
 	srv.Close()
 	assert.EqualValues(t, 2, goodWrites.
 		Load())
+	assert.Equal(t, []string{"boom"}, dead, "the event whose append panics is kept, not dropped")
 }
 
 // TestEmitAuditEventAsync_DetailsImmutableAfterSend verifies the marshaled
@@ -184,13 +179,13 @@ func TestEmitAuditEventAsync_DetailsImmutableAfterSend(t *testing.T) {
 	var captured *domain.AuditEvent
 	var mu sync.Mutex
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = &clone
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -232,10 +227,10 @@ func TestEmitAuditEvent_RejectsUnknownAction(t *testing.T) {
 
 	var called atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			called.Add(1)
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 

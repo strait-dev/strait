@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestSDKTelemetry_ToolCallRouteLaunchInactive(t *testing.T) {

@@ -6,17 +6,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // Version routing tests.
 
 func TestCanary_VersionRouting_10Percent(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    10,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 
 	targetCount := 0
@@ -36,11 +38,11 @@ func TestCanary_VersionRouting_10Percent(t *testing.T) {
 
 func TestCanary_VersionRouting_50Percent(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    50,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 
 	targetCount := 0
@@ -60,11 +62,11 @@ func TestCanary_VersionRouting_50Percent(t *testing.T) {
 
 func TestCanary_VersionRouting_100Percent(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    100,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 
 	router := NewCanaryRouter()
@@ -77,11 +79,11 @@ func TestCanary_VersionRouting_100Percent(t *testing.T) {
 
 func TestCanary_VersionRouting_0Percent(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    0,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 
 	router := NewCanaryRouter()
@@ -102,11 +104,11 @@ func TestCanary_NoActiveCanary(t *testing.T) {
 
 func TestCanary_InactiveStatus(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    50,
-		Status:        CanaryCompleted,
+		Status:        string(CanaryCompleted),
 	}
 
 	router := NewCanaryRouter()
@@ -117,11 +119,11 @@ func TestCanary_InactiveStatus(t *testing.T) {
 
 func TestCanary_DeterministicRouting(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    50,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 
 	// Inject deterministic random: always returns 0.3.
@@ -277,7 +279,7 @@ func TestValidateCanary_Valid(t *testing.T) {
 		err)
 }
 
-func TestValidateCanary_SameVersions(t *testing.T) {
+func TestValidateCanary_SameVersions_RUNS227(t *testing.T) {
 	t.Parallel()
 	err := ValidateCanaryRequest("wf-1", 1, 1, 10)
 	assert.Error(t, err)
@@ -312,11 +314,11 @@ func FuzzCanary_TrafficPercentage(f *testing.F) {
 	f.Add(150)
 
 	f.Fuzz(func(t *testing.T, pct int) {
-		canary := &CanaryDeployment{
+		canary := &domain.CanaryDeployment{
 			SourceVersion: 1,
 			TargetVersion: 2,
 			TrafficPct:    pct,
-			Status:        CanaryActive,
+			Status:        string(CanaryActive),
 		}
 		router := NewCanaryRouter()
 		// Must never panic.
@@ -333,7 +335,7 @@ func FuzzCanary_AutoPromoteConfig(f *testing.F) {
 	f.Add(0.0, int64(0), 0)
 	f.Add(100.0, int64(time.Hour), 100)
 
-	f.Fuzz(func(t *testing.T, failureThreshold float64, latencyNanos int64, runCount int) {
+	f.Fuzz(func(_ *testing.T, failureThreshold float64, latencyNanos int64, runCount int) {
 		health := CanaryHealthCheck{
 			TargetFailureRate: failureThreshold,
 			TargetLatencyP99:  time.Duration(latencyNanos),
@@ -354,11 +356,11 @@ func FuzzCanary_AutoPromoteConfig(f *testing.F) {
 func TestCanary_RollbackDuringPromotion(t *testing.T) {
 	t.Parallel()
 	// Simulates checking a canary in promoting state.
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    50,
-		Status:        CanaryPromoting,
+		Status:        string(CanaryPromoting),
 	}
 
 	router := NewCanaryRouter()
@@ -399,11 +401,11 @@ func TestCanary_BoundaryTrafficValues(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		canary := &CanaryDeployment{
+		canary := &domain.CanaryDeployment{
 			SourceVersion: 1,
 			TargetVersion: 2,
 			TrafficPct:    tt.pct,
-			Status:        CanaryActive,
+			Status:        string(CanaryActive),
 		}
 		router := newCanaryRouterWithRandFn(func() float64 { return 0.5 })
 		got := router.ResolveVersion(canary)
@@ -426,11 +428,11 @@ func TestCanary_AllStatuses(t *testing.T) {
 
 	router := NewCanaryRouter()
 	for _, status := range statuses {
-		canary := &CanaryDeployment{
+		canary := &domain.CanaryDeployment{
 			SourceVersion: 1,
 			TargetVersion: 2,
 			TrafficPct:    50,
-			Status:        status,
+			Status:        string(status),
 		}
 		// Must never panic.
 		_ = router.ResolveVersion(canary)
@@ -459,11 +461,11 @@ func TestMarshalAutoPromoteConfig(t *testing.T) {
 
 func TestCanary_ResolveVersion_TrafficPctZero_RandNotCalled(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    0,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 	called := false
 	router := newCanaryRouterWithRandFn(func() float64 {
@@ -478,11 +480,11 @@ func TestCanary_ResolveVersion_TrafficPctZero_RandNotCalled(t *testing.T) {
 
 func TestCanary_ResolveVersion_TrafficPct100_RandNotCalled(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    100,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 	called := false
 	router := newCanaryRouterWithRandFn(func() float64 {
@@ -497,11 +499,11 @@ func TestCanary_ResolveVersion_TrafficPct100_RandNotCalled(t *testing.T) {
 
 func TestCanary_ResolveVersion_TrafficPctNegative(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    -1,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 	router := newCanaryRouterWithRandFn(func() float64 { return 0.0 })
 	assert.Equal(t, 1,
@@ -511,11 +513,11 @@ func TestCanary_ResolveVersion_TrafficPctNegative(t *testing.T) {
 
 func TestCanary_ResolveVersion_TrafficPct101(t *testing.T) {
 	t.Parallel()
-	canary := &CanaryDeployment{
+	canary := &domain.CanaryDeployment{
 		SourceVersion: 1,
 		TargetVersion: 2,
 		TrafficPct:    101,
-		Status:        CanaryActive,
+		Status:        string(CanaryActive),
 	}
 	router := newCanaryRouterWithRandFn(func() float64 { return 0.99 })
 	assert.Equal(t, 2,

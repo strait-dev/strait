@@ -1,0 +1,189 @@
+# api
+
+The HTTP API (chi routing, Huma OpenAPI) and, in `api/grpc`, the gRPC worker plane. It
+authenticates a caller, decides which project the request may touch, admits it against the
+database and the enqueue bucket, runs a typed handler inside a project-scoped transaction, and
+answers. It owns the contract customers and the dashboard see; run creation, queueing,
+dispatch and the workflow engine live in other modules that its handlers call. `cmd/strait`
+builds one `Server` per `api` or `all` process.
+
+## Interface
+
+- `NewServer(ServerDeps)` builds the `Server`, an `http.Handler` through `ServeHTTP`. Routes and middleware
+  are assembled in `routes.go`.
+- `TypedHandler[I, O](s, status, handler)` wraps a handler `func(ctx, *I) (*O, error)`, and
+  `RegisterTypedOp` in `huma_registry.go` registers the same function for OpenAPI, so the spec is
+  derived from the real input and output types. A route without an entry in the registry is missing from
+  `/reference/openapi.json`, so register every typed route.
+- Middleware you will meet: `apiKeyOrSecretAuth` (API key, internal secret, session or OIDC
+  token), `sseTokenAuth` (short-lived stream token), `requirePermission(scope)` (RBAC on
+  `domain.Scope*`), `projectRateLimit`, `usageHeaders`, `idempotencyMiddleware`, `rlsTxMiddleware`
+  (the project transaction), `refuseUnwritableProject`.
+- `store_scope.go`: `requestProjectScope`, `requestTenantScope`, `requestScopeIn`. Handlers pass these
+  to the store; a request never holds a `store.SystemScope`.
+- Response contracts a client relies on: `Idempotency-Key` replay, `Retry-After` on 429 (including a request the database admission gate sheds),
+  the `X-Strait-Usage-Meter`, `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining` and `X-Strait-Usage-Reset` headers for the
+  tightest run limit, and typed errors mapped in `huma_error.go`.
+- `api/grpc`: `Server`, the `WorkerService.StreamTasks` bidirectional stream, `ConnectionRegistry`,
+  `WorkerDispatcher` (called by the executor for worker-mode jobs), and
+  `WorkerRunResultFinalizer`.
+
+## Hides
+
+How a caller is authenticated and cached, which pool a statement uses, how admission queues, how the
+OpenAPI document is generated and cached, and how worker streams are tracked.
+
+## Seams
+
+- The store: one interface per area in `store_<area>.go` (and the fenced `activeRunMutationStore` in
+  `sdk.go`), each asserted against `store.Queries` at compile time, with mocks in unit tests. A handler
+  calls its area through an accessor such as `s.jobStore()`, and a loader that only reads takes the one
+  read it makes. `APIStore` is their composition, for `ServerDeps`, transactions and the modules that
+  take the store whole. A server built without a transaction pool runs over a mock store and skips the
+  project transaction.
+- `usageReader`, `enqueueAdmitter`, the project and API key caches, `access` and `projects`: narrow
+  interfaces wired in `cmd/strait`.
+- `ConnectionLimit` (gRPC): the worker connection limit seam, a nil value admits every worker.
+- The audit group commit: `auditAppender` stands for `internal/record`, which the gRPC package cannot
+  import.
+
+## Edges
+
+Imports `access`, `projects`, `store`, `runs`, `queue`, `workflow`, `domain`, `crypto`, `usage`,
+`record`, `events`, `cache`, `ratelimit`, `telemetry`, `config`, `debug`, `webhook`, `eventfilter`
+and others; some of these edges are on the depguard allowlist and only shrink (see
+[architecture overview](../../docs/architecture/overview.md#imports-between-packages)). Imported by
+`cmd/strait`, `e2e` and the crash and load harnesses.
+
+## Data
+
+Owns no table. It reads and writes every customer-facing table through `internal/store`, always under
+a scope. The idempotency keys of requests are `idempotency_keys` rows managed by the middleware.
+
+## How it works
+
+1. **Outer chain** (`routes.go`): CORS, security headers, request id, tracing, audit context, logging,
+   metrics, Sentry, panic recovery, API version header, the database backpressure
+   gate, then the per-IP rate limit.
+2. **Authenticate** (`middleware.go`): `Bearer strait_...` is an API key looked up by hash through
+   `apikeycache` (revocation is a barrier, see `specs/revoke-barrier`); other bearers are the
+   internal secret, an SDK run token (`sdk*.go`), a dashboard session or an OIDC token. The caller's
+   project (and environment, for an environment-bound key) is put on the context. `bindEnvironment`
+   also tells the store, so a row the caller creates is pinned to that environment, and a handler
+   reads with `requestTenantScope`. `requireWorkflowReach` and `requireWorkflowRunReach` guard
+   every route under a workflow or a workflow run.
+3. **Gate**: JSON content negotiation, `projectRateLimit`, usage headers, `requireUUIDPath`,
+   `requirePermission`, and `refuseUnwritableProject` (a suspended or deleting project answers before
+   any work). `requireUUIDPath` is attached by the router `routes()` registers on, so a new route needs
+   nothing: every path parameter is a uuid key unless `path_ids.go` lists it as text. A parameter that
+   is no UUID is a 400 before the handler runs; every spelling Postgres reads (a hyphen or none after
+   each group of four digits, braces, either case) and the urn form are accepted and reach the handler
+   in canonical form. Ids in a query or a body are spelled the
+   same way when they are bound (`huma_bridge.go`): every field named `ids`, `..._id` or `..._ids` is
+   a uuid key unless `path_ids.go` lists it as text.
+4. **Admit and open the transaction**: a trigger takes its enqueue token first, outside any
+   transaction, and a workflow trigger tops up the project's rate limit lease first
+   (`prepareLeaseBeforeTx`), so the runs of its first steps spend lease tokens and the request does not
+   lock the project's bucket row until it commits; a bulk trigger that spends tokens (an item has a key, or
+   a limit counts the runs of the job) reserves one for each item (`reserveBulkBeforeTx`) and gives back
+   what it did not use once the transaction ended; the database admission gate (`db_admission_gate.go`) bounds writers by pool size and
+   answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
+   project set as the row level security scope (`store.BeginRequestTx`, which sends both with the first
+   statement of the handler).
+
+   What decides a trigger is read from Redis on every request: the authentication throttle, the key, the
+   quota and the job's dependencies in one pipeline (`prefetchAuth`), or, for a signed-in person, the
+   permissions, the quota and the dependencies (`prefetchPersonTrigger`). Each cache serves such a read
+   only where it would have served its own, so a revoked key, a removed permission or a lowered quota holds
+   for the next request.
+5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
+   typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
+   run and its ready event commit together.
+6. **Commit and reply**: the middleware commits a response below 400; a failure to commit is a 500,
+   never a 2xx. A response of 400 or more rolls the transaction back, so a refused request keeps none
+   of its writes (a 5xx from a handler that called `commitRequestTxOnServerError` is the one
+   exception). An audit entry about a refused request is written outside that transaction by
+   `emitAuditEventAsync`. The response buffered under the transaction is released only after the
+   commit or rollback. The idempotency key's result is stored in the same transaction. A handler
+   returns a failed call as `internalError(message, err)` (`internal_error.go`), and `answerOf`
+   (`error_answer.go`) reads it for `writeTypedError`, `respondServerError` and each item of a bulk
+   request. When `err` is a statement the database refused (a duplicate, a missing or referenced row,
+   a value it cannot store) the answer is the client error `store.RefusalOf` names, so no handler maps
+   a constraint by hand. A deadlock, a serialization failure or a lock wait that timed out answers 503
+   asking for a retry, the usage lock of a limit check included, and a workflow run refused because
+   its project cannot run answers 404. Any other failure is a 500, logged with its cause and request
+   id. A 4xx or a 503 a handler chose is never rewritten.
+
+   A bulk request runs each item through `runItem` (`bulk_item.go`): a savepoint of its own, the same
+   reading of its error, a log line for every item that failed, and no idempotency replay when the
+   server failed an item.
+7. **Streams** (`/v1/runs/{id}/stream`, event and activity streams) skip the timeout and the
+   buffered transaction and use the project context only, so the handler must filter by project.
+8. **Worker plane** (`api/grpc`): a worker authenticates with an API key over gRPC metadata,
+   registers its queues, and receives `TaskAssignment`s on the stream. Heartbeats are batched into
+   one database statement per interval. Results come back on the same stream and are finalized by the
+   `WorkerRunResultFinalizer`, which owns the run transition for results that arrive outside the wait.
+
+## Invariants and gotchas
+
+- Tenant reads and writes take a `store.ProjectScope`. A statement that reaches a tenant table with
+  neither a project nor a named platform scope fails closed. Application filters are the first fence
+  and row level security is the second ([data and tenancy](../../docs/architecture/data-and-tenancy.md)).
+- `databaseScope` decides what the database shows a statement outside the request transaction: the
+  caller's project, every project for the internal secret naming none, organization routes at
+  organization scope, else nothing. Do not add a route that widens it.
+- A write holds one connection from its first statement to its commit. Keep slow work (outbound
+  calls, large reads) out of the transaction. It must not wait for work of another request either (a
+  cache load in flight): that request may be waiting for one of the connections such writers hold.
+  The caches keep to this (`cache.LoadOnce`); a wait added beside them has to ask `store.HoldsConnection`.
+- A key bound to an environment may chain a batch job to another job of the same batch. The source is
+  stored only when the batch creates the target: never with a job already under that slug
+  (`job_batch_store.go`).
+- A route that runs an old run again calls `requireRunJobReach` after it has read the run: the job
+  runs as it is configured now, and may have moved to an environment the key does not reach.
+- Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed
+  and never memoized. A non-2xx response releases the key, and so does a 2xx whose handler called
+  `forgetIdempotentResult` because the server failed part of the work.
+- A bulk route keeps what each item locks until the request commits, so it locks in one order, and
+  takes a lock that several items need before the first of them:
+  - batch job create: the jobs, cron schedule and `max_jobs` limit locks by project, then the inserts
+    by project and slug (`specs/batch-create`);
+  - bulk dead letter replay: every run row by id, then the replays (`specs/bulk-item-locks`);
+  - bulk member assign: the member limit lock, then the items (`specs/bulk-item-locks`);
+  - bulk workflow replay: the run limit locks of its workflows and their sub-workflows, a workflow
+    before its sub-workflows and then by id, then the items by workflow (`specs/bulk-replay`);
+  - bulk run cancel: the workflow runs of the steps the runs execute, a child before its parent, then the
+    run rows by id, one project at a time (`workflow.StepCallback.CancelJobRuns`).
+
+  A new bulk route that locks must say its order here. Locks a start takes inside one item (a
+  sub-workflow after a job step has taken the project's locks, or two parents whose sub-workflows
+  run in opposite order) are not ordered across requests: such a deadlock answers 503 asking for a
+  retry.
+- A handler must not call the executor or the queue's claim path. Dispatch belongs to `internal/worker`.
+- Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
+  RBAC, or the SSRF guards of `httputil` for job endpoints.
+- New routes need: a registry entry, a permission, an OpenAPI error list, a docs page, and a test that
+  hits the real middleware chain.
+- CORS denies every cross-origin request when `CORS_ALLOWED_ORIGINS` is empty, except when `STRAIT_ENV`
+  is `development` or `test` (`corsOriginPolicy`); the CORS middleware would otherwise allow all.
+- A browser reads only what the CORS `ExposedHeaders` list in `routes.go` names, so a new response
+  header a client needs goes there too.
+
+## Testing
+
+- Unit tests over a mock store for handlers and middleware (REST prefix); `openapi_schema_test.go`,
+  `docs_examples_test.go` and the security gate tests (`security_*_test.go`) check the contract.
+- Integration tests (`-tags integration`) run the middleware chain against Postgres and Redis.
+  `internal/e2e` drives the whole API.
+- `internal/crash/scope_test.go` drives every operation as the application role and fails on a
+  statement without a scope (DB-025). Worker plane kills are in `grpcworker.go` and the crash
+  matrix.
+- Specs: `db-admission`, `request-keys`, `key-hint`, `project-state`, `revoke-barrier`, `ratelease`,
+  `connlease`, `workerliveness`, `auditgroup`, `triggers`, `admission`.
+
+## Changing it
+
+An endpoint change updates its registry entry, the OpenAPI output, `apps/docs/api-reference`, and the
+CLI and SDK contract in their repos. A new setting goes through `internal/config`. A change to
+authentication or scope building also changes `docs/architecture/security.md` and
+`data-and-tenancy.md`.

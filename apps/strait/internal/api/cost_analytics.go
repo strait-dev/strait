@@ -7,6 +7,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/store"
 )
 
 type CostTimeRangeInput struct {
@@ -15,48 +17,64 @@ type CostTimeRangeInput struct {
 }
 
 type CostAnalyticsOutput struct {
-	Body any
+	Body *store.CostAnalytics
 }
 
 func (s *Server) handleGetCostAnalytics(ctx context.Context, input *CostTimeRangeInput) (*CostAnalyticsOutput, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.GetCostAnalytics")
-	defer span.End()
-
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	analytics, err := scopedCostRead(ctx, s, "GetCostAnalytics", "cost analytics", input.From, input.To,
+		AnalyticsStore.GetCostAnalyticsScoped)
 	if err != nil {
 		return nil, err
 	}
-
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-
-	analytics, aErr := s.analytics().GetCostAnalytics(ctx, projectID, from, to)
-	if aErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get cost analytics")
-	}
 	return &CostAnalyticsOutput{Body: analytics}, nil
+}
+
+// scopedCostRead answers a cost endpoint over a time range for the caller's
+// project scope, in a span named after it. what names the result in the error of
+// a failed read.
+func scopedCostRead[T any](
+	ctx context.Context,
+	s *Server,
+	name, what, fromParam, toParam string,
+	read func(a AnalyticsStore, ctx context.Context, scope store.ProjectScope, from, to time.Time) (T, error),
+) (T, error) {
+	var zero T
+	ctx, span := otel.Tracer("strait").Start(ctx, "api."+name)
+	defer span.End()
+
+	projectID := projectIDFromContext(ctx)
+	from, to, err := parseCostTimeRangeTyped(fromParam, toParam)
+	if err != nil {
+		return zero, err
+	}
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
+
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return zero, err
+	}
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return zero, err
+	}
+	result, err := read(backend, ctx, scope, from, to)
+	if err != nil {
+		return zero, internalError("failed to get "+what, err)
+	}
+	return result, nil
 }
 
 type CostTrendsInput struct {
 	From string `query:"from"`
 	To   string `query:"to"`
 }
-type CostTrendsOutput struct{ Body any }
+type CostTrendsOutput struct{ Body []store.CostTrendPoint }
 
 func (s *Server) handleGetCostTrends(ctx context.Context, input *CostTrendsInput) (*CostTrendsOutput, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.GetCostTrends")
-	defer span.End()
-
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	trends, err := scopedCostRead(ctx, s, "GetCostTrends", "cost trends", input.From, input.To,
+		AnalyticsStore.GetCostTrendsScoped)
 	if err != nil {
 		return nil, err
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-
-	trends, tErr := s.analytics().GetCostTrends(ctx, projectID, from, to)
-	if tErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get cost trends")
 	}
 	return &CostTrendsOutput{Body: trends}, nil
 }
@@ -84,11 +102,19 @@ func (s *Server) handleGetTopCosts(ctx context.Context, input *TopCostsInput) (*
 	if limit < 1 || limit > 100 {
 		return nil, huma.Error400BadRequest("limit must be between 1 and 100")
 	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 
-	items, iErr := s.analytics().GetTopCosts(ctx, projectID, from, to, limit)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	backend, err := s.requireCostRollups()
+	if err != nil {
+		return nil, err
+	}
+	items, iErr := backend.GetTopCostsScoped(ctx, scope, from, to, limit)
 	if iErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get top costs")
+		return nil, internalError("failed to get top costs", iErr)
 	}
 	return &TopCostsOutput{Body: items}, nil
 }

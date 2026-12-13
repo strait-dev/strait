@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -37,15 +36,10 @@ const redisEndpoint = serviceEndpoint(redisUrl, "localhost", "16379");
 const straitApiUrl =
   process.env.STRAIT_API_URL || `http://localhost:${apiPort}`;
 const appUrl = process.env.EXPECT_BASE_URL || "http://localhost:5173";
-const sequinBaseUrl = process.env.SEQUIN_BASE_URL || "http://localhost:7376";
 const localEncryptionKey =
   process.env.ENCRYPTION_KEY ||
   process.env.SECRET_ENCRYPTION_KEY ||
   "0123456789abcdef0123456789abcdef";
-const sequinEndpoint = serviceEndpoint(sequinBaseUrl, "localhost", "7376");
-const sequinReceivePathPattern = /^\/api\/http_pull_consumers\/[^/]+\/receive$/;
-const sequinAckPathPattern =
-  /^\/api\/http_pull_consumers\/[^/]+\/(?:ack|nack)$/;
 const { Client } = pg;
 
 const batchMap = {
@@ -153,8 +147,6 @@ async function main() {
   await ensureLocalDependencies();
   console.log("Exporting local app environment...");
   await exportInfisicalEnv();
-  console.log("Starting or reusing local Sequin...");
-  await ensureLocalSequin();
   console.log("Building Strait dogfood binary...");
   await buildStraitBinary();
   console.log("Building Strait dogfood gRPC worker...");
@@ -341,11 +333,6 @@ async function runDoctor() {
     straitApiUrl
   );
   addCheck("Dashboard", await serviceHealthy(appUrl), appUrl);
-  addCheck(
-    "Sequin",
-    await serviceHealthy(`${sequinBaseUrl}/health`),
-    sequinBaseUrl
-  );
 
   if (checks.some((check) => !check.ok)) {
     process.exitCode = 1;
@@ -398,19 +385,14 @@ function writeLocalDogfoodEnv() {
     OIDC_ENABLED: "false",
     REDIS_URL: redisUrl,
     RESEND_API_KEY: "re_dogfood_local_dummy",
-    RESEND_SUPPORT_EMAIL: "noreply@example.com",
-    SEQUIN_API_TOKEN: "dogfood-local-sequin-token",
-    SEQUIN_BASE_URL: sequinBaseUrl,
-    SEQUIN_CONSUMER_NAME: "strait-cdc",
+    RESEND_FROM_EMAIL: "noreply@example.com",
     STRAIT_API_URL: straitApiUrl,
     STRAIT_ENV: "development",
-    STRIPE_SECRET_KEY: "",
     VITE_BASE_URL: appUrl,
     VITE_DISABLE_DEVTOOLS: "1",
     VITE_POSTHOG_HOST: "",
     VITE_POSTHOG_KEY: "",
     VITE_SENTRY_DSN: "",
-    VITE_STRAIT_EDITION: "community",
   };
 
   fs.writeFileSync(
@@ -474,6 +456,7 @@ async function startBackend() {
       DEFAULT_API_KEY_RATE_LIMIT: "100000",
       DEFAULT_API_KEY_RATE_WINDOW_SECS: "60",
       TRIGGER_RATE_LIMIT_REQUESTS: "100000",
+      ROUTE_RATE_LIMIT_MULTIPLIER: "100",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -507,8 +490,8 @@ async function cleanupDogfoodDatabase() {
 
       CREATE TEMP TABLE dogfood_target_runs ON COMMIT DROP AS
       SELECT id
-      FROM job_runs
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
+      FROM runs
+      WHERE definition_id IN (SELECT id FROM dogfood_target_jobs);
 
       CREATE TEMP TABLE dogfood_target_workflows ON COMMIT DROP AS
       SELECT id
@@ -535,24 +518,10 @@ async function cleanupDogfoodDatabase() {
         (SELECT COUNT(*)::INT FROM dogfood_target_workflow_runs) AS workflow_runs,
         (SELECT COUNT(*)::INT FROM dogfood_target_webhooks) AS webhooks;
     `);
+    // Runs of other tables point at a run by id without a foreign key, so they
+    // are removed by hand. Rows that cascade from a job or a workflow (versions,
+    // dependencies, steps, SLOs) go with it.
     await client.query(`
-      DELETE FROM workflow_progression_event_claims
-      WHERE event_id IN (
-        SELECT id
-        FROM workflow_progression_events
-        WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs)
-      );
-
-      DELETE FROM workflow_progression_event_processed
-      WHERE event_id IN (
-        SELECT id
-        FROM workflow_progression_events
-        WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs)
-      );
-
-      DELETE FROM workflow_progression_events
-      WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs);
-
       DELETE FROM webhook_deliveries
       WHERE subscription_id IN (SELECT id FROM dogfood_target_webhooks)
          OR run_id IN (SELECT id FROM dogfood_target_runs)
@@ -565,62 +534,44 @@ async function cleanupDogfoodDatabase() {
          OR event_key LIKE 'e2e-dogfood-%'
          OR event_key LIKE 'dogfood-%';
 
-      DELETE FROM job_run_active_claims
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_lifecycle_events
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_ready_events
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_priority_events
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_visibility_events
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_cache_versions
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_heartbeats
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_terminal_state
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_retries
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_run_queue
-      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
       DELETE FROM strait_pgque_ready_events
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM queue_entries
+      DELETE FROM run_attempts
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM enqueue_outbox
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM run_events
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
       DELETE FROM run_checkpoints
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
       DELETE FROM run_outputs
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM run_state
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM run_slots
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM run_parked
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM worker_tasks
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
+      DELETE FROM trigger_keys
+      WHERE run_id IN (SELECT id FROM dogfood_target_runs);
 
+      DELETE FROM compensation_runs
+      WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs)
+         OR compensation_job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM workflow_step_runs
       WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs);
       DELETE FROM workflow_runs
       WHERE id IN (SELECT id FROM dogfood_target_workflow_runs);
 
-      DELETE FROM job_runs
+      DELETE FROM runs
       WHERE id IN (SELECT id FROM dogfood_target_runs);
-      DELETE FROM job_versions
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM job_dependencies
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs)
-         OR depends_on_job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM job_memory
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM job_slos
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM job_active_counts
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM batch_buffer
-      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM debounce_pending
+      DELETE FROM enqueue_outbox
       WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM enqueue_outbox_history
+      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
+      DELETE FROM batch_operations
+      WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
+      DELETE FROM job_memory
       WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
 
       DELETE FROM webhook_subscriptions
@@ -748,7 +699,7 @@ async function ensurePostgres(isListening = false) {
         "POSTGRES_DB=strait",
         "-p",
         "15432:5432",
-        "postgres:18",
+        "postgres:19.0",
       ],
       { timeoutMs: 60_000 }
     );
@@ -769,99 +720,10 @@ async function ensureRedis(isListening = false) {
     console.log(`Creating Redis container ${name}`);
     await run(
       "docker",
-      ["run", "-d", "--name", name, "-p", "16379:6379", "redis:8-alpine"],
+      ["run", "-d", "--name", name, "-p", "16379:6379", "redis:8.12.2-alpine"],
       { timeoutMs: 60_000 }
     );
   }
-}
-
-async function ensureLocalSequin() {
-  if (await serviceHealthy(`${sequinBaseUrl}/health`)) {
-    console.log(`Reusing Sequin at ${sequinBaseUrl}`);
-    return;
-  }
-
-  if (!["localhost", "127.0.0.1", "::1"].includes(sequinEndpoint.host)) {
-    throw new Error(
-      `SEQUIN_BASE_URL is not reachable and cannot be stubbed: ${sequinBaseUrl}`
-    );
-  }
-
-  console.log(`Starting local Sequin stub at ${sequinBaseUrl}`);
-  const sinks = new Set(["strait-cdc"]);
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url || "/", sequinBaseUrl);
-    const path = url.pathname;
-
-    if (req.method === "GET" && path === "/health") {
-      writeJSON(res, 200, { status: "ok" });
-      return;
-    }
-
-    if (req.method === "GET" && path.startsWith("/api/sinks/")) {
-      const name = decodeURIComponent(path.slice("/api/sinks/".length));
-      sinks.add(name);
-      writeJSON(res, 200, sequinSinkResponse(name));
-      return;
-    }
-
-    if (req.method === "POST" && path === "/api/sinks") {
-      const body = await readJSONBody(req);
-      const name = body?.name || "strait-cdc";
-      sinks.add(name);
-      writeJSON(res, 201, sequinSinkResponse(name));
-      return;
-    }
-
-    if (req.method === "POST" && sequinReceivePathPattern.test(path)) {
-      writeJSON(res, 200, { data: [] });
-      return;
-    }
-
-    if (req.method === "POST" && sequinAckPathPattern.test(path)) {
-      writeJSON(res, 200, { ok: true });
-      return;
-    }
-
-    writeJSON(res, 404, { error: `unknown sequin stub route ${path}` });
-  });
-
-  await new Promise((resolvePromise, reject) => {
-    server.once("error", reject);
-    server.listen(Number(sequinEndpoint.port), sequinEndpoint.host, () => {
-      server.off("error", reject);
-      resolvePromise();
-    });
-  });
-  cleanupTasks.push(() => stopServer(server));
-}
-
-function sequinSinkResponse(name) {
-  return {
-    name,
-    status: "active",
-    health: { status: "waiting" },
-  };
-}
-
-async function readJSONBody(req) {
-  let raw = "";
-  for await (const chunk of req) {
-    raw += chunk;
-  }
-  if (!raw) {
-    return {};
-  }
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return {};
-  }
-}
-
-function writeJSON(res, statusCode, body) {
-  res.writeHead(statusCode, { "Content-Type": "application/json" });
-  res.end(JSON.stringify(body));
 }
 
 async function nativeDependenciesAvailable() {
@@ -1309,12 +1171,6 @@ async function stopProcess(child) {
       clearTimeout(timer);
       resolvePromise();
     });
-  });
-}
-
-function stopServer(server) {
-  return new Promise((resolvePromise) => {
-    server.close(() => resolvePromise());
   });
 }
 

@@ -1,7 +1,6 @@
 import { Badge } from "@strait/ui/components/badge";
 import { Card, CardContent } from "@strait/ui/components/card";
 import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { FeatureBadge } from "@strait/ui/components/feature-lock";
 import { StatusBadge } from "@strait/ui/components/status-badge";
 import {
   Background,
@@ -15,15 +14,9 @@ import {
   useNodesState,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { StepRunStatus, WorkflowStepType } from "@/hooks/api/types";
-import { useCurrentPlan } from "@/hooks/billing/use-current-plan";
 import { WorkflowIcon } from "@/lib/icons";
-import {
-  canUseFeature,
-  getFeatureMinimumPlanLabel,
-  type PlanFeature,
-} from "@/lib/plan-tiers";
 
 type WorkflowDAGFlowProps = {
   steps: {
@@ -60,22 +53,7 @@ const TYPE_BADGE_VARIANTS: Record<
   sleep: "outline",
 };
 
-function renderFeatureBadge(currentPlan: string, feature: PlanFeature) {
-  if (canUseFeature(currentPlan, feature)) {
-    return null;
-  }
-
-  return (
-    <FeatureBadge
-      className="ml-1.5"
-      plan={getFeatureMinimumPlanLabel(feature)}
-      size="xs"
-    />
-  );
-}
-
 const WorkflowStepNode = ({ data }: { data: StepNodeData }) => {
-  const currentPlan = useCurrentPlan();
   const badgeVariant = TYPE_BADGE_VARIANTS[data.stepType] ?? "secondary";
 
   return (
@@ -93,10 +71,6 @@ const WorkflowStepNode = ({ data }: { data: StepNodeData }) => {
             <Badge size="xs" variant={badgeVariant}>
               {TYPE_LABELS[data.stepType] ?? data.stepType}
             </Badge>
-            {data.stepType === "approval" &&
-              renderFeatureBadge(currentPlan, "approval_gates")}
-            {data.stepType === "sub_workflow" &&
-              renderFeatureBadge(currentPlan, "sub_workflows")}
           </span>
         </CardContent>
       </Card>
@@ -227,8 +201,16 @@ function buildNodesAndEdges(steps: WorkflowDAGFlowProps["steps"]): {
 }
 
 const WorkflowDAGFlow = ({ steps }: WorkflowDAGFlowProps) => {
-  const { nodes: initialNodes, edges: initialEdges } =
-    buildNodesAndEdges(steps);
+  // The parent maps API steps into a fresh array on every render. Keying the
+  // graph on the serialized steps keeps initialNodes and initialEdges stable,
+  // so the sync effect below only runs when the steps really change. A new
+  // array each render would set state on every commit and loop forever.
+  const stepsKey = JSON.stringify(steps);
+  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- the build does not run React Compiler, so this memo is what keeps the graph stable.
+  const { nodes: initialNodes, edges: initialEdges } = useMemo(
+    () => buildNodesAndEdges(JSON.parse(stepsKey) as typeof steps),
+    [stepsKey]
+  );
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);

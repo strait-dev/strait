@@ -1,22 +1,22 @@
 ---
 title: "Create a Production Job"
-description: "Create a Cloud job with endpoint contract, retries, idempotency, limits, and recovery."
+description: "Create a job with endpoint contract, retries, idempotency, limits, and recovery."
 icon: "check-circle"
 ---
 
-This guide turns the quickstart job into a production job. The commands target Strait Cloud. Community users can run the same commands against their own `STRAIT_BASE_URL`.
+This guide turns the quickstart job into a production job. The commands run against your own `STRAIT_BASE_URL`.
 
 ## Prerequisites
 
 Export the same variables from the [Quick Start](/quickstart):
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
-You also need a public HTTPS endpoint that completes the work and returns a clear success or failure.
+You also need an HTTPS endpoint that Strait can reach and that completes the work and returns a clear success or failure.
 
 ## 1. Implement The Endpoint Contract
 
@@ -43,7 +43,7 @@ Return:
 | `2xx` | Marks the run `completed`. |
 | `408`, `429`, or `5xx` | Retries if attempts remain. |
 | Other `4xx` | Treats the attempt as a failure. |
-| Timeout | Marks the attempt `timed_out` and retries if attempts remain. |
+| Timeout | Retries if attempts remain, and otherwise moves the run to `dead_letter`. |
 
 Make the endpoint idempotent by `run_id` or by a business key in the payload. Strait may retry after network failures.
 
@@ -76,18 +76,22 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs" \
   }" | tee /tmp/strait-production-job.json | jq
 ```
 
-Set `endpoint_url` to your service. For Cloud, the endpoint must be reachable from the public internet unless you use private workers.
+Set `endpoint_url` to your service. The endpoint must be reachable from your Strait server. By default Strait refuses private IP ranges (see `ALLOW_PRIVATE_ENDPOINTS`), so use a public HTTPS endpoint or [private workers](/guides/private-workers).
 
 ## 3. Trigger With Idempotency
 
 Use an idempotency key when the caller might retry the trigger request.
 
-This calls `POST /v1/jobs/{jobID}/trigger`. The path accepts a job ID or slug.
+This calls `POST /v1/jobs/{jobID}/trigger`. The path takes the job `id`, not its slug. Read the `id` from the create response you saved:
+
+```bash
+export STRAIT_JOB_ID=$(jq -r '.id' /tmp/strait-production-job.json)
+```
 
 The trigger request body fixture lives at `apps/docs/examples/requests/trigger-run.json`.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/send-welcome-email/trigger" \
+curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Idempotency-Key: welcome-email-user_abc123" \
   -H "Content-Type: application/json" \
@@ -158,9 +162,9 @@ For a full operator flow, read [Handle Failed Runs](/guides/handle-failed-runs).
 
 For run events, logs, outputs, checkpoints, and live streams, read [Inspect Runs and Logs](/guides/inspect-runs).
 
-## Community Notes
+## Self-Hosting Notes
 
-For community self-hosting, replace only the connection variables:
+For self-hosting, replace only the connection variables:
 
 ```bash
 export STRAIT_BASE_URL=https://strait.your-company.example

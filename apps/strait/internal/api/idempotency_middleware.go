@@ -7,14 +7,20 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"strait/internal/crashpoint"
 	"strait/internal/store"
@@ -59,19 +65,66 @@ func canonicalizeIdempotencyPath(p string) string {
 	return cleaned
 }
 
+// idempotencyPath is the path a key is scoped by: cleaned, with every uuid
+// parameter of the route in canonical form, so that one resource has one path
+// however its id was written. A text parameter keeps its spelling, which is
+// part of what it names.
+func idempotencyPath(r *http.Request) string {
+	cleaned := canonicalizeIdempotencyPath(r.URL.Path)
+	rctx := chi.RouteContext(r.Context())
+	if rctx == nil {
+		return cleaned
+	}
+	pattern := rctx.RoutePattern()
+	segments := strings.Split(cleaned, "/")
+	parts := strings.Split(canonicalizeIdempotencyPath(pattern), "/")
+	if len(parts) != len(segments) {
+		return cleaned
+	}
+	for i, part := range parts {
+		name, isParam := strings.CutPrefix(part, "{")
+		if !isParam {
+			continue
+		}
+		name = strings.TrimSuffix(name, "}")
+		if isTextPathParam(pattern, name) {
+			continue
+		}
+		if id, ok := canonicalUUID(rctx.URLParam(name)); ok {
+			segments[i] = id
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
 // idempotencyCompositeKey returns a length-prefixed SHA-256 of the
 // scoping components. Length prefixes make the encoding injective so
 // two distinct (actor, path, env, key) tuples can never collide via
 // separator confusion (e.g. a path containing ":env:"). The hex digest
 // is also bounded to a known column-friendly length regardless of the
 // input sizes.
-func idempotencyCompositeKey(actorID, path, envID, key string) string {
+func idempotencyCompositeKey(actorID, route, envID, key string) string {
+	return idempotencyDigest(actorID, route, envID, key)
+}
+
+// idempotencyRequestHash is what a key is compared by: the query parameters in
+// any order and the body. A JSON body is compared by its value, so another key
+// order or spacing is the same request.
+func idempotencyRequestHash(query url.Values, body []byte) string {
+	if canonical, _, err := canonicalizePayload(body); err == nil {
+		body = canonical
+	}
+	return idempotencyDigest(query.Encode(), string(body))
+}
+
+func idempotencyDigest(parts ...string) string {
 	h := sha256.New()
-	for _, part := range []string{actorID, path, envID, key} {
-		// All four inputs are HTTP-bounded: keys ≤ maxIdempotencyKeyLength,
+	for _, part := range parts {
+		// Every input is HTTP-bounded: keys ≤ maxIdempotencyKeyLength,
 		// paths capped by chi's request line limit, actor/env ids fit in a
-		// CHAR(36)-style column. Clamping to math.MaxUint32 is therefore a
-		// noop in practice, but the explicit guard makes the int→uint32
+		// CHAR(36)-style column, bodies by the request size limit. Clamping
+		// to math.MaxUint32 is therefore a noop in practice, but the explicit
+		// guard makes the int→uint32
 		// conversion provably safe and silences gosec G115.
 		n := min(len(part), math.MaxUint32)
 		var lenBuf [4]byte
@@ -107,15 +160,43 @@ func (s *Server) idempotencyFailOpen() bool {
 // (context.WithoutCancel) means cleanup outlives a canceled request
 // (timeout middleware, client disconnect). defer cancel() guarantees
 // timer release even if DeleteIdempotencyKey panics.
-func (s *Server) runIdempotencyCleanup(parentCtx context.Context, projectID, compositeKey, keyHash string) {
+func (s *Server) runIdempotencyCleanup(parentCtx context.Context, scope store.ProjectScope, compositeKey, keyHash string) {
 	cleanupCtx, cancel := context.WithTimeout(store.ContextWithoutTx(context.WithoutCancel(parentCtx)), s.idempotencyCleanupTimeout())
 	defer cancel()
-	if _, err := s.store.DeleteIdempotencyKey(cleanupCtx, projectID, compositeKey); err != nil {
+	if _, err := s.idempotencyStore().DeleteIdempotencyKey(cleanupCtx, scope, compositeKey); err != nil {
 		slog.Warn("idempotency cleanup failed; pending row may block retries until TTL",
 			"idempotency_key_hash", keyHash,
-			"project_id", projectID,
+			fieldProjectID, scope.ProjectID(),
 			"ttl", idempotencyKeyTTL,
-			"error", err)
+			fieldError, err)
+	}
+}
+
+// runIdempotencyCleanupInRequestTx deletes the pending row on the request's own
+// transaction. When the request holds a transaction, the pending row was
+// inserted on it and stays invisible to every other connection until it
+// commits, so a delete on a detached connection removes nothing and the
+// transaction then commits the pending row. Running the delete on the same
+// transaction makes the release and the commit one atomic step.
+func (s *Server) runIdempotencyCleanupInRequestTx(parentCtx context.Context, scope store.ProjectScope, compositeKey, keyHash string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), s.idempotencyCleanupTimeout())
+	defer cancel()
+	if _, err := s.idempotencyStore().DeleteIdempotencyKey(ctx, scope, compositeKey); err != nil {
+		slog.Warn("idempotency release failed inside the request transaction",
+			"idempotency_key_hash", keyHash,
+			fieldProjectID, scope.ProjectID(),
+			fieldError, err)
+	}
+}
+
+type idempotencyForgetKey struct{}
+
+// forgetIdempotentResult keeps the response of this request out of the
+// idempotency cache, so a retry with the same key runs it again. A handler that
+// answers 2xx although the server failed part of the work calls it.
+func forgetIdempotentResult(ctx context.Context) {
+	if forget, ok := ctx.Value(idempotencyForgetKey{}).(*bool); ok {
+		*forget = true
 	}
 }
 
@@ -126,17 +207,24 @@ func (s *Server) runIdempotencyCleanup(parentCtx context.Context, projectID, com
 //  2. If acquired, execute the handler, capture the response, and UPDATE the row.
 //  3. If completed, replay the cached response with an Idempotency-Replayed header.
 //  4. If pending (another request is processing), return 409 Conflict.
+//  5. If the key belongs to a request with another body or query, return 422.
 //
 // The composite key is a hash of (actor, path, env, key) so two callers in
 // the same project who pick the same Idempotency-Key string never share a
-// cache entry. Only 2xx responses are cached; error responses delete the
-// pending row so the key can be retried.
+// cache entry. Only 2xx responses are cached; error responses, and a response
+// its handler marked with forgetIdempotentResult, delete the pending row so the
+// key can be retried.
+//
+// When the request runs inside the per-request transaction (rlsTxMiddleware),
+// the pending row, the key result, and a release of the key are all written
+// on that transaction. The key result then commits with the work it
+// describes, so a process killed right after the commit leaves a completed
+// key that replays the response, and a rejected request (4xx) leaves no
+// pending row behind. Without a request transaction the pending row is
+// committed on its own and the result is saved after the handler returns.
 func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := r.Header.Get("Idempotency-Key")
-		if key == "" {
-			key = r.Header.Get("X-Idempotency-Key")
-		}
+		key := idempotencyKeyFrom(r)
 		if key == "" {
 			next.ServeHTTP(w, r)
 			return
@@ -148,8 +236,10 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// A request with no project has nowhere to keep a key.
 		projectID := projectIDFromContext(r.Context())
-		if projectID == "" {
+		scope, scopeErr := store.NewProjectScope(projectID)
+		if scopeErr != nil {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -162,147 +252,265 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 		// retries, so scope them under a constant "internal" actor; that
 		// preserves dedupe within the trust boundary while keeping
 		// genuinely anonymous callers off the cache entirely.
-		actorID := actorFromContext(r.Context())
-		if actorID == "" {
-			if !isInternalCaller(r.Context()) {
-				next.ServeHTTP(w, r)
-				return
-			}
-			actorID = "internal"
+		actorID, ok := idempotencyActor(r.Context())
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
 		}
 
 		compositeKey := idempotencyCompositeKey(
 			actorID,
-			canonicalizeIdempotencyPath(r.URL.Path),
+			idempotencyPath(r),
 			environmentIDFromContext(r.Context()),
 			key,
 		)
 		keyHash := hashIdempotencyKey(key)
 
-		status, respStatus, respHeaders, respBody, err := s.store.TryAcquireIdempotencyKey(r.Context(), projectID, compositeKey, idempotencyKeyTTL)
+		body, err := s.bufferRequestBody(w, r)
 		if err != nil {
-			slog.Error("idempotency key acquire failed",
-				"idempotency_key_hash", keyHash,
-				"project_id", projectID,
-				"error", err)
-			if !s.idempotencyFailOpen() {
-				respondError(w, r, http.StatusServiceUnavailable,
-					"idempotency store unavailable; retry later")
-				return
-			}
-			next.ServeHTTP(w, r)
+			respondUnreadBody(w, r, err)
 			return
 		}
+		requestHash := idempotencyRequestHash(r.URL.Query(), body)
 
-		switch status {
-		case store.IdempotencyComplete:
-			// Replay the captured headers verbatim so retries observe the
-			// same Content-Type, Location, ETag, Set-Cookie, etc. as the
-			// original response. Rows written before the header-snapshot
-			// migration store nil headers; fall back to JSON for those.
-			dst := w.Header()
-			if len(respHeaders) > 0 {
-				for k, vals := range respHeaders {
-					dst[k] = append([]string(nil), vals...)
-				}
-			} else {
-				dst.Set("Content-Type", "application/json")
-			}
-			dst.Set("Idempotency-Replayed", "true")
-			w.WriteHeader(respStatus)
-			_, _ = w.Write(respBody) // #nosec G705 -- respBody is our own cached response, not user-controlled
-			return
-
-		case store.IdempotencyPending:
-			respondError(w, r, http.StatusConflict,
-				"a request with this idempotency key is currently being processed")
-			return
-
-		case store.IdempotencyAcquired:
-			cw := &captureWriter{ResponseWriter: w, headers: http.Header{}}
-
-			// Use recover() to clean up unconditionally on panic, no
-			// matter where in the post-acquire flow the panic happens
-			// (handler, CompleteIdempotencyKey, or the cleanup paths
-			// themselves). The original panic is re-raised so chi's
-			// recoverer still produces a 500 for the client.
-			// sync.Once rather than a plain bool: the cleanup closure is reachable
-			// from the panic-recovery defer, the overflow branch, and the tx
-			// rollback hook. A plain bool would be a TOCTOU hazard if any of those
-			// ever ran concurrently.
-			var cleanupOnce sync.Once
-			cleanup := func() {
-				cleanupOnce.Do(func() {
-					s.runIdempotencyCleanup(r.Context(), projectID, compositeKey, keyHash)
-				})
-			}
-			defer func() {
-				if rec := recover(); rec != nil {
-					cleanup()
-					panic(rec)
-				}
-			}()
-
-			next.ServeHTTP(cw, r)
-
-			// If the captured body overflowed the cap, the caller still
-			// got the full response but we cannot memoize a truncated
-			// body for replay. Drop the pending row so retries proceed.
-			if cw.overflow {
-				slog.Warn("idempotency response exceeds cap; dropping cache entry",
-					"idempotency_key_hash", keyHash,
-					"project_id", projectID,
-					"cap_bytes", maxIdempotencyResponseBytes)
-				cleanup()
-				return
-			}
-
-			// Only cache 2xx responses. Error responses delete the pending
-			// row so the client can retry with the same key.
-			if cw.statusCode >= 200 && cw.statusCode < 300 {
-				complete := func() {
-					crashpoint.Hit(crashpoint.APIBeforeIdempotencyComplete)
-					// Detach from r.Context() because chi's timeout middleware
-					// and client disconnects cancel it the moment the handler
-					// returns; a canceled context here would race the cache
-					// write and force the next retry to re-execute the
-					// already-successful operation.
-					completeCtx, completeCancel := context.WithTimeout(
-						store.ContextWithoutTx(context.WithoutCancel(r.Context())),
-						s.idempotencyCleanupTimeout(),
-					)
-					defer completeCancel()
-					if completeErr := s.store.CompleteIdempotencyKey(completeCtx, projectID, compositeKey, cw.statusCode, cw.headers, cw.body.Bytes()); completeErr != nil {
-						slog.Error("idempotency key complete failed",
-							"idempotency_key_hash", keyHash,
-							"project_id", projectID,
-							"error", completeErr)
-						// Drop the pending row so retries are not blocked by
-						// 409 until TTL expires; replay cache is sacrificed.
-						cleanup()
-					}
-				}
-				if registerTxCompletionHooks(r.Context(), func(context.Context) {
-					complete()
-				}, func(context.Context) {
-					cleanup()
-				}) {
-					return
-				}
-				complete()
-			} else {
-				cleanup()
-			}
-			return
-
-		default:
-			slog.Error("idempotency store returned unrecognized status; falling through",
-				"idempotency_key_hash", keyHash,
-				"project_id", projectID,
-				"status", status)
-			next.ServeHTTP(w, r)
-		}
+		s.serveUnderKey(w, r, next, acquiredKey{scope: scope, compositeKey: compositeKey, keyHash: keyHash, projectID: projectID}, requestHash)
 	})
+}
+
+// serveUnderKey answers from the cache entry, or runs the request when it takes
+// the key.
+func (s *Server) serveUnderKey(w http.ResponseWriter, r *http.Request, next http.Handler, key acquiredKey, requestHash string) {
+	status, respStatus, respHeaders, respBody, err := s.idempotencyStore().TryAcquireIdempotencyKey(r.Context(), key.scope, key.compositeKey, requestHash, idempotencyKeyTTL)
+	if err != nil {
+		slog.Error("idempotency key acquire failed",
+			"idempotency_key_hash", key.keyHash,
+			fieldProjectID, key.projectID,
+			fieldError, err)
+		if !s.idempotencyFailOpen() {
+			respondError(w, r, http.StatusServiceUnavailable,
+				"idempotency store unavailable; retry later")
+			return
+		}
+		next.ServeHTTP(w, r)
+		return
+	}
+
+	switch status {
+	case store.IdempotencyComplete:
+		replayIdempotentResponse(w, respStatus, respHeaders, respBody)
+
+	case store.IdempotencyMismatch:
+		slog.Warn("idempotency key reused with a different request",
+			"idempotency_key_hash", key.keyHash,
+			fieldProjectID, key.projectID)
+		respondError(w, r, http.StatusUnprocessableEntity,
+			"idempotency key reused with a different request")
+
+	case store.IdempotencyPending:
+		respondError(w, r, http.StatusConflict,
+			"a request with this idempotency key is currently being processed")
+
+	case store.IdempotencyAcquired:
+		s.serveAcquiredKey(w, r, next, key)
+
+	default:
+		slog.Error("idempotency store returned unrecognized status; falling through",
+			"idempotency_key_hash", key.keyHash,
+			fieldProjectID, key.projectID,
+			fieldStatus, status)
+		next.ServeHTTP(w, r)
+	}
+}
+
+func idempotencyKeyFrom(r *http.Request) string {
+	if key := r.Header.Get("Idempotency-Key"); key != "" {
+		return key
+	}
+	return r.Header.Get("X-Idempotency-Key")
+}
+
+// idempotencyActor is who a key belongs to; false keeps the request off the
+// cache.
+func idempotencyActor(ctx context.Context) (string, bool) {
+	if actorID := actorFromContext(ctx); actorID != "" {
+		return actorID, true
+	}
+	if !isInternalCaller(ctx) {
+		return "", false
+	}
+	return wordInternal, true
+}
+
+func respondUnreadBody(w http.ResponseWriter, r *http.Request, err error) {
+	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		respondError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes", tooLarge.Limit))
+		return
+	}
+	respondError(w, r, http.StatusBadRequest, "failed to read request body")
+}
+
+func replayIdempotentResponse(w http.ResponseWriter, respStatus int, respHeaders http.Header, respBody []byte) {
+	// Replay the captured headers verbatim so retries observe the
+	// same Content-Type, Location, ETag, Set-Cookie, etc. as the
+	// original response. Rows written before the header-snapshot
+	// migration store nil headers; fall back to JSON for those.
+	dst := w.Header()
+	if len(respHeaders) > 0 {
+		for k, vals := range respHeaders {
+			dst[k] = append([]string(nil), vals...)
+		}
+	} else {
+		dst.Set("Content-Type", mediaTypeJSON)
+	}
+	dst.Set("Idempotency-Replayed", "true")
+	w.WriteHeader(respStatus)
+	_, _ = w.Write(respBody) // #nosec G705 -- respBody is our own cached response, not user-controlled
+}
+
+// acquiredKey is the pending cache entry a request holds.
+type acquiredKey struct {
+	scope        store.ProjectScope
+	compositeKey string
+	keyHash      string
+	projectID    string
+}
+
+// serveAcquiredKey runs the handler under a pending key, then saves its
+// response or drops the key.
+func (s *Server) serveAcquiredKey(w http.ResponseWriter, r *http.Request, next http.Handler, key acquiredKey) {
+	cw := &captureWriter{ResponseWriter: w, headers: http.Header{}}
+	_, inRequestTx := store.TxFromContext(r.Context())
+
+	cleanup, release := s.keyReleasers(r, key, inRequestTx)
+	// Use recover() to clean up unconditionally on panic, no
+	// matter where in the post-acquire flow the panic happens
+	// (handler, CompleteIdempotencyKey, or the cleanup paths
+	// themselves). The original panic is re-raised so chi's
+	// recoverer still produces a 500 for the client.
+	defer func() {
+		if rec := recover(); rec != nil {
+			cleanup()
+			panic(rec)
+		}
+	}()
+
+	forget := new(bool)
+	next.ServeHTTP(cw, r.WithContext(context.WithValue(r.Context(), idempotencyForgetKey{}, forget)))
+
+	// If the captured body overflowed the cap, the caller still
+	// got the full response but we cannot memoize a truncated
+	// body for replay. Drop the pending row so retries proceed.
+	if cw.overflow {
+		slog.Warn("idempotency response exceeds cap; dropping cache entry",
+			"idempotency_key_hash", key.keyHash,
+			fieldProjectID, key.projectID,
+			"cap_bytes", maxIdempotencyResponseBytes)
+		release()
+		return
+	}
+
+	// Only cache 2xx responses. Error responses delete the pending
+	// row so the client can retry with the same key.
+	if cw.statusCode < 200 || cw.statusCode >= 300 || *forget {
+		release()
+		return
+	}
+
+	if inRequestTx {
+		s.completeKeyInRequestTx(r, key, cw, release)
+		return
+	}
+	s.completeKeyDetached(r, key, cw, cleanup)
+}
+
+// keyReleasers are the two ways to drop a pending key, of which one runs once.
+// cleanup uses a detached connection. release drops the row on the connection
+// that owns it: the request transaction when there is one.
+//
+//nolint:contextcheck,nolintlint // the pending key is dropped even when the client has gone
+func (s *Server) keyReleasers(r *http.Request, key acquiredKey, inRequestTx bool) (cleanup, release func()) {
+	// sync.Once rather than a plain bool: the cleanup closure is reachable
+	// from the panic-recovery defer, the overflow branch, and the tx
+	// rollback hook. A plain bool would be a TOCTOU hazard if any of those
+	// ever ran concurrently.
+	var cleanupOnce sync.Once
+	cleanup = func() {
+		cleanupOnce.Do(func() {
+			s.runIdempotencyCleanup(r.Context(), key.scope, key.compositeKey, key.keyHash)
+		})
+	}
+	release = func() {
+		if !inRequestTx {
+			cleanup()
+			return
+		}
+		cleanupOnce.Do(func() {
+			s.runIdempotencyCleanupInRequestTx(r.Context(), key.scope, key.compositeKey, key.keyHash)
+		})
+	}
+	return cleanup, release
+}
+
+// completeKeyInRequestTx saves the response so it commits with the work it
+// describes.
+func (s *Server) completeKeyInRequestTx(r *http.Request, key acquiredKey, cw *captureWriter, release func()) {
+	// Save the result on the request transaction so it commits with
+	// the work it describes. The crash point sits after the commit,
+	// where a kill used to leave a pending key behind a committed run.
+	if completeErr := s.idempotencyStore().CompleteIdempotencyKey(
+		context.WithoutCancel(r.Context()), key.scope, key.compositeKey, cw.statusCode, cw.headers, cw.body.Bytes(),
+	); completeErr != nil {
+		slog.Error("idempotency key complete failed",
+			"idempotency_key_hash", key.keyHash,
+			fieldProjectID, key.projectID,
+			fieldError, completeErr)
+		release()
+		return
+	}
+	registerTxCompletionHooks(r.Context(), func(context.Context) {
+		crashpoint.Hit(crashpoint.APIAfterIdempotencyCommit)
+	}, nil)
+}
+
+// completeKeyDetached saves the response of a request that held no
+// transaction.
+//
+//nolint:contextcheck,nolintlint // the response is saved even when the client has gone
+func (s *Server) completeKeyDetached(r *http.Request, key acquiredKey, cw *captureWriter, cleanup func()) {
+	crashpoint.Hit(crashpoint.APIBeforeIdempotencyComplete)
+	// Detach from r.Context() because chi's timeout middleware
+	// and client disconnects cancel it the moment the handler
+	// returns; a canceled context here would race the cache
+	// write and force the next retry to re-execute the
+	// already-successful operation.
+	completeCtx, completeCancel := context.WithTimeout(
+		store.ContextWithoutTx(context.WithoutCancel(r.Context())),
+		s.idempotencyCleanupTimeout(),
+	)
+	defer completeCancel()
+	if completeErr := s.idempotencyStore().CompleteIdempotencyKey(completeCtx, key.scope, key.compositeKey, cw.statusCode, cw.headers, cw.body.Bytes()); completeErr != nil {
+		slog.Error("idempotency key complete failed",
+			"idempotency_key_hash", key.keyHash,
+			fieldProjectID, key.projectID,
+			fieldError, completeErr)
+		// Drop the pending row so retries are not blocked by
+		// 409 until TTL expires; replay cache is sacrificed.
+		cleanup()
+	}
+}
+
+// bufferRequestBody reads the body within the request size limit and puts it
+// back for the handler.
+func (s *Server) bufferRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxRequestBodySize))
+	if err != nil {
+		return nil, fmt.Errorf("read request body: %w", err)
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body, nil
 }
 
 // captureWriter wraps http.ResponseWriter to capture the response
@@ -314,6 +522,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 // Set-Cookie, etc.
 type captureWriter struct {
 	http.ResponseWriter
+
 	statusCode  int
 	headers     http.Header
 	body        bytes.Buffer
@@ -341,11 +550,12 @@ func (cw *captureWriter) Write(b []byte) (int, error) {
 	}
 	if !cw.overflow {
 		remaining := maxIdempotencyResponseBytes - cw.body.Len()
-		if remaining <= 0 {
+		switch {
+		case remaining <= 0:
 			cw.overflow = true
-		} else if len(b) <= remaining {
+		case len(b) <= remaining:
 			cw.body.Write(b)
-		} else {
+		default:
 			cw.body.Write(b[:remaining])
 			cw.overflow = true
 		}

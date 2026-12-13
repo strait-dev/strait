@@ -3,7 +3,8 @@ import { setE2EUserOrganizationRole } from "../../support/auth-db";
 import { gotoAndExpect, selectTab } from "../../support/navigation";
 
 test.describe("Organization RBAC permissions", () => {
-  test.describe.configure({ timeout: 120_000 });
+  // Both tests change the role of the one shared user, so they cannot overlap.
+  test.describe.configure({ mode: "serial", timeout: 120_000 });
 
   test("hides team management actions from organization members", async ({
     page,
@@ -24,7 +25,12 @@ test.describe("Organization RBAC permissions", () => {
       await expect(
         page.getByRole("button", { name: "Invite member" })
       ).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Leave" })).toBeVisible();
+      await expect(
+        page
+          .getByRole("button", { name: "Leave" })
+          .locator("visible=true")
+          .first()
+      ).toBeVisible();
     } finally {
       await setE2EUserOrganizationRole(orgId, "owner");
     }

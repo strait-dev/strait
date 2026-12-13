@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/pubsub"
 )
 
 // TestChunkStreamReturnsSSEHeadersThroughRouter exercises
@@ -27,7 +27,7 @@ func TestChunkStreamReturnsSSEHeadersThroughRouter(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -72,7 +72,7 @@ func TestChunkStreamRouteAcceptsSSEAcceptHeader(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -101,7 +101,7 @@ func TestChunkStreamPreservesTerminalGuard(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusCompleted, Attempt: 1,
+				Status: domain.RunStateCompleted, Attempt: 1,
 			}, nil
 		},
 	}
@@ -124,7 +124,7 @@ func TestChunkStreamRequiresAuth(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/stream/chunks", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/runs/run-1/stream/chunks", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnauthorized,

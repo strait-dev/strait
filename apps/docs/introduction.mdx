@@ -1,13 +1,13 @@
 ---
 title: "Introduction"
-description: "Run background jobs and workflows from Strait Cloud or your own Strait instance."
+description: "Run background jobs and workflows on your own Strait instance."
 icon: "book-open"
 og:image: "/images/og.png"
 ---
 
 Strait runs background jobs and multi-step workflows. You define the work, where it runs, and when it should happen. Strait handles queueing, retries, schedules, dependencies, durable waits, and run history.
 
-Most teams should start with Strait Cloud. Strait hosts the control plane at `https://api.strait.dev`; your job code stays in your infrastructure and receives HTTP requests from Strait, or connects back through the worker plane. Use the community self-hosted edition when you need to run the control plane yourself.
+You run Strait yourself. It is a single Go binary that uses PostgreSQL and Redis. Your job code stays in your own infrastructure: Strait sends it HTTP requests, or your code connects back to Strait through the worker plane.
 
 ## What You Can Build
 
@@ -19,30 +19,28 @@ Most teams should start with Strait Cloud. Strait hosts the control plane at `ht
 
 ## How Strait Runs Work
 
-1. Create a project in Strait Cloud or your self-hosted instance.
+1. Create a project on your Strait instance.
 2. Create a job with an `endpoint_url` or `execution_mode: "worker"`.
 3. Trigger the job from your app, an SDK, a schedule, or an event source.
 4. Strait records a run, dispatches the work, retries failures, and stores the result.
 5. You inspect, stream, replay, or recover runs from the API or dashboard.
 
-A normal run moves from `queued` to `executing` to `completed`. If the endpoint fails and retries are exhausted, the run moves to `dead_letter` so you can inspect and replay it after the underlying problem is fixed.
+A normal run moves from `queued` to `running` to `completed`. If the endpoint fails and retries are exhausted, the run moves to `dead_letter` so you can inspect and replay it after the underlying problem is fixed.
 
-## Cloud And Community
+## Self-Hosting
 
 | Need | Use |
 |---|---|
-| Fastest production setup, hosted upgrades, hosted run history, and billing controls | Strait Cloud |
-| Local evaluation before creating a Cloud account | Community self-host with Docker Compose |
-| Compliance, residency, air-gap, or full operational control requirements | Community self-host or a dedicated Cloud plan |
-| Job code that must stay inside your own network | Cloud with private workers, or community self-host |
-
-The API shape is the same across editions. The base URL and setup steps change.
+| Try Strait on your machine | `make dev` or `make selfhost` (see [Choose Your Path](/choose-your-path)) |
+| Run Strait for real work | Docker Compose or your own orchestrator (see [Self-Hosting](/guides/self-hosting)) |
+| Job code that must stay inside your own network | [Private workers](/guides/private-workers) |
+| Compliance, residency, or air-gap requirements | Run it in your own network: Strait needs no outside service |
 
 ## Read Next
 
 <CardGroup cols={2}>
   <Card title="Choose Your Path" icon="route" href="/choose-your-path">
-    Pick Cloud, local community, or production self-hosting.
+    Pick local setup or production self-hosting.
   </Card>
   <Card title="Quick Start" icon="rocket" href="/quickstart">
     Create one job, trigger one run, and verify the result.

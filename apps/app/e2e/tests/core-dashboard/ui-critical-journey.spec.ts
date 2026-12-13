@@ -40,7 +40,7 @@ test.describe("UI-driven critical dashboard journey", () => {
 
     await page.getByRole("tab", { name: "Recent runs" }).click();
     await expect(
-      page.getByRole("link", { name: run.id.slice(0, 8) }).first()
+      page.getByRole("link", { name: run.id.slice(-8) }).first()
     ).toBeVisible({
       timeout: 15_000,
     });

@@ -71,8 +71,14 @@ test.describe("Events and logs deep coverage", () => {
       "/app/events?status=received",
       page.getByRole("button", { name: "Received" })
     );
-    await expect(page.getByText(eventKey)).toBeVisible();
-    await expect(page.getByText("event | workflow_step")).toBeVisible();
+    const eventRow = page.getByRole("row", { name: new RegExp(eventKey) });
+    await expect(eventRow).toBeVisible();
+    await expect(
+      eventRow.getByRole("cell", { name: "workflow_step" })
+    ).toBeVisible();
+    await expect(
+      eventRow.getByRole("cell", { name: "event", exact: true })
+    ).toBeVisible();
   });
 
   test("searches log rows and exposes source/type context for operators", async ({
@@ -110,7 +116,7 @@ test.describe("Events and logs deep coverage", () => {
     await gotoAndExpect(
       page,
       "/app/logs",
-      page.getByRole("table", { name: "Logs" })
+      page.getByRole("region", { name: "Logs" }).getByRole("table")
     );
     await page.getByLabel("Search").fill(eventKey);
 

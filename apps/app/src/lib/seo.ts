@@ -26,7 +26,7 @@ const BASE_URL = (
 const OG_IMAGE_URL = `${BASE_URL}/og.png`;
 const OG_IMAGE_WIDTH = "4800";
 const OG_IMAGE_HEIGHT = "2500";
-const OG_IMAGE_ALT = `${SITE_NAME} — job orchestration platform`;
+const OG_IMAGE_ALT = `${SITE_NAME}: job orchestration platform`;
 const OG_LOCALE = "en_US";
 
 /** The app's public origin, with any trailing slash removed. */

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/tidwall/gjson"
@@ -19,7 +20,7 @@ func ApplyOutputTransform(rawOutput json.RawMessage, transformPath string) (json
 	matched := gjson.GetBytes(rawOutput, transformPath)
 	if !matched.Exists() {
 		if !gjson.ValidBytes(rawOutput) {
-			return nil, fmt.Errorf("output transform: source output is empty or invalid JSON")
+			return nil, errors.New("output transform: source output is empty or invalid JSON")
 		}
 		return nil, fmt.Errorf("output transform: path %q not found in output", transformPath)
 	}

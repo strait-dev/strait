@@ -3,38 +3,33 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	straitcrypto "strait/internal/crypto"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
-
-	"github.com/golang-jwt/jwt/v5"
+	"strait/internal/store"
 )
-
-// addHMACHeaders injects X-Strait-Signature and X-Strait-Timestamp into
-// headers when the job has an endpoint_signing_secret configured. The
-// signature covers "<unix_timestamp>.<body>" using HMAC-SHA256.
-func addHMACHeaders(headers map[string]string, secret string, body []byte) {
-	if secret == "" {
-		return
-	}
-	ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
-	headers["X-Strait-Timestamp"] = ts
-	headers["X-Strait-Signature"] = SignHTTPDispatch(secret, ts, body)
-}
 
 func (e *Executor) endpointSigningSecret(job *domain.Job) (string, error) {
 	secret, err := straitcrypto.DecryptField(e.secretDecryptor, job.EndpointSigningSecret)
 	if err != nil {
-		return "", fmt.Errorf("decrypt endpoint signing secret: %w", err)
+		return "", newSetupError(true, "decrypt endpoint signing secret: %w", err)
 	}
 	return secret, nil
 }
 
+func newSetupError(permanent bool, format string, args ...any) error {
+	return &dispatch.SetupError{Permanent: permanent, Err: fmt.Errorf(format, args...)}
+}
+
+// dispatchSecretsCacheKey scopes the secret cache entry by project as well as
+// job and environment, so a call for one project can never be served another
+// project's secrets even if two jobs ever share an id.
 func dispatchSecretsCacheKey(job *domain.Job) string {
-	return "secrets:" + job.ID + ":" + job.EnvironmentID
+	return "secrets:" + job.ProjectID + ":" + job.ID + ":" + job.EnvironmentID
 }
 
 func (e *Executor) dispatchSecrets(ctx context.Context, job *domain.Job) ([]domain.JobSecret, error) {
@@ -44,10 +39,16 @@ func (e *Executor) dispatchSecrets(ctx context.Context, job *domain.Job) ([]doma
 	}
 
 	secrets, err := e.dispatchSecretsCache.Load(ctx, secretsCacheKey, func(loadCtx context.Context) ([]domain.JobSecret, error) {
-		return e.store.ListJobSecretsByJob(loadCtx, job.ID, job.EnvironmentID)
+		scope, err := store.NewProjectScope(job.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		return e.store.ListJobSecretsByJob(loadCtx, scope, job.ID, job.EnvironmentID)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("load job %s secrets: %w", job.ID, err)
+		// A deleted project never comes back for this run; anything else,
+		// a key store outage included, may pass.
+		return nil, newSetupError(errors.Is(err, store.ErrProjectDeleted), "load job %s secrets: %w", job.ID, err)
 	}
 	dispatchCacheSet(ctx, secretsCacheKey, secrets)
 	return secrets, nil
@@ -83,74 +84,32 @@ func (e *Executor) dispatchHeaders(ctx context.Context, job *domain.Job, run *do
 	if err != nil {
 		return nil, err
 	}
-	return e.buildDispatchHeaders(job, run, inputs.secrets, inputs.checkpoint)
+	return buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint), nil
 }
 
-// buildDispatchHeaders constructs the headers injected on an HTTP dispatch: the
-// job's decrypted secrets (X-Secret-*), the run-token JWT (X-Run-Token) the
-// endpoint SDK uses to call back to Strait, the HMAC body+timestamp signature,
-// and on retries the durable-resume headers (X-Last-Checkpoint / X-Checkpoint-At
-// / X-Previous-Error). It is shared by the primary and fallback dispatch paths so
-// failover preserves authentication and durable-resume semantics rather than
-// silently dropping them.
-func (e *Executor) buildDispatchHeaders(job *domain.Job, run *domain.JobRun, secrets []domain.JobSecret, cp *domain.RunCheckpoint) (map[string]string, error) {
+// maxCheckpointHeaderBytes leaves a larger checkpoint out of the request.
+const maxCheckpointHeaderBytes = 64 << 10
+
+// buildDispatchHeaders returns the headers a job adds to an HTTP call: its
+// decrypted secrets (X-Secret-*) and, on retries, the durable-resume headers
+// (X-Last-Checkpoint / X-Checkpoint-At / X-Previous-Error). The primary and
+// fallback calls share it, so failover keeps both. The run token, signature and
+// idempotency key are added by the dispatch target, which writes them last.
+func buildDispatchHeaders(run *domain.JobRun, secrets []domain.JobSecret, cp *domain.RunCheckpoint) map[string]string {
 	headerCount := len(secrets)
-	if e.jwtSigningKey != "" {
-		headerCount++
-	}
-	if job.EndpointSigningSecret != "" {
-		headerCount += 2
-	}
 	if run.Attempt > 1 {
-		headerCount++
-		if cp != nil {
-			headerCount += 2
-		}
+		headerCount += 3
 	}
 	headers := make(map[string]string, headerCount)
-	for _, secret := range secrets {
-		value := secret.Value
-		if value == "" {
-			value = secret.EncryptedValue
-		}
-		headers["X-Secret-"+secret.SecretKey] = value
+	for i := range secrets {
+		secret := &secrets[i]
+		headers["X-Secret-"+secret.SecretKey] = string(secret.Value.Reveal())
 	}
-
-	// Generate a JWT run token so the endpoint's SDK can call back to Strait.
-	if e.jwtSigningKey != "" {
-		expiresAt := time.Now().Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-		if run.ExpiresAt != nil {
-			expiresAt = *run.ExpiresAt
-		}
-		claims := struct {
-			Attempt int `json:"attempt,omitempty"`
-			jwt.RegisteredClaims
-		}{
-			Attempt: run.Attempt,
-			RegisteredClaims: jwt.RegisteredClaims{
-				Issuer:    domain.RunTokenIssuer,
-				Subject:   run.ID,
-				ExpiresAt: jwt.NewNumericDate(expiresAt),
-				IssuedAt:  jwt.NewNumericDate(time.Now()),
-			},
-		}
-		tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-		if signed, signErr := tok.SignedString([]byte(e.jwtSigningKey)); signErr == nil {
-			headers["X-Run-Token"] = signed
-		}
-	}
-
-	// Add HMAC body+timestamp signing so the endpoint can verify request authenticity.
-	signingSecret, err := e.endpointSigningSecret(job)
-	if err != nil {
-		return nil, err
-	}
-	addHMACHeaders(headers, signingSecret, run.Payload)
 
 	if run.Attempt > 1 {
 		if cp != nil {
-			data, _ := json.Marshal(cp.State)
-			if len(data) <= 65536 {
+			data, _ := json.Marshal(cp.State) //nolint:errchkjson // read from jsonb; anything else sends an empty header
+			if len(data) <= maxCheckpointHeaderBytes {
 				headers["X-Last-Checkpoint"] = string(data)
 				headers["X-Checkpoint-At"] = cp.CreatedAt.Format(time.RFC3339)
 			}
@@ -159,7 +118,7 @@ func (e *Executor) buildDispatchHeaders(job *domain.Job, run *domain.JobRun, sec
 			headers["X-Previous-Error"] = run.Error
 		}
 	}
-	return headers, nil
+	return headers
 }
 
 // dispatchCheckpoint loads the latest run checkpoint for a retry, preferring the
@@ -173,7 +132,11 @@ func (e *Executor) dispatchCheckpoint(ctx context.Context, run *domain.JobRun) *
 	if cached, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointCacheKey); ok {
 		return cached
 	}
-	cp, _ := e.store.GetLatestCheckpoint(ctx, run.ID)
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return nil
+	}
+	cp, _ := e.store.GetLatestCheckpointScoped(ctx, scope, run.ID)
 	if cp != nil {
 		dispatchCacheSet(ctx, checkpointCacheKey, cp)
 	}

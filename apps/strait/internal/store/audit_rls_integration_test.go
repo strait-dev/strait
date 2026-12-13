@@ -8,10 +8,11 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 func TestAuditRLS_CrossTenantBlocked(t *testing.T) {
@@ -24,8 +25,8 @@ func TestAuditRLS_CrossTenantBlocked(t *testing.T) {
 
 	q.SetAuditSigningKey(signingKey)
 
-	projA := "proj-rls-audit-a-" + newID()
-	projB := "proj-rls-audit-b-" + newID()
+	projA := testutil.ID("proj-rls-audit-a-" + newID())
+	projB := testutil.ID("proj-rls-audit-b-" + newID())
 
 	evA := &domain.AuditEvent{
 		ProjectID:    projA,
@@ -33,10 +34,10 @@ func TestAuditRLS_CrossTenantBlocked(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "job-a",
+		ResourceID:   testutil.ID("job-a"),
 		Details:      json.RawMessage(`{"project":"a"}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, evA))
+	require.NoError(t, q.AppendAuditEvents(ctx, evA))
 
 	evB := &domain.AuditEvent{
 		ProjectID:    projB,
@@ -44,19 +45,18 @@ func TestAuditRLS_CrossTenantBlocked(t *testing.T) {
 		ActorType:    "user",
 		Action:       domain.AuditActionJobCreated,
 		ResourceType: "job",
-		ResourceID:   "job-b",
+		ResourceID:   testutil.ID("job-b"),
 		Details:      json.RawMessage(`{"project":"b"}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, evB))
+	require.NoError(t, q.AppendAuditEvents(ctx, evB))
 
 	count := countAsProject(t, ctx, testDB.Pool, projA,
-		"SELECT COUNT(*) FROM audit_events WHERE project_id = $1", projB)
-	require.EqualValues(t, 0, count)
+		"SELECT COUNT(*) FROM record_entries WHERE project_id = $1", projB)
+	require.Equal(t, 0, count)
 
 	countOwn := countAsProject(t, ctx, testDB.Pool, projB,
-		"SELECT COUNT(*) FROM audit_events WHERE project_id = $1", projB)
-	require.EqualValues(t, 1, countOwn)
-
+		"SELECT COUNT(*) FROM record_entries WHERE project_id = $1", projB)
+	require.Equal(t, 1, countOwn)
 }
 
 func TestAuditRLS_SameProjectAllowed(t *testing.T) {
@@ -69,7 +69,7 @@ func TestAuditRLS_SameProjectAllowed(t *testing.T) {
 
 	q.SetAuditSigningKey(signingKey)
 
-	projA := "proj-rls-same-" + newID()
+	projA := testutil.ID("proj-rls-same-" + newID())
 
 	for i := range 3 {
 		ev := &domain.AuditEvent{
@@ -78,15 +78,13 @@ func TestAuditRLS_SameProjectAllowed(t *testing.T) {
 			ActorType:    "user",
 			Action:       domain.AuditActionJobCreated,
 			ResourceType: "job",
-			ResourceID:   "job-" + newID(),
+			ResourceID:   testutil.ID("job-" + newID()),
 			Details:      json.RawMessage(`{"i":` + strconv.Itoa(i) + `}`),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
-
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 	}
 
 	count := countAsProject(t, ctx, testDB.Pool, projA,
-		"SELECT COUNT(*) FROM audit_events WHERE project_id = $1", projA)
-	require.EqualValues(t, 3, count)
-
+		"SELECT COUNT(*) FROM record_entries WHERE project_id = $1", projA)
+	require.Equal(t, 3, count)
 }

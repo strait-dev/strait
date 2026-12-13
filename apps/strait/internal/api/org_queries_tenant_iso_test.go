@@ -7,27 +7,28 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
-
-	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-// TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID rejects empty and
+// TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID_ACC097 rejects empty and
 // non-UUID org_id parameters on the internal-secret listing path.
 // Without this gate, a bug or typo could silently dispatch a wide-open
 // store query against the unscoped path and leak rows.
-func TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID(t *testing.T) {
+func TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID_ACC097(t *testing.T) {
 	t.Parallel()
 
 	called := false
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			called = true
 			return nil, nil
 		},
-		ListJobsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			called = true
 			return nil, nil
 		},
@@ -56,6 +57,8 @@ func TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID(t *testing.T) {
 // internal-secret invocation against ListOrgRuns/ListOrgJobs writes a
 // structured log line. No audit_event row is associated (no project_id),
 // so the log is the canonical record.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestTenantIso_OrgQueries_InternalSecret_AuditEmitted(t *testing.T) {
 	// Not parallel: we swap the process-wide default slog handler.
 	var buf bytes.Buffer
@@ -64,10 +67,11 @@ func TestTenantIso_OrgQueries_InternalSecret_AuditEmitted(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
-		ListJobsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{}, nil
 		},
 	}

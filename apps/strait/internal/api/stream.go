@@ -1,16 +1,21 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
-	"strait/internal/billing"
+	"strait/internal/domain"
+	"strait/internal/pubsub"
 )
 
 // sseStreamOptions configures the shared SSE pump used by every
@@ -30,22 +35,25 @@ type sseStreamOptions struct {
 	// already in a terminal state at handler entry. Log streams skip
 	// this so historical runs can replay buffered logs.
 	rejectIfTerminal bool
-	// featureGate, when non-zero, requires the resolved run's project
-	// to have the named billing feature enabled before any SSE work
-	// begins.
-	featureGate featureGate
+	// runProjectOnly drops a message that names a project other than the run's.
+	// The run's channel is named by the run alone.
+	runProjectOnly bool
 }
 
-// featureGate names a plan-gated billing feature that the SSE pump
-// must verify before allocating connection budget. Zero value (empty
-// feature) means no gate.
-type featureGate struct {
-	feature billing.Feature
-	name    string
+// namesAnotherProject reports whether msg names a project other than projectID.
+func namesAnotherProject(msg []byte, projectID string) bool {
+	if !bytes.Contains(msg, []byte(`"project_id"`)) {
+		return false
+	}
+	var named struct {
+		ProjectID string `json:"project_id"`
+	}
+	return json.Unmarshal(msg, &named) == nil && named.ProjectID != "" && named.ProjectID != projectID
 }
 
 var (
 	sseDefaultDataPrefix = []byte("data: ")
+	sseDataLineBreak     = []byte("\ndata: ")
 	sseFrameSuffix       = []byte("\n\n")
 	sseKeepaliveFrame    = []byte(": keepalive\n\n")
 )
@@ -57,9 +65,28 @@ func sseDataFramePrefix(eventName string) []byte {
 	return []byte("event: " + eventName + "\ndata: ")
 }
 
-func writeSSEDataFrame(w io.Writer, framePrefix []byte, msg []byte) error {
+// writeSSEDataFrame writes msg as one SSE event. CR and LF end a field in SSE,
+// so each line of msg gets its own data field and none of them can start another
+// field or event; the client joins them with LF.
+func writeSSEDataFrame(w io.Writer, framePrefix, msg []byte) error {
 	if _, err := w.Write(framePrefix); err != nil {
 		return err
+	}
+	for {
+		end := bytes.IndexAny(msg, "\r\n")
+		if end < 0 {
+			break
+		}
+		if _, err := w.Write(msg[:end]); err != nil {
+			return err
+		}
+		if _, err := w.Write(sseDataLineBreak); err != nil {
+			return err
+		}
+		if msg[end] == '\r' && end+1 < len(msg) && msg[end+1] == '\n' {
+			end++
+		}
+		msg = msg[end+1:]
 	}
 	if _, err := w.Write(msg); err != nil {
 		return err
@@ -73,6 +100,72 @@ func writeSSEKeepaliveFrame(w io.Writer) error {
 	return err
 }
 
+const (
+	defaultSSEWriteTimeout = 10 * time.Second
+	// Every stream of a node learns of a gap at once, so their ends, and with
+	// them the reconnects, are spread out.
+	sseGapSpread = time.Second
+)
+
+// sseResponse writes one SSE response. Each write has its own deadline, which
+// replaces the server's write timeout for the response: a stream lives as long
+// as its client keeps reading.
+type sseResponse struct {
+	w       http.ResponseWriter
+	control *http.ResponseController
+	timeout time.Duration
+}
+
+func (s *Server) newSSEResponse(w http.ResponseWriter) sseResponse {
+	timeout := s.config.SSEWriteTimeout
+	if timeout <= 0 {
+		timeout = defaultSSEWriteTimeout
+	}
+	return sseResponse{w: w, control: http.NewResponseController(w), timeout: timeout}
+}
+
+// send writes one frame with write and flushes it.
+func (r sseResponse) send(write func(io.Writer) error) error {
+	if err := r.setDeadline(time.Now().Add(r.timeout)); err != nil {
+		return err
+	}
+	if write != nil {
+		if err := write(r.w); err != nil {
+			return fmt.Errorf("write sse frame: %w", err)
+		}
+	}
+	if err := r.control.Flush(); err != nil {
+		return fmt.Errorf("flush sse frame: %w", err)
+	}
+	// An idle stream has no deadline: over HTTP/2 an expired one resets it.
+	return r.setDeadline(time.Time{})
+}
+
+// finish bounds what the server still writes after the handler returns.
+func (r sseResponse) finish() {
+	_ = r.setDeadline(time.Now().Add(r.timeout))
+}
+
+func (r sseResponse) setDeadline(deadline time.Time) error {
+	if err := r.control.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return fmt.Errorf("set sse write deadline: %w", err)
+	}
+	return nil
+}
+
+// sseGapDelay is how long a stream that lost messages waits before it ends.
+func sseGapDelay() <-chan time.Time {
+	return time.After(rand.N(sseGapSpread)) //nolint:gosec // jitter needs no cryptographic randomness
+}
+
+// endStreams tells every open SSE handler to return, so that shutting down the
+// HTTP server does not wait for them.
+func (s *Server) endStreams() {
+	if s.streamsDone != nil {
+		s.endStreamsOnce.Do(func() { close(s.streamsDone) })
+	}
+}
+
 // streamSSE is the single SSE pump every handler routes through. It
 // owns the connection-cap acquire/release, the Flusher type assertion,
 // the SSE response headers, the pubsub Subscribe + cleanup, the
@@ -82,21 +175,9 @@ func writeSSEKeepaliveFrame(w io.Writer) error {
 func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStreamOptions) {
 	runID := chi.URLParam(r, "runID")
 
-	run, err := s.getRunForAccess(r.Context(), runID)
-	if err != nil {
-		writeTypedError(w, r, err)
+	run, ok := s.admitRunStream(w, r, runID, opts)
+	if !ok {
 		return
-	}
-	s.emitInternalSecretBypassAuditIfProjectless(r.Context(), run.ProjectID, "stream_sse.project_match", "streamSSE", "run", run.ID)
-	if opts.rejectIfTerminal && run.Status.IsTerminal() {
-		respondError(w, r, http.StatusGone, "run already in terminal state")
-		return
-	}
-	if opts.featureGate.feature != "" {
-		if err := s.checkFeatureAllowed(r.Context(), run.ProjectID, opts.featureGate.feature, opts.featureGate.name); err != nil {
-			writeTypedError(w, r, err)
-			return
-		}
 	}
 
 	if !s.acquireSSEConn(run.ProjectID) {
@@ -111,77 +192,160 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
-	if s.pubsub == nil {
-		slog.Error("pubsub not configured", "run_id", runID, "channel", opts.channel)
-		if _, err := fmt.Fprintf(w, "event: error\ndata: {\"error\":\"streaming not available\"}\n\n"); err != nil {
-			slog.Warn("failed to write SSE error", "run_id", runID, "error", err)
-		}
-		flusher.Flush()
+	response := s.startSSE(w)
+	defer response.finish()
+	if err := response.send(nil); err != nil {
 		return
 	}
 
-	maxDuration := s.config.SSEMaxConnDuration
-	if maxDuration <= 0 {
-		maxDuration = 30 * time.Minute
+	if s.pubsub == nil {
+		slog.Error("pubsub not configured", fieldRunID, runID, "channel", opts.channel)
+		writeSSEErrorEvent(w, flusher, runID, "streaming not available", "failed to write SSE error")
+		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), maxDuration)
+
+	ctx, cancel := context.WithTimeout(r.Context(), s.sseMaxDuration())
 	defer cancel()
 
 	channel := fmt.Sprintf(opts.channel, runID)
 	sub, err := s.pubsub.Subscribe(ctx, channel)
 	if err != nil {
-		slog.Error("failed to subscribe", "run_id", runID, "channel", channel, "error", err)
-		if _, err := fmt.Fprintf(w, "event: error\ndata: {\"error\":\"failed to subscribe\"}\n\n"); err != nil {
-			slog.Warn("failed to write SSE subscribe error", "run_id", runID, "error", err)
-		}
-		flusher.Flush()
+		slog.Error("failed to subscribe", fieldRunID, runID, "channel", channel, fieldError, err)
+		writeSSEErrorEvent(w, flusher, runID, "failed to subscribe", "failed to write SSE subscribe error")
 		return
 	}
 	defer sub.Close()
 
-	keepalive := s.config.SSEKeepaliveInterval
-	if keepalive <= 0 {
-		keepalive = 15 * time.Second
-	}
-	ticker := time.NewTicker(keepalive)
+	ticker := time.NewTicker(s.sseKeepalive())
 	defer ticker.Stop()
 
-	dataPrefix := sseDataFramePrefix(opts.eventName)
+	s.forwardRunStream(ctx, sub, ticker.C, runStreamFeed{
+		runID: runID, channel: channel, projectID: run.ProjectID, runProjectOnly: opts.runProjectOnly,
+		prefix: sseDataFramePrefix(opts.eventName), response: response,
+	})
+}
 
+// admitRunStream loads the run the caller may follow. It answers the request
+// itself when there is none to stream.
+func (s *Server) admitRunStream(w http.ResponseWriter, r *http.Request, runID string, opts sseStreamOptions) (*domain.JobRun, bool) {
+	run, err := s.ownedRun(r.Context(), runID)
+	if err != nil {
+		writeTypedError(w, r, err)
+		return nil, false
+	}
+	s.emitInternalSecretBypassAuditIfProjectless(r.Context(), run.ProjectID, "stream_sse.project_match", "streamSSE", "run", run.ID)
+	if opts.rejectIfTerminal && run.Status.IsFinal() {
+		respondError(w, r, http.StatusGone, "run already in terminal state")
+		return nil, false
+	}
+	return run, true
+}
+
+// writeSSEErrorEvent ends an opened stream with why it cannot go on.
+func writeSSEErrorEvent(w http.ResponseWriter, flusher http.Flusher, runID, message, failure string) {
+	if _, err := fmt.Fprintf(w, "event: error\ndata: {\"error\":\"%s\"}\n\n", message); err != nil {
+		slog.Warn(failure, fieldRunID, runID, fieldError, err)
+	}
+	flusher.Flush()
+}
+
+// runStreamFeed is what one client of a run's stream is sent.
+type runStreamFeed struct {
+	runID          string
+	channel        string
+	projectID      string
+	runProjectOnly bool
+	prefix         []byte
+	response       sseResponse
+}
+
+// forwardRunStream sends the channel's messages until the client, the server or
+// the subscription ends the stream.
+func (s *Server) forwardRunStream(ctx context.Context, sub *pubsub.Subscription, keepalive <-chan time.Time, feed runStreamFeed) {
+	var gapEnd <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.streamsDone:
+			return
+		case <-sub.Reconnected():
+			gapEnd = armSSEGap(gapEnd)
+		case <-sub.Overflowed():
+			gapEnd = armSSEGap(gapEnd)
+		case <-gapEnd:
+			// Nothing replays what was lost; a reconnecting client reads the
+			// state again.
+			return
 		case msg, ok := <-sub.Ch:
-			if !ok {
+			if !ok || !feed.forward(msg) {
 				return
 			}
-			if err := writeSSEDataFrame(w, dataPrefix, msg); err != nil {
-				slog.Warn("failed to write SSE data", "run_id", runID, "channel", channel, "error", err)
+		case <-keepalive:
+			if !feed.keepAlive() {
 				return
 			}
-			flusher.Flush()
-		case <-ticker.C:
-			if err := writeSSEKeepaliveFrame(w); err != nil {
-				slog.Warn("failed to write SSE keepalive", "run_id", runID, "channel", channel, "error", err)
-				return
-			}
-			flusher.Flush()
 		}
 	}
 }
 
+// armSSEGap starts the end of a stream with a gap: a reconnect to Redis, or
+// messages it did not read in time. A later gap does not push the end back.
+func armSSEGap(gapEnd <-chan time.Time) <-chan time.Time {
+	if gapEnd != nil {
+		return gapEnd
+	}
+	return sseGapDelay()
+}
+
+func (f runStreamFeed) forward(msg []byte) bool {
+	if f.runProjectOnly && namesAnotherProject(msg, f.projectID) {
+		return true
+	}
+	if err := f.response.send(func(w io.Writer) error { return writeSSEDataFrame(w, f.prefix, msg) }); err != nil {
+		slog.Debug("failed to write SSE data", fieldRunID, f.runID, "channel", f.channel, fieldError, err)
+		return false
+	}
+	return true
+}
+
+func (f runStreamFeed) keepAlive() bool {
+	if err := f.response.send(writeSSEKeepaliveFrame); err != nil {
+		slog.Debug("failed to write SSE keepalive", fieldRunID, f.runID, "channel", f.channel, fieldError, err)
+		return false
+	}
+	return true
+}
+
+// startSSE opens an event stream response.
+func (s *Server) startSSE(w http.ResponseWriter) sseResponse {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	return s.newSSEResponse(w)
+}
+
+func (s *Server) sseMaxDuration() time.Duration {
+	if s.config.SSEMaxConnDuration <= 0 {
+		return defaultStreamMaxDuration
+	}
+	return s.config.SSEMaxConnDuration
+}
+
+func (s *Server) sseKeepalive() time.Duration {
+	if s.config.SSEKeepaliveInterval <= 0 {
+		return defaultStreamKeepalive
+	}
+	return s.config.SSEKeepaliveInterval
+}
+
 func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request) {
 	s.streamSSE(w, r, sseStreamOptions{
-		channel:          "run:%s",
+		channel:          domain.RunStreamChannel("%s"),
 		rejectIfTerminal: true,
+		runProjectOnly:   true,
 	})
 }
 
@@ -193,10 +357,6 @@ func (s *Server) handleRunLogStream(w http.ResponseWriter, r *http.Request) {
 	s.streamSSE(w, r, sseStreamOptions{
 		channel:   "worker:log:%s",
 		eventName: "log",
-		featureGate: featureGate{
-			feature: billing.FeatureLogStreaming,
-			name:    "Log streaming",
-		},
 	})
 }
 

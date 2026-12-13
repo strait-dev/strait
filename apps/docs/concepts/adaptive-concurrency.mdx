@@ -26,9 +26,9 @@ For simple jobs, start with `max_concurrency` first. Add adaptive concurrency wh
 
 ## How It Behaves
 
-Strait re-evaluates capacity on a fixed interval using two signals: how deep the queue is and how busy the current executors are. It does not look at success or failure rates; per-job retries and circuit breakers handle failing endpoints separately.
+Strait re-evaluates capacity on a fixed interval using three signals: how deep the queue is, how much of the current limit was in use since the last check, and how long the executor waits for a database connection. It does not look at success or failure rates; per-job retries and circuit breakers handle failing endpoints separately.
 
-**Scaling up.** When the queue is backing up (more than twice the current limit) and executors are busy (over 70% utilization), Strait raises the limit. The increase is tiered by how deep the backlog is:
+**Scaling up.** When the queue is backing up (more than twice the current limit) and over 70% of the limit was in use at some moment since the last check, Strait raises the limit. The increase is tiered by how deep the backlog is:
 
 | Queue depth | Increase |
 | :--- | :--- |
@@ -36,7 +36,9 @@ Strait re-evaluates capacity on a fixed interval using two signals: how deep the
 | Over 100 | Raise by 50% |
 | Otherwise | Raise by 25% |
 
-**Scaling down.** When the queue is empty and executors are mostly idle (under 20% utilization) for two consecutive checks, Strait lowers the limit by 33%.
+**Scaling down.** When the queue is empty and executors are mostly idle (under 20% utilization) for two consecutive checks, Strait lowers the limit by 33%, but not below `WORKER_CONCURRENCY`, where it started.
+
+**Protecting the database.** When the executor waited longer than `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` for a connection, on average since the last check, Strait lowers the limit by 33% at once, down to the minimum if it has to.
 
 Every adjustment is clamped to the configured minimum and maximum, so capacity rises quickly under load and eases back down during quiet periods without ever leaving the bounds you set.
 
@@ -46,7 +48,8 @@ Set these values on your Strait instance:
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `ADAPTIVE_CONCURRENCY_MIN` | `5` | Lowest execution capacity Strait can use. |
+| `WORKER_CONCURRENCY` | `25` | Execution capacity Strait starts with and returns to when idle. |
+| `ADAPTIVE_CONCURRENCY_MIN` | `5` | Lowest execution capacity Strait goes down to when the database is slow. |
 | `ADAPTIVE_CONCURRENCY_MAX` | `100` | Highest execution capacity Strait can use. |
 
 Example:
@@ -56,7 +59,7 @@ ADAPTIVE_CONCURRENCY_MIN=5
 ADAPTIVE_CONCURRENCY_MAX=50
 ```
 
-Choose the minimum based on your normal quiet-period workload. Choose the maximum based on what your downstream services can safely handle.
+Choose `WORKER_CONCURRENCY` based on your normal workload, and the minimum based on what your database should still carry when it is struggling. Choose the maximum based on what your downstream services can safely handle.
 
 ## Per-Job Limits Still Apply
 

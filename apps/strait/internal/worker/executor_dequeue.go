@@ -2,7 +2,10 @@ package worker
 
 import (
 	"context"
+	"slices"
 	"time"
+
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -24,18 +27,21 @@ type workerQueueAvailabilitySnapshotter interface {
 	SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability
 }
 
-// dequeueRuns fetches up to capacity runs from the queue.
-// In fair-share mode it round-robins across partitions; otherwise it performs
-// a two-pass dequeue: HTTP-eligible runs first, then worker-eligible runs.
+// dequeueRuns fetches up to capacity runs from the queue in two passes: the
+// HTTP-eligible runs first, then the worker-eligible ones. In fair-share mode
+// the HTTP pass round-robins across the partitions and both passes claim only
+// their projects' runs. An executor limited to worker queues makes only the
+// second pass.
 func (e *Executor) dequeueRuns(ctx context.Context, capacity int) ([]domain.JobRun, int, error) {
-	if len(e.partitionCycle) > 0 {
-		runs, err := e.dequeueAcrossPartitions(ctx, capacity)
-		return runs, capacity, err
+	if e.workerQueuesOnly {
+		claimed := newClaimedRunBatch(capacity)
+		requested := max(e.appendWorkerRuns(ctx, &claimed), 0)
+		return claimed.runs, requested, nil
 	}
 
 	// Pass 1: HTTP-eligible runs (any replica can dispatch these).
 	claimed := newClaimedRunBatch(capacity)
-	runs, err := e.queue.DequeueN(ctx, claimed.remaining())
+	runs, err := e.dequeueHTTPRuns(ctx, claimed.remaining())
 	if err != nil {
 		return nil, capacity, err
 	}
@@ -49,6 +55,24 @@ func (e *Executor) dequeueRuns(ctx context.Context, capacity int) ([]domain.JobR
 		requested = len(runs) + workerRequested
 	}
 	return claimed.runs, requested, nil
+}
+
+func (e *Executor) dequeueHTTPRuns(ctx context.Context, n int) ([]domain.JobRun, error) {
+	if len(e.partitionCycle) > 0 {
+		return e.dequeueAcrossPartitions(ctx, n)
+	}
+	return e.queue.DequeueN(ctx, n)
+}
+
+// partitionWorkerQueues drops the queues of projects outside this executor's
+// partitions.
+func (e *Executor) partitionWorkerQueues(queues []domain.WorkerQueueRef) []domain.WorkerQueueRef {
+	if len(e.partitionCycle) == 0 {
+		return queues
+	}
+	return lo.Filter(queues, func(ref domain.WorkerQueueRef, _ int) bool {
+		return slices.Contains(e.partitionCycle, ref.ProjectID)
+	})
 }
 
 // appendWorkerRuns dequeues worker-mode runs and appends them to runs when
@@ -66,6 +90,7 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 	} else {
 		workerQueues = e.queueSnapshotter.SnapshotWorkerQueues()
 	}
+	workerQueues = e.partitionWorkerQueues(workerQueues)
 	if len(workerQueues) == 0 {
 		return 0
 	}
@@ -74,12 +99,12 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 		return 0
 	}
 	workerRuns, wErr := wq.DequeueNForWorkerQueues(ctx, workerLimit, workerQueues)
+	// A scan that fails on a later route still returns what it claimed before it.
+	claimed.append(workerRuns)
 	if wErr != nil {
 		// Log but don't block the HTTP pass result.
-		e.logger.Warn("worker dequeue failed", "error", wErr)
-		return workerLimit
+		e.logger.Warn("worker dequeue failed", "claimed", len(workerRuns), "error", wErr)
 	}
-	claimed.append(workerRuns)
 	return workerLimit
 }
 
@@ -103,7 +128,13 @@ func (e *Executor) dequeueAcrossPartitions(ctx context.Context, capacity int) ([
 			qm.PartitionDequeueLag.Record(ctx, time.Since(partStart).Seconds())
 		}
 		if err != nil {
-			return nil, err
+			if len(claimed.runs) == 0 {
+				return nil, err
+			}
+			// Earlier partitions' runs are claimed already, so this poll still runs them.
+			e.logger.Warn("partition dequeue failed after a partial claim",
+				"claimed", len(claimed.runs), "error", err)
+			break
 		}
 		if len(runs) == 0 {
 			continue
@@ -120,14 +151,15 @@ type claimedRunBatch struct {
 	capacity int
 }
 
+// newClaimedRunBatch starts empty. A domain.JobRun is several hundred bytes, so
+// sizing the slice by capacity would allocate tens of kilobytes on every poll,
+// including the idle ones that claim nothing. The slice grows with what the
+// queue returns instead.
 func newClaimedRunBatch(capacity int) claimedRunBatch {
 	if capacity < 0 {
 		capacity = 0
 	}
-	return claimedRunBatch{
-		runs:     make([]domain.JobRun, 0, capacity),
-		capacity: capacity,
-	}
+	return claimedRunBatch{capacity: capacity}
 }
 
 func (b *claimedRunBatch) append(runs []domain.JobRun) {

@@ -2,19 +2,18 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
 )
 
 func TestMutationCoverage_AdaptiveConcurrencyQueueDepthBoundaries(t *testing.T) {
@@ -39,22 +38,6 @@ func TestMutationCoverage_AdaptiveConcurrencyQueueDepthBoundaries(t *testing.T) 
 			assert.Equal(t, tt.want, a.Observe(tt.queueDepth, 0.71))
 		})
 	}
-}
-
-func TestMutationCoverage_AdaptivePollDefaultsAndBounds(t *testing.T) {
-	t.Parallel()
-
-	defaults := NewAdaptivePollInterval(0, 0, 0)
-	assert.Equal(t, 5*time.Second, defaults.Next())
-
-	clamped := NewAdaptivePollInterval(time.Second, 30*time.Second, 200*time.Millisecond)
-	clamped.ObserveDepth(1_000_000)
-	assert.Equal(t, 200*time.Millisecond, clamped.Next())
-
-	for range 20 {
-		defaults.ObserveEmpty()
-	}
-	assert.Equal(t, 16, defaults.emptyCount)
 }
 
 func TestMutationCoverage_ResolveExecutorConfigHelpers(t *testing.T) {
@@ -85,7 +68,7 @@ func TestMutationCoverage_ResolveEventChannelSizeBoundaries(t *testing.T) {
 	assert.Equal(t, minEventChannelSize+1, resolveEventChannelSize(minEventChannelSize+1))
 }
 
-func TestMutationCoverage_ExecutorHTTPAndWebhookDefaults(t *testing.T) {
+func TestMutationCoverage_ExecutorHTTPDefaults(t *testing.T) {
 	t.Parallel()
 
 	client := resolveExecutorHTTPClient(ExecutorConfig{
@@ -93,15 +76,9 @@ func TestMutationCoverage_ExecutorHTTPAndWebhookDefaults(t *testing.T) {
 		ExecutorIdleConnTimeout: -time.Second,
 	})
 	assert.Equal(t, defaultExecutorHTTPTimeout, client.Timeout)
-	transport, ok := client.Transport.(*http.Transport)
+	transport, ok := baseTransport(client)
 	require.True(t, ok)
-	assert.Equal(t, defaultExecutorIdleConnTimeout, transport.IdleConnTimeout)
-
-	webhookTransport := newSafeWebhookTransport()
-	assert.Equal(t, webhookMaxIdleConns, webhookTransport.MaxIdleConns)
-	assert.Equal(t, webhookMaxIdlePerHost, webhookTransport.MaxIdleConnsPerHost)
-	assert.Equal(t, webhookIdleConnTimeout, webhookTransport.IdleConnTimeout)
-	assert.Equal(t, webhookTimeout, webhookClient.Timeout)
+	assert.Equal(t, 90*time.Second, transport.IdleConnTimeout)
 }
 
 func TestMutationCoverage_ClassifyErrorDirectBranches(t *testing.T) {
@@ -110,24 +87,24 @@ func TestMutationCoverage_ClassifyErrorDirectBranches(t *testing.T) {
 	tests := []struct {
 		name string
 		err  error
-		want string
+		want domain.FailureReason
 	}{
-		{name: "nil", err: nil, want: domain.ErrorClassUnknown},
-		{name: "too many requests", err: &domain.EndpointError{StatusCode: http.StatusTooManyRequests}, want: domain.ErrorClassRateLimited},
-		{name: "auth", err: &domain.EndpointError{StatusCode: http.StatusUnauthorized}, want: domain.ErrorClassAuth},
-		{name: "client", err: &domain.EndpointError{StatusCode: http.StatusBadRequest}, want: domain.ErrorClassClient},
-		{name: "server", err: &domain.EndpointError{StatusCode: http.StatusInternalServerError}, want: domain.ErrorClassServer},
-		{name: "oom", err: errors.New("process hit ENOMEM"), want: domain.ErrorClassOOM},
-		{name: "connection text", err: errors.New("broken pipe"), want: domain.ErrorClassConnection},
-		{name: "op error", err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("boom")}, want: domain.ErrorClassConnection},
-		{name: "net error", err: temporaryNetError{}, want: domain.ErrorClassTransient},
-		{name: "canceled", err: context.Canceled, want: domain.ErrorClassTransient},
+		{name: "nil", err: nil, want: domain.FailureReasonJobError},
+		{name: "too many requests", err: &domain.EndpointError{StatusCode: http.StatusTooManyRequests}, want: domain.FailureReasonJobError},
+		{name: "auth", err: &domain.EndpointError{StatusCode: http.StatusUnauthorized}, want: domain.FailureReasonNonRetryable},
+		{name: "client", err: &domain.EndpointError{StatusCode: http.StatusBadRequest}, want: domain.FailureReasonNonRetryable},
+		{name: "server", err: &domain.EndpointError{StatusCode: http.StatusInternalServerError}, want: domain.FailureReasonJobError},
+		{name: "oom", err: errors.New("process hit ENOMEM"), want: domain.FailureReasonNonRetryable},
+		{name: "connection text", err: errors.New("broken pipe"), want: domain.FailureReasonUnreachable},
+		{name: "op error", err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("boom")}, want: domain.FailureReasonUnreachable},
+		{name: "net error", err: temporaryNetError{}, want: domain.FailureReasonJobError},
+		{name: "canceled", err: context.Canceled, want: domain.FailureReasonSystemError},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, classifyError(tt.err))
+			assert.Equal(t, tt.want, runFailureReason(tt.err))
 		})
 	}
 }
@@ -149,122 +126,6 @@ func TestMutationCoverage_RetryablePostgresErrorBranches(t *testing.T) {
 	assert.False(t, isRetryablePostgresError(&pgconn.PgError{Code: "23505"}))
 }
 
-func TestMutationCoverage_RunSubscriptionHelpers(t *testing.T) {
-	t.Parallel()
-
-	subs := []domain.WebhookSubscription{{
-		ID:         "sub-1",
-		EventTypes: []string{domain.WebhookEventRunCompleted},
-	}}
-	clone := cloneWebhookSubscriptions(subs)
-	require.Len(t, clone, 1)
-	clone[0].EventTypes[0] = domain.WebhookEventRunFailed
-	assert.Equal(t, domain.WebhookEventRunCompleted, subs[0].EventTypes[0])
-	assert.Nil(t, cloneWebhookSubscriptions(nil))
-
-	for _, status := range []domain.RunStatus{
-		domain.StatusCompleted,
-		domain.StatusFailed,
-		domain.StatusCrashed,
-		domain.StatusSystemFailed,
-		domain.StatusDeadLetter,
-		domain.StatusTimedOut,
-		domain.StatusCanceled,
-		domain.StatusExpired,
-	} {
-		eventType, ok := runWebhookEventType(status)
-		require.True(t, ok)
-		assert.NotEmpty(t, eventType)
-	}
-	_, ok := runWebhookEventType(domain.StatusExecuting)
-	assert.False(t, ok)
-
-	assert.True(t, matchesRunSubscriptionEvent([]string{"*"}, domain.WebhookEventRunCompleted))
-	assert.True(t, matchesRunSubscriptionEvent([]string{domain.WebhookEventRunCompleted}, domain.WebhookEventRunCompleted))
-	assert.False(t, matchesRunSubscriptionEvent([]string{domain.WebhookEventRunFailed}, domain.WebhookEventRunCompleted))
-}
-
-func TestMutationCoverage_RunSubscriptionWebhookPayload(t *testing.T) {
-	t.Parallel()
-
-	payload, err := runSubscriptionWebhookPayload(&domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
-		Attempt:   2,
-		Result:    []byte(`{"ok":true}`),
-	}, domain.WebhookEventRunCompleted)
-	require.NoError(t, err)
-
-	assert.Contains(t, string(payload), `"type":"run.completed"`)
-	assert.Contains(t, string(payload), `"attempt":2`)
-}
-
-func TestMutationCoverage_RunSubscriptionWebhookDeliveries(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	run := &domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
-		Result:    json.RawMessage(`{"ok":true}`),
-	}
-	subs := []domain.WebhookSubscription{
-		{
-			ID:         "sub-active",
-			ProjectID:  "project-1",
-			WebhookURL: "https://example.com/active",
-			EventTypes: []string{domain.WebhookEventRunCompleted},
-			Active:     true,
-		},
-		{
-			ID:         "sub-inactive",
-			ProjectID:  "project-1",
-			WebhookURL: "https://example.com/inactive",
-			EventTypes: []string{domain.WebhookEventRunCompleted},
-			Active:     false,
-		},
-		{
-			ID:         "sub-wrong-event",
-			ProjectID:  "project-1",
-			WebhookURL: "https://example.com/wrong",
-			EventTypes: []string{domain.WebhookEventRunFailed},
-			Active:     true,
-		},
-	}
-
-	deliveries, err := buildRunSubscriptionWebhookDeliveries(
-		run,
-		domain.WebhookEventRunCompleted,
-		subs,
-		4,
-		now,
-	)
-	require.NoError(t, err)
-	require.Len(t, deliveries, 1)
-	delivery := deliveries[0]
-	assert.Equal(t, "sub-active", delivery.SubscriptionID)
-	assert.Equal(t, run.ID, delivery.RunID)
-	assert.Equal(t, run.JobID, delivery.JobID)
-	assert.Equal(t, 4, delivery.MaxAttempts)
-	require.NotNil(t, delivery.NextRetryAt)
-	assert.True(t, delivery.NextRetryAt.Equal(now.Add(-time.Second)))
-	assert.Contains(t, string(delivery.Payload), `"type":"run.completed"`)
-	assert.Equal(t, "webhook_subscriptions:project-1", runWebhookSubscriptionsCacheKey("project-1"))
-
-	_, err = buildRunSubscriptionWebhookDeliveries(
-		&domain.JobRun{ID: "run-bad-payload", Result: json.RawMessage(`{`)},
-		domain.WebhookEventRunCompleted,
-		subs,
-		4,
-		now,
-	)
-	require.Error(t, err)
-}
-
 func TestMutationCoverage_MappedPayloadFieldRawFallback(t *testing.T) {
 	t.Parallel()
 
@@ -282,7 +143,7 @@ func TestMutationCoverage_RetryTerminalCompletionNegativeTimeout(t *testing.T) {
 	attempts := 0
 	err := exec.retryTerminalCompletion(
 		context.Background(),
-		&domain.JobRun{ID: "run-1"},
+		&domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 		&domain.Job{ID: "job-1"},
 		func(context.Context) error {
 			attempts++
@@ -291,28 +152,6 @@ func TestMutationCoverage_RetryTerminalCompletionNegativeTimeout(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.Equal(t, 1, attempts)
-}
-
-func TestMutationCoverage_SendWebhookOnceBuildFailures(t *testing.T) {
-	t.Parallel()
-
-	result := sendWebhookOnceWith(
-		context.Background(),
-		http.DefaultClient,
-		&domain.Job{WebhookURL: "https://example.com/hook"},
-		&domain.JobRun{ID: "run-1", Result: json.RawMessage(`{`)},
-	)
-	require.False(t, result.Delivered)
-	assert.Contains(t, result.Error, "marshal failed")
-
-	result = sendWebhookOnceWith(
-		context.Background(),
-		http.DefaultClient,
-		&domain.Job{WebhookURL: "http://[::1"},
-		&domain.JobRun{ID: "run-1"},
-	)
-	require.False(t, result.Delivered)
-	assert.Contains(t, result.Error, "request build failed")
 }
 
 func TestMutationCoverage_ExecutionModeAndActorLabels(t *testing.T) {
@@ -330,11 +169,11 @@ func TestMutationCoverage_ExecutionModeAndActorLabels(t *testing.T) {
 		want string
 	}{
 		{name: "nil", run: nil, want: ""},
-		{name: "metadata override", run: &domain.JobRun{Metadata: map[string]string{domain.RunMetadataSentryActorType: "system"}}, want: "system"},
-		{name: "api key", run: &domain.JobRun{CreatedBy: "apikey:abc"}, want: "api_key"},
-		{name: "run token", run: &domain.JobRun{CreatedBy: "run:abc"}, want: "run_token"},
-		{name: "sse token", run: &domain.JobRun{CreatedBy: "sse:abc"}, want: "sse_token"},
-		{name: "user", run: &domain.JobRun{CreatedBy: "user-1"}, want: "user"},
+		{name: "metadata override", run: &domain.JobRun{ProjectID: testProjectID, Metadata: map[string]string{domain.RunMetadataSentryActorType: "system"}}, want: "system"},
+		{name: "api key", run: &domain.JobRun{ProjectID: testProjectID, CreatedBy: "apikey:abc"}, want: "api_key"},
+		{name: "run token", run: &domain.JobRun{ProjectID: testProjectID, CreatedBy: "run:abc"}, want: "run_token"},
+		{name: "sse token", run: &domain.JobRun{ProjectID: testProjectID, CreatedBy: "sse:abc"}, want: "sse_token"},
+		{name: "user", run: &domain.JobRun{ProjectID: testProjectID, CreatedBy: "user-1"}, want: "user"},
 		{name: "empty", run: &domain.JobRun{}, want: ""},
 	}
 	for _, tt := range tests {

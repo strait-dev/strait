@@ -6,9 +6,9 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestProperty_DAG_ValidatedNoCycles generates random valid DAGs, validates

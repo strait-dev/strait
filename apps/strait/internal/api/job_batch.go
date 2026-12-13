@@ -1,12 +1,16 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -54,111 +58,81 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 		return nil, huma.Error400BadRequest(fmt.Sprintf("too many jobs in batch (max %d)", maxBatchSize))
 	}
 
+	// Every item is checked before the first is stored, so no slug is held while
+	// the endpoints of another item are looked up.
+	batch := jobBatch{
+		items:    req.Jobs,
+		inBatch:  slugsOfBatch(ctx, req.Jobs),
+		jobs:     make([]*domain.Job, len(req.Jobs)),
+		failures: make([]*itemFailure, len(req.Jobs)),
+	}
+	jobs, failures := batch.jobs, batch.failures
+	for i := range req.Jobs {
+		failures[i] = s.runItem(ctx, "batch job create", func(itemCtx context.Context) error {
+			var err error
+			jobs[i], err = s.prepareJob(itemCtx, req.Jobs[i], batch.inBatch)
+			return err
+		}, "index", i)
+	}
+	if err := s.storeBatch(ctx, batch); err != nil {
+		return nil, err
+	}
+
 	var resp BatchCreateJobsResponse
-	for i, jobReq := range req.Jobs {
-		if err := s.validateCreateJobFields(ctx, &jobReq); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
+	// A batch with nothing created is the caller's to fix when any item was
+	// refused, and worth sending again when the server failed them all.
+	status := http.StatusServiceUnavailable
+	for i, failure := range failures {
+		if failure == nil {
+			s.enqueueJobMetadata(jobs[i])
+			resp.Created = append(resp.Created, *jobs[i])
 			continue
 		}
-		execMode, err := s.resolveAndCheckExecMode(ctx, &jobReq)
-		if err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
+		if failure.status < http.StatusInternalServerError {
+			status = http.StatusBadRequest
 		}
-		if err := s.checkCronOverlapPolicy(ctx, jobReq.ProjectID, jobReq.CronOverlapPolicy); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
-		}
-		if err := s.checkCronMinInterval(ctx, jobReq.ProjectID, jobReq.Cron); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
-		}
-		if err := s.checkRunTTLLimit(ctx, jobReq.ProjectID, jobReq.RunTTLSecs); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
-		}
-		if err := s.checkPerJobConcurrencyLimit(ctx, jobReq.ProjectID, jobReq.MaxConcurrency, jobReq.MaxConcurrencyPerKey); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
-		}
-		signingSecret, err := s.resolveCreateJobSigningSecret(jobReq)
-		if err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: "failed to encrypt endpoint signing secret"})
-			continue
-		}
-
-		job := &domain.Job{
-			ProjectID:             jobReq.ProjectID,
-			GroupID:               jobReq.GroupID,
-			Name:                  jobReq.Name,
-			Slug:                  jobReq.Slug,
-			Description:           jobReq.Description,
-			Cron:                  jobReq.Cron,
-			PayloadSchema:         jobReq.PayloadSchema,
-			Tags:                  jobReq.Tags,
-			EndpointURL:           jobReq.EndpointURL,
-			EndpointSigningSecret: signingSecret,
-			FallbackEndpointURL:   jobReq.FallbackEndpointURL,
-			MaxAttempts:           jobReq.MaxAttempts,
-			TimeoutSecs:           jobReq.TimeoutSecs,
-			MaxConcurrency:        jobReq.MaxConcurrency,
-			ExecutionWindowCron:   jobReq.ExecutionWindowCron,
-			Timezone:              jobReq.Timezone,
-			RateLimitMax:          jobReq.RateLimitMax,
-			RateLimitWindowSecs:   jobReq.RateLimitWindowSecs,
-			DedupWindowSecs:       jobReq.DedupWindowSecs,
-			RunTTLSecs:            jobReq.RunTTLSecs,
-			RetryStrategy:         jobReq.RetryStrategy,
-			RetryDelaysSecs:       jobReq.RetryDelaysSecs,
-			RetryPriorityBoost:    jobReq.RetryPriorityBoost,
-			EnvironmentID:         jobReq.EnvironmentID,
-			Enabled:               true,
-			ExecutionMode:         execMode,
-			Queue:                 normalizeJobQueueName(jobReq.QueueName),
-			CronOverlapPolicy:     domain.CronOverlapPolicy(jobReq.CronOverlapPolicy),
-			VersionPolicy:         domain.VersionPolicyPin,
-			CreatedBy:             actorFromContext(ctx),
-			UpdatedBy:             actorFromContext(ctx),
-		}
-
-		if err := s.createJobWithCronScheduleLimit(ctx, job); err != nil {
-			resp.Errors = append(resp.Errors, BatchError{Index: i, Message: batchJobErrorMessage(err)})
-			continue
-		}
-
-		resp.Created = append(resp.Created, *job)
+		resp.Errors = append(resp.Errors, BatchError{Index: i, Message: failure.message})
 	}
-
-	if len(resp.Created) == 0 && len(resp.Errors) > 0 {
-		return nil, &rawStatusError{status: http.StatusBadRequest, body: resp}
+	if len(resp.Created) == 0 {
+		return nil, &rawStatusError{status: status, body: resp}
 	}
-
-	if len(resp.Created) > 0 {
-		ids := make([]string, 0, len(resp.Created))
-		for i := range resp.Created {
-			ids = append(ids, resp.Created[i].ID)
-		}
-		s.emitAuditEvent(ctx, domain.AuditActionJobBatchCreated, "job", "", map[string]any{
-			"count":   len(ids),
-			"job_ids": ids,
-			"errors":  len(resp.Errors),
-		})
-	}
+	s.auditBatchCreate(ctx, resp)
 
 	return &BatchCreateJobsOutput{Body: resp}, nil
 }
 
-func batchJobErrorMessage(err error) string {
-	if err == nil {
-		return ""
-	}
-	var rse *rawStatusError
-	if errors.As(err, &rse) {
-		if msg, ok := rse.body.(string); ok && msg != "" {
-			return msg
+// batchInsertOrder is the order the prepared jobs of a batch are inserted in. A
+// batch holds each slug it inserted until it commits, and an insert of a held
+// slug waits for the holder, so every batch inserts in one order of (project,
+// slug) and no two wait for each other (specs/batch-create).
+func batchInsertOrder(jobs []*domain.Job, failures []*itemFailure) []int {
+	order := make([]int, 0, len(jobs))
+	for i := range jobs {
+		if failures[i] == nil {
+			order = append(order, i)
 		}
 	}
-	return err.Error()
+	slices.SortStableFunc(order, func(a, b int) int {
+		return cmp.Or(
+			strings.Compare(jobs[a].ProjectID, jobs[b].ProjectID),
+			strings.Compare(jobs[a].Slug, jobs[b].Slug),
+		)
+	})
+	return order
+}
+
+// auditBatchCreate writes one entry in each project the batch created jobs in:
+// an internal caller that names no project may create in several.
+func (s *Server) auditBatchCreate(ctx context.Context, resp BatchCreateJobsResponse) {
+	byProject := lo.PartitionBy(resp.Created, func(job domain.Job) string { return job.ProjectID })
+	for _, jobs := range byProject {
+		ids := lo.Map(jobs, func(job domain.Job, _ int) string { return job.ID })
+		s.emitAuditEvent(auditContextWithProject(ctx, jobs[0].ProjectID), domain.AuditActionJobBatchCreated, fieldJob, "", map[string]any{
+			fieldCount: len(ids),
+			"job_ids":  ids,
+			"errors":   len(resp.Errors),
+		})
+	}
 }
 
 // BatchEnableJobsInput is the typed input for batch enabling jobs.
@@ -172,42 +146,13 @@ type BatchUpdateResultOutput struct {
 }
 
 func (s *Server) handleBatchEnableJobs(ctx context.Context, input *BatchEnableJobsInput) (*BatchUpdateResultOutput, error) {
-	req := input.Body
-
-	if len(req.IDs) == 0 {
-		return nil, huma.Error400BadRequest("ids array is required and must not be empty")
-	}
-	if len(req.IDs) > maxBatchSize {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("too many ids in batch (max %d)", maxBatchSize))
-	}
-
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" && !isInternalCaller(ctx) {
-		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
-	}
-	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAudit(ctx, "batch_enable_jobs.project_match", "handleBatchEnableJobs", "job", "")
-	}
-
-	ids, err := s.filterBatchJobIDsForCaller(ctx, req.IDs)
-	if err != nil {
-		return nil, err
-	}
-	if len(ids) == 0 {
-		return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: 0}}, nil
-	}
-
-	updated, err := s.store.BatchUpdateJobsEnabled(ctx, ids, true, projectID)
-	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to enable jobs")
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionJobBatchEnabled, "job", "", map[string]any{
-		"count":   updated,
-		"job_ids": ids,
+	return s.switchJobs(ctx, input.Body.IDs, jobSwitch{
+		enabled: true,
+		bypass:  "batch_enable_jobs.project_match",
+		handler: "handleBatchEnableJobs",
+		failure: "failed to enable jobs",
+		action:  domain.AuditActionJobBatchEnabled,
 	})
-
-	return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: updated}}, nil
 }
 
 // BatchDisableJobsInput is the typed input for batch disabling jobs.
@@ -216,13 +161,34 @@ type BatchDisableJobsInput struct {
 }
 
 func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisableJobsInput) (*BatchUpdateResultOutput, error) {
-	req := input.Body
+	return s.switchJobs(ctx, input.Body.IDs, jobSwitch{
+		enabled: false,
+		bypass:  "batch_disable_jobs.project_match",
+		handler: "handleBatchDisableJobs",
+		failure: "failed to disable jobs",
+		action:  domain.AuditActionJobBatchDisabled,
+	})
+}
 
-	if len(req.IDs) == 0 {
+// jobSwitch is one direction of a batch enable or disable: the state it writes
+// and the names its audit entries and failures carry.
+type jobSwitch struct {
+	enabled bool
+	bypass  string
+	handler string
+	failure string
+	action  string
+}
+
+func (s *Server) switchJobs(ctx context.Context, requested []string, to jobSwitch) (*BatchUpdateResultOutput, error) {
+	if len(requested) == 0 {
 		return nil, huma.Error400BadRequest("ids array is required and must not be empty")
 	}
-	if len(req.IDs) > maxBatchSize {
+	if len(requested) > maxBatchSize {
 		return nil, huma.Error400BadRequest(fmt.Sprintf("too many ids in batch (max %d)", maxBatchSize))
+	}
+	if err := s.checkIDList(requested); err != nil {
+		return nil, err
 	}
 
 	projectID := projectIDFromContext(ctx)
@@ -230,10 +196,10 @@ func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisable
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
 	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAudit(ctx, "batch_disable_jobs.project_match", "handleBatchDisableJobs", "job", "")
+		s.emitInternalSecretBypassAudit(ctx, to.bypass, to.handler, fieldJob, "")
 	}
 
-	ids, err := s.filterBatchJobIDsForCaller(ctx, req.IDs)
+	ids, err := s.filterBatchJobIDsForCaller(ctx, requested)
 	if err != nil {
 		return nil, err
 	}
@@ -241,17 +207,52 @@ func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisable
 		return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: 0}}, nil
 	}
 
-	updated, err := s.store.BatchUpdateJobsEnabled(ctx, ids, false, projectID)
+	updated, err := s.setJobsEnabled(ctx, ids, to.enabled)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to disable jobs")
+		return nil, internalError(to.failure, err)
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionJobBatchDisabled, "job", "", map[string]any{
-		"count":   updated,
-		"job_ids": ids,
+	s.emitAuditEvent(ctx, to.action, fieldJob, "", map[string]any{
+		fieldCount: updated,
+		"job_ids":  ids,
 	})
 
 	return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: updated}}, nil
+}
+
+// setJobsEnabled enables or disables the jobs the caller may touch, one
+// statement for each project. A caller with a project writes only there. An
+// internal caller with none may name jobs of several projects.
+func (s *Server) setJobsEnabled(ctx context.Context, ids []string, enabled bool) (int64, error) {
+	byProject := map[string][]string{}
+	if projectID := projectIDFromContext(ctx); projectID != "" {
+		byProject[projectID] = ids
+	} else {
+		for _, id := range ids {
+			job, err := s.tenantJob(ctx, id)
+			if errors.Is(err, store.ErrJobNotFound) {
+				continue
+			}
+			if err != nil {
+				return 0, fmt.Errorf("get job: %w", err)
+			}
+			byProject[job.ProjectID] = append(byProject[job.ProjectID], id)
+		}
+	}
+
+	var updated int64
+	for projectID, projectJobs := range byProject {
+		scope, err := requestScopeIn(ctx, projectID)
+		if err != nil {
+			return 0, err
+		}
+		changed, err := s.jobStore().BatchUpdateJobsEnabled(ctx, scope, projectJobs, enabled)
+		if err != nil {
+			return 0, fmt.Errorf("set jobs enabled: %w", err)
+		}
+		updated += changed
+	}
+	return updated, nil
 }
 
 func (s *Server) filterBatchJobIDsForCaller(ctx context.Context, ids []string) ([]string, error) {
@@ -260,18 +261,11 @@ func (s *Server) filterBatchJobIDsForCaller(ctx context.Context, ids []string) (
 	}
 	filtered := make([]string, 0, len(ids))
 	for _, id := range ids {
-		job, err := s.store.GetJob(ctx, id)
-		if err != nil {
+		if _, err := s.findJob(ctx, id); err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				continue
 			}
-			return nil, huma.Error500InternalServerError("failed to get job")
-		}
-		if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-			continue
-		}
-		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-			continue
+			return nil, internalError("failed to get job", err)
 		}
 		filtered = append(filtered, id)
 	}

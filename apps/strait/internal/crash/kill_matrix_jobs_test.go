@@ -1,20 +1,25 @@
 //go:build crash
 
+//nolint:paralleltest // crash tests each run a whole stack and kill its processes, one at a time
 package crash
 
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-
+	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // readyRunReconcileBound covers the ready-run reconciler's fixed 5 minute
@@ -41,7 +46,7 @@ func waitExit(ctx context.Context, p *Process) error {
 	}
 }
 
-func isTerminal(s domain.RunStatus) bool { return s.IsTerminal() }
+func isTerminal(s domain.RunStateName) bool { return s.IsFinal() }
 
 // runSnapshot is the saved history of one run: its state, attempt, finish
 // time, and how many run events it has.
@@ -55,17 +60,17 @@ type runSnapshot struct {
 func readRunSnapshot(ctx context.Context, s *Stack, runID string) (runSnapshot, error) {
 	var snap runSnapshot
 	err := s.DB.QueryRow(ctx, `
-		SELECT rs.status, rs.attempt, COALESCE(rs.finished_at::text, ''),
-		       (SELECT count(*) FROM run_events e WHERE e.run_id = rs.run_id)
-		FROM job_run_read_state rs
-		WHERE rs.run_id = $1`, runID).Scan(&snap.Status, &snap.Attempt, &snap.FinishedAt, &snap.Events)
+		SELECT r.state, r.attempt, COALESCE(r.finished_at::text, ''),
+		       (SELECT count(*) FROM run_events e WHERE e.run_id = r.id)
+		FROM runs r
+		WHERE r.id = $1`, runID).Scan(&snap.Status, &snap.Attempt, &snap.FinishedAt, &snap.Events)
 	if err != nil {
 		return snap, fmt.Errorf("read run %s: %w", runID, err)
 	}
 	return snap, nil
 }
 
-func keysOf(arrivals []Arrival) []string {
+func keysOf(arrivals []Call) []string {
 	out := make([]string, 0, len(arrivals))
 	for _, a := range arrivals {
 		out = append(out, a.Key)
@@ -77,7 +82,7 @@ func keysOf(arrivals []Arrival) []string {
 // flight. The second worker is paused until the kill, so the killed worker is
 // the only one that can own the call.
 func TestJobKillMidCall(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
 
 	s := Start(t, Config{Processes: jobKillProcesses(nil), Endpoint: EndpointConfig{Dedupe: true}})
@@ -90,7 +95,7 @@ func TestJobKillMidCall(t *testing.T) {
 	gate.Hold()
 	runID, err := s.TriggerRun(ctx, jobID, "mid-call-1")
 	require.NoError(t, err)
-	_, err = gate.WaitArrivals(ctx, 1)
+	_, err = gate.WaitCalls(ctx, 1)
 	require.NoError(t, err)
 
 	require.NoError(t, owner.Kill())
@@ -105,7 +110,7 @@ func TestJobKillMidCall(t *testing.T) {
 	require.NoError(t, err)
 	rep, err := s.WaitFinished(ctx, map[string]string{"mid-call-1": runID}, recoveryBound)
 	require.NoError(t, err)
-	arrivals := gate.Arrivals()
+	arrivals := gate.Calls()
 	t.Logf("runs: %s; calls: %+v; finished %s after the kill", rep, arrivals, time.Since(killedAt).Round(time.Millisecond))
 
 	t.Run("DUR-017 a job call killed mid-call is made again with the same key and has one effect", func(t *testing.T) {
@@ -115,7 +120,7 @@ func TestJobKillMidCall(t *testing.T) {
 			assert.Equal(t, runID, a.Key, "every call of the run carries the run's key")
 		}
 		assert.Equal(t, 1, s.Endpoint.Effects()[runID], "effects at the endpoint")
-		assert.Equal(t, 1, rep.ByStatus[domain.StatusCompleted], rep.String())
+		assert.Equal(t, 1, rep.ByStatus[domain.RunStateCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }
@@ -124,11 +129,11 @@ func TestJobKillMidCall(t *testing.T) {
 // run is claimed but not yet called, and while it waits for a retry. The other
 // worker is paused until the kill, so the dead worker is the only owner.
 func TestJobKillClaimHolder(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
 
 	s := Start(t, Config{
-		Processes: jobKillProcesses(map[string]string{crashpoint.EnvVar: crashpoint.WorkerAfterClaim}),
+		Processes: jobKillProcesses(map[string]string{crashpoint.EnvVar: string(crashpoint.WorkerAfterClaim)}),
 		Endpoint:  EndpointConfig{Dedupe: true},
 	})
 	gate := s.NewGate()
@@ -140,7 +145,7 @@ func TestJobKillClaimHolder(t *testing.T) {
 	// killOwner triggers one run with only the owner polling, waits for the
 	// owner to die at its armed kill point, and returns the run and the kill
 	// time.
-	killOwner := func(t *testing.T, key, point string) (string, time.Time) {
+	killOwner := func(t *testing.T, key string, point crashpoint.Point) (string, time.Time) {
 		t.Helper()
 		require.NoError(t, survivor.Pause())
 		runID, err := s.TriggerRun(ctx, jobID, key)
@@ -158,7 +163,7 @@ func TestJobKillClaimHolder(t *testing.T) {
 
 	t.Run("DUR-019 a survivor takes over a claimed run whose worker died before the call", func(t *testing.T) {
 		runID, killedAt := killOwner(t, "claim-1", crashpoint.WorkerAfterClaim)
-		arrivals, err := gate.WaitArrivals(ctx, 1)
+		arrivals, err := gate.WaitCalls(ctx, 1)
 		require.NoError(t, err)
 		failover := arrivals[0].At.Sub(killedAt)
 		_, err = s.WaitRunStatus(ctx, runID, isTerminal)
@@ -167,19 +172,19 @@ func TestJobKillClaimHolder(t *testing.T) {
 
 		snap, err := readRunSnapshot(ctx, s, runID)
 		require.NoError(t, err)
-		assert.Equal(t, string(domain.StatusCompleted), snap.Status)
-		assert.Less(t, failover, failoverBound, "failover bar")
+		assert.Equal(t, string(domain.RunStateCompleted), snap.Status)
+		takeoverBar(t, failover, "failover bar")
 		assert.Equal(t, 1, s.Endpoint.Effects()[runID])
 	})
 
 	t.Run("DUR-019 a survivor takes over a run waiting for its retry whose worker died", func(t *testing.T) {
-		owner.SetEnv(crashpoint.EnvVar, crashpoint.WorkerAfterRetrySchedule)
+		owner.SetEnv(crashpoint.EnvVar, string(crashpoint.WorkerAfterRetrySchedule))
 		require.NoError(t, owner.Start(ctx))
 		gate.Fail(true)
-		before := len(gate.Arrivals())
+		before := len(gate.Calls())
 		runID, killedAt := killOwner(t, "retry-wait-1", crashpoint.WorkerAfterRetrySchedule)
 		gate.Fail(false)
-		arrivals, err := gate.WaitArrivals(ctx, before+2)
+		arrivals, err := gate.WaitCalls(ctx, before+2)
 		require.NoError(t, err)
 		failover := arrivals[before+1].At.Sub(killedAt)
 		_, err = s.WaitRunStatus(ctx, runID, isTerminal)
@@ -188,8 +193,8 @@ func TestJobKillClaimHolder(t *testing.T) {
 
 		snap, err := readRunSnapshot(ctx, s, runID)
 		require.NoError(t, err)
-		assert.Equal(t, string(domain.StatusCompleted), snap.Status)
-		assert.Less(t, failover, failoverBound, "failover bar")
+		assert.Equal(t, string(domain.RunStateCompleted), snap.Status)
+		takeoverBar(t, failover, "failover bar")
 		assert.Equal(t, 1, s.Endpoint.Effects()[runID])
 	})
 
@@ -261,30 +266,32 @@ func TestJobStalledWorker(t *testing.T) {
 	gate.Hold()
 	runID, err := s.TriggerRun(ctx, jobID, "stalled-1")
 	require.NoError(t, err)
-	_, err = gate.WaitArrivals(ctx, 1)
+	_, err = gate.WaitCalls(ctx, 1)
 	require.NoError(t, err)
 
-	require.NoError(t, stalled.Pause())
-	pausedAt := time.Now()
+	// The survivor runs again before the stalled worker is paused, so the
+	// pause cannot catch the stalled worker inside a reaper cycle.
 	require.NoError(t, survivor.Resume())
+	require.NoError(t, s.PauseOutsideReaperCycle(ctx, stalled))
+	pausedAt := time.Now()
 	gate.Release()
 
 	_, err = s.WaitRunStatus(ctx, runID, isTerminal)
 	require.NoError(t, err)
 	before, err := readRunSnapshot(ctx, s, runID)
 	require.NoError(t, err)
-	callsBefore := len(gate.Arrivals())
+	callsBefore := len(gate.Calls())
 
 	require.NoError(t, stalled.Resume())
 	t.Logf("worker-1 paused %s", time.Since(pausedAt).Round(time.Millisecond))
 	time.Sleep(10 * time.Second)
 	after, err := readRunSnapshot(ctx, s, runID)
 	require.NoError(t, err)
-	arrivals := gate.Arrivals()
+	arrivals := gate.Calls()
 	t.Logf("before resume: %+v; after resume: %+v; calls: %+v", before, after, arrivals)
 
 	t.Run("DUR-021 a stalled worker's late reply changes no run history and repeats no effect", func(t *testing.T) {
-		assert.Equal(t, string(domain.StatusCompleted), before.Status)
+		assert.Equal(t, string(domain.RunStateCompleted), before.Status)
 		assert.Equal(t, before, after, "run history changed after the stalled worker resumed")
 		assert.Len(t, arrivals, callsBefore, "the stalled worker called the endpoint again")
 		assert.Equal(t, []string{runID, runID}, keysOf(arrivals), "both calls carry the run's key")
@@ -322,7 +329,7 @@ func TestJobGracefulDrain(t *testing.T) {
 		require.NoError(t, err)
 		inFlight := 0
 		for _, r := range runs {
-			if r.Status == domain.StatusExecuting {
+			if r.Status == domain.RunStateRunning {
 				inFlight++
 			}
 		}
@@ -334,9 +341,7 @@ func TestJobGracefulDrain(t *testing.T) {
 		require.NoError(t, draining.Start(ctx))
 		time.Sleep(2 * time.Second)
 		got, failed := load.Stop()
-		for k, v := range got {
-			accepted[k] = v
-		}
+		maps.Copy(accepted, got)
 		rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
 		require.NoError(t, err)
 		t.Logf("%d runs executing at SIGTERM; worker exited %s after SIGTERM; runs: %s", inFlight, drained.Round(time.Millisecond), rep)
@@ -356,7 +361,7 @@ func TestJobGracefulDrain(t *testing.T) {
 		runID, err := s.TriggerRun(ctx, jobID, "drain-long-1")
 		require.NoError(t, err)
 		accepted["drain-long-1"] = runID
-		_, err = gate.WaitArrivals(ctx, 1)
+		_, err = gate.WaitCalls(ctx, 1)
 		require.NoError(t, err)
 
 		start := time.Now()
@@ -374,14 +379,14 @@ func TestJobGracefulDrain(t *testing.T) {
 		require.NoError(t, draining.Start(ctx))
 		snap, err := readRunSnapshot(ctx, s, runID)
 		require.NoError(t, err)
-		arrivals := gate.Arrivals()
+		arrivals := gate.Calls()
 		t.Logf("worker exited %s after SIGTERM with a held call; run: %+v; calls: %+v", drained.Round(time.Millisecond), snap, arrivals)
 
 		require.NoError(t, termErr, "the worker did not exit after the drain timeout")
 		assert.Less(t, drained, drainGrace, "the drain outlasted its grace")
 		require.GreaterOrEqual(t, len(arrivals), 2, "the run was not replayed")
 		require.NoError(t, abandonErr, "the held call was not cut by the drain: %+v", arrivals[0])
-		assert.Equal(t, string(domain.StatusCompleted), snap.Status)
+		assert.Equal(t, string(domain.RunStateCompleted), snap.Status)
 		assert.Equal(t, 1, s.Endpoint.Effects()[runID])
 	})
 
@@ -414,8 +419,10 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 	// Kill one worker just after each fire time, while the schedulers fire,
 	// then restart it. The other worker keeps its scheduler up.
 	victims := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	fireTimes := make([]time.Time, 0, fires)
 	for i := range fires {
 		next := time.Now().Truncate(time.Minute).Add(time.Minute)
+		fireTimes = append(fireTimes, next)
 		time.Sleep(time.Until(next) + 50*time.Millisecond)
 		victim := victims[i%len(victims)]
 		require.NoError(t, victim.Kill())
@@ -434,22 +441,28 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 	t.Logf("allow: %+v", allow)
 	t.Logf("cancel_running: %+v", cancelRunning)
 
-	// A fire time that made no run was lost to the kill at that fire time.
-	// That is DUR-057's failure, so it is recorded here and not held against
-	// the overlap policy. claimed counts the lost fires whose durable fire key
-	// committed anyway.
-	claimedFires := func(policy domain.CronOverlapPolicy) int {
-		var n int
-		require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*)::int FROM idempotency_keys WHERE project_id = $1 AND key LIKE $2`,
-			s.ProjectID(), "cron:job:"+jobs[policy]+":%").Scan(&n))
-		return n
-	}
-	for policy, runs := range map[domain.CronOverlapPolicy][]RunState{domain.OverlapPolicyAllow: allow, domain.OverlapPolicyCancelRunning: cancelRunning} {
-		if missing := fires - len(runs); missing > 0 {
-			t.Logf("DUR-057 finding: %s: %d of %d fire times with a worker killed 50 ms after the fire made no run; fire keys claimed: %d, runs: %d",
-				policy, missing, fires, claimedFires(policy), len(runs))
+	t.Run("DUR-057 every fire time makes exactly one run when a worker dies right after the fire", func(t *testing.T) {
+		for policy, runs := range map[domain.CronOverlapPolicy][]RunState{domain.OverlapPolicyAllow: allow, domain.OverlapPolicyCancelRunning: cancelRunning} {
+			made := make(map[string]int)
+			for _, r := range runs {
+				made[r.TriggerKey]++
+			}
+			for _, at := range fireTimes {
+				key := "schedule:" + jobs[policy] + ":" + at.UTC().Format(time.RFC3339)
+				assert.Equal(t, 1, made[key], "%s: runs for fire %s", policy, key)
+			}
 		}
-	}
+		// Every fire time was decided, the skipped ones of the skip schedule
+		// included, so a later load replays none of them.
+		for policy, jobID := range jobs {
+			for _, at := range fireTimes {
+				var claims int
+				require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*)::int FROM idempotency_keys WHERE project_id = $1 AND key = $2`,
+					s.ProjectID(), "schedule:"+jobID+":"+at.UTC().Format(time.RFC3339)).Scan(&claims))
+				assert.Equal(t, 1, claims, "%s: claim for fire %s", policy, at.UTC())
+			}
+		}
+	})
 
 	t.Run("DUR-059 skip makes no second run while one is active, across crashes mid-fire", func(t *testing.T) {
 		assert.Len(t, skip, 1, "runs of the skip schedule")
@@ -461,7 +474,7 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 		seen := make(map[string]int)
 		for _, r := range allow {
 			seen[r.TriggerKey]++
-			if !r.Status.IsTerminal() {
+			if !r.Status.IsFinal() {
 				active++
 			}
 		}
@@ -475,10 +488,10 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 		require.GreaterOrEqual(t, len(cancelRunning), 2, "runs of the cancel_running schedule")
 		active := 0
 		for _, r := range cancelRunning[:len(cancelRunning)-1] {
-			assert.Equal(t, domain.StatusCanceled, r.Status, "older run %s", r.ID)
+			assert.Equal(t, domain.RunStateCanceled, r.Status, "older run %s", r.ID)
 		}
 		for _, r := range cancelRunning {
-			if !r.Status.IsTerminal() {
+			if !r.Status.IsFinal() {
 				active++
 			}
 		}
@@ -508,7 +521,7 @@ func TestJobRunWithoutReadyEvent(t *testing.T) {
 	})
 	require.NoError(t, err)
 	gw := g.Process("gateway-1")
-	gw.SetEnv(crashpoint.EnvVar, crashpoint.QueueBeforeEnqueueExisting)
+	gw.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeEnqueueExisting))
 	require.NoError(t, gw.Restart(ctx))
 
 	dying := g.worker(ctx, t, "worker-dying", g.addrs, func(c *WorkerClientConfig) { c.NoReconnect = true })
@@ -530,9 +543,9 @@ func TestJobRunWithoutReadyEvent(t *testing.T) {
 	var stuckStatus string
 	var markers int
 	require.NoError(t, g.DB.QueryRow(ctx, `
-		SELECT rs.status,
-		       (SELECT count(*) FROM strait_pgque_ready_events e WHERE e.run_id = rs.run_id AND e.ready_generation = rs.ready_generation)::int
-		FROM job_run_read_state rs WHERE rs.run_id = $1`, runID).Scan(&stuckStatus, &markers))
+		SELECT r.state,
+		       (SELECT count(*) FROM strait_pgque_ready_events e WHERE e.run_id = r.id AND e.ready_generation = r.ready_generation)::int
+		FROM runs r WHERE r.id = $1`, runID).Scan(&stuckStatus, &markers))
 	t.Logf("after the kill: run %s is %s with %d ready events for its generation", runID, stuckStatus, markers)
 	t.Logf("reconciler conditions after the kill: %s", reconcileConditions(ctx, t, g.Stack, runID))
 	survivor := g.worker(ctx, t, "worker-survivor", g.addrs, nil)
@@ -554,10 +567,10 @@ func TestJobRunWithoutReadyEvent(t *testing.T) {
 	}
 
 	t.Run("DUR-060 the ready-run reconciler re-sends a queued run that has no ready event", func(t *testing.T) {
-		require.Equal(t, string(domain.StatusQueued), stuckStatus, "the kill must leave the run queued")
+		require.Equal(t, string(domain.RunStateQueued), stuckStatus, "the kill must leave the run queued")
 		require.Zero(t, markers, "the kill must leave the run without a ready event")
 		require.NoError(t, waitErr, "the run stayed stuck")
-		assert.Equal(t, domain.StatusCompleted, status)
+		assert.Equal(t, domain.RunStateCompleted, status)
 		assert.True(t, reconcilerLog, "the gateway did not log the ready-run reconciler re-sending the run")
 		assert.Equal(t, 1, answered(tasks), "results for the run")
 	})
@@ -569,33 +582,32 @@ func TestJobRunWithoutReadyEvent(t *testing.T) {
 func reconcileConditions(ctx context.Context, t *testing.T, s *Stack, runID string) string {
 	t.Helper()
 	var status string
-	var hasState, claimed, terminal, emitted, enabled, paused, due, retryDue, retryBlocked bool
+	var emitted, enabled, paused, retryDue bool
 	err := s.DB.QueryRow(ctx, `
-		SELECT rs.status,
-		       EXISTS (SELECT 1 FROM job_run_state s WHERE s.run_id = rs.run_id),
-		       EXISTS (SELECT 1 FROM job_run_active_claims c WHERE c.run_id = rs.run_id AND c.ready_generation = rs.ready_generation),
-		       EXISTS (SELECT 1 FROM job_run_terminal_state x WHERE x.run_id = rs.run_id),
-		       EXISTS (SELECT 1 FROM strait_pgque_ready_events e WHERE e.run_id = rs.run_id AND e.ready_generation = rs.ready_generation),
-		       COALESCE(rs.job_enabled, true),
-		       COALESCE(rs.job_paused, false),
-		       rs.scheduled_at IS NULL OR rs.scheduled_at <= NOW(),
-		       rs.next_retry_at IS NULL OR rs.next_retry_at <= NOW(),
-		       strait_run_retry_blocked(rs.run_id)
-		FROM job_run_read_state rs WHERE rs.run_id = $1`, runID).Scan(
-		&status, &hasState, &claimed, &terminal, &emitted, &enabled, &paused, &due, &retryDue, &retryBlocked)
+		SELECT r.state,
+		       EXISTS (SELECT 1 FROM strait_pgque_ready_events e WHERE e.run_id = r.id AND e.ready_generation = r.ready_generation),
+		       j.enabled,
+		       j.paused,
+		       r.next_retry_at IS NULL OR r.next_retry_at <= NOW()
+		FROM runs r
+		JOIN jobs j ON j.id = r.definition_id
+		WHERE r.id = $1`, runID).Scan(&status, &emitted, &enabled, &paused, &retryDue)
 	if err != nil {
 		return fmt.Sprintf("read failed: %v", err)
 	}
-	return fmt.Sprintf("status=%s has_state=%v claimed=%v terminal=%v ready_event=%v job_enabled=%v job_paused=%v scheduled_due=%v retry_due=%v retry_blocked=%v",
-		status, hasState, claimed, terminal, emitted, enabled, paused, due, retryDue, retryBlocked)
+	return fmt.Sprintf("status=%s ready_event=%v job_enabled=%v job_paused=%v retry_due=%v",
+		status, emitted, enabled, paused, retryDue)
 }
 
 // TestJobCountersAfterKills runs a kill loop over a concurrency-limited job
-// and a job whose calls always fail into dead_letter, then compares the
-// active and dead_letter counter tables with the run table.
+// and a job whose calls fail into dead_letter, then compares the active
+// slots, the open attempts and the dead_letter depth with the run table.
 func TestJobCountersAfterKills(t *testing.T) {
 	const kills = 40
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	// The doomed runs wait behind their endpoint's gate. Once it recovers, one
+	// is probed when the cooldown ends and the rest follow.
+	drainBound := recoveryBound + 2*domain.EndpointProbeCooldown
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(15*time.Minute))
 	defer cancel()
 
 	armed := map[string]string{crashpoint.EnvVar: "*=0.02"}
@@ -611,7 +623,7 @@ func TestJobCountersAfterKills(t *testing.T) {
 	require.NoError(t, err)
 	gate := s.NewGate()
 	gate.Fail(true)
-	doomed, err := s.CreateJobWith(ctx, JobSpec{Name: "doomed", MaxAttempts: 2}, JobOptions{EndpointURL: gate.URL()})
+	doomed, err := s.CreateJobWith(ctx, JobSpec{Name: "doomed", MaxAttempts: 1}, JobOptions{EndpointURL: gate.URL()})
 	require.NoError(t, err)
 
 	limitedLoad := s.StartLoad(ctx, LoadConfig{JobID: limited, Rate: 15, KeyPrefix: "limited"})
@@ -620,72 +632,69 @@ func TestJobCountersAfterKills(t *testing.T) {
 	accepted, _ := limitedLoad.Stop()
 	doomedAccepted, _ := doomedLoad.Stop()
 	require.NoError(t, killErr, stats.String())
-	for k, v := range doomedAccepted {
-		accepted[k] = v
-	}
-	rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
+	assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
+	maps.Copy(accepted, doomedAccepted)
+	// The doomed job's calls failed into the dead letter queue until its gate
+	// closed. Runs of either job can expire after many lost attempts.
+	gate.Fail(false)
+	rep, err := s.WaitFinished(ctx, accepted, drainBound, AllowAnyTerminal())
 	require.NoError(t, err)
 	t.Logf("kill loop: %s", stats)
 	t.Logf("runs: %s", rep)
 
-	var activeDrift, activeRows int
-	require.NoError(t, s.DB.QueryRow(ctx, `
-		WITH truth AS (
-		    SELECT s.job_id, COALESCE(s.concurrency_key, '') AS concurrency_key, COUNT(*)::int AS count
-		    FROM job_run_state s
-		    JOIN job_run_active_claims claim ON claim.run_id = s.run_id AND claim.ready_generation = s.ready_generation
-		    LEFT JOIN job_run_terminal_state terminal ON terminal.run_id = s.run_id
-		    WHERE terminal.run_id IS NULL AND s.job_id = $1
-		    GROUP BY s.job_id, COALESCE(s.concurrency_key, '')
-		)
-		SELECT COALESCE(SUM(ABS(COALESCE(t.count, 0) - COALESCE(c.count, 0))), 0)::int,
-		       (SELECT count(*) FROM job_active_counts WHERE job_id = $1 AND count <> 0)::int
-		FROM truth t
-		FULL OUTER JOIN (SELECT * FROM job_active_counts WHERE job_id = $1) c
-		  ON c.job_id = t.job_id AND c.concurrency_key = t.concurrency_key`, limited).Scan(&activeDrift, &activeRows))
-
-	var deadLetterRuns, deadLetterCounted int
+	var slotDrift, slots int
 	require.NoError(t, s.DB.QueryRow(ctx, `
 		SELECT
-		    (SELECT count(*) FROM job_runs jr JOIN job_run_read_state rs ON rs.run_id = jr.id
-		     WHERE jr.project_id = $1 AND rs.status = 'dead_letter')::int,
-		    (SELECT COALESCE(SUM(count), 0) FROM dlq_counts WHERE project_id = $1)::int`, s.ProjectID()).Scan(&deadLetterRuns, &deadLetterCounted))
-	t.Logf("active counter drift %d (%d nonzero rows); dead_letter runs %d, counted %d", activeDrift, activeRows, deadLetterRuns, deadLetterCounted)
+		    (SELECT count(*) FROM runs r LEFT JOIN run_slots sl ON sl.run_id = r.id
+		     WHERE r.project_id = $1 AND (r.state = 'running') <> (sl.run_id IS NOT NULL))::int,
+		    (SELECT count(*) FROM run_slots WHERE project_id = $1)::int`,
+		s.ProjectID()).Scan(&slotDrift, &slots))
+	rows, err := s.DB.Query(ctx, `
+		SELECT format('run %s is %s, attempt %s of %s open, started %s, heartbeat %s, finished %s',
+		              r.id, r.state, a.attempt_number, r.attempt, a.started_at, a.heartbeat_at, r.finished_at)
+		FROM run_attempts a JOIN runs r ON r.id = a.run_id
+		WHERE r.project_id = $1 AND a.outcome IS NULL AND r.state <> 'running'`, s.ProjectID())
+	require.NoError(t, err)
+	strayAttempts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
 
-	byJob := make(map[string]map[domain.RunStatus]int)
+	var deadLetterRuns int
+	require.NoError(t, s.DB.QueryRow(ctx,
+		`SELECT count(*) FROM runs WHERE project_id = $1 AND state = 'dead_letter' AND visible_until IS NULL`,
+		s.ProjectID()).Scan(&deadLetterRuns))
+	deadLetterCounted, err := store.New(s.DB).DLQDepthByProject(ctx, s.ProjectID())
+	require.NoError(t, err)
+	t.Logf("slot drift %d (%d slots held, %d open attempts of runs that are not running); dead_letter runs %d, counted %d",
+		slotDrift, slots, len(strayAttempts), deadLetterRuns, deadLetterCounted)
+
+	byJob := make(map[string]map[domain.RunStateName]int)
 	for name, jobID := range map[string]string{"limited": limited, "doomed": doomed} {
 		runs, err := s.JobRuns(ctx, jobID)
 		require.NoError(t, err)
-		byJob[name] = make(map[domain.RunStatus]int)
+		byJob[name] = make(map[domain.RunStateName]int)
 		for _, r := range runs {
 			byJob[name][r.Status]++
 		}
 	}
 	t.Logf("run states per job: %v", byJob)
-	// A leaked active count holds the job at its limit until the hourly
-	// counter reconciler runs, so its queued runs expire.
-	if activeDrift != 0 || activeRows != 0 {
-		t.Logf("DUR-062 finding: after %d kills the limited job's active count is off by %d with no run active (%d nonzero counter rows); run states %v",
-			kills, activeDrift, activeRows, byJob["limited"])
-	}
 	t.Run("DUR-062 the active counter returns to zero after crashes", func(t *testing.T) {
-		knownFailure(t, "strait-v2-plan#22")
-		assert.Zero(t, activeDrift, "active counter drift with no run active")
-		assert.Zero(t, activeRows, "nonzero active counter rows with no run active")
+		assert.Zero(t, slotDrift, "runs whose slot does not match their state")
+		assert.Zero(t, slots, "slots held with no run running")
+		assert.Empty(t, strayAttempts, "open attempts of runs that are not running")
 	})
 
 	t.Run("DUR-062 the dead_letter counter equals the run table after crashes", func(t *testing.T) {
-		require.Positive(t, rep.ByStatus[domain.StatusDeadLetter], "no run reached dead_letter")
+		require.Positive(t, rep.ByStatus[domain.RunStateDeadLetter], "no run reached dead_letter")
 		require.Positive(t, stats.Crashpoint, "no kill point fired: %s", stats)
 		assert.Equal(t, deadLetterRuns, deadLetterCounted, "dead_letter counter drift")
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }
 
-// TestJobTriggerKilledBetweenRunAndReadyEvent kills the API inside the
-// trigger transaction, after the run row is written and before its PgQue ready
-// event, then retries the trigger with the same key.
-func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
+// TestJobTriggerKilledBeforeEnqueueCommit kills the API inside the trigger
+// transaction, after the run and its ready event are written and before the
+// commit, then retries the trigger with the same key.
+func TestJobTriggerKilledBeforeEnqueueCommit(t *testing.T) {
 	const keys = 5
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -694,7 +703,7 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "trigger-tx"})
 	require.NoError(t, err)
 	api := s.Process("api")
-	api.SetEnv(crashpoint.EnvVar, crashpoint.QueueBeforeReadyEvent)
+	api.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeEnqueueCommit))
 
 	accepted := make(map[string]string)
 	rowsAfterKill := make([]int, 0, keys)
@@ -710,8 +719,8 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 
 		var rows, orphans int
 		require.NoError(t, s.DB.QueryRow(ctx, `
-			SELECT (SELECT count(*) FROM job_runs WHERE job_id = $1 AND (idempotency_key = $2 OR payload->>'key' = $2))::int,
-			       (SELECT count(*) FROM strait_pgque_ready_events e LEFT JOIN job_runs r ON r.id = e.run_id WHERE r.id IS NULL)::int`,
+			SELECT (SELECT count(*) FROM runs WHERE definition_id = $1 AND (idempotency_key = $2 OR payload->>'key' = $2))::int,
+			       (SELECT count(*) FROM strait_pgque_ready_events e LEFT JOIN runs r ON r.id = e.run_id WHERE r.id IS NULL)::int`,
 			jobID, key).Scan(&rows, &orphans))
 		rowsAfterKill = append(rowsAfterKill, rows)
 		orphanEvents = append(orphanEvents, orphans)
@@ -721,7 +730,7 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 		runID, err := s.TriggerRun(ctx, jobID, key)
 		require.NoError(t, err)
 		accepted[key] = runID
-		api.SetEnv(crashpoint.EnvVar, crashpoint.QueueBeforeReadyEvent)
+		api.SetEnv(crashpoint.EnvVar, string(crashpoint.QueueBeforeEnqueueCommit))
 	}
 	api.UnsetEnv(crashpoint.EnvVar)
 	require.NoError(t, api.Restart(ctx))
@@ -730,18 +739,18 @@ func TestJobTriggerKilledBetweenRunAndReadyEvent(t *testing.T) {
 	t.Logf("run rows after each kill: %v; orphan ready events after each kill: %v; kill point hits: %v; runs: %s",
 		rowsAfterKill, orphanEvents, api.CrashpointHits(), rep)
 
-	t.Run("DUR-013 a kill between the run row and its ready event leaves neither, and the retry makes one run", func(t *testing.T) {
-		assert.Equal(t, keys, api.CrashpointHits()[crashpoint.QueueBeforeReadyEvent], "kill point hits")
+	t.Run("DUR-013 a kill before the enqueue commits leaves neither the run nor its ready event, and the retry makes one run", func(t *testing.T) {
+		assert.Equal(t, keys, api.CrashpointHits()[crashpoint.QueueBeforeEnqueueCommit], "kill point hits")
 		assert.Equal(t, slices.Repeat([]int{0}, keys), rowsAfterKill, "run rows left by a killed trigger")
 		assert.Equal(t, slices.Repeat([]int{0}, keys), orphanEvents, "ready events with no run row")
-		assert.Equal(t, keys, rep.ByStatus[domain.StatusCompleted], rep.String())
+		assert.Equal(t, keys, rep.ByStatus[domain.RunStateCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }
 
-// TestJobTriggerResponseLost kills the API after the trigger committed its run
-// and before the idempotency middleware saved the result on the key, then
-// retries with the same key.
+// TestJobTriggerResponseLost kills the API after the trigger's transaction
+// committed its run and the key's saved result, before the response was
+// written, then retries with the same key.
 func TestJobTriggerResponseLost(t *testing.T) {
 	const retries = 10
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -751,7 +760,7 @@ func TestJobTriggerResponseLost(t *testing.T) {
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "response-lost"})
 	require.NoError(t, err)
 	api := s.Process("api")
-	api.SetEnv(crashpoint.EnvVar, crashpoint.APIBeforeIdempotencyComplete)
+	api.SetEnv(crashpoint.EnvVar, string(crashpoint.APIAfterIdempotencyCommit))
 	require.NoError(t, api.Restart(ctx))
 
 	const key = "lost-1"
@@ -760,7 +769,7 @@ func TestJobTriggerResponseLost(t *testing.T) {
 	wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
 	require.NoError(t, waitExit(wctx, api))
 	wcancel()
-	require.Equal(t, 1, api.CrashpointHits()[crashpoint.APIBeforeIdempotencyComplete])
+	require.Equal(t, 1, api.CrashpointHits()[crashpoint.APIAfterIdempotencyCommit])
 	api.UnsetEnv(crashpoint.EnvVar)
 	require.NoError(t, api.Start(ctx))
 
@@ -786,13 +795,17 @@ func TestJobTriggerResponseLost(t *testing.T) {
 		retries, key, retries, statuses, runID, rep.ByStatus)
 
 	t.Run("DUR-079 the lost response made exactly one run and it finished", func(t *testing.T) {
-		assert.Len(t, runs, 1, "the lost response made one run")
+		// Read again after the retries: the run list read before them is the
+		// one the require above already proved, and says nothing about whether a
+		// retry with the key made a second run.
+		after, err := s.JobRuns(ctx, jobID)
+		require.NoError(t, err)
+		require.Len(t, after, 1, "retries with the lost key made another run: %+v", after)
+		assert.Equal(t, runID, after[0].ID, "the run is the one the killed trigger committed")
+		assert.Equal(t, 1, rep.ByStatus[domain.RunStateCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
-	// Today the pending key row outlives the killed request and blocks the key
-	// for its 24 h TTL, so every retry gets 409.
 	t.Run("DUR-079 a retry after the API died before saving the key result returns the run", func(t *testing.T) {
-		knownFailure(t, "strait-v2-plan#19")
 		assert.Equal(t, runID, learned, "no retry returned the run ID; statuses %v", statuses)
 		assert.Zero(t, statuses[409], "retries got 409: %v", statuses)
 	})
@@ -805,6 +818,7 @@ const workerQueue = "crash"
 // for fake workers.
 type gatewayStack struct {
 	*Stack
+
 	addrs  []string
 	apiKey string
 	jobID  string
@@ -864,7 +878,7 @@ func answered(tasks []Task) int {
 // TestJobWorkerKilled kills a connected worker while it holds a worker-mode
 // run, with a second worker connected to take the retry.
 func TestJobWorkerKilled(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
 	g := startGatewayStack(ctx, t, 1)
 
@@ -886,11 +900,24 @@ func TestJobWorkerKilled(t *testing.T) {
 	t.Logf("retry reached the second worker %s after the kill; tasks: %+v", retried[0].At.Sub(killedAt).Round(time.Millisecond), tasks)
 
 	t.Run("DUR-047 a killed worker's attempt is lost and retried with the same key", func(t *testing.T) {
-		assert.Equal(t, domain.StatusCompleted, status)
-		require.Len(t, tasks, 2, "one lost attempt and one retry")
-		assert.False(t, tasks[0].Answered, "the killed worker answered")
-		assert.Equal(t, runID, tasks[1].RunID, "the retry carries the run's key")
-		assert.Greater(t, tasks[1].Attempt, tasks[0].Attempt, "the retry is a new attempt")
+		assert.Equal(t, domain.RunStateCompleted, status)
+		// Each worker's own ledger is read, not the tasks filtered by run ID:
+		// the filter would make "the retry carries the run's key" true by
+		// construction. Only this run was triggered, so any other key in
+		// either ledger is a task for a run nobody asked for.
+		lostTasks, retryTasks := dying.Tasks(), survivor.Tasks()
+		require.Len(t, lostTasks, 1, "the killed worker's assignments")
+		require.Len(t, retryTasks, 1, "the survivor's assignments")
+		lost, retry := lostTasks[0], retryTasks[0]
+		assert.Equal(t, runID, lost.RunID, "the lost attempt is the run's")
+		assert.Equal(t, runID, retry.RunID, "the retry carries the run's key")
+		assert.False(t, lost.Answered, "the killed worker answered")
+		assert.True(t, retry.Answered, "the survivor did not answer the retry")
+		assert.Greater(t, retry.Attempt, lost.Attempt, "the retry is a new attempt")
+		assert.NotEqual(t, lost.AssignmentID, retry.AssignmentID, "the retry is a new assignment")
+		snap, err := readRunSnapshot(ctx, g.Stack, runID)
+		require.NoError(t, err)
+		assert.EqualValues(t, retry.Attempt, snap.Attempt, "the run's attempt is the retry's")
 		assert.Equal(t, 1, answered(tasks), "results for the run")
 	})
 }
@@ -899,7 +926,7 @@ func TestJobWorkerKilled(t *testing.T) {
 // the worker runs a worker-mode run. The worker reconnects to the other
 // gateway.
 func TestJobGatewayKilled(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
 	g := startGatewayStack(ctx, t, 2)
 	first := g.Process("gateway-1")
@@ -926,13 +953,16 @@ func TestJobGatewayKilled(t *testing.T) {
 		w.Gateway(), reconnected.Round(time.Millisecond), status, finished.Round(time.Millisecond), tasks)
 
 	t.Run("DUR-041 a run in flight on a killed gateway finishes once through the other gateway", func(t *testing.T) {
-		assert.Equal(t, domain.StatusCompleted, status)
+		assert.Equal(t, domain.RunStateCompleted, status)
 		assert.Equal(t, g.addrs[1], w.Gateway(), "the worker reconnected to the other gateway")
 		require.GreaterOrEqual(t, len(tasks), 2, "the attempt on the dead gateway was not retried")
 		assert.Equal(t, g.addrs[0], tasks[0].Gateway)
 		assert.Equal(t, g.addrs[1], tasks[len(tasks)-1].Gateway)
-		assert.Equal(t, 1, answered(tasks), "results for the run")
-		assert.Less(t, finished, failoverBound, "failover bar")
+		// The worker can send its answer before it sees the connection close. That answer
+		// is lost with the gateway, so only the ones the living gateway got count.
+		assert.Equal(t, 1, answered(lo.Filter(tasks, func(task Task, _ int) bool { return task.Gateway == g.addrs[1] })),
+			"results for the run")
+		takeoverBar(t, finished, "failover bar")
 	})
 }
 
@@ -981,12 +1011,10 @@ func TestJobWorkerResultThenDrop(t *testing.T) {
 	t.Logf("DUR-045 finding: %d of %d results sent just before the stream dropped lost to a requeue; outcomes after %s: %+v",
 		lost, runs, settle, outcomes)
 
-	// Today the server receives the result but hands it off on the stream's
-	// context, which the drop cancels; the disconnect then requeues the task,
-	// and the next dispatch fails with "result channel already registered"
-	// until the first dispatch gives up, burning attempts.
+	// The server records a result received before the drop on a detached
+	// context, and stream cleanup waits for that write, so the requeue finds
+	// the run already finished.
 	t.Run("DUR-045 a result sent just before the stream drops wins over the requeue", func(t *testing.T) {
-		knownFailure(t, "strait-v2-plan#20")
 		assert.Zero(t, lost, "results lost to a requeue: %+v", outcomes)
 	})
 }
@@ -1067,7 +1095,6 @@ func TestJobWorkerStaleReconnect(t *testing.T) {
 			missed, rounds, dispatchWait)
 	}
 	t.Run("DUR-046 every run reaches the newer stream after it replaces the older one", func(t *testing.T) {
-		knownFailure(t, "strait-v2-plan#21")
 		assert.Zero(t, missed, "rounds where the run never reached the newer stream: %+v", results)
 	})
 
@@ -1079,7 +1106,7 @@ func TestJobWorkerStaleReconnect(t *testing.T) {
 			}
 			reached++
 			assert.Equal(t, 1, r.TasksDuring, "round %d: assignments after the stale stream dropped", i)
-			assert.Equal(t, string(domain.StatusCompleted), r.Status, "round %d", i)
+			assert.Equal(t, string(domain.RunStateCompleted), r.Status, "round %d", i)
 			assert.Equal(t, 1, r.Attempt, "round %d: attempts", i)
 			assert.Equal(t, 1, r.Answered, "round %d: results", i)
 		}
@@ -1113,9 +1140,9 @@ func TestJobWorkerNoCapacity(t *testing.T) {
 	read := func() fields {
 		var f fields
 		require.NoError(t, g.DB.QueryRow(ctx, `
-			SELECT rs.status, rs.attempt, rs.started_at IS NOT NULL,
-			       (SELECT count(*) FROM worker_tasks wt WHERE wt.run_id = rs.run_id)::int
-			FROM job_run_read_state rs WHERE rs.run_id = $1`, waiting).Scan(&f.Status, &f.Attempt, &f.StartedAt, &f.Tasks))
+			SELECT r.state, r.attempt, r.started_at IS NOT NULL,
+			       (SELECT count(*) FROM worker_tasks wt WHERE wt.run_id = r.id)::int
+			FROM runs r WHERE r.id = $1`, waiting).Scan(&f.Status, &f.Attempt, &f.StartedAt, &f.Tasks))
 		return f
 	}
 	time.Sleep(wait / 2)
@@ -1127,14 +1154,14 @@ func TestJobWorkerNoCapacity(t *testing.T) {
 	for _, runID := range []string{busy, waiting} {
 		status, err := g.WaitRunStatus(ctx, runID, isTerminal)
 		require.NoError(t, err)
-		require.Equal(t, domain.StatusCompleted, status, "run %s", runID)
+		require.Equal(t, domain.RunStateCompleted, status, "run %s", runID)
 	}
 	t.Logf("waiting run while the worker was full: at %s %+v, at %s %+v", wait/2, mid, wait, end)
 
 	t.Run("DUR-050 a run waits with clean queued fields while the worker has no free slot, and does not spin", func(t *testing.T) {
 		assert.Zero(t, assignedWhileFull, "the full worker got the run")
 		assert.Equal(t, mid, end, "the waiting run changed while it waited")
-		assert.Equal(t, string(domain.StatusQueued), end.Status)
+		assert.Equal(t, string(domain.RunStateQueued), end.Status)
 		assert.False(t, end.StartedAt, "a waiting run has a start time")
 		assert.Zero(t, end.Tasks, "worker task rows for a run no worker took")
 		assert.Equal(t, 1, answered(tasksFor(waiting, w)), "results for the waiting run after the slot freed")

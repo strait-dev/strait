@@ -8,20 +8,14 @@
  * This module exports {@link getAuth} and {@link getAuthPool} as the primary
  * entry points. Both are lazily initialized on first call.
  *
- * @see https://www.better-auth.com/docs/introduction — Better Auth docs
- * @see https://www.better-auth.com/docs/concepts/database — Database adapters
+ * @see https://www.better-auth.com/docs/introduction (Better Auth docs)
+ * @see https://www.better-auth.com/docs/concepts/database (Database adapters)
  */
 import "reflect-metadata";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { passkey } from "@better-auth/passkey";
-import { render } from "@react-email/render";
-import {
-  ConfirmAccount,
-  MagicLink,
-  OrganizationInvite,
-  ResetPassword,
-} from "@strait/transactional";
 import { betterAuth } from "better-auth";
+import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import {
   jwt,
   magicLink,
@@ -30,9 +24,14 @@ import {
   twoFactor,
 } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
-import { importPKCS8, SignJWT } from "jose";
+import { SignJWT } from "jose";
 import { Pool as PgPool, type Pool } from "pg";
-import { isCommunityEdition } from "@/lib/edition";
+import {
+  confirmAccountEmail,
+  magicLinkEmail,
+  organizationInviteEmail,
+  resetPasswordEmail,
+} from "@/lib/emails";
 import {
   ALL_OAUTH_SCOPES,
   DEFAULT_REGISTRATION_SCOPES,
@@ -42,9 +41,16 @@ import {
   OIDC_KEY_ID,
   STRAIT_API_SCOPES,
 } from "@/lib/oauth-scopes";
-import { getResend } from "@/lib/resend.server";
+import { getOIDCPrivateKey } from "@/lib/oidc-key.server";
+import { sendEmail } from "@/lib/resend.server";
 import { captureException } from "@/lib/sentry";
-import { findOrCreateCustomerForOrg } from "@/lib/stripe.server";
+import {
+  removeAllOrganizationMembers,
+  removeLeavingMember,
+  removeOrganizationMember,
+  revokeSessions,
+  syncOrganizationMembers,
+} from "@/lib/strait-access.server";
 
 /**
  * Resolve the auth database connection string.
@@ -67,55 +73,25 @@ export const getAuthPool = (): Pool => {
 };
 
 /**
- * Cache the OIDC private key import. `importPKCS8` parses PEM and is CPU
- * work that should happen once, not on every token sign. If import fails
- * (e.g. invalid PEM), the cache is cleared so the next call retries
- * instead of returning the rejected promise forever.
+ * Sends a membership addition on to Strait. A failure is reported and not
+ * thrown: the person gets no access until the next sync, which is the safe side.
  */
-let oidcPrivateKeyPromise: Promise<CryptoKey> | null = null;
-
-const getOIDCPrivateKey = (): Promise<CryptoKey> => {
-  if (!oidcPrivateKeyPromise) {
-    oidcPrivateKeyPromise = importPKCS8(
-      process.env.OIDC_PRIVATE_KEY_PEM as string,
-      OIDC_ALGORITHM
-    ).catch((err) => {
-      oidcPrivateKeyPromise = null;
-      throw err;
-    });
-  }
-  return oidcPrivateKeyPromise;
-};
-
-/**
- * Create a Stripe customer for a newly signed-up user.
- * Links the org_id in metadata so the Go webhook handler can resolve orgs.
- * Best-effort: errors are logged but never fail signup.
- */
-const createStripeCustomer = async (
-  user: { id: string; email: string; name: string },
-  orgId: string
+const reportMemberSync = async (
+  pool: Pool,
+  organizationId: string
 ): Promise<void> => {
-  // Community edition: no Stripe, no customer record, nothing to do.
-  // Gating here rather than at the call site so every future signup
-  // code path is safe by construction.
-  if (isCommunityEdition) {
-    return;
-  }
-  if (!process.env.STRIPE_SECRET_KEY) {
-    return;
-  }
   try {
-    await findOrCreateCustomerForOrg({
-      email: user.email,
-      name: user.name || undefined,
-      orgId,
-      userId: user.id,
+    await syncOrganizationMembers(pool, organizationId);
+  } catch (error) {
+    console.error("Failed to sync organization members", organizationId, error);
+    captureException(error, {
+      tags: { feature: "access", action: "sync_members" },
+      extra: { organizationId },
     });
-  } catch (err) {
-    console.error("Failed to create Stripe customer for user", user.id, err);
   }
 };
+
+const DEFAULT_PROJECT_NAME = "Default project";
 
 const createDefaultProject = async (
   pool: Pool,
@@ -136,22 +112,23 @@ const createDefaultProject = async (
     )
   `);
 
-  const projectId = crypto.randomUUID();
-  const projectSlug = `project-${projectId.slice(0, 8)}`;
-
-  await pool.query(
-    `INSERT INTO project (id, organization_id, name, slug, created_by)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT DO NOTHING`,
-    [projectId, orgId, "Default project", projectSlug, user.id]
-  );
+  const insertProject = (id: string, slug: string) =>
+    pool.query(
+      `INSERT INTO project (id, organization_id, name, slug, created_by)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT DO NOTHING`,
+      [id, orgId, DEFAULT_PROJECT_NAME, slug, user.id]
+    );
 
   const apiUrl = process.env.STRAIT_API_URL || "http://localhost:8080";
   const secret = process.env.INTERNAL_SECRET;
   if (!secret) {
+    const localId = crypto.randomUUID();
+    await insertProject(localId, `project-${localId.slice(0, 8)}`);
     return;
   }
 
+  // The Go service owns the project id and slug, so it is created first.
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
@@ -162,9 +139,8 @@ const createDefaultProject = async (
         "X-Internal-Secret": secret,
       },
       body: JSON.stringify({
-        id: projectId,
         org_id: orgId,
-        name: "Default project",
+        name: DEFAULT_PROJECT_NAME,
       }),
       signal: controller.signal,
     });
@@ -173,13 +149,12 @@ const createDefaultProject = async (
         `default project sync failed with status ${response.status}`
       );
     }
+    const created = (await response.json()) as { id: string; slug: string };
+    await insertProject(created.id, created.slug);
     await pool.query(`UPDATE "user" SET "activeProjectId" = $1 WHERE id = $2`, [
-      projectId,
+      created.id,
       user.id,
     ]);
-  } catch (syncErr) {
-    await pool.query("DELETE FROM project WHERE id = $1", [projectId]);
-    throw syncErr;
   } finally {
     clearTimeout(timeout);
   }
@@ -203,7 +178,6 @@ const createDefaultProject = async (
  */
 const createAuth = () => {
   const pool = getAuthPool();
-  const resend = getResend();
   const googleClientId = process.env.GOOGLE_CLIENT_ID;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const githubClientId = process.env.GITHUB_CLIENT_ID;
@@ -220,24 +194,24 @@ const createAuth = () => {
       enabled: true,
       requireEmailVerification: true,
       sendResetPassword: async ({ user, url }) => {
-        const html = await render(ResetPassword({ name: user.name, url }));
-        await resend.emails.send({
-          from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
+        const { html, text } = resetPasswordEmail({ name: user.name, url });
+        await sendEmail({
           to: user.email,
           subject: "Reset your Strait password",
           html,
+          text,
         });
       },
     },
     emailVerification: {
       sendOnSignUp: true,
       sendVerificationEmail: async ({ user, url }) => {
-        const html = await render(ConfirmAccount({ name: user.name, url }));
-        await resend.emails.send({
-          from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
+        const { html, text } = confirmAccountEmail({ name: user.name, url });
+        await sendEmail({
           to: user.email,
           subject: "Verify your email for Strait",
           html,
+          text,
         });
       },
     },
@@ -271,31 +245,52 @@ const createAuth = () => {
     plugins: [
       organization({
         allowUserToCreateOrganization: true,
+        organizationHooks: {
+          afterCreateOrganization: async ({ organization: created }) => {
+            await reportMemberSync(pool, created.id);
+          },
+          afterAddMember: async ({ organization: joined }) => {
+            await reportMemberSync(pool, joined.id);
+          },
+          afterAcceptInvitation: async ({ organization: joined }) => {
+            await reportMemberSync(pool, joined.id);
+          },
+          // A role change may lower access, so a failure is thrown for the
+          // caller to retry.
+          afterUpdateMemberRole: async ({ organization: changed }) => {
+            await syncOrganizationMembers(pool, changed.id);
+          },
+          // Strait is told first: a removal that cannot be sent does not happen.
+          beforeRemoveMember: async ({ member, organization: left }) => {
+            await removeOrganizationMember(left.id, member.userId);
+          },
+          beforeDeleteOrganization: async ({ organization: deleted }) => {
+            await removeAllOrganizationMembers(pool, deleted.id);
+          },
+        },
         sendInvitationEmail: async (data) => {
           const inviteLink = `${process.env.BETTER_AUTH_URL}/invitation/${data.id}`;
-          const html = await render(
-            OrganizationInvite({
-              name: data.inviter.user.name,
-              orgName: data.organization.name,
-              inviteLink,
-            })
-          );
-          await resend.emails.send({
-            from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
+          const { html, text } = organizationInviteEmail({
+            name: data.inviter.user.name,
+            orgName: data.organization.name,
+            inviteLink,
+          });
+          await sendEmail({
             to: data.email,
             subject: `You've been invited to ${data.organization.name}`,
             html,
+            text,
           });
         },
       }),
       magicLink({
         sendMagicLink: async ({ email, url }) => {
-          const html = await render(MagicLink({ email, url }));
-          await resend.emails.send({
-            from: process.env.RESEND_SUPPORT_EMAIL ?? "noreply@strait.dev",
+          const { html, text } = magicLinkEmail({ email, url });
+          await sendEmail({
             to: email,
             subject: "Sign in to Strait",
             html,
+            text,
           });
         },
       }),
@@ -352,7 +347,7 @@ const createAuth = () => {
         clientRegistrationClientSecretExpiration: 60 * 60 * 24 * 90, // 90 days in seconds
         clientRegistrationDefaultScopes: [...DEFAULT_REGISTRATION_SCOPES],
         clientRegistrationAllowedScopes: [...STRAIT_API_SCOPES],
-        accessTokenExpiresIn: 900, // 15 minutes — short-lived for security
+        accessTokenExpiresIn: 900, // 15 minutes, short-lived for security
         refreshTokenExpiresIn: 2_592_000, // 30 days
         codeExpiresIn: 600, // 10 minutes
         rateLimit: {
@@ -368,11 +363,9 @@ const createAuth = () => {
           openidConfig: true,
         },
       }),
-      // SSO is not a launch entitlement. Keep the Better Auth SSO plugin
-      // disabled until product status changes and its ESM issue is resolved.
+      // SSO is not offered. Keep the Better Auth SSO plugin disabled until
+      // product status changes and its ESM issue is resolved.
       // See https://github.com/better-auth/better-auth/issues/8620.
-      // Stripe billing is handled via standalone server functions (checkout,
-      // portal) and a Go backend webhook handler, not through Better Auth plugins.
       tanstackStartCookies(),
     ],
     databaseHooks: {
@@ -380,8 +373,8 @@ const createAuth = () => {
         create: {
           after: async (user) => {
             // Auto-create a workspace (organization) for every new user.
-            // This ensures users always have an org for billing enforcement
-            // and project creation, without requiring an onboarding step.
+            // This ensures users always have an org for project creation,
+            // without requiring an onboarding step.
             try {
               const workspaceName = user.name
                 ? `${user.name}'s Workspace`
@@ -398,9 +391,6 @@ const createAuth = () => {
                   `UPDATE "user" SET "defaultOrganizationId" = $1 WHERE id = $2`,
                   [org.id, user.id]
                 );
-
-                // Create a Stripe customer (best-effort, don't fail signup).
-                await createStripeCustomer(user, org.id);
 
                 // Auto-create a default project so the user lands on a
                 // ready-to-use dashboard instead of an empty "Create project" screen.
@@ -438,6 +428,12 @@ const createAuth = () => {
         },
       },
       session: {
+        delete: {
+          // Runs for sign-out and every kind of revocation, once per session.
+          before: async (session) => {
+            await revokeSessions([session.id]);
+          },
+        },
         create: {
           before: async (session) => {
             const result = await pool.query<{
@@ -458,6 +454,28 @@ const createAuth = () => {
           },
         },
       },
+    },
+    // Leaving an organization has no organization hook.
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/organization/leave") {
+          return;
+        }
+        const current = await getSessionFromCtx(ctx);
+        const organizationId = ctx.body?.organizationId;
+        if (current && typeof organizationId === "string") {
+          await removeLeavingMember(pool, organizationId, current.user.id);
+        }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        const organizationId = ctx.body?.organizationId;
+        if (
+          ctx.path === "/organization/leave" &&
+          typeof organizationId === "string"
+        ) {
+          await reportMemberSync(pool, organizationId);
+        }
+      }),
     },
     user: {
       changeEmail: {

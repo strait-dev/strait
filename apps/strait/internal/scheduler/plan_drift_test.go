@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 type fakePlanStore struct {
@@ -29,6 +29,7 @@ func newFakePlanStore() *fakePlanStore {
 func (f *fakePlanStore) Explain(_ context.Context, _ string) ([]byte, error) {
 	return f.nextExplain, f.explainErr
 }
+
 func (f *fakePlanStore) GetPlanBaseline(_ context.Context, name string) (store.PlanBaselineRow, bool, error) {
 	if f.getErr != nil {
 		return store.PlanBaselineRow{}, false, f.getErr
@@ -36,6 +37,7 @@ func (f *fakePlanStore) GetPlanBaseline(_ context.Context, name string) (store.P
 	b, ok := f.baselines[name]
 	return b, ok, nil
 }
+
 func (f *fakePlanStore) UpsertPlanBaseline(_ context.Context, b store.PlanBaselineRow) error {
 	f.upsertCalls++
 	if f.upsertErr != nil {
@@ -45,13 +47,16 @@ func (f *fakePlanStore) UpsertPlanBaseline(_ context.Context, b store.PlanBaseli
 	return nil
 }
 
-var indexScanPlan = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":12.5}}]`)
-var seqScanPlan = []byte(`[{"Plan":{"Node Type":"Seq Scan","Total Cost":500.0}}]`)
-var bitmapHeapPlan = []byte(`[{"Plan":{"Node Type":"Bitmap Heap Scan","Total Cost":42.0}}]`)
-var samePlanHigherCost = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":50.0}}]`)
-var samePlanSimilarCost = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":13.5}}]`)
+var (
+	indexScanPlan       = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":12.5}}]`)
+	seqScanPlan         = []byte(`[{"Plan":{"Node Type":"Seq Scan","Total Cost":500.0}}]`)
+	bitmapHeapPlan      = []byte(`[{"Plan":{"Node Type":"Bitmap Heap Scan","Total Cost":42.0}}]`)
+	samePlanHigherCost  = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":50.0}}]`)
+	samePlanSimilarCost = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":13.5}}]`)
+)
 
 func TestParsePlanTopNode_IndexScan(t *testing.T) {
+	t.Parallel()
 	node, cost, err := ParsePlanTopNode(indexScanPlan)
 	require.NoError(t,
 		err)
@@ -63,6 +68,7 @@ func TestParsePlanTopNode_IndexScan(t *testing.T) {
 }
 
 func TestParsePlanTopNode_SeqScan(t *testing.T) {
+	t.Parallel()
 	node, cost, err := ParsePlanTopNode(seqScanPlan)
 	require.NoError(t,
 		err)
@@ -74,6 +80,7 @@ func TestParsePlanTopNode_SeqScan(t *testing.T) {
 }
 
 func TestParsePlanTopNode_BitmapHeap(t *testing.T) {
+	t.Parallel()
 	node, _, err := ParsePlanTopNode(bitmapHeapPlan)
 	assert.False(t, err !=
 		nil ||
@@ -82,6 +89,7 @@ func TestParsePlanTopNode_BitmapHeap(t *testing.T) {
 }
 
 func TestParsePlanTopNode_Malformed(t *testing.T) {
+	t.Parallel()
 	if _, _, err := ParsePlanTopNode([]byte("garbage")); err == nil {
 		assert.Fail(t,
 
@@ -95,6 +103,7 @@ func TestParsePlanTopNode_Malformed(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_FirstRunCapturesBaseline(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	s.nextExplain = indexScanPlan
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
@@ -115,6 +124,7 @@ func TestPlanDriftMonitor_FirstRunCapturesBaseline(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_NodeTypeChangeDetected(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
 		Queries: []WatchedQuery{{Name: "q1", SQL: "SELECT 1"}},
@@ -138,6 +148,7 @@ func TestPlanDriftMonitor_NodeTypeChangeDetected(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_CostChangeBeyondTolerance(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
 		Queries: []WatchedQuery{{Name: "q1", SQL: "SELECT 1"}},
@@ -152,6 +163,7 @@ func TestPlanDriftMonitor_CostChangeBeyondTolerance(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_CostChangeWithinTolerance(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
 		Queries: []WatchedQuery{{Name: "q1", SQL: "SELECT 1"}},
@@ -166,6 +178,7 @@ func TestPlanDriftMonitor_CostChangeWithinTolerance(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_SamePlanNoDrift(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
 		Queries: []WatchedQuery{{Name: "q1", SQL: "SELECT 1"}},
@@ -179,6 +192,7 @@ func TestPlanDriftMonitor_SamePlanNoDrift(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_ExplainErrorContinues(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	s.explainErr = errors.New("boom")
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
@@ -194,6 +208,7 @@ func TestPlanDriftMonitor_ExplainErrorContinues(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_LockNotAcquired(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	s.nextExplain = indexScanPlan
 	locker := &fakeLocker{acquireOK: false}
@@ -207,6 +222,7 @@ func TestPlanDriftMonitor_LockNotAcquired(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_RunExitsOnCancel(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	s := newFakePlanStore()
@@ -218,7 +234,7 @@ func TestPlanDriftMonitor_RunExitsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		m.Run(ctx)
+		m.Job().Run(ctx)
 		close(done)
 	})
 	time.Sleep(30 * time.Millisecond)

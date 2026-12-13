@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,11 +13,14 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestProject_ConcurrentCreationSameOrg verifies that concurrent project
@@ -27,11 +31,11 @@ func TestProject_ConcurrentCreationSameOrg(t *testing.T) {
 
 	var createCount atomic.Int32
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+		ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 			createCount.Add(1)
 			p.CreatedAt = time.Now()
 			p.UpdatedAt = time.Now()
-			return nil
+			return false, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -41,7 +45,7 @@ func TestProject_ConcurrentCreationSameOrg(t *testing.T) {
 	for i := range goroutines {
 		n := i
 		wg.Go(func() {
-			body := fmt.Sprintf(`{"id":"proj-%d","org_id":"org-race","name":"Project %d"}`, n, n)
+			body := fmt.Sprintf(`{"org_id":"org-race","name":"Project %d"}`, n)
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 			assert.False(
@@ -61,42 +65,68 @@ func TestProject_ConcurrentCreationSameOrg(t *testing.T) {
 	// Without txPool, all creates should succeed since there is no lock contention.
 }
 
-// TestProject_OrgLimitEnforcement verifies that the billing enforcer's
-// project limit check is invoked during project creation.
+// recordingProjectLimit records the orgs it is asked about and rejects with err.
+type recordingProjectLimit struct {
+	orgs []string
+	err  error
+}
+
+func (r *recordingProjectLimit) CheckProjectCreate(_ context.Context, orgID string) error {
+	r.orgs = append(r.orgs, orgID)
+	return r.err
+}
+
+// TestProject_OrgLimitEnforcement verifies that the project create limit seam
+// is consulted with the target org and that its rejection blocks the insert.
 func TestProject_OrgLimitEnforcement(t *testing.T) {
 	t.Parallel()
 
-	// limitChecked tracks whether the billing enforcer was invoked.
-	enforcer := &mockBillingEnforcer{
-		activeProjectOrgMap: map[string]string{"proj-existing": "org-limited"},
-	}
+	createCalls := 0
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+		// The store runs the limit check under the organization's creation lock
+		// and writes nothing when it refuses.
+		ProvisionProjectFunc: func(ctx context.Context, p *domain.Project, admit func(context.Context) error) (bool, error) {
+			if err := admit(ctx); err != nil {
+				return false, err
+			}
+			createCalls++
 			p.CreatedAt = time.Now()
 			p.UpdatedAt = time.Now()
-			return nil
-		},
-		ListProjectsByOrgFunc: func(_ context.Context, _ string) ([]domain.Project, error) {
-			return nil, nil
+			return false, nil
 		},
 	}
-
-	// The mockBillingEnforcer.CheckProjectLimit always returns nil, so the
-	// create will succeed. We wrap the store to detect whether the limit
-	// path is exercised at all by verifying the create is called.
-	srv := newUsageTestServerFull(t, usageTestServerOpts{
-		enforcer: enforcer,
-		store:    ms,
+	limit := &recordingProjectLimit{}
+	srv := NewServer(ServerDeps{
+		Config: &config.Config{
+			InternalSecret:      "test-secret-value",
+			MaxBulkTriggerItems: 500,
+			JWTSigningKey:       testJWTSigningKey,
+		},
+		Store:        ms,
+		Queue:        &mockQueue{},
+		ProjectLimit: limit,
 	})
+	closeOnCleanup(t, srv)
 
-	body := `{"id":"proj-new","org_id":"org-limited","name":"Second Project"}`
+	body := `{"org_id":"org-limited","name":"Second Project"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
-	require.Equal(t, http.StatusCreated,
+	require.Equal(t, http.StatusCreated, w.Code)
+	require.Equal(t, []string{"org-limited"}, limit.orgs)
+	require.Equal(t, 1, createCalls)
 
-		w.Code)
+	limit.err = huma.Error402PaymentRequired("project limit reached")
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"org_id":"org-limited","name":"Third"}`))
+	require.Equal(t, http.StatusPaymentRequired, w.Code)
+	require.Equal(t, 1, createCalls, "a rejected create must write nothing")
 
-	// With the default mock enforcer (no limit), creation should succeed.
+	limit.err = errors.New("limit store unavailable")
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", `{"org_id":"org-limited","name":"Fourth"}`))
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.NotContains(t, w.Body.String(), "limit store unavailable", "seam internals must not reach the client")
+	require.Equal(t, 1, createCalls)
 }
 
 // TestProject_NameInjection verifies that SQL and HTML injection in project
@@ -121,17 +151,16 @@ func TestProject_NameInjection(t *testing.T) {
 			t.Parallel()
 			var storedName string
 			ms := &APIStoreMock{
-				CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+				ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 					storedName = p.Name
 					p.CreatedAt = time.Now()
 					p.UpdatedAt = time.Now()
-					return nil
+					return false, nil
 				},
 			}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-			bodyBytes, _ := json.Marshal(map[string]string{
-				"id":     "proj-inj",
+			bodyBytes := mustJSONBytes(t, map[string]string{
 				"org_id": "org-inj",
 				"name":   name,
 			})
@@ -151,19 +180,19 @@ func TestProject_NameInjection(t *testing.T) {
 	}
 }
 
-// TestProject_SlugCollision verifies behavior when the store returns a
+// TestProject_SlugCollision_PROJ003 verifies behavior when the store returns a
 // duplicate error on project creation.
-func TestProject_SlugCollision(t *testing.T) {
+func TestProject_SlugCollision_PROJ003(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
-			return fmt.Errorf("duplicate key value violates unique constraint")
+		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
+			return false, errors.New("duplicate key value violates unique constraint")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-dup","org_id":"org-1","name":"Duplicate"}`
+	body := `{"org_id":"org-1","name":"Duplicate"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.NotEqual(t, http.StatusCreated,
@@ -192,7 +221,7 @@ func TestProject_QuotaManipulation(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	// Try to access settings for a different project.
-	req := httptest.NewRequest(http.MethodGet, "/v1/projects/proj-OTHER/settings", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects/proj-OTHER/settings", nil)
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 	req.Header.Set("Content-Type", "application/json")
 
@@ -203,13 +232,14 @@ func TestProject_QuotaManipulation(t *testing.T) {
 		w.Code)
 }
 
-// TestProject_SettingsUnknownField verifies that launch-inactive settings fields
+// TestProject_SettingsUnknownField_PROJ018 verifies that launch-inactive settings fields
 // are handled without panicking.
-func TestProject_SettingsUnknownField(t *testing.T) {
+func TestProject_SettingsUnknownField_PROJ018(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{ID: id, OrgID: "org-1", Name: "Test"}, nil
 		},
 	}
@@ -229,7 +259,8 @@ func TestProject_SettingsArbitraryJSON(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+		GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+			id := tenant.ProjectID()
 			return &domain.Project{ID: id, OrgID: "org-1", Name: "Test"}, nil
 		},
 	}
@@ -252,7 +283,8 @@ func TestProject_DeleteWithActiveResources(t *testing.T) {
 
 	var deletedID string
 	ms := &APIStoreMock{
-		DeleteProjectFunc: func(_ context.Context, id string) error {
+		DeleteProjectFunc: func(_ context.Context, tenant store.ProjectScope) error {
+			id := tenant.ProjectID()
 			deletedID = id
 			return nil
 		},
@@ -283,16 +315,15 @@ func FuzzProjectName(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, name string) {
 		ms := &APIStoreMock{
-			CreateProjectFunc: func(_ context.Context, p *domain.Project) error {
+			ProvisionProjectFunc: func(_ context.Context, p *domain.Project, _ func(context.Context) error) (bool, error) {
 				p.CreatedAt = time.Now()
 				p.UpdatedAt = time.Now()
-				return nil
+				return false, nil
 			},
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 		bodyBytes, err := json.Marshal(map[string]string{
-			"id":     "proj-fuzz",
 			"org_id": "org-fuzz",
 			"name":   name,
 		})
@@ -324,7 +355,8 @@ func FuzzProjectSettings(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, settings string) {
 		ms := &APIStoreMock{
-			GetProjectFunc: func(_ context.Context, id string) (*domain.Project, error) {
+			GetProjectFunc: func(_ context.Context, tenant store.ProjectScope) (*domain.Project, error) {
+				id := tenant.ProjectID()
 				return &domain.Project{ID: id, OrgID: "org-1", Name: "Test"}, nil
 			},
 		}

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type workflowStepRunScanFunc func(dest ...any) error
@@ -27,20 +27,20 @@ func fillWorkflowStepRunDest(dest []any, id string, createdAt time.Time) {
 	startedAt := createdAt.Add(time.Second)
 	finishedAt := createdAt.Add(2 * time.Second)
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "workflow-run-1"
-	*(dest[2].(*string)) = "workflow-step-1"
-	*(dest[3].(*string)) = "step-a"
-	*(dest[4].(**string)) = &jobRunID
-	*(dest[5].(*domain.StepRunStatus)) = domain.StepCompleted
-	*(dest[6].(*int)) = 2
-	*(dest[7].(*int)) = 3
-	*(dest[8].(*[]byte)) = []byte(`{"ok":true}`)
-	*(dest[9].(**string)) = &stepRunError
-	*(dest[10].(**time.Time)) = &startedAt
-	*(dest[11].(**time.Time)) = &finishedAt
-	*(dest[12].(*int)) = 4
-	*(dest[13].(*time.Time)) = createdAt
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "workflow-run-1"
+	*mustBe[*string](dest[2]) = "workflow-step-1"
+	*mustBe[*string](dest[3]) = "step-a"
+	*mustBe[**string](dest[4]) = &jobRunID
+	*mustBe[*domain.StepRunStatus](dest[5]) = domain.StepCompleted
+	*mustBe[*int](dest[6]) = 2
+	*mustBe[*int](dest[7]) = 3
+	*mustBe[*[]byte](dest[8]) = []byte(`{"ok":true}`)
+	*mustBe[**string](dest[9]) = &stepRunError
+	*mustBe[**time.Time](dest[10]) = &startedAt
+	*mustBe[**time.Time](dest[11]) = &finishedAt
+	*mustBe[*int](dest[12]) = 4
+	*mustBe[*time.Time](dest[13]) = createdAt
 }
 
 func TestCreateWorkflowStepRun(t *testing.T) {
@@ -56,7 +56,7 @@ func TestCreateWorkflowStepRun(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO workflow_step_runs")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
+					*mustBe[*time.Time](dest[0]) = createdAt
 					return nil
 				}}
 			},
@@ -74,7 +74,8 @@ func TestCreateWorkflowStepRun(t *testing.T) {
 		require.Equal(t, domain.StepPending, stepRun.Status)
 		require.Equal(t, 1, stepRun.Attempt)
 		require.Equal(t, createdAt, stepRun.CreatedAt)
-		require.Len(t, insertArgs, 13)
+		require.Len(t, insertArgs, 14)
+		require.Equal(t, false, insertArgs[13], "a new step has not been counted for its dependents")
 		require.Equal(t, stepRun.ID, insertArgs[0])
 		require.Equal(t, domain.StepPending, insertArgs[5])
 		require.Nil(t, insertArgs[4])
@@ -177,13 +178,13 @@ func TestWorkflowStepRunLookupsAndScan(t *testing.T) {
 
 		createdAt := time.Now().UTC()
 		got, err := scanWorkflowStepRun(workflowStepRunScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "step-run-1"
-			*(dest[1].(*string)) = "workflow-run-1"
-			*(dest[2].(*string)) = "workflow-step-1"
-			*(dest[3].(*string)) = "step-a"
-			*(dest[5].(*domain.StepRunStatus)) = domain.StepPending
-			*(dest[12].(*int)) = 1
-			*(dest[13].(*time.Time)) = createdAt
+			*mustBe[*string](dest[0]) = "step-run-1"
+			*mustBe[*string](dest[1]) = "workflow-run-1"
+			*mustBe[*string](dest[2]) = "workflow-step-1"
+			*mustBe[*string](dest[3]) = "step-a"
+			*mustBe[*domain.StepRunStatus](dest[5]) = domain.StepPending
+			*mustBe[*int](dest[12]) = 1
+			*mustBe[*time.Time](dest[13]) = createdAt
 			return nil
 		}))
 		require.NoError(t, err)
@@ -245,7 +246,7 @@ func TestWorkflowStepRunLists(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListStepRunsByWorkflowRun(context.Background(), "workflow-run-1", 25, &cursor)
+		got, err := New(db).ListStepRunsByWorkflowRun(context.Background(), "workflow-run-1", 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})
@@ -324,13 +325,13 @@ func TestWorkflowStepRunLists(t *testing.T) {
 				require.Equal(t, []any{"workflow-run-1"}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-a"
-						*(dest[1].(*string)) = string(domain.StepRunning)
+						*mustBe[*string](dest[0]) = "step-a"
+						*mustBe[*string](dest[1]) = string(domain.StepRunning)
 						return nil
 					},
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-b"
-						*(dest[1].(*string)) = string(domain.StepCompleted)
+						*mustBe[*string](dest[0]) = "step-b"
+						*mustBe[*string](dest[1]) = string(domain.StepCompleted)
 						return nil
 					},
 				}}, nil
@@ -359,8 +360,8 @@ func TestUpdateStepRunStatus(t *testing.T) {
 				capturedSQL = sql
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
-					*(dest[1].(*bool)) = true
+					*mustBe[*bool](dest[0]) = true
+					*mustBe[*bool](dest[1]) = true
 					return nil
 				}}
 			},
@@ -402,8 +403,8 @@ func TestUpdateStepRunStatus(t *testing.T) {
 			{
 				name: "missing",
 				scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = false
-					*(dest[1].(*bool)) = false
+					*mustBe[*bool](dest[0]) = false
+					*mustBe[*bool](dest[1]) = false
 					return nil
 				},
 				wantIs: ErrWorkflowStepRunNotFound,
@@ -450,8 +451,8 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 				capturedSQL = sql
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
-					*(dest[1].(*bool)) = true
+					*mustBe[*bool](dest[0]) = true
+					*mustBe[*bool](dest[1]) = true
 					return nil
 				}}
 			},
@@ -494,8 +495,8 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 					require.Contains(t, sql, "status = $3")
 					require.Equal(t, []any{tc.to, "step-run-1", tc.from}, args[:3])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = tc.found
-						*(dest[1].(*bool)) = tc.updated
+						*mustBe[*bool](dest[0]) = tc.found
+						*mustBe[*bool](dest[1]) = tc.updated
 						return nil
 					}}
 				},
@@ -513,96 +514,6 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 
 func TestStepDependencyAndOutputQueries(t *testing.T) {
 	t.Parallel()
-
-	t.Run("increment deps scans json payloads", func(t *testing.T) {
-		t.Parallel()
-
-		jobID := "job-1"
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "UPDATE workflow_step_runs")
-				require.Equal(t, []any{"workflow-run-1", "step-a"}, args)
-				return &mockRows{scanFns: []func(dest ...any) error{
-					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-run-b"
-						*(dest[1].(*string)) = "step-b"
-						*(dest[2].(*int)) = 1
-						*(dest[3].(*int)) = 2
-						*(dest[4].(**string)) = &jobID
-						*(dest[5].(*[]byte)) = []byte(`{"if":true}`)
-						*(dest[6].(*[]byte)) = []byte(`{"input":1}`)
-						*(dest[7].(*string)) = "workflow-run-1"
-						return nil
-					},
-				}}, nil
-			},
-		}
-
-		got, err := New(db).IncrementStepDeps(context.Background(), "workflow-run-1", "step-a")
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		require.Equal(t, "step-run-b", got[0].StepRunID)
-		require.Equal(t, &jobID, got[0].JobID)
-		require.JSONEq(t, `{"if":true}`, string(got[0].Condition))
-		require.JSONEq(t, `{"input":1}`, string(got[0].Payload))
-	})
-
-	t.Run("increment deps batch returns nil for empty completed refs", func(t *testing.T) {
-		t.Parallel()
-
-		got, err := New(&mockDBTX{}).IncrementStepDepsBatch(context.Background(), "workflow-run-1", nil)
-		require.NoError(t, err)
-		require.Nil(t, got)
-	})
-
-	t.Run("increment deps batch scans results and wraps query errors", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("scans result", func(t *testing.T) {
-			t.Parallel()
-
-			rowErr := errors.New("rows failed")
-			db := &mockDBTX{
-				queryFn: func(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
-					require.Equal(t, []any{"workflow-run-1", []string{"step-a", "step-b"}}, args)
-					return &mockRows{
-						scanFns: []func(dest ...any) error{
-							func(dest ...any) error {
-								*(dest[0].(*string)) = "step-run-c"
-								*(dest[1].(*string)) = "step-c"
-								*(dest[2].(*int)) = 2
-								*(dest[3].(*int)) = 2
-								*(dest[5].(*[]byte)) = []byte(`{"if":true}`)
-								*(dest[6].(*[]byte)) = []byte(`{"input":2}`)
-								*(dest[7].(*string)) = "workflow-run-1"
-								return nil
-							},
-						},
-						err: rowErr,
-					}, nil
-				},
-			}
-
-			_, err := New(db).IncrementStepDepsBatch(context.Background(), "workflow-run-1", []string{"step-a", "step-b"})
-			require.ErrorContains(t, err, "increment step deps batch rows")
-			require.ErrorIs(t, err, rowErr)
-		})
-
-		t.Run("query error", func(t *testing.T) {
-			t.Parallel()
-
-			queryErr := errors.New("query failed")
-			db := &mockDBTX{
-				queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-					return nil, queryErr
-				},
-			}
-
-			_, err := New(db).IncrementStepDepsBatch(context.Background(), "workflow-run-1", []string{"step-a"})
-			require.ErrorContains(t, err, "increment step deps batch")
-			require.ErrorIs(t, err, queryErr)
-		})
-	})
 
 	t.Run("increment attempt checks affected rows", func(t *testing.T) {
 		t.Parallel()
@@ -646,12 +557,12 @@ func TestStepDependencyAndOutputQueries(t *testing.T) {
 				require.Equal(t, []any{"workflow-run-1", []string{"step-a", "step-b"}}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-a"
-						*(dest[1].(*[]byte)) = []byte(`{"ok":true}`)
+						*mustBe[*string](dest[0]) = "step-a"
+						*mustBe[*[]byte](dest[1]) = []byte(`{"ok":true}`)
 						return nil
 					},
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-b"
+						*mustBe[*string](dest[0]) = "step-b"
 						return nil
 					},
 				}}, nil
@@ -677,11 +588,11 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 				require.Equal(t, []any{"workflow-run-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					if strings.Contains(sql, "array_agg") {
-						*(dest[0].(*int)) = 2
-						*(dest[1].(*[]string)) = []string{"step-a", "step-c"}
+						*mustBe[*int](dest[0]) = 2
+						*mustBe[*[]string](dest[1]) = []string{"step-a", "step-c"}
 						return nil
 					}
-					*(dest[0].(*int)) = 5
+					*mustBe[*int](dest[0]) = 5
 					return nil
 				}}
 			},
@@ -703,25 +614,25 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-				if strings.Contains(sql, "job_run_read_state") {
+				if strings.Contains(sql, "JOIN runs jr") {
 					return &mockRows{scanFns: []func(dest ...any) error{
 						func(dest ...any) error {
-							*(dest[0].(*string)) = "step-run-1"
-							*(dest[1].(*string)) = "step-a"
-							*(dest[2].(*string)) = "workflow-run-1"
-							*(dest[3].(*string)) = "job-run-1"
-							*(dest[4].(*domain.RunStatus)) = domain.StatusCompleted
+							*mustBe[*string](dest[0]) = "step-run-1"
+							*mustBe[*string](dest[1]) = "step-a"
+							*mustBe[*string](dest[2]) = "workflow-run-1"
+							*mustBe[*string](dest[3]) = "job-run-1"
+							*mustBe[*domain.RunStateName](dest[4]) = domain.RunStateCompleted
 							return nil
 						},
 					}}, nil
 				}
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-a"
+						*mustBe[*string](dest[0]) = "step-a"
 						return nil
 					},
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-b"
+						*mustBe[*string](dest[0]) = "step-b"
 						return nil
 					},
 				}}, nil
@@ -740,7 +651,7 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 			StepRef:       "step-a",
 			WorkflowRunID: "workflow-run-1",
 			JobRunID:      "job-run-1",
-			JobStatus:     domain.StatusCompleted,
+			JobStatus:     domain.RunStateCompleted,
 		}}, orphaned)
 	})
 
@@ -798,7 +709,7 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 							if tc.scanErr != nil {
 								return tc.scanErr
 							}
-							*(dest[0].(*string)) = tc.action
+							*mustBe[*string](dest[0]) = tc.action
 							return nil
 						}}
 					},

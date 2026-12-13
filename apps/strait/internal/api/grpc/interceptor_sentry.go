@@ -16,7 +16,6 @@ import (
 )
 
 type grpcSentryMetadata struct {
-	edition string
 	mode    string
 	region  string
 	version string
@@ -77,7 +76,8 @@ func addGRPCSentryBreadcrumb(ctx context.Context, method string, stream bool, er
 
 type sentryServerStream struct {
 	grpc.ServerStream
-	ctx context.Context
+
+	ctx context.Context //nolint:containedctx // grpc.ServerStream hands its context out through Context.
 }
 
 func (s *sentryServerStream) Context() context.Context {
@@ -101,7 +101,6 @@ func configureGRPCSentryScope(ctx context.Context, meta grpcSentryMetadata, tags
 		telemetry.ApplySentryTags(scope, sentryGRPCContextTags(ctx, tags))
 		if meta.hasRequiredTags() {
 			telemetry.ApplySentryRuntimeScope(scope, telemetry.SentryRuntime{
-				Edition:   meta.edition,
 				Subsystem: telemetry.SubsystemGRPC,
 				Mode:      meta.mode,
 				Region:    meta.region,
@@ -112,17 +111,17 @@ func configureGRPCSentryScope(ctx context.Context, meta grpcSentryMetadata, tags
 			scope.SetUser(sentry.User{
 				ID: "apikey:" + apiKeyID,
 				Data: map[string]string{
-					"actor_type": "api_key",
-					"project_id": grpcProjectIDFromContext(ctx),
+					"actor_type":   "api_key",
+					fieldProjectID: grpcProjectIDFromContext(ctx),
 				},
 			})
 		}
 		scope.SetContext("grpc.request", sentry.Context{
 			"service":        tags[telemetry.TagService],
 			"rpc":            tags[telemetry.TagRPC],
-			"project_id":     grpcProjectIDFromContext(ctx),
+			fieldProjectID:   grpcProjectIDFromContext(ctx),
 			"api_key_id":     grpcAPIKeyIDFromContext(ctx),
-			"worker_id":      tags[telemetry.TagWorkerID],
+			fieldWorkerID:    tags[telemetry.TagWorkerID],
 			"environment_id": grpcEnvironmentIDFromContext(ctx),
 		})
 	})
@@ -235,7 +234,7 @@ func grpcEnvironmentIDFromContext(ctx context.Context) string {
 	return v
 }
 
-func grpcOTelTraceIDs(ctx context.Context) (string, string) {
+func grpcOTelTraceIDs(ctx context.Context) (traceHex, spanHex string) {
 	sc := trace.SpanContextFromContext(ctx)
 	if !sc.IsValid() {
 		return "", ""
@@ -256,7 +255,7 @@ func grpcPanicError(panicValue any) error {
 }
 
 func (m grpcSentryMetadata) hasRequiredTags() bool {
-	return m.edition != "" || m.mode != "" || m.region != "" || m.version != ""
+	return m.mode != "" || m.region != "" || m.version != ""
 }
 
 func grpcServiceName(fullMethod string) string {

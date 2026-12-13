@@ -51,10 +51,7 @@ func (s *Stack) DatabaseOutage(ctx context.Context, down time.Duration) (OutageS
 		}
 		return stats, fmt.Errorf("close stack database connections: %w", err)
 	}
-	select {
-	case <-ctx.Done():
-	case <-time.After(down - time.Since(start)):
-	}
+	_ = sleepCtx(ctx, down-time.Since(start))
 	if err := reopen(); err != nil {
 		return stats, err
 	}

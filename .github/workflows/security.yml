@@ -1,107 +1,74 @@
 name: Security
 
 on:
-  push:
-    paths:
-      - "apps/strait/**"
-      - ".github/workflows/security.yml"
-      - ".github/actions/setup-go/**"
+  workflow_call:
   workflow_dispatch:
+    inputs:
+      freshness:
+        description: Check Go and every module against their latest releases
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: security-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  govulncheck:
+  freshness:
+    # A run of this workflow by hand only, so that a release published elsewhere
+    # never fails a push. A called run has no such input, and the event name
+    # would be the caller's: a manual run of CI would start this job.
+    if: ${{ inputs.freshness }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      GOVULNCHECK_VERSION: v1.1.4
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
-      - name: Cache govulncheck binary
-        id: cache-govulncheck
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/go/bin/govulncheck
-          key: govulncheck-${{ runner.os }}-${{ env.GOVULNCHECK_VERSION }}
-
-      - name: Install govulncheck
-        if: steps.cache-govulncheck.outputs.cache-hit != 'true'
-        run: go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
-
-      - name: Run govulncheck
+      - name: Check Go and every module against their latest releases
         working-directory: apps/strait
-        run: govulncheck ./...
+        run: make freshness
 
-  license-check:
+  security:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
+      GOVULNCHECK_VERSION: v1.11.0
       GO_LICENSES_VERSION: v2.0.1
-      GO_LICENSES_CACHE_VERSION: go1.26.11
+      GOSEC_VERSION: v2.30.0
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-go
+      - uses: $/.github/actions/setup-go
 
-      - name: Cache go-licenses binary
-        id: cache-go-licenses
+      - name: Cache the security tools
+        id: tools
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/go/bin/go-licenses
-          key: go-licenses-${{ runner.os }}-${{ env.GO_LICENSES_VERSION }}-${{ env.GO_LICENSES_CACHE_VERSION }}
+          path: |
+            ~/go/bin/govulncheck
+            ~/go/bin/go-licenses
+            ~/go/bin/gosec
+          # The Go release is part of the key: a tool built by another one must
+          # not be reused.
+          key: security-tools-${{ runner.os }}-go1.27.5-${{ env.GOVULNCHECK_VERSION }}-${{ env.GO_LICENSES_VERSION }}-${{ env.GOSEC_VERSION }}
 
-      - name: Install go-licenses
-        if: steps.cache-go-licenses.outputs.cache-hit != 'true'
-        run: go install github.com/google/go-licenses/v2@${{ env.GO_LICENSES_VERSION }}
+      - name: Install the security tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
+          go install github.com/google/go-licenses/v2@${{ env.GO_LICENSES_VERSION }}
+          go install github.com/securego/gosec/v2/cmd/gosec@${{ env.GOSEC_VERSION }}
 
-      - name: Check licenses
+      # govulncheck, the license check (MIT, BSD, ISC, Apache-2.0 only) and gosec.
+      - name: Run govulncheck, the license check and gosec
         working-directory: apps/strait
-        run: >-
-          go-licenses check ./...
-          --disallowed_types=restricted,reciprocal
-          --ignore=strait
-          --ignore=github.com/hashicorp/go-cleanhttp
-          --ignore=github.com/in-toto/attestation
-          --ignore=github.com/in-toto/in-toto-golang
-          --ignore=github.com/segmentio/asm
-
-  gosec:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      GOSEC_VERSION: v2.25.0
-      GOSEC_CACHE_VERSION: go1.26.11
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup-go
-
-      - name: Cache gosec binary
-        id: cache-gosec
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/go/bin/gosec
-          key: gosec-${{ runner.os }}-${{ env.GOSEC_VERSION }}-${{ env.GOSEC_CACHE_VERSION }}
-
-      - name: Install gosec
-        if: steps.cache-gosec.outputs.cache-hit != 'true'
-        run: go install github.com/securego/gosec/v2/cmd/gosec@${{ env.GOSEC_VERSION }}
-
-      - name: Run gosec
-        working-directory: apps/strait
-        run: gosec -exclude=G101,G104,G115,G117,G118,G204,G304,G404,G703,G704,G706 -exclude-dir=internal/api/grpc/proto ./...
+        run: |
+          ../../.github/scripts/parallel.sh \
+            "govulncheck=govulncheck ./..." \
+            "licenses=./scripts/check-licenses.sh" \
+            "gosec=gosec -exclude=G101,G104,G115,G117,G118,G204,G304,G404,G703,G704,G706 -exclude-dir=internal/api/grpc/proto ./..."

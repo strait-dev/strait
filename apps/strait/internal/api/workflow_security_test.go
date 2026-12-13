@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,13 +11,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // TestWorkflow_VersionPublishConcurrent fires concurrent workflow update
@@ -110,7 +111,6 @@ func TestWorkflow_StepApprovalWithoutPermission(t *testing.T) {
 func TestWorkflow_CancelRunningWorkflow(t *testing.T) {
 	t.Parallel()
 
-	var stepsCanceled, jobsCanceled bool
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
@@ -119,31 +119,20 @@ func TestWorkflow_CancelRunningWorkflow(t *testing.T) {
 				Status:    domain.WfStatusRunning,
 			}, nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
-			return nil
-		},
-		CancelNonTerminalStepRunsFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
-			stepsCanceled = true
-			return 3, nil
-		},
-		CancelJobRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
-			jobsCanceled = true
-			return 2, nil
-		},
-		CancelEventTriggersByWorkflowRunFunc: func(_ context.Context, _ string) (int64, error) {
-			return 0, nil
+	}
+	var ended []string
+	callback := &mockWorkflowTrigger{
+		endRunsFn: func(_ context.Context, _ store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+			assert.Equal(t, domain.WfStatusCanceled, end.Status)
+			ended = ids
+			return ids, nil
 		},
 	}
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, &mockPublisher{}, nil)
+	srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, &mockPublisher{}, callback, nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/workflow-runs/wr-active", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code,
-	)
-	require.True(
-		t, stepsCanceled)
-	require.True(
-		t, jobsCanceled)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, []string{"wr-active"}, ended)
 }
 
 // TestWorkflow_TriggerDisabledWorkflow verifies that triggering a disabled
@@ -173,9 +162,9 @@ func TestWorkflow_TriggerDisabledWorkflow(t *testing.T) {
 			String(), "disabled")
 }
 
-// TestWorkflow_StepOverrideInjection verifies that a step_ref with malicious
+// TestWorkflow_StepOverrideInjection_PIPE064 verifies that a step_ref with malicious
 // characters is handled safely by the create workflow endpoint.
-func TestWorkflow_StepOverrideInjection(t *testing.T) {
+func TestWorkflow_StepOverrideInjection_PIPE064(t *testing.T) {
 	t.Parallel()
 
 	malicious := []string{
@@ -246,9 +235,9 @@ func TestWorkflow_PayloadSchemaBypass(t *testing.T) {
 	}
 }
 
-// TestWorkflow_ConcurrentApprovalDecision fires concurrent approve requests for
+// TestWorkflow_ConcurrentApprovalDecision_PIPE117 fires concurrent approve requests for
 // the same step to verify at most one succeeds.
-func TestWorkflow_ConcurrentApprovalDecision(t *testing.T) {
+func TestWorkflow_ConcurrentApprovalDecision_PIPE117(t *testing.T) {
 	t.Parallel()
 
 	var approveCount atomic.Int64
@@ -271,7 +260,7 @@ func TestWorkflow_ConcurrentApprovalDecision(t *testing.T) {
 		approveStepFn: func(_ context.Context, _, _, _ string) error {
 			count := approveCount.Add(1)
 			if count > 1 {
-				return fmt.Errorf("step already approved")
+				return errors.New("step already approved")
 			}
 			return nil
 		},

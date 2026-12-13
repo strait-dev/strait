@@ -21,6 +21,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/testutil"
 )
 
 // ChaosScenario defines a single chaos test.
@@ -98,6 +100,14 @@ type ChaosMeasurements struct {
 	LeaderRecovery        time.Duration `json:"leader_recovery,omitempty"`
 	LeaderRecovered       bool          `json:"leader_recovered,omitempty"`
 	LocksHeldAtExhaustion int64         `json:"locks_held_at_exhaustion,omitempty"`
+	// Disk numbers describe the full Postgres disk (disk_full).
+	// DiskFullError is the first write refused for lack of space, and the
+	// corruption check reads every table and index afterwards.
+	DiskFilledBytes   int64  `json:"disk_filled_bytes,omitempty"`
+	DiskFullError     string `json:"disk_full_error,omitempty"`
+	CorruptionChecked bool   `json:"corruption_checked,omitempty"`
+	CorruptionError   string `json:"corruption_error,omitempty"`
+	EngineRestarts    int64  `json:"engine_restarts,omitempty"`
 }
 
 // ChaosEngine runs chaos scenarios during background production load.
@@ -170,7 +180,7 @@ func runEventFloodEventsFromEnv() int64 {
 }
 
 var listDockerContainerNames = func() ([]string, error) {
-	out, err := exec.Command("docker", "ps", "--format", "{{.Names}}").Output() //nolint:gosec // arguments are fixed
+	out, err := exec.Command("docker", "ps", "--format", "{{.Names}}").Output()
 	if err != nil {
 		return nil, fmt.Errorf("docker ps failed: %w", err)
 	}
@@ -179,7 +189,7 @@ var listDockerContainerNames = func() ([]string, error) {
 
 func splitDockerNames(out string) []string {
 	var names []string
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		name := strings.TrimSpace(line)
 		if name != "" {
 			names = append(names, name)
@@ -236,18 +246,6 @@ func runEventFloodCleanupContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 20*time.Minute)
 }
 
-func (ce *ChaosEngine) findPostgresContainer() (string, error) {
-	return findContainer("postgres")
-}
-
-func (ce *ChaosEngine) findRedisContainer() (string, error) {
-	return findContainer("redis")
-}
-
-func (ce *ChaosEngine) findStraitContainer() (string, error) {
-	return findContainer("strait")
-}
-
 // AllChaosScenarios returns the defined chaos scenarios.
 func AllChaosScenarios() []ChaosScenario {
 	return []ChaosScenario{
@@ -256,6 +254,7 @@ func AllChaosScenarios() []ChaosScenario {
 		{Name: "redis_total_failure", Description: "SIGKILL Redis, 2 min downtime. Expect: 0 lost jobs, SSE resumes <10s after recovery"},
 		{Name: "connection_pool_exhaustion", Description: "Hold every Postgres connection slot for 30s. Expect: backpressure, no crash, recovery <30s"},
 		{Name: "run_event_flood", Description: "Insert 10M run events in one statement (write volume, not a full disk). Expect: runs keep completing, the insert lands whole or not at all"},
+		{Name: "disk_full", Description: "Fill the Postgres data disk for 60s. Expect: writes refused, no crash, no corruption, recovery <30s"},
 		{Name: "clock_skew", Description: "Jump clock 24h forward. Expect: no incorrect cron/budget/retention behavior"},
 		{Name: "cascading_failure", Description: "Redis dies + 10x spike + worker restart simultaneously. Expect: recovery <10min, 0 data loss"},
 		{Name: "advisory_lock_hold", Description: "Hold the reaper leader lock past two cycles, kill the holder, then exhaust the lock table. Expect: no deadlock, leader back <45s, 0 lost"},
@@ -395,6 +394,18 @@ func (ce *ChaosEngine) RunScenario(ctx context.Context, scenario ChaosScenario) 
 	return result
 }
 
+func (ce *ChaosEngine) findPostgresContainer() (string, error) {
+	return findContainer("postgres")
+}
+
+func (ce *ChaosEngine) findRedisContainer() (string, error) {
+	return findContainer("redis")
+}
+
+func (ce *ChaosEngine) findStraitContainer() (string, error) {
+	return findContainer("strait")
+}
+
 func (ce *ChaosEngine) runChaosAction(ctx context.Context, name string) error {
 	switch name {
 	case "worker_sigkill":
@@ -407,6 +418,8 @@ func (ce *ChaosEngine) runChaosAction(ctx context.Context, name string) error {
 		return ce.chaosPoolExhaustion(ctx)
 	case "run_event_flood":
 		return ce.chaosRunEventFlood(ctx)
+	case "disk_full":
+		return ce.chaosDiskFull(ctx)
 	case "clock_skew":
 		return ce.chaosClockSkew(ctx)
 	case "cascading_failure":
@@ -663,7 +676,7 @@ const maxPoolExhaustionConns = 1000
 
 func (ce *ChaosEngine) chaosPoolExhaustion(ctx context.Context) error {
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available")
+		return errors.New("no database pool available")
 	}
 	dsn := ce.harness.Config.DatabaseURL
 
@@ -744,14 +757,14 @@ func randomSuffix() (string, error) {
 
 func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available")
+		return errors.New("no database pool available")
 	}
 
 	suffix, err := randomSuffix()
 	if err != nil {
 		return err
 	}
-	floodRunID := "loadtest-flood-" + suffix
+	floodRunID := testutil.ID("loadtest-flood-" + suffix)
 	events := ce.runEventFloodEvents
 	if events <= 0 {
 		events = defaultRunEventFloodEvents
@@ -759,10 +772,10 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 
 	ce.markFaultStart()
 	tag, err := ce.harness.Pool.Exec(ctx, `
-		INSERT INTO job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)
+		INSERT INTO runs (id, definition_id, project_id, state, payload, triggered_by, created_at)
 		SELECT $3, id, project_id, 'completed', '{}'::jsonb, 'loadtest', NOW()
 		FROM jobs
-		WHERE project_id = $1 AND (slug = $2 OR id = $2)
+		WHERE project_id = $1 AND (slug = $2 OR id::text = $2)
 		LIMIT 1`,
 		ce.projectID,
 		ce.jobSlug,
@@ -780,7 +793,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 		defer cleanupCancel()
 		_, _ = ce.harness.Pool.Exec(cleanupCtx, `
 			DELETE FROM run_events re
-			USING job_runs jr
+			USING runs jr
 			WHERE re.run_id = jr.id
 			  AND jr.project_id = $1
 			  AND re.run_id = $2
@@ -790,7 +803,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 			floodRunID,
 		)
 		_, _ = ce.harness.Pool.Exec(cleanupCtx, `
-			DELETE FROM job_runs
+			DELETE FROM runs
 			WHERE id = $2
 			  AND project_id = $1`,
 			ce.projectID,
@@ -803,7 +816,7 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 	insertStart := time.Now()
 	_, insertErr := ce.harness.Pool.Exec(ctx, `
 		INSERT INTO run_events (id, run_id, type, level, message, data, created_at)
-		SELECT gen_random_uuid()::text,
+		SELECT gen_random_uuid(),
 		       $1,
 		       'loadtest_flood',
 		       'info',
@@ -841,14 +854,265 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 	return nil
 }
 
+const (
+	// chaosDiskMount is where the chaos stack mounts the Postgres data disk, a
+	// small ext4 image of its own (make loadtest-chaos-stack-up).
+	chaosDiskMount = "/var/lib/postgresql"
+	chaosDiskFill  = chaosDiskMount + "/chaos-fill"
+	// fillDiskScript takes the free space of the disk in the pieces that still
+	// fit: the load takes space while it runs, and the last blocks of a file
+	// system cannot be had in one allocation.
+	fillDiskScript = `free() { df -Pk ` + chaosDiskMount + ` | awk 'NR==2 {print $4}'; }
+		size=$(free); n=0
+		while [ "$size" -ge 4 ] && [ "$n" -lt 200 ]; do
+			if fallocate -l "$((size * 1024))" ` + chaosDiskFill + `.$n 2>/dev/null; then size=$(free); else size=$((size / 2)); fi
+			n=$((n + 1))
+		done
+		free`
+	// chaosDiskImage is the image as the Postgres container sees its volume.
+	chaosDiskImage = "/chaos-disk/postgres.ext4"
+	// diskProbeTimeout bounds the write that must be refused.
+	diskProbeTimeout = 15 * time.Second
+	// maxChaosDiskBytes refuses a disk too large to be the chaos image.
+	maxChaosDiskBytes = 64 << 30
+	// diskFullHold is how long the disk stays full under load.
+	diskFullHold = 60 * time.Second
+	// corruptionCheckTimeout covers a recovery and a read of every table and index.
+	corruptionCheckTimeout = 10 * time.Minute
+	// diskFullState is the SQLSTATE of a write refused for lack of space.
+	diskFullState = "53100"
+	noSpaceText   = "No space left on device"
+)
+
+// requireChaosDisk fails unless the data directory is a loop-mounted image of
+// bounded size, so the scenario cannot fill the disk of the machine it runs on.
+// mounts is /proc/mounts as the Postgres container sees it.
+func requireChaosDisk(mounts string, size int64) error {
+	var device string
+	for line := range strings.SplitSeq(mounts, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == chaosDiskMount {
+			device = fields[0]
+		}
+	}
+	if !strings.HasPrefix(device, "/dev/loop") {
+		return fmt.Errorf("%s is not on its own loop image (device %q); start the stack with make loadtest-chaos-stack-up", chaosDiskMount, device)
+	}
+	if size <= 0 || size > maxChaosDiskBytes {
+		return fmt.Errorf("%s holds %d bytes, which is not a chaos disk", chaosDiskMount, size)
+	}
+	return nil
+}
+
+// parseDiskFree reads the size and free bytes out of `df -Pk` for one path.
+func parseDiskFree(out string) (size, free int64, err error) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	fields := strings.Fields(lines[len(lines)-1])
+	if len(lines) < 2 || len(fields) < 4 {
+		return 0, 0, fmt.Errorf("unexpected df output %q", out)
+	}
+	blocks, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("df size %q: %w", fields[1], err)
+	}
+	available, err := strconv.ParseInt(fields[3], 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("df free %q: %w", fields[3], err)
+	}
+	return blocks * 1024, available * 1024, nil
+}
+
+func dockerOutput(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+func containerRestarts(ctx context.Context, container string) (int64, error) {
+	out, err := dockerOutput(ctx, "inspect", "-f", "{{.RestartCount}}", container)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("restart count %q: %w", out, err)
+	}
+	return n, nil
+}
+
+// retryUntil calls fn every second until it succeeds or ctx ends. Postgres may
+// be restarting after running out of space.
+func retryUntil(ctx context.Context, fn func() error) error {
+	for {
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		sleepCtx(ctx, time.Second)
+	}
+}
+
+// checkWhenServerUp runs a check of the database until it gets to read it. A
+// server that is still recovering says nothing about what is on its disk.
+func checkWhenServerUp(ctx context.Context, pause time.Duration,
+	check func(context.Context) (string, error),
+) (string, error) {
+	for {
+		out, err := check(ctx)
+		lost := strings.Contains(out, "connection to server") ||
+			strings.Contains(out, "server closed the connection")
+		if err == nil || !lost || ctx.Err() != nil {
+			return out, err
+		}
+		sleepCtx(ctx, pause)
+	}
+}
+
+// giveDiskBack removes the fill and makes sure the server runs. A server that
+// ran out of room for its WAL is down and cannot start until there is some, so
+// its disk is then mounted from outside, as an operator would free it.
+func giveDiskBack(ctx context.Context, postgres string) error {
+	if _, err := dockerOutput(ctx, "exec", postgres, "sh", "-c", "rm -f "+chaosDiskFill+".*"); err != nil {
+		if _, err := dockerOutput(ctx, "stop", postgres); err != nil {
+			return err
+		}
+		if _, err := dockerOutput(ctx, "run", "--rm", "--privileged", "--volumes-from", postgres,
+			"postgres:19.0", "sh", "-c",
+			"mount -o loop "+chaosDiskImage+" /mnt && rm -f /mnt/chaos-fill.* && umount /mnt"); err != nil {
+			return err
+		}
+	}
+	// Starting a running container does nothing.
+	_, err := dockerOutput(ctx, "start", postgres)
+	return err
+}
+
+// chaosDiskFull takes every free byte of the Postgres data disk under load,
+// holds it, gives the space back, and then reads every table and index.
+func (ce *ChaosEngine) chaosDiskFull(ctx context.Context) error {
+	if ce.harness.Pool == nil {
+		return errors.New("no database pool available")
+	}
+	postgres, err := ce.findPostgresContainer()
+	if err != nil {
+		return fmt.Errorf("find postgres container: %w", err)
+	}
+	engine, err := ce.findStraitContainer()
+	if err != nil {
+		return fmt.Errorf("find strait container: %w", err)
+	}
+	mounts, err := dockerOutput(ctx, "exec", postgres, "cat", "/proc/mounts")
+	if err != nil {
+		return err
+	}
+	df, err := dockerOutput(ctx, "exec", postgres, "df", "-Pk", chaosDiskMount)
+	if err != nil {
+		return err
+	}
+	size, free, err := parseDiskFree(df)
+	if err != nil {
+		return err
+	}
+	if err := requireChaosDisk(mounts, size); err != nil {
+		return err
+	}
+	restartsBefore, err := containerRestarts(ctx, engine)
+	if err != nil {
+		return err
+	}
+
+	freeSpace := func() error {
+		cleanupCtx, cleanupCancel := chaosCleanupContext()
+		defer cleanupCancel()
+		return retryUntil(cleanupCtx, func() error { return giveDiskBack(cleanupCtx, postgres) })
+	}
+	started := time.Now()
+	ce.markFaultStart()
+	left, err := dockerOutput(ctx, "exec", postgres, "sh", "-c", fillDiskScript)
+	if err != nil {
+		return errors.Join(err, freeSpace())
+	}
+	leftKiB, err := strconv.ParseInt(strings.TrimSpace(left), 10, 64)
+	if err != nil {
+		return errors.Join(fmt.Errorf("free space after the fill %q: %w", left, err), freeSpace())
+	}
+	ce.measure.DiskFilledBytes = free - leftKiB*1024
+
+	// A write that needs new blocks, so a disk that is not really full cannot pass.
+	probeCtx, probeCancel := context.WithTimeout(ctx, diskProbeTimeout)
+	defer probeCancel()
+	_, probeErr := ce.harness.Pool.Exec(probeCtx, `CREATE TABLE chaos_disk_probe AS
+		SELECT repeat('x', 1000) AS filler FROM generate_series(1, 100000)`)
+	if probeErr != nil && (isPgCode(probeErr, diskFullState) || strings.Contains(probeErr.Error(), noSpaceText)) {
+		ce.measure.DiskFullError = probeErr.Error()
+	}
+	sleepCtx(ctx, diskFullHold)
+	if ce.measure.DiskFullError == "" {
+		// A full WAL ends the session instead of the statement, and a probe can run out
+		// of time first; the server log says why.
+		ce.measure.DiskFullError = serverLogLine(ctx, postgres, started, noSpaceText)
+	}
+	if err := freeSpace(); err != nil {
+		return fmt.Errorf("give the disk its space back: %w", err)
+	}
+	ce.markFaultCleared()
+
+	cleanupCtx, cleanupCancel := chaosCleanupContext()
+	defer cleanupCancel()
+	if err := retryUntil(cleanupCtx, func() error {
+		_, err := ce.harness.Pool.Exec(cleanupCtx, `DROP TABLE IF EXISTS chaos_disk_probe`)
+		return err
+	}); err != nil {
+		return fmt.Errorf("postgres did not answer after the disk had space again: %w", err)
+	}
+
+	restartsAfter, err := containerRestarts(ctx, engine)
+	if err != nil {
+		return err
+	}
+	ce.measure.EngineRestarts = restartsAfter - restartsBefore
+
+	checkCtx, checkCancel := context.WithTimeout(ctx, corruptionCheckTimeout)
+	defer checkCancel()
+	out, err := checkWhenServerUp(checkCtx, time.Second, func(ctx context.Context) (string, error) {
+		return dockerOutput(ctx, "exec", postgres,
+			"pg_amcheck", "--username=strait", "--database=strait", "--install-missing", "--heapallindexed")
+	})
+	ce.measure.CorruptionChecked = true
+	if err != nil {
+		ce.measure.CorruptionError = strings.TrimSpace(out)
+	}
+	return nil
+}
+
+// serverLogLine returns the first line of a container's log since a moment that
+// contains text, or the empty string.
+func serverLogLine(ctx context.Context, container string, since time.Time, text string) string {
+	out, err := dockerOutput(ctx, "logs", "--since", since.UTC().Format(time.RFC3339), container)
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.Contains(line, text) {
+			return strings.TrimSpace(line)
+		}
+	}
+	return ""
+}
+
 func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	// We cannot change system time inside containers without privileged access.
-	// Instead, simulate clock skew by inserting job_runs rows with created_at
+	// Instead, simulate clock skew by inserting run rows with created_at
 	// set 24 hours in the future. This tests whether the reaper and other
 	// time-dependent components (cron scheduling, retention, budget enforcement)
 	// handle future timestamps gracefully without panicking or corrupting data.
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available for clock skew simulation")
+		return errors.New("no database pool available for clock skew simulation")
 	}
 
 	ce.markFaultStart()
@@ -856,16 +1120,17 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 		`WITH target_job AS (
 			SELECT id, project_id
 			FROM jobs
-			WHERE project_id = $1 AND (slug = $2 OR id = $2)
+			WHERE project_id = $1 AND (slug = $2 OR id::text = $2)
 			LIMIT 1
 		)
-		INSERT INTO job_runs (id, job_id, project_id, status, payload, triggered_by, created_at)
-		SELECT 'loadtest-clock-skew-' || gen_random_uuid()::text,
+		INSERT INTO runs (id, definition_id, project_id, state, payload, triggered_by, created_at, scheduled_at)
+		SELECT gen_random_uuid(),
 		       id,
 		       project_id,
-		       'pending',
+		       'scheduled',
 		       jsonb_build_object('source', 'loadtest', 'scenario', 'clock_skew'),
 		       'loadtest',
+		       NOW() + INTERVAL '24 hours',
 		       NOW() + INTERVAL '24 hours'
 		FROM target_job, generate_series(1, $3)
 		RETURNING id`,
@@ -892,7 +1157,7 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	// reaped or that the system didn't crash
 	var remaining int64
 	err = ce.harness.Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM job_runs
+		`SELECT COUNT(*) FROM runs
 		 WHERE project_id = $1 AND created_at > NOW() + INTERVAL '23 hours'`,
 		ce.projectID,
 	).Scan(&remaining)
@@ -913,16 +1178,16 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	cleanupCtx, cleanupCancel := chaosCleanupContext()
 	defer cleanupCancel()
 	_, _ = ce.harness.Pool.Exec(cleanupCtx,
-		`DELETE FROM job_runs
+		`DELETE FROM runs
 		 WHERE project_id = $1
-		   AND id LIKE 'loadtest-clock-skew-%'
+		   AND payload @> '{"source":"loadtest","scenario":"clock_skew"}'::jsonb
 		   AND created_at > NOW() + INTERVAL '23 hours'`,
 		ce.projectID,
 	)
 	return nil
 }
 
-// clockSkewRows is the number of future-dated job_runs the clock-skew scenario
+// clockSkewRows is the number of future-dated runs the clock-skew scenario
 // inserts and expects to survive the reaper soak.
 const clockSkewRows = 100
 
@@ -1009,7 +1274,7 @@ func (ce *ChaosEngine) chaosCascadingFailure(ctx context.Context) error {
 	return nil
 }
 
-func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval time.Duration) (int64, int64, error) {
+func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval time.Duration) (attempted, succeeded int64, err error) {
 	if duration <= 0 {
 		return 0, 0, errors.New("traffic spike duration must be positive")
 	}
@@ -1026,10 +1291,7 @@ func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval t
 	var attempts atomic.Int64
 	var successes atomic.Int64
 	var failures atomic.Int64
-	limit := max(ce.loadRate*10, 1)
-	if limit > 1000 {
-		limit = 1000
-	}
+	limit := min(max(ce.loadRate*10, 1), 1000)
 	inFlight := make(chan struct{}, limit)
 	var wg conc.WaitGroup
 
@@ -1090,7 +1352,7 @@ const (
 
 func (ce *ChaosEngine) chaosAdvisoryLockHold(ctx context.Context) error {
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available")
+		return errors.New("no database pool available")
 	}
 	dsn := ce.harness.Config.DatabaseURL
 	cleanupCtx, cleanupCancel := chaosCleanupContext()

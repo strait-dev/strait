@@ -1,10 +1,9 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
@@ -12,8 +11,7 @@ import (
 )
 
 func TestSecrets_Create(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-secret-create-" + newID()
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/secrets/", func() []byte {
 		secretKey := "secret-" + newID()
@@ -30,19 +28,18 @@ func TestSecrets_Create(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-secret", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "create-secret", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestSecrets_List(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-secret-list-" + newID()
+	projectID := newProject(t)
 	for range 20 {
 		seedSecret(t, projectID)
 	}
@@ -56,21 +53,20 @@ func TestSecrets_List(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-secrets", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-secrets", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestSecrets_Delete(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-secret-delete-" + newID()
-	secretIDs := make([]string, 200)
-	for i := range 200 {
+	projectID := newProject(t)
+	secretIDs := make([]string, baselineRequests())
+	for i := range secretIDs {
 		secretIDs[i] = seedSecret(t, projectID)
 	}
 
@@ -80,9 +76,7 @@ func TestSecrets_Delete(t *testing.T) {
 		pos := i % int64(len(secretIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/secrets/" + secretIDs[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 

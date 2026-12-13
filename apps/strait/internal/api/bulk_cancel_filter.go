@@ -5,17 +5,17 @@ import (
 	"errors"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type BulkCancelAllRequest struct {
-	JobID       string           `json:"job_id,omitempty"`
-	BatchID     string           `json:"batch_id,omitempty"`
-	TriggeredBy string           `json:"triggered_by,omitempty"`
-	Status      domain.RunStatus `json:"status,omitempty"`
+	JobID       string              `json:"job_id,omitempty"`
+	BatchID     string              `json:"batch_id,omitempty"`
+	TriggeredBy string              `json:"triggered_by,omitempty"`
+	Status      domain.RunStateName `json:"status,omitempty"`
 }
 
 type BulkCancelAllInput struct {
@@ -33,43 +33,58 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 	if !hasBulkCancelFilter(req) {
 		return nil, huma.Error400BadRequest("at least one filter is required")
 	}
-	if environmentIDFromContext(ctx) != "" {
-		if req.JobID == "" {
-			return nil, huma.Error403Forbidden("environment-scoped bulk cancellation requires a job_id filter")
-		}
-		job, err := s.store.GetJob(ctx, req.JobID)
-		if err != nil {
-			if errors.Is(err, store.ErrJobNotFound) {
-				return nil, huma.Error404NotFound("job not found")
-			}
-			return nil, huma.Error500InternalServerError("failed to get job")
-		}
-		if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-			return nil, huma.Error404NotFound("job not found")
-		}
+	bound := environmentIDFromContext(ctx) != ""
+	if bound && req.JobID == "" {
+		return nil, huma.Error403Forbidden("environment-scoped bulk cancellation requires a job_id filter")
 	}
 
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if bound {
+		if err := s.requireJobOrItsRuns(ctx, scope, req.JobID); err != nil {
+			return nil, err
+		}
+	}
 	now := time.Now()
-	ids, err := s.store.BulkCancelByFilter(ctx, projectID, store.BulkCancelFilter{
+	ids, err := s.runCanceler().CancelJobRunsByFilter(ctx, scope, store.BulkCancelFilter{
 		JobID: req.JobID, BatchID: req.BatchID, TriggeredBy: req.TriggeredBy, Status: req.Status,
 	}, now, "canceled by user (bulk filter)")
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to cancel runs")
+		return nil, internalError("failed to cancel runs", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelledAll, "run", "", map[string]any{
-		"project_id":   projectID,
-		"canceled":     len(ids),
-		"job_id":       req.JobID,
-		"batch_id":     req.BatchID,
-		"triggered_by": req.TriggeredBy,
-		"status":       string(req.Status),
+		fieldProjectID:   projectID,
+		wordCanceled:     len(ids),
+		fieldJobID:       req.JobID,
+		"batch_id":       req.BatchID,
+		fieldTriggeredBy: req.TriggeredBy,
+		fieldStatus:      string(req.Status),
 	})
 
-	return &BulkCancelAllOutput{Body: map[string]any{"canceled": len(ids), "run_ids": ids}}, nil
+	return &BulkCancelAllOutput{Body: map[string]any{wordCanceled: len(ids), fieldRunIDs: ids}}, nil
+}
+
+// requireJobOrItsRuns admits a bound key that names a job of its environment, or
+// one that has since moved away and left runs there. The cancel itself takes only
+// the runs of the key's environment.
+func (s *Server) requireJobOrItsRuns(ctx context.Context, scope store.TenantScope, jobID string) error {
+	switch _, err := s.findJob(ctx, jobID); {
+	case err == nil:
+		return nil
+	case !errors.Is(err, store.ErrJobNotFound):
+		return internalError("failed to get job", err)
+	}
+	runs, err := s.runStore().ListRunsByProjectScoped(ctx, scope, store.RunListFilter{JobID: &jobID, Limit: 1})
+	if err != nil {
+		return internalError("failed to list runs", err)
+	}
+	if len(runs) == 0 {
+		return huma.Error404NotFound("job not found")
+	}
+	return nil
 }
 
 func hasBulkCancelFilter(req BulkCancelAllRequest) bool {

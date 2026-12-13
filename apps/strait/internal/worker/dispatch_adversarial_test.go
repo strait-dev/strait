@@ -1,10 +1,10 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,11 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/billing"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 )
@@ -60,7 +59,7 @@ func TestDispatch_ExpiredTTL_StillDispatches(t *testing.T) {
 
 // dispatch: unreachable endpoint URL -- should fail/retry
 
-func TestDispatch_ConnectionRefused_Fails(t *testing.T) {
+func TestDispatch_ConnectionRefused_Fails_DISP101(t *testing.T) {
 	t.Parallel()
 
 	// Start a server and immediately close it to get a port that refuses connections.
@@ -75,24 +74,22 @@ func TestDispatch_ConnectionRefused_Fails(t *testing.T) {
 		return testJob(refusedURL, 1, 2), nil
 	}
 
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := resolveExecutorHTTPClient(ExecutorConfig{ExecutorHTTPTimeout: 2 * time.Second, AllowPrivateEndpoints: true})
 	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, client)
 	run := testRun(1)
 
 	exec.execute(context.Background(), run)
 
 	calls := st.statusUpdates()
-	require.GreaterOrEqual(t, len(calls), 2)
+	require.NotEmpty(t, calls)
 
 	// Last status update should be a terminal failure.
 	last := calls[len(calls)-1]
 	require.False(t,
 		last.to != domain.
-			StatusDeadLetter &&
+			RunStateDeadLetter &&
 			last.to !=
-				domain.StatusSystemFailed &&
-			last.to !=
-				domain.StatusFailed,
+				domain.RunStateFailed,
 	)
 }
 
@@ -112,7 +109,7 @@ func TestDispatch_NilJobLookup_SystemFails(t *testing.T) {
 
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
-	require.Equal(t, domain.StatusSystemFailed, calls[0].to)
+	require.Equal(t, domain.RunStateDeadLetter, calls[0].to)
 }
 
 func TestDispatch_JobLookupError_SystemFails(t *testing.T) {
@@ -131,7 +128,7 @@ func TestDispatch_JobLookupError_SystemFails(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.StatusSystemFailed,
+		domain.RunStateDeadLetter,
 
 		calls[0].to)
 }
@@ -158,20 +155,20 @@ func TestDispatch_ZeroMaxAttempts_ExecutesOnce(t *testing.T) {
 	exec.execute(context.Background(), run)
 
 	calls := st.statusUpdates()
-	require.GreaterOrEqual(t, len(calls), 2)
+	require.NotEmpty(t, calls)
 
 	// With 0 max_attempts, run.Attempt(1) >= maxAttempts(0) so no retry.
 	// Should go directly to dead_letter.
 	last := calls[len(calls)-1]
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		last.
 			to)
 }
 
 // dispatch: context cancellation during execution
 
-func TestDispatch_ContextCancellation_HandledGracefully(t *testing.T) {
+func TestDispatch_ContextCancellation_HandledGracefully_DISP088(t *testing.T) {
 	t.Parallel()
 
 	// Use a slow endpoint (delays briefly) and cancel the context before it returns.
@@ -200,64 +197,7 @@ func TestDispatch_ContextCancellation_HandledGracefully(t *testing.T) {
 
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
-	require.False(t,
-		calls[0].from !=
-			domain.StatusDequeued ||
-			calls[0].to != domain.StatusExecuting,
-	)
-	require.GreaterOrEqual(t, len(calls), 2)
-
-	// Should have at least the executing transition.
-
-	// First transition should be dequeued -> executing.
-
-	// Should time out and get re-enqueued or timed_out.
-}
-
-// dispatch: concurrent dispatch of same run ID -- idempotency via status transitions
-
-func TestDispatch_ConcurrentSameRunID_OnlyOneExecutes(t *testing.T) {
-	t.Parallel()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(50 * time.Millisecond) // simulate work
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
-	defer srv.Close()
-
-	var updateCount atomic.Int32
-	st := &mockExecutorStore{}
-	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
-		return testJob(srv.URL, 1, 5), nil
-	}
-	st.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
-		if from == domain.StatusDequeued && to == domain.StatusExecuting {
-			n := updateCount.Add(1)
-			if n > 1 {
-				// Second caller loses the status transition race.
-				return fmt.Errorf("status conflict: expected dequeued, found executing")
-			}
-		}
-		return nil
-	}
-
-	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, srv.Client())
-
-	var wg conc.WaitGroup
-	for range 3 {
-		wg.Go(func() {
-			run := testRun(1)
-			exec.execute(context.Background(), run)
-		})
-	}
-	wg.Wait()
-	require.GreaterOrEqual(t, updateCount.
-		Load(), int32(1))
-
-	// Only the first goroutine should have successfully transitioned to executing.
-	// Others should have silently exited on the status conflict error.
+	require.Equal(t, domain.RunStateRunning, calls[0].from)
 }
 
 // dispatch: very large payload -- should not crash
@@ -304,7 +244,7 @@ func TestDispatch_LargePayload_NoOOMPanic(t *testing.T) {
 	calls := st.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -337,12 +277,12 @@ func TestDispatch_RetryStrategy_Exponential_RetriesOnFailure(t *testing.T) {
 	exec.execute(context.Background(), run)
 
 	calls := st.statusUpdates()
-	require.GreaterOrEqual(t, len(calls), 2)
+	require.NotEmpty(t, calls)
 
-	// Should transition to executing then to queued (retry) since attempt < maxAttempts.
+	// The run goes back to queued for a retry since attempt < maxAttempts.
 	hasRetry := false
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			hasRetry = true
 			break
 		}
@@ -400,7 +340,7 @@ func TestDispatch_RetryStrategy_Fixed_RetriesOnFailure(t *testing.T) {
 	calls := st.statusUpdates()
 	hasRetry := false
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			hasRetry = true
 			break
 		}
@@ -434,7 +374,7 @@ func TestDispatch_NonJSONResponse_Completes(t *testing.T) {
 	calls := st.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -443,9 +383,9 @@ func TestDispatch_NonJSONResponse_Completes(t *testing.T) {
 		found)
 }
 
-// dispatch: circuit breaker open -- should snooze
+// dispatch: circuit breaker open -- the run is parked behind the gate
 
-func TestDispatch_CircuitBreakerOpen_Snoozes(t *testing.T) {
+func TestDispatch_CircuitBreakerOpen_ParksBehindGate(t *testing.T) {
 	t.Parallel()
 
 	retryAt := time.Now().Add(30 * time.Second)
@@ -457,23 +397,30 @@ func TestDispatch_CircuitBreakerOpen_Snoozes(t *testing.T) {
 		return false, &retryAt, nil
 	}
 
-	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, http.DefaultClient)
-	run := testRun(1)
+	for name, parkErr := range map[string]error{
+		"DISP-120 parked": nil,
+		"DISP-120 a run another holder moved is left alone": orcstore.ErrRunConflict,
+		"DISP-120 a locked run is left alone":               orcstore.ErrRunLocked,
+		"DISP-120 a failed park leaves the run claimed":     errors.New("database down"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := &mockExecQueue{parkFn: func() error { return parkErr }}
+			exec := newTestExecutor(t, st, q, time.Hour, http.DefaultClient)
+			run := testRun(1)
+			run.Metadata = map[string]string{"snooze_count": "1000000"}
 
-	exec.execute(context.Background(), run)
+			exec.execute(context.Background(), run)
 
-	calls := st.statusUpdates()
-	require.NotEmpty(t, calls)
-	require.Equal(t,
-		domain.StatusQueued,
-		calls[0].to)
-
-	// Should snooze back to queued.
+			require.Len(t, q.gateParks(), 1)
+			require.Empty(t, st.statusUpdates(), "a refusal never ends or snoozes the run")
+		})
+	}
 }
 
 // dispatch: circuit breaker check error -- system failure
 
-func TestDispatch_CircuitBreakerCheckError_SystemFails(t *testing.T) {
+func TestDispatch_CircuitBreakerCheckError_SystemFails_DISP124(t *testing.T) {
 	t.Parallel()
 
 	st := &mockExecutorStore{}
@@ -492,14 +439,14 @@ func TestDispatch_CircuitBreakerCheckError_SystemFails(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.StatusSystemFailed,
+		domain.RunStateDeadLetter,
 
 		calls[0].to)
 }
 
 // dispatch: empty endpoint URL -- should fail on HTTP dispatch
 
-func TestDispatch_EmptyEndpointURL_Fails(t *testing.T) {
+func TestDispatch_EmptyEndpointURL_Fails_DISP013(t *testing.T) {
 	t.Parallel()
 
 	st := &mockExecutorStore{}
@@ -513,11 +460,11 @@ func TestDispatch_EmptyEndpointURL_Fails(t *testing.T) {
 	exec.execute(context.Background(), run)
 
 	calls := st.statusUpdates()
-	require.GreaterOrEqual(t, len(calls), 2)
+	require.NotEmpty(t, calls)
 
 	// Should fail because empty URL causes HTTP dispatch error.
 	last := calls[len(calls)-1]
-	require.NotEqual(t, domain.StatusCompleted,
+	require.NotEqual(t, domain.RunStateCompleted,
 
 		last.to,
 	)
@@ -547,7 +494,7 @@ func TestDispatch_Endpoint429_Retries(t *testing.T) {
 	calls := st.statusUpdates()
 	hasRetry := false
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			hasRetry = true
 			break
 		}
@@ -579,7 +526,7 @@ func TestDispatch_EmptyResponseBody_Completes(t *testing.T) {
 	calls := st.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -590,7 +537,7 @@ func TestDispatch_EmptyResponseBody_Completes(t *testing.T) {
 
 // dispatch: unknown execution mode -- system failure
 
-func TestDispatch_UnknownExecutionMode_SystemFails(t *testing.T) {
+func TestDispatch_UnknownExecutionMode_SystemFails_DISP012(t *testing.T) {
 	t.Parallel()
 
 	st := &mockExecutorStore{}
@@ -608,61 +555,9 @@ func TestDispatch_UnknownExecutionMode_SystemFails(t *testing.T) {
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
 	require.Equal(t,
-		domain.StatusSystemFailed,
+		domain.RunStateDeadLetter,
 
 		calls[0].to)
-}
-
-// ingestStripeUsageEvent: with compute usage metadata (realistic data)
-
-func TestIngestStripeUsageEvent_PositiveCost_NoBillingEnforcer_NoOp(t *testing.T) {
-	t.Parallel()
-
-	pool := NewPool(1)
-	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
-
-	exec := NewExecutor(ExecutorConfig{
-		Pool:         pool,
-		Queue:        &mockExecQueue{},
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Millisecond,
-		// No BillingEnforcer, no StripeUsageReporter
-	})
-
-	// No enforcer/ingester: silent no-op.
-	exec.ingestStripeUsageEvent(context.Background(), "proj-1", "run-1", billing.HTTPCostPerRunMicrousd)
-}
-
-// dispatch: UpdateRunStatus failure during dequeued->executing transition
-
-func TestDispatch_StatusUpdateFails_StopsProcessing(t *testing.T) {
-	t.Parallel()
-
-	var httpCalled atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		httpCalled.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	st := &mockExecutorStore{}
-	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
-		return testJob(srv.URL, 1, 5), nil
-	}
-	st.updateRunStatusFn = func(_ context.Context, _ string, from, to domain.RunStatus, _ map[string]any) error {
-		if from == domain.StatusDequeued && to == domain.StatusExecuting {
-			return errors.New("concurrent modification")
-		}
-		return nil
-	}
-
-	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, srv.Client())
-	run := testRun(1)
-
-	exec.execute(context.Background(), run)
-	require.LessOrEqual(t, httpCalled.
-		Load(), int32(0),
-	)
 }
 
 // dispatch: bulkhead at capacity -- should snooze
@@ -691,13 +586,14 @@ func TestDispatch_BulkheadFull_Snoozes(t *testing.T) {
 	exec.bulkhead.TryAcquire("job-1", 1)
 
 	run := testRun(1)
+	run.Metadata = map[string]string{"snooze_count": "1000000"}
 	exec.execute(context.Background(), run)
 
 	calls := st.statusUpdates()
 	require.NotEmpty(t, calls)
-	require.Equal(t,
-		domain.StatusQueued,
-		calls[0].to)
+	require.Equal(t, domain.RunStateWaiting, calls[0].to,
+		"DISP-128 a full bulkhead is a wait, however often the run has waited")
+	require.NotContains(t, calls[0].fields, "metadata", "DISP-128 it spends no snooze budget")
 
 	// Release the slot.
 	exec.bulkhead.Release("job-1", 1)
@@ -705,7 +601,7 @@ func TestDispatch_BulkheadFull_Snoozes(t *testing.T) {
 
 // dispatch: endpoint returns various 5xx status codes
 
-func TestDispatch_Endpoint503_RetriesWithAttemptsRemaining(t *testing.T) {
+func TestDispatch_Endpoint503_RetriesWithAttemptsRemaining_DISP099(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -727,7 +623,7 @@ func TestDispatch_Endpoint503_RetriesWithAttemptsRemaining(t *testing.T) {
 	calls := st.statusUpdates()
 	hasRetry := false
 	for _, c := range calls {
-		if c.to == domain.StatusQueued {
+		if c.to == domain.RunStateQueued {
 			hasRetry = true
 			break
 		}
@@ -771,7 +667,7 @@ func TestDispatch_AdaptiveTimeout_CompletesWithP95Stats(t *testing.T) {
 	calls := st.statusUpdates()
 	found := false
 	for _, c := range calls {
-		if c.to == domain.StatusCompleted {
+		if c.to == domain.RunStateCompleted {
 			found = true
 			break
 		}
@@ -782,15 +678,16 @@ func TestDispatch_AdaptiveTimeout_CompletesWithP95Stats(t *testing.T) {
 
 // dispatchToEndpoint: request build error with malformed URL
 
-func TestDispatchToEndpoint_MalformedURL_ReturnsError(t *testing.T) {
+func TestDispatchToEndpoint_MalformedURL_ReturnsError_DISP014(t *testing.T) {
 	t.Parallel()
 
-	e := &Executor{httpClient: http.DefaultClient}
+	e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{})}
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
-		Payload: json.RawMessage(`{}`),
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Payload:   json.RawMessage(`{}`),
 	}
 
 	// A URL with control characters triggers request build failure.
@@ -822,9 +719,10 @@ func TestDispatchToEndpoint_ExtraHeaders_Injected(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 	}
 
 	extras := map[string]string{
@@ -840,15 +738,15 @@ func TestDispatchToEndpoint_ExtraHeaders_Injected(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equal(t,
 		"super-secret", captured.
-			Get("X-Secret-API_KEY"))
+			Get("X-Secret-Api_key"))
 	assert.Equal(t,
 		"custom-value", captured.
 			Get("X-Custom"))
 }
 
-// dispatchToEndpoint: response body > 1MB is truncated
+// A response body over the limit fails the call.
 
-func TestDispatchToEndpoint_LargeResponseBody_Truncated(t *testing.T) {
+func TestDispatchToEndpoint_LargeResponseBody_Rejected(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -863,15 +761,14 @@ func TestDispatchToEndpoint_LargeResponseBody_Truncated(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 	}
 
 	result, err := e.dispatchToEndpoint(t.Context(), srv.URL, run, nil)
-	require.NoError(
-		t, err)
-	require.LessOrEqual(t, len(result), 1<<20)
-
-	// LimitReader caps at 1MB.
+	require.ErrorIs(
+		t, err, dispatch.ErrResponseTooLarge)
+	require.Empty(t, result)
 }

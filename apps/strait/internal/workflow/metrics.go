@@ -4,16 +4,14 @@ import (
 	"context"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/queue"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
 )
 
 var workflowMetrics = newWorkflowMetrics()
-var workflowProjectLabels = queue.NewProjectLabelAllowlist(100)
 
 type workflowRuntimeMetrics struct {
 	stepDuration     metric.Float64Histogram
@@ -21,6 +19,10 @@ type workflowRuntimeMetrics struct {
 	compensationRuns metric.Int64Counter
 	durableWait      metric.Float64Histogram
 	activeRuns       metric.Int64UpDownCounter
+	timerLag         metric.Float64Histogram
+	timerBatch       metric.Int64Histogram
+	timersFired      metric.Int64Counter
+	deadLetters      metric.Int64Counter
 }
 
 func newWorkflowMetrics() workflowRuntimeMetrics {
@@ -49,10 +51,36 @@ func newWorkflowMetrics() workflowRuntimeMetrics {
 	)
 	activeRuns, _ := meter.Int64UpDownCounter(
 		"strait_workflow_active_runs",
-		metric.WithDescription("Active workflow runs by bounded project label"),
+		metric.WithDescription("Active workflow runs"),
+		metric.WithUnit("1"),
+	)
+	timerLag, _ := meter.Float64Histogram(
+		"strait_workflow_timer_lag_seconds",
+		metric.WithDescription("How long after its due time a timer fired"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 5, 30, 300),
+	)
+	timerBatch, _ := meter.Int64Histogram(
+		"strait_workflow_timer_batch_items",
+		metric.WithDescription("Timers fired by one batch transaction"),
+		metric.WithUnit("1"),
+		metric.WithExplicitBucketBoundaries(1, 5, 10, 25, 50, 100, 250, 500),
+	)
+	timersFired, _ := meter.Int64Counter(
+		"strait_workflow_timers_fired_total",
+		metric.WithDescription("Timers fired by kind and outcome"),
+		metric.WithUnit("1"),
+	)
+	deadLetters, _ := meter.Int64Counter(
+		"strait_workflow_dead_letters_total",
+		metric.WithDescription("Workflow events that used up their retries, by kind"),
 		metric.WithUnit("1"),
 	)
 	return workflowRuntimeMetrics{
+		deadLetters:      deadLetters,
+		timerLag:         timerLag,
+		timerBatch:       timerBatch,
+		timersFired:      timersFired,
 		stepDuration:     stepDuration,
 		stepTransitions:  stepTransitions,
 		compensationRuns: compensationRuns,
@@ -102,39 +130,32 @@ func recordWorkflowDurableWait(ctx context.Context, startedAt *time.Time, finish
 	workflowMetrics.durableWait.Record(ctx, duration.Seconds())
 }
 
-func recordWorkflowActiveRunDelta(ctx context.Context, projectID string, delta int64) {
+func recordWorkflowActiveRunDelta(ctx context.Context, delta int64) {
 	if delta == 0 {
 		return
 	}
-	workflowMetrics.activeRuns.Add(ctx, delta, metric.WithAttributes(attribute.String("project", projectLabel(projectID))))
+	workflowMetrics.activeRuns.Add(ctx, delta)
 }
 
 func normalizeWorkflowStepKind(kind string) string {
 	switch kind {
-	case "job", "approval", "sub_workflow", "wait_for_event", "sleep":
+	case string(domain.WorkflowStepTypeJob), string(domain.WorkflowStepTypeApproval), string(domain.WorkflowStepTypeSubWorkflow),
+		string(domain.WorkflowStepTypeWaitForEvent), string(domain.WorkflowStepTypeSleep):
 		return kind
 	case "":
-		return "unknown"
+		return labelUnknown
 	default:
-		return "unknown"
+		return labelUnknown
 	}
-}
-
-func projectLabel(projectID string) string {
-	if projectID == "" {
-		return "_other"
-	}
-	workflowProjectLabels.Add(projectID)
-	return workflowProjectLabels.Label(projectID)
 }
 
 func workflowStepKind(wc *wfCtx, stepRun *domain.WorkflowStepRun) string {
 	if wc == nil || stepRun == nil {
-		return "unknown"
+		return labelUnknown
 	}
 	step, ok := wc.stepByRef[stepRun.StepRef]
 	if !ok {
-		return "unknown"
+		return labelUnknown
 	}
 	return string(step.StepType)
 }
@@ -150,11 +171,6 @@ func workflowStepOutcome(status domain.StepRunStatus) string {
 	case domain.StepCanceled:
 		return "canceled"
 	default:
-		return "unknown"
+		return labelUnknown
 	}
-}
-
-func recordSubWorkflowStepTerminal(ctx context.Context, stepRun *domain.WorkflowStepRun, status domain.StepRunStatus, finishedAt time.Time) {
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(status))
-	recordWorkflowStepDuration(ctx, "sub_workflow", workflowStepOutcome(status), stepRun.StartedAt, finishedAt)
 }

@@ -52,7 +52,7 @@ import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { Job, JobRun, PaginatedResponse } from "@/hooks/api/types";
+import type { Job, PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import {
   jobHealthQueryOptions,
   jobQueryOptions,
@@ -72,6 +72,7 @@ import {
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
+import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import {
   ActivityIcon,
   ClockIcon,
@@ -83,27 +84,36 @@ import {
   TagIcon,
   XCircleIcon,
 } from "@/lib/icons";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { seo } from "@/lib/seo";
-import { stopInteractiveRowClick } from "@/lib/table-interactions";
+import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/jobs/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await Promise.all([
-      context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
-      context.queryClient.ensureQueryData(
-        runsQueryOptions({ job_id: params.id })
-      ),
-      context.queryClient.ensureQueryData(
-        jobHealthQueryOptions(params.id, "7d")
-      ),
-    ]);
+    await loadEntityOrNotFound(
+      params.id,
+      () => context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
+      () =>
+        context.queryClient.ensureQueryData(
+          runsQueryOptions({ job_id: params.id })
+        ),
+      () =>
+        context.queryClient.ensureQueryData(
+          jobHealthQueryOptions(params.id, "7d")
+        )
+    );
     return { session };
   },
   head: () => ({ meta: seo({ title: "Job" }) }),
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
+  notFoundComponent: () => (
+    <Shell>
+      <EntityNotFound backTo="/app/jobs" entity="Job" />
+    </Shell>
+  ),
   component: JobDetailPage,
 });
 
@@ -176,21 +186,24 @@ function JobHeaderActions({
 }
 
 function JobDetailPage() {
+  const rowClickGuard = useInteractiveRowClickGuard();
   const { id } = Route.useParams();
   const { session } = Route.useLoaderData();
   usePageEvent("job_detail_viewed", { job_id: id });
   const { data: job } = useSuspenseQuery(jobQueryOptions(id)) as {
     data: Job | undefined;
   };
-  const { data: runsData } = useSuspenseQuery(
-    runsQueryOptions({ job_id: id })
-  ) as {
-    data: PaginatedResponse<JobRun> | undefined;
+  const { data: runsData } = useSuspenseQuery({
+    ...runsQueryOptions({ job_id: id }),
+    refetchInterval: LIVE_REFETCH_INTERVAL,
+    refetchIntervalInBackground: false,
+  }) as {
+    data: PaginatedResponse<RunSummary> | undefined;
   };
 
   const [activeTab, setActiveTab] = useState("overview");
   const [healthWindow, setHealthWindow] = useState<HealthWindow>("7d");
-  const [selectedRun, setSelectedRun] = useState<JobRun | null>(null);
+  const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const isHydrated = useIsHydrated();
@@ -271,7 +284,7 @@ function JobDetailPage() {
     ].filter((d) => d.value > 0);
   })();
 
-  function handleRowClick(run: JobRun) {
+  function handleRowClick(run: RunSummary) {
     setSelectedRun(run);
     setSheetOpen(true);
   }
@@ -442,7 +455,7 @@ function JobDetailPage() {
         </TabsContent>
 
         <TabsContent className="mt-6" value="runs">
-          <div onClickCapture={stopInteractiveRowClick}>
+          <div onClickCapture={rowClickGuard.onClickCapture}>
             <DataGrid
               emptyMessage={
                 <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
@@ -461,7 +474,7 @@ function JobDetailPage() {
                 </Empty>
               }
               loading={tableData.isLoading}
-              onRowClick={handleRowClick}
+              onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
               recordCount={tableData.isHydrated ? jobRuns.length : 0}
               table={table}
               tableClassNames={{ base: "min-w-[1200px]" }}

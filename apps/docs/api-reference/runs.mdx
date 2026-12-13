@@ -11,7 +11,7 @@ For request body fields generated from the runtime OpenAPI schema, see [Generate
 ## Prerequisites
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_RUN_ID=run_replace_with_your_run_id
 ```
@@ -39,6 +39,24 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/replay" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
+The response is the new run, linked to the original by `replay_of_run_id`. The original does not change. `version` (query) names a job version newer than the original's; a version the job does not have answers `404`.
+
+`POST /v1/runs/bulk-dlq-replay` answers with the new runs in `replayed` and the IDs it did not replay in `skipped`.
+
+## Run Summaries
+
+The routes that list runs (`GET /v1/runs`, `GET /v1/runs/dlq`, `GET /v1/admin/dlq`, `GET /v1/organizations/{orgID}/runs`, and a run's `children` and `lineage`) return summaries. A summary is a run without `payload`, `result`, and `execution_trace`. Read those from `GET /v1/runs/{runID}`.
+
+## Cancel
+
+`DELETE /v1/runs/{runID}` cancels a run that has not finished. The JSON body is optional:
+
+```json
+{ "reason": "duplicate order" }
+```
+
+`reason` is at most 500 characters; a longer one answers `400`. It becomes the run's `error` and the `reason` of the `canceled` event on the run's timeline. Without a reason, both read `canceled by user`.
+
 ## Common Operations
 
 | Operation | Method and path |
@@ -64,16 +82,20 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/replay" \
 | List run state | `GET /v1/runs/{runID}/state` |
 | List run resources | `GET /v1/runs/{runID}/resources` |
 | Stream run updates | `GET /v1/runs/{runID}/stream` |
-| Get run stream chunks | `GET /v1/runs/{runID}/stream/chunks` |
+| Stream run logs | `GET /v1/runs/{runID}/stream/logs` |
+| Stream run chunks | `GET /v1/runs/{runID}/stream/chunks` |
 
 ## Failure Cases
 
 | Status | Meaning |
 |---|---|
-| `400` | Query or replay request is invalid. |
+| `400` | Query, replay, or cancel request is invalid. |
 | `401` | API key missing or invalid. |
+| `403` | The key is scoped to an environment, reads the run, and the run's job is now in another one. Replay, reschedule, resume and restart need both. |
 | `404` | Run does not exist in this project. |
-| `409` | Run cannot be replayed or canceled from its current state. |
+| `409` | `invalid_run_state`: the run cannot be canceled, paused, resumed, or replayed from its current state. |
+
+Canceling an already canceled run answers `200` with the run. `POST /v1/runs/bulk-cancel` reports each run that had already finished with the status `skipped`, counted in `skipped`.
 
 ## Next
 

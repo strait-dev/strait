@@ -4,12 +4,11 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func envScopedProjectContext() context.Context {
@@ -22,19 +21,19 @@ func TestJobGroups_EnvironmentScopedCallersRejectedBeforeStore(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateJobGroupFunc: func(context.Context, *domain.JobGroup) error {
+		CreateJobGroupFunc: func(context.Context, store.ProjectScope, *domain.JobGroup) error {
 			require.Fail(t,
 
 				"CreateJobGroup must not be called for an environment-scoped caller")
 			return nil
 		},
-		GetJobGroupFunc: func(context.Context, string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(context.Context, store.ProjectScope, string) (*domain.JobGroup, error) {
 			require.Fail(t,
 
 				"GetJobGroup must not be called for an environment-scoped caller")
 			return nil, store.ErrJobGroupNotFound
 		},
-		ListJobGroupsFunc: func(context.Context, string, int, *time.Time) ([]domain.JobGroup, error) {
+		ListJobGroupsFunc: func(context.Context, store.ProjectScope, int, *domain.PageCursor) ([]domain.JobGroup, error) {
 			require.Fail(t,
 
 				"ListJobGroups must not be called for an environment-scoped caller")

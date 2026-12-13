@@ -1,0 +1,113 @@
+# Architecture
+
+The map of the Go server in `apps/strait`: which parts there are, how a request and a run move
+through them, and where each topic is written down in full. Words come from the
+[glossary](GLOSSARY.md).
+
+Strait is one binary. PostgreSQL 19 is the source of truth for run state, ownership, retries,
+pipelines and workers. A vendored and modified PgQue snapshot inside it is the ready-event log.
+Redis carries pub/sub, server-sent events, rate limits and the cache bus. Strait never runs
+customer code: it calls a customer HTTP endpoint, or streams the run to a customer worker over
+gRPC.
+
+## Module map
+
+Modules are packages under `apps/strait/internal/`, and each has a `README.md`. One line per
+package is in the [package list](apps/strait/docs/architecture/overview.md#packages), and which
+module may import which is under
+[imports between packages](apps/strait/docs/architecture/overview.md#imports-between-packages).
+
+```mermaid
+flowchart LR
+    client([Client, SDK, dashboard]) --> api[api]
+    cworker([Customer worker]) <-->|gRPC| grpc[api/grpc]
+
+    api --> runs
+    api --> workflow
+    sched[scheduler] --> runs
+    workflow --> queue
+    runs --> queue
+    queue --> pg[(PostgreSQL)]
+    api --> store
+    store --> pg
+
+    executor[worker] -->|claim| queue
+    executor --> dispatch
+    executor --> workflow
+    dispatch -->|signed POST| endpoint([Customer HTTP endpoint])
+    dispatch --> grpc
+
+    pg -->|outbox| events
+    events --> redis[(Redis)]
+    events --> sinks[webhook, notification, logdrain, clickhouse]
+```
+
+| Part | Packages | Read |
+|---|---|---|
+| Entry: authentication, tenant scope, REST, the worker plane | `api`, `access`, `projects` | [api](apps/strait/internal/api/README.md), [security](apps/strait/docs/architecture/security.md) |
+| Run path: create, queue, claim, call, finish | `runs`, `queue`, `worker`, `dispatch` | [run lifecycle](apps/strait/docs/architecture/run-lifecycle.md) |
+| Pipelines and time | `workflow`, `scheduler` | [workflow](apps/strait/internal/workflow/README.md), [scheduler](apps/strait/internal/scheduler/README.md) |
+| State | `domain`, `store`, `events`, `record` | [data and tenancy](apps/strait/docs/architecture/data-and-tenancy.md) |
+| Limits | `usage`, `ratelimit` | [usage and limits](apps/strait/docs/architecture/usage-and-limits.md) |
+
+## A request
+
+```mermaid
+flowchart TD
+    auth[Authenticate: API key, internal secret, run token, session or OIDC] --> gate
+    gate[Gate: rate limit, permission, project state] --> admit
+    admit[Admit, then open a transaction scoped to the project] --> handler
+    handler[Typed handler: store and the owning module] --> commit{Status below 400}
+    commit -->|yes| ok[Commit, then reply]
+    commit -->|no| rollback[Roll back, then reply]
+```
+
+The reply leaves only after the commit or the rollback, so a client never sees a success that was
+not stored. Streams skip this transaction and filter by project themselves. The
+[api README](apps/strait/internal/api/README.md#how-it-works) has each step.
+
+## A run
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant A as api or scheduler
+    participant P as PostgreSQL
+    participant E as Executor
+    participant T as Endpoint or worker
+    C->>A: trigger, schedule or event
+    A->>P: run row and ready event, one transaction
+    A-->>E: wake notification
+    E->>P: claim, run is running under a new claim generation
+    E->>T: signed call or task
+    T-->>E: result
+    E->>P: move the run, fenced on the claim generation
+    P-->>C: the relay publishes the change to SSE and webhooks
+```
+
+A run moves only along the table in `internal/domain`. The scheduler recovers what this path can
+drop: a stale claim, a lost ready event, an expired run. The full path, with the file that does
+each step, is in
+[from trigger to run to dispatch](apps/strait/docs/architecture/overview.md#from-trigger-to-run-to-dispatch).
+
+## Modes and the one build
+
+`--mode` (or `MODE`) picks what a process runs: `api`, `worker`, or `all`. The
+[modes table](apps/strait/docs/architecture/overview.md#modes) lists what each starts.
+
+Worker streams live in the memory of the process that accepted them, so jobs in `worker`
+execution mode are dispatched only by an `all` process with `GRPC_ENABLED` set. HTTP jobs run
+under any split of `api` and `worker` processes.
+
+There is one edition and one build, `go build`, with no build tags in the product. Meters and
+per-project limits come from config; pricing is outside this repository
+([one build](apps/strait/docs/architecture/overview.md#one-build)).
+
+## Beside the server
+
+| Path | Holds |
+|---|---|
+| `apps/app/` | The web dashboard |
+| `apps/docs/` | The user docs |
+| `apps/strait/specs/` | TLA+ models of the concurrent parts ([specs](apps/strait/specs/README.md)) |
+| `apps/strait/internal/crash/` | The harness that kills real processes ([crash](apps/strait/internal/crash/README.md)) |

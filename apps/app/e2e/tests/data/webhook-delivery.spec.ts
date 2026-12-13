@@ -12,7 +12,10 @@ test.describe("Webhook data flows", () => {
     api = new ApiHelper();
     data = new TestDataFactory(api);
 
-    webhookUrl = api.fakeEndpoint("/echo?name=data-webhook");
+    // Each worker runs this hook, and a project takes a webhook address once.
+    webhookUrl = api.fakeEndpoint(
+      `/echo?name=data-webhook-${crypto.randomUUID()}`
+    );
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
       event_types: ["run.completed", "run.failed"],
@@ -29,7 +32,7 @@ test.describe("Webhook data flows", () => {
     page,
   }) => {
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("table", { name: "Webhooks" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("table")).toBeVisible();
 
     await expect(page.getByText(webhookUrl).first()).toBeVisible();
     await page.goto(`/app/webhooks/${webhookId}`, {
@@ -41,7 +44,9 @@ test.describe("Webhook data flows", () => {
   });
 
   test("deleted webhook is removed from the list", async ({ page }) => {
-    const deleteUrl = api.fakeEndpoint("/echo?name=delete-webhook");
+    const deleteUrl = api.fakeEndpoint(
+      `/echo?name=delete-webhook-${crypto.randomUUID()}`
+    );
     const webhook = await api.createWebhook({
       webhook_url: deleteUrl,
       event_types: ["run.completed"],

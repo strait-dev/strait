@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/getsentry/sentry-go"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 const executionTimedOutError = "execution timed out"
@@ -15,9 +15,14 @@ const executionTimedOutError = "execution timed out"
 func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *domain.Job, policy executionPolicy, execTrace *domain.ExecutionTrace) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleTimeout")
 	defer span.End()
+	if run.PastDeadline(time.Now()) {
+		e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalTimeout)
+		e.handleRunTimeout(ctx, run, job, execTrace)
+		return
+	}
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run timed out", run, job, map[string]any{
-		"timeout_secs": policy.timeoutSecs,
-		"max_attempts": policy.maxAttempts,
+		"timeout_secs":   policy.timeoutSecs,
+		fieldMaxAttempts: policy.maxAttempts,
 	})
 	e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalTimeout)
 
@@ -33,44 +38,50 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 	transition := newTimeoutRunTransition(run, job, policy, now)
 	if transition.retry {
 		e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.fields, execTrace, retryRequeueLogMessages{
-			scheduleFailure: "failed to schedule timeout retry",
-			updateFailure:   "failed to re-enqueue timed out run",
+			updateFailure: "failed to re-enqueue timed out run",
 		})
 		return
 	}
 
 	fields := transition.fields
 	run.FinishedAt = &now
-	run.Status = domain.StatusTimedOut
-	e.addExecutionTraceField(fields, domain.StatusTimedOut, execTrace)
+	targetStatus := e.deadLetterTarget(ctx, run, fields)
+	run.Status = targetStatus
+	run.FailureReason = domain.FailureReasonJobError
+	e.addExecutionTraceField(fields, targetStatus, execTrace)
 
-	sentry.WithScope(func(scope *sentry.Scope) {
-		e.applyWorkerSentryScope(scope, run, nil)
-		scope.SetLevel(sentry.LevelWarning)
-		scope.SetContext("timeout", map[string]any{
-			"timeout_secs": policy.timeoutSecs,
-			"max_attempts": policy.maxAttempts,
-		})
-		scope.SetFingerprint([]string{"run_timed_out", run.JobID})
-		sentry.CaptureMessage("run timed out after all retries")
-	})
+	e.captureExhaustedTimeout(run, policy)
 
-	err := e.completeRunWithWebhook(ctx, run, job, domain.StatusTimedOut, fields)
+	err := e.completeRunWithWebhook(ctx, run, job, targetStatus, fields)
 	if err != nil {
 		e.logger.Error(
-			"failed to mark run timed_out",
+			"failed to end timed out run",
 			"run_id", run.ID,
 			"job_id", run.JobID,
 			"error", err,
 		)
 		return
 	}
-	e.recordTerminalRunBilling(ctx, job, run)
-	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, domain.StatusTimedOut, execTrace))
+	e.recordTerminalRunCost(ctx, job, run)
+	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, targetStatus, execTrace))
 	e.notifyWorkflowCallback(ctx, run)
 
 	// Trigger on_failure job/workflow if configured.
 	if e.onCompleteTrigger != nil {
 		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, executionTimedOutError)
 	}
+}
+
+// captureExhaustedTimeout reports a run whose last attempt timed out.
+func (e *Executor) captureExhaustedTimeout(run *domain.JobRun, policy executionPolicy) {
+	sentry.WithScope(func(scope *sentry.Scope) {
+		e.applyWorkerSentryScope(scope, run, nil)
+		scope.SetLevel(sentry.LevelWarning)
+		scope.SetContext("timeout", map[string]any{
+			"timeout_secs":   policy.timeoutSecs,
+			fieldMaxAttempts: policy.maxAttempts,
+		})
+		scope.SetFingerprint([]string{"run_timed_out", run.JobID})
+		sentry.CaptureMessage("run timed out after all retries")
+	})
 }

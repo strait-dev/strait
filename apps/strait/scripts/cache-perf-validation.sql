@@ -13,7 +13,7 @@ WITH targets(label, pattern) AS (
 	VALUES
 		('api_key_by_hash', '%FROM api_keys%WHERE key_hash = $1%'),
 		('get_job', '%FROM jobs%WHERE id = $1%'),
-		('job_health_stats', '%FROM job_runs%COUNT(*) FILTER%'),
+		('job_health_stats', '%COUNT(*) FILTER%FROM runs%'),
 		('job_dependencies', '%FROM job_dependencies%depends_on_job_id%'),
 		('workflow_step_listing', '%FROM workflow_steps%workflow_id = $1%version = $2%'),
 		('workflow_run_by_id', '%FROM workflow_runs%WHERE id = $1%')

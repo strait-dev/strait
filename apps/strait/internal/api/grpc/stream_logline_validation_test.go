@@ -7,9 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestNormalizeWorkerLogLevel is the regression guard for log-level spoofing:
+// TestNormalizeWorkerLogLevel_PROTO026 is the regression guard for log-level spoofing:
 // worker-supplied levels must be coerced to a known allowlist.
-func TestNormalizeWorkerLogLevel(t *testing.T) {
+func TestNormalizeWorkerLogLevel_PROTO026(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
 		"info":             "info",
@@ -26,9 +26,9 @@ func TestNormalizeWorkerLogLevel(t *testing.T) {
 	}
 }
 
-// TestSanitizeWorkerLogTimestamp is the regression guard for worker-controlled
+// TestSanitizeWorkerLogTimestamp_PROTO027 is the regression guard for worker-controlled
 // timestamps: implausible values fall back to server time, plausible ones pass.
-func TestSanitizeWorkerLogTimestamp(t *testing.T) {
+func TestSanitizeWorkerLogTimestamp_PROTO027(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	nowMs := now.UnixMilli()

@@ -11,11 +11,13 @@ import (
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestLoadWebhook_SubscriptionCRUD(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwh-crud-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwh-crud-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume() / 5
 
 	start := time.Now()
@@ -25,7 +27,7 @@ func TestLoadWebhook_SubscriptionCRUD(t *testing.T) {
 			`{"project_id":"%s","webhook_url":"https://example.com/wh-%d","event_types":["run.completed"]}`,
 			projectID, i,
 		))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			w.Code)
 
@@ -40,7 +42,7 @@ func TestLoadWebhook_SubscriptionCRUD(t *testing.T) {
 
 	start = time.Now()
 	listResp := doRequest(t, "GET", "/v1/webhooks/subscriptions/", "", projectID)
-	require.EqualValues(t, 200,
+	require.Equal(t, 200,
 
 		listResp.
 			Code)
@@ -61,13 +63,13 @@ func TestLoadWebhook_SubscriptionCRUD(t *testing.T) {
 
 func TestLoadWebhook_DeliveryListing(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwh-del-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwh-del-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"wh-deliv","slug":"wh-deliv-%d","endpoint_url":"https://example.com/wh","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -75,11 +77,10 @@ func TestLoadWebhook_DeliveryListing(t *testing.T) {
 	start := time.Now()
 	for range iterations {
 		resp := doRequest(t, "GET", "/v1/webhooks/deliveries/", "", projectID)
-		require.EqualValues(t, 200,
+		require.Equal(t, 200,
 
 			resp.Code,
 		)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Listed deliveries %d times in %v (%.0f/sec)", iterations, elapsed, float64(iterations)/elapsed.Seconds())
@@ -87,7 +88,7 @@ func TestLoadWebhook_DeliveryListing(t *testing.T) {
 
 func TestLoadWebhook_ConcurrentSubscriptionCreation(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwh-conc-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwh-conc-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	const workers = 10
 	perWorker := loadVolume() / (workers * 5)
@@ -122,5 +123,4 @@ func TestLoadWebhook_ConcurrentSubscriptionCreation(t *testing.T) {
 		failures.
 			Load(),
 		total/10)
-
 }

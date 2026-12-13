@@ -17,7 +17,7 @@ func (q *Queries) ReindexIndexConcurrently(ctx context.Context, indexName string
 	defer span.End()
 
 	if indexName == "" {
-		return fmt.Errorf("reindex index concurrently: index name is required")
+		return errors.New("reindex index concurrently: index name is required")
 	}
 
 	var exists bool
@@ -28,7 +28,7 @@ func (q *Queries) ReindexIndexConcurrently(ctx context.Context, indexName string
 		return ErrIndexNotFound
 	}
 
-	query := fmt.Sprintf("REINDEX INDEX CONCURRENTLY %s", pgx.Identifier{indexName}.Sanitize())
+	query := "REINDEX INDEX CONCURRENTLY " + pgx.Identifier{indexName}.Sanitize()
 	if _, err := q.db.Exec(ctx, query); err != nil {
 		if isMissingIndexError(err) {
 			return ErrIndexNotFound

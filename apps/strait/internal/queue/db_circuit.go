@@ -55,6 +55,9 @@ func (s DBCircuitState) String() string {
 // ErrCircuitOpen is returned by Do when the circuit is open.
 var ErrCircuitOpen = errors.New("db circuit: open")
 
+// errProbePanicked is the outcome of a half-open probe that did not return.
+var errProbePanicked = errors.New("db circuit: probe panicked")
+
 // DBCircuitConfig configures the breaker.
 type DBCircuitConfig struct {
 	FailureThreshold int           // consecutive failures before open
@@ -65,12 +68,15 @@ type DBCircuitConfig struct {
 	Logger           *slog.Logger
 }
 
+// The cap on the open duration is also the longest a poller stays idle after the
+// database is back, so it has to stay well under the recovery time the engine
+// promises; a probe every cap costs a failing database one claim.
 func defaultCircuitConfig() DBCircuitConfig {
 	return DBCircuitConfig{
 		FailureThreshold: 5,
 		FailureWindow:    30 * time.Second,
 		OpenFor:          2 * time.Second,
-		MaxOpenFor:       60 * time.Second,
+		MaxOpenFor:       15 * time.Second,
 		Clock:            time.Now,
 		Logger:           slog.Default(),
 	}
@@ -113,42 +119,11 @@ func NewDBCircuit(cfg DBCircuitConfig) *DBCircuit {
 	return &DBCircuit{cfg: d, state: CircuitClosed}
 }
 
-// recordTransitionLocked emits a transition counter for the given from→to
-// change. Caller must hold c.mu. A no-op when the singleton queue metrics
-// have not been initialised (tests without an OTEL provider).
-func (c *DBCircuit) recordTransitionLocked(from, to DBCircuitState) {
-	if from == to {
-		return
-	}
-	c.state = to
-	qm, err := Metrics()
-	if err != nil {
-		return
-	}
-	if qm == nil || qm.CircuitStateTransitions == nil {
-		return
-	}
-	qm.CircuitStateTransitions.Add(context.Background(), 1,
-		metric.WithAttributes(
-			attribute.String("from", from.String()),
-			attribute.String("to", to.String()),
-		),
-	)
-}
-
 // State returns the current circuit state. Concurrency-safe.
 func (c *DBCircuit) State() DBCircuitState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.stateLocked()
-}
-
-// stateLocked is State without the mutex (caller holds it).
-func (c *DBCircuit) stateLocked() DBCircuitState {
-	if c.state == CircuitOpen && c.cfg.Clock().After(c.openAt.Add(c.currentOpenDuration())) {
-		c.recordTransitionLocked(CircuitOpen, CircuitHalfOpen)
-	}
-	return c.state
 }
 
 // Do wraps a call through the circuit. If the circuit is open, returns
@@ -169,12 +144,7 @@ func (c *DBCircuit) Do(ctx context.Context, fn func(context.Context) error) erro
 		}
 		c.probeInFlight = true
 		c.mu.Unlock()
-		if err := fn(ctx); err != nil {
-			c.recordFailure(err, true)
-			return err
-		}
-		c.recordSuccess()
-		return nil
+		return c.probe(ctx, fn)
 	case CircuitClosed:
 		c.mu.Unlock()
 		err := fn(ctx)
@@ -185,6 +155,54 @@ func (c *DBCircuit) Do(ctx context.Context, fn func(context.Context) error) erro
 	}
 	c.mu.Unlock()
 	return nil
+}
+
+// probe runs the half-open probe. Its outcome is recorded even when fn panics:
+// a probe left in flight would refuse every later call.
+func (c *DBCircuit) probe(ctx context.Context, fn func(context.Context) error) error {
+	err := errProbePanicked
+	defer func() {
+		if err != nil {
+			c.recordFailure(err, true)
+			return
+		}
+		c.recordSuccess()
+	}()
+	err = fn(ctx)
+	return err
+}
+
+// recordTransitionLocked emits a transition counter for the given from→to
+// change. Caller must hold c.mu. A no-op when the singleton queue metrics
+// have not been initialised (tests without an OTEL provider).
+//
+//nolint:contextcheck,nolintlint // a transition counter belongs to no request
+func (c *DBCircuit) recordTransitionLocked(from, to DBCircuitState) {
+	if from == to {
+		return
+	}
+	c.state = to
+	qm, err := Metrics()
+	if err != nil {
+		return
+	}
+	if qm == nil || qm.CircuitStateTransitions == nil {
+		return
+	}
+	qm.CircuitStateTransitions.Add(context.Background(), 1,
+		metric.WithAttributes(
+			attribute.String("from", from.String()),
+			attribute.String("to", to.String()),
+		),
+	)
+}
+
+// stateLocked is State without the mutex (caller holds it).
+func (c *DBCircuit) stateLocked() DBCircuitState {
+	if c.state == CircuitOpen && c.cfg.Clock().After(c.openAt.Add(c.currentOpenDuration())) {
+		c.recordTransitionLocked(CircuitOpen, CircuitHalfOpen)
+	}
+	return c.state
 }
 
 // recordSuccess transitions half-open → closed, resets counters.
@@ -206,11 +224,7 @@ func (c *DBCircuit) recordSuccess() {
 func (c *DBCircuit) recordFailure(err error, halfOpen bool) {
 	if errors.Is(err, context.Canceled) {
 		if halfOpen {
-			c.mu.Lock()
-			if c.state == CircuitHalfOpen && c.probeInFlight {
-				c.probeInFlight = false
-			}
-			c.mu.Unlock()
+			c.releaseProbe()
 		}
 		return
 	}
@@ -219,18 +233,37 @@ func (c *DBCircuit) recordFailure(err error, halfOpen bool) {
 
 	now := c.cfg.Clock()
 	if halfOpen {
-		if c.state != CircuitHalfOpen || !c.probeInFlight {
-			return
-		}
-		c.probeInFlight = false
-		c.attempt++
-		c.recordTransitionLocked(CircuitHalfOpen, CircuitOpen)
-		c.openAt = now
-		c.cfg.Logger.Warn("db circuit: re-opened after half-open probe failure",
-			"attempt", c.attempt, "open_for", c.currentOpenDuration(),
-		)
+		c.reopenAfterProbeLocked(now)
 		return
 	}
+	c.countFailureLocked(now)
+}
+
+// releaseProbe frees the half-open slot of a probe that ended without a verdict.
+func (c *DBCircuit) releaseProbe() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state == CircuitHalfOpen && c.probeInFlight {
+		c.probeInFlight = false
+	}
+}
+
+func (c *DBCircuit) reopenAfterProbeLocked(now time.Time) {
+	if c.state != CircuitHalfOpen || !c.probeInFlight {
+		return
+	}
+	c.probeInFlight = false
+	c.attempt++
+	c.recordTransitionLocked(CircuitHalfOpen, CircuitOpen)
+	c.openAt = now
+	c.cfg.Logger.Warn("db circuit: re-opened after half-open probe failure",
+		"attempt", c.attempt, "open_for", c.currentOpenDuration(),
+	)
+}
+
+// countFailureLocked adds a failure to the window of a closed circuit and opens
+// the circuit at the threshold.
+func (c *DBCircuit) countFailureLocked(now time.Time) {
 	if c.state != CircuitClosed {
 		return
 	}

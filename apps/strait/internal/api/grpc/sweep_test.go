@@ -7,14 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
-func TestConnectedWorkerRefs_IncludesAllConnectedWorkers(t *testing.T) {
+func TestConnectedWorkerRefs_IncludesAllConnectedWorkers_WRK073(t *testing.T) {
+	t.Parallel()
+
 	registry := NewConnectionRegistry()
 	active := &ConnectedWorker{
 		WorkerID:       "worker-active",
@@ -52,13 +54,14 @@ func TestConnectedWorkerRefs_IncludesAllConnectedWorkers(t *testing.T) {
 	}
 	require.False(
 		t,
-		!got[store.ActiveWorkerRef{WorkerID: "worker-active",
+		!got[store.ActiveWorkerRef{
+			WorkerID:  "worker-active",
 			ProjectID: "project-1",
 		}] ||
 			!got[store.ActiveWorkerRef{WorkerID: "worker-draining", ProjectID: "project-1"}])
 }
 
-func TestSweepOnce_RecoversRequeuesEvictsAndDeletes(t *testing.T) {
+func TestSweepOnce_RecoversRequeuesEvictsAndDeletes_WRK072(t *testing.T) {
 	t.Parallel()
 
 	registry := NewConnectionRegistry()
@@ -74,24 +77,23 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes(t *testing.T) {
 	}))
 
 	queries := &fakeSweepQueries{
-		recoverableRunIDs: []string{"run-queued", "run-executing"},
-		recoveredCount:    2,
-		evictedCount:      3,
-		deletedCount:      4,
+		recoveredRunIDs: []string{"run-queued", "run-executing"},
+		recoveredCount:  2,
+		evictedCount:    3,
+		deletedCount:    4,
 		runsByID: map[string]*domain.JobRun{
-			"run-queued":    {ID: "run-queued", ProjectID: "project-1", Status: domain.StatusQueued},
-			"run-executing": {ID: "run-executing", ProjectID: "project-1", Status: domain.StatusExecuting},
+			"run-queued":    {ID: "run-queued", ProjectID: "project-1", Status: domain.RunStateQueued},
+			"run-executing": {ID: "run-executing", ProjectID: "project-1", Status: domain.RunStateRunning},
 		},
 	}
 	readyQueue := &fakeReadyRunQueue{}
 
 	sweepOnce(context.Background(), registry, queries, 5*time.Minute, nil, readyQueue)
 
-	require.Len(t, queries.listActiveWorkers, 1)
-	require.Equal(t, store.ActiveWorkerRef{WorkerID: "worker-active", ProjectID: "project-1"}, queries.listActiveWorkers[0])
-	require.Equal(t, queries.listActiveWorkers, queries.recoverActiveWorkers)
-	require.Equal(t, queries.listActiveWorkers, queries.evictActiveWorkers)
-	require.Equal(t, "worker heartbeat expired before reporting result", queries.recoverReason)
+	require.Len(t, queries.recoverActiveWorkers, 1)
+	require.Equal(t, store.ActiveWorkerRef{WorkerID: "worker-active", ProjectID: "project-1"}, queries.recoverActiveWorkers[0])
+	require.Equal(t, queries.recoverActiveWorkers, queries.evictActiveWorkers)
+	require.Equal(t, lostWorkerTaskReason, queries.recoverReason)
 	require.Equal(t, int64(3), queries.evictedCount)
 	require.Equal(t, int64(4), queries.deletedCount)
 	require.Equal(t, []string{"run-queued"}, readyQueue.enqueuedRunIDs)
@@ -99,7 +101,7 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes(t *testing.T) {
 	require.False(t, queries.deleteCutoff.IsZero())
 }
 
-func TestSweepOnce_RecoverErrorSkipsEvictAndDelete(t *testing.T) {
+func TestSweepOnce_RecoverErrorSkipsEvictAndDelete_WRK074(t *testing.T) {
 	t.Parallel()
 
 	queries := &fakeSweepQueries{recoverErr: errors.New("recover failed")}
@@ -212,9 +214,7 @@ type fakeSweepQueries struct {
 	updatedTaskStatuses map[string]domain.WorkerTaskStatus
 	updateErr           error
 
-	recoverableRunIDs []string
-	listErr           error
-	listActiveWorkers []store.ActiveWorkerRef
+	recoveredRunIDs []string
 
 	recoveredCount       int64
 	recoverErr           error
@@ -255,17 +255,12 @@ func (f *fakeSweepQueries) UpdateWorkerTaskStatus(_ context.Context, taskID stri
 	return f.updateErr
 }
 
-func (f *fakeSweepQueries) ListRecoverableStaleWorkerTaskRunIDs(_ context.Context, _ time.Time, activeWorkers []store.ActiveWorkerRef) ([]string, error) {
-	f.listActiveWorkers = append([]store.ActiveWorkerRef(nil), activeWorkers...)
-	return f.recoverableRunIDs, f.listErr
-}
-
-func (f *fakeSweepQueries) RecoverStaleWorkerTasksExceptRefs(_ context.Context, cutoff time.Time, reason string, activeWorkers []store.ActiveWorkerRef) (int64, error) {
+func (f *fakeSweepQueries) RecoverStaleWorkerTasksExceptRefs(_ context.Context, cutoff time.Time, reason string, activeWorkers []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
 	f.recoverCalls++
 	f.recoverCutoff = cutoff
 	f.recoverReason = reason
 	f.recoverActiveWorkers = append([]store.ActiveWorkerRef(nil), activeWorkers...)
-	return f.recoveredCount, f.recoverErr
+	return store.LostWorkerTasks{Tasks: f.recoveredCount, RequeuedRunIDs: f.recoveredRunIDs}, f.recoverErr
 }
 
 func (f *fakeSweepQueries) EvictStaleWorkersExceptRefs(_ context.Context, _ time.Time, activeWorkers []store.ActiveWorkerRef) (int64, error) {
@@ -324,4 +319,64 @@ func (f *fakeWorkerRunResultFinalizer) FinalizeWorkerRunResult(_ context.Context
 		return "", f.err
 	}
 	return f.status, nil
+}
+
+// blockingSweepQueries holds one statement of the sweep until its context ends, as a row lock held
+// by a stalled writer does.
+type blockingSweepQueries struct {
+	*fakeSweepQueries
+
+	blockClaim, blockRecover bool
+}
+
+func (b *blockingSweepQueries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff time.Time, limit int) ([]domain.WorkerTask, error) {
+	if b.blockClaim {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return b.fakeSweepQueries.ClaimRecoverableWorkerTaskResults(ctx, cutoff, limit)
+}
+
+func (b *blockingSweepQueries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, workers []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
+	if b.blockRecover {
+		<-ctx.Done()
+		return store.LostWorkerTasks{}, ctx.Err()
+	}
+	return b.fakeSweepQueries.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, workers)
+}
+
+// TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline pins that the claim and the recovery of
+// the sweep wait for the rows another writer holds, so one held row must not stall the sweep loop,
+// and with it the recovery of every other worker's tasks, for as long as the holder lives.
+//
+//nolint:paralleltest // overrides the package variable sweepStatementTimeout.
+func TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline(t *testing.T) {
+	prev := sweepStatementTimeout
+	sweepStatementTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { sweepStatementTimeout = prev })
+
+	finalizer := func() WorkerRunResultFinalizer { return nopFinalizer{} }
+	for name, q := range map[string]*blockingSweepQueries{
+		"DUR-329 the result claim":  {fakeSweepQueries: &fakeSweepQueries{}, blockClaim: true},
+		"DUR-329 the task recovery": {fakeSweepQueries: &fakeSweepQueries{}, blockRecover: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan struct{})
+			go func() {
+				sweepOnce(context.Background(), NewConnectionRegistry(), q, time.Minute, finalizer, nil)
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the sweep waited on a held row with no deadline")
+			}
+		})
+	}
+}
+
+type nopFinalizer struct{}
+
+func (nopFinalizer) FinalizeWorkerRunResult(context.Context, string, string, string, json.RawMessage) (domain.WorkerTaskStatus, error) {
+	return domain.WorkerTaskStatusFinalizing, nil
 }

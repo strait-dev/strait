@@ -5,108 +5,113 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
+	"log/slog"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
+	"github.com/tidwall/gjson"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/runs"
+	"strait/internal/store"
 )
 
 func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobInput, state *triggerRequestState) (*TriggerJobOutput, error) {
 	job := state.job
-	req := state.req
-	now := time.Now()
-	scheduledAt, err := triggerScheduledAt(job, state.projectQuota, req.ScheduledAt, now)
+	run, err := s.newTriggerRun(newTriggerRunBase(ctx, input, triggerJobRoute, time.Now()), state)
 	if err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, err
 	}
-	run := s.newImmediateTriggerRun(ctx, input, state, immediateTriggerRunConfig{
-		scheduledAt: scheduledAt,
-		expiresAt:   s.triggerExpiresAt(job, req, scheduledAt, now),
-		status:      triggerInitialStatus(scheduledAt, now),
-	})
 
 	result, err := s.enqueueImmediateTriggerRun(ctx, state, run)
 	if err != nil {
 		return nil, err
 	}
+	if result.keyHolder != nil {
+		slog.Info("idempotency conflict resolved",
+			fieldJobID, job.ID,
+			"idempotency_key_hash", hashIdempotencyKey(state.idempotencyKey),
+			"winning_run_id", result.keyHolder.ID)
+		return nil, idempotencyResponse(result.keyHolder)
+	}
 	if result.deduplicatedRun != nil {
 		return triggerRunOutput(result.deduplicatedRun, state.payloadHash, false), nil
 	}
 
-	s.emitImmediateTriggerAudit(ctx, job, run, scheduledAt, state.idempotencyKey, result.waitingRun)
+	s.emitImmediateTriggerAudit(ctx, job, run, run.ScheduledAt, state.idempotencyKey, result.waitingRun)
 	return triggerRunOutput(run, state.payloadHash, false), nil
 }
 
-type immediateTriggerRunConfig struct {
-	scheduledAt *time.Time
-	expiresAt   time.Time
-	status      domain.RunStatus
+// triggerRunBase is what every run one request asks for shares.
+type triggerRunBase struct {
+	metadata  map[string]string
+	createdBy string
+	now       time.Time
 }
 
-var (
-	dependencyKeyJSONToken     = []byte(`"dependency_key"`)
-	jsonUnicodeEscapeIndicator = []byte(`\u`)
-)
+// newTriggerRunBase reads the request once. route names the endpoint in the
+// metadata of its runs.
+func newTriggerRunBase(ctx context.Context, input *TriggerJobInput, route string, now time.Time) triggerRunBase {
+	metadata := sentryRunMetadata(ctx, route, nil)
+	return triggerRunBase{
+		metadata:  applyRunTraceHeaderMetadata(metadata, input.Traceparent, input.Tracestate, input.SentryTrace, input.Baggage),
+		createdBy: actorFromContext(ctx),
+		now:       now,
+	}
+}
 
-func (s *Server) newImmediateTriggerRun(
-	ctx context.Context,
-	input *TriggerJobInput,
-	state *triggerRequestState,
-	cfg immediateTriggerRunConfig,
-) *domain.JobRun {
+// newTriggerRun builds the run one trigger asks for. A single trigger is a bulk
+// of one: both build every run here, from the request as the single trigger reads
+// it.
+func (s *Server) newTriggerRun(base triggerRunBase, state *triggerRequestState) (*domain.JobRun, error) {
 	job := state.job
 	req := state.req
-	metadata := sentryRunMetadata(ctx, triggerJobRoute, nil)
+	scheduledAt, err := triggerScheduledAt(job, state.projectQuota, req.ScheduledAt, base.now)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	metadata := base.metadata
 	if dependencyKey := extractDependencyKey(state.payload); dependencyKey != "" {
-		metadata["dependency_key"] = dependencyKey
+		// The other runs of the request share the base.
+		metadata = copyStringMapWithCapacity(metadata, 1)
+		metadata[dependencyKeyMetadata] = dependencyKey
 	}
 
-	runTags := mergedRunTags(job.Tags, req.Tags)
-	run := &domain.JobRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
-		JobID:          job.ID,
-		ProjectID:      job.ProjectID,
-		Tags:           runTags,
-		Status:         cfg.status,
-		Attempt:        1,
-		Payload:        state.payload,
-		TriggeredBy:    domain.TriggerManual,
-		ScheduledAt:    cfg.scheduledAt,
-		Priority:       req.Priority,
-		IdempotencyKey: state.idempotencyKey,
-		JobVersion:     job.Version,
-		JobVersionID:   job.VersionID,
-		CreatedBy:      actorFromContext(ctx),
-		ExpiresAt:      &cfg.expiresAt,
-		ExecutionMode:  job.ExecutionMode,
-		QueueName:      job.Queue,
-		IsRollback:     false,
-		Metadata:       metadata,
-	}
-	stampRunJobConfig(run, job)
-	run.Metadata = applyDefaultRunMetadata(run.Metadata, job.DefaultRunMetadata)
-	run.ConcurrencyKey = req.ConcurrencyKey
-	run.Metadata = applyRunTraceHeaderMetadata(
-		run.Metadata,
-		input.Traceparent,
-		input.Tracestate,
-		input.SentryTrace,
-		input.Baggage,
-	)
-	return run
+	return runs.NewRun(job, runs.Spec{
+		Run: domain.JobRun{
+			Tags:           req.Tags,
+			Payload:        state.payload,
+			TriggeredBy:    domain.TriggerManual,
+			ScheduledAt:    scheduledAt,
+			Priority:       req.Priority,
+			ConcurrencyKey: req.ConcurrencyKey,
+			IdempotencyKey: state.idempotencyKey,
+			VersionNamed:   req.Version != 0,
+			CreatedBy:      base.createdBy,
+			DebugMode:      req.DebugMode,
+			Metadata:       metadata,
+
+			MaxAttemptsOverride:    req.MaxAttempts,
+			RunTimeoutSecsOverride: req.RunTimeoutSecs,
+			TimeoutSecsOverride:    req.TimeoutSecs,
+		},
+		JobDefaults: true,
+		TTL:         triggerTTL(req),
+		DefaultTTL:  s.defaultRunTTL(),
+		Now:         base.now,
+	}), nil
 }
 
 type immediateTriggerResult struct {
 	waitingRun      bool
 	deduplicatedRun *domain.JobRun
+	// keyHolder is the run that already holds the request's idempotency key.
+	keyHolder *domain.JobRun
 }
 
+//nolint:gocognit // Usage admission, idempotency and enqueue stay in one place.
 func (s *Server) enqueueImmediateTriggerRun(
 	ctx context.Context,
 	state *triggerRequestState,
@@ -126,28 +131,28 @@ func (s *Server) enqueueImmediateTriggerRun(
 				return nil
 			}
 		}
-		if initialStatus == domain.StatusQueued {
-			satisfied, depErr := s.triggerDependenciesSatisfied(guardCtx, run)
+		if initialStatus == domain.RunStateQueued {
+			held, depErr := s.holdForDependencies(guardCtx, run)
 			if depErr != nil {
-				return fmt.Errorf("evaluate job dependencies: %w", depErr)
+				return depErr
 			}
-			if !satisfied {
-				run.Status = domain.StatusWaiting
-				result.waitingRun = true
-				if s.metrics != nil {
-					attrs := otelmetric.WithAttributes(
-						otelattr.String("project_id", run.ProjectID),
-						otelattr.String("job_id", run.JobID),
-					)
-					s.metrics.WorkflowDependencyWaits.Add(guardCtx, 1, attrs)
-				}
-				return s.store.CreateRun(guardCtx, run)
-			}
+			result.waitingRun = result.waitingRun || held
 		}
-		return s.enqueueTriggerRun(guardCtx, tx, run)
+		triggered, err := s.runTriggerer().Trigger(guardCtx, runs.TriggerRequest{
+			Run: run,
+			Job: job,
+			Tx:  tx,
+			// A waiting run is stored without the queue, so it is metered here. It is
+			// counted once, now: releasing it later does not count it again.
+			Admit: s.admitWaitingRun(run),
+		})
+		if triggered.Existing {
+			result.keyHolder = triggered.Run
+		}
+		return err
 	}); err != nil {
-		if idempotencyErr := s.resolveTriggerIdempotencyConflict(ctx, job, state.idempotencyKey, err); idempotencyErr != nil {
-			return nil, idempotencyErr
+		if apiErr := triggerRunsAPIError(err); apiErr != nil {
+			return nil, apiErr
 		}
 		if apiErr := enqueueAPIError(err); apiErr != nil {
 			return nil, apiErr
@@ -157,22 +162,63 @@ func (s *Server) enqueueImmediateTriggerRun(
 	return result, nil
 }
 
-func (s *Server) triggerDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error) {
-	if s.jobDependencyCache == nil {
-		s.recordTriggerDependencyGate(ctx, "uncached")
-		return s.store.AreJobDependenciesSatisfied(ctx, run)
+func (s *Server) admitWaitingRun(run *domain.JobRun) func(context.Context, store.DBTX) error {
+	if s.runAdmission == nil {
+		return nil
 	}
-	deps, err := s.listCachedJobDependencies(ctx, run.JobID, 1000)
+	return func(ctx context.Context, tx store.DBTX) error {
+		return s.runAdmission(ctx, tx, []*domain.JobRun{run})
+	}
+}
+
+// holdForDependencies makes a run that is due now wait while a job dependency
+// of it is unmet, and reports whether it did.
+func (s *Server) holdForDependencies(ctx context.Context, run *domain.JobRun) (bool, error) {
+	gated, err := s.jobHasDependencies(ctx, run.ProjectID, run.JobID)
+	if err != nil {
+		return false, fmt.Errorf("evaluate job dependencies: %w", err)
+	}
+	if !gated {
+		return false, nil
+	}
+	return s.holdWhileUnmet(ctx, run)
+}
+
+// holdWhileUnmet is holdForDependencies for a run whose job has dependencies.
+func (s *Server) holdWhileUnmet(ctx context.Context, run *domain.JobRun) (bool, error) {
+	satisfied, err := s.jobDependencyStore().AreJobDependenciesSatisfied(ctx, run)
+	if err != nil {
+		return false, fmt.Errorf("evaluate job dependencies: %w", err)
+	}
+	if satisfied {
+		return false, nil
+	}
+	run.Status = domain.RunStateWaiting
+	if s.metrics != nil {
+		s.metrics.WorkflowDependencyWaits.Add(ctx, 1)
+	}
+	return true, nil
+}
+
+// jobHasDependencies reports whether the runs of a job may have to wait. A
+// request asks once for all its runs.
+func (s *Server) jobHasDependencies(ctx context.Context, projectID, jobID string) (bool, error) {
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		s.recordTriggerDependencyGate(ctx, "list_error")
+		return false, fmt.Errorf("scope job dependencies: %w", err)
+	}
+	deps, err := s.listCachedJobDependencies(ctx, scope, jobID, triggerDependencyLimit)
 	if err != nil {
 		s.recordTriggerDependencyGate(ctx, "list_error")
 		return false, fmt.Errorf("list job dependencies: %w", err)
 	}
 	if len(deps) == 0 {
-		s.recordTriggerDependencyGate(ctx, "skipped")
-		return true, nil
+		s.recordTriggerDependencyGate(ctx, wordSkipped)
+		return false, nil
 	}
 	s.recordTriggerDependencyGate(ctx, "evaluated")
-	return s.store.AreJobDependenciesSatisfied(ctx, run)
+	return true, nil
 }
 
 func (s *Server) recordTriggerDependencyGate(ctx context.Context, result string) {
@@ -190,48 +236,8 @@ func (s *Server) emitImmediateTriggerAudit(
 	idempotencyKey string,
 	waitingRun bool,
 ) {
-	if len(run.Tags) == 0 {
-		detailsJSON := immediateTriggerAuditDetailsJSON(run, scheduledAt, idempotencyKey, waitingRun)
-		if s.emitAuditEventRawAsync(
-			auditContextWithProject(ctx, job.ProjectID),
-			domain.AuditActionJobTriggered,
-			"job",
-			job.ID,
-			detailsJSON,
-		) {
-			return
-		}
-	}
 	details := immediateTriggerAuditDetails(run, scheduledAt, idempotencyKey, waitingRun)
-	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, "job", job.ID, details)
-}
-
-func immediateTriggerAuditDetailsJSON(
-	run *domain.JobRun,
-	scheduledAt *time.Time,
-	idempotencyKey string,
-	waitingRun bool,
-) json.RawMessage {
-	details := make([]byte, 0, 160)
-	details = append(details, `{"run_id":`...)
-	details = strconv.AppendQuote(details, run.ID)
-	details = append(details, `,"priority":`...)
-	details = strconv.AppendInt(details, int64(run.Priority), 10)
-	details = append(details, `,"triggered_by":`...)
-	details = strconv.AppendQuote(details, run.TriggeredBy)
-	if scheduledAt != nil {
-		details = append(details, `,"scheduled_at":`...)
-		details = strconv.AppendQuote(details, scheduledAt.Format(time.RFC3339Nano))
-	}
-	if idempotencyKeyHash := hashIdempotencyKey(idempotencyKey); idempotencyKeyHash != "" {
-		details = append(details, `,"idempotency_key_hash":`...)
-		details = strconv.AppendQuote(details, idempotencyKeyHash)
-	}
-	if waitingRun {
-		details = append(details, `,"waiting":true`...)
-	}
-	details = append(details, '}')
-	return details
+	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, fieldJob, job.ID, details)
 }
 
 func immediateTriggerAuditDetails(
@@ -241,9 +247,9 @@ func immediateTriggerAuditDetails(
 	waitingRun bool,
 ) map[string]any {
 	details := map[string]any{
-		"run_id":       run.ID,
-		"priority":     run.Priority,
-		"triggered_by": run.TriggeredBy,
+		fieldRunID:       run.ID,
+		fieldPriority:    run.Priority,
+		fieldTriggeredBy: run.TriggeredBy,
 	}
 	if scheduledAt != nil {
 		details["scheduled_at"] = scheduledAt
@@ -252,7 +258,7 @@ func immediateTriggerAuditDetails(
 		details["idempotency_key_hash"] = idempotencyKeyHash
 	}
 	if keys := tagKeys(run.Tags); len(keys) > 0 {
-		details["tag_keys"] = keys
+		details[fieldTagKeys] = keys
 	}
 	if waitingRun {
 		details["waiting"] = true
@@ -261,10 +267,10 @@ func immediateTriggerAuditDetails(
 }
 
 type triggerRunResponse struct {
-	ID             string           `json:"id"`
-	Status         domain.RunStatus `json:"status"`
-	PayloadHash    string           `json:"payload_hash"`
-	IdempotencyHit bool             `json:"idempotency_hit"`
+	ID             string              `json:"id"`
+	Status         domain.RunStateName `json:"status,omitempty" required:"true"`
+	PayloadHash    string              `json:"payload_hash"`
+	IdempotencyHit bool                `json:"idempotency_hit"`
 }
 
 func triggerRunOutput(run *domain.JobRun, payloadHash string, idempotencyHit bool) *TriggerJobOutput {
@@ -276,108 +282,17 @@ func triggerRunOutput(run *domain.JobRun, payloadHash string, idempotencyHit boo
 	}}
 }
 
+// extractDependencyKey reads the top-level dependency_key string of a payload,
+// the first one when the key repeats.
 func extractDependencyKey(payload json.RawMessage) string {
-	if len(payload) == 0 {
+	// gjson looks for an object anywhere in the input, so a payload that is not
+	// one itself is turned away here.
+	body := bytes.TrimLeft(payload, " \t\r\n")
+	if len(body) == 0 || body[0] != '{' {
 		return ""
 	}
-	if bytes.Contains(payload, dependencyKeyJSONToken) {
-		if key, ok := extractTopLevelDependencyKey(payload); ok {
-			return key
-		}
-	} else if !bytes.Contains(payload, jsonUnicodeEscapeIndicator) {
-		return ""
-	}
-	var body map[string]any
-	if err := json.Unmarshal(payload, &body); err != nil {
-		return ""
-	}
-	if key, ok := body["dependency_key"].(string); ok {
-		return key
+	if key := gjson.GetBytes(body, dependencyKeyMetadata); key.Type == gjson.String {
+		return key.Str
 	}
 	return ""
-}
-
-func extractTopLevelDependencyKey(payload []byte) (string, bool) {
-	depth := 0
-	inString := false
-	escaped := false
-	for i := 0; i < len(payload); i++ {
-		c := payload[i]
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			switch c {
-			case '\\':
-				escaped = true
-			case '"':
-				inString = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			if depth == 1 && bytes.HasPrefix(payload[i:], dependencyKeyJSONToken) {
-				if key, ok, definitive := parseDependencyKeyStringValue(payload[i+len(dependencyKeyJSONToken):]); definitive {
-					return key, ok
-				}
-			}
-			inString = true
-		case '{', '[':
-			depth++
-		case '}', ']':
-			if depth > 0 {
-				depth--
-			}
-		}
-	}
-	return "", false
-}
-
-func parseDependencyKeyStringValue(payload []byte) (string, bool, bool) {
-	i := skipJSONWhitespace(payload, 0)
-	if i >= len(payload) || payload[i] != ':' {
-		return "", false, false
-	}
-	i = skipJSONWhitespace(payload, i+1)
-	if i >= len(payload) || payload[i] != '"' {
-		return "", true, true
-	}
-	start := i
-	i++
-	escaped := false
-	for ; i < len(payload); i++ {
-		c := payload[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		switch c {
-		case '\\':
-			escaped = true
-		case '"':
-			if !bytes.Contains(payload[start:i+1], []byte(`\`)) {
-				return string(payload[start+1 : i]), true, true
-			}
-			value, err := strconv.Unquote(string(payload[start : i+1]))
-			if err != nil {
-				return "", false, false
-			}
-			return value, true, true
-		}
-	}
-	return "", false, false
-}
-
-func skipJSONWhitespace(payload []byte, i int) int {
-	for i < len(payload) {
-		switch payload[i] {
-		case ' ', '\n', '\r', '\t':
-			i++
-		default:
-			return i
-		}
-	}
-	return i
 }

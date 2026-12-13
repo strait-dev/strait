@@ -238,7 +238,7 @@ func TestOnCompleteTrigger_EmptyResult(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
 		OnCompleteTriggerWorkflow: "deploy",
@@ -268,9 +268,10 @@ func TestOnCompleteTrigger_LargePayload(t *testing.T) {
 	for i := range items {
 		items[i] = map[string]string{"id": fmt.Sprintf("item-%d", i)}
 	}
-	result, _ := json.Marshal(map[string]any{"items": items})
+	result, err := json.Marshal(map[string]any{"items": items})
+	require.NoError(t, err)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
 		OnCompleteTriggerWorkflow: "process",
@@ -297,7 +298,7 @@ func TestOnCompleteTrigger_PayloadMappingError(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
 		OnCompleteTriggerWorkflow: "deploy",
@@ -333,8 +334,9 @@ func TestOnCompleteTrigger_ConcurrentTriggers(t *testing.T) {
 	for i := range 20 {
 		wg.Go(func() {
 			run := &domain.JobRun{
-				ID:     fmt.Sprintf("run-%d", i),
-				Status: domain.StatusCompleted,
+				ProjectID: testProjectID,
+				ID:        fmt.Sprintf("run-%d", i),
+				Status:    domain.RunStateCompleted,
 			}
 			job := &domain.Job{
 				ID: fmt.Sprintf("job-%d", i), ProjectID: "proj-1",
@@ -353,19 +355,19 @@ func TestOnCompleteTrigger_ConcurrentTriggers(t *testing.T) {
 
 func TestOnCompleteTrigger_AllNonCompletedStatuses(t *testing.T) {
 	t.Parallel()
-	statuses := []domain.RunStatus{
-		domain.StatusQueued,
-		domain.StatusDequeued,
-		domain.StatusExecuting,
-		domain.StatusFailed,
-		domain.StatusTimedOut,
-		domain.StatusCrashed,
-		domain.StatusCanceled,
-		domain.StatusExpired,
-		domain.StatusDeadLetter,
-		domain.StatusSystemFailed,
-		domain.StatusWaiting,
-		domain.StatusPaused,
+	statuses := []domain.RunStateName{
+		domain.RunStateQueued,
+		domain.RunStateRunning,
+		domain.RunStateRunning,
+		domain.RunStateFailed,
+		domain.RunStateTimedOut,
+		domain.RunStateDeadLetter,
+		domain.RunStateCanceled,
+		domain.RunStateExpired,
+		domain.RunStateDeadLetter,
+		domain.RunStateDeadLetter,
+		domain.RunStateWaiting,
+		domain.RunStatePaused,
 	}
 
 	for _, status := range statuses {
@@ -376,7 +378,7 @@ func TestOnCompleteTrigger_AllNonCompletedStatuses(t *testing.T) {
 				&mockWorkflowLookup{workflows: map[string]*domain.Workflow{"p/w": {ID: "wf"}}},
 				trigger, nil, nil, nil,
 			)
-			run := &domain.JobRun{ID: "r", Status: status}
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: status}
 			job := &domain.Job{ID: "j", ProjectID: "p", OnCompleteTriggerWorkflow: "w"}
 			oct.MaybeTrigger(context.Background(), run, job, nil)
 

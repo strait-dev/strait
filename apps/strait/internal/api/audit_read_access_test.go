@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestAuditReadAccess_ListAuditEvents(t *testing.T) {
@@ -22,17 +24,17 @@ func TestAuditReadAccess_ListAuditEvents(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		ListAuditEventsFunc: func(_ context.Context, _ string, _, _, _ string, _ int, _ *time.Time, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, _ string, _, _, _ string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			return []domain.AuditEvent{
 				{ID: "ev-1", Action: domain.AuditActionJobCreated, CreatedAt: time.Now()},
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -64,12 +66,12 @@ func TestAuditReadAccess_GetAuditEvent(t *testing.T) {
 		GetAuditEventFunc: func(_ context.Context, projectID, id string) (*domain.AuditEvent, error) {
 			return &domain.AuditEvent{ID: id, ProjectID: projectID, Action: domain.AuditActionJobCreated}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -99,12 +101,12 @@ func TestAuditReadAccess_VerifyChain(t *testing.T) {
 		VerifyAuditChainFunc: func(_ context.Context, projectID string) (*domain.AuditChainVerification, error) {
 			return &domain.AuditChainVerification{ProjectID: projectID, Valid: true, EventsChecked: 42}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -132,7 +134,7 @@ func TestAuditReadAccess_EnvironmentScopedKeyRejected(t *testing.T) {
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-staging")
 
 	srv := newTestServer(t, &APIStoreMock{
-		ListAuditEventsFunc: func(context.Context, string, string, string, string, int, *time.Time, *time.Time, *time.Time, bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(context.Context, string, string, string, string, int, *domain.PageCursor, *time.Time, *time.Time, bool) ([]domain.AuditEvent, error) {
 			require.Fail(t,
 
 				"ListAuditEvents must not be called for environment-scoped audit access")
@@ -181,6 +183,8 @@ func TestAuditReadAccess_EnvironmentScopedKeyRejected(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			err := tc.call()
 			var statusErr huma.StatusError
 			require.ErrorAs(
@@ -200,17 +204,17 @@ func TestAuditReadAccess_ListSecrets(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		ListJobSecretsFunc: func(_ context.Context, _, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
 			return []domain.JobSecret{
 				{ID: "sec-1", ProjectID: "proj-1", SecretKey: "DB_PASS", CreatedAt: time.Now()},
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -238,19 +242,19 @@ func TestAuditReadAccess_GetSecret(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id string, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{
 				ID:        id,
 				ProjectID: "proj-1",
 				SecretKey: "DB_PASS",
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -279,17 +283,17 @@ func TestAuditReadAccess_ListAPIKeys(t *testing.T) {
 	var captured []domain.AuditEvent
 
 	ms := &APIStoreMock{
-		ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			return []domain.APIKey{
 				{ID: "key-1", CreatedAt: time.Now()},
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			captured = append(captured, *ev)
 			mu.Unlock()
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)

@@ -17,16 +17,16 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/jarcoal/httpmock"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
-func newTestChannel(url, secret string) *domain.NotificationChannel {
-	cfg, _ := json.Marshal(webhookConfig{URL: url, Secret: secret})
+func newTestChannel(target, secret string) *domain.NotificationChannel {
+	cfg, _ := json.Marshal(webhookConfig{URL: target, Secret: secret})
 	return &domain.NotificationChannel{
 		ID:          "ch-1",
 		ChannelType: "webhook",
@@ -50,7 +50,7 @@ func newMockClient(t *testing.T) (*http.Client, *httpmock.MockTransport) {
 	return client, transport
 }
 
-func TestWebhookSender_Success(t *testing.T) {
+func TestWebhookSender_Success_EVT162(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -146,7 +146,7 @@ func TestWebhookSender_NetworkErrorRedactsSecretURL(t *testing.T) {
 	require.Contains(t, errText, "connection refused")
 }
 
-func TestWebhookSender_HMACSignature(t *testing.T) {
+func TestWebhookSender_HMACSignature_EVT159(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -162,7 +162,7 @@ func TestWebhookSender_HMACSignature(t *testing.T) {
 			capturedSig = req.Header.Get("X-Strait-Signature-256")
 			capturedStraitSig = req.Header.Get("X-Strait-Signature")
 			capturedTimestamp = req.Header.Get("X-Strait-Timestamp")
-			capturedDeliveryID = req.Header.Get("X-Strait-Delivery-ID")
+			capturedDeliveryID = req.Header.Get("X-Strait-Delivery-Id")
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
@@ -212,7 +212,7 @@ func TestWebhookSender_DeliveryIDHeaderIsPerDelivery(t *testing.T) {
 	var deliveryIDs []string
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		func(req *http.Request) (*http.Response, error) {
-			deliveryIDs = append(deliveryIDs, req.Header.Get("X-Strait-Delivery-ID"))
+			deliveryIDs = append(deliveryIDs, req.Header.Get("X-Strait-Delivery-Id"))
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
@@ -223,20 +223,22 @@ func TestWebhookSender_DeliveryIDHeaderIsPerDelivery(t *testing.T) {
 	defer cancel()
 	require.NoError(t, sender.
 		Send(ctx, ch,
-			&domain.NotificationDelivery{ID: "del-1", EventType: "run.completed",
+			&domain.NotificationDelivery{
+				ID: "del-1", EventType: "run.completed",
 
 				Payload: payload,
 			}))
 	require.NoError(t, sender.
 		Send(ctx, ch,
-			&domain.NotificationDelivery{ID: "del-2", EventType: "run.completed",
+			&domain.NotificationDelivery{
+				ID: "del-2", EventType: "run.completed",
 
 				Payload: payload,
 			}))
 	require.Equal(t, []string{"del-1", "del-2"}, deliveryIDs)
 }
 
-func TestWebhookSender_HMACSignature_NoSecret(t *testing.T) {
+func TestWebhookSender_HMACSignature_NoSecret_EVT160(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -349,7 +351,7 @@ func TestWebhookSender_ContextCancellation(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestWebhookSender_EmptyURL(t *testing.T) {
+func TestWebhookSender_EmptyURL_EVT164(t *testing.T) {
 	t.Parallel()
 
 	sender := NewWebhookSender(nil)
@@ -416,17 +418,19 @@ func TestWebhookSender_ServerHitCount(t *testing.T) {
 		Load())
 }
 
-func testRetryPolicy() retrypolicy.RetryPolicy[*http.Response] {
-	return retrypolicy.NewBuilder[*http.Response]().
+// testRetryOption retries like the default policy, in milliseconds.
+func testRetryOption() WebhookSenderOption {
+	//nolint:bodyclose // failsafe's generic policy builder holds no response
+	return WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().
 		WithMaxRetries(2).
 		WithBackoff(time.Millisecond, 10*time.Millisecond).
 		HandleIf(func(resp *http.Response, err error) bool {
 			if err != nil {
 				return true
 			}
-			return resp.StatusCode == 429 || resp.StatusCode >= 500
+			return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		}).
-		Build()
+		Build())
 }
 
 func TestWebhookSender_RetriesOn503(t *testing.T) {
@@ -443,8 +447,7 @@ func TestWebhookSender_RetriesOn503(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -456,7 +459,7 @@ func TestWebhookSender_RetriesOn503(t *testing.T) {
 		Load())
 }
 
-func TestWebhookSender_RetriesOn500(t *testing.T) {
+func TestWebhookSender_RetriesOn500_EVT161(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -470,8 +473,7 @@ func TestWebhookSender_RetriesOn500(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -494,8 +496,7 @@ func TestWebhookSender_NoRetryOn400(t *testing.T) {
 			return httpmock.NewStringResponse(400, "bad request"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -521,8 +522,7 @@ func TestWebhookSender_RetriesOn429(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -545,8 +545,7 @@ func TestWebhookSender_NoRetryOn200(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -569,8 +568,7 @@ func TestWebhookSender_ExhaustsRetries(t *testing.T) {
 			return httpmock.NewStringResponse(503, "service unavailable"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -582,7 +580,7 @@ func TestWebhookSender_ExhaustsRetries(t *testing.T) {
 		Load())
 }
 
-func TestWebhookSender_StatusBoundary200(t *testing.T) {
+func TestWebhookSender_StatusBoundary200_EVT163(t *testing.T) {
 	t.Parallel()
 	client, transport := newMockClient(t)
 
@@ -725,7 +723,8 @@ func TestWebhookSender_DefaultRetryPolicy_429IsRetried(t *testing.T) {
 		int32(2))
 }
 
-func TestWebhookSender_DefaultClientBlocksDNSRebindingAtSendTime(t *testing.T) {
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
+func TestWebhookSender_DefaultClientBlocksDNSRebindingAtSendTime_EVT245(t *testing.T) {
 	var lookups atomic.Int32
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host != "rebind.test" {
@@ -753,7 +752,7 @@ func TestWebhookSender_DefaultClientBlocksDNSRebindingAtSendTime(t *testing.T) {
 	require.GreaterOrEqual(t, lookups.Load(), int32(2))
 }
 
-func TestWebhookSender_BlocksPrivateEndpointByDefault(t *testing.T) {
+func TestWebhookSender_BlocksPrivateEndpointByDefault_EVT165(t *testing.T) {
 	t.Parallel()
 
 	var hits atomic.Int32
@@ -785,7 +784,7 @@ func TestWebhookSender_AllowsPrivateEndpointWhenConfigured(t *testing.T) {
 	}))
 	defer server.Close()
 
-	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(nil), WithWebhookAllowPrivateEndpoints(true))
+	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(nil), WithAllowPrivateEndpoints(true))
 	ch := newTestChannel(server.URL, "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{"ok":true}`))
 
@@ -796,4 +795,29 @@ func TestWebhookSender_AllowsPrivateEndpointWhenConfigured(t *testing.T) {
 			del))
 	require.Equal(t, int32(1), hits.
 		Load())
+}
+
+// Delivery is at least once, so every receiver needs the delivery id to drop
+// repeats, whether or not the channel signs its requests.
+func TestWebhookSender_DeliveryIDWithAndWithoutSecret_EVT310(t *testing.T) {
+	t.Parallel()
+	for name, secret := range map[string]string{"unsigned": "", "signed": "whsec_test"} {
+		t.Run("EVT-310 "+name, func(t *testing.T) {
+			t.Parallel()
+			client, transport := newMockClient(t)
+			var headers http.Header
+			transport.RegisterResponder(http.MethodPost, "https://example.com/hook",
+				func(req *http.Request) (*http.Response, error) {
+					headers = req.Header.Clone()
+					return httpmock.NewStringResponse(http.StatusOK, "ok"), nil
+				})
+
+			err := NewWebhookSender(client).Send(context.Background(),
+				newTestChannel("https://example.com/hook", secret), newTestDelivery("approval.requested", nil))
+			require.NoError(t, err)
+
+			require.Equal(t, "del-1", headers.Get("X-Strait-Delivery-Id"))
+			require.Equal(t, secret == "", headers.Get("X-Strait-Signature") == "")
+		})
+	}
 }

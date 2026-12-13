@@ -6,10 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestAuditEvent_PopulatesForensicFields verifies that the emit path
@@ -21,13 +21,13 @@ func TestAuditEvent_PopulatesForensicFields(t *testing.T) {
 	var captured *domain.AuditEvent
 	var mu sync.Mutex
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = &clone
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -82,18 +82,18 @@ func TestAuditEvent_EmptyForensicFieldsAreTolerated(t *testing.T) {
 	var captured *domain.AuditEvent
 	var mu sync.Mutex
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			captured = &clone
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
-	// No actor, no forensic fields — internal caller.
+	// No actor, no forensic fields: internal caller.
 	srv.emitAuditEvent(ctx, domain.AuditActionJobCreated, "job", "job-1", map[string]any{
 		"name": "x", "slug": "x", "execution_mode": "http",
 	})

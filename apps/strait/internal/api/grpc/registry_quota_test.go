@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRegistry_Register_ProjectStreamQuota(t *testing.T) {
+func TestRegistry_Register_ProjectStreamQuota_WRK037(t *testing.T) {
 	t.Parallel()
 
 	r := NewConnectionRegistry()
@@ -22,7 +22,7 @@ func TestRegistry_Register_ProjectStreamQuota(t *testing.T) {
 	require.NoError(t, r.Register(makeWorker("w4", "proj-b", "key-4", []string{"q"}, 1)))
 }
 
-func TestRegistry_Register_APIKeyStreamQuota(t *testing.T) {
+func TestRegistry_Register_APIKeyStreamQuota_WRK038(t *testing.T) {
 	t.Parallel()
 
 	r := NewConnectionRegistry()
@@ -37,7 +37,7 @@ func TestRegistry_Register_APIKeyStreamQuota(t *testing.T) {
 	require.NoError(t, r.Register(makeWorker("w4", "proj-a", "key-2", []string{"q"}, 1)))
 }
 
-func TestRegistry_Register_ReconnectBypassesQuotaForSameWorker(t *testing.T) {
+func TestRegistry_Register_ReconnectBypassesQuotaForSameWorker_WRK040(t *testing.T) {
 	t.Parallel()
 
 	r := NewConnectionRegistry()
@@ -51,7 +51,7 @@ func TestRegistry_Register_ReconnectBypassesQuotaForSameWorker(t *testing.T) {
 		t, err, ErrWorkerStreamQuotaExceeded)
 }
 
-func TestRegistry_ReservePendingStream_CountsTowardAPIKeyQuota(t *testing.T) {
+func TestRegistry_ReservePendingStream_CountsTowardAPIKeyQuota_WRK039(t *testing.T) {
 	t.Parallel()
 
 	r := NewConnectionRegistry()

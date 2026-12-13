@@ -11,20 +11,20 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Unit tests: verifier construction
@@ -75,7 +75,7 @@ func TestNewOIDCVerifier_ECDSAKeyRejected(t *testing.T) {
 func TestNewOIDCVerifier_SmallRSAKey(t *testing.T) {
 	t.Parallel()
 
-	// 1024-bit RSA key — weaker than recommended but library may still parse it
+	// 1024-bit RSA key: weaker than recommended but library may still parse it
 	smallKey, err := rsa.GenerateKey(rand.Reader, 1024)
 	require.NoError(t, err)
 
@@ -90,7 +90,6 @@ func TestNewOIDCVerifier_SmallRSAKey(t *testing.T) {
 		OIDCAudience:     "aud-test",
 		OIDCPublicKeyPEM: string(smallPEM),
 	})
-
 	// Whether this succeeds or fails depends on the jwt library.
 	// The key point: it must not panic.
 	if err != nil {
@@ -135,7 +134,7 @@ func TestOIDCVerify_RejectsHS256Token(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	v := mustOIDCVerifier(t, pubPEM, "https://issuer.test", "aud-test")
 
-	// Sign with HS256 (HMAC) — should be rejected
+	// Sign with HS256 (HMAC); should be rejected
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
 		Subject:   "user-hmac",
 		Issuer:    "https://issuer.test",
@@ -197,9 +196,9 @@ func TestOIDCVerify_RejectsEdDSAToken(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestOIDCVerify_RejectsAlgNoneToken verifies that the "alg: none" attack
+// TestOIDCVerify_RejectsAlgNoneToken_ACC077 verifies that the "alg: none" attack
 // (unsigned JWT) is rejected.
-func TestOIDCVerify_RejectsAlgNoneToken(t *testing.T) {
+func TestOIDCVerify_RejectsAlgNoneToken_ACC077(t *testing.T) {
 	t.Parallel()
 
 	_, pubPEM := mustOIDCKeyPair(t)
@@ -207,7 +206,7 @@ func TestOIDCVerify_RejectsAlgNoneToken(t *testing.T) {
 
 	// Manually craft an alg:none JWT
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"admin","iss":"https://issuer.test","aud":"aud-test","exp":` + fmt.Sprintf("%d", time.Now().Add(time.Hour).Unix()) + `}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"admin","iss":"https://issuer.test","aud":"aud-test","exp":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `}`))
 	noneToken := header + "." + payload + "."
 
 	_, err := v.verify(noneToken)
@@ -363,9 +362,9 @@ func TestOIDCVerify_VeryLongSubject(t *testing.T) {
 
 // Unit tests: JWT structure attacks
 
-// TestOIDCVerify_TruncatedJWT verifies that JWTs with missing parts are
+// TestOIDCVerify_TruncatedJWT_ACC078 verifies that JWTs with missing parts are
 // rejected gracefully.
-func TestOIDCVerify_TruncatedJWT(t *testing.T) {
+func TestOIDCVerify_TruncatedJWT_ACC078(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)
@@ -395,6 +394,8 @@ func TestOIDCVerify_TruncatedJWT(t *testing.T) {
 
 	for _, tc := range truncations {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			_, err := v.verify(tc.token)
 			assert.Error(
 				t, err)
@@ -468,7 +469,7 @@ func TestOIDCAuth_MissingBearerToken(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	srv := oidcProjectTestServer(t, pubPEM, &APIStoreMock{})
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	// No Authorization header
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -487,7 +488,7 @@ func TestOIDCAuth_EmptyBearerValue(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	srv := oidcProjectTestServer(t, pubPEM, &APIStoreMock{})
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer ")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -519,7 +520,7 @@ func TestOIDCAuth_BearerWithExtraSpaces(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer   "+signed+"  ")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -527,24 +528,24 @@ func TestOIDCAuth_BearerWithExtraSpaces(t *testing.T) {
 		w.
 			Code)
 
-	// Should succeed — whitespace is trimmed
+	// Should succeed: whitespace is trimmed
 }
 
-// TestOIDCAuth_StraitPrefixRoutesToAPIKey verifies that tokens starting with
+// TestOIDCAuth_StraitPrefixRoutesToAPIKey_ACC080 verifies that tokens starting with
 // "strait_" are routed to API key auth, not OIDC. The API key lookup returns
 // an error (key not found), so we expect a non-200 response confirming the
 // request went through the API key path rather than OIDC verification.
-func TestOIDCAuth_StraitPrefixRoutesToAPIKey(t *testing.T) {
+func TestOIDCAuth_StraitPrefixRoutesToAPIKey_ACC080(t *testing.T) {
 	t.Parallel()
 
 	_, pubPEM := mustOIDCKeyPair(t)
 	ms := &APIStoreMock{}
 	ms.GetAPIKeyByHashFunc = func(_ context.Context, _ string) (*domain.APIKey, error) {
-		return nil, fmt.Errorf("key not found")
+		return nil, store.ErrAPIKeyNotFound
 	}
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer strait_fake_key_123")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -579,9 +580,9 @@ func TestOIDCAuth_NilStoreReturns503(t *testing.T) {
 		},
 		Store: nil, // nil store
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-123")
 	w := httptest.NewRecorder()
@@ -601,7 +602,7 @@ func TestOIDCAuth_ErrorResponseIsJSON(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	srv := oidcProjectTestServer(t, pubPEM, &APIStoreMock{})
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer invalid-token")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -622,7 +623,7 @@ func TestOIDCAuth_DoesNotLeakTokenDetails(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	srv := oidcProjectTestServer(t, pubPEM, &APIStoreMock{})
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer some-secret-looking-token")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -712,7 +713,7 @@ func FuzzOIDCVerify_ClaimsJSON(f *testing.F) {
 	f.Add(strings.Repeat("x", 5000), "email\x00null@evil.com", "name\x00injected")
 	f.Add("user\n\r\t", "email with spaces ", "  ")
 
-	f.Fuzz(func(t *testing.T, sub, email, name string) {
+	f.Fuzz(func(_ *testing.T, sub, email, name string) {
 		claims := jwt.MapClaims{
 			"sub":   sub,
 			"iss":   "https://issuer.test",
@@ -766,7 +767,7 @@ func FuzzOIDCVerify_AuthorizationHeader(f *testing.F) {
 		},
 		Store: ms,
 	})
-	f.Cleanup(srv.Close)
+	closeOnCleanup(f, srv)
 
 	f.Add("")
 	f.Add("Bearer ")
@@ -776,7 +777,7 @@ func FuzzOIDCVerify_AuthorizationHeader(f *testing.F) {
 	f.Add(strings.Repeat("A", 65536))
 
 	f.Fuzz(func(t *testing.T, authHeader string) {
-		r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 		if authHeader != "" {
 			r.Header.Set("Authorization", authHeader)
 		}
@@ -784,4 +785,9 @@ func FuzzOIDCVerify_AuthorizationHeader(f *testing.F) {
 		// Must not panic
 		srv.ServeHTTP(w, r)
 	})
+}
+
+// verify is verifyContext for a test that has no request.
+func (v *oidcVerifier) verify(token string) (*oidcClaims, error) {
+	return v.verifyContext(context.Background(), token)
 }

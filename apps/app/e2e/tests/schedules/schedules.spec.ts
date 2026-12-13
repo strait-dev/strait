@@ -1,91 +1,108 @@
-import { expect, test } from "../../fixtures";
+import { ApiHelper, expect, test } from "../../fixtures";
+import { checkUntilChecked, clickUntilVisible } from "../../support/navigation";
+import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Schedules", () => {
+  const api = new ApiHelper();
+  const data = new TestDataFactory(api);
+  let scheduleName: string;
+  let scheduleCron: string;
+
+  test.beforeAll(async () => {
+    scheduleName = data.name("schedules-list");
+    scheduleCron = "17 3 * * *";
+    const schedule = await api.createSchedule({
+      name: scheduleName,
+      endpoint_url: api.fakeEndpoint("/success"),
+      cron: scheduleCron,
+    });
+    data.cleanup.add(() => api.deleteSchedule(schedule.id));
+  });
+
+  test.afterAll(async () => {
+    await data.cleanup.run();
+  });
+
   test.beforeEach(async ({ page }) => {
-    await page.goto("/app/schedules");
+    await page.goto("/app/schedules", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("region", { name: "Schedules" })).toBeVisible();
   });
 
-  test("schedules page loads", async ({ page }) => {
+  const scheduleRegion = (page: import("@playwright/test").Page) =>
+    page.getByRole("region", { name: "Schedules" });
+  const scheduleRow = (page: import("@playwright/test").Page) =>
+    scheduleRegion(page).getByRole("row", { name: new RegExp(scheduleName) });
+
+  test("lists the seeded schedule with its cron expression", async ({
+    page,
+  }) => {
     await expect(page).toHaveURL(/\/app\/schedules/);
+    await expect(scheduleRow(page)).toBeVisible();
+    await expect(scheduleRow(page)).toContainText(scheduleCron);
   });
 
-  test("page renders content", async ({ page }) => {
-    const content = page
-      .locator("table")
-      .or(page.getByText(/no project|no schedules|went wrong/i));
-    await expect(content.first()).toBeVisible({ timeout: 10_000 });
-  });
-
-  test("search input exists when project is active", async ({ page }) => {
-    const searchInput = page.getByPlaceholder("Search schedules...");
-    if (await searchInput.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(searchInput).toBeVisible();
-    }
-  });
-
-  test("status filter exists when project is active", async ({ page }) => {
-    const btn = page.getByRole("button", { name: "Status" });
-    if (await btn.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(btn).toBeVisible();
-    }
-  });
-
-  test("table or empty state renders", async ({ page }) => {
-    const table = page.locator("table");
-    const emptyState = page.getByText(/no project|no schedules|went wrong/i);
-    await expect(table.or(emptyState).first()).toBeVisible({ timeout: 10_000 });
-  });
-
-  test("trigger button in floating bar when selected", async ({ page }) => {
-    const checkbox = page.locator("table tbody input[type='checkbox']").first();
-    if (await checkbox.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await checkbox.check();
+  test("table columns include schedule info", async ({ page }) => {
+    const table = scheduleRegion(page).getByRole("table");
+    for (const name of ["Name", "Schedule", "Status", "Last updated"]) {
       await expect(
-        page.getByRole("button", { name: /trigger/i })
+        table.getByRole("columnheader", { name, exact: true })
       ).toBeVisible();
     }
   });
 
-  test("pause button in floating bar when selected", async ({ page }) => {
-    const checkbox = page.locator("table tbody input[type='checkbox']").first();
-    if (await checkbox.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await checkbox.check();
-      await expect(page.getByRole("button", { name: /pause/i })).toBeVisible();
-    }
+  test("search narrows the list to the matching schedule and clears", async ({
+    page,
+  }) => {
+    const search = page.getByLabel("Search");
+    await expect(search).toHaveAttribute("placeholder", "Search schedules");
+
+    await search.fill("no-such-schedule-name");
+    await expect(scheduleRow(page)).toHaveCount(0);
+
+    await search.fill(scheduleName);
+    await expect(scheduleRow(page)).toBeVisible();
+
+    await search.clear();
+    await expect(scheduleRow(page)).toBeVisible();
   });
 
-  test("search filters schedules when available", async ({ page }) => {
-    const searchInput = page.getByPlaceholder("Search schedules...");
-    if (await searchInput.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await searchInput.fill("nonexistent-schedule");
-      await page.waitForTimeout(500);
-      await expect(page.locator("main")).toBeVisible();
-    }
+  test("the status filter offers Enabled and Disabled and narrows the list", async ({
+    page,
+  }) => {
+    const filter = page.getByRole("button", { name: "Filter" });
+    await expect(filter).toBeVisible();
+    await expect(filter).toBeEnabled();
+
+    await clickUntilVisible(
+      filter,
+      page.getByRole("option", { name: "Status" })
+    );
+    await page.getByRole("option", { name: "Status" }).click();
+    await page.getByRole("option", { name: "Disabled" }).click();
+    await page.keyboard.press("Escape");
+    await expect(scheduleRow(page)).toHaveCount(0);
   });
 
-  test("table columns include schedule info", async ({ page }) => {
-    const table = page.locator("table");
-    if (await table.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(page.getByText("Name")).toBeVisible();
-    }
+  test("selecting the schedule shows the view, trigger and pause actions", async ({
+    page,
+  }) => {
+    await checkUntilChecked(
+      scheduleRow(page).getByRole("checkbox", { name: "Select row" })
+    );
+
+    const selectionBar = (name: string) =>
+      page
+        .getByRole("button", { name })
+        .and(page.locator("[data-slot=tooltip-trigger]"));
+    await expect(selectionBar("View")).toBeVisible();
+    await expect(selectionBar("Trigger")).toBeVisible();
+    await expect(selectionBar("Pause")).toBeVisible();
   });
 
-  test("row click opens detail sheet", async ({ page }) => {
-    const firstRow = page.locator("table tbody tr").first();
-    if (await firstRow.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await firstRow.click();
-      await page.waitForTimeout(500);
-    }
-  });
-
-  test("status filter control is usable when available", async ({ page }) => {
-    const filterButton = page.getByRole("button", { name: "Status" });
-    if (await filterButton.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(filterButton).toBeEnabled();
-    }
-  });
-
-  test("page loads without crashing", async ({ page }) => {
-    await expect(page.locator("body")).toBeVisible();
+  test("clicking the row opens the schedule sheet", async ({ page }) => {
+    const sheet = page.getByRole("dialog");
+    await clickUntilVisible(scheduleRow(page), sheet);
+    await expect(sheet).toContainText(scheduleName);
+    await expect(sheet).toContainText(scheduleCron);
   });
 });

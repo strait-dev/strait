@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -31,10 +32,10 @@ func TestIdempotency_XHeader_ReturnsExistingRun(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, key string) (*domain.JobRun, error) {
+		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, key string) (*domain.JobRun, error) {
 			require.Equal(t, "my-key-1", key)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -70,7 +71,7 @@ func TestIdempotency_StandardHeader_ReturnsExistingRun(t *testing.T) {
 			require.Equal(t, "standard-key",
 				key)
 
-			return &domain.JobRun{ID: "run-std", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: "run-std", Status: domain.RunStateRunning}, nil
 		},
 	}
 
@@ -98,7 +99,7 @@ func TestIdempotency_XHeaderTakesPrecedenceOverStandard(t *testing.T) {
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, key string) (*domain.JobRun, error) {
 			capturedKey = key
-			return &domain.JobRun{ID: "run-x", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-x", Status: domain.RunStateQueued}, nil
 		},
 	}
 
@@ -165,7 +166,7 @@ func TestIdempotency_EmptyHeaderSkipsLookup(t *testing.T) {
 	require.False(t, lookupCalled)
 }
 
-func TestIdempotency_MissCreatesNewRun(t *testing.T) {
+func TestIdempotency_MissCreatesNewRun_REST066(t *testing.T) {
 	t.Parallel()
 	var enqueued *domain.JobRun
 	ms := &APIStoreMock{
@@ -205,7 +206,7 @@ func TestIdempotency_HitResponseShape(t *testing.T) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-cached", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: "run-cached", Status: domain.RunStateRunning}, nil
 		},
 	}
 
@@ -219,7 +220,7 @@ func TestIdempotency_HitResponseShape(t *testing.T) {
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
 	require.Equal(t, "run-cached",
 		resp["id"])
-	require.Equal(t, "executing",
+	require.Equal(t, "running",
 		resp["status"])
 
 	// Hit response should have id and status
@@ -292,12 +293,12 @@ func TestIdempotency_HitReturnsCurrentStatus(t *testing.T) {
 	// GetRunByIdempotencyKey now only returns non-terminal runs, so we test
 	// that the handler correctly passes through the status for each one.
 	t.Parallel()
-	statuses := []domain.RunStatus{
-		domain.StatusQueued,
-		domain.StatusDequeued,
-		domain.StatusExecuting,
-		domain.StatusWaiting,
-		domain.StatusDelayed,
+	statuses := []domain.RunStateName{
+		domain.RunStateQueued,
+		domain.RunStateRunning,
+		domain.RunStateRunning,
+		domain.RunStateWaiting,
+		domain.RunStateScheduled,
 	}
 
 	for _, status := range statuses {
@@ -343,7 +344,7 @@ func TestIdempotency_ScopedPerJob(t *testing.T) {
 			lookupArgs[jobID] = key
 			mu.Unlock()
 			if jobID == "job-A" {
-				return &domain.JobRun{ID: "run-A", Status: domain.StatusQueued}, nil
+				return &domain.JobRun{ID: "run-A", Status: domain.RunStateQueued}, nil
 			}
 			return nil, nil // miss for job-B
 		},
@@ -387,7 +388,7 @@ func TestIdempotency_ScopedPerJob(t *testing.T) {
 
 // Error handling.
 
-func TestIdempotency_StoreLookupError_Returns500(t *testing.T) {
+func TestIdempotency_StoreLookupError_Returns500_REST071(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -515,7 +516,7 @@ func TestIdempotency_HitBypassesRateLimitCheck(t *testing.T) {
 			return 1, nil // at limit
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-cached", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-cached", Status: domain.RunStateQueued}, nil
 		},
 	}
 
@@ -548,7 +549,7 @@ func TestIdempotency_HitBeforeDedupCheck(t *testing.T) {
 			}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-idem", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-idem", Status: domain.RunStateQueued}, nil
 		},
 		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
 			dedupCalled = true
@@ -575,7 +576,7 @@ func TestIdempotency_HitBypassesProjectQuotaCheck(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			quotaCalled = true
 			return &store.ProjectQuota{ProjectID: "proj-1", MaxQueuedRuns: 1}, nil
 		},
@@ -583,7 +584,7 @@ func TestIdempotency_HitBypassesProjectQuotaCheck(t *testing.T) {
 			return 1, nil // at limit
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-cached", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-cached", Status: domain.RunStateQueued}, nil
 		},
 	}
 
@@ -615,7 +616,7 @@ func TestIdempotency_WithScheduledRun(t *testing.T) {
 			scheduledAt := time.Now().Add(1 * time.Hour)
 			return &domain.JobRun{
 				ID:          "run-delayed",
-				Status:      domain.StatusDelayed,
+				Status:      domain.RunStateScheduled,
 				ScheduledAt: &scheduledAt,
 			}, nil
 		},
@@ -633,7 +634,7 @@ func TestIdempotency_WithScheduledRun(t *testing.T) {
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
 	require.Equal(t, "run-delayed",
 		resp["id"])
-	require.Equal(t, "delayed", resp["status"])
+	require.Equal(t, "scheduled", resp["status"])
 }
 
 func TestIdempotency_WithDifferentPayloads(t *testing.T) {
@@ -647,7 +648,7 @@ func TestIdempotency_WithDifferentPayloads(t *testing.T) {
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID:      "run-original",
-				Status:  domain.StatusQueued,
+				Status:  domain.RunStateQueued,
 				Payload: json.RawMessage(`{"x":1}`),
 			}, nil
 		},
@@ -764,7 +765,7 @@ func TestIdempotency_WhitespaceOnlyKey(t *testing.T) {
 		t, lookupCalled)
 }
 
-func TestIdempotency_DisabledJobStillRejectsBeforeIdempotencyCheck(t *testing.T) {
+func TestIdempotency_DisabledJobStillRejectsBeforeIdempotencyCheck_REST069(t *testing.T) {
 	t.Parallel()
 	lookupCalled := false
 	ms := &APIStoreMock{
@@ -773,7 +774,7 @@ func TestIdempotency_DisabledJobStillRejectsBeforeIdempotencyCheck(t *testing.T)
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
 			lookupCalled = true
-			return &domain.JobRun{ID: "run-cached", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-cached", Status: domain.RunStateQueued}, nil
 		},
 	}
 
@@ -909,7 +910,7 @@ func TestIdempotency_ConcurrentRequestsMixedHitMiss(t *testing.T) {
 			if count == 1 {
 				return nil, nil
 			}
-			return &domain.JobRun{ID: "run-first", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-first", Status: domain.RunStateQueued}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -964,14 +965,14 @@ func TestIdempotency_ReplayDoesNotCopyIdempotencyKey(t *testing.T) {
 				ID:             "run-original",
 				JobID:          "job-1",
 				ProjectID:      "proj-1",
-				Status:         domain.StatusFailed,
+				Status:         domain.RunStateFailed,
 				Payload:        json.RawMessage(`{"x":1}`),
 				IdempotencyKey: "my-idem-key",
 				JobVersion:     1,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60}, nil
+			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60, Version: 1}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1031,7 +1032,7 @@ func TestIdempotency_PayloadValidationFailsBeforeIdempotencyCheck(t *testing.T) 
 func TestIdempotency_SequentialTriggersReturnSameRun(t *testing.T) {
 	t.Parallel()
 	var enqueueCount int
-	existingRun := &domain.JobRun{ID: "run-first", Status: domain.StatusQueued}
+	existingRun := &domain.JobRun{ID: "run-first", Status: domain.RunStateQueued}
 	callNum := 0
 
 	ms := &APIStoreMock{
@@ -1090,7 +1091,7 @@ func TestIdempotency_SequentialTriggersReturnSameRun(t *testing.T) {
 
 // Idempotency + execution window.
 
-func TestIdempotency_ExecutionWindowDoesNotApplyOnHit(t *testing.T) {
+func TestIdempotency_ExecutionWindowDoesNotApplyOnHit_RUNS032(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -1104,7 +1105,7 @@ func TestIdempotency_ExecutionWindowDoesNotApplyOnHit(t *testing.T) {
 			}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-windowed", Status: domain.StatusDelayed}, nil
+			return &domain.JobRun{ID: "run-windowed", Status: domain.RunStateScheduled}, nil
 		},
 	}
 
@@ -1125,7 +1126,7 @@ func TestIdempotency_ExecutionWindowDoesNotApplyOnHit(t *testing.T) {
 
 // Idempotency + dry run.
 
-func TestIdempotency_DryRunDoesNotCheckIdempotency(t *testing.T) {
+func TestIdempotency_DryRunDoesNotCheckIdempotency_REST073(t *testing.T) {
 	t.Parallel()
 	lookupCalled := false
 	ms := &APIStoreMock{
@@ -1160,7 +1161,7 @@ func TestIdempotency_HitBypassesCostBudgetCheck(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{
 				ProjectID:            "proj-1",
 				MaxDailyCostMicrousd: 100,
@@ -1171,7 +1172,7 @@ func TestIdempotency_HitBypassesCostBudgetCheck(t *testing.T) {
 			return 100, nil // at budget
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-cached", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-cached", Status: domain.RunStateQueued}, nil
 		},
 	}
 
@@ -1207,7 +1208,7 @@ func TestIdempotency_EnqueueFailureAfterMiss(t *testing.T) {
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
-		return fmt.Errorf("queue full")
+		return errors.New("queue full")
 	}}
 
 	srv := newTestServer(t, ms, mq, nil)
@@ -1231,7 +1232,7 @@ func TestIdempotency_MultipleJobsSameKeyIndependent(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, key string) (*domain.JobRun, error) {
+		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, _ string) (*domain.JobRun, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if r, ok := runs[jobID]; ok {
@@ -1279,7 +1280,7 @@ func TestIdempotency_MultipleJobsSameKeyIndependent(t *testing.T) {
 // DB unique constraint race: simulate what happens when two concurrent
 // requests both miss the app-level check but the DB rejects the second INSERT.
 
-func TestIdempotency_EnqueueUniqueViolation_RetriesLookup(t *testing.T) {
+func TestIdempotency_EnqueueUniqueViolation_RetriesLookup_REST070(t *testing.T) {
 	// When two concurrent requests both miss the idempotency check and both
 	// try to enqueue, the DB unique partial index rejects the second INSERT.
 	// The handler catches ErrIdempotencyConflict and retries the lookup,
@@ -1296,7 +1297,7 @@ func TestIdempotency_EnqueueUniqueViolation_RetriesLookup(t *testing.T) {
 				return nil, nil // first call: miss (race window)
 			}
 			// second call: retry after conflict finds the winner's run
-			return &domain.JobRun{ID: "run-winner", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-winner", Status: domain.RunStateQueued}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1328,7 +1329,7 @@ func TestIdempotency_EnqueueUniqueViolation_RetriesLookup(t *testing.T) {
 
 // Bulk trigger does NOT support idempotency keys.
 
-func TestIdempotency_BulkTriggerPerItemIdempotencyKey(t *testing.T) {
+func TestIdempotency_BulkTriggerPerItemIdempotencyKey_REST074(t *testing.T) {
 	// Verify that bulk trigger supports per-item idempotency keys.
 	t.Parallel()
 	var capturedRuns []*domain.JobRun
@@ -1380,7 +1381,7 @@ func TestIdempotency_BulkTriggerPerItemIdempotencyHit(t *testing.T) {
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, key string) (*domain.JobRun, error) {
 			if key == "existing-key" {
-				return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+				return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 			}
 			return nil, nil
 		},
@@ -1406,12 +1407,12 @@ func TestIdempotency_BulkTriggerPerItemIdempotencyHit(t *testing.T) {
 
 	var resp map[string]any
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
-	results := resp["results"].([]any)
+	results := mustBe[[]any](t, resp["results"])
 	require.Len(t,
 		results, 2)
 
 	// First item: idempotency hit returns cached run
-	first := results[0].(map[string]any)
+	first := mustBe[map[string]any](t, results[0])
 	assert.Equal(
 		t, "run-existing",
 		first["id"])
@@ -1425,7 +1426,7 @@ func TestIdempotency_BulkTriggerPerItemIdempotencyHit(t *testing.T) {
 			"first item: expected idempotency_hit=true, got %v", first["idempotency_hit"])
 	}
 	// Second item (miss/new) should have idempotency_hit=false
-	second := results[1].(map[string]any)
+	second := mustBe[map[string]any](t, results[1])
 	if hit, ok := second["idempotency_hit"].(bool); !ok || hit {
 		assert.Failf(t, "test failure",
 
@@ -1433,7 +1434,7 @@ func TestIdempotency_BulkTriggerPerItemIdempotencyHit(t *testing.T) {
 	}
 }
 
-func TestIdempotency_BulkTriggerConflictRetry(t *testing.T) {
+func TestIdempotency_BulkTriggerConflictRetry_RUNS242(t *testing.T) {
 	// When a bulk item hits ErrIdempotencyConflict on enqueue, the handler
 	// retries the lookup and returns the existing run.
 	t.Parallel()
@@ -1447,7 +1448,7 @@ func TestIdempotency_BulkTriggerConflictRetry(t *testing.T) {
 			if lookupCount == 1 {
 				return nil, nil // miss on first check
 			}
-			return &domain.JobRun{ID: "run-winner", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-winner", Status: domain.RunStateQueued}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1465,8 +1466,8 @@ func TestIdempotency_BulkTriggerConflictRetry(t *testing.T) {
 
 	var resp map[string]any
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
-	results := resp["results"].([]any)
-	first := results[0].(map[string]any)
+	results := mustBe[[]any](t, resp["results"])
+	first := mustBe[map[string]any](t, results[0])
 	assert.Equal(
 		t, "run-winner",
 		first["id"])
@@ -1509,7 +1510,7 @@ func TestIdempotency_BulkTriggerHeaderIgnored(t *testing.T) {
 // Replay with idempotency key that already has an active run should fail
 // at the DB level (unique constraint).
 
-func TestIdempotency_ReplayGeneratesNewRunID(t *testing.T) {
+func TestIdempotency_ReplayGeneratesNewRunID_RUNS033(t *testing.T) {
 	// Replayed runs get a new ID and do NOT carry the original idempotency
 	// key, so they never conflict with the original or other active runs.
 	t.Parallel()
@@ -1520,14 +1521,14 @@ func TestIdempotency_ReplayGeneratesNewRunID(t *testing.T) {
 				ID:             "run-active",
 				JobID:          "job-1",
 				ProjectID:      "proj-1",
-				Status:         domain.StatusFailed, // terminal, so replay is allowed
+				Status:         domain.RunStateFailed, // terminal, so replay is allowed
 				Payload:        json.RawMessage(`{}`),
 				IdempotencyKey: "replay-idem",
 				JobVersion:     1,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60}, nil
+			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60, Version: 1}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1560,14 +1561,14 @@ func TestIdempotency_TerminalRunAllowsKeyReuse(t *testing.T) {
 	// the status filter) returns nil, allowing a new run to be created
 	// with the same key. This matches the DB partial unique index semantics.
 	t.Parallel()
-	terminalStatuses := []domain.RunStatus{
-		domain.StatusCompleted,
-		domain.StatusFailed,
-		domain.StatusTimedOut,
-		domain.StatusCrashed,
-		domain.StatusSystemFailed,
-		domain.StatusCanceled,
-		domain.StatusExpired,
+	terminalStatuses := []domain.RunStateName{
+		domain.RunStateCompleted,
+		domain.RunStateFailed,
+		domain.RunStateTimedOut,
+		domain.RunStateDeadLetter,
+		domain.RunStateDeadLetter,
+		domain.RunStateCanceled,
+		domain.RunStateExpired,
 	}
 
 	for _, status := range terminalStatuses {
@@ -1580,7 +1581,7 @@ func TestIdempotency_TerminalRunAllowsKeyReuse(t *testing.T) {
 				},
 				GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
 					// Store now filters by non-terminal statuses, so terminal
-					// runs are not returned — the lookup returns nil (miss).
+					// runs are not returned: the lookup returns nil (miss).
 					return nil, nil
 				},
 			}
@@ -1607,15 +1608,15 @@ func TestIdempotency_TerminalRunAllowsKeyReuse(t *testing.T) {
 	}
 }
 
-func TestIdempotency_NonTerminalRunStillReturnsHit(t *testing.T) {
+func TestIdempotency_NonTerminalRunStillReturnsHit_REST067(t *testing.T) {
 	// Non-terminal runs should still return idempotency hits.
 	t.Parallel()
-	nonTerminalStatuses := []domain.RunStatus{
-		domain.StatusQueued,
-		domain.StatusDequeued,
-		domain.StatusExecuting,
-		domain.StatusDelayed,
-		domain.StatusWaiting,
+	nonTerminalStatuses := []domain.RunStateName{
+		domain.RunStateQueued,
+		domain.RunStateRunning,
+		domain.RunStateRunning,
+		domain.RunStateScheduled,
+		domain.RunStateWaiting,
 	}
 
 	for _, status := range nonTerminalStatuses {
@@ -1659,7 +1660,7 @@ func TestIdempotency_NonTerminalRunStillReturnsHit(t *testing.T) {
 	}
 }
 
-// Verify the idempotency check does NOT filter by project — it's per-job only.
+// Verify the idempotency check does NOT filter by project; it's per-job only.
 // This matters because different projects could theoretically have the same job ID
 // (though in practice UUIDs make this unlikely).
 
@@ -1706,13 +1707,13 @@ func TestIdempotency_HitSkipsAllDownstreamWork(t *testing.T) {
 			}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-fast", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-fast", Status: domain.RunStateQueued}, nil
 		},
 		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
 			dedupCalled = true
 			return nil, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			quotaCalled = true
 			return nil, nil
 		},
@@ -1865,7 +1866,7 @@ func TestIdempotency_HitIgnoresNewPriority(t *testing.T) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-p3", Status: domain.StatusQueued, Priority: 3}, nil
+			return &domain.JobRun{ID: "run-p3", Status: domain.RunStateQueued, Priority: 3}, nil
 		},
 	}
 
@@ -1881,7 +1882,7 @@ func TestIdempotency_HitIgnoresNewPriority(t *testing.T) {
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
 	require.Equal(t, "run-p3", resp["id"])
 
-	// The response only includes id and status, not priority — but the key
+	// The response only includes id and status, not priority, but the key
 	// point is the original run was returned, not a new one with priority 9.
 }
 
@@ -1906,7 +1907,7 @@ func TestIdempotency_MissWithScheduledAt(t *testing.T) {
 
 	srv := newTestServer(t, ms, mq, nil)
 	future := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, future)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, future)
 
 	w := httptest.NewRecorder()
 	r := authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body)
@@ -1916,7 +1917,7 @@ func TestIdempotency_MissWithScheduledAt(t *testing.T) {
 		w.Code,
 	)
 	require.NotNil(t, capturedRun)
-	require.Equal(t, domain.StatusDelayed,
+	require.Equal(t, domain.RunStateScheduled,
 		capturedRun.
 			Status)
 	require.NotNil(t, capturedRun.
@@ -1960,7 +1961,7 @@ func TestIdempotency_MissStoresJobVersion(t *testing.T) {
 	)
 }
 
-// Verify idempotency key is NOT trimmed or normalized — stored exactly as sent.
+// Verify idempotency key is NOT trimmed or normalized: stored exactly as sent.
 
 func TestIdempotency_KeyNotNormalized(t *testing.T) {
 	t.Parallel()
@@ -2057,7 +2058,7 @@ func TestIdempotency_HitAlwaysReturns201(t *testing.T) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}, nil
 		},
 	}
 
@@ -2082,7 +2083,7 @@ func TestIdempotency_WorksWithAPIKeyAuth(t *testing.T) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-api-key", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-api-key", Status: domain.RunStateQueued}, nil
 		},
 	}
 
@@ -2162,7 +2163,7 @@ func TestIdempotency_BulkKeyTooLong_Returns400(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 	longKey := strings.Repeat("c", 257)
-	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":"%s"}]}`, longKey)
+	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":%q}]}`, longKey)
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger/bulk", body))
 	require.Equal(t, http.StatusBadRequest,
 
@@ -2188,7 +2189,7 @@ func TestIdempotency_BulkKeyExactlyMaxLength_Succeeds(t *testing.T) {
 	srv := newTestServer(t, ms, mq, nil)
 	w := httptest.NewRecorder()
 	exactKey := strings.Repeat("d", 256)
-	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":"%s"}]}`, exactKey)
+	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":%q}]}`, exactKey)
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger/bulk", body))
 	require.Equal(t, http.StatusCreated,
 		w.Code,
@@ -2209,7 +2210,7 @@ func TestIdempotency_DedupResponseIncludesIdempotencyHitFalse(t *testing.T) {
 			}, nil
 		},
 		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-deduped", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-deduped", Status: domain.RunStateQueued}, nil
 		},
 	}
 
@@ -2231,7 +2232,7 @@ func TestIdempotency_DedupResponseIncludesIdempotencyHitFalse(t *testing.T) {
 
 // Body field idempotency_key is rejected for single trigger.
 
-func TestIdempotency_BodyFieldIdempotencyKeyRejected(t *testing.T) {
+func TestIdempotency_BodyFieldIdempotencyKeyRejected_REST072(t *testing.T) {
 	// TriggerRequest uses DisallowUnknownFields, so "idempotency_key" in the
 	// body is rejected as an unknown field. Idempotency keys for single
 	// triggers MUST be sent via HTTP headers (X-Idempotency-Key or
@@ -2245,7 +2246,7 @@ func TestIdempotency_BodyFieldIdempotencyKeyRejected(t *testing.T) {
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	// Body has idempotency_key — this field is unknown but TypedHandler
+	// Body has idempotency_key; this field is unknown but TypedHandler
 	// silently ignores unknown fields (idempotency_key must be sent via header).
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger", `{"payload":{},"idempotency_key":"body-key"}`))
 	require.Equal(t, http.StatusCreated,
@@ -2301,7 +2302,7 @@ func TestIdempotency_BulkSameKeyTwiceInOneRequest(t *testing.T) {
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, key string) (*domain.JobRun, error) {
 			// After first enqueue, lookup should find the enqueued run.
 			if enqueueCount > 0 && key == "dupe-key" {
-				return &domain.JobRun{ID: enqueuedRunID, Status: domain.StatusQueued}, nil
+				return &domain.JobRun{ID: enqueuedRunID, Status: domain.RunStateQueued}, nil
 			}
 			return nil, nil
 		},
@@ -2324,12 +2325,12 @@ func TestIdempotency_BulkSameKeyTwiceInOneRequest(t *testing.T) {
 
 	var resp map[string]any
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
-	results := resp["results"].([]any)
+	results := mustBe[[]any](t, resp["results"])
 	require.Len(t,
 		results, 2)
 
-	first := results[0].(map[string]any)
-	second := results[1].(map[string]any)
+	first := mustBe[map[string]any](t, results[0])
+	second := mustBe[map[string]any](t, results[1])
 	require.Equal(t, second["id"],
 		first["id"])
 
@@ -2355,7 +2356,7 @@ type mockWorkflowEngineForIdem struct {
 	triggerFn func(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride) (*domain.WorkflowRun, error)
 }
 
-func (m *mockWorkflowEngineForIdem) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error) {
+func (m *mockWorkflowEngineForIdem) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
 	if m.triggerFn != nil {
 		return m.triggerFn(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides)
 	}
@@ -2379,7 +2380,7 @@ func newTestServerWithWorkflowEngine(t *testing.T, s APIStore, q *mockQueue, wf 
 		Queue:          q,
 		WorkflowEngine: wf,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -2432,7 +2433,7 @@ func TestIdempotency_TerminalRunWithin24Hours_ReturnsExistingRun(t *testing.T) {
 			require.Equal(t, "terminal-key",
 				key)
 
-			return &domain.JobRun{ID: "run-terminal", Status: domain.StatusCompleted}, nil
+			return &domain.JobRun{ID: "run-terminal", Status: domain.RunStateCompleted}, nil
 		},
 	}
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error {

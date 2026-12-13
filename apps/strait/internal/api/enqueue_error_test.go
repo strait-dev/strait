@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
-
-	"github.com/stretchr/testify/require"
 )
 
-func TestHandleReplayRun_EnqueueThrottledReturns429(t *testing.T) {
+func TestHandleReplayRun_EnqueueThrottledReturns429_RUNS182(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()
@@ -24,7 +24,7 @@ func TestHandleReplayRun_EnqueueThrottledReturns429(t *testing.T) {
 				ID:         id,
 				JobID:      "job-1",
 				ProjectID:  "proj-1",
-				Status:     domain.StatusFailed,
+				Status:     domain.RunStateFailed,
 				CreatedAt:  now.Add(-time.Minute),
 				FinishedAt: &now,
 			}, nil
@@ -63,7 +63,7 @@ func TestHandleReplayRun_EnqueueThrottledReturns429(t *testing.T) {
 		body.Error.Code)
 }
 
-func TestHandleTriggerJob_EnqueueThrottledReturns429(t *testing.T) {
+func TestHandleTriggerJob_EnqueueThrottledReturns429_REST090(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -109,6 +109,7 @@ func TestHandleBulkTriggerJob_EnqueueThrottledReturns429(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{
 				ID:          id,

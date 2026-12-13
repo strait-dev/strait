@@ -6,11 +6,10 @@ import (
 	"errors"
 	"time"
 
-	"strait/internal/billing"
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type createDeploymentVersionRequest struct {
@@ -51,11 +50,8 @@ type CreateDeploymentVersionOutput struct {
 
 func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *CreateDeploymentVersionInput) (*CreateDeploymentVersionOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	status := domain.DeploymentVersionStatusDraft
 	if req.Runtime == "" {
@@ -69,9 +65,6 @@ func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *Creat
 		}
 	}
 	if strategy == domain.DeploymentStrategyCanary {
-		if err := s.checkFeatureAllowed(ctx, req.ProjectID, billing.FeatureCanaryDeployments, "Canary deployments"); err != nil {
-			return nil, err
-		}
 		if !validCanaryPercent(req.CanaryPercent) {
 			return nil, huma.Error400BadRequest("canary strategy requires canary_percent between 1 and 99")
 		}
@@ -91,13 +84,13 @@ func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *Creat
 		Status: status, Strategy: strategy, CanaryPercent: req.CanaryPercent,
 		CanaryDuration: canaryDuration, CreatedBy: actorFromContext(ctx), UpdatedBy: actorFromContext(ctx),
 	}
-	if err := s.store.CreateDeploymentVersion(ctx, deployment); err != nil {
-		return nil, huma.Error500InternalServerError("failed to create deployment version")
+	if err := s.deploymentStore().CreateDeploymentVersion(ctx, deployment); err != nil {
+		return nil, internalError("failed to create deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionCreated, "deployment_version", deployment.ID, map[string]any{
-		"environment": deployment.Environment,
-		"runtime":     deployment.Runtime,
-		"strategy":    string(deployment.Strategy),
+		fieldEnvironment: deployment.Environment,
+		"runtime":        deployment.Runtime,
+		"strategy":       string(deployment.Strategy),
 	})
 	return &CreateDeploymentVersionOutput{Body: deployment}, nil
 }
@@ -122,12 +115,16 @@ func (s *Server) handleListDeploymentVersions(ctx context.Context, input *ListDe
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	versions, err := s.store.ListDeploymentVersions(ctx, projectID, input.Environment, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list deployment versions")
+		return nil, err
+	}
+	versions, err := s.deploymentStore().ListDeploymentVersionsScoped(ctx, scope, input.Environment, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list deployment versions", err)
 	}
 	return &ListDeploymentVersionsOutput{Body: paginatedResult(versions, limit, func(v domain.DeploymentVersion) string {
-		return v.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(v.CreatedAt, v.ID)
 	})}, nil
 }
 
@@ -142,21 +139,22 @@ type FinalizeDeploymentVersionOutput struct {
 
 func (s *Server) handleFinalizeDeploymentVersion(ctx context.Context, input *FinalizeDeploymentVersionInput) (*FinalizeDeploymentVersionOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	scope, err := requestScopeIn(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
 	}
-	deployment, err := s.store.FinalizeDeploymentVersion(ctx, input.DeploymentID, req.ProjectID, actorFromContext(ctx))
+	deployment, err := s.deploymentStore().FinalizeDeploymentVersionScoped(ctx, scope, input.DeploymentID, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to finalize deployment version")
+		return nil, internalError("failed to finalize deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionFinalized, "deployment_version", deployment.ID, map[string]any{
-		"environment": deployment.Environment,
+		fieldEnvironment: deployment.Environment,
 	})
 	return &FinalizeDeploymentVersionOutput{Body: deployment}, nil
 }
@@ -170,23 +168,28 @@ type PromoteDeploymentVersionOutput struct {
 	Body *domain.DeploymentVersion
 }
 
+//nolint:dupl // Promotion and rollback each keep their own project check, store call and audit action.
 func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *PromoteDeploymentVersionInput) (*PromoteDeploymentVersionOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	scope, err := requestScopeIn(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
 	}
-	deployment, err := s.store.PromoteDeploymentVersion(ctx, input.DeploymentID, req.ProjectID, req.Environment, actorFromContext(ctx))
+	deployment, err := s.deploymentStore().PromoteDeploymentVersionScoped(ctx, scope, input.DeploymentID, req.Environment, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to promote deployment version")
+		if errors.Is(err, store.ErrDeploymentVersionNotFinalized) {
+			return nil, huma.Error409Conflict("deployment version must be finalized before it is promoted")
+		}
+		return nil, internalError("failed to promote deployment version", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionPromoted, "deployment_version", deployment.ID, map[string]any{
-		"environment": req.Environment,
+	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionPromoted, "deployment_version", deployment.ID, map[string]any{ //nolint:nilaway // a nil error from the promotion means promoted was scanned
+		fieldEnvironment: req.Environment,
 	})
 	return &PromoteDeploymentVersionOutput{Body: deployment}, nil
 }
@@ -200,23 +203,28 @@ type RollbackDeploymentVersionOutput struct {
 	Body *domain.DeploymentVersion
 }
 
+//nolint:dupl // Promotion and rollback each keep their own project check, store call and audit action.
 func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *RollbackDeploymentVersionInput) (*RollbackDeploymentVersionOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	scope, err := requestScopeIn(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
 	}
-	deployment, err := s.store.RollbackDeploymentVersion(ctx, input.DeploymentID, req.ProjectID, req.Environment, actorFromContext(ctx))
+	deployment, err := s.deploymentStore().RollbackDeploymentVersionScoped(ctx, scope, input.DeploymentID, req.Environment, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to rollback deployment version")
+		if errors.Is(err, store.ErrDeploymentVersionNotFinalized) {
+			return nil, huma.Error409Conflict("deployment version must be finalized before it is promoted")
+		}
+		return nil, internalError("failed to rollback deployment version", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionRolledBack, "deployment_version", deployment.ID, map[string]any{
-		"environment": req.Environment,
+	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionRolledBack, "deployment_version", deployment.ID, map[string]any{ //nolint:nilaway // a nil error from the promotion means promoted was scanned
+		fieldEnvironment: req.Environment,
 	})
 	return &RollbackDeploymentVersionOutput{Body: deployment}, nil
 }

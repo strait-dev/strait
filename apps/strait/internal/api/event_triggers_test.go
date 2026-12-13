@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -10,14 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/go-chi/chi/v5"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 func newEventTriggersTestServer(t *testing.T, s APIStore, wfCallback WorkflowCallback) *Server {
@@ -42,7 +44,7 @@ func newEventTriggersTestServerWithPubSub(t *testing.T, s APIStore, wfCallback W
 		PubSub:           ps,
 		WorkflowCallback: wfCallback,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -73,14 +75,14 @@ func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
 	run := &domain.JobRun{
 		ID:        "run-ready",
 		ProjectID: "proj-ready-run",
-		Status:    domain.StatusQueued,
+		Status:    domain.RunStateQueued,
 	}
 	payload := json.RawMessage(`{"checkpoint":"resume"}`)
 
 	var received bool
 	var enqueuedRunID string
 	ms := &APIStoreMock{
-		ReceiveEventAndRequeueRunFunc: func(_ context.Context, triggerID string, gotPayload json.RawMessage, _ time.Time, jobRunID string) error {
+		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, triggerID string, gotPayload json.RawMessage, _ time.Time, jobRunID string) error {
 			require.Equal(t, trigger.ID, triggerID)
 			require.Equal(t, trigger.JobRunID,
 				jobRunID,
@@ -112,11 +114,9 @@ func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
 		Queue:  queue,
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
-	require.NoError(t, srv.receiveJobRunEventTrigger(context.
-		Background(), trigger,
-		payload,
-		time.Now().UTC()))
+	closeOnCleanup(t, srv)
+	require.NoError(t, srv.deliverEventToWait(context.WithValue(context.Background(), ctxProjectIDKey, trigger.ProjectID),
+		trigger, payload, trigger.EventKey))
 	require.True(
 		t, received)
 	require.Equal(t, run.ID, enqueuedRunID)
@@ -125,7 +125,6 @@ func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
 func TestHandleSendEvent_Success(t *testing.T) {
 	t.Parallel()
 
-	var updatedStatus string
 	var updatedPayload json.RawMessage
 	getTrigger := func(_ context.Context, key string) (*domain.EventTrigger, error) {
 		if key == "aml-check:app-123" {
@@ -147,17 +146,9 @@ func TestHandleSendEvent_Success(t *testing.T) {
 		GetEventTriggerByEventKeyForProjectFunc: func(ctx context.Context, key, _ string) (*domain.EventTrigger, error) {
 			return getTrigger(ctx, key)
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, status string, payload json.RawMessage, _ *time.Time, _ string) error {
-			require.Equal(t, domain.EventTriggerStatusWaiting,
-
-				from,
-			)
-
-			updatedStatus = status
+		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, _ string, payload json.RawMessage, _ time.Time, stepRunID string) error {
+			assert.Equal(t, "sr-1", stepRunID)
 			updatedPayload = payload
-			return nil
-		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -166,7 +157,7 @@ func TestHandleSendEvent_Success(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
 	body := `{"payload":{"result":"approved"}}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/aml-check:app-123/send", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/aml-check:app-123/send", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -175,9 +166,7 @@ func TestHandleSendEvent_Success(t *testing.T) {
 	srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK,
 		rr.Code)
-	require.Equal(t, domain.EventTriggerStatusReceived,
-
-		updatedStatus)
+	assert.Contains(t, rr.Body.String(), `"status":"received"`)
 
 	var result map[string]any
 	require.NoError(t, json.Unmarshal(updatedPayload,
@@ -197,7 +186,7 @@ func TestHandleSendEvent_NotFound(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/nonexistent/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/nonexistent/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -226,7 +215,7 @@ func TestHandleSendEvent_AlreadyReceived_DifferentPayload(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	// Different payload -> 409.
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/some-key/send", strings.NewReader(`{"payload":{"different":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", strings.NewReader(`{"payload":{"different":true}}`))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	req.Header.Set("Content-Type", "application/json")
@@ -249,7 +238,7 @@ func TestHandleSendEvent_StoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/some-key/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -284,7 +273,7 @@ func TestHandleGetEventTrigger_SuccessInternalSecret(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/aml-check:app-123", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/aml-check:app-123", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -312,7 +301,7 @@ func TestHandleGetEventTrigger_NotFound(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/nonexistent", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/nonexistent", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -328,7 +317,7 @@ func TestHandleListEventTriggers_Success(t *testing.T) {
 
 	now := time.Now()
 	ms := &APIStoreMock{
-		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, _, _, _, _ string, _ int, _ *time.Time) ([]domain.EventTrigger, error) {
+		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, _, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.EventTrigger, error) {
 			if projectID == "proj-1" {
 				return []domain.EventTrigger{
 					{ID: "evt-1", EventKey: "aml:app-1", ProjectID: "proj-1", Status: domain.EventTriggerStatusWaiting, RequestedAt: now},
@@ -338,7 +327,7 @@ func TestHandleListEventTriggers_Success(t *testing.T) {
 			return nil, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -347,7 +336,7 @@ func TestHandleListEventTriggers_Success(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 
 	rr := httptest.NewRecorder()
@@ -361,7 +350,7 @@ func TestHandleListEventTriggers_EnvironmentScopedCallerPassesEnvironmentFilter(
 
 	var gotProjectID, gotEnvironmentID string
 	ms := &APIStoreMock{
-		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, environmentID, _, _, _ string, _ int, _ *time.Time) ([]domain.EventTrigger, error) {
+		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, environmentID, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.EventTrigger, error) {
 			gotProjectID = projectID
 			gotEnvironmentID = environmentID
 			return []domain.EventTrigger{}, nil
@@ -373,7 +362,7 @@ func TestHandleListEventTriggers_EnvironmentScopedCallerPassesEnvironmentFilter(
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/events", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 
 	rr := httptest.NewRecorder()
@@ -400,7 +389,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 				Status:     domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -408,7 +397,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 
 			return nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
 	}
@@ -422,7 +411,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	req.ContentLength = 0
@@ -440,7 +429,7 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 	t.Parallel()
 
 	var callbackCalled bool
-	var stepRunStatusUpdatedDirectly bool
+	var completedStep string
 
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
@@ -454,16 +443,9 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 				Status:            domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			require.Equal(t, domain.EventTriggerStatusWaiting,
-
-				from,
-			)
-
-			return nil
-		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
-			stepRunStatusUpdatedDirectly = true
+		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, triggerID string, _ json.RawMessage, _ time.Time, stepRunID string) error {
+			assert.Equal(t, "evt-1", triggerID)
+			completedStep = stepRunID
 			return nil
 		},
 	}
@@ -477,7 +459,7 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -489,12 +471,7 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 	require.True(
 		t, callbackCalled,
 	)
-	require.True(
-		t, stepRunStatusUpdatedDirectly,
-	)
-
-	// With runInTx, both trigger and step status are updated atomically
-	// by the handler (even in pass-through mode without a real TxPool).
+	require.Equal(t, "sr-1", completedStep)
 }
 
 func TestHandleSendEvent_UpdateStatusConflictReturns409(t *testing.T) {
@@ -510,7 +487,7 @@ func TestHandleSendEvent_UpdateStatusConflictReturns409(t *testing.T) {
 				Status:     domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -521,7 +498,7 @@ func TestHandleSendEvent_UpdateStatusConflictReturns409(t *testing.T) {
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/race-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/race-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -553,7 +530,7 @@ func TestHandleSendEvent_IdempotentResend(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	// Same payload -> 200 (idempotent).
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -563,7 +540,7 @@ func TestHandleSendEvent_IdempotentResend(t *testing.T) {
 		w.Code)
 
 	// Different payload -> 409.
-	req2 := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":false}}`))
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":false}}`))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("X-Internal-Secret", "test-secret-value")
 	req2.Header.Set("X-Project-Id", "proj-1")
@@ -578,7 +555,7 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().Add(-time.Minute)
-	var batchResolvedIDs []string
+	var resumed []string
 
 	ms := &APIStoreMock{
 		ListEventTriggersByKeyPrefixFunc: func(_ context.Context, prefix string, _ string) ([]domain.EventTrigger, error) {
@@ -590,18 +567,16 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 			}
 			return nil, nil
 		},
-		BatchReceiveEventTriggersFunc: func(_ context.Context, ids []string, _ json.RawMessage, _ time.Time, _ string) ([]string, error) {
-			batchResolvedIDs = ids
-			return ids, nil
-		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, triggerID string, _ json.RawMessage, _ time.Time, runID string) error {
+			resumed = append(resumed, triggerID+" "+runID)
 			return nil
 		},
+		SetEventTriggerSentByFunc: func(context.Context, store.TenantScope, string, string) error { return nil },
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/prefix/order:/send", strings.NewReader(`{"payload":{"batch":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/prefix/order:/send", strings.NewReader(`{"payload":{"batch":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -610,14 +585,12 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 	srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK,
 		rr.Code)
-	require.Len(t,
-		batchResolvedIDs,
-		2)
+	require.Equal(t, []string{"evt-1 run-1", "evt-2 run-2"}, resumed)
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(rr.Body.
 		Bytes(), &resp))
-	require.InDelta(t, 2, resp["resolved"].(float64), 1e-9)
+	require.InDelta(t, 2, mustBe[float64](t, resp["resolved"]), 1e-9)
 }
 
 func TestHandleSendEventByPrefix_NoMatches(t *testing.T) {
@@ -631,7 +604,7 @@ func TestHandleSendEventByPrefix_NoMatches(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/prefix/nonexistent:/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/prefix/nonexistent:/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -643,7 +616,7 @@ func TestHandleSendEventByPrefix_NoMatches(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(rr.Body.
 		Bytes(), &resp))
-	require.InDelta(t, 0, resp["resolved"].(float64), 1e-9)
+	require.InDelta(t, 0, mustBe[float64](t, resp["resolved"]), 1e-9)
 }
 
 func TestHandleSendEvent_ProjectScoping_Forbidden(t *testing.T) {
@@ -659,7 +632,7 @@ func TestHandleSendEvent_ProjectScoping_Forbidden(t *testing.T) {
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -669,7 +642,7 @@ func TestHandleSendEvent_ProjectScoping_Forbidden(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	// Use API key auth to set project context.
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 
@@ -782,7 +755,7 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 			}
 			return nil, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, status string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, status string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -791,7 +764,7 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 			canceledTriggerStatus = status
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, id string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, _ domain.StepRunStatus, _ map[string]any) error {
 			failedStepRunID = id
 			return nil
 		},
@@ -804,7 +777,7 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 	}
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/cancel-me", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/cancel-me", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -837,7 +810,7 @@ func TestHandleCancelEventTrigger_NotWaiting(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, &mockWorkflowTrigger{})
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/already-received", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/already-received", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -868,7 +841,7 @@ func TestHandleEventTriggerStream_TerminalState(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/done-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/done-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -986,7 +959,7 @@ func TestHandleEventTriggerStream_NotFound(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/nonexistent/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/nonexistent/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1009,7 +982,7 @@ func TestHandleEventTriggerStream_ProjectMismatch(t *testing.T) {
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -1018,7 +991,7 @@ func TestHandleEventTriggerStream_ProjectMismatch(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/other-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/other-key/stream", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1035,7 +1008,7 @@ func TestHandleGetEventTriggerStats_RequiresProject(t *testing.T) {
 	ms := &APIStoreMock{}
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stats", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1049,7 +1022,7 @@ func TestHandleGetEventTriggerStats_Success(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-stats"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-stats", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -1061,7 +1034,7 @@ func TestHandleGetEventTriggerStats_Success(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stats", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1096,7 +1069,7 @@ func TestHandleGetEventTriggerStats_EnvironmentScopedCallerPassesEnvironmentFilt
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stats", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1123,7 +1096,7 @@ func TestHandleGetEventTrigger_ProjectMismatchWithAPIKey(t *testing.T) {
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -1132,7 +1105,7 @@ func TestHandleGetEventTrigger_ProjectMismatchWithAPIKey(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/my-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/my-key", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1149,12 +1122,12 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 	var calledStatus, calledWfRunID, calledSourceType string
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-list"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-list", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
 		},
-		ListEventTriggersByProjectFunc: func(_ context.Context, _, _, status, wfRunID, sourceType string, _ int, _ *time.Time) ([]domain.EventTrigger, error) {
+		ListEventTriggersByProjectFunc: func(_ context.Context, _, _, status, wfRunID, sourceType string, _ int, _ *domain.PageCursor) ([]domain.EventTrigger, error) {
 			calledStatus = status
 			calledWfRunID = wfRunID
 			calledSourceType = sourceType
@@ -1164,7 +1137,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/?status=waiting&workflow_run_id=wfr-1&source_type=workflow_step", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/?status=waiting&workflow_run_id=wfr-1&source_type=workflow_step", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1182,7 +1155,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 	t.Parallel()
 
-	var canceledRunStatus domain.RunStatus
+	var canceledRunStatus domain.RunStateName
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return &domain.EventTrigger{
@@ -1195,7 +1168,7 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 				RequestedAt: time.Now(),
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -1203,7 +1176,7 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 
 			return nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
 			canceledRunStatus = to
 			return nil
 		},
@@ -1211,14 +1184,14 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/cancel-job", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/cancel-job", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK,
 		rr.Code)
-	require.Equal(t, domain.StatusCanceled,
+	require.Equal(t, domain.RunStateCanceled,
 
 		canceledRunStatus,
 	)
@@ -1243,7 +1216,7 @@ func TestHandleSendEvent_WorkflowStepResume(t *testing.T) {
 				RequestedAt:       time.Now(),
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -1261,7 +1234,7 @@ func TestHandleSendEvent_WorkflowStepResume(t *testing.T) {
 	}
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/wf-event/send", strings.NewReader(`{"payload":{"approved":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/wf-event/send", strings.NewReader(`{"payload":{"approved":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -1294,7 +1267,7 @@ func TestHandleSendEvent_IdempotentResendMatchingPayload(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/idem-key/send", strings.NewReader(`{"payload":{"ok":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/idem-key/send", strings.NewReader(`{"payload":{"ok":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -1322,7 +1295,7 @@ func TestHandleSendEvent_ConflictDifferentPayload(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/conf-key/send", strings.NewReader(`{"payload":{"ok":false}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/conf-key/send", strings.NewReader(`{"payload":{"ok":false}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -1346,7 +1319,7 @@ func TestHandleSendEvent_GetTriggerStoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/any-key/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/any-key/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1412,7 +1385,7 @@ func TestHandleEventTriggerStream_ReceivesMessage(t *testing.T) {
 	// Send a terminal message on the channel so the stream reads it and exits.
 	ch <- []byte(`{"id":"evt-stream","project_id":"proj-1","status":"received"}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stream-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stream-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	// Cancel request after we get the message to avoid hanging.
@@ -1482,9 +1455,9 @@ func TestHandleEventTriggerStream_IgnoresGenericRequestTimeout(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: pub,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/no-generic-timeout/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/no-generic-timeout/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1528,7 +1501,7 @@ func TestHandleEventTriggerStream_DropsForeignEnvironmentMessage(t *testing.T) {
 
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("eventKey", "env-stream-key")
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/env-stream-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/env-stream-key/stream", nil)
 	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
@@ -1554,7 +1527,7 @@ func TestHandleEventTriggerStream_DropsForeignEnvironmentMessage(t *testing.T) {
 		))
 }
 
-func TestHandleEventTriggerStream_ForwardsMatchingEnvironmentMessage(t *testing.T) {
+func TestHandleEventTriggerStream_ForwardsMatchingEnvironmentMessage_TRIG089(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -1584,7 +1557,7 @@ func TestHandleEventTriggerStream_ForwardsMatchingEnvironmentMessage(t *testing.
 
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("eventKey", "env-stream-ok-key")
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/env-stream-ok-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/env-stream-ok-key/stream", nil)
 	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
@@ -1631,7 +1604,7 @@ func TestHandleEventTriggerStream_ContextCancel(t *testing.T) {
 
 	srv := newEventTriggersTestServerWithPubSub(t, ms, nil, pub)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/cancel-stream-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/cancel-stream-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	// Very short timeout to trigger context.Done branch.
@@ -1666,7 +1639,7 @@ func TestHandleEventTriggerStream_ClosedChannel(t *testing.T) {
 	}
 
 	ch := make(chan []byte)
-	close(ch) // Closed immediately — the !ok branch.
+	close(ch) // Closed immediately: the !ok branch.
 	_, cancel := context.WithCancel(context.Background())
 	sub := pubsub.NewSubscription(ch, cancel)
 
@@ -1678,7 +1651,7 @@ func TestHandleEventTriggerStream_ClosedChannel(t *testing.T) {
 
 	srv := newEventTriggersTestServerWithPubSub(t, ms, nil, pub)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/closed-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/closed-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1704,7 +1677,7 @@ func TestHandleEventTriggerStream_NilPubsub(t *testing.T) {
 
 	srv := newEventTriggersTestServerWithPubSub(t, ms, nil, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/nopub-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/nopub-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1738,7 +1711,7 @@ func TestHandleEventTriggerStream_SubscribeError(t *testing.T) {
 
 	srv := newEventTriggersTestServerWithPubSub(t, ms, nil, pub)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/suberr-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/suberr-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1761,7 +1734,7 @@ func TestHandleEventTriggerStream_StoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/bad-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/bad-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1778,7 +1751,7 @@ func TestHandleGetEventTriggerStats_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-err"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-err", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 		GetEventTriggerStatsFunc: func(_ context.Context, _, _ string) (*store.EventTriggerStats, error) {
@@ -1788,7 +1761,7 @@ func TestHandleGetEventTriggerStats_StoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stats", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1810,7 +1783,7 @@ func TestHandleCancelEventTrigger_NotFound(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/ghost-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/ghost-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1834,14 +1807,14 @@ func TestHandleCancelEventTrigger_ProjectForbidden(t *testing.T) {
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/proj-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/proj-key", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1865,14 +1838,14 @@ func TestHandleCancelEventTrigger_UpdateStatusError(t *testing.T) {
 				Status:    domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return errors.New("update failed")
 		},
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/upderr-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/upderr-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1895,7 +1868,7 @@ func TestHandleCancelEventTrigger_UpdateStatusConflictReturns409(t *testing.T) {
 				Status:    domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Equal(t, domain.EventTriggerStatusWaiting,
 
 				from,
@@ -1906,7 +1879,7 @@ func TestHandleCancelEventTrigger_UpdateStatusConflictReturns409(t *testing.T) {
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/cancel-race", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/cancel-race", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1928,7 +1901,7 @@ func TestHandleGetEventTrigger_StoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/bad-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/bad-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1958,7 +1931,7 @@ func TestHandleGetEventTrigger_ResponseBody(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/ok-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/ok-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -2105,19 +2078,19 @@ func TestHandleEventTriggerStream_RawQueryParamAuthRejected(t *testing.T) {
 				ID:        "evt-qp",
 				EventKey:  "qp-key",
 				ProjectID: "proj-1",
-				Status:    domain.EventTriggerStatusReceived, // terminal — immediate SSE response
+				Status:    domain.EventTriggerStatusReceived, // terminal: immediate SSE response
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
 			keyLookupCalled = true
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/qp-key/stream?token=strait_testapikey123", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/qp-key/stream?token=strait_testapikey123", nil)
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusUnauthorized,
@@ -2133,7 +2106,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		t.Parallel()
 		srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader("{"))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader("{"))
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
 		req.Header.Set("Content-Type", "application/json")
@@ -2147,7 +2120,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		t.Parallel()
 		srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":0}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":0}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2161,7 +2134,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		t.Parallel()
 		srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":36501}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":36501}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2176,21 +2149,21 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		countCalled := false
 		deleteCalled := false
 		ms := &APIStoreMock{
-			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, projectID, environmentID string, _ time.Time) (int64, error) {
+			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, scope store.TenantScope, _ time.Time) (int64, error) {
 				countCalled = true
-				require.Equal(t, "proj-1", projectID)
-				require.Empty(t, environmentID)
+				require.Equal(t, "proj-1", scope.ProjectID())
+				require.IsType(t, store.ProjectScope{}, scope)
 
 				return 7, nil
 			},
-			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _, _ string, _ time.Time, _ int) (int64, error) {
+			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _ store.TenantScope, _ time.Time, _ int) (int64, error) {
 				deleteCalled = true
 				return 0, nil
 			},
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2210,13 +2183,13 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 	t.Run("dry run count error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _, _ string, _ time.Time) (int64, error) {
+			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _ store.TenantScope, _ time.Time) (int64, error) {
 				return 0, errors.New("count failed")
 			},
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2231,10 +2204,10 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		t.Parallel()
 		deleteCalled := false
 		ms := &APIStoreMock{
-			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, projectID, environmentID string, _ time.Time, limit int) (int64, error) {
+			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, scope store.TenantScope, _ time.Time, limit int) (int64, error) {
 				deleteCalled = true
-				require.Equal(t, "proj-1", projectID)
-				require.Empty(t, environmentID)
+				require.Equal(t, "proj-1", scope.ProjectID())
+				require.IsType(t, store.ProjectScope{}, scope)
 				require.Equal(t, 10000, limit)
 
 				return 11, nil
@@ -2242,7 +2215,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2261,13 +2234,13 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 	t.Run("delete error", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _, _ string, _ time.Time, _ int) (int64, error) {
+			DeleteEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, _ store.TenantScope, _ time.Time, _ int) (int64, error) {
 				return 0, errors.New("delete failed")
 			},
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2285,16 +2258,18 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 				return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", EnvironmentID: "env-prod", Scopes: []string{domain.ScopeJobsWrite}}, nil
 			},
 			TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
-			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, projectID, environmentID string, _ time.Time) (int64, error) {
-				require.Equal(t, "proj-1", projectID)
-				require.Equal(t, "env-prod", environmentID)
+			CountEventTriggersFinishedBeforeForProjectFunc: func(_ context.Context, scope store.TenantScope, _ time.Time) (int64, error) {
+				require.Equal(t, "proj-1", scope.ProjectID())
+				bound, ok := scope.(store.Scope)
+				require.True(t, ok)
+				require.Equal(t, "env-prod", bound.EnvironmentID())
 
 				return 3, nil
 			},
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer strait_testapikey123")
 		srv.ServeHTTP(w, req)

@@ -7,11 +7,12 @@ import (
 )
 
 func TestStrongNamespacePoliciesCoverRequiredNamespaces(t *testing.T) {
+	t.Parallel()
+
 	required := map[string]bool{
 		"authn_keys":           false,
 		"permission":           false,
 		"quota":                false,
-		"billing_org_limits":   false,
 		"worker_job":           false,
 		"api_job_dependencies": false,
 	}
@@ -25,8 +26,8 @@ func TestStrongNamespacePoliciesCoverRequiredNamespaces(t *testing.T) {
 		require.NotEmpty(t, policy.MutationPaths)
 		require.NotEmpty(t, policy.WriteThroughPath)
 		require.NotEmpty(t, policy.BusPath)
-		require.NotEmpty(t, policy.CDCRepairPath)
-		require.NotEmpty(t, policy.CDCTables)
+		require.NotEmpty(t, policy.Tables)
+		require.NotEmpty(t, policy.OutboxTopics)
 		require.NotEmpty(t, policy.FailureMode)
 		require.NotEmpty(t, policy.TestMarker)
 	}

@@ -1,24 +1,22 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/domain"
 )
 
 func TestWebhooks_ListDeliveries(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-whd-list-" + newID()
+	projectID := newProject(t)
 	seedJob(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/webhooks/deliveries/?project_id="+projectID, nil)
@@ -30,19 +28,18 @@ func TestWebhooks_ListDeliveries(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-webhook-deliveries", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-webhook-deliveries", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestWebhooks_ListDeliveriesLegacyRoute(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-whd-leg-" + newID()
+	projectID := newProject(t)
 	seedJob(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/webhook-deliveries?project_id="+projectID, nil)
@@ -54,14 +51,13 @@ func TestWebhooks_ListDeliveriesLegacyRoute(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-webhook-deliveries-legacy", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestWebhookSubscriptions_Create(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-whs-create-" + newID()
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/webhooks/subscriptions/", func() []byte {
 		return fmt.Appendf(nil,
@@ -77,19 +73,18 @@ func TestWebhookSubscriptions_Create(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-webhook-sub", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "create-webhook-sub", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestWebhookSubscriptions_List(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-whs-list-" + newID()
+	projectID := newProject(t)
 	for range 15 {
 		seedWebhookSubscription(t, projectID)
 	}
@@ -103,22 +98,21 @@ func TestWebhookSubscriptions_List(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-webhook-subs", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-webhook-subs", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestWebhookSubscriptions_Delete(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-whs-del-" + newID()
+	projectID := newProject(t)
 
-	subIDs := make([]string, 200)
-	for i := range 200 {
+	subIDs := make([]string, baselineRequests())
+	for i := range subIDs {
 		subIDs[i] = seedWebhookSubscription(t, projectID)
 	}
 
@@ -128,9 +122,7 @@ func TestWebhookSubscriptions_Delete(t *testing.T) {
 		pos := i % int64(len(subIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/webhooks/subscriptions/" + subIDs[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -142,10 +134,9 @@ func TestWebhookSubscriptions_Delete(t *testing.T) {
 }
 
 func TestWebhooks_GetDelivery(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-webhook-delivery-get-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
 	deliveryIDs := make([]string, 200)
 	ctx := context.Background()
@@ -174,9 +165,7 @@ func TestWebhooks_GetDelivery(t *testing.T) {
 		pos := i % int64(len(deliveryIDs))
 		tgt.Method = "GET"
 		tgt.URL = baseURL + "/v1/webhooks/deliveries/" + deliveryIDs[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -187,26 +176,25 @@ func TestWebhooks_GetDelivery(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-webhook-delivery", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-webhook-delivery", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestWebhooks_RetryDelivery(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-webhook-delivery-retry-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
-	deliveryIDs := make([]string, 200)
+	deliveryIDs := make([]string, baselineRequests())
 	ctx := context.Background()
 	now := time.Now().UTC()
-	for i := range 200 {
+	for i := range deliveryIDs {
 		nextRetry := now.Add(time.Minute)
 		delivery := &domain.WebhookDelivery{
 			RunID:       runID,
@@ -233,10 +221,7 @@ func TestWebhooks_RetryDelivery(t *testing.T) {
 		pos := i % int64(len(deliveryIDs))
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/webhook-deliveries/" + deliveryIDs[pos] + "/retry"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 

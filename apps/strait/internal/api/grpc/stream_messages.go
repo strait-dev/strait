@@ -1,0 +1,459 @@
+package grpc
+
+import (
+	"context"
+	"log/slog"
+	"time"
+	"unicode/utf8"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
+)
+
+// Stream abuse limits. The malformed-message and stall rules are the decided
+// WRK-Q15 values; the rate limits keep one hostile worker from using more than
+// its own stream's share of the gateway.
+const (
+	// maxMalformedMessagesPerWindow malformed messages inside malformedMessageWindow
+	// close the stream. One bad message never does.
+	maxMalformedMessagesPerWindow = 5
+	malformedMessageWindow        = time.Minute
+
+	// workerSendStallTimeout is how long a worker may stop reading its stream
+	// while the send buffer is full before the stream is closed.
+	workerSendStallTimeout = 30 * time.Second
+
+	// Per-stream receive rates. Log lines are best effort and dropped over the
+	// limit. Every other message is throttled: the receive loop waits, so
+	// gRPC flow control slows the worker instead of losing a result.
+	workerLogLinesPerSecond = 500
+	workerLogLinesBurst     = 1000
+	workerMessagesPerSecond = 2000
+	workerMessagesBurst     = 4000
+
+	// heartbeatMaxFutureSkew and heartbeatMaxAge bound Heartbeat.timestamp_unix
+	// (seconds). A value outside the window is almost always a unit mistake,
+	// such as milliseconds sent as seconds.
+	heartbeatMaxFutureSkew = 24 * time.Hour
+	heartbeatMaxAge        = 30 * 24 * time.Hour
+
+	// truncationMarker ends a text field that was cut at its byte limit.
+	truncationMarker = "...[truncated]"
+)
+
+// streamCloseError is a typed reason a gateway closes a worker stream. It maps
+// to a gRPC status code the worker can act on and to one bounded metric label.
+type streamCloseError struct {
+	code   codes.Code
+	reason string
+	msg    string
+}
+
+func (e *streamCloseError) Error() string { return e.msg }
+
+// GRPCStatus lets gRPC return the typed code to the worker.
+func (e *streamCloseError) GRPCStatus() *status.Status { return status.New(e.code, e.msg) }
+
+var (
+	errTooManyMalformedMessages = &streamCloseError{
+		code:   codes.InvalidArgument,
+		reason: "malformed_messages",
+		msg:    "too many malformed messages on one stream",
+	}
+	errWorkerSendStalled = &streamCloseError{
+		code:   codes.DeadlineExceeded,
+		reason: "stalled",
+		msg:    "worker stopped reading its stream",
+	}
+	errWorkerHeartbeatTimeout = &streamCloseError{
+		code:   codes.DeadlineExceeded,
+		reason: "heartbeat_timeout",
+		msg:    "worker sent nothing for longer than the heartbeat timeout",
+	}
+	errCancelUndeliverable = &streamCloseError{
+		code:   codes.Unavailable,
+		reason: "cancel_undeliverable",
+		msg:    "a cancel for a running call could not be queued; reconnect to resync",
+	}
+)
+
+// malformedWorkerMessageError describes why one worker message was refused. It
+// names the field and the rule, never the value, so a token or signature that
+// sits in a bad message cannot reach a log line or an error.
+type malformedWorkerMessageError struct {
+	field  string
+	reason string
+}
+
+func (e *malformedWorkerMessageError) Error() string {
+	return "malformed worker message: " + e.field + " " + e.reason
+}
+
+// GRPCStatus reports the refusal as InvalidArgument.
+func (e *malformedWorkerMessageError) GRPCStatus() *status.Status {
+	return status.New(codes.InvalidArgument, e.Error())
+}
+
+// workerStreamState is where a worker stream is in its lifecycle.
+type workerStreamState uint8
+
+const (
+	workerStreamAwaitingRegistration workerStreamState = iota + 1
+	workerStreamRegistered
+)
+
+// workerMessageKind names one case of the WorkerMessage oneof.
+type workerMessageKind string
+
+const (
+	workerMessageRegistration workerMessageKind = "registration"
+	workerMessageHeartbeat    workerMessageKind = "heartbeat"
+	workerMessageTaskResult   workerMessageKind = "task_result"
+	workerMessageLogLine      workerMessageKind = "log_line"
+	workerMessageAck          workerMessageKind = "ack"
+	// workerMessageUnknown is an unset oneof, a nil case, or a case this server
+	// does not know (an unknown field number decodes to an unset oneof).
+	workerMessageUnknown workerMessageKind = "unknown"
+)
+
+// workerMessageRule is what the gateway does with a message in a given state.
+type workerMessageRule uint8
+
+const (
+	// workerMessageHandle processes the message.
+	workerMessageHandle workerMessageRule = iota + 1
+	// workerMessageIgnore drops the message with no effect on stream state.
+	workerMessageIgnore
+	// workerMessageRefuse answers with a typed protocol error that counts
+	// toward the malformed-message limit.
+	workerMessageRefuse
+)
+
+// workerMessageRules is the one table of which messages a stream may send in
+// each state. A message missing from the table is refused.
+var workerMessageRules = map[workerStreamState]map[workerMessageKind]workerMessageRule{
+	workerStreamAwaitingRegistration: {
+		workerMessageRegistration: workerMessageHandle,
+		workerMessageHeartbeat:    workerMessageRefuse,
+		workerMessageTaskResult:   workerMessageRefuse,
+		workerMessageLogLine:      workerMessageRefuse,
+		workerMessageAck:          workerMessageRefuse,
+		workerMessageUnknown:      workerMessageRefuse,
+	},
+	workerStreamRegistered: {
+		// A second registration on an open stream is ignored: the registration
+		// that opened the stream stays authoritative and no state changes.
+		workerMessageRegistration: workerMessageIgnore,
+		workerMessageHeartbeat:    workerMessageHandle,
+		workerMessageTaskResult:   workerMessageHandle,
+		workerMessageLogLine:      workerMessageHandle,
+		workerMessageAck:          workerMessageHandle,
+		workerMessageUnknown:      workerMessageRefuse,
+	},
+}
+
+func workerMessageRuleFor(state workerStreamState, kind workerMessageKind) workerMessageRule {
+	if rule, ok := workerMessageRules[state][kind]; ok {
+		return rule
+	}
+	return workerMessageRefuse
+}
+
+func workerMessageKindOf(msg *workerv1.WorkerMessage) workerMessageKind {
+	if msg == nil {
+		return workerMessageUnknown
+	}
+	switch p := msg.GetPayload().(type) {
+	case *workerv1.WorkerMessage_Registration:
+		if p.Registration != nil {
+			return workerMessageRegistration
+		}
+	case *workerv1.WorkerMessage_Heartbeat:
+		if p.Heartbeat != nil {
+			return workerMessageHeartbeat
+		}
+	case *workerv1.WorkerMessage_TaskResult:
+		if p.TaskResult != nil {
+			return workerMessageTaskResult
+		}
+	case *workerv1.WorkerMessage_LogLine:
+		if p.LogLine != nil {
+			return workerMessageLogLine
+		}
+	case *workerv1.WorkerMessage_Ack:
+		if p.Ack != nil {
+			return workerMessageAck
+		}
+	}
+	return workerMessageUnknown
+}
+
+// validateWorkerMessage checks the fields every message of a registered stream
+// must carry. It returns a malformedWorkerMessageError that names the field.
+func validateWorkerMessage(msg *workerv1.WorkerMessage, now time.Time) error {
+	switch p := msg.GetPayload().(type) {
+	case *workerv1.WorkerMessage_Heartbeat:
+		hb := p.Heartbeat
+		if hb.GetSlotsAvailable() < 0 || hb.GetSlotsAvailable() > maxSlotsPerWorker {
+			return &malformedWorkerMessageError{field: "heartbeat.slots_available", reason: "is out of range"}
+		}
+		if !heartbeatTimestampPlausible(hb.GetTimestampUnix(), now) {
+			return &malformedWorkerMessageError{field: "heartbeat.timestamp_unix", reason: "is out of range (seconds since the epoch)"}
+		}
+	case *workerv1.WorkerMessage_TaskResult:
+		tr := p.TaskResult
+		if err := requireBoundedID("task_result.run_id", tr.GetRunId()); err != nil {
+			return err
+		}
+		if err := requireBoundedID("task_result.assignment_id", tr.GetAssignmentId()); err != nil {
+			return err
+		}
+		if tr.GetAttempt() <= 0 {
+			return &malformedWorkerMessageError{field: "task_result.attempt", reason: "must be positive"}
+		}
+		if tr.GetDurationMs() < 0 {
+			return &malformedWorkerMessageError{field: "task_result.duration_ms", reason: "must not be negative"}
+		}
+	case *workerv1.WorkerMessage_LogLine:
+		return requireBoundedID("log_line.run_id", p.LogLine.GetRunId())
+	case *workerv1.WorkerMessage_Ack:
+		return requireBoundedID("ack.id", p.Ack.GetId())
+	}
+	return nil
+}
+
+func requireBoundedID(field, value string) error {
+	if value == "" {
+		return &malformedWorkerMessageError{field: field, reason: "is required"}
+	}
+	if len(value) > maxRunIDLen {
+		return &malformedWorkerMessageError{field: field, reason: "exceeds the length limit"}
+	}
+	return nil
+}
+
+// heartbeatTimestampPlausible accepts an unset timestamp (zero) and any value
+// within the allowed window of now.
+func heartbeatTimestampPlausible(tsSeconds int64, now time.Time) bool {
+	if tsSeconds == 0 {
+		return true
+	}
+	ts := time.Unix(tsSeconds, 0)
+	return !ts.After(now.Add(heartbeatMaxFutureSkew)) && !ts.Before(now.Add(-heartbeatMaxAge))
+}
+
+// truncateUTF8 cuts s to at most maxBytes bytes at a character boundary, so a
+// multi-byte character is never split into invalid UTF-8.
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes < 0 {
+		maxBytes = 0
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// truncateWithMarker cuts s to at most maxBytes bytes in total, including the
+// truncation marker, at a character boundary.
+func truncateWithMarker(s string, maxBytes int) string { //nolint:unparam // The bound is the contract; tests cover it at its edge.
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= len(truncationMarker) {
+		return truncateUTF8(truncationMarker, maxBytes)
+	}
+	return truncateUTF8(s, maxBytes-len(truncationMarker)) + truncationMarker
+}
+
+// malformedMessageGuard counts malformed messages inside a sliding window. It
+// is used by one receive loop and is not safe for concurrent use.
+type malformedMessageGuard struct {
+	window time.Duration
+	limit  int
+	seen   []time.Time
+}
+
+// record notes one malformed message and reports whether the limit is reached.
+func (g *malformedMessageGuard) record(now time.Time) bool {
+	cutoff := now.Add(-g.window)
+	kept := g.seen[:0]
+	for _, at := range g.seen {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	kept = append(kept, now)
+	g.seen = kept
+	return len(g.seen) >= g.limit
+}
+
+// messageBucket is a token bucket for one receive loop. It is not safe for
+// concurrent use.
+type messageBucket struct {
+	ratePerSecond float64
+	burst         float64
+	tokens        float64
+	last          time.Time
+}
+
+func newMessageBucket(ratePerSecond, burst float64, now time.Time) messageBucket {
+	return messageBucket{ratePerSecond: ratePerSecond, burst: burst, tokens: burst, last: now}
+}
+
+func (b *messageBucket) refill(now time.Time) {
+	if elapsed := now.Sub(b.last).Seconds(); elapsed > 0 {
+		b.tokens = min(b.burst, b.tokens+elapsed*b.ratePerSecond)
+		b.last = now
+	}
+}
+
+// allow takes one token when one is available.
+func (b *messageBucket) allow(now time.Time) bool {
+	b.refill(now)
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+// reserve takes one token and returns how long the caller must wait before
+// acting on the message. The wait is zero while the bucket has tokens.
+func (b *messageBucket) reserve(now time.Time) time.Duration {
+	b.refill(now)
+	b.tokens--
+	if b.tokens >= 0 {
+		return 0
+	}
+	return time.Duration(-b.tokens / b.ratePerSecond * float64(time.Second))
+}
+
+// workerStreamGuard holds the per-stream state of the receive loop: the
+// malformed-message count, the rate limits, and the signal that the stream has
+// been superseded or revoked.
+type workerStreamGuard struct {
+	now        func() time.Time
+	malformed  malformedMessageGuard
+	logs       messageBucket
+	control    messageBucket
+	superseded <-chan struct{}
+	// touch records that a message arrived; it feeds the silent-stream check.
+	touch    func()
+	logDrops int
+}
+
+func newWorkerStreamGuard(superseded <-chan struct{}) *workerStreamGuard {
+	return newWorkerStreamGuardWithClock(superseded, time.Now)
+}
+
+// newWorkerStreamGuardForWorker builds the guard for a registered stream. Its
+// revoke signal also ends heartbeats from a replaced stream, and every message
+// counts as proof the worker is alive.
+func newWorkerStreamGuardForWorker(cw *ConnectedWorker) *workerStreamGuard {
+	g := newWorkerStreamGuard(cw.revokeCh)
+	g.touch = cw.touchMessage
+	return g
+}
+
+func newWorkerStreamGuardWithClock(superseded <-chan struct{}, now func() time.Time) *workerStreamGuard {
+	start := now()
+	return &workerStreamGuard{
+		now:        now,
+		malformed:  malformedMessageGuard{window: malformedMessageWindow, limit: maxMalformedMessagesPerWindow},
+		logs:       newMessageBucket(workerLogLinesPerSecond, workerLogLinesBurst, start),
+		control:    newMessageBucket(workerMessagesPerSecond, workerMessagesBurst, start),
+		superseded: superseded,
+	}
+}
+
+// admit decides what the receive loop does with msg. It returns true when the
+// message must be handled. A non-nil error closes the stream.
+func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *workerv1.WorkerMessage) (bool, error) {
+	if g.touch != nil {
+		g.touch()
+	}
+	kind := workerMessageKindOf(msg)
+	switch workerMessageRuleFor(workerStreamRegistered, kind) {
+	case workerMessageIgnore:
+		slog.Debug("grpc worker message ignored on an open stream", fieldWorkerID, workerID, "message", string(kind))
+		return false, nil
+	case workerMessageRefuse:
+		return false, g.refuse(workerID, kind, &malformedWorkerMessageError{field: "payload", reason: "is not a message a registered worker may send"})
+	case workerMessageHandle:
+	}
+	if err := validateWorkerMessage(msg, g.now()); err != nil {
+		return false, g.refuse(workerID, kind, err)
+	}
+	if kind == workerMessageHeartbeat && g.streamSuperseded() {
+		// A revoked or replaced stream must not keep a lease alive.
+		return false, nil
+	}
+	now := g.now()
+	if kind == workerMessageLogLine && !g.logs.allow(now) {
+		g.dropLogLine(workerID)
+		return false, nil
+	}
+	if !g.paceControlMessage(ctx, now) {
+		return false, nil
+	}
+	return true, nil
+}
+
+// dropLogLine counts a line over the rate limit, and says so now and then.
+func (g *workerStreamGuard) dropLogLine(workerID string) {
+	g.logDrops++
+	if g.logDrops == 1 || g.logDrops%1000 == 0 {
+		slog.Warn("grpc worker log line rate limit exceeded; dropping lines",
+			fieldWorkerID, workerID,
+			"dropped", g.logDrops,
+		)
+	}
+}
+
+// paceControlMessage waits for the message's turn; false means the stream ended
+// first.
+func (g *workerStreamGuard) paceControlMessage(ctx context.Context, now time.Time) bool {
+	wait := g.control.reserve(now)
+	if wait <= 0 {
+		return true
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (g *workerStreamGuard) refuse(workerID string, kind workerMessageKind, err error) error {
+	slog.Warn("grpc worker sent a malformed message",
+		fieldWorkerID, workerID,
+		"message", string(kind),
+		fieldError, err,
+	)
+	if g.malformed.record(g.now()) {
+		return errTooManyMalformedMessages
+	}
+	return nil
+}
+
+func (g *workerStreamGuard) streamSuperseded() bool {
+	if g.superseded == nil {
+		return false
+	}
+	select {
+	case <-g.superseded:
+		return true
+	default:
+		return false
+	}
+}

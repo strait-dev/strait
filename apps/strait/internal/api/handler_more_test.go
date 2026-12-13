@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -11,13 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/health"
+	"strait/internal/store"
 )
 
 func TestHandleUpdateJob_Success(t *testing.T) {
@@ -25,9 +28,9 @@ func TestHandleUpdateJob_Success(t *testing.T) {
 	var updated *domain.Job
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{ID: id, Name: "Old Name", Slug: "job", EndpointURL: "https://example.com", Enabled: true}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Old Name", Slug: "job", EndpointURL: "https://example.com", Enabled: true}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			updated = job
 			return nil
 		},
@@ -82,7 +85,7 @@ func TestHandleUpdateJob_InvalidBody(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleUpdateJob_InvalidCron(t *testing.T) {
+func TestHandleUpdateJob_InvalidCron_TRIG007(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -102,9 +105,9 @@ func TestHandleUpdateJob_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{ID: id, Name: "Old", EndpointURL: "https://example.com"}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Old", EndpointURL: "https://example.com"}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			return errors.New("db down")
 		},
 	}
@@ -201,7 +204,7 @@ func TestHandleDeleteJob_NotFound(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return nil, store.ErrJobNotFound
 		},
-		DeleteJobFunc: func(_ context.Context, _ string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrJobNotFound
 		},
 	}
@@ -220,7 +223,7 @@ func TestHandleDeleteJob_StoreError(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		DeleteJobFunc: func(_ context.Context, _ string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return errors.New("db down")
 		},
 	}
@@ -253,14 +256,14 @@ func TestHandleCancelRun_TerminalState(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusCompleted}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCompleted}, nil
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-1", ""))
-	require.Equal(t, http.StatusBadRequest,
+	require.Equal(t, http.StatusConflict,
 
 		w.Code)
 }
@@ -269,9 +272,9 @@ func TestHandleCancelRun_UpdateError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -284,25 +287,25 @@ func TestHandleCancelRun_UpdateError(t *testing.T) {
 			Code)
 }
 
-func TestHandleCancelRun_PropagatesChildren(t *testing.T) {
+func TestHandleCancelRun_PropagatesChildren_RUNS157(t *testing.T) {
 	t.Parallel()
 	getRunCalls := 0
-	updates := make(map[string]domain.RunStatus)
+	updates := make(map[string]domain.RunStateName)
 	var bulkCancelParentIDs []string
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusCanceled}, nil
+			return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateCanceled}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, _ domain.RunStatus, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, _ domain.RunStateName, to domain.RunStateName, _ map[string]any) error {
 			updates[id] = to
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			bulkCancelParentIDs = append(bulkCancelParentIDs, parentIDs...)
 			// Simulate canceling 1 non-terminal child (child-running), skipping the terminal one (child-done).
 			if len(parentIDs) > 0 && parentIDs[0] == "run-parent" {
@@ -310,13 +313,13 @@ func TestHandleCancelRun_PropagatesChildren(t *testing.T) {
 			}
 			return 0, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
 				return nil, nil
 			}
 			return []domain.JobRun{
-				{ID: "child-running", ParentRunID: "run-parent", Status: domain.StatusCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
-				{ID: "child-done", ParentRunID: "run-parent", Status: domain.StatusCompleted, CreatedAt: time.Date(2024, 1, 1, 0, 0, 1, 0, time.UTC)},
+				{ID: "child-running", ParentRunID: "run-parent", Status: domain.RunStateCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
+				{ID: "child-done", ParentRunID: "run-parent", Status: domain.RunStateCompleted, CreatedAt: time.Date(2024, 1, 1, 0, 0, 1, 0, time.UTC)},
 			}, nil
 		},
 	}
@@ -326,7 +329,7 @@ func TestHandleCancelRun_PropagatesChildren(t *testing.T) {
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-parent", ""))
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.Equal(t, domain.StatusCanceled,
+	require.Equal(t, domain.RunStateCanceled,
 
 		updates["run-parent"])
 	require.False(t, len(bulkCancelParentIDs) == 0 ||
@@ -344,14 +347,14 @@ func TestHandleCancelRun_PropagatesChildren_MultiPage(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusCanceled}, nil
+			return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateCanceled}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _ domain.RunStatus, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			bulkCancelCalls++
 			// First call: cancel children of run-parent (3 children)
 			if bulkCancelCalls == 1 {
@@ -360,7 +363,7 @@ func TestHandleCancelRun_PropagatesChildren_MultiPage(t *testing.T) {
 			// Second call: no grandchildren
 			return 0, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			// Only the parent has children; child runs have no grandchildren.
 			if parentRunID != "run-parent" {
 				return nil, nil
@@ -369,12 +372,12 @@ func TestHandleCancelRun_PropagatesChildren_MultiPage(t *testing.T) {
 			switch parentListCalls {
 			case 1:
 				return []domain.JobRun{
-					{ID: "child-1", Status: domain.StatusCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
-					{ID: "child-2", Status: domain.StatusCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 1, 0, time.UTC)},
+					{ID: "child-1", Status: domain.RunStateCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
+					{ID: "child-2", Status: domain.RunStateCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 1, 0, time.UTC)},
 				}, nil
 			case 2:
 				return []domain.JobRun{
-					{ID: "child-3", Status: domain.StatusCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 2, 0, time.UTC)},
+					{ID: "child-3", Status: domain.RunStateCanceled, CreatedAt: time.Date(2024, 1, 1, 0, 0, 2, 0, time.UTC)},
 				}, nil
 			default:
 				return nil, nil
@@ -421,7 +424,7 @@ func TestHandleTriggerJob_IdempotencyHit(t *testing.T) {
 					"same-key",
 			)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -446,7 +449,7 @@ func TestHandleTriggerJob_IdempotencyHit(t *testing.T) {
 		Bytes(), &resp))
 	require.Equal(t, "run-existing",
 		resp["id"])
-	require.Equal(t, string(domain.StatusQueued),
+	require.Equal(t, string(domain.RunStateQueued),
 		resp["status"])
 	hit, ok := resp["idempotency_hit"].(bool)
 	require.True(t, ok)
@@ -485,7 +488,7 @@ func TestHandleTriggerJob_DelayedSchedule(t *testing.T) {
 		w.Code,
 	)
 	require.NotNil(t, enqueued)
-	require.Equal(t, domain.StatusDelayed,
+	require.Equal(t, domain.RunStateScheduled,
 		enqueued.
 			Status)
 }
@@ -524,7 +527,7 @@ func TestHandleTriggerJob_PayloadValidationEnabled(t *testing.T) {
 		t, enqueued)
 }
 
-func TestHandleTriggerJob_PayloadValidationRejectsInvalidPayload(t *testing.T) {
+func TestHandleTriggerJob_PayloadValidationRejectsInvalidPayload_RUNS005(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -633,87 +636,70 @@ func TestHandleTriggerJob_ImmediateBatchFlushPreservesWorkerModeQueue(t *testing
 	)
 }
 
+func strictURLServer() *Server { return &Server{config: &config.Config{}} }
+
+func openURLServer() *Server { return &Server{config: &config.Config{AllowPrivateEndpoints: true}} }
+
 func TestValidateURL_ValidHTTPS(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, validateURLWithAllowPrivate(
-		"https://example.com",
-		false))
+	require.NoError(t, strictURLServer().validateURL(t.Context(), "https://example.com"))
 }
 
 func TestValidateURL_ValidHTTP(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, validateURLWithAllowPrivate(
-		"http://example.com",
-		false))
+	require.NoError(t, strictURLServer().validateURL(t.Context(), "http://example.com"))
 }
 
 func TestValidateURL_InvalidScheme(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("ftp://example.com",
-
-		false))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "ftp://example.com"))
 }
 
 func TestValidateURL_NoHost(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("http://",
-		false,
-	))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "http://"))
 }
 
 func TestValidateURL_LoopbackIP(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("http://127.0.0.1",
-
-		false))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "http://127.0.0.1"))
 }
 
 func TestValidateURL_PrivateIP(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("http://192.168.1.1",
-
-		false))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "http://192.168.1.1"))
 }
 
 func TestValidateURL_AllowPrivateEndpointsAllowsLoopback(t *testing.T) {
-	globalAllowPrivateEndpoints.Store(true)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
-	require.NoError(t, validateURL("http://127.0.0.1:49152/webhook"))
+	t.Parallel()
+	require.NoError(t, openURLServer().validateURL(t.Context(), "http://127.0.0.1:49152/webhook"))
 }
 
 func TestValidateURLWithTLS_AllowPrivateEndpointsRespectsTLS(t *testing.T) {
-	globalAllowPrivateEndpoints.Store(true)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
-	require.Error(t, validateURLWithTLS("http://127.0.0.1:49152/webhook",
+	t.Parallel()
+	srv := openURLServer()
+	require.Error(t, srv.validateURLWithTLS(t.Context(), "http://127.0.0.1:49152/webhook",
 
 		true))
-	require.NoError(t, validateURLWithTLS("http://127.0.0.1:49152/webhook",
+	require.NoError(t, srv.validateURLWithTLS(t.Context(), "http://127.0.0.1:49152/webhook",
 
 		false))
 }
 
 func TestValidateURL_InvalidURL(t *testing.T) {
 	t.Parallel()
-	require.Error(t, validateURLWithAllowPrivate("://bad",
-		false,
-	))
+	require.Error(t, strictURLServer().validateURL(t.Context(), "://bad"))
 }
 
 func TestValidateURL_ErrorCasing(t *testing.T) {
 	t.Parallel()
-	err := validateURLWithAllowPrivate("ftp://example.com", false)
+	err := strictURLServer().validateURL(t.Context(), "ftp://example.com")
 	require.Error(t, err)
 
 	msg := err.Error()
 	require.Equal(t, "url", msg[:3])
 
-	if msg[3] == ' ' {
-		// Good: "url must use http or https scheme"
-	} else {
-		require.Failf(t, "test failure",
-
-			"expected space after 'url', got %q", msg)
-	}
+	require.Equalf(t, byte(' '), msg[3], "expected space after 'url', got %q", msg)
 }
 
 func TestHandleStats_StoreError(t *testing.T) {
@@ -735,7 +721,7 @@ func TestHandleStats_StoreError(t *testing.T) {
 func TestHandleListChildRuns_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, errors.New("db down")
 		},
 	}
@@ -751,7 +737,10 @@ func TestHandleListChildRuns_StoreError(t *testing.T) {
 func TestHandleListChildRuns_SuccessBody(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			return &domain.JobRun{ID: id, ProjectID: "proj-1"}, nil
+		},
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{{ID: "run-child-1"}, {ID: "run-child-2"}}, nil
 		},
 	}
@@ -785,7 +774,7 @@ func TestHandleGetJob_StoreError(t *testing.T) {
 func TestHandleListJobs_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return nil, errors.New("db down")
 		},
 	}
@@ -831,6 +820,7 @@ func TestHandleUpdateJob_AllFields(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{
 				ID:            id,
+				ProjectID:     "proj-1",
 				Name:          "old",
 				Slug:          "old",
 				Description:   "old",
@@ -842,7 +832,7 @@ func TestHandleUpdateJob_AllFields(t *testing.T) {
 				PayloadSchema: json.RawMessage(`{"type":"null"}`),
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			updated = job
 			return nil
 		},
@@ -940,14 +930,14 @@ func TestHandleCancelRun_GetUpdatedRunError(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning}, nil
 			}
 			return nil, errors.New("reload failed")
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, nil
 		},
 	}
@@ -967,14 +957,14 @@ func TestHandleCancelRun_ListChildrenErrorStillSucceeds(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.StatusCanceled}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateCanceled}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, errors.New("list failed")
 		},
 	}
@@ -1007,9 +997,9 @@ func TestHandleSDKComplete_UpdateError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return errors.New("write failed")
 		},
 	}
@@ -1044,9 +1034,9 @@ func TestHandleSDKFail_UpdateError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return errors.New("write failed")
 		},
 	}
@@ -1167,7 +1157,8 @@ func TestHandleTriggerJob_ProjectQueuedQuotaExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "proj-1", projectID)
 
 			return &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: 1}, nil
@@ -1193,7 +1184,7 @@ func TestHandleTriggerJob_ProjectQueuedQuotaExceeded(t *testing.T) {
 	require.False(t, enqueued)
 }
 
-func TestHandleTriggerJob_RateLimitExceeded(t *testing.T) {
+func TestHandleTriggerJob_RateLimitExceeded_RUNS198(t *testing.T) {
 	t.Parallel()
 	enqueued := false
 	ms := &APIStoreMock{
@@ -1220,7 +1211,7 @@ func TestHandleTriggerJob_RateLimitExceeded(t *testing.T) {
 	require.False(t, enqueued)
 }
 
-func TestHandleTriggerJob_DedupWindowReturnsExistingRun(t *testing.T) {
+func TestHandleTriggerJob_DedupWindowReturnsExistingRun_RUNS036(t *testing.T) {
 	t.Parallel()
 	enqueued := false
 	ms := &APIStoreMock{
@@ -1231,7 +1222,7 @@ func TestHandleTriggerJob_DedupWindowReturnsExistingRun(t *testing.T) {
 			require.Equal(t, "job-123", jobID)
 			require.Equal(t, `{"a":1}`, string(payload))
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1271,7 +1262,7 @@ func (fakeDBTX) QueryRow(context.Context, string, ...any) pgx.Row {
 	return nil
 }
 
-func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard(t *testing.T) {
+func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard_RUNS039(t *testing.T) {
 	t.Parallel()
 	var findCalls int
 	enqueued := false
@@ -1284,7 +1275,7 @@ func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard(t *testing.T) {
 			if findCalls == 1 {
 				return nil, nil
 			}
-			return &domain.JobRun{ID: "run-winner", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-winner", Status: domain.RunStateQueued}, nil
 		},
 	}
 	base.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) {
@@ -1311,7 +1302,7 @@ func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard(t *testing.T) {
 			String(), "run-winner")
 }
 
-func TestHandleTriggerJob_DelayedRunExpiresRelativeToScheduledAt(t *testing.T) {
+func TestHandleTriggerJob_DelayedRunExpiresRelativeToScheduledAt_RUNS056(t *testing.T) {
 	t.Parallel()
 	scheduledAt := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
 	ttlSecs := 60
@@ -1352,7 +1343,7 @@ func TestHandleTriggerJob_DelayedRunExpiresRelativeToScheduledAt(t *testing.T) {
 					Second)))
 }
 
-func TestHandleTriggerJob_ExecutionWindowDelaysRun(t *testing.T) {
+func TestHandleTriggerJob_ExecutionWindowDelaysRun_RUNS055(t *testing.T) {
 	t.Parallel()
 	var capturedRun *domain.JobRun
 	ms := &APIStoreMock{
@@ -1374,7 +1365,7 @@ func TestHandleTriggerJob_ExecutionWindowDelaysRun(t *testing.T) {
 		w.Code,
 	)
 	require.NotNil(t, capturedRun)
-	require.Equal(t, domain.StatusDelayed,
+	require.Equal(t, domain.RunStateScheduled,
 		capturedRun.
 			Status)
 	require.NotNil(t, capturedRun.
@@ -1415,9 +1406,9 @@ func TestHandleUpdateJob_WithRunTTL(t *testing.T) {
 	var updated *domain.Job
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-			return &domain.Job{ID: id, Name: "Old", EndpointURL: "https://example.com", Enabled: true, RunTTLSecs: 0}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Old", EndpointURL: "https://example.com", Enabled: true, RunTTLSecs: 0}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			updated = job
 			return nil
 		},
@@ -1434,69 +1425,46 @@ func TestHandleUpdateJob_WithRunTTL(t *testing.T) {
 	)
 }
 
-func TestHealthReady_RedisDown(t *testing.T) {
+func TestHealthReady_RedisDownStaysInRotation(t *testing.T) {
 	t.Parallel()
-	ms := &APIStoreMock{
-		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Executing: 0, Delayed: 0}, nil
-		},
+	for name, tc := range map[string]struct {
+		database, redis error
+		want            int
+	}{
+		"REST-168 Redis down keeps the node ready":    {redis: errors.New("refused"), want: http.StatusOK},
+		"REST-137 PostgreSQL down takes the node out": {database: errors.New("refused"), want: http.StatusServiceUnavailable},
+		"REST-137 a healthy node is ready":            {want: http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reg := health.NewRegistry()
+			reg.Register(health.NewChecker("database", func(context.Context) error { return tc.database }))
+			reg.Register(health.NewRedisChecker(pingFunc(func(context.Context) error { return tc.redis })))
+			srv := NewServer(ServerDeps{
+				Config:         &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+				Store:          &APIStoreMock{},
+				Queue:          &mockQueue{},
+				HealthRegistry: reg,
+			})
+			closeOnCleanup(t, srv)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health/ready", nil))
+
+			assert.Equal(t, tc.want, w.Code)
+		})
 	}
-
-	pinger := &mockPinger{err: fmt.Errorf("redis connection refused")}
-
-	srv := newTestServerWithPinger(t, ms, &mockQueue{}, nil, pinger)
-
-	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	assert.Equal(
-		t, http.StatusServiceUnavailable,
-
-		w.Code)
 }
 
-func TestHealthReady_NoPinger(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Executing: 0, Delayed: 0}, nil
-		},
-	}
+type pingFunc func(context.Context) error
 
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	assert.Equal(
-		t, http.StatusOK,
-		w.Code)
-}
-
-func TestHealthReady_RedisOK(t *testing.T) {
-	t.Parallel()
-	ms := &APIStoreMock{
-		QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 0, Executing: 0, Delayed: 0}, nil
-		},
-	}
-
-	pinger := &mockPinger{err: nil}
-	srv := newTestServerWithPinger(t, ms, &mockQueue{}, nil, pinger)
-
-	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	assert.Equal(
-		t, http.StatusOK,
-		w.Code)
-}
+func (f pingFunc) Ping(ctx context.Context) error { return f(ctx) }
 
 func TestHandleListRunEvents_Success(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	ms := &APIStoreMock{
-		ListEventsByRunFilteredFunc: func(ctx context.Context, runID string, level, eventType string, _ int, _ *time.Time) ([]domain.RunEvent, error) {
+		ListEventsByRunFilteredFunc: func(_ context.Context, runID string, _, _ string, _ int, _ *domain.PageCursor) ([]domain.RunEvent, error) {
 			assert.Equal(
 				t, "run-123", runID,
 			)
@@ -1525,7 +1493,7 @@ func TestHandleListRunEvents_WithLevelFilter(t *testing.T) {
 	t.Parallel()
 	var gotLevel string
 	ms := &APIStoreMock{
-		ListEventsByRunFilteredFunc: func(ctx context.Context, runID, level, eventType string, _ int, _ *time.Time) ([]domain.RunEvent, error) {
+		ListEventsByRunFilteredFunc: func(_ context.Context, _, level, _ string, _ int, _ *domain.PageCursor) ([]domain.RunEvent, error) {
 			gotLevel = level
 			return []domain.RunEvent{}, nil
 		},
@@ -1546,7 +1514,7 @@ func TestHandleListRunEvents_WithTypeFilter(t *testing.T) {
 	t.Parallel()
 	var gotType string
 	ms := &APIStoreMock{
-		ListEventsByRunFilteredFunc: func(ctx context.Context, runID, level, eventType string, _ int, _ *time.Time) ([]domain.RunEvent, error) {
+		ListEventsByRunFilteredFunc: func(_ context.Context, _, _, eventType string, _ int, _ *domain.PageCursor) ([]domain.RunEvent, error) {
 			gotType = eventType
 			return []domain.RunEvent{}, nil
 		},
@@ -1566,8 +1534,8 @@ func TestHandleListRunEvents_WithTypeFilter(t *testing.T) {
 func TestHandleListRunEvents_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListEventsByRunFilteredFunc: func(ctx context.Context, runID, level, eventType string, _ int, _ *time.Time) ([]domain.RunEvent, error) {
-			return nil, fmt.Errorf("db error")
+		ListEventsByRunFilteredFunc: func(_ context.Context, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.RunEvent, error) {
+			return nil, errors.New("db error")
 		},
 	}
 
@@ -1584,7 +1552,7 @@ func TestHandleListRunEvents_StoreError(t *testing.T) {
 func TestHandleListRunEvents_EmptyResult(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListEventsByRunFilteredFunc: func(ctx context.Context, runID, level, eventType string, _ int, _ *time.Time) ([]domain.RunEvent, error) {
+		ListEventsByRunFilteredFunc: func(_ context.Context, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.RunEvent, error) {
 			return []domain.RunEvent{}, nil
 		},
 	}
@@ -1602,11 +1570,11 @@ func TestHandleListRunEvents_EmptyResult(t *testing.T) {
 		events)
 }
 
-func TestHandleListWebhookDeliveries_Success(t *testing.T) {
+func TestHandleListWebhookDeliveries_Success_EVT140(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(ctx context.Context, projectID, status string, limit int, _ *time.Time) ([]domain.WebhookDelivery, error) {
+		ListWebhookDeliveriesFunc: func(_ context.Context, _, _ string, _ int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 			return []domain.WebhookDelivery{
 				{ID: "del-1", RunID: "run-1", JobID: "job-1", WebhookURL: "https://example.com/hook", Status: "delivered", Attempts: 1, MaxAttempts: 3, CreatedAt: now, UpdatedAt: now},
 			}, nil
@@ -1631,7 +1599,7 @@ func TestHandleListWebhookDeliveries_RedactsWebhookURLSecrets(t *testing.T) {
 
 	rawURL := "https://user:pass@hooks.example.com/services/T00/B00/token?secret=value#frag"
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(context.Context, string, string, int, *time.Time) ([]domain.WebhookDelivery, error) {
+		ListWebhookDeliveriesFunc: func(context.Context, string, string, int, *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 			return []domain.WebhookDelivery{{
 				ID:         "del-1",
 				WebhookURL: rawURL,
@@ -1669,7 +1637,7 @@ func TestHandleListWebhookDeliveries_WithStatusFilter(t *testing.T) {
 	t.Parallel()
 	var gotStatus string
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(ctx context.Context, projectID, status string, limit int, _ *time.Time) ([]domain.WebhookDelivery, error) {
+		ListWebhookDeliveriesFunc: func(_ context.Context, _, status string, _ int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 			gotStatus = status
 			return []domain.WebhookDelivery{}, nil
 		},
@@ -1686,11 +1654,11 @@ func TestHandleListWebhookDeliveries_WithStatusFilter(t *testing.T) {
 	)
 }
 
-func TestHandleListWebhookDeliveries_EnvironmentScopeFiltersForeignDeliveries(t *testing.T) {
+func TestHandleListWebhookDeliveries_EnvironmentScopeFiltersForeignDeliveries_EVT141(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(_ context.Context, projectID, status string, _ int, _ *time.Time) ([]domain.WebhookDelivery, error) {
+		ListWebhookDeliveriesFunc: func(_ context.Context, projectID, status string, _ int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 			require.Equal(t, "proj-1", projectID)
 			require.Equal(t, domain.WebhookStatusFailed,
 
@@ -1735,7 +1703,7 @@ func TestHandleListWebhookDeliveries_WithLimit(t *testing.T) {
 	t.Parallel()
 	var gotLimit int
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(ctx context.Context, projectID, status string, limit int, _ *time.Time) ([]domain.WebhookDelivery, error) {
+		ListWebhookDeliveriesFunc: func(_ context.Context, _, _ string, limit int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 			gotLimit = limit
 			return []domain.WebhookDelivery{}, nil
 		},
@@ -1756,7 +1724,7 @@ func TestHandleListWebhookDeliveries_DefaultLimit(t *testing.T) {
 	t.Parallel()
 	var gotLimit int
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(ctx context.Context, projectID, status string, limit int, _ *time.Time) ([]domain.WebhookDelivery, error) {
+		ListWebhookDeliveriesFunc: func(_ context.Context, _, _ string, limit int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 			gotLimit = limit
 			return []domain.WebhookDelivery{}, nil
 		},
@@ -1777,7 +1745,7 @@ func TestHandleListWebhookDeliveries_LimitCapped(t *testing.T) {
 	t.Parallel()
 	var gotLimit int
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(ctx context.Context, projectID, status string, limit int, _ *time.Time) ([]domain.WebhookDelivery, error) {
+		ListWebhookDeliveriesFunc: func(_ context.Context, _, _ string, limit int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 			gotLimit = limit
 			return []domain.WebhookDelivery{}, nil
 		},
@@ -1823,8 +1791,8 @@ func TestHandleListWebhookDeliveries_NegativeLimit(t *testing.T) {
 func TestHandleListWebhookDeliveries_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(ctx context.Context, projectID, status string, limit int, _ *time.Time) ([]domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("db error")
+		ListWebhookDeliveriesFunc: func(_ context.Context, _, _ string, _ int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
+			return nil, errors.New("db error")
 		},
 	}
 
@@ -1842,7 +1810,7 @@ func TestHandleListWebhookDeliveries_NewRouteGroup(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListWebhookDeliveriesFunc: func(ctx context.Context, projectID, status string, limit int, _ *time.Time) ([]domain.WebhookDelivery, error) {
+		ListWebhookDeliveriesFunc: func(_ context.Context, projectID, _ string, _ int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 			require.Equal(t, "proj-1", projectID)
 
 			return []domain.WebhookDelivery{{ID: "del-1", Status: domain.WebhookStatusPending, CreatedAt: time.Now().UTC()}}, nil
@@ -1857,11 +1825,11 @@ func TestHandleListWebhookDeliveries_NewRouteGroup(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleGetWebhookDelivery_Success(t *testing.T) {
+func TestHandleGetWebhookDelivery_Success_EVT142(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetWebhookDeliveryFunc: func(ctx context.Context, _ string, id string) (*domain.WebhookDelivery, error) {
+		GetWebhookDeliveryFunc: func(_ context.Context, _ string, id string) (*domain.WebhookDelivery, error) {
 			require.Equal(t, "del-1", id)
 
 			return &domain.WebhookDelivery{ID: id, Status: domain.WebhookStatusPending}, nil
@@ -1869,7 +1837,7 @@ func TestHandleGetWebhookDelivery_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodGet, "/v1/webhooks/deliveries/del-1", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/webhooks/deliveries/del-1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -1882,12 +1850,12 @@ func TestHandleGetWebhookDelivery_RedactsWebhookURLSecrets(t *testing.T) {
 	rawURL := "https://user:pass@hooks.example.com/services/T00/B00/token?secret=value#frag"
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return &domain.WebhookDelivery{ID: "del-1", WebhookURL: rawURL, Status: domain.WebhookStatusFailed}, nil
+			return &domain.WebhookDelivery{ProjectID: "proj-1", ID: "del-1", WebhookURL: rawURL, Status: domain.WebhookStatusFailed}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := authedRequest(http.MethodGet, "/v1/webhooks/deliveries/del-1", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/webhooks/deliveries/del-1", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -1914,12 +1882,12 @@ func TestHandleGetWebhookDelivery_NotFound(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("webhook delivery not found")
+			return nil, store.ErrWebhookDeliveryNotFound
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodGet, "/v1/webhooks/deliveries/missing", "")
+	req := authedProjectRequest(http.MethodGet, "/v1/webhooks/deliveries/missing", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -1927,20 +1895,20 @@ func TestHandleGetWebhookDelivery_NotFound(t *testing.T) {
 			Code)
 }
 
-func TestHandleRetryWebhookDelivery_Success(t *testing.T) {
+func TestHandleRetryWebhookDelivery_Success_EVT143(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetWebhookDeliveryFunc: func(ctx context.Context, _ string, id string) (*domain.WebhookDelivery, error) {
-			return &domain.WebhookDelivery{ID: id, Status: domain.WebhookStatusDead}, nil
+		GetWebhookDeliveryFunc: func(_ context.Context, _ string, id string) (*domain.WebhookDelivery, error) {
+			return &domain.WebhookDelivery{ProjectID: "proj-1", ID: id, Status: domain.WebhookStatusDead}, nil
 		},
-		RetryWebhookDeliveryFunc: func(ctx context.Context, id string) (*domain.WebhookDelivery, error) {
+		RetryWebhookDeliveryFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.WebhookDelivery, error) {
 			return &domain.WebhookDelivery{ID: id, Status: domain.WebhookStatusPending, Attempts: 0}, nil
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -1971,14 +1939,14 @@ func TestIsRetriableWebhookDeliveryStatus(t *testing.T) {
 	}
 }
 
-func TestHandleRetryWebhookDelivery_Conflict(t *testing.T) {
+func TestHandleRetryWebhookDelivery_Conflict_EVT144(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetWebhookDeliveryFunc: func(ctx context.Context, _ string, id string) (*domain.WebhookDelivery, error) {
-			return &domain.WebhookDelivery{ID: id, Status: domain.WebhookStatusDelivered}, nil
+		GetWebhookDeliveryFunc: func(_ context.Context, _ string, id string) (*domain.WebhookDelivery, error) {
+			return &domain.WebhookDelivery{ProjectID: "proj-1", ID: id, Status: domain.WebhookStatusDelivered}, nil
 		},
-		RetryWebhookDeliveryFunc: func(context.Context, string) (*domain.WebhookDelivery, error) {
+		RetryWebhookDeliveryFunc: func(context.Context, store.ProjectScope, string) (*domain.WebhookDelivery, error) {
 			require.Fail(t,
 
 				"RetryWebhookDelivery should not be called")
@@ -1987,7 +1955,7 @@ func TestHandleRetryWebhookDelivery_Conflict(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusConflict,
@@ -2000,9 +1968,9 @@ func TestHandleRetryWebhookDelivery_GetNotFoundErrorReturns404(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("webhook delivery not found")
+			return nil, store.ErrWebhookDeliveryNotFound
 		},
-		RetryWebhookDeliveryFunc: func(context.Context, string) (*domain.WebhookDelivery, error) {
+		RetryWebhookDeliveryFunc: func(context.Context, store.ProjectScope, string) (*domain.WebhookDelivery, error) {
 			require.Fail(t,
 
 				"RetryWebhookDelivery should not be called when get returns not found")
@@ -2011,7 +1979,7 @@ func TestHandleRetryWebhookDelivery_GetNotFoundErrorReturns404(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/missing/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/missing/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound,
@@ -2024,15 +1992,15 @@ func TestHandleRetryWebhookDelivery_NoLongerRetriableReturns409(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return &domain.WebhookDelivery{ID: "del-1", Status: domain.WebhookStatusFailed}, nil
+			return &domain.WebhookDelivery{ProjectID: "proj-1", ID: "del-1", Status: domain.WebhookStatusFailed}, nil
 		},
-		RetryWebhookDeliveryFunc: func(context.Context, string) (*domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("webhook delivery not retriable")
+		RetryWebhookDeliveryFunc: func(context.Context, store.ProjectScope, string) (*domain.WebhookDelivery, error) {
+			return nil, store.ErrWebhookDeliveryNotRetriable
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusConflict,
@@ -2051,13 +2019,14 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 				require.Equal(t, "del-1", id)
 
 				return &domain.WebhookDelivery{
+					ProjectID: "proj-1",
 					ID:        id,
 					Status:    "failed",
 					Attempts:  2,
 					LastError: "boom",
 				}, nil
 			},
-			RetryWebhookDeliveryFunc: func(_ context.Context, id string) (*domain.WebhookDelivery, error) {
+			RetryWebhookDeliveryFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.WebhookDelivery, error) {
 				retryCalled = true
 				return &domain.WebhookDelivery{
 					ID:       id,
@@ -2069,7 +2038,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", "", "proj-1"))
 		require.Equal(t, http.StatusOK,
 			w.Code)
 		require.True(
@@ -2094,7 +2063,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/missing/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/missing/retry", "", "proj-1"))
 		require.Equal(t, http.StatusNotFound,
 			w.
 				Code)
@@ -2110,7 +2079,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", "", "proj-1"))
 		require.Equal(t, http.StatusConflict,
 			w.
 				Code)
@@ -2120,13 +2089,13 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWebhookDeliveryFunc: func(_ context.Context, _, _ string) (*domain.WebhookDelivery, error) {
-				return nil, fmt.Errorf("db down")
+				return nil, errors.New("db down")
 			},
 		}
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", "", "proj-1"))
 		require.Equal(t, http.StatusInternalServerError,
 
 			w.Code)
@@ -2136,23 +2105,23 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWebhookDeliveryFunc: func(_ context.Context, _, _ string) (*domain.WebhookDelivery, error) {
-				return &domain.WebhookDelivery{ID: "del-1", Status: "failed"}, nil
+				return &domain.WebhookDelivery{ProjectID: "proj-1", ID: "del-1", Status: "failed"}, nil
 			},
-			RetryWebhookDeliveryFunc: func(_ context.Context, _ string) (*domain.WebhookDelivery, error) {
-				return nil, fmt.Errorf("retry failed")
+			RetryWebhookDeliveryFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.WebhookDelivery, error) {
+				return nil, errors.New("retry failed")
 			},
 		}
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", ""))
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhook-deliveries/del-1/retry", "", "proj-1"))
 		require.Equal(t, http.StatusInternalServerError,
 
 			w.Code)
 	})
 }
 
-func TestHandleTriggerJob_PriorityValidRange(t *testing.T) {
+func TestHandleTriggerJob_PriorityValidRange_RUNS009(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name     string
@@ -2175,7 +2144,7 @@ func TestHandleTriggerJob_PriorityValidRange(t *testing.T) {
 			}}
 			ms := &APIStoreMock{
 				GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-					return &domain.Job{ID: id, Enabled: true, TimeoutSecs: 30}, nil
+					return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 				},
 			}
 			srv := newTestServer(t, ms, mq, nil)
@@ -2197,15 +2166,15 @@ func TestHandleRetryWebhookDelivery_RedactsWebhookURLSecrets(t *testing.T) {
 	rawURL := "https://user:pass@hooks.example.com/services/T00/B00/token?secret=value#frag"
 	ms := &APIStoreMock{
 		GetWebhookDeliveryFunc: func(context.Context, string, string) (*domain.WebhookDelivery, error) {
-			return &domain.WebhookDelivery{ID: "del-1", WebhookURL: rawURL, Status: domain.WebhookStatusFailed}, nil
+			return &domain.WebhookDelivery{ProjectID: "proj-1", ID: "del-1", WebhookURL: rawURL, Status: domain.WebhookStatusFailed}, nil
 		},
-		RetryWebhookDeliveryFunc: func(context.Context, string) (*domain.WebhookDelivery, error) {
+		RetryWebhookDeliveryFunc: func(context.Context, store.ProjectScope, string) (*domain.WebhookDelivery, error) {
 			return &domain.WebhookDelivery{ID: "del-1", WebhookURL: rawURL, Status: domain.WebhookStatusPending}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := authedRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "")
+	req := authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/retry", "", "proj-1")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
@@ -2286,7 +2255,7 @@ func TestHandleTriggerJob_PriorityBoundary(t *testing.T) {
 			t.Parallel()
 			ms := &APIStoreMock{
 				GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
-					return &domain.Job{ID: id, Enabled: true, TimeoutSecs: 30}, nil
+					return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 				},
 			}
 			srv := newTestServer(t, ms, &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}, nil)
@@ -2397,7 +2366,8 @@ func TestHandleTriggerJob_DailyCostBudgetExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, _ string, _ string) (int64, error) {
@@ -2428,7 +2398,8 @@ func TestHandleTriggerJob_DailyCostBudgetOK(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, _ string, _ string) (int64, error) {

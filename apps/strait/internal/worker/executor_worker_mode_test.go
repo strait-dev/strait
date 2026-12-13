@@ -3,64 +3,39 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	workergrpc "strait/internal/api/grpc"
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch/workertask"
+	"strait/internal/domain"
 )
 
-// fakeWorkerDispatcher is a test double for WorkerRunDispatcher. It returns
-// a pre-configured opaque value plus an optional error from WorkerDispatch,
-// and looks up status / error message by direct map lookup on the opaque so
-// tests can model arbitrary TaskResult-shaped values without importing the
-// grpc proto types.
+// fakeWorkerDispatcher is a test double for WorkerRunDispatcher. It answers every
+// dispatch with task and err and records how the executor closed the assignment.
 type fakeWorkerDispatcher struct {
-	opaque any
-	err    error
-	calls  atomic.Int32
-
-	statusOf map[any]string
-	errorOf  map[any]string
-	outputOf map[any]json.RawMessage
+	task  *workertask.Result
+	err   error
+	calls atomic.Int32
 
 	completeCalls  atomic.Int32
 	completeStatus domain.WorkerTaskStatus
 }
 
-func (f *fakeWorkerDispatcher) WorkerDispatch(_ context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (f *fakeWorkerDispatcher) WorkerDispatch(_ context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	f.calls.Add(1)
-	return f.opaque, f.err
+	return f.task, f.err
 }
 
-func (f *fakeWorkerDispatcher) ResultStatus(opaque any) string {
-	if f.statusOf == nil {
-		return ""
-	}
-	return f.statusOf[opaque]
-}
-
-func (f *fakeWorkerDispatcher) ResultError(opaque any) string {
-	if f.errorOf == nil {
-		return ""
-	}
-	return f.errorOf[opaque]
-}
-
-func (f *fakeWorkerDispatcher) ResultOutput(opaque any) json.RawMessage {
-	if f.outputOf == nil {
-		return nil
-	}
-	return f.outputOf[opaque]
-}
-
-func (f *fakeWorkerDispatcher) CompleteWorkerTask(_ context.Context, _ any, status domain.WorkerTaskStatus) error {
+func (f *fakeWorkerDispatcher) CompleteWorkerTask(_ context.Context, _ *workertask.Result, status domain.WorkerTaskStatus) error {
 	f.completeStatus = status
 	f.completeCalls.Add(1)
 	return nil
@@ -71,19 +46,13 @@ type blockingWorkerDispatcher struct {
 	release chan struct{}
 }
 
-func (b *blockingWorkerDispatcher) WorkerDispatch(_ context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (b *blockingWorkerDispatcher) WorkerDispatch(_ context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	close(b.started)
 	<-b.release
-	return struct{}{}, nil
+	return &workertask.Result{Status: workertask.StatusSuccess}, nil
 }
 
-func (b *blockingWorkerDispatcher) ResultStatus(any) string { return "success" }
-
-func (b *blockingWorkerDispatcher) ResultError(any) string { return "" }
-
-func (b *blockingWorkerDispatcher) ResultOutput(any) json.RawMessage { return nil }
-
-func (b *blockingWorkerDispatcher) CompleteWorkerTask(context.Context, any, domain.WorkerTaskStatus) error {
+func (b *blockingWorkerDispatcher) CompleteWorkerTask(context.Context, *workertask.Result, domain.WorkerTaskStatus) error {
 	return nil
 }
 
@@ -93,7 +62,7 @@ type contextDeadlineWorkerDispatcher struct {
 	calls       atomic.Int32
 }
 
-func (d *contextDeadlineWorkerDispatcher) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (d *contextDeadlineWorkerDispatcher) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	d.calls.Add(1)
 	if _, ok := ctx.Deadline(); ok {
 		d.hasDeadline.Store(true)
@@ -103,36 +72,29 @@ func (d *contextDeadlineWorkerDispatcher) WorkerDispatch(ctx context.Context, _ 
 	return nil, ctx.Err()
 }
 
-func (d *contextDeadlineWorkerDispatcher) ResultStatus(any) string { return "" }
-
-func (d *contextDeadlineWorkerDispatcher) ResultError(any) string { return "" }
-
-func (d *contextDeadlineWorkerDispatcher) ResultOutput(any) json.RawMessage { return nil }
-
-func (d *contextDeadlineWorkerDispatcher) CompleteWorkerTask(context.Context, any, domain.WorkerTaskStatus) error {
+func (d *contextDeadlineWorkerDispatcher) CompleteWorkerTask(context.Context, *workertask.Result, domain.WorkerTaskStatus) error {
 	return nil
 }
 
-func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher WorkerRunDispatcher) (*Executor, *mockWorkerPublisher, *mockWorkflowCallback) {
+func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher WorkerRunDispatcher) (*Executor, *mockWorkflowCallback) {
 	t.Helper()
-	pub := &mockWorkerPublisher{}
 	cb := &mockWorkflowCallback{}
 
 	pool := NewPool(2)
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              pool,
 		Queue:             &mockExecQueue{},
 		Store:             store,
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        http.DefaultClient,
-		Publisher:         pub,
 		WorkflowCallback:  cb,
 		WorkerDispatcher:  dispatcher,
 	})
-	return exec, pub, cb
+	return exec, cb
 }
 
 func workerModeJob(maxAttempts int) *domain.Job {
@@ -146,73 +108,6 @@ func workerModeJob(maxAttempts int) *domain.Job {
 	}
 }
 
-func TestWorkerRunResultFromDispatch(t *testing.T) {
-	t.Parallel()
-
-	opaque := struct{ id string }{id: "result-1"}
-	wantOutput := json.RawMessage(`{"ok":true}`)
-	dispatcher := &fakeWorkerDispatcher{
-		statusOf: map[any]string{opaque: "success"},
-		errorOf:  map[any]string{opaque: "ignored warning"},
-		outputOf: map[any]json.RawMessage{opaque: wantOutput},
-	}
-	exec, _, _ := newWorkerModeExecutor(t, &mockExecutorStore{}, dispatcher)
-
-	result := exec.workerRunResultFromDispatch(opaque)
-	require.Equal(t,
-		"success", result.
-			status,
-	)
-	require.Equal(t,
-		"ignored warning",
-		result.
-			errorMessage,
-	)
-	require.Equal(t,
-		string(wantOutput), string(result.output))
-	require.True(t,
-		result.succeeded())
-}
-
-func TestWorkerRunResultFailureMessage(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		in   workerRunResult
-		want string
-	}{
-		{
-			name: "explicit error wins",
-			in: workerRunResult{
-				status:       "failed",
-				errorMessage: "boom",
-			},
-			want: "boom",
-		},
-		{
-			name: "empty status means malformed result",
-			in:   workerRunResult{},
-			want: "worker returned malformed or empty result",
-		},
-		{
-			name: "terminal status without error is named",
-			in: workerRunResult{
-				status: "cancelled",
-			},
-			want: `worker reported terminal status "cancelled" without error message`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			require.Equal(t,
-				tt.want, tt.in.failureMessage())
-		})
-	}
-}
-
 func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T) {
 	t.Parallel()
 	startedAt := time.Now().Add(-time.Second)
@@ -220,7 +115,7 @@ func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T)
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   1,
 		StartedAt: &startedAt,
 	}
@@ -239,7 +134,7 @@ func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T)
 			return job, nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
+	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
 	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "success", "", json.RawMessage(`{"ok":true}`))
 	require.NoError(
@@ -250,7 +145,7 @@ func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T)
 		taskStatus,
 	)
 
-	call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.StatusExecuting, domain.StatusCompleted)
+	call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateCompleted)
 	require.Equal(t,
 		`{"ok":true}`, string(call.
 			fields["result"].(json.
@@ -265,7 +160,7 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   1,
 		StartedAt: &startedAt,
 	}
@@ -278,7 +173,7 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 			return job, nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
+	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
 	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "failed", "boom", nil)
 	require.NoError(
@@ -289,38 +184,57 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 		taskStatus,
 	)
 
-	call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.StatusExecuting, domain.StatusQueued)
+	call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateQueued)
 	require.EqualValues(t, 2, call.fields["attempt"])
 	require.Equal(t,
 		"boom", call.fields["error"])
 }
 
-// TestExecuteWorkerMode_SuccessRoutesToHandleSuccess verifies that a worker
-// returning Status="success" transitions the run to completed.
-func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess(t *testing.T) {
+func TestFinalizeWorkerRunResult_AbandonedTask(t *testing.T) {
 	t.Parallel()
-	successOpaque := struct{ tag string }{tag: "ok"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   successOpaque,
-		statusOf: map[any]string{successOpaque: "success"},
-	}
+
+	t.Run("WRK-190 a task its worker abandoned fails the attempt as a crash", func(t *testing.T) {
+		t.Parallel()
+		run := testRun(1)
+		job := workerModeJob(1)
+		ms := &mockExecutorStore{
+			getRunFn: func(context.Context, string) (*domain.JobRun, error) { return run, nil },
+			getJobFn: func(context.Context, string) (*domain.Job, error) { return job, nil },
+		}
+		exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
+
+		taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, workertask.StatusAbandoned, "stream lost", nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, domain.WorkerTaskStatusFailed, taskStatus)
+		call := requireOnlyStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateDeadLetter)
+		assert.Equal(t, domain.FailureReasonCrash, call.fields["failure_reason"])
+		assert.Equal(t, "stream lost", call.fields["error"])
+	})
+}
+
+// TestExecuteWorkerMode_SuccessRoutesToHandleSuccess_DISP007 verifies that a worker
+// returning Status="success" transitions the run to completed.
+func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess_DISP007(t *testing.T) {
+	t.Parallel()
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, cb := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, cb := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
 	waitForCondition(t, 2*time.Second, func() bool { return cb.calls.Load() >= 1 }, "callback")
 
-	requireStatusUpdateTo(t, ms.statusUpdates(), domain.StatusCompleted)
+	requireStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
-func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy(t *testing.T) {
+func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy_WRK091(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
@@ -331,7 +245,7 @@ func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy(t *testing
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	job := workerModeJob(3)
@@ -385,15 +299,15 @@ func TestExecuteWorkerMode_ParentCancellationRequeuesWithoutTimeout(t *testing.T
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
-		updateRunStatusFn: func(ctx context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
+		updateRunStatusFn: func(ctx context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
 			require.False(t,
-				to == domain.StatusQueued &&
+				to == domain.RunStateQueued &&
 					ctx.Err() != nil)
 
 			return nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	job := workerModeJob(3)
@@ -430,27 +344,62 @@ func TestExecuteWorkerMode_ParentCancellationRequeuesWithoutTimeout(t *testing.T
 		fields["error"])
 }
 
-func TestExecuteWorkerMode_SuccessPersistsWorkerOutput(t *testing.T) {
+func TestExecuteWorkerMode_CanceledRunEndsTheCall(t *testing.T) {
 	t.Parallel()
-	successOpaque := struct{ tag string }{tag: "output"}
-	wantOutput := json.RawMessage(`{"answer":42}`)
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   successOpaque,
-		statusOf: map[any]string{successOpaque: "success"},
-		outputOf: map[any]json.RawMessage{successOpaque: wantOutput},
+	var concWG conc.WaitGroup
+	defer concWG.Wait()
+
+	dispatcher := &contextDeadlineWorkerDispatcher{started: make(chan struct{})}
+	ms := &mockExecutorStore{
+		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
+			return workerModeJob(3), nil
+		},
 	}
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	run := testRun(1)
+	exec.heartbeat = NewHeartbeatManager(&cancelAwareHeartbeatStore{canceled: []string{run.ID}}, time.Hour)
+	job := workerModeJob(3)
+	policy := defaultExecutionPolicy(job)
+	policy.timeoutSecs = 30
+
+	done := make(chan struct{})
+	concWG.Go(func() {
+		exec.executeWorkerMode(context.Background(), run, job, policy)
+		close(done)
+	})
+	select {
+	case <-dispatcher.started:
+	case <-time.After(time.Second):
+		require.Fail(t, "worker dispatch did not start")
+	}
+	exec.heartbeat.flush(context.Background())
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "the canceled run did not end the worker call")
+	}
+
+	for _, update := range ms.statusUpdates() {
+		require.Equal(t, domain.RunStateRunning, update.to, "a canceled run is not written again")
+	}
+}
+
+func TestExecuteWorkerMode_SuccessPersistsWorkerOutput_WRK078(t *testing.T) {
+	t.Parallel()
+	wantOutput := json.RawMessage(`{"answer":42}`)
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess, Output: wantOutput}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
-	completed := waitForStatusUpdate(t, ms, domain.StatusCompleted)
+	completed := waitForStatusUpdate(t, ms, domain.RunStateCompleted)
 	got, ok := completed.fields["result"].(json.RawMessage)
 	require.True(t,
 		ok)
@@ -460,19 +409,14 @@ func TestExecuteWorkerMode_SuccessPersistsWorkerOutput(t *testing.T) {
 
 func TestExecuteWorkerMode_CompletesWorkerTaskAfterRunResultPersists(t *testing.T) {
 	t.Parallel()
-	successOpaque := struct{ tag string }{tag: "complete-after-persist"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   successOpaque,
-		statusOf: map[any]string{successOpaque: "success"},
-		outputOf: map[any]json.RawMessage{successOpaque: json.RawMessage(`{"ok":true}`)},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, fields map[string]any) error {
-			if to == domain.StatusCompleted {
+		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, fields map[string]any) error {
+			if to == domain.RunStateCompleted {
 				require.EqualValues(t, 0, dispatcher.completeCalls.
 					Load())
 
@@ -485,7 +429,7 @@ func TestExecuteWorkerMode_CompletesWorkerTaskAfterRunResultPersists(t *testing.
 			return nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
@@ -503,25 +447,20 @@ func TestExecuteWorkerMode_CompletesWorkerTaskAfterRunResultPersists(t *testing.
 
 func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *testing.T) {
 	t.Parallel()
-	successOpaque := struct{ tag string }{tag: "persist-fails"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   successOpaque,
-		statusOf: map[any]string{successOpaque: "success"},
-		outputOf: map[any]json.RawMessage{successOpaque: json.RawMessage(`{"ok":true}`)},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStatus, _ map[string]any) error {
-			if to == domain.StatusCompleted {
-				return fmt.Errorf("persist failed")
+		updateRunStatusFn: func(_ context.Context, _ string, _, to domain.RunStateName, _ map[string]any) error {
+			if to == domain.RunStateCompleted {
+				return errors.New("persist failed")
 			}
 			return nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
@@ -533,23 +472,18 @@ func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *t
 
 // TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure verifies that a
 // worker reporting Status="failed" with maxAttempts=1 transitions the run to
-// dead_letter — NOT completed. This is the regression for the bug at
+// dead_letter, NOT completed. This is the regression for the bug at
 // executor_dispatch.go where handleSuccess was called unconditionally.
 func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 	t.Parallel()
-	failOpaque := struct{ tag string }{tag: "fail"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   failOpaque,
-		statusOf: map[any]string{failOpaque: "failed"},
-		errorOf:  map[any]string{failOpaque: "boom: divide by zero"},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: "failed", Error: "boom: divide by zero"}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(1), nil
 		},
 	}
-	exec, _, cb := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, cb := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
@@ -557,8 +491,8 @@ func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return cb.calls.Load() >= 1 }, "callback")
 
 	updates := ms.statusUpdates()
-	requireNoStatusUpdateTo(t, updates, domain.StatusCompleted)
-	deadLetter := requireStatusUpdateTo(t, updates, domain.StatusDeadLetter)
+	requireNoStatusUpdateTo(t, updates, domain.RunStateCompleted)
+	deadLetter := requireStatusUpdateTo(t, updates, domain.RunStateDeadLetter)
 	if msg, ok := deadLetter.fields["error"].(string); !ok || msg == "" {
 		require.Failf(t, "test failure",
 
@@ -566,29 +500,24 @@ func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 	}
 }
 
-// TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault asserts that a worker
+// TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault_DISP112 asserts that a worker
 // reporting "failed" without an error_message gets a synthesized default,
 // so the run is still recorded with a non-empty error string.
-func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault(t *testing.T) {
+func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault_DISP112(t *testing.T) {
 	t.Parallel()
-	op := struct{ tag string }{tag: "fail-empty"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   op,
-		statusOf: map[any]string{op: "failed"},
-		// errorOf intentionally empty
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: "failed"}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(1), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
 
-	deadLetter := waitForStatusUpdate(t, ms, domain.StatusDeadLetter)
+	deadLetter := waitForStatusUpdate(t, ms, domain.RunStateDeadLetter)
 	msg, _ := deadLetter.fields["error"].(string)
 	require.NotEmpty(t, msg)
 }
@@ -598,50 +527,43 @@ func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault(t *testing.T) {
 // completed; we route to handleFailure with a malformed-result error.
 func TestExecuteWorkerMode_NilResultTreatedAsFailure(t *testing.T) {
 	t.Parallel()
-	dispatcher := &fakeWorkerDispatcher{
-		opaque: nil, // nil opaque + nil err — defensive case
-	}
+	dispatcher := &fakeWorkerDispatcher{}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(1), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
 
-	waitForStatusUpdate(t, ms, domain.StatusDeadLetter)
+	waitForStatusUpdate(t, ms, domain.RunStateDeadLetter)
 
-	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.StatusCompleted)
+	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
-// TestExecuteWorkerMode_UnknownStatusTreatedAsFailure asserts an unrecognized
+// TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081 asserts an unrecognized
 // status string (e.g. "in_progress" leaked from a future protocol version) is
 // treated as a failure rather than silently completed.
-func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure(t *testing.T) {
+func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081(t *testing.T) {
 	t.Parallel()
-	op := struct{ tag string }{tag: "unknown"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   op,
-		statusOf: map[any]string{op: "weird-future-status"},
-		errorOf:  map[any]string{op: ""},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: "weird-future-status"}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(1), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
 
-	waitForStatusUpdate(t, ms, domain.StatusDeadLetter)
+	waitForStatusUpdate(t, ms, domain.RunStateDeadLetter)
 
-	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.StatusCompleted)
+	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
 // TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker asserts that the
@@ -657,10 +579,10 @@ func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
 	requeue := requireRetryTransition(t, ms.statusUpdates())
@@ -682,7 +604,7 @@ func TestExecuteWorkerMode_RegistersHeartbeatWhileDispatchInFlight(t *testing.T)
 	}
 
 	ms := &mockExecutorStore{}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 	run := testRun(1)
 
 	done := make(chan struct{})
@@ -716,10 +638,10 @@ func TestExecuteWorkerMode_NilDispatcherRequeuesWithCleanQueuedFields(t *testing
 	t.Parallel()
 
 	ms := &mockExecutorStore{}
-	exec, _, _ := newWorkerModeExecutor(t, ms, nil)
+	exec, _ := newWorkerModeExecutor(t, ms, nil)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
 	requeue := requireRetryTransition(t, ms.statusUpdates())
@@ -730,45 +652,40 @@ func TestExecuteWorkerMode_NilDispatcherRequeuesDequeuedRun(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockExecutorStore{}
-	exec, _, _ := newWorkerModeExecutor(t, ms, nil)
+	exec, _ := newWorkerModeExecutor(t, ms, nil)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
-	requeue := requireStatusTransition(t, ms.statusUpdates(), domain.StatusDequeued, domain.StatusQueued)
+	requeue := requireStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateQueued)
 	assertQueuedResetFields(t, requeue.fields)
 }
 
 // TestExecuteWorkerMode_TrustsExplicitFailureOverErrorField is an adversarial
 // guard: a worker reporting status="success" but with a non-empty error
 // message should be trusted as success (the explicit status wins). This
-// documents the precedence order — the alternative (treating a non-empty
+// documents the precedence order: the alternative (treating a non-empty
 // error as failure regardless of status) would let a misbehaving worker
 // downgrade its own success outcomes by always sending an error string.
 func TestExecuteWorkerMode_TrustsExplicitFailureOverErrorField(t *testing.T) {
 	t.Parallel()
-	op := struct{ tag string }{tag: "success+err"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   op,
-		statusOf: map[any]string{op: "success"},
-		errorOf:  map[any]string{op: "warning: ignored"},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess, Error: "warning: ignored"}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil
 		},
 	}
-	exec, _, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
 	run := testRun(1)
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
-	waitForStatusUpdate(t, ms, domain.StatusCompleted)
+	waitForStatusUpdate(t, ms, domain.RunStateCompleted)
 }
 
-func waitForStatusUpdate(t *testing.T, store *mockExecutorStore, status domain.RunStatus) statusUpdateCall {
+func waitForStatusUpdate(t *testing.T, store *mockExecutorStore, status domain.RunStateName) statusUpdateCall {
 	t.Helper()
 
 	waitForCondition(t, 2*time.Second, func() bool {
@@ -790,7 +707,6 @@ func assertQueuedResetFields(t *testing.T, fields map[string]any) {
 
 	wantNil := []string{
 		"error",
-		"error_class",
 		"finished_at",
 		"heartbeat_at",
 		"next_retry_at",
@@ -802,4 +718,24 @@ func assertQueuedResetFields(t *testing.T, fields map[string]any) {
 			ok)
 		require.Nil(t, value)
 	}
+}
+
+func TestExecuteWorkerMode_DisconnectRequeueLeavesRunAlone(t *testing.T) {
+	t.Parallel()
+	dispatcher := &fakeWorkerDispatcher{err: workergrpc.ErrWorkerTaskRequeued}
+	ms := &mockExecutorStore{
+		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
+			return workerModeJob(3), nil
+		},
+	}
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
+
+	exec.executeWorkerMode(context.Background(), testRun(1), workerModeJob(3))
+
+	t.Run("DUR-045 a run the disconnect cleanup requeued gets no second transition or lost attempt", func(t *testing.T) {
+		t.Parallel()
+		updates := ms.statusUpdates()
+		require.Empty(t, updates, "the cleanup owns the requeue")
+		require.Empty(t, ms.scheduleRetries())
+	})
 }

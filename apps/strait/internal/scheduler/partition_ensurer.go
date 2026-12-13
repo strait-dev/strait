@@ -12,13 +12,13 @@ import (
 
 // Daily partition ensurer.
 //
-// cmd/strait calls store.EnsureJobRunsPartitions at startup. This
-// goroutine re-runs it daily so a long-lived service never drifts into
-// the "no partition for current month" failure mode.
+// The enqueue outbox history is partitioned by month. This loop creates the
+// current month and the months ahead, so a long-lived service never reaches a
+// month with no partition.
 
 const partitionEnsurerAdvisoryLockID int64 = 0x5450727448454E00 // "StPrtHEN"
 
-// PartitionEnsurer runs periodically to keep job_runs partitions current.
+// PartitionEnsurer runs periodically to keep outbox history partitions current.
 type PartitionEnsurer struct {
 	store          PartitionEnsurerStore
 	advisoryLocker AdvisoryLocker
@@ -32,7 +32,6 @@ type PartitionEnsurer struct {
 // PartitionEnsurerStore is the minimal store surface the ensurer needs.
 // Satisfied by *store.Queries.
 type PartitionEnsurerStore interface {
-	EnsureJobRunsPartitions(ctx context.Context, monthsAhead int) error
 	EnsureOutboxHistoryPartitions(ctx context.Context, monthsAhead int) error
 }
 
@@ -43,6 +42,8 @@ type PartitionEnsurerConfig struct {
 	Logger      *slog.Logger
 }
 
+const defaultPartitionEnsureInterval = 24 * time.Hour
+
 // NewPartitionEnsurer builds the ensurer with defaults.
 func NewPartitionEnsurer(s PartitionEnsurerStore, cfg PartitionEnsurerConfig) *PartitionEnsurer {
 	p := &PartitionEnsurer{
@@ -52,7 +53,7 @@ func NewPartitionEnsurer(s PartitionEnsurerStore, cfg PartitionEnsurerConfig) *P
 		logger:      cfg.Logger,
 	}
 	if p.interval <= 0 {
-		p.interval = 24 * time.Hour
+		p.interval = defaultPartitionEnsureInterval
 	}
 	if p.monthsAhead < 1 {
 		p.monthsAhead = 2
@@ -76,22 +77,9 @@ func (p *PartitionEnsurer) Iterations() int64 { return p.iterations.Load() }
 func (p *PartitionEnsurer) Errors() int64 { return p.errors.Load() }
 
 // Run blocks until ctx is cancelled.
-func (p *PartitionEnsurer) Run(ctx context.Context) {
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, p.interval, func() {
-		_ = p.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, p.interval, func() {
-				_ = p.runOnce(ctx)
-			})
-		}
-	}
+// Job creates the partitions the coming months need.
+func (p *PartitionEnsurer) Job() Job {
+	return Job{Name: "partition_ensurer", Long: true, Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
 }
 
 // RunOnceForTest is an exported shim for integration tests.
@@ -120,11 +108,6 @@ func (p *PartitionEnsurer) runOnce(ctx context.Context) (err error) {
 }
 
 func (p *PartitionEnsurer) runLocked(ctx context.Context) error {
-	if err := p.store.EnsureJobRunsPartitions(ctx, p.monthsAhead); err != nil {
-		p.logger.Warn("ensure partitions failed", "error", err)
-		p.errors.Add(1)
-		return err
-	}
 	if err := p.store.EnsureOutboxHistoryPartitions(ctx, p.monthsAhead); err != nil {
 		p.logger.Warn("ensure outbox history partitions failed", "error", err)
 		p.errors.Add(1)

@@ -3,15 +3,18 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/telemetry"
-
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
@@ -20,7 +23,7 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 	scheduledAt := time.Date(2026, 6, 4, 13, 0, 0, 0, time.UTC)
 	expiresAt := scheduledAt.Add(5 * time.Minute)
 	ctx := context.WithValue(context.Background(), ctxActorIDKey, "apikey:trigger")
-	srv := &Server{}
+	srv := &Server{config: &config.Config{}}
 	state := &triggerRequestState{
 		job: &domain.Job{
 			ID:                 "job-1",
@@ -47,18 +50,17 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 		Baggage:     "tenant=project-1",
 	}
 
-	run := srv.newImmediateTriggerRun(ctx, input, state, immediateTriggerRunConfig{
-		scheduledAt: &scheduledAt,
-		expiresAt:   expiresAt,
-		status:      domain.StatusDelayed,
-	})
+	state.req.ScheduledAt = &scheduledAt
+	state.req.TTLSecs = new(300)
+	run, err := srv.newTriggerRun(newTriggerRunBase(ctx, input, triggerJobRoute, scheduledAt.Add(-time.Hour)), state)
+	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
 	require.False(t, run.JobID !=
 		"job-1" ||
 		run.ProjectID !=
 			"project-1")
 	require.False(t, run.Status !=
-		domain.StatusDelayed ||
+		domain.RunStateScheduled ||
 		run.Attempt != 1)
 	require.Equal(t, domain.TriggerManual,
 		run.
@@ -180,39 +182,108 @@ func TestImmediateTriggerAuditDetailsIncludesOperationalFields(t *testing.T) {
 	require.Equal(t, true, details["waiting"])
 }
 
-func TestImmediateTriggerAuditDetailsJSONOmitsEmptyOptionalFields(t *testing.T) {
-	t.Parallel()
-
-	detailsJSON := immediateTriggerAuditDetailsJSON(&domain.JobRun{
-		ID:          "run-1",
-		Priority:    0,
-		TriggeredBy: domain.TriggerManual,
-	}, nil, "", false)
-
-	require.JSONEq(t, `{"run_id":"run-1","priority":0,"triggered_by":"manual"}`, string(detailsJSON))
-}
-
-func TestImmediateTriggerAuditDetailsJSONIncludesOperationalFields(t *testing.T) {
+// The audit entry of a trigger has one encoding, whether or not the run has
+// tags.
+func TestREST387_TheTriggerAuditEntryIsEncodedOneWay(t *testing.T) {
 	t.Parallel()
 
 	scheduledAt := time.Date(2026, 6, 9, 12, 0, 0, 0, time.UTC)
-	detailsJSON := immediateTriggerAuditDetailsJSON(&domain.JobRun{
-		ID:          `run-"quoted"`,
-		Priority:    5,
-		TriggeredBy: domain.TriggerManual,
-	}, &scheduledAt, "idem-123", true)
-
-	require.JSONEq(t, `{
-		"run_id":"run-\"quoted\"",
+	run := &domain.JobRun{ID: "run-1", Priority: 5, TriggeredBy: domain.TriggerManual}
+	const untagged = `{
+		"run_id":"run-1",
 		"priority":5,
 		"triggered_by":"manual",
 		"scheduled_at":"2026-06-09T12:00:00Z",
 		"idempotency_key_hash":"f6fdb32bfd0ba4734609b87192840b8609cea6025ab0f2452c950a1416102760",
 		"waiting":true
-	}`, string(detailsJSON))
+	}`
+
+	for name, tt := range map[string]struct {
+		tags map[string]string
+		want string
+	}{
+		"without tags": {want: untagged},
+		"with tags": {
+			tags: map[string]string{"team": "platform"},
+			want: strings.Replace(untagged, `"waiting":true`, `"waiting":true,"tag_keys":["team"]`, 1),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			written := make(chan json.RawMessage, 1)
+			srv := newTestServer(t, &APIStoreMock{
+				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+					written <- ev.Details
+					return nil
+				}),
+			}, &mockQueue{}, nil)
+			ctx := context.WithValue(context.Background(), ctxActorIDKey, "user-1")
+			ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
+			tagged := *run
+			tagged.Tags = tt.tags
+
+			srv.emitImmediateTriggerAudit(ctx, &domain.Job{ID: "job-1", ProjectID: "proj-1"}, &tagged, &scheduledAt, "idem-123", true)
+
+			select {
+			case details := <-written:
+				assert.JSONEq(t, tt.want, string(details))
+			case <-time.After(5 * time.Second):
+				require.Fail(t, "no audit entry was written")
+			}
+		})
+	}
 }
 
-func TestTriggerDependenciesSatisfiedSkipsSatisfactionCheckWhenNoDependencies(t *testing.T) {
+// A dependency key is a top-level string of an object payload. A payload that is
+// no object has none, even when it carries the text of one.
+func TestREST388_OnlyAnObjectPayloadCarriesADependencyKey(t *testing.T) {
+	t.Parallel()
+
+	for payload, want := range map[string]string{
+		`"{\"dependency_key\":\"x\"}"`:        "",
+		`"before {"`:                          "",
+		`[{"dependency_key":"x"}]`:            "",
+		`42`:                                  "",
+		"  \n {\"dependency_key\":\"dep-1\"}": "dep-1",
+		`{"dependency_key":"a","dependency_key":"b"}`:      "a",
+		`{"dependency_key":null,"n":{"dependency_key":1}}`: "",
+	} {
+		assert.Equal(t, want, extractDependencyKey(json.RawMessage(payload)), payload)
+	}
+}
+
+// The count of runs held for a dependency says nothing about which tenant or job
+// they belong to.
+func TestOBS070_TheDependencyWaitCountHasNoIDLabels(t *testing.T) {
+	t.Parallel()
+
+	reader := sdkmetric.NewManualReader()
+	waits, err := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).
+		Meter("dependency-waits").Int64Counter("strait_workflow_dependency_waits_total")
+	require.NoError(t, err)
+	srv := newTestServer(t, &APIStoreMock{
+		ListJobDependenciesFunc:         oneDependency,
+		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) { return false, nil },
+	}, &mockQueue{}, nil)
+	srv.jobDependencyCache = nil
+	srv.metrics = &telemetry.Metrics{WorkflowDependencyWaits: waits}
+
+	held, err := srv.holdForDependencies(context.Background(), &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"})
+	require.NoError(t, err)
+	require.True(t, held)
+
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &collected))
+	require.Len(t, collected.ScopeMetrics, 1)
+	require.Len(t, collected.ScopeMetrics[0].Metrics, 1)
+	sum, ok := collected.ScopeMetrics[0].Metrics[0].Data.(metricdata.Sum[int64])
+	require.True(t, ok)
+	require.Len(t, sum.DataPoints, 1)
+	assert.Equal(t, int64(1), sum.DataPoints[0].Value)
+	assert.Zero(t, sum.DataPoints[0].Attributes.Len())
+}
+
+func TestHoldForDependenciesSkipsSatisfactionCheckWhenNoDependencies(t *testing.T) {
 	t.Parallel()
 
 	listCalls := 0
@@ -225,7 +296,7 @@ func TestTriggerDependenciesSatisfiedSkipsSatisfactionCheckWhenNoDependencies(t 
 	require.NoError(t, err)
 
 	ms := &APIStoreMock{
-		ListJobDependenciesFunc: func(context.Context, string, int, *time.Time) ([]domain.JobDependency, error) {
+		ListJobDependenciesFunc: func(context.Context, string, int, *domain.PageCursor) ([]domain.JobDependency, error) {
 			listCalls++
 			return nil, nil
 		},
@@ -242,10 +313,10 @@ func TestTriggerDependenciesSatisfiedSkipsSatisfactionCheckWhenNoDependencies(t 
 		metrics:            &telemetry.Metrics{TriggerDependencyGate: counter},
 	}
 
-	satisfied, err := srv.triggerDependenciesSatisfied(context.Background(), &domain.JobRun{JobID: "job-1"})
+	held, err := srv.holdForDependencies(context.Background(), &domain.JobRun{JobID: "job-1", ProjectID: "proj-1"})
 
 	require.NoError(t, err)
-	require.True(t, satisfied)
+	require.False(t, held)
 	require.Equal(t, 1, listCalls)
 	assertTriggerDependencyGateMetric(t, reader, "skipped")
 }

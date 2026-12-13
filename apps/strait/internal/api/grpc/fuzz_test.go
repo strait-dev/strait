@@ -1,17 +1,18 @@
 package grpc
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/stretchr/testify/assert"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
-// FuzzWorkerRegistration feeds random WorkerRegistration-like inputs through the
+// FuzzWorkerRegistration_PROTO007_WRK033 feeds random WorkerRegistration-like inputs through the
 // in-memory registry validation path. It must never panic; only valid or error returns.
-func FuzzWorkerRegistration(f *testing.F) {
+func FuzzWorkerRegistration_PROTO007_WRK033(f *testing.F) {
 	// Seed corpus: edge cases the fuzzer should start from.
 	f.Add("", "", int32(0), int32(0))
 	f.Add("worker-1", "proj-a", int32(4), int32(4))
@@ -21,9 +22,9 @@ func FuzzWorkerRegistration(f *testing.F) {
 	f.Add("worker\nfeed", "proj\ttab", int32(100), int32(50))
 	f.Add(strings.Repeat("unicode-", 20), "proj", int32(0), int32(0))
 
-	f.Fuzz(func(t *testing.T, workerID, projectID string, slotsTotal, slotsAvailable int32) {
+	f.Fuzz(func(_ *testing.T, workerID, projectID string, slotsTotal, slotsAvailable int32) {
 		// validateRegistration must never panic, regardless of input. If it
-		// rejects, we stop — no in-memory registry mutation should follow.
+		// rejects, we stop: no in-memory registry mutation should follow.
 		regProto := &workerv1.WorkerRegistration{
 			WorkerId:       workerID,
 			SlotsTotal:     slotsTotal,
@@ -53,7 +54,7 @@ func FuzzWorkerRegistration(f *testing.F) {
 	})
 }
 
-// FuzzQueueName feeds random queue names through the PickWorkerForQueue path.
+// FuzzQueueName feeds random queue names through the worker pick.
 // The registry must never panic regardless of queue name content.
 func FuzzQueueName(f *testing.F) {
 	// Seed corpus.
@@ -66,7 +67,7 @@ func FuzzQueueName(f *testing.F) {
 	f.Add("q/slash")
 	f.Add("q:colon")
 
-	f.Fuzz(func(t *testing.T, queueName string) {
+	f.Fuzz(func(_ *testing.T, queueName string) {
 		r := NewConnectionRegistry()
 		ch := make(chan *workerv1.ServerMessage, 1)
 		w := &ConnectedWorker{
@@ -83,8 +84,8 @@ func FuzzQueueName(f *testing.F) {
 		_ = r.Register(w)
 
 		// Must not panic.
-		_, _ = r.PickWorkerForQueue("proj-a", queueName)
-		queues := r.SnapshotQueues()
+		_, _ = pickWorker(r, "proj-a", queueName)
+		queues := r.SnapshotWorkerQueues()
 		_ = queues
 	})
 }
@@ -115,59 +116,35 @@ func FuzzReplicaID(f *testing.F) {
 		if hostname != "" {
 			id = hostname
 		} else {
-			// Fallback would produce a UUID — verify the invariant holds.
+			// Fallback would produce a UUID; verify the invariant holds.
 			id = "fallback-uuid-simulated"
 		}
 		assert.NotEmpty(t, id)
 	})
 }
 
-// FuzzTaskResultStatus verifies that TaskResultStatus / TaskResultError
-// extract proto fields safely for any input — including nil, wrong types,
-// and arbitrary status / error byte content. Used by the worker dispatch
-// path to decide success/failure routing, so a panic here would crash the
-// executor.
-func FuzzTaskResultStatus(f *testing.F) {
-	f.Add("", "")
-	f.Add("success", "")
-	f.Add("failed", "boom")
-	f.Add("\x00\x01", "\x00")
-	f.Add(strings.Repeat("s", 10000), strings.Repeat("e", 10000))
-	f.Add("status with\nnewline", "err\twith\ttab")
-
-	f.Fuzz(func(t *testing.T, status, errMsg string) {
-		assert.Empty(t,
-			TaskResultStatus("not a proto"))
-		assert.Empty(t,
-			TaskResultError(42))
-		assert.Empty(t,
-			TaskResultStatus(nil))
-		assert.Empty(t,
-			TaskResultError(nil))
-
-		// Wrong-type input must return "" without panic.
-
-		// nil must return "" without panic.
-
-		// Real proto with arbitrary fields must round-trip.
-		tr := &workerv1.TaskResult{Status: status, ErrorMessage: errMsg}
-		assert.Equal(t,
-			status, TaskResultStatus(tr))
-		assert.Equal(t,
-			errMsg, TaskResultError(tr))
-	})
-}
-
-// FuzzDispatchHMAC verifies that dispatchHMAC never panics with arbitrary inputs.
-func FuzzDispatchHMAC(f *testing.F) {
-	f.Add("secret", "1234567890", []byte(`{"hello":"world"}`))
+// FuzzTaskResult verifies that any status, error and output a worker sends makes a
+// result the executor can route: the fields are kept, and a success never carries
+// an output that is not JSON.
+func FuzzTaskResult(f *testing.F) {
 	f.Add("", "", []byte(nil))
-	f.Add(strings.Repeat("s", 1000), "timestamp", []byte(strings.Repeat("b", 10000)))
-	f.Add("sec\x00ret", "ts\nnewline", []byte("\x00\x01\x02"))
+	f.Add("success", "", []byte(`{"ok":true}`))
+	f.Add("success", "", []byte(`{"ok":`))
+	f.Add("failed", "boom", []byte("not json"))
+	f.Add("\x00\x01", "\x00", []byte{0})
+	f.Add(strings.Repeat("s", 10000), strings.Repeat("e", 10000), []byte(nil))
+	f.Add("status with\nnewline", "err\twith\ttab", []byte(`1`))
 
-	f.Fuzz(func(t *testing.T, secret, timestamp string, body []byte) {
-		sig := dispatchHMAC(secret, timestamp, body)
-		assert.True(t,
-			strings.HasPrefix(sig, "v1="))
+	f.Fuzz(func(t *testing.T, status, errMsg string, output []byte) {
+		got := taskResult("task-1", &workerv1.TaskResult{Status: status, ErrorMessage: errMsg, OutputJson: output})
+
+		assert.Equal(t, "task-1", got.AssignmentID)
+		if got.Succeeded() && len(got.Output) > 0 {
+			assert.True(t, json.Valid(got.Output))
+		}
+		if !taskResultOutputInvalid(status, output) {
+			assert.Equal(t, status, got.Status)
+			assert.Equal(t, errMsg, got.Error)
+		}
 	})
 }

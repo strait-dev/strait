@@ -4,7 +4,6 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@strait/ui/components/alert";
-import { Badge } from "@strait/ui/components/badge";
 import { Button } from "@strait/ui/components/button";
 import {
   Card,
@@ -16,7 +15,6 @@ import {
 import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
 import { Input } from "@strait/ui/components/input";
 import { SecretInput } from "@strait/ui/components/secret-input";
-import { Separator } from "@strait/ui/components/separator";
 import { Shell } from "@strait/ui/components/shell";
 import { Spinner } from "@strait/ui/components/spinner";
 import { toast } from "@strait/ui/components/toast";
@@ -28,13 +26,11 @@ import {
   type CreateWebhookResult,
   useCreateWebhook,
 } from "@/hooks/api/use-webhooks";
-import { useCurrentPlan } from "@/hooks/billing/use-current-plan";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { CheckIcon, ChevronLeftIcon, PlusIcon } from "@/lib/icons";
-import { tierAtLeast } from "@/lib/plan-tiers";
 import { seo } from "@/lib/seo";
 
-const BASIC_EVENTS = [
+const EVENTS = [
   {
     value: "run.completed",
     label: "Run completed",
@@ -45,9 +41,6 @@ const BASIC_EVENTS = [
     label: "Run failed",
     description: "Fired when a job run fails",
   },
-] as const;
-
-const PRO_EVENTS = [
   {
     value: "run.timed_out",
     label: "Run timed out",
@@ -73,56 +66,6 @@ const PRO_EVENTS = [
     label: "SLO budget warning",
     description: "Fired when SLO error budget is running low",
   },
-  {
-    value: "billing.cap_warning",
-    label: "Billing cap warning",
-    description: "Fired when an organization reaches 80% of its spending cap",
-  },
-  {
-    value: "billing.cap_reached",
-    label: "Billing cap reached",
-    description: "Fired when an organization reaches 100% of its spending cap",
-  },
-  {
-    value: "billing.cap_disabled",
-    label: "Billing cap disabled",
-    description: "Fired when an organization removes its spending cap",
-  },
-  {
-    value: "billing.overage_disabled",
-    label: "Billing overage disabled",
-    description: "Fired when an organization disables paid-plan overage",
-  },
-  {
-    value: "billing.suspended",
-    label: "Billing suspended",
-    description: "Fired when an organization is suspended after dunning",
-  },
-  {
-    value: "billing.delinquent",
-    label: "Billing delinquent",
-    description: "Fired when a suspended organization moves to delinquent",
-  },
-  {
-    value: "billing.payment_succeeded",
-    label: "Billing payment succeeded",
-    description: "Fired when an overdue payment succeeds",
-  },
-  {
-    value: "schedule.suspended",
-    label: "Schedule suspended",
-    description: "Fired when billing or plan limits pause a schedule",
-  },
-  {
-    value: "workflow.registration_rejected",
-    label: "Workflow registration rejected",
-    description: "Fired when a launch plan gate rejects workflow registration",
-  },
-  {
-    value: "sla.credit_issued",
-    label: "SLA credit issued",
-    description: "Fired when an SLA service credit is recorded",
-  },
 ] as const;
 
 const createWebhookSchema = z.object({
@@ -138,8 +81,6 @@ export const Route = createFileRoute("/app/webhooks/new")({
 
 function CreateWebhookPage() {
   const createWebhook = useCreateWebhook();
-  const currentPlan = useCurrentPlan();
-  const hasProEvents = tierAtLeast(currentPlan, "pro");
   const router = useRouter();
   const [createdWebhook, setCreatedWebhook] =
     useState<CreateWebhookResult | null>(null);
@@ -265,7 +206,7 @@ function CreateWebhookPage() {
           <CardContent>
             <Field>
               <div className="grid gap-2">
-                {BASIC_EVENTS.map((event) => {
+                {EVENTS.map((event) => {
                   const checked = eventTypes.includes(event.value);
                   return (
                     <label
@@ -286,43 +227,6 @@ function CreateWebhookPage() {
                       <span className="grid grow gap-2">
                         <span className="font-medium text-sm leading-none">
                           {event.label}
-                        </span>
-                        <span className="text-muted-foreground text-sm">
-                          {event.description}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
-
-                <Separator className="my-1" />
-
-                {PRO_EVENTS.map((event) => {
-                  const checked = eventTypes.includes(event.value);
-                  return (
-                    <label
-                      className="relative flex w-full cursor-pointer items-start gap-2 rounded-md border border-input p-4 shadow-black/5 shadow-sm has-[:disabled]:cursor-not-allowed has-[:checked]:border-ring has-[:disabled]:opacity-60"
-                      htmlFor={`event-type-${event.value}`}
-                      key={event.value}
-                    >
-                      <input
-                        checked={checked}
-                        className="mt-0.5 size-4 shrink-0 accent-primary"
-                        disabled={!(isHydrated && hasProEvents)}
-                        id={`event-type-${event.value}`}
-                        onChange={(changeEvent) =>
-                          setEventType(event.value, changeEvent.target.checked)
-                        }
-                        type="checkbox"
-                      />
-                      <span className="grid grow gap-2">
-                        <span className="font-medium text-sm leading-none">
-                          {event.label}
-                          {!hasProEvents && (
-                            <Badge className="ml-1.5" variant="outline">
-                              Pro
-                            </Badge>
-                          )}
                         </span>
                         <span className="text-muted-foreground text-sm">
                           {event.description}

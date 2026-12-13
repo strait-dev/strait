@@ -3,14 +3,15 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type mockWorkflowLookup struct {
@@ -68,7 +69,7 @@ func TestOnCompleteTrigger_HappyPath(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -105,7 +106,7 @@ func TestOnCompleteTrigger_NoWorkflowConfigured(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(nil, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{ID: "job-1", ProjectID: "proj-1"}
 
 	oct.MaybeTrigger(context.Background(), run, job, nil)
@@ -116,6 +117,7 @@ func TestOnCompleteTrigger_NoWorkflowConfigured(t *testing.T) {
 		calls)
 }
 
+//nolint:paralleltest,tparallel // the parent asserts after the subtests, so each must have finished
 func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 	t.Parallel()
 	trigger := &mockWorkflowTriggerer{}
@@ -126,15 +128,14 @@ func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 	}, trigger, nil, nil, nil)
 
 	// Failed runs should NOT trigger.
-	for _, status := range []domain.RunStatus{
-		domain.StatusFailed,
-		domain.StatusTimedOut,
-		domain.StatusCanceled,
-		domain.StatusDeadLetter,
+	for _, status := range []domain.RunStateName{
+		domain.RunStateFailed,
+		domain.RunStateTimedOut,
+		domain.RunStateCanceled,
+		domain.RunStateDeadLetter,
 	} {
-		t.Run(string(status), func(t *testing.T) {
-			t.Parallel()
-			run := &domain.JobRun{ID: "run-1", Status: status}
+		t.Run(string(status), func(_ *testing.T) {
+			run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: status}
 			job := &domain.Job{
 				ID:                        "job-1",
 				ProjectID:                 "proj-1",
@@ -157,7 +158,7 @@ func TestOnCompleteTrigger_WorkflowNotFound(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -180,10 +181,10 @@ func TestOnCompleteTrigger_TriggerError(t *testing.T) {
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{err: fmt.Errorf("trigger failed")}
+	trigger := &mockWorkflowTriggerer{err: errors.New("trigger failed")}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -209,7 +210,7 @@ func TestOnCompleteTrigger_PayloadMapping(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
@@ -312,7 +313,7 @@ func TestOnCompleteTrigger_NilLookupAndTriggerer(t *testing.T) {
 	t.Parallel()
 	oct := NewOnCompleteTrigger(nil, nil, nil, nil, nil)
 
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",

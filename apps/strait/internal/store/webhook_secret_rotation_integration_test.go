@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // Integration tests for RotateWebhookSecret, which was previously only
@@ -39,12 +39,11 @@ func TestRotateWebhookSecret_ReplacesCurrentKeepsPrevious(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-rot-" + newID()
+	projectID := testutil.ID("proj-rot-" + newID())
 	sub := createSubForRotation(t, ctx, q, projectID, "secret-original")
 
 	gracePoint := time.Now().Add(time.Hour).UTC()
-	require.NoError(t, q.RotateWebhookSecret(ctx,
-		sub.ID,
+	require.NoError(t, q.RotateWebhookSecret(ctx, scopedProject(sub.ProjectID), sub.ID,
 		"secret-new",
 		gracePoint,
 	))
@@ -65,7 +64,6 @@ func TestRotateWebhookSecret_ReplacesCurrentKeepsPrevious(t *testing.T) {
 		Round(time.
 			Second,
 		)))
-
 }
 
 func TestRotateWebhookSecret_ChainedRotation_LatestTwoSecretsRetained(t *testing.T) {
@@ -73,14 +71,12 @@ func TestRotateWebhookSecret_ChainedRotation_LatestTwoSecretsRetained(t *testing
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-rot-chain-" + newID()
+	projectID := testutil.ID("proj-rot-chain-" + newID())
 	sub := createSubForRotation(t, ctx, q, projectID, "secret-v1")
-	require.NoError(t, q.RotateWebhookSecret(ctx,
-		sub.ID,
+	require.NoError(t, q.RotateWebhookSecret(ctx, scopedProject(sub.ProjectID), sub.ID,
 		"secret-v2",
 		time.Now().Add(time.Hour)))
-	require.NoError(t, q.RotateWebhookSecret(ctx,
-		sub.ID,
+	require.NoError(t, q.RotateWebhookSecret(ctx, scopedProject(sub.ProjectID), sub.ID,
 		"secret-v3",
 		time.Now().Add(time.Hour)))
 
@@ -98,7 +94,6 @@ func TestRotateWebhookSecret_ChainedRotation_LatestTwoSecretsRetained(t *testing
 
 		previous,
 	)
-
 }
 
 func TestRotateWebhookSecret_NotFound_ReturnsErr(t *testing.T) {
@@ -106,11 +101,9 @@ func TestRotateWebhookSecret_NotFound_ReturnsErr(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.RotateWebhookSecret(ctx, "sub-does-not-exist-"+newID(), "secret-x", time.Now().Add(time.Hour))
-	require.True(t, errors.Is(err, store.
-		ErrWebhookSubscriptionNotFound,
-	))
-
+	err := q.RotateWebhookSecret(ctx, scopedProject(newID()), testutil.ID("sub-does-not-exist-"+newID()), "secret-x", time.Now().Add(time.Hour))
+	require.ErrorIs(t, err, store.
+		ErrWebhookSubscriptionNotFound)
 }
 
 func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent(t *testing.T) {
@@ -118,7 +111,7 @@ func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-rot-conc-" + newID()
+	projectID := testutil.ID("proj-rot-conc-" + newID())
 	sub := createSubForRotation(t, ctx, q, projectID, "secret-original")
 
 	// Two goroutines race to rotate. Both UPDATEs will succeed (there's
@@ -132,14 +125,13 @@ func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent
 	secrets := []string{"secret-race-a", "secret-race-b"}
 	for i := range 2 {
 		wg.Go(func() {
-			errs[i] = q.RotateWebhookSecret(ctx, sub.ID, secrets[i], time.Now().Add(time.Hour))
+			errs[i] = q.RotateWebhookSecret(ctx, scopedProject(sub.ProjectID), sub.ID, secrets[i], time.Now().Add(time.Hour))
 		})
 	}
 	wg.Wait()
 
 	for _, e := range errs {
-		require.Nil(t, e)
-
+		require.NoError(t, e)
 	}
 
 	current, previous, _, err := q.GetWebhookSubscriptionSecrets(ctx, sub.ID)
@@ -149,8 +141,5 @@ func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent
 		current !=
 			"secret-race-b",
 	)
-	require.NotEqual(t, "",
-
-		previous)
-
+	require.NotEmpty(t, previous)
 }

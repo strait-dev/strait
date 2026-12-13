@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"go.opentelemetry.io/otel"
 )
 
 func (e *Executor) handleSuccess(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) bool {
@@ -26,7 +26,7 @@ func (e *Executor) handleSuccessWithStats(
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSuccess")
 	defer span.End()
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run completed", run, job, map[string]any{
-		"to_status": string(domain.StatusCompleted),
+		"to_status": string(domain.RunStateCompleted),
 	})
 
 	transition := e.newSuccessfulRunTransition(run, result, execTrace, time.Now())
@@ -40,8 +40,10 @@ func (e *Executor) handleSuccessWithStats(
 			"job_id", run.JobID,
 			"error", err,
 		)
+		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateCompleted), Result: result})
 		return false
 	}
+	e.recordTerminalRunCost(ctx, job, run)
 	e.recordSuccessfulDispatchSignals(ctx, job, transition)
 
 	e.logger.Info(

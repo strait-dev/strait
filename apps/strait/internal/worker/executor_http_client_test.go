@@ -39,7 +39,7 @@ func TestResolveExecutorHTTPClient_Defaults(t *testing.T) {
 			"CheckRedirect error = %v, want %v", err, http.ErrUseLastResponse)
 	}
 
-	transport, ok := client.Transport.(*http.Transport)
+	transport, ok := baseTransport(client)
 	require.True(t,
 		ok)
 	require.Equal(t, 100, transport.
@@ -49,7 +49,7 @@ func TestResolveExecutorHTTPClient_Defaults(t *testing.T) {
 		MaxIdleConnsPerHost,
 	)
 	require.Equal(t,
-		defaultExecutorIdleConnTimeout,
+		90*time.Second,
 
 		transport.IdleConnTimeout)
 	require.Equal(t,
@@ -72,7 +72,7 @@ func TestResolveExecutorHTTPClient_OverridesTimeouts(t *testing.T) {
 			Timeout,
 	)
 
-	transport, ok := client.Transport.(*http.Transport)
+	transport, ok := baseTransport(client)
 	require.True(t,
 		ok)
 	require.Equal(t,

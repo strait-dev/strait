@@ -104,8 +104,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (project) (strait_webhook_backlog_depth)",
-            "legendFormat": "backlog {{project}}",
+            "expr": "max(strait_webhook_backlog_depth)",
+            "legendFormat": "backlog",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -113,8 +113,8 @@
           },
           {
             "refId": "B",
-            "expr": "max by (endpoint) (strait_webhook_circuit_breaker_state)",
-            "legendFormat": "breaker {{endpoint}}",
+            "expr": "max by (state) (strait_webhook_circuit_breaker_endpoints)",
+            "legendFormat": "breaker {{state}} endpoints",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -144,8 +144,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (event_type, outcome) (rate(strait_webhook_deliveries_total[$interval]))",
-            "legendFormat": "{{event_type}} {{outcome}}",
+            "expr": "sum by (status) (rate(strait_webhook_deliveries_total[$interval]))",
+            "legendFormat": "{{status}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -153,8 +153,8 @@
           },
           {
             "refId": "B",
-            "expr": "sum by (outcome) (rate(strait_webhook_delivery_attempts_total[$interval]))",
-            "legendFormat": "attempt {{outcome}}",
+            "expr": "sum by (retry_policy) (rate(strait_webhook_delivery_attempts_total[$interval]))",
+            "legendFormat": "attempt {{retry_policy}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -162,8 +162,8 @@
           },
           {
             "refId": "C",
-            "expr": "sum by (reason) (rate(strait_webhook_retry_attempts_total[$interval]))",
-            "legendFormat": "retry {{reason}}",
+            "expr": "sum(rate(strait_webhook_retry_attempts_total[$interval]))",
+            "legendFormat": "retry",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -193,8 +193,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(strait_webhook_delivery_duration_seconds_bucket[$interval])))",
-            "legendFormat": "duration p95 {{outcome}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_webhook_delivery_duration_seconds_bucket[$interval])))",
+            "legendFormat": "duration p95",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

@@ -1,5 +1,6 @@
 //go:build crash
 
+//nolint:paralleltest // crash tests each run a whole stack and kill its processes, one at a time
 package crash
 
 import (
@@ -8,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
 )
 
 // failoverBound is the P0 bar for engine process failover (DUR-006): the time
@@ -93,9 +94,9 @@ func (m pipelineMatrix) pauseWorker2(t *testing.T) func() {
 
 // armWorker1 restarts worker-1 with one kill point armed at probability 1,
 // for this incarnation only.
-func (m pipelineMatrix) armWorker1(ctx context.Context, t *testing.T, point string) {
+func (m pipelineMatrix) armWorker1(ctx context.Context, t *testing.T, point crashpoint.Point) {
 	t.Helper()
-	m.w1.SetEnv(crashpoint.EnvVar, point)
+	m.w1.SetEnv(crashpoint.EnvVar, string(point))
 	require.NoError(t, m.w1.Restart(ctx))
 	m.w1.UnsetEnv(crashpoint.EnvVar)
 }
@@ -159,7 +160,7 @@ func (k takeover) String() string {
 // measures how long the surviving engine process took.
 func (m pipelineMatrix) observeTakeover(ctx context.Context, t *testing.T, runID, ref string, killAt time.Time) takeover {
 	t.Helper()
-	wctx, cancel := context.WithTimeout(ctx, 2*failoverBound)
+	wctx, cancel := context.WithTimeout(ctx, takeoverWait())
 	defer cancel()
 	st, err := m.s.WaitStep(wctx, runID, ref, stepIs(domain.StepCompleted))
 	require.NoError(t, err, "step %s of pipeline run %s did not complete after the kill", ref, runID)
@@ -168,14 +169,6 @@ func (m pipelineMatrix) observeTakeover(ctx context.Context, t *testing.T, runID
 		k.FirstProgress = first.Sub(killAt)
 	}
 	return k
-}
-
-func callsByKey(calls []Call) map[string][]Call {
-	out := make(map[string][]Call)
-	for _, c := range calls {
-		out[c.Key] = append(out[c.Key], c)
-	}
-	return out
 }
 
 // TestDUR029PipelineKillMidCall kills the engine process during a job step's
@@ -222,15 +215,15 @@ func TestDUR029PipelineKillMidCall(t *testing.T) {
 	t.Logf("report: %s", rep)
 
 	t.Run("DUR-029 a call killed mid-flight is made again with the same key and the pipeline finishes", func(t *testing.T) {
-		calls := callsByKey(m.s.Endpoint.Calls())
+		calls := ByKey(m.s.Endpoint.Calls())
 		effects := m.s.Endpoint.Effects()
 		for _, k := range kills {
 			assert.True(t, k.MidCall, "the kill of %s landed outside the call", k.Step)
-			assert.GreaterOrEqual(t, len(m.tap.Calls(k.JobRunID)), 2, "step %s job run %s: the call was not made again", k.Step, k.JobRunID)
+			assert.GreaterOrEqual(t, len(m.tap.CallsFor(k.JobRunID)), 2, "step %s job run %s: the call was not made again", k.Step, k.JobRunID)
 			assert.NotEmpty(t, calls[k.JobRunID], "step %s job run %s: no call reached the endpoint with the run's key", k.Step, k.JobRunID)
 			assert.Equal(t, 1, effects[k.JobRunID], "step %s job run %s: effects at the endpoint", k.Step, k.JobRunID)
 			assert.Positive(t, k.FirstProgress, "step %s: no call after the kill", k.Step)
-			assert.Less(t, k.FirstProgress, failoverBound, "step %s: takeover slower than the failover bound", k.Step)
+			takeoverBar(t, k.FirstProgress, "step "+k.Step+": takeover slower than the failover bound")
 		}
 		assert.Equal(t, rounds, rep.ByStatus[domain.WfStatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
@@ -295,7 +288,7 @@ func TestDUR031PipelineClaimHolderKilled(t *testing.T) {
 		assert.Equal(t, 2*rounds, m.w1.CrashpointHits()[crashpoint.WorkerAfterClaim], "kills at the claim")
 		for _, k := range kills {
 			assert.Positive(t, k.FirstProgress, "step %s: no call after the kill", k.Step)
-			assert.Less(t, k.FirstProgress, failoverBound, "step %s: takeover slower than the failover bound", k.Step)
+			takeoverBar(t, k.FirstProgress, "step "+k.Step+": takeover slower than the failover bound")
 		}
 		assert.Equal(t, rounds, rep.ByStatus[domain.WfStatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
@@ -306,7 +299,6 @@ func TestDUR031PipelineClaimHolderKilled(t *testing.T) {
 // Postgres failovers and checks that the engine processes reconnect and every
 // pipeline run completes with no lost and no repeated effect.
 func TestDUR032PipelinePostgresFailover(t *testing.T) {
-	knownFailure(t, "strait-v2-plan#16")
 	const (
 		failovers = 3
 		outage    = 5 * time.Second
@@ -378,7 +370,9 @@ func TestDUR032PipelinePostgresFailover(t *testing.T) {
 // TestDUR033PipelineStalledEngineProcess pauses the engine process that is
 // calling the endpoint for a pipeline step past its lease, lets the other
 // engine process take the step over, then resumes the paused one and checks
-// that its late reply changes nothing and repeats no effect.
+// that its late reply changes nothing and repeats no effect. The endpoint
+// holds its answer until the process is stopped, so the process can never save
+// the step's result before the pause lands.
 func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 	const rounds = 2
 	// settle is how long the resumed engine process gets to write its late
@@ -396,25 +390,47 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		before   PipelineRunState
 		after    PipelineRunState
 		tookOver bool
+		// inFlightAtPause is true when the step's call had no answer yet at the
+		// moment worker-1 was stopped.
+		inFlightAtPause bool
+		// callsAtResume and callsAfter count the calls through the tap for the
+		// step's job run when the paused process resumed and after it had
+		// settle to act on its late reply.
+		callsAtResume int
+		callsAfter    int
 	}
 	// stallMidCall queues a step with worker-1 alone, SIGSTOPs worker-1 while
 	// the step's call is in flight, waits until worker-2 has moved the
-	// pipeline to a resting state (stable), and resumes worker-1.
+	// pipeline to a resting state (stable) and the lease has passed, and
+	// resumes worker-1.
 	stallMidCall := func(ref string, queue func() string, stable func(PipelineRunState) bool) (string, stall) {
 		resume := m.pauseWorker2(t)
+		m.s.Endpoint.Hold()
 		runID := queue()
 		st := m.waitStepCall(ctx, t, runID, ref)
-		require.NoError(t, m.w1.Pause())
-		pausedAt := time.Now()
+		// worker-2 runs again before worker-1 is paused, so a lock worker-2 holds
+		// cannot be taken for worker-1's.
 		resume()
-		wctx, wcancel := context.WithTimeout(ctx, 2*failoverBound)
+		require.NoError(t, m.s.PauseOutsideReaperCycle(ctx, m.w1))
+		pausedAt := time.Now()
+		inFlight := m.tap.InFlight(st.JobRunID)
+		// The answer now goes to a stopped process, which reads it on resume.
+		m.s.Endpoint.Release()
+		wctx, wcancel := context.WithTimeout(ctx, takeoverWait())
 		before, err := m.s.WaitPipeline(wctx, runID, stable)
 		wcancel()
-		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil}
+		require.NoError(t, waitUntil(ctx, pausedAt.Add(staleThreshold+time.Second)))
+		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil, inFlightAtPause: inFlight}
 		got.paused = time.Since(pausedAt)
+		got.callsAtResume = len(m.tap.CallsFor(st.JobRunID))
+		// Read while worker-1 is still paused: what it holds is the evidence.
+		var diag string
+		if err != nil {
+			diag = m.s.DescribeDatabase(ctx, st.JobRunID)
+		}
 		require.NoError(t, m.w1.Resume())
 		if err != nil {
-			t.Errorf("DUR-033 finding: step %s was not taken over while worker-1 was paused for %s: %v", ref, got.paused, err)
+			t.Errorf("DUR-033 finding: step %s was not taken over while worker-1 was paused for %s: %v\n%s", ref, got.paused, err, diag)
 			return runID, got
 		}
 		require.NoError(t, sleepCtx(ctx, settle))
@@ -422,6 +438,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 		got.after = after
+		got.callsAfter = len(m.tap.CallsFor(st.JobRunID))
 		return runID, got
 	}
 
@@ -443,6 +460,13 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 	}
 	t.Logf("report: %s", rep)
 
+	t.Run("DUR-350 every pause lands while the step's call is unanswered, so the takeover calls again", func(t *testing.T) {
+		for _, st := range stalls {
+			assert.True(t, st.inFlightAtPause, "step %s: the call was answered before worker-1 stopped", st.step)
+			assert.GreaterOrEqual(t, st.callsAtResume, 2, "step %s job run %s: no other process made the call again", st.step, st.jobRunID)
+		}
+	})
+
 	t.Run("DUR-033 a paused engine process's late reply changes no pipeline history and repeats no effect", func(t *testing.T) {
 		effects := m.s.Endpoint.Effects()
 		for _, st := range stalls {
@@ -450,6 +474,9 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 			assert.Greater(t, st.paused, staleThreshold, "step %s: the pause did not pass the lease", st.step)
 			assert.Empty(t, cmp.Diff(st.before, st.after), "step %s: the late reply changed the pipeline history", st.step)
 			assert.Equal(t, 1, effects[st.jobRunID], "step %s job run %s: effects at the endpoint", st.step, st.jobRunID)
+			// The endpoint dedupes, so effects cannot repeat; the late reply
+			// repeats work only if it makes the step dispatch again.
+			assert.Equal(t, st.callsAtResume, st.callsAfter, "step %s job run %s: calls made after the paused process resumed", st.step, st.jobRunID)
 		}
 		assert.Equal(t, rounds, rep.ByStatus[domain.WfStatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
@@ -461,7 +488,6 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 // checks that every drain exits inside the grace and no pipeline work is
 // lost.
 func TestDUR034PipelineGracefulDrain(t *testing.T) {
-	knownFailure(t, "strait-v2-plan#16")
 	const (
 		drains = 6
 		grace  = 15 * time.Second
@@ -532,6 +558,41 @@ func TestDUR034PipelineGracefulDrain(t *testing.T) {
 		assert.Positive(t, withCalls, "no drain landed while a call was in flight")
 		require.Positive(t, rep.Accepted, "the load triggered no pipeline run")
 		assert.Equal(t, rep.Created, rep.ByStatus[domain.WfStatusCompleted], rep.String())
+		assert.Empty(t, rep.Problems(), rep.String())
+	})
+}
+
+// TestDUR030PipelineKilledBeforeResultSaved kills the engine process after a
+// pipeline step's endpoint answered and before the step's result is written.
+func TestDUR030PipelineKilledBeforeResultSaved(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(10*time.Minute))
+	defer cancel()
+	m := startPipelineMatrix(ctx, t, Config{Endpoint: EndpointConfig{Dedupe: true}})
+
+	resume := m.pauseWorker2(t)
+	m.armWorker1(ctx, t, crashpoint.WorkerAfterDispatch)
+	runID := m.trigger(ctx, t, "dur030")()
+	wctx, wcancel := context.WithTimeout(ctx, time.Minute)
+	defer wcancel()
+	require.NoError(t, waitExit(wctx, m.w1))
+	require.True(t, m.w1.SelfKilled(), "worker-1 exited without its kill point")
+	killAt := time.Now()
+	resume()
+	k := m.observeTakeover(ctx, t, runID, StepPrepare, killAt)
+	ensureRunning(ctx, t, m.w1)
+	m.approval(ctx, t, runID)()
+	rep, err := m.s.WaitPipelinesFinished(ctx, map[string]string{"dur030": runID}, recoveryBound)
+	require.NoError(t, err)
+
+	t.Run("DUR-030 the step's call is repeated with the same key, with one effect and one saved result", func(t *testing.T) {
+		calls := m.tap.CallsFor(k.JobRunID)
+		require.GreaterOrEqual(t, len(calls), 2, "the next owner did not make the call again")
+		keys := idempotencyKeys(calls)
+		require.Len(t, keys, 1, "calls carried different keys")
+		assert.NotEmpty(t, keys[0])
+		assert.Equal(t, 1, m.s.Endpoint.Effects()[k.JobRunID], "effects at the endpoint")
+		assert.Equal(t, 1, succeededAttempts(ctx, t, m.s, k.JobRunID), "attempts saved as succeeded")
+		assert.Equal(t, 1, rep.ByStatus[domain.WfStatusCompleted], rep.String())
 		assert.Empty(t, rep.Problems(), rep.String())
 	})
 }

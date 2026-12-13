@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestExportBundle_BasicRoundTrip(t *testing.T) {
+func TestExportBundle_BasicRoundTrip_BUN001(t *testing.T) {
 	t.Parallel()
 
 	jobs := []domain.Job{
@@ -35,12 +35,12 @@ func TestExportBundle_BasicRoundTrip(t *testing.T) {
 		},
 	}
 	envs := []domain.Environment{
-		{Name: "Staging", Slug: "staging", Variables: map[string]string{"KEY": "val"}},
+		{Name: "Staging", Slug: "staging", VariableKeys: []string{"KEY"}},
 	}
 	jobIDToSlug := map[string]string{"j1": "resize-image"}
 	envIDToSlug := map[string]string{}
 
-	b := ExportBundle("proj-1", jobs, workflows, steps, envs, jobIDToSlug, envIDToSlug)
+	b := mustExportBundle(t, "proj-1", jobs, workflows, steps, envs, jobIDToSlug, envIDToSlug)
 
 	assert.Equal(t, Version, b.Version)
 	assert.Equal(t, "proj-1", b.SourceProjectID)
@@ -56,11 +56,11 @@ func TestExportBundle_SecretsRedacted(t *testing.T) {
 	envs := []domain.Environment{
 		{
 			Name: "Production", Slug: "production",
-			Variables: map[string]string{"DB_URL": "postgres://secret", "API_KEY": "sk-123"},
+			VariableKeys: []string{"DB_URL", "API_KEY"},
 		},
 	}
 
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 
 	require.Len(t, b.Resources.Environments, 1)
 	env := b.Resources.Environments[0]
@@ -69,9 +69,9 @@ func TestExportBundle_SecretsRedacted(t *testing.T) {
 	}
 }
 
-func TestExportBundle_EmptyProject(t *testing.T) {
+func TestExportBundle_EmptyProject_BUN003(t *testing.T) {
 	t.Parallel()
-	b := ExportBundle("proj-empty", nil, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-empty", nil, nil, nil, nil, nil, nil)
 
 	assert.Equal(t, Version, b.Version)
 	assert.Empty(t, b.Resources.Jobs)
@@ -85,13 +85,13 @@ func TestExportBundle_EnvironmentSlugResolution(t *testing.T) {
 	}
 	envIDToSlug := map[string]string{"env-uuid-1": "production"}
 
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, envIDToSlug)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, envIDToSlug)
 
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "production", b.Resources.Jobs[0].EnvironmentSlug)
 }
 
-func TestMarshalUnmarshalYAML_RoundTrip(t *testing.T) {
+func TestMarshalUnmarshalYAML_RoundTrip_BUN024(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Version:         Version,
@@ -127,7 +127,7 @@ func TestMarshalUnmarshalYAML_RoundTrip(t *testing.T) {
 	require.Len(t, parsed.Resources.Workflows[0].Steps, 1)
 }
 
-func TestUnmarshalYAML_InvalidVersion(t *testing.T) {
+func TestUnmarshalYAML_InvalidVersion_BUN026(t *testing.T) {
 	t.Parallel()
 	data := []byte(`version: "99"
 source_project_id: proj-1
@@ -137,7 +137,7 @@ resources: {}
 	require.Error(t, err)
 }
 
-func TestUnmarshalYAML_MissingVersion(t *testing.T) {
+func TestUnmarshalYAML_MissingVersion_BUN025(t *testing.T) {
 	t.Parallel()
 	data := []byte(`source_project_id: proj-1
 resources: {}
@@ -146,13 +146,13 @@ resources: {}
 	require.Error(t, err)
 }
 
-func TestUnmarshalYAML_InvalidYAML(t *testing.T) {
+func TestUnmarshalYAML_InvalidYAML_BUN027(t *testing.T) {
 	t.Parallel()
 	_, err := UnmarshalYAML([]byte(`{not valid yaml`))
 	require.Error(t, err)
 }
 
-func TestComputeDiff_AllNew(t *testing.T) {
+func TestComputeDiff_AllNew_BUN038(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -175,7 +175,7 @@ func TestComputeDiff_AllNew(t *testing.T) {
 	assert.Equal(t, 3, creates)
 }
 
-func TestComputeDiff_AllExisting(t *testing.T) {
+func TestComputeDiff_AllExisting_BUN039(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -200,7 +200,7 @@ func TestComputeDiff_AllExisting(t *testing.T) {
 	assert.Equal(t, 3, updates)
 }
 
-func TestComputeDiff_StandardEnvsSkipped(t *testing.T) {
+func TestComputeDiff_StandardEnvsSkipped_BUN042(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -228,7 +228,7 @@ func TestComputeDiff_StandardEnvsSkipped(t *testing.T) {
 	assert.Equal(t, 1, creates)
 }
 
-func TestComputeDiff_DependencyOrder(t *testing.T) {
+func TestComputeDiff_DependencyOrder_BUN043(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -251,7 +251,7 @@ func TestComputeDiff_DependencyOrder(t *testing.T) {
 	assert.Equal(t, "webhook_subscription", diff[3].ResourceType)
 }
 
-func BenchmarkComputeDiffLargeBundle(b *testing.B) {
+func BenchmarkComputeDiffLargeBundle_BUN048(b *testing.B) {
 	bundle := &Bundle{}
 	bundle.Resources.Environments = make([]EnvironmentSpec, 100)
 	for i := range bundle.Resources.Environments {
@@ -299,7 +299,7 @@ func TestDependencyOrder(t *testing.T) {
 	assert.Equal(t, "webhook_subscription", order[3])
 }
 
-func TestExportBundle_MultipleJobs(t *testing.T) {
+func TestExportBundle_MultipleJobs_BUN002(t *testing.T) {
 	t.Parallel()
 	jobs := make([]domain.Job, 10)
 	for i := range jobs {
@@ -310,7 +310,7 @@ func TestExportBundle_MultipleJobs(t *testing.T) {
 		}
 	}
 
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	assert.Len(t, b.Resources.Jobs, 10)
 }
 
@@ -342,7 +342,7 @@ func TestExportBundle_WebhookURLPreserved(t *testing.T) {
 	jobs := []domain.Job{
 		{Slug: "hook-job", Name: "Hook Job", WebhookURL: "https://hooks.example.com/notify"},
 	}
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "https://hooks.example.com/notify", b.Resources.Jobs[0].WebhookURL)
 }
@@ -352,7 +352,7 @@ func TestExportBundle_EmptyWebhookURLStaysEmpty(t *testing.T) {
 	jobs := []domain.Job{
 		{Slug: "no-hook", Name: "No Hook", WebhookURL: ""},
 	}
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Empty(t, b.Resources.Jobs[0].WebhookURL)
 }
@@ -360,9 +360,9 @@ func TestExportBundle_EmptyWebhookURLStaysEmpty(t *testing.T) {
 func TestExportBundle_NilVariablesStayNil(t *testing.T) {
 	t.Parallel()
 	envs := []domain.Environment{
-		{Name: "Empty", Slug: "empty", Variables: nil},
+		{Name: "Empty", Slug: "empty", VariableKeys: nil},
 	}
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 	require.Len(t, b.Resources.Environments, 1)
 	assert.Nil(t, b.Resources.Environments[0].Variables)
 }
@@ -370,9 +370,9 @@ func TestExportBundle_NilVariablesStayNil(t *testing.T) {
 func TestExportBundle_VariablesRedactedNonNil(t *testing.T) {
 	t.Parallel()
 	envs := []domain.Environment{
-		{Name: "Prod", Slug: "prod", Variables: map[string]string{"SECRET": "hunter2", "TOKEN": "abc123"}},
+		{Name: "Prod", Slug: "prod", VariableKeys: []string{"SECRET", "TOKEN"}},
 	}
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 	require.Len(t, b.Resources.Environments, 1)
 	vars := b.Resources.Environments[0].Variables
 	require.NotNil(t, vars)
@@ -380,4 +380,22 @@ func TestExportBundle_VariablesRedactedNonNil(t *testing.T) {
 	for k, v := range vars {
 		assert.Equal(t, RedactedPlaceholder, v, "variable %q", k)
 	}
+}
+
+// mustExportBundle exports with the positional arguments and fails the test on
+// an export error.
+func mustExportBundle(
+	t *testing.T,
+	projectID string,
+	jobs []domain.Job,
+	workflows []domain.Workflow,
+	steps map[string][]domain.WorkflowStep,
+	environments []domain.Environment,
+	jobIDToSlug map[string]string,
+	envIDToSlug map[string]string,
+) *Bundle {
+	t.Helper()
+	b, err := ExportBundle(projectID, jobs, workflows, steps, environments, jobIDToSlug, envIDToSlug)
+	require.NoError(t, err)
+	return b
 }

@@ -2,20 +2,28 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 
 	"strait/internal/dbscan"
 	"strait/internal/domain"
-
-	"github.com/jackc/pgx/v5"
+	"strait/internal/store"
 )
 
 type pgQueCandidate struct {
-	Message             pgQueMessage
-	Event               pgQueReadyEvent
-	Order               int
-	HasConcurrencyLimit bool
+	Message pgQueMessage
+	Event   pgQueReadyEvent
+	// The run's priority, age and project, read when its batch is put in claim order.
+	priority  int
+	createdAt int64 // Unix microseconds
+	projectID string
 }
+
+// ordered reports whether the event has a place in the claim order of its batch.
+func (c *pgQueCandidate) ordered() bool { return c.createdAt != 0 }
 
 type pgQueClaimFilter struct {
 	ProjectID     string
@@ -24,638 +32,437 @@ type pgQueClaimFilter struct {
 	workerRefArgs pgQueWorkerRefArgs
 }
 
-type pgQueClaimSelection struct {
-	Candidates          []pgQueCandidate
-	RunIDs              []string
-	Generations         []int64
-	HasConcurrencyLimit bool
+// pgQueClaimResult is what one claim did with the ready events it was given.
+// Events in neither list are done with: their run left the generation they name,
+// or the claim parked it.
+type pgQueClaimResult struct {
+	// Claimed are the runs this claim moved to running, highest priority first.
+	Claimed []domain.JobRun
+	// Waiting are the events whose run is still queued and can be claimed later:
+	// over the limit asked for, not due, or outside the caller's filter.
+	Waiting []pgQueCandidate
+	// Lost counts the events that found their run no longer queued at their generation. When
+	// nothing was claimed either, another process most likely claimed from the same batch at
+	// the same moment.
+	Lost int
+	// Parked counts the runs their job had no room for.
+	Parked int64
+	// ParkErr is why blocked runs could not be parked. The claim is committed
+	// either way, and the runs stay in Waiting.
+	ParkErr error
 }
 
-type pgQueClaimSelectionBuffer struct {
-	runIDs      [pgQueSmallCandidateSetLimit]string
-	generations [pgQueSmallCandidateSetLimit]int64
+// queuedRun is a candidate's run that the claim left queued.
+type queuedRun struct {
+	Generation int64
+	ProjectID  string
+	// CanBlock says its job has a concurrency limit or takes no runs, so the
+	// run may have to be parked.
+	CanBlock bool
 }
 
-type pgQueClaimRunRequest struct {
-	RunIDs              []string
-	Generations         []int64
-	Limit               int
-	Filter              pgQueClaimFilter
-	HasConcurrencyLimit bool
+// batchSender is implemented by pgxpool.Pool and pgx.Tx. The statements of one
+// batch travel in one round trip and run in one transaction.
+type batchSender interface {
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
 }
 
-const pgQueClaimDequeueColumns = `u.run_id, u.job_id, u.project_id, u.status, u.attempt, u.payload, u.result, u.metadata, u.error, u.error_class,
-		          u.triggered_by, u.scheduled_at, u.started_at, u.finished_at, u.heartbeat_at,
-		          u.next_retry_at, u.expires_at, u.parent_run_id, u.priority, u.idempotency_key, u.job_version, u.created_at, u.workflow_step_run_id, u.execution_trace, u.debug_mode, u.continuation_of, u.lineage_depth, u.tags, u.job_version_id, u.created_by, u.batch_id, u.concurrency_key, u.execution_mode, u.is_rollback, u.replayed_run_id`
+// The advisory locks of the jobs with a concurrency limit are taken in their
+// own statement before the claim statement runs. A statement reads the snapshot
+// it took when it started, so a lock taken inside the claim statement would be
+// granted after a competing claim committed, while the statement still counted
+// the slots from before that commit and admitted a run over the limit. The
+// locks are taken in job id order so two claims never wait on each other.
+const pgQueLockLimitedJobsSQL = `
+	SELECT pg_advisory_xact_lock(hashtextextended(limited.definition_id::text, 0))
+	FROM (
+		SELECT DISTINCT r.definition_id
+		FROM runs r
+		JOIN jobs j ON j.id = r.definition_id
+		WHERE r.id = ANY($1::uuid[])
+		  AND (COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0)
+		ORDER BY r.definition_id
+	) limited`
 
-func (q *PgQueQueue) claimReservedCandidates(ctx context.Context, candidates []pgQueCandidate, limit int, filter pgQueClaimFilter) ([]domain.JobRun, []pgQueCandidate, bool, error) {
-	if len(candidates) == 0 {
-		return nil, nil, false, nil
-	}
-	var selectionBuffer pgQueClaimSelectionBuffer
-	selection := selectPgQueClaimCandidates(candidates, limit, &selectionBuffer)
+// pgQueClaimSQL wins runs with a compare-and-set: a run is claimed only while it
+// is queued at the generation its ready event names. The rows are locked in id
+// order, so two processes handed the same batch wait for each other instead of
+// deadlocking, and the second finds the run running, takes nothing and goes on with the
+// next slice.
+//
+// The state is a check on the run the id finds, and IS TRUE keeps it one. Written as a plain
+// condition it lets the planner read every unfinished run through idx_runs_live instead of looking
+// the ids up, which is as cheap while few are unfinished. Postgres keeps the plan of a prepared
+// statement, so a claim planned on an idle database read the whole backlog each time there was one.
+var pgQueClaimSQL = `
+WITH input AS (
+	SELECT * FROM unnest($1::uuid[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
+),
+eligible AS (
+	SELECT DISTINCT ON (r.id)
+	       r.id, r.ready_generation, r.definition_id, r.concurrency_key, r.priority, r.created_at,
+	       COALESCE(j.max_concurrency, 0) AS job_limit,
+	       COALESCE(j.max_concurrency_per_key, 0) AS key_limit
+	FROM input i
+	JOIN runs r ON r.id = i.id AND r.ready_generation = i.generation AND (r.state = 'queued') IS TRUE
+	JOIN jobs j ON j.id = r.definition_id
+	WHERE j.enabled AND NOT j.paused
+	  AND (r.next_retry_at IS NULL OR r.next_retry_at <= now())
+	  AND (r.deadline_at IS NULL OR r.deadline_at > now())
+	  AND (r.expires_at IS NULL OR r.expires_at > now() OR NOT ` + store.RunNeverStarted("r") + `)
+	  AND r.dispatch_mode = $4::text
+	  AND ($5::text = '' OR r.project_id = NULLIF($5::text, '')::uuid)
+	  AND ($4::text <> 'worker' OR EXISTS (
+	      SELECT 1
+	      FROM unnest($6::uuid[], $7::text[], $8::text[]) AS wq(project_id, queue_name, environment_id)
+	      WHERE wq.project_id = r.project_id
+	        AND wq.queue_name = r.queue_name
+	        AND (wq.environment_id = '' OR r.environment_id = NULLIF(wq.environment_id, '')::uuid)
+	  ))
+	ORDER BY r.id
+),
+slots AS (
+	SELECT s.definition_id, COALESCE(s.concurrency_key, '') AS concurrency_key, count(*) AS active
+	FROM run_slots s
+	WHERE s.definition_id IN (SELECT definition_id FROM eligible WHERE job_limit > 0 OR key_limit > 0)
+	GROUP BY 1, 2
+),
+ranked AS (
+	SELECT e.*,
+	       COALESCE((SELECT sum(s.active) FROM slots s WHERE s.definition_id = e.definition_id), 0) AS job_active,
+	       COALESCE((SELECT s.active FROM slots s
+	                 WHERE s.definition_id = e.definition_id
+	                   AND s.concurrency_key = COALESCE(e.concurrency_key, '')), 0) AS key_active,
+	       row_number() OVER (PARTITION BY e.definition_id, e.concurrency_key
+	                          ORDER BY e.priority DESC, e.created_at, e.id) AS key_rank
+	FROM eligible e
+),
+-- The job limit ranks only the runs their key limit admits: a run held back by
+-- its key must not use up a job place another key could take.
+key_admitted AS (
+	SELECT k.*,
+	       row_number() OVER (PARTITION BY k.definition_id
+	                          ORDER BY k.priority DESC, k.created_at, k.id) AS job_rank
+	FROM ranked k
+	WHERE k.key_limit <= 0 OR COALESCE(k.concurrency_key, '') = '' OR k.key_rank <= k.key_limit - k.key_active
+),
+picked AS (
+	SELECT id, ready_generation
+	FROM key_admitted
+	WHERE job_limit <= 0 OR job_rank <= job_limit - job_active
+	ORDER BY priority DESC, created_at, id
+	LIMIT $3
+),
+locked AS (
+	SELECT r.id
+	FROM runs r
+	JOIN picked p ON p.id = r.id
+	WHERE (r.state = 'queued') IS TRUE AND r.ready_generation = p.ready_generation
+	ORDER BY r.id
+	FOR UPDATE OF r
+),
+moved AS (
+	UPDATE runs r SET
+		state = 'running', started_at = now(), finished_at = NULL, next_retry_at = NULL
+	FROM locked l
+	WHERE r.id = l.id AND (r.state = 'queued') IS TRUE
+	RETURNING old.state AS from_state, r.*
+)` + store.RunClaimEffects("$9::interval") + `,
+run_unparked AS (DELETE FROM run_parked p USING moved m WHERE p.run_id = m.id)
+SELECT ` + store.RunColumns("m", "now()") + `, m.ready_generation,
+       NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.project_id = m.project_id)
+       AND NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = m.project_id))
+FROM moved m
+ORDER BY m.priority DESC, m.created_at, m.id`
 
-	runs, err := q.claimRuns(ctx, pgQueClaimRunRequest{
-		RunIDs:              selection.RunIDs,
-		Generations:         selection.Generations,
-		Limit:               limit,
-		Filter:              filter,
-		HasConcurrencyLimit: selection.HasConcurrencyLimit,
-	})
-	if err != nil {
-		return nil, nil, false, err
-	}
-	if len(runs) == 0 {
-		return nil, selection.Candidates, true, nil
-	}
+// Runs left queued by a job that has no room for them, or takes no runs, are
+// parked: their events are acked, and the transaction that makes room sends them
+// again (queue_release_parked). Parking and releasing take the job's park lock,
+// and the lock is taken in its own statement so the park reads the slots and the
+// job as the last release left them. A job paused after the lock statement ran
+// is parked without the lock, which the reconciler's release makes good.
+const pgQueLockParkingJobsSQL = `
+	SELECT pg_advisory_xact_lock(queue_park_lock_key(blocking.definition_id))
+	FROM (
+		SELECT DISTINCT r.definition_id
+		FROM runs r
+		JOIN jobs j ON j.id = r.definition_id
+		WHERE r.id = ANY($1::uuid[]) AND r.state = 'queued'
+		  AND (NOT j.enabled OR j.paused
+		       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0)
+		ORDER BY r.definition_id
+	) blocking`
 
-	unclaimed := unclaimedReservedCandidates(candidates, runs)
-	return runs, unclaimed, false, nil
-}
+const pgQueParkSQL = `
+	WITH queued AS (
+		SELECT DISTINCT ON (r.id)
+		       r.id, r.project_id, r.environment_id, r.definition_id, COALESCE(r.concurrency_key, '') AS concurrency_key,
+		       r.ready_generation, r.priority, r.created_at, i.payload,
+		       NOT j.enabled OR j.paused AS stopped,
+		       COALESCE(j.max_concurrency, 0) AS job_limit,
+		       COALESCE(j.max_concurrency_per_key, 0) AS key_limit
+		FROM unnest($1::uuid[], $2::bigint[], $3::text[]) AS i(id, generation, payload)
+		JOIN runs r ON r.id = i.id AND r.ready_generation = i.generation AND r.state = 'queued'
+		JOIN jobs j ON j.id = r.definition_id
+		WHERE r.next_retry_at IS NULL OR r.next_retry_at <= now()
+		ORDER BY r.id
+	),
+	key_slots AS (
+		SELECT s.definition_id, COALESCE(s.concurrency_key, '') AS concurrency_key, count(*) AS active
+		FROM run_slots s
+		WHERE s.definition_id IN (SELECT definition_id FROM queued WHERE job_limit > 0 OR key_limit > 0)
+		GROUP BY 1, 2
+	),
+	job_slots AS (SELECT definition_id, sum(active) AS active FROM key_slots GROUP BY 1)
+	INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation,
+	                        priority, run_created_at, queue_name, payload, environment_id)
+	SELECT q.id, q.project_id, q.definition_id, q.concurrency_key, q.ready_generation,
+	       q.priority, q.created_at, $4, q.payload, q.environment_id
+	FROM queued q
+	LEFT JOIN job_slots js ON js.definition_id = q.definition_id
+	LEFT JOIN key_slots ks ON ks.definition_id = q.definition_id AND ks.concurrency_key = q.concurrency_key
+	WHERE q.stopped
+	   OR (q.job_limit > 0 AND COALESCE(js.active, 0) >= q.job_limit)
+	   OR (q.key_limit > 0 AND q.concurrency_key <> '' AND COALESCE(ks.active, 0) >= q.key_limit)
+	ORDER BY q.id
+	ON CONFLICT (run_id) DO UPDATE SET
+		ready_generation = EXCLUDED.ready_generation, priority = EXCLUDED.priority,
+		queue_name = EXCLUDED.queue_name, payload = EXCLUDED.payload,
+		gate = NULL, attempt = NULL, parked_at = now(), released_at = NULL`
 
-func selectPgQueClaimCandidates(
+const pgQueStillQueuedSQL = `
+	SELECT r.id, r.ready_generation, r.project_id::text,
+	       NOT j.enabled OR j.paused
+	       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0
+	FROM runs r
+	JOIN jobs j ON j.id = r.definition_id
+	WHERE r.id = ANY($1::uuid[]) AND (r.state = 'queued') IS TRUE
+	  AND NOT EXISTS (
+	      SELECT 1 FROM run_parked p
+	      WHERE p.run_id = r.id AND p.ready_generation = r.ready_generation AND p.released_at IS NULL
+	  )`
+
+// claimBatch claims up to limit of the runs the candidates name, and parks those
+// whose job has no room, in one round trip. queueName is the PgQue queue the
+// candidates were read from.
+func (q *PgQueQueue) claimBatch(
+	ctx context.Context,
+	queueName string,
 	candidates []pgQueCandidate,
 	limit int,
-	buffer *pgQueClaimSelectionBuffer,
-) pgQueClaimSelection {
-	selected := candidates[:min(len(candidates), limit)]
-	var ids []string
-	var generations []int64
-	if buffer != nil && len(selected) <= pgQueSmallCandidateSetLimit {
-		ids = buffer.runIDs[:len(selected)]
-		generations = buffer.generations[:len(selected)]
-	} else {
-		ids = make([]string, len(selected))
-		generations = make([]int64, len(selected))
+	filter pgQueClaimFilter,
+) (pgQueClaimResult, error) {
+	if len(candidates) == 0 || limit <= 0 {
+		return pgQueClaimResult{Waiting: candidates}, nil
 	}
-	hasConcurrencyLimit := false
-	for i, candidate := range selected {
-		ids[i] = candidate.Event.RunID
+	sender, ok := q.db.(batchSender)
+	if !ok {
+		return pgQueClaimResult{}, errors.New("pgque claim runs: db does not support batches")
+	}
+
+	runIDs := make([]string, len(candidates))
+	generations := make([]int64, len(candidates))
+	for i, candidate := range candidates {
+		runIDs[i] = candidate.Event.RunID
 		generations[i] = candidate.Event.Generation
-		if candidate.HasConcurrencyLimit {
-			hasConcurrencyLimit = true
-		}
+	}
+	workerArgs := filter.workerArgs()
+
+	var batch pgx.Batch
+	batch.Queue(pgQueLockLimitedJobsSQL, runIDs)
+	batch.Queue(pgQueClaimSQL,
+		runIDs,
+		generations,
+		limit,
+		string(filter.ExecutionMode),
+		filter.ProjectID,
+		workerArgs.ProjectIDs,
+		workerArgs.QueueNames,
+		workerArgs.EnvironmentIDs,
+		q.cfg.Lease,
+	)
+	batch.Queue(pgQueStillQueuedSQL, runIDs)
+
+	results := sender.SendBatch(ctx, &batch)
+	claimed, queued, err := readClaimResults(results, limit)
+	// The claim commits when the batch closes, so a close error means no run
+	// was claimed.
+	if closeErr := results.Close(); err == nil && closeErr != nil {
+		err = fmt.Errorf("commit: %w", closeErr)
+	}
+	if err != nil {
+		return pgQueClaimResult{}, fmt.Errorf("pgque claim runs: %w", err)
 	}
 
-	return pgQueClaimSelection{
-		Candidates:          selected,
-		RunIDs:              ids,
-		Generations:         generations,
-		HasConcurrencyLimit: hasConcurrencyLimit,
-	}
+	result := pgQueClaimResult{Claimed: claimed, Waiting: waitingCandidates(candidates, claimed, queued)}
+	result.Lost = len(candidates) - len(result.Claimed) - len(result.Waiting)
+	return q.parkLeftovers(ctx, sender, queueName, queued, result), nil
 }
 
-func unclaimedReservedCandidates(candidates []pgQueCandidate, runs []domain.JobRun) []pgQueCandidate {
-	if len(runs) == 0 {
-		return candidates
-	}
-	if len(runs) == len(candidates) {
-		clear(candidates)
-		return nil
-	}
-
-	if len(runs) <= pgQueSmallCandidateSetLimit {
-		return compactUnclaimedReservedCandidates(candidates, func(runID string) bool {
-			return pgQueRunClaimedLinear(runs, runID)
-		})
-	}
-
-	claimed := make(map[string]struct{}, len(runs))
-	for _, run := range runs {
-		claimed[run.ID] = struct{}{}
-	}
-
-	return compactUnclaimedReservedCandidates(candidates, func(runID string) bool {
-		_, ok := claimed[runID]
-		return ok
+// parkLeftovers parks what a committed claim left blocked and drops those runs
+// from Waiting. It cannot fail the claim: a park error is reported in ParkErr.
+func (q *PgQueQueue) parkLeftovers(
+	ctx context.Context,
+	sender batchSender,
+	queueName string,
+	queued map[string]queuedRun,
+	result pgQueClaimResult,
+) pgQueClaimResult {
+	blockable := lo.Filter(result.Waiting, func(candidate pgQueCandidate, _ int) bool {
+		return queued[candidate.Event.RunID].CanBlock
 	})
-}
-
-func compactUnclaimedReservedCandidates(candidates []pgQueCandidate, claimed func(runID string) bool) []pgQueCandidate {
-	write := 0
-	for _, candidate := range candidates {
-		if claimed(candidate.Event.RunID) {
-			continue
-		}
-		candidates[write] = candidate
-		write++
+	if len(blockable) == 0 {
+		return result
 	}
-	clear(candidates[write:])
-	return candidates[:write]
-}
-
-func pgQueRunClaimedLinear(runs []domain.JobRun, runID string) bool {
-	for _, run := range runs {
-		if run.ID == runID {
+	parked, stillQueued, err := q.parkBlocked(ctx, sender, queueName, blockable)
+	if err != nil {
+		result.ParkErr = err
+		return result
+	}
+	result.Parked = parked
+	result.Waiting = lo.Filter(result.Waiting, func(candidate pgQueCandidate, _ int) bool {
+		if !queued[candidate.Event.RunID].CanBlock {
 			return true
 		}
-	}
-	return false
+		_, ok := stillQueued[candidate.Event.RunID]
+		return ok
+	})
+	return result
 }
 
-func (q *PgQueQueue) claimRuns(ctx context.Context, req pgQueClaimRunRequest) ([]domain.JobRun, error) {
-	if len(req.RunIDs) == 0 {
-		return nil, nil
-	}
-	if len(req.RunIDs) != len(req.Generations) {
-		return nil, fmt.Errorf("pgque claim runs: mismatched id/generation counts")
+// parkBlocked parks the runs their job cannot take and reports how many, with
+// the runs that are still queued and not parked. It is its own transaction so a
+// claim that leaves nothing blocked pays nothing for parking. It takes the same
+// job locks as a claim, then the park lock, and counts the slots again.
+func (q *PgQueQueue) parkBlocked(
+	ctx context.Context,
+	sender batchSender,
+	queueName string,
+	candidates []pgQueCandidate,
+) (parked int64, stillQueued map[string]queuedRun, err error) {
+	runIDs := make([]string, len(candidates))
+	generations := make([]int64, len(candidates))
+	payloads := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		runIDs[i] = candidate.Event.RunID
+		generations[i] = candidate.Event.Generation
+		payloads[i] = candidate.Message.Payload
 	}
 
-	if req.HasConcurrencyLimit {
-		return q.claimRunsWithConcurrency(ctx, req)
-	}
-	return q.claimRunsUnconstrained(ctx, req)
-}
+	var batch pgx.Batch
+	batch.Queue(pgQueLockLimitedJobsSQL, runIDs)
+	batch.Queue(pgQueLockParkingJobsSQL, runIDs)
+	batch.Queue(pgQueParkSQL, runIDs, generations, payloads, queueName)
+	batch.Queue(pgQueStillQueuedSQL, runIDs)
 
-func (q *PgQueQueue) claimRunsUnconstrained(ctx context.Context, req pgQueClaimRunRequest) ([]domain.JobRun, error) {
-	workerArgs := req.Filter.workerArgs()
-	rows, err := q.db.Query(ctx, fmt.Sprintf(`
-		WITH input AS (
-			SELECT *
-			FROM unnest($1::text[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
-		),
-		raw_candidates AS (
-			SELECT s.run_id,
-			       input.ord,
-			       input.generation,
-			       s.job_id,
-			       s.project_id,
-			       s.concurrency_key,
-			       s.job_max_concurrency,
-			       s.job_max_concurrency_per_key,
-			       s.ready_attempt,
-			       s.ready_reason,
-			       COALESCE(s.promoted_priority, s.priority) AS claim_priority,
-			       jr.created_at AS claim_created_at,
-			       jr.payload,
-			       jr.result,
-			       jr.metadata,
-			       jr.error,
-			       jr.error_class,
-			       jr.triggered_by,
-			       jr.parent_run_id,
-			       jr.idempotency_key,
-			       jr.job_version,
-			       jr.created_at,
-			       jr.workflow_step_run_id,
-			       jr.execution_trace,
-			       jr.debug_mode,
-			       jr.continuation_of,
-			       jr.lineage_depth,
-			       jr.tags,
-			       jr.job_version_id,
-			       jr.created_by,
-			       jr.batch_id,
-			       jr.is_rollback,
-			       jr.replayed_run_id
-			FROM input
-			JOIN LATERAL (
-				SELECT s.*,
-				       priority.priority AS promoted_priority,
-				       ready.attempt AS ready_attempt,
-				       ready.reason AS ready_reason
-				FROM job_run_state s
-				LEFT JOIN LATERAL (
-				    SELECT e.priority
-				    FROM job_run_priority_events e
-				    WHERE e.run_id = s.run_id
-				    ORDER BY e.id DESC
-				    LIMIT 1
-				) priority ON true
-				LEFT JOIN LATERAL (
-				    SELECT e.attempt, e.reason
-				    FROM job_run_ready_events e
-				    WHERE e.run_id = s.run_id
-				      AND e.ready_generation = s.ready_generation
-				    ORDER BY e.id DESC
-				    LIMIT 1
-				) ready ON true
-				WHERE s.run_id = input.id
-				  AND (
-				      s.status = $4
-				      OR (s.status = 'delayed' AND ready.reason = 'delayed_due')
-				      OR (s.status = 'delayed' AND ready.reason = 'worker_recovered')
-				      OR (s.status = 'paused' AND ready.reason = 'paused_resume')
-				  )
-				  AND s.ready_generation = input.generation
-				  AND s.execution_mode = $6
-				  AND ($7::text = '' OR s.project_id = $7)
-				  AND (
-				      $6 <> 'worker'
-				      OR EXISTS (
-				          SELECT 1
-				          FROM unnest($8::text[], $9::text[], $10::text[]) AS wq(project_id, queue_name, environment_id)
-				          WHERE wq.project_id = s.project_id
-				            AND wq.queue_name = s.queue_name
-				            AND (wq.environment_id = '' OR s.environment_id = wq.environment_id)
-				      )
-				  )
-				  AND COALESCE(s.job_enabled, true) = true
-				  AND COALESCE(s.job_paused, false) = false
-				  AND (
-				      s.scheduled_at IS NULL
-				      OR s.scheduled_at <= NOW()
-				      OR ready.reason = 'worker_recovered'
-				  )
-				  AND (
-				      s.next_retry_at IS NULL
-				      OR s.next_retry_at <= NOW()
-				      OR ready.reason = 'retry_ready'
-				      OR ready.reason = 'worker_recovered'
-				  )
-				  AND NOT strait_run_retry_blocked(s.run_id)
-				  AND NOT EXISTS (
-				      SELECT 1
-				      FROM job_run_active_claims c
-				      WHERE c.run_id = s.run_id
-				        AND c.ready_generation = s.ready_generation
-				  )
-				FOR UPDATE OF s SKIP LOCKED
-			) s ON true
-			JOIN job_runs jr ON jr.id = s.run_id
-			ORDER BY s.priority DESC, jr.created_at ASC, input.ord
-		),
-		candidates AS (
-			SELECT *
-			FROM raw_candidates
-			ORDER BY claim_priority DESC, claim_created_at ASC, ord
-			LIMIT $3
-		),
-		inserted_claims AS (
-			INSERT INTO job_run_active_claims (
-				run_id,
-				ready_generation,
-				attempt,
-				started_at
-			)
-			SELECT
-				s.run_id,
-				s.ready_generation,
-				COALESCE(candidates.ready_attempt, s.attempt),
-				NOW()
-			FROM job_run_state s
-			JOIN candidates ON candidates.run_id = s.run_id
-			WHERE (
-			      s.status IN ($4, 'delayed')
-			      OR (
-			          s.status = 'paused'
-			          AND candidates.ready_reason = 'paused_resume'
-			      )
-			  )
-			  AND s.ready_generation = candidates.generation
-			  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-			ON CONFLICT (run_id, ready_generation) DO NOTHING
-			RETURNING run_id, ready_generation, attempt, started_at
-		),
-		claimed_state AS (
-			SELECT s.run_id,
-			       candidates.job_id,
-			       candidates.project_id,
-			       $5::text AS status,
-			       i.attempt,
-			       candidates.payload,
-			       candidates.result,
-			       candidates.metadata,
-			       candidates.error,
-			       candidates.error_class,
-			       candidates.triggered_by,
-			       s.scheduled_at,
-			       i.started_at,
-			       CASE WHEN candidates.ready_reason = 'retry_ready' THEN NULL::timestamptz ELSE s.finished_at END AS finished_at,
-			       CASE WHEN candidates.ready_reason = 'retry_ready' THEN NULL::timestamptz ELSE s.heartbeat_at END AS heartbeat_at,
-			       CASE WHEN candidates.ready_reason = 'retry_ready' THEN NULL::timestamptz ELSE s.next_retry_at END AS next_retry_at,
-			       s.expires_at,
-			       candidates.parent_run_id,
-			       candidates.claim_priority AS priority,
-			       candidates.idempotency_key,
-			       candidates.job_version,
-			       candidates.created_at,
-			       candidates.workflow_step_run_id,
-			       candidates.execution_trace,
-			       candidates.debug_mode,
-			       candidates.continuation_of,
-			       candidates.lineage_depth,
-			       candidates.tags,
-			       candidates.job_version_id,
-			       candidates.created_by,
-			       candidates.batch_id,
-			       s.concurrency_key,
-			       s.execution_mode,
-			       candidates.is_rollback,
-			       candidates.replayed_run_id,
-			       candidates.claim_priority,
-			       candidates.claim_created_at,
-			       candidates.ord
-			FROM inserted_claims i
-			JOIN job_run_state s ON s.run_id = i.run_id AND s.ready_generation = i.ready_generation
-			JOIN candidates ON candidates.run_id = i.run_id
-		)
-		SELECT %s
-		FROM claimed_state u
-		ORDER BY u.claim_priority DESC, u.claim_created_at ASC, u.ord`,
-		pgQueClaimDequeueColumns,
-	),
-		req.RunIDs,
-		req.Generations,
-		req.Limit,
-		domain.StatusQueued,
-		domain.StatusExecuting,
-		req.Filter.ExecutionMode,
-		req.Filter.ProjectID,
-		workerArgs.ProjectIDs,
-		workerArgs.QueueNames,
-		workerArgs.EnvironmentIDs,
-	)
+	results := sender.SendBatch(ctx, &batch)
+	parked, stillQueued, err = readParkResults(results)
+	if closeErr := results.Close(); err == nil && closeErr != nil {
+		err = fmt.Errorf("commit: %w", closeErr)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("pgque claim unconstrained runs: %w", err)
+		return 0, nil, fmt.Errorf("pgque park runs: %w", err)
 	}
-	return scanPgQueClaimedRuns(rows, req.Limit, "pgque claim unconstrained")
+	return parked, stillQueued, nil
 }
 
-func (q *PgQueQueue) claimRunsWithConcurrency(ctx context.Context, req pgQueClaimRunRequest) ([]domain.JobRun, error) {
-	workerArgs := req.Filter.workerArgs()
-	rows, err := q.db.Query(ctx, fmt.Sprintf(`
-		WITH input AS (
-			SELECT *
-			FROM unnest($1::text[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
-		),
-		raw_candidates AS (
-			SELECT s.run_id,
-			       input.ord,
-			       input.generation,
-			       s.job_id,
-			       s.project_id,
-			       s.concurrency_key,
-			       s.job_max_concurrency,
-			       s.job_max_concurrency_per_key,
-			       s.ready_attempt,
-			       s.ready_reason,
-			       COALESCE(s.promoted_priority, s.priority) AS claim_priority,
-			       jr.created_at AS claim_created_at,
-			       jr.payload,
-			       jr.result,
-			       jr.metadata,
-			       jr.error,
-			       jr.error_class,
-			       jr.triggered_by,
-			       jr.parent_run_id,
-			       jr.idempotency_key,
-			       jr.job_version,
-			       jr.created_at,
-			       jr.workflow_step_run_id,
-			       jr.execution_trace,
-			       jr.debug_mode,
-			       jr.continuation_of,
-			       jr.lineage_depth,
-			       jr.tags,
-			       jr.job_version_id,
-			       jr.created_by,
-			       jr.batch_id,
-			       jr.is_rollback,
-			       jr.replayed_run_id
-			FROM input
-			JOIN LATERAL (
-				SELECT s.*,
-				       priority.priority AS promoted_priority,
-				       ready.attempt AS ready_attempt,
-				       ready.reason AS ready_reason
-				FROM job_run_state s
-				LEFT JOIN LATERAL (
-				    SELECT e.priority
-				    FROM job_run_priority_events e
-				    WHERE e.run_id = s.run_id
-				    ORDER BY e.id DESC
-				    LIMIT 1
-				) priority ON true
-				LEFT JOIN LATERAL (
-				    SELECT e.attempt, e.reason
-				    FROM job_run_ready_events e
-				    WHERE e.run_id = s.run_id
-				      AND e.ready_generation = s.ready_generation
-				    ORDER BY e.id DESC
-				    LIMIT 1
-				) ready ON true
-				WHERE s.run_id = input.id
-				  AND (
-				      s.status = $4
-				      OR (s.status = 'delayed' AND ready.reason = 'delayed_due')
-				      OR (s.status = 'delayed' AND ready.reason = 'worker_recovered')
-				      OR (s.status = 'paused' AND ready.reason = 'paused_resume')
-				  )
-				  AND s.ready_generation = input.generation
-				  AND s.execution_mode = $6
-				  AND ($7::text = '' OR s.project_id = $7)
-				  AND (
-				      $6 <> 'worker'
-				      OR EXISTS (
-				          SELECT 1
-				          FROM unnest($8::text[], $9::text[], $10::text[]) AS wq(project_id, queue_name, environment_id)
-				          WHERE wq.project_id = s.project_id
-				            AND wq.queue_name = s.queue_name
-				            AND (wq.environment_id = '' OR s.environment_id = wq.environment_id)
-				      )
-				  )
-				  AND COALESCE(s.job_enabled, true) = true
-				  AND COALESCE(s.job_paused, false) = false
-				  AND (
-				      s.scheduled_at IS NULL
-				      OR s.scheduled_at <= NOW()
-				      OR ready.reason = 'worker_recovered'
-				  )
-				  AND (
-				      s.next_retry_at IS NULL
-				      OR s.next_retry_at <= NOW()
-				      OR ready.reason = 'retry_ready'
-				      OR ready.reason = 'worker_recovered'
-				  )
-				  AND NOT strait_run_retry_blocked(s.run_id)
-				  AND NOT EXISTS (
-				      SELECT 1
-				      FROM job_run_active_claims c
-				      WHERE c.run_id = s.run_id
-				        AND c.ready_generation = s.ready_generation
-				  )
-				FOR UPDATE OF s SKIP LOCKED
-			) s ON true
-			JOIN job_runs jr ON jr.id = s.run_id
-			ORDER BY s.priority DESC, jr.created_at ASC, input.ord
-		),
-		limited_jobs AS MATERIALIZED (
-			SELECT DISTINCT raw_candidates.job_id
-			FROM raw_candidates
-			WHERE COALESCE(job_max_concurrency, 0) > 0
-			   OR COALESCE(job_max_concurrency_per_key, 0) > 0
-			ORDER BY raw_candidates.job_id
-		),
-		job_locks AS MATERIALIZED (
-			SELECT pg_advisory_xact_lock(hashtextextended(limited_jobs.job_id, 0)) AS locked
-			FROM limited_jobs
-		),
-		lock_barrier AS MATERIALIZED (
-			SELECT COUNT(*) AS locked_jobs FROM job_locks
-		),
-		active_key_counts AS MATERIALIZED (
-			SELECT
-				active.job_id,
-				COALESCE(active.concurrency_key, '') AS concurrency_key,
-				COUNT(*)::int AS count
-			FROM job_run_state active
-			JOIN limited_jobs limited ON limited.job_id = active.job_id
-			JOIN job_run_active_claims claim
-			  ON claim.run_id = active.run_id
-			 AND claim.ready_generation = active.ready_generation
-			LEFT JOIN job_run_terminal_state terminal ON terminal.run_id = active.run_id
-			CROSS JOIN lock_barrier
-			WHERE (
-			      active.status IN ($4, 'delayed')
-			      OR (
-			          active.status = 'paused'
-			          AND EXISTS (
-			              SELECT 1
-			              FROM job_run_ready_events ready
-			              WHERE ready.run_id = active.run_id
-			                AND ready.ready_generation = active.ready_generation
-			                AND ready.reason = 'paused_resume'
-			          )
-			      )
-			  )
-			  AND terminal.run_id IS NULL
-			GROUP BY active.job_id, COALESCE(active.concurrency_key, '')
-		),
-		active_job_counts AS MATERIALIZED (
-			SELECT active_key_counts.job_id, SUM(active_key_counts.count)::int AS count
-			FROM active_key_counts
-			GROUP BY active_key_counts.job_id
-		),
-		ranked_candidates AS (
-			SELECT raw_candidates.*,
-			       COALESCE(active_job_counts.count, 0) AS active_count,
-			       COALESCE(active_key_counts.count, 0) AS key_active_count,
-			       ROW_NUMBER() OVER (PARTITION BY raw_candidates.job_id ORDER BY claim_priority DESC, claim_created_at ASC, ord) AS job_rank,
-			       ROW_NUMBER() OVER (PARTITION BY raw_candidates.job_id, raw_candidates.concurrency_key ORDER BY claim_priority DESC, claim_created_at ASC, ord) AS key_rank
-			FROM raw_candidates
-			CROSS JOIN lock_barrier
-			LEFT JOIN active_job_counts ON active_job_counts.job_id = raw_candidates.job_id
-			LEFT JOIN active_key_counts
-			  ON active_key_counts.job_id = raw_candidates.job_id
-			 AND active_key_counts.concurrency_key = COALESCE(raw_candidates.concurrency_key, '')
-		),
-		candidates AS (
-			SELECT *
-			FROM ranked_candidates
-			WHERE (COALESCE(job_max_concurrency, 0) <= 0 OR job_rank <= GREATEST(job_max_concurrency - active_count, 0))
-			  AND (
-			      COALESCE(job_max_concurrency_per_key, 0) <= 0
-			      OR concurrency_key = ''
-			      OR key_rank <= GREATEST(job_max_concurrency_per_key - key_active_count, 0)
-			  )
-			ORDER BY claim_priority DESC, claim_created_at ASC, ord
-			LIMIT $3
-		),
-		inserted_claims AS (
-			INSERT INTO job_run_active_claims (
-				run_id,
-				ready_generation,
-				attempt,
-				started_at
-			)
-			SELECT
-				s.run_id,
-				s.ready_generation,
-				COALESCE(candidates.ready_attempt, s.attempt),
-				NOW()
-			FROM job_run_state s
-			JOIN candidates ON candidates.run_id = s.run_id
-			WHERE (
-			      s.status IN ($4, 'delayed')
-			      OR (
-			          s.status = 'paused'
-			          AND candidates.ready_reason = 'paused_resume'
-			      )
-			  )
-			  AND s.ready_generation = candidates.generation
-			  AND NOT EXISTS (SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id)
-			ON CONFLICT (run_id, ready_generation) DO NOTHING
-			RETURNING run_id, ready_generation, attempt, started_at
-		),
-		claimed_state AS (
-			SELECT s.run_id,
-			       candidates.job_id,
-			       candidates.project_id,
-			       $5::text AS status,
-			       i.attempt,
-			       candidates.payload,
-			       candidates.result,
-			       candidates.metadata,
-			       candidates.error,
-			       candidates.error_class,
-			       candidates.triggered_by,
-			       s.scheduled_at,
-			       i.started_at,
-			       CASE WHEN candidates.ready_reason = 'retry_ready' THEN NULL::timestamptz ELSE s.finished_at END AS finished_at,
-			       CASE WHEN candidates.ready_reason = 'retry_ready' THEN NULL::timestamptz ELSE s.heartbeat_at END AS heartbeat_at,
-			       CASE WHEN candidates.ready_reason = 'retry_ready' THEN NULL::timestamptz ELSE s.next_retry_at END AS next_retry_at,
-			       s.expires_at,
-			       candidates.parent_run_id,
-			       candidates.claim_priority AS priority,
-			       candidates.idempotency_key,
-			       candidates.job_version,
-			       candidates.created_at,
-			       candidates.workflow_step_run_id,
-			       candidates.execution_trace,
-			       candidates.debug_mode,
-			       candidates.continuation_of,
-			       candidates.lineage_depth,
-			       candidates.tags,
-			       candidates.job_version_id,
-			       candidates.created_by,
-			       candidates.batch_id,
-			       s.concurrency_key,
-			       s.execution_mode,
-			       candidates.is_rollback,
-			       candidates.replayed_run_id,
-			       candidates.claim_priority,
-			       candidates.claim_created_at,
-			       candidates.ord
-			FROM inserted_claims i
-			JOIN job_run_state s ON s.run_id = i.run_id AND s.ready_generation = i.ready_generation
-			JOIN candidates ON candidates.run_id = i.run_id
-		)
-		SELECT %s
-		FROM claimed_state u
-		ORDER BY u.claim_priority DESC, u.claim_created_at ASC, u.ord`,
-		pgQueClaimDequeueColumns,
-	),
-		req.RunIDs,
-		req.Generations,
-		req.Limit,
-		domain.StatusQueued,
-		domain.StatusExecuting,
-		req.Filter.ExecutionMode,
-		req.Filter.ProjectID,
-		workerArgs.ProjectIDs,
-		workerArgs.QueueNames,
-		workerArgs.EnvironmentIDs,
-	)
+func readClaimResults(results pgx.BatchResults, limit int) ([]domain.JobRun, map[string]queuedRun, error) {
+	if _, err := results.Exec(); err != nil {
+		return nil, nil, fmt.Errorf("lock limited jobs: %w", err)
+	}
+
+	claimed, err := readClaimedRuns(results, limit)
 	if err != nil {
-		return nil, fmt.Errorf("pgque claim runs: %w", err)
+		return nil, nil, err
 	}
-	return scanPgQueClaimedRuns(rows, req.Limit, "pgque claim")
+
+	queued, err := readQueuedRuns(results)
+	if err != nil {
+		return nil, nil, err
+	}
+	return claimed, queued, nil
 }
 
-func scanPgQueClaimedRuns(rows pgx.Rows, limit int, label string) ([]domain.JobRun, error) {
+func readParkResults(results pgx.BatchResults) (parked int64, queued map[string]queuedRun, err error) {
+	if _, err := results.Exec(); err != nil {
+		return 0, nil, fmt.Errorf("lock limited jobs: %w", err)
+	}
+	if _, err := results.Exec(); err != nil {
+		return 0, nil, fmt.Errorf("lock parking jobs: %w", err)
+	}
+	tag, err := results.Exec()
+	if err != nil {
+		return 0, nil, fmt.Errorf("park: %w", err)
+	}
+
+	queued, err = readQueuedRuns(results)
+	if err != nil {
+		return 0, nil, err
+	}
+	return tag.RowsAffected(), queued, nil
+}
+
+func readClaimedRuns(results pgx.BatchResults, limit int) ([]domain.JobRun, error) {
+	rows, err := results.Query()
+	if err != nil {
+		return nil, fmt.Errorf("claim: %w", err)
+	}
 	defer rows.Close()
-
-	runs := make([]domain.JobRun, 0, limit)
+	claimed := make([]domain.JobRun, 0, limit)
 	for rows.Next() {
-		run, err := dbscan.ScanRun(rows)
+		run, err := dbscan.ScanQueueClaimedRun(rows)
 		if err != nil {
-			return nil, fmt.Errorf("%s scan: %w", label, err)
+			return nil, fmt.Errorf("claim scan: %w", err)
 		}
-		runs = append(runs, *run)
+		claimed = append(claimed, *run)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s rows: %w", label, err)
+		return nil, fmt.Errorf("claim rows: %w", err)
 	}
-	return runs, nil
+	return claimed, nil
+}
+
+func readQueuedRuns(results pgx.BatchResults) (map[string]queuedRun, error) {
+	rows, err := results.Query()
+	if err != nil {
+		return nil, fmt.Errorf("queued runs: %w", err)
+	}
+	defer rows.Close()
+	queued := map[string]queuedRun{}
+	for rows.Next() {
+		var runID string
+		var run queuedRun
+		if err := rows.Scan(&runID, &run.Generation, &run.ProjectID, &run.CanBlock); err != nil {
+			return nil, fmt.Errorf("queued runs scan: %w", err)
+		}
+		queued[runID] = run
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("queued runs rows: %w", err)
+	}
+	return queued, nil
+}
+
+// waitingCandidates keeps the events of runs that are still queued at the
+// generation the event names, one per run.
+func waitingCandidates(candidates []pgQueCandidate, claimed []domain.JobRun, queued map[string]queuedRun) []pgQueCandidate {
+	taken := make(map[string]struct{}, len(claimed))
+	for i := range claimed {
+		taken[claimed[i].ID] = struct{}{}
+	}
+	var waiting []pgQueCandidate
+	for _, candidate := range candidates {
+		runID := candidate.Event.RunID
+		if _, ok := taken[runID]; ok {
+			continue
+		}
+		run, ok := queued[runID]
+		if !ok || run.Generation != candidate.Event.Generation {
+			continue
+		}
+		taken[runID] = struct{}{}
+		candidate.projectID = run.ProjectID
+		waiting = append(waiting, candidate)
+	}
+	return waiting
 }

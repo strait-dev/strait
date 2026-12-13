@@ -140,8 +140,8 @@
           },
           {
             "refId": "B",
-            "expr": "max by (slot) (strait_db_oldest_slot_lag_bytes)",
-            "legendFormat": "{{slot}} lag",
+            "expr": "max(strait_db_oldest_slot_lag_bytes)",
+            "legendFormat": "oldest slot lag",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -189,8 +189,8 @@
           },
           {
             "refId": "C",
-            "expr": "sum by (reason) (rate(strait_clickhouse_flush_failures_total[$interval]))",
-            "legendFormat": "flush failed {{reason}}",
+            "expr": "sum(rate(strait_clickhouse_flush_failures_total[$interval]))",
+            "legendFormat": "flush failed",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -220,8 +220,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (backend, reason) (rate(strait_pubsub_publish_errors_total[$interval]))",
-            "legendFormat": "pubsub {{backend}} {{reason}}",
+            "expr": "sum(rate(strait_events_outbox_sink_errors_total{sink=\"realtime\"}[$interval]))",
+            "legendFormat": "pubsub errors",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -229,8 +229,8 @@
           },
           {
             "refId": "B",
-            "expr": "sum by (channel_type, outcome) (rate(strait_notification_deliveries_total[$interval]))",
-            "legendFormat": "notification {{channel_type}} {{outcome}}",
+            "expr": "sum by (status) (rate(strait_notification_deliveries_total[$interval]))",
+            "legendFormat": "notification {{status}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -238,8 +238,8 @@
           },
           {
             "refId": "C",
-            "expr": "sum by (destination, outcome) (rate(strait_log_drain_events_total[$interval]))",
-            "legendFormat": "log drain {{destination}} {{outcome}}",
+            "expr": "sum by (status) (rate(strait_log_drain_events_total[$interval]))",
+            "legendFormat": "log drain {{status}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

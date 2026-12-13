@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/store"
 )
 
 func requireEncryptedSecretPlaintext(t *testing.T, enc Encryptor, encrypted, want string) {
@@ -129,7 +130,7 @@ func TestHandleUpdateJob_WebhookSecretAliasApplied(t *testing.T) {
 				Queue:                 "default",
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			cp := *job
 			captured = &cp
 			return nil
@@ -168,7 +169,7 @@ func TestHandleUpdateJob_EndpointSigningSecretFieldApplied(t *testing.T) {
 				Queue:                 "default",
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			cp := *job
 			captured = &cp
 			return nil
@@ -205,7 +206,7 @@ func TestHandleUpdateJob_WebhookSecretWinsOverEndpointSigningSecret(t *testing.T
 				Queue:         "default",
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, job *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, job *domain.Job) error {
 			cp := *job
 			captured = &cp
 			return nil
@@ -231,7 +232,7 @@ func TestHandleUpdateJob_WebhookSecretWinsOverEndpointSigningSecret(t *testing.T
 	requireEncryptedSecretPlaintext(t, enc, captured.EndpointSigningSecret, webhookSecret)
 }
 
-func TestHandleUpdateJob_AuditDetailsDoNotLeakSigningSecrets(t *testing.T) {
+func TestHandleUpdateJob_AuditDetailsDoNotLeakSigningSecrets_PROJ077(t *testing.T) {
 	t.Parallel()
 
 	var capturedAudit *domain.AuditEvent
@@ -246,14 +247,14 @@ func TestHandleUpdateJob_AuditDetailsDoNotLeakSigningSecrets(t *testing.T) {
 				Queue:         "default",
 			}, nil
 		},
-		UpdateJobFunc: func(_ context.Context, _ *domain.Job) error {
+		UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			clone := *ev
 			capturedAudit = &clone
 			return nil
-		},
+		}),
 	}
 
 	enc := &mockEncryptor{}

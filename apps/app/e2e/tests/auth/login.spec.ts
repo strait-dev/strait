@@ -47,6 +47,7 @@ test.describe("Login", () => {
 
   test("valid email and password keep sign in enabled", async ({ page }) => {
     await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await waitForClientRouter(page);
     await page.locator("#email").fill("e2e-owner@example.com");
     await page.locator("#password").fill("dogfood-local-password");
 

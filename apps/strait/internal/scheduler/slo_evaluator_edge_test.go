@@ -3,16 +3,16 @@ package scheduler
 import (
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Error budget mathematical properties.
 
-func TestCalculateErrorBudget_SuccessRate_FullBudget(t *testing.T) {
+func TestCalculateErrorBudget_SuccessRate_FullBudget_INS055(t *testing.T) {
 	t.Parallel()
 	// 100% success with 99% target = full budget (only 1% allowed to fail, none failed).
 	budget := CalculateErrorBudget(1.0, 0.99, domain.SLOMetricSuccessRate)
@@ -55,7 +55,7 @@ func TestCalculateErrorBudget_SuccessRate_BetterThanTarget(t *testing.T) {
 	assert.GreaterOrEqual(t, budget, 0.95)
 }
 
-func TestCalculateErrorBudget_Latency_WellUnderTarget(t *testing.T) {
+func TestCalculateErrorBudget_Latency_WellUnderTarget_INS056(t *testing.T) {
 	t.Parallel()
 	// P95 = 0.1s vs target 1.0s = 90% budget remaining.
 	budget := CalculateErrorBudget(0.1, 1.0, domain.SLOMetricP95LatencySecs)
@@ -91,7 +91,7 @@ func TestCalculateErrorBudget_Latency_ZeroLatency(t *testing.T) {
 
 // Budget always in [0, 1] with extreme inputs.
 
-func TestCalculateErrorBudget_ExtremeInputs(t *testing.T) {
+func TestCalculateErrorBudget_ExtremeInputs_INS057(t *testing.T) {
 	t.Parallel()
 	extremes := []struct {
 		name    string
@@ -121,7 +121,7 @@ func TestCalculateErrorBudget_ExtremeInputs(t *testing.T) {
 
 // metricValue edge cases.
 
-func TestMetricValue_NilStats(t *testing.T) {
+func TestMetricValue_NilStats_INS058(t *testing.T) {
 	t.Parallel()
 	// This shouldn't be called with nil, but verify no panic.
 	defer func() {
@@ -181,11 +181,9 @@ func TestJobSLOStatus_WithEvaluation(t *testing.T) {
 	cv := 0.95
 	br := 0.8
 	status := domain.JobSLOStatus{
-		JobSLO: domain.JobSLO{
-			ID:     "slo-1",
-			Metric: domain.SLOMetricSuccessRate,
-			Target: 0.99,
-		},
+		ID:              "slo-1",
+		Metric:          domain.SLOMetricSuccessRate,
+		Target:          0.99,
 		CurrentValue:    &cv,
 		BudgetRemaining: &br,
 	}
@@ -200,11 +198,9 @@ func TestJobSLOStatus_WithEvaluation(t *testing.T) {
 func TestJobSLOStatus_WithoutEvaluation(t *testing.T) {
 	t.Parallel()
 	status := domain.JobSLOStatus{
-		JobSLO: domain.JobSLO{
-			ID:     "slo-1",
-			Metric: domain.SLOMetricSuccessRate,
-			Target: 0.99,
-		},
+		ID:     "slo-1",
+		Metric: domain.SLOMetricSuccessRate,
+		Target: 0.99,
 	}
 	assert.Nil(t, status.CurrentValue)
 	assert.Nil(t, status.BudgetRemaining)

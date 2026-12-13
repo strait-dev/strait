@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -8,11 +9,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
-
-	"github.com/stretchr/testify/require"
 )
 
 func newChunkStreamServer(t *testing.T, ms *APIStoreMock, pub *mockPublisher, maxPerProject int64) *Server {
@@ -29,13 +30,12 @@ func newChunkStreamServer(t *testing.T, ms *APIStoreMock, pub *mockPublisher, ma
 		p = pub
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  p,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: p,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -44,7 +44,7 @@ func executingRunStore() *APIStoreMock {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -95,9 +95,7 @@ func TestChunkStreamReleasesOnHandlerReturn(t *testing.T) {
 		w.Code,
 	)
 
-	counter := srv.projectSSECounter("proj-1")
-	require.EqualValues(t, 0, counter.
-		Load())
+	require.Empty(t, srv.sseConns.byProject)
 	require.True(
 		t, srv.acquireSSEConn(
 			"proj-1"))
@@ -129,7 +127,5 @@ func TestChunkStreamReleasesOnEarlyError(t *testing.T) {
 	require.EqualValues(t, 1, subscribeCalls.
 		Load())
 
-	counter := srv.projectSSECounter("proj-1")
-	require.EqualValues(t, 0, counter.
-		Load())
+	require.Empty(t, srv.sseConns.byProject)
 }

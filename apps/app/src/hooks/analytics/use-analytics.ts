@@ -3,16 +3,12 @@ import { usePostHog } from "@/components/providers/posthog-provider";
 import {
   AUTH_EVENTS,
   type AuthEventProperties,
-  BILLING_EVENTS,
-  type BillingEventProperties,
   NAVIGATION_EVENTS,
   type NavigationEventProperties,
   ONBOARDING_EVENTS,
   type OnboardingEventProperties,
   PRODUCT_EVENTS,
   type ProductEventProperties,
-  SUBSCRIPTION_EVENTS,
-  type SubscriptionEventProperties,
   TEAM_EVENTS,
   type TeamEventProperties,
 } from "@/hooks/analytics/events";
@@ -24,8 +20,6 @@ type IdentifyUserOptions = {
   name?: string | null;
   organizationId?: string | null;
   organizationName?: string | null;
-  plan?: string;
-  isTrialing?: boolean;
 };
 
 export const useAnalytics = () => {
@@ -39,8 +33,6 @@ export const useAnalytics = () => {
       name,
       organizationId,
       organizationName,
-      plan,
-      isTrialing,
     }: IdentifyUserOptions) => {
       if (!(posthog && userId)) {
         return;
@@ -53,15 +45,12 @@ export const useAnalytics = () => {
       posthog.identify(userId, {
         email,
         name: name || undefined,
-        plan: plan || "none",
-        is_trialing: isTrialing,
         organization_id: organizationId || undefined,
       });
 
       if (organizationId) {
         posthog.group("organization", organizationId, {
           name: organizationName || undefined,
-          plan: plan || "none",
         });
       }
 
@@ -74,8 +63,6 @@ export const useAnalytics = () => {
     (
       session: Session,
       options?: {
-        plan?: string;
-        isTrialing?: boolean;
         organizationName?: string;
       }
     ) => {
@@ -89,8 +76,6 @@ export const useAnalytics = () => {
         name: session.user.name,
         organizationId: session.user.defaultOrganizationId,
         organizationName: options?.organizationName,
-        plan: options?.plan,
-        isTrialing: options?.isTrialing,
       });
     },
     [identifyUser]
@@ -126,19 +111,6 @@ export const useAnalytics = () => {
         return;
       }
       posthog.capture(ONBOARDING_EVENTS[event], properties);
-    },
-    [posthog]
-  );
-
-  const trackSubscription = useCallback(
-    <E extends keyof typeof SUBSCRIPTION_EVENTS>(
-      event: E,
-      properties?: SubscriptionEventProperties[E]
-    ) => {
-      if (!posthog) {
-        return;
-      }
-      posthog.capture(SUBSCRIPTION_EVENTS[event], properties);
     },
     [posthog]
   );
@@ -182,30 +154,15 @@ export const useAnalytics = () => {
     [posthog]
   );
 
-  const trackBilling = useCallback(
-    <E extends keyof typeof BILLING_EVENTS>(
-      event: E,
-      properties?: BillingEventProperties[E]
-    ) => {
-      if (!posthog) {
-        return;
-      }
-      posthog.capture(BILLING_EVENTS[event], properties);
-    },
-    [posthog]
-  );
-
   return {
     identifyUser,
     identifyFromSession,
     resetUser,
     trackAuth,
     trackOnboarding,
-    trackSubscription,
     trackProduct,
     trackTeam,
     trackNavigation,
-    trackBilling,
     posthog,
   };
 };

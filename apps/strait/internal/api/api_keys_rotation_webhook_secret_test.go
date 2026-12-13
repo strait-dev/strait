@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 type roundTripEncryptor struct{}
@@ -47,7 +47,7 @@ func newAPIKeyRotationWebhookTestServer(t *testing.T, enc Encryptor) (*Server, *
 
 	var captured domain.APIKey
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{ProjectID: "proj-1", MaxKeyLifetimeDays: 365}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -69,20 +69,19 @@ func newAPIKeyRotationWebhookTestServer(t *testing.T, enc Encryptor) (*Server, *
 		Queue:     &mockQueue{},
 		PubSub:    &mockPublisher{},
 		Encryptor: enc,
-		Edition:   domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv, &captured
 }
 
-func TestCreateAPIKey_RotationWebhookSecret_ReturnedOnce(t *testing.T) {
+func TestCreateAPIKey_RotationWebhookSecret_ReturnedOnce_ACC052(t *testing.T) {
 	t.Parallel()
 
 	enc := roundTripEncryptor{}
 	srv, captured := newAPIKeyRotationWebhookTestServer(t, enc)
 
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_interval_days":30,"rotation_webhook_url":"https://example.com/hook"}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -128,7 +127,7 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 
 	auditCh := make(chan *domain.AuditEvent, 1)
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{ProjectID: "proj-1", MaxKeyLifetimeDays: 365}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -136,12 +135,12 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 			key.CreatedAt = time.Now()
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			if ev.Action == domain.AuditActionAPIKeyCreated {
 				auditCh <- ev
 			}
 			return nil
-		},
+		}),
 	}
 
 	cfg := &config.Config{
@@ -156,14 +155,12 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 		Queue:     &mockQueue{},
 		PubSub:    &mockPublisher{},
 		Encryptor: roundTripEncryptor{},
-		Edition:   domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
+	closeOnCleanup(t, srv)
 
 	rawURL := "https://localhost/rotate/super-secret-path?token=opaque-shared-secret"
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_interval_days":30,"rotation_webhook_url":"` + rawURL + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -195,13 +192,13 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 	))
 }
 
-func TestCreateAPIKey_RotationIntervalRequiresWebhookURL(t *testing.T) {
+func TestCreateAPIKey_RotationIntervalRequiresWebhookURL_ACC051(t *testing.T) {
 	t.Parallel()
 
 	srv, _ := newAPIKeyRotationWebhookTestServer(t, roundTripEncryptor{})
 
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_interval_days":30}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -217,7 +214,7 @@ func TestCreateAPIKey_NoRotationWebhookURL_NoSecret(t *testing.T) {
 	srv, captured := newAPIKeyRotationWebhookTestServer(t, roundTripEncryptor{})
 
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -242,7 +239,7 @@ func TestCreateAPIKey_RotationWebhookURL_RequiresEncryptor(t *testing.T) {
 	srv, _ := newAPIKeyRotationWebhookTestServer(t, nil)
 
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_webhook_url":"https://example.com/hook"}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -253,7 +250,7 @@ func TestCreateAPIKey_RotationWebhookURL_RequiresEncryptor(t *testing.T) {
 	)
 }
 
-func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs(t *testing.T) {
+func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs_ACC053(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -269,7 +266,7 @@ func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs(t *testing.T
 
 			var createCalled bool
 			ms := &APIStoreMock{
-				GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+				GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 					return &store.ProjectQuota{ProjectID: "proj-1", MaxKeyLifetimeDays: 365}, nil
 				},
 				CreateAPIKeyFunc: func(_ context.Context, _ *domain.APIKey) error {
@@ -287,12 +284,11 @@ func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs(t *testing.T
 				Queue:     &mockQueue{},
 				PubSub:    &mockPublisher{},
 				Encryptor: roundTripEncryptor{},
-				Edition:   domain.EditionCloud,
 			})
-			t.Cleanup(srv.Close)
+			closeOnCleanup(t, srv)
 
 			body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_webhook_url":"` + tc.url + `"}`
-			req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-Internal-Secret", "test-secret-value")
 			w := httptest.NewRecorder()
@@ -313,7 +309,7 @@ func TestRotateAPIKey_PreservesRotationWebhookSecret(t *testing.T) {
 	oldSecret := []byte{0x55, 0x01, 0x02, 0x03}
 	var created domain.APIKey
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			require.Equal(t, "key-old",
 				id)
 
@@ -344,6 +340,7 @@ func TestRotateAPIKey_PreservesRotationWebhookSecret(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	_, err := srv.handleRotateAPIKey(ctx, &RotateAPIKeyInput{KeyID: "key-old"})
 	require.NoError(t, err)

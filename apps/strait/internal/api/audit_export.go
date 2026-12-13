@@ -8,7 +8,6 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -18,23 +17,24 @@ import (
 	"time"
 	"unicode"
 
-	"strait/internal/billing"
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/crypto/hkdf"
+
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
 )
 
 const maxExportWindow = 90 * 24 * time.Hour
 
 // defaultMaxExportRows is the fallback row cap used when neither a
-// per-project override (project_quotas.audit_export_row_cap) nor a
+// per-project override (project_settings.audit_export_row_cap) nor a
 // server default (config.AuditExportRowCapDefault) is configured. If
 // the stream hits the effective cap, the JSON/CSV/NDJSON writer emits
-// a trailing {"_capped": true, "exported": N} marker and terminates
-// cleanly. The caller can paginate with from/to.
+// a trailing marker with the number exported and the cursor of the next
+// page, and terminates cleanly.
 //
 // Tests that need a smaller cap should set config.AuditExportRowCapDefault
 // on the server config rather than overriding this constant.
@@ -44,7 +44,7 @@ const defaultMaxExportRows int64 = 1_000_000
 // precedence is per-project override > configured default > package
 // default. 0 at any level means "fall through to the next tier".
 func (s *Server) resolveExportRowCap(ctx context.Context, projectID string) int64 {
-	if rowCap, err := s.store.GetAuditExportRowCap(ctx, projectID); err == nil && rowCap > 0 {
+	if rowCap, err := s.auditStore().GetAuditExportRowCap(ctx, projectID); err == nil && rowCap > 0 {
 		return rowCap
 	}
 	if s.config != nil && s.config.AuditExportRowCapDefault > 0 {
@@ -54,7 +54,7 @@ func (s *Server) resolveExportRowCap(ctx context.Context, projectID string) int6
 }
 
 // maxExportsPerProjectPerHour caps how many exports a single project
-// can issue per hour. This is a DoS + data-leak rate limit — a
+// can issue per hour. This is a DoS + data-leak rate limit: a
 // compromised key with audit:export scope is bounded by this budget.
 const maxExportsPerProjectPerHour = 10
 
@@ -64,6 +64,7 @@ type ExportAuditEventsInput struct {
 	Format       string `query:"format"`
 	ActorID      string `query:"actor_id"`
 	ResourceType string `query:"resource_type"`
+	Cursor       string `query:"cursor" doc:"The next value of a capped export, to continue it"`
 }
 
 // ExportAuditEventsOutput uses any Body because the handler streams raw CSV/NDJSON/JSON
@@ -72,6 +73,7 @@ type ExportAuditEventsOutput struct {
 	Body any
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Access, rate limit and signing checks of the audit export stay in one place.
 func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAuditEventsInput) (*ExportAuditEventsOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
@@ -81,23 +83,19 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 		return nil, huma.Error403Forbidden("audit export requires a project-wide key")
 	}
 
-	if err := s.checkFeatureAllowed(ctx, projectID, billing.FeatureAuditLogs, "Audit logs"); err != nil {
-		return nil, err
-	}
-
 	// Rate limit: 10 exports per project per hour. Protects against a
 	// compromised key with audit:export scope exfiltrating the log.
 	// Uses AllowStrict (fail-closed): if Redis is down, deny the request
 	// rather than silently pass it through. A downed rate-limit service
 	// must not open the door for a compromised key to bulk-export the log.
 	if s.rateLimiter == nil {
-		slog.Error("audit export rate limiter is not configured; denying request", "project_id", projectID)
+		slog.Error("audit export rate limiter is not configured; denying request", fieldProjectID, projectID)
 		return nil, huma.Error503ServiceUnavailable("rate limit service unavailable, please retry")
 	}
-	rlKey := fmt.Sprintf("audit_export:%s", projectID)
+	rlKey := "audit_export:" + projectID
 	result, rlErr := s.rateLimiter.AllowStrict(ctx, rlKey, maxExportsPerProjectPerHour, time.Hour)
 	if rlErr != nil {
-		slog.Error("audit export rate limit check failed, denying request", "project_id", projectID, "error", rlErr)
+		slog.Error("audit export rate limit check failed, denying request", fieldProjectID, projectID, fieldError, rlErr)
 		return nil, huma.Error503ServiceUnavailable("rate limit service unavailable, please retry")
 	}
 	if !result.Allowed {
@@ -128,6 +126,11 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 	if err != nil {
 		return nil, err
 	}
+	if input.Cursor != "" {
+		if err := record.ParseCursor(input.Cursor); err != nil {
+			return nil, huma.Error400BadRequest("cursor must be the next value of an earlier export")
+		}
+	}
 
 	w := responseWriterFromContext(ctx)
 	r := requestFromContext(ctx)
@@ -135,101 +138,104 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 		return nil, huma.Error500InternalServerError("internal error")
 	}
 
-	actorID := input.ActorID
-	resourceType := input.ResourceType
 	auditDetails := map[string]any{
-		"from":                 input.From,
+		fieldFrom:              input.From,
 		"to":                   input.To,
-		"format":               format,
+		fieldFormat:            format,
 		"filter_actor":         input.ActorID,
 		"filter_resource_type": input.ResourceType,
+		"cursor":               input.Cursor,
 	}
 	if err := s.createRequiredAuditEvent(ctx, domain.AuditActionAuditExported, "audit", projectID, auditDetails); err != nil {
-		slog.Warn("failed to create required audit export event", "project_id", projectID, "error", err)
+		slog.Warn("failed to create required audit export event", fieldProjectID, projectID, fieldError, err)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "required_write_failed")))
+				metric.WithAttributes(attribute.String(fieldReason, "required_write_failed")))
 		}
-		return nil, huma.Error500InternalServerError("failed to record audit export")
+		return nil, internalError("failed to record audit export", err)
 	}
 
 	// Derive HMAC signing key if configured. InternalSecret (INTERNAL_SECRET)
 	// is the correct source key: it is the platform auth key, which is the
 	// appropriate material for signing audit exports. SecretEncryptionKey is
 	// the envelope encryption key for secrets storage and must not be used
-	// here — using the wrong key would tie export integrity to a key intended
+	// here: using the wrong key would tie export integrity to a key intended
 	// for a different purpose.
 	var mac hash.Hash
 	signingEnabled := s.config.InternalSecret != ""
 	if signingEnabled {
 		signingKey, keyErr := deriveAuditSigningKey([]byte(s.config.InternalSecret))
 		if keyErr != nil {
-			return nil, huma.Error500InternalServerError("internal error")
+			return nil, internalError("internal error", keyErr)
 		}
 		mac = hmac.New(sha256.New, signingKey)
 	}
 
 	rowCap := s.resolveExportRowCap(ctx, projectID)
+	page := record.ExportRequest{
+		ActorID:      input.ActorID,
+		ResourceType: input.ResourceType,
+		From:         from,
+		To:           to,
+		Cursor:       input.Cursor,
+		Limit:        rowCap,
+	}
 
 	if signingEnabled {
 		// Buffer signed exports so the HMAC is delivered as a normal response
-		// header. HTTP trailers — the only standards-compliant way to sign a
-		// streamed body — are silently dropped by buffering reverse proxies
+		// header. HTTP trailers, the only standards-compliant way to sign a
+		// streamed body, are silently dropped by buffering reverse proxies
 		// (nginx proxy_buffering on, ALB, CloudFront), which would strip the
 		// integrity signature. This endpoint is admin-only and rate limited, and
 		// exports are bounded by the row cap and 90-day window, so buffering is
 		// acceptable; it also lets a mid-stream failure surface as a real 500
 		// instead of a truncated, wrongly-signed body.
 		var buf bytes.Buffer
-		exported, capped, err := s.streamAuditByFormat(ctx, format, io.MultiWriter(&buf, mac), nil, false, projectID, actorID, resourceType, from, to, rowCap)
+		written, err := s.streamAuditByFormat(ctx, format, io.MultiWriter(&buf, mac), nil, false, projectID, page)
 		if err != nil {
-			slog.Warn("audit export generation error",
-				"err", err, "project_id", projectID, "format", format,
-				"rows_written", exported, "capped", capped)
-			return nil, huma.Error500InternalServerError("failed to generate audit export")
+			return nil, internalError("failed to generate audit export", fmt.Errorf("format %v after %d rows: %w", format, written.Count, err))
 		}
-		sig := hex.EncodeToString(mac.Sum(nil))
-		w.Header().Set("X-Audit-Signature", fmt.Sprintf("sha256=%s", sig))
+		sig := hex.EncodeToString(mac.Sum(nil)) //nolint:nilaway // mac is set whenever signingEnabled is true
+		w.Header().Set("X-Audit-Signature", "sha256="+sig)
 		setExportFormatHeaders(w, format)
 		if _, werr := w.Write(buf.Bytes()); werr != nil {
-			slog.Warn("audit export write error", "err", werr, "project_id", projectID)
+			slog.Warn("audit export write error", "err", werr, fieldProjectID, projectID)
 		}
-		s.emitExportCappedIfNeeded(ctx, capped, projectID, exported, rowCap)
-		return nil, nil
+		s.emitExportCappedIfNeeded(ctx, written, projectID, rowCap)
+		return noBody[ExportAuditEventsOutput]()
 	}
 
 	// Unsigned exports stream directly: there is no integrity header to deliver,
 	// so incremental flushing and lower memory use win.
 	setExportFormatHeaders(w, format)
 	flusher, canFlush := w.(http.Flusher)
-	exported, capped, err := s.streamAuditByFormat(ctx, format, w, flusher, canFlush, projectID, actorID, resourceType, from, to, rowCap)
+	written, err := s.streamAuditByFormat(ctx, format, w, flusher, canFlush, projectID, page)
 	if err != nil {
 		// Headers already sent; we cannot surface a new status code. Log with
 		// enough context to correlate a truncated payload report with the
 		// server-side failure.
 		slog.Warn("audit export stream error after headers",
-			"err", err, "project_id", projectID, "format", format,
-			"rows_written", exported, "capped", capped)
+			"err", err, fieldProjectID, projectID, fieldFormat, format,
+			"rows_written", written.Count)
 	}
-	s.emitExportCappedIfNeeded(ctx, capped, projectID, exported, rowCap)
+	s.emitExportCappedIfNeeded(ctx, written, projectID, rowCap)
 
 	// Return nil to signal that the response was already written.
-	return nil, nil
+	return noBody[ExportAuditEventsOutput]()
 }
 
 // emitExportCappedIfNeeded records the audit-export-capped event and metric when
 // an export hit the row cap.
-func (s *Server) emitExportCappedIfNeeded(ctx context.Context, capped bool, projectID string, exported int, rowCap int64) {
-	if !capped {
+func (s *Server) emitExportCappedIfNeeded(ctx context.Context, page record.ExportPage, projectID string, rowCap int64) {
+	if page.Next == "" {
 		return
 	}
 	s.emitAuditEvent(context.WithoutCancel(ctx), domain.AuditActionAuditExportCapped, "audit", projectID, map[string]any{
-		"exported": exported,
+		"exported": page.Count,
 		"cap":      rowCap,
 	})
 	if s.metrics != nil && s.metrics.AuditEventsExportCapped != nil {
-		s.metrics.AuditEventsExportCapped.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("project_id", projectID)))
+		s.metrics.AuditEventsExportCapped.Add(ctx, 1)
 	}
 }
 
@@ -237,37 +243,42 @@ func (s *Server) emitExportCappedIfNeeded(ctx context.Context, capped bool, proj
 // for the chosen export format.
 func setExportFormatHeaders(w http.ResponseWriter, format string) {
 	switch format {
-	case "csv":
+	case wordCSV:
 		w.Header().Set("Content-Type", "text/csv")
 		w.Header().Set("Content-Disposition", "attachment; filename=audit-events.csv")
-	case "ndjson":
+	case wordNDJSON:
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Content-Disposition", "attachment; filename=audit-events.ndjson")
 	default:
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", mediaTypeJSON)
 		w.Header().Set("Content-Disposition", "attachment; filename=audit-events.json")
 	}
 }
 
 // streamAuditByFormat dispatches to the correct per-format streaming writer.
-func (s *Server) streamAuditByFormat(ctx context.Context, format string, out io.Writer, flusher http.Flusher, canFlush bool, projectID, actorID, resourceType string, from, to time.Time, rowCap int64) (int, bool, error) {
+func (s *Server) streamAuditByFormat(ctx context.Context, format string, out io.Writer, flusher http.Flusher, canFlush bool, projectID string, page record.ExportRequest) (record.ExportPage, error) {
 	switch format {
-	case "csv":
-		return s.streamAuditCSV(ctx, out, flusher, canFlush, projectID, actorID, resourceType, from, to, rowCap)
-	case "ndjson":
-		return s.streamAuditNDJSON(ctx, out, flusher, canFlush, projectID, actorID, resourceType, from, to, rowCap)
+	case wordCSV:
+		return s.streamAuditCSV(ctx, out, flusher, canFlush, projectID, page)
+	case wordNDJSON:
+		return s.streamAuditNDJSON(ctx, out, flusher, canFlush, projectID, page)
 	default:
-		return s.streamAuditJSON(ctx, out, flusher, canFlush, projectID, actorID, resourceType, from, to, rowCap)
+		return s.streamAuditJSON(ctx, out, flusher, canFlush, projectID, page)
 	}
 }
 
-// errExportCapReached is a sentinel used internally to stop the store
-// stream once maxExportRows have been written.
-var errExportCapReached = fmt.Errorf("audit export row cap reached")
+// exportRecord reads one page of the project's Record.
+func (s *Server) exportRecord(ctx context.Context, projectID string, page record.ExportRequest, fn func(*domain.AuditEvent) error) (record.ExportPage, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return record.ExportPage{}, err
+	}
+	return record.New(s.auditStore()).Export(ctx, scope, page, fn)
+}
 
 // exportFlushInterval controls how often streaming exports call
 // http.Flusher.Flush(). Flushing on every row keeps the client's first-
-// byte latency low but pays a syscall per row — at 1M rows that is
+// byte latency low but pays a syscall per row; at 1M rows that is
 // 1M Write() + 1M Flush() round trips against the TCP stack with no
 // batching benefit. The interval strikes a balance: the client sees
 // the first batch immediately and then fresh data at most
@@ -275,37 +286,16 @@ var errExportCapReached = fmt.Errorf("audit export row cap reached")
 // socket writes.
 const exportFlushInterval = 1000
 
-func (s *Server) streamAuditCSV(ctx context.Context, w io.Writer, flusher http.Flusher, canFlush bool, projectID, actorID, resourceType string, from, to time.Time, rowCap int64) (int, bool, error) {
+func (s *Server) streamAuditCSV(ctx context.Context, w io.Writer, flusher http.Flusher, canFlush bool, projectID string, page record.ExportRequest) (record.ExportPage, error) {
 	cw := csv.NewWriter(w)
-	header := []string{"id", "project_id", "actor_id", "actor_type", "action", "resource_type", "resource_id", "details", "created_at", "remote_ip", "user_agent", "request_id", "trace_id", "schema_version"}
+	header := []string{"id", fieldProjectID, "actor_id", "actor_type", "action", fieldResourceType, "resource_id", "details", fieldCreatedAt, "remote_ip", "user_agent", fieldRequestID, "trace_id", "schema_version", "seq", "previous_hash", "entry_hash", "signature"}
 	if err := cw.Write(header); err != nil {
-		return 0, false, fmt.Errorf("write csv header: %w", err)
+		return record.ExportPage{}, fmt.Errorf("write csv header: %w", err)
 	}
 
 	exported := 0
-	capped := false
-	err := s.store.StreamAuditEvents(ctx, projectID, actorID, resourceType, from, to, func(ev *domain.AuditEvent) error {
-		if int64(exported) >= rowCap {
-			capped = true
-			return errExportCapReached
-		}
-		record := []string{
-			sanitizeCSVCell(ev.ID),
-			sanitizeCSVCell(ev.ProjectID),
-			sanitizeCSVCell(ev.ActorID),
-			sanitizeCSVCell(ev.ActorType),
-			sanitizeCSVCell(ev.Action),
-			sanitizeCSVCell(ev.ResourceType),
-			sanitizeCSVCell(ev.ResourceID),
-			sanitizeCSVCell(string(ev.Details)),
-			ev.CreatedAt.Format(time.RFC3339Nano),
-			sanitizeCSVCell(ev.RemoteIP),
-			sanitizeCSVCell(ev.UserAgent),
-			sanitizeCSVCell(ev.RequestID),
-			sanitizeCSVCell(ev.TraceID),
-			strconv.FormatUint(uint64(ev.SchemaVersion), 10),
-		}
-		if err := cw.Write(record); err != nil {
+	written, err := s.exportRecord(ctx, projectID, page, func(ev *domain.AuditEvent) error {
+		if err := cw.Write(auditCSVRow(ev)); err != nil {
 			return fmt.Errorf("write csv row: %w", err)
 		}
 		exported++
@@ -318,31 +308,52 @@ func (s *Server) streamAuditCSV(ctx context.Context, w io.Writer, flusher http.F
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, errExportCapReached) {
-		return exported, capped, err
+	if err != nil {
+		return written, err
 	}
-	if capped {
-		// Append a CSV sentinel row noting the cap.
-		_ = cw.Write([]string{"_capped", strconv.Itoa(exported), "", "", "", "", "", "", "", "", "", "", "", ""})
+	if written.Next != "" {
+		// A sentinel row: the marker, the number exported and the next cursor.
+		marker := make([]string, len(header))
+		marker[0], marker[1], marker[2] = "_capped", strconv.Itoa(written.Count), written.Next
+		_ = cw.Write(marker)
 	}
 
 	cw.Flush()
 	if canFlush {
-		flusher.Flush()
+		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush
 	}
-	return exported, capped, cw.Error()
+	return written, cw.Error()
 }
 
-func (s *Server) streamAuditNDJSON(ctx context.Context, w io.Writer, flusher http.Flusher, canFlush bool, projectID, actorID, resourceType string, from, to time.Time, rowCap int64) (int, bool, error) {
+// auditCSVRow is one event in the column order of the export header.
+func auditCSVRow(ev *domain.AuditEvent) []string {
+	return []string{
+		sanitizeCSVCell(ev.ID),
+		sanitizeCSVCell(ev.ProjectID),
+		sanitizeCSVCell(ev.ActorID),
+		sanitizeCSVCell(ev.ActorType),
+		sanitizeCSVCell(ev.Action),
+		sanitizeCSVCell(ev.ResourceType),
+		sanitizeCSVCell(ev.ResourceID),
+		sanitizeCSVCell(string(ev.Details)),
+		ev.CreatedAt.Format(time.RFC3339Nano),
+		sanitizeCSVCell(ev.RemoteIP),
+		sanitizeCSVCell(ev.UserAgent),
+		sanitizeCSVCell(ev.RequestID),
+		sanitizeCSVCell(ev.TraceID),
+		strconv.FormatUint(uint64(ev.SchemaVersion), 10),
+		strconv.FormatInt(ev.Seq, 10),
+		sanitizeCSVCell(ev.PreviousHash),
+		sanitizeCSVCell(ev.EntryHash),
+		sanitizeCSVCell(ev.Signature),
+	}
+}
+
+func (s *Server) streamAuditNDJSON(ctx context.Context, w io.Writer, flusher http.Flusher, canFlush bool, projectID string, page record.ExportRequest) (record.ExportPage, error) {
 	enc := json.NewEncoder(w)
 	exported := 0
-	capped := false
 
-	err := s.store.StreamAuditEvents(ctx, projectID, actorID, resourceType, from, to, func(ev *domain.AuditEvent) error {
-		if int64(exported) >= rowCap {
-			capped = true
-			return errExportCapReached
-		}
+	written, err := s.exportRecord(ctx, projectID, page, func(ev *domain.AuditEvent) error {
 		if err := enc.Encode(ev); err != nil {
 			return fmt.Errorf("encode ndjson row: %w", err)
 		}
@@ -352,16 +363,23 @@ func (s *Server) streamAuditNDJSON(ctx context.Context, w io.Writer, flusher htt
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, errExportCapReached) {
-		return exported, capped, err
+	if err != nil {
+		return written, err
 	}
-	if capped {
-		_ = enc.Encode(map[string]any{"_capped": true, "exported": exported})
+	if written.Next != "" {
+		_ = enc.Encode(exportCapMarker{Capped: true, Exported: written.Count, Next: written.Next}) //nolint:errchkjson // The page is already streaming; a write error means the client left.
 	}
 	if canFlush {
-		flusher.Flush()
+		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush
 	}
-	return exported, capped, nil
+	return written, nil
+}
+
+// exportCapMarker is the last item of a page the row cap cut short.
+type exportCapMarker struct {
+	Capped   bool   `json:"_capped"` //nolint:tagliatelle // The marker field is part of the export format.
+	Exported int    `json:"exported"`
+	Next     string `json:"next"`
 }
 
 func sanitizeCSVCell(value string) string {
@@ -394,32 +412,15 @@ func sanitizeCSVCell(value string) string {
 	return value
 }
 
-func (s *Server) streamAuditJSON(ctx context.Context, w io.Writer, flusher http.Flusher, canFlush bool, projectID, actorID, resourceType string, from, to time.Time, rowCap int64) (int, bool, error) {
+func (s *Server) streamAuditJSON(ctx context.Context, w io.Writer, flusher http.Flusher, canFlush bool, projectID string, page record.ExportRequest) (record.ExportPage, error) {
 	if _, err := w.Write([]byte("[")); err != nil {
-		return 0, false, fmt.Errorf("write json open bracket: %w", err)
+		return record.ExportPage{}, fmt.Errorf("write json open bracket: %w", err)
 	}
 
-	first := true
 	exported := 0
-	capped := false
-	err := s.store.StreamAuditEvents(ctx, projectID, actorID, resourceType, from, to, func(ev *domain.AuditEvent) error {
-		if int64(exported) >= rowCap {
-			capped = true
-			return errExportCapReached
-		}
-		if !first {
-			if _, err := w.Write([]byte(",")); err != nil {
-				return fmt.Errorf("write json comma: %w", err)
-			}
-		}
-		first = false
-
-		b, err := json.Marshal(ev)
-		if err != nil {
-			return fmt.Errorf("marshal audit event: %w", err)
-		}
-		if _, err := w.Write(b); err != nil {
-			return fmt.Errorf("write json object: %w", err)
+	written, err := s.exportRecord(ctx, projectID, page, func(ev *domain.AuditEvent) error {
+		if err := writeAuditJSONElement(w, ev, exported > 0); err != nil {
+			return err
 		}
 		exported++
 		if canFlush && exported%exportFlushInterval == 0 {
@@ -427,23 +428,43 @@ func (s *Server) streamAuditJSON(ctx context.Context, w io.Writer, flusher http.
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, errExportCapReached) {
-		return exported, capped, err
+	if err != nil {
+		return written, err
 	}
-	if capped {
-		// Emit a trailing object after a comma separator.
-		if !first {
+	if written.Next != "" {
+		marker, err := json.Marshal(exportCapMarker{Capped: true, Exported: written.Count, Next: written.Next})
+		if err != nil {
+			return written, fmt.Errorf("marshal cap marker: %w", err)
+		}
+		if exported > 0 {
 			_, _ = w.Write([]byte(","))
 		}
-		_, _ = w.Write(fmt.Appendf(nil, `{"_capped":true,"exported":%d}`, exported))
+		_, _ = w.Write(marker)
 	}
 	if _, err := w.Write([]byte("]")); err != nil {
-		return exported, capped, fmt.Errorf("write json close bracket: %w", err)
+		return written, fmt.Errorf("write json close bracket: %w", err)
 	}
 	if canFlush {
-		flusher.Flush()
+		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush
 	}
-	return exported, capped, nil
+	return written, nil
+}
+
+// writeAuditJSONElement writes one event of the exported array.
+func writeAuditJSONElement(w io.Writer, ev *domain.AuditEvent, separated bool) error {
+	if separated {
+		if _, err := w.Write([]byte(",")); err != nil {
+			return fmt.Errorf("write json comma: %w", err)
+		}
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("marshal audit event: %w", err)
+	}
+	if _, err := w.Write(b); err != nil {
+		return fmt.Errorf("write json object: %w", err)
+	}
+	return nil
 }
 
 // deriveAuditSigningKey derives a 32-byte signing key from the master key

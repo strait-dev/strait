@@ -3,11 +3,12 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // requireEnvironmentMatch unit tests.
@@ -28,7 +29,7 @@ func TestRequireEnvironmentMatch_Match(t *testing.T) {
 	require.NoError(t, requireEnvironmentMatch(ctx, "env-prod"))
 }
 
-func TestRequireEnvironmentMatch_Mismatch(t *testing.T) {
+func TestRequireEnvironmentMatch_Mismatch_ACC013_REST034(t *testing.T) {
 	t.Parallel()
 	ctx := context.WithValue(context.Background(), ctxEnvironmentIDKey, "env-prod")
 	if err := requireEnvironmentMatch(ctx, "env-staging"); !errors.Is(err, errEnvironmentMismatch) {
@@ -38,7 +39,7 @@ func TestRequireEnvironmentMatch_Mismatch(t *testing.T) {
 	}
 }
 
-func TestRequireEnvironmentMatch_EnvScopedKeyVsEnvlessResource(t *testing.T) {
+func TestRequireEnvironmentMatch_EnvScopedKeyVsEnvlessResource_REST035(t *testing.T) {
 	t.Parallel()
 	// An env-bound key must NOT silently access env-less resources;
 	// otherwise an env-prod key could reach legacy/unset jobs.
@@ -53,7 +54,7 @@ func TestRequireEnvironmentMatch_EnvScopedKeyVsEnvlessResource(t *testing.T) {
 // handler-level enforcement: trigger and read paths surface 404 when an
 // environment-scoped key targets a job in a different environment.
 
-func TestHandleGetJob_EnvironmentMismatch_Returns404(t *testing.T) {
+func TestHandleGetJob_EnvironmentMismatch_Returns404_PROJ039(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -94,7 +95,7 @@ func TestHandleGetRun_EnvironmentMismatch_Returns404(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", ProjectID: "proj-1", EnvironmentID: "env-staging"}, nil
@@ -114,8 +115,7 @@ func isNotFound(err error) bool {
 	if err == nil {
 		return false
 	}
-	type statuser interface{ GetStatus() int }
-	if s, ok := err.(statuser); ok && s.GetStatus() == 404 {
+	if isHumaStatusError(err, http.StatusNotFound) {
 		return true
 	}
 	// huma.ErrorModel is wrapped; fall back to substring match on message.

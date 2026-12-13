@@ -28,6 +28,8 @@ For smaller deployments, the default reporting path is usually enough. Turn on C
 
 When enabled, Strait sends run and workflow events to ClickHouse for reporting. Job execution does not depend on ClickHouse being available.
 
+Finished job runs are copied by the event relay, which runs in `worker` and `all` mode processes: one row per run with its queue wait, duration and costs, followed by the run's event timeline. Timeline messages are reduced to labels before they are stored, and event data is not copied. While ClickHouse is down the runs wait in PostgreSQL and are sent when it returns. A row can be sent more than once after a failure.
+
 ## Reported Data
 
 ClickHouse reporting includes:
@@ -48,7 +50,7 @@ ClickHouse reporting includes:
 | `CLICKHOUSE_DATABASE` | String | `strait` | Target database name. |
 | `CLICKHOUSE_BATCH_SIZE` | Integer | `1000` | Maximum records per batch insert. |
 | `CLICKHOUSE_FLUSH_INTERVAL` | Duration | `5s` | Maximum time between flushes. |
-| `CLICKHOUSE_EXPORT_ENABLED` | Boolean | `false` | Enable the async exporter that sends analytics on run completion. |
+| `CLICKHOUSE_EXPORT_ENABLED` | Boolean | `false` | Send analytics data to ClickHouse. |
 
 <Warning>
 Both `CLICKHOUSE_ENABLED` and `CLICKHOUSE_EXPORT_ENABLED` must be `true` for analytics data to flow. The first creates the schema; the second starts the exporter.

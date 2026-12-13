@@ -37,8 +37,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Dead letter queue has items"
-          description: "Failed jobs are in the DLQ. Investigate and replay or discard."
+          summary: "A job is past its DLQ alert threshold"
+          description: "The reaper log names each job. Investigate and replay or discard its dead letters."
 
       # Worker pool health
       - alert: StraitPoolTasksDropped
@@ -169,7 +169,7 @@ groups:
 
       # PubSub
       - alert: StraitPubSubPublishFailures
-        expr: sum(rate(strait_pubsub_publish_errors_total[5m])) > 0
+        expr: sum(rate(strait_events_outbox_sink_errors_total{sink="realtime"}[5m])) > 0
         for: 5m
         labels:
           severity: warning

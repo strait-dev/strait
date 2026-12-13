@@ -10,12 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
 )
 
 func TestAuditSIEMDrain_ForwardBatch_Success(t *testing.T) {
@@ -115,7 +116,7 @@ func TestAuditSIEMDrain_SetDroppedCounter_NilReceiver(t *testing.T) {
 
 	// Use a blocking server so the channel fills up and triggers drops.
 	blocked := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		<-blocked
 	}))
 	defer srv.Close()
@@ -214,6 +215,8 @@ func TestAuditSIEMDrain_SetHTTPClientForTest_NilReceiverOrClient(t *testing.T) {
 }
 
 func TestAuditSIEMDrain_TunableConstants(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, 100,
 		defaultSIEMBatchSize,
 	)
@@ -236,7 +239,7 @@ func TestAuditSIEMDrain_TunableConstants(t *testing.T) {
 		siemBreakerHalfOpenSuccesses,
 	)
 	assert.Equal(t, 1024,
-		siemSubDLQCapacity,
+		deadletter.SIEMFailureCapacity,
 	)
 	assert.Equal(t, 100*
 		time.Millisecond,

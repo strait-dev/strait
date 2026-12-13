@@ -28,7 +28,7 @@ test.describe("Dogfood HTTP job journey", () => {
 
       await page.getByRole("tab", { name: "Recent runs" }).click();
       await expect(
-        page.getByRole("link", { name: runId.slice(0, 8) }).first()
+        page.getByRole("link", { name: runId.slice(-8) }).first()
       ).toBeVisible({ timeout: 15_000 });
 
       await setJobPausedThroughUI(page, api, job.id, true);

@@ -56,7 +56,7 @@ test.describe("Webhook delivery lifecycle", () => {
     );
     await selectTab(page, "Deliveries");
     await expect(
-      page.getByRole("table", { name: "Webhook deliveries" })
+      page.getByRole("tabpanel", { name: "Deliveries" }).getByRole("table")
     ).toBeVisible();
     await expect(
       page.getByRole("row", { name: /Completed\s+200/ })
@@ -91,9 +91,9 @@ test.describe("Webhook delivery lifecycle", () => {
       page.getByText(webhookUrl).first()
     );
     await selectTab(page, "Deliveries");
-    const deliveriesTable = page.getByRole("table", {
-      name: "Webhook deliveries",
-    });
+    const deliveriesTable = page
+      .getByRole("tabpanel", { name: "Deliveries" })
+      .getByRole("table");
     await expect(deliveriesTable).toBeVisible();
     await expect(
       deliveriesTable.getByRole("row", { name: /Failed\s+500\s+3\/3/ })
@@ -112,7 +112,7 @@ test.describe("Webhook delivery lifecycle", () => {
     await gotoAndExpect(
       page,
       "/app/webhooks",
-      page.getByRole("table", { name: "Webhooks" })
+      page.getByRole("main").getByRole("table")
     );
     await expect(page.getByText(webhookUrl)).toBeVisible();
 

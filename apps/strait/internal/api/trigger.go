@@ -20,9 +20,27 @@ type TriggerRequest struct {
 	ConcurrencyKey string            `json:"concurrency_key,omitempty" validate:"max=256"`
 	DebounceKey    string            `json:"debounce_key,omitempty" validate:"max=256"`
 	BatchKey       string            `json:"batch_key,omitempty" validate:"max=256"`
+	// DebugMode starts the run with debug capture on, as POST /v1/runs/{runID}/debug
+	// would. It applies to a run created by this request; a debounced or
+	// batched trigger creates its run later and does not carry it.
+	DebugMode bool `json:"debug_mode,omitempty"`
+	// MaxAttempts is the attempt budget of this run, in place of the job's. Like
+	// DebugMode, a debounced or batched trigger does not carry it.
+	MaxAttempts int `json:"max_attempts,omitempty" validate:"omitempty,min=1,max=100"`
+	// RunTimeoutSecs bounds this whole run, retries and waits included, in place
+	// of the job's run timeout. Zero keeps the job's. Like DebugMode, a
+	// debounced or batched trigger does not carry it.
+	RunTimeoutSecs int `json:"run_timeout_secs,omitempty" validate:"omitempty,min=0,max=2592000"`
+	// TimeoutSecs shortens each attempt of this run, in place of the job's timeout_secs. Zero
+	// keeps the job's. Adaptive timeouts do not stretch it. Like DebugMode, a debounced or
+	// batched trigger does not carry it. checkAttemptTimeout bounds it, which answers 400.
+	TimeoutSecs int `json:"timeout_secs,omitempty" doc:"Attempt timeout of this run in seconds, in place of the job's. 0 keeps the job's. A value above the job's timeout_secs or the run timeout answers 400."`
+	// Version pins the run to one version of the job instead of the current one.
+	Version int `json:"version,omitempty" validate:"omitempty,min=1"`
 }
 
-const maxTriggerTTLSecs = 30 * 24 * 60 * 60
+// maxAttemptTimeoutSecs bounds the attempt timeout of a job, and so of its runs.
+const maxAttemptTimeoutSecs = 24 * 60 * 60
 
 type TriggerJobInput struct {
 	JobID             string `path:"jobID"`
@@ -53,6 +71,13 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 	if req.DryRun {
 		return s.handleTriggerDryRun(ctx, job.ID, req)
 	}
+	job, err = s.pinTriggerVersion(ctx, job, req.Version)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAttemptTimeout("timeout_secs", job, req.TimeoutSecs, req.RunTimeoutSecs); err != nil {
+		return nil, err
+	}
 
 	state, idempotencyHit, err := s.prepareTriggerRequest(ctx, input, job, req)
 	if err != nil {
@@ -62,15 +87,21 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 		return nil, idempotencyHit
 	}
 
-	if dedupOutput, err := s.triggerDedupOutput(ctx, state); err != nil || dedupOutput != nil {
-		return dedupOutput, err
-	}
-	if debounceOutput, handled, err := s.handleDebounceTrigger(ctx, state); err != nil || handled {
-		return debounceOutput, err
-	}
-	if batchOutput, handled, err := s.handleBatchTrigger(ctx, input, state); err != nil || handled {
-		return batchOutput, err
+	if output, handled, err := s.absorbTrigger(ctx, input, state); err != nil || handled {
+		return output, err
 	}
 
 	return s.handleImmediateTrigger(ctx, input, state)
+}
+
+// absorbTrigger answers a trigger that creates no run of its own now: a
+// duplicate, or one a debounce or batch window holds.
+func (s *Server) absorbTrigger(ctx context.Context, input *TriggerJobInput, state *triggerRequestState) (*TriggerJobOutput, bool, error) {
+	if output, err := s.triggerDedupOutput(ctx, state); err != nil || output != nil {
+		return output, true, err
+	}
+	if output, handled, err := s.handleDebounceTrigger(ctx, state); err != nil || handled {
+		return output, true, err
+	}
+	return s.handleBatchTrigger(ctx, input, state)
 }

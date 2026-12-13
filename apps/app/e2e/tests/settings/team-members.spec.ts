@@ -15,7 +15,9 @@ test.describe("Organization team members", () => {
 
     await expect(page.getByText("Manage who has access")).toBeVisible();
     if (email) {
-      await expect(page.getByText(email)).toBeVisible();
+      await expect(
+        page.getByText(email).locator("visible=true").first()
+      ).toBeVisible();
     }
     await expect(page.getByText(/owner/i).first()).toBeVisible();
 

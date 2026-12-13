@@ -7,29 +7,30 @@ import {
   TabsTrigger,
 } from "@strait/ui/components/tabs";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
-import { Suspense } from "react";
+import { createFileRoute, notFound } from "@tanstack/react-router";
 import ApiKeysManagement from "@/components/(settings)/api-keys-management";
 import DeleteOrganization from "@/components/(settings)/delete-organization";
 import OrganizationInfo from "@/components/(settings)/organization-info";
 import PendingInvitations from "@/components/(settings)/pending-invitations";
-import SubscriptionOverview from "@/components/(settings)/subscription-overview";
 import TeamMembers from "@/components/(settings)/team-members";
 import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import NotFound from "@/components/common/not-found";
 import { organizationQueryOptions } from "@/hooks/auth/use-organization";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { BuildingIcon, CreditCardIcon, KeyIcon, UsersIcon } from "@/lib/icons";
+import { BuildingIcon, KeyIcon, UsersIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/org/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await context.queryClient.ensureQueryData(
+    const organization = await context.queryClient.ensureQueryData(
       organizationQueryOptions(params.id)
     );
+    if (!organization) {
+      throw notFound();
+    }
     return { session };
   },
   head: () => ({ meta: seo({ title: "Organization" }) }),
@@ -65,14 +66,6 @@ function RouteComponent() {
             <TabsTrigger
               className="flex items-center gap-2"
               disabled={!isHydrated}
-              value="subscription"
-            >
-              <HugeiconsIcon className="size-4" icon={CreditCardIcon} />
-              Subscription
-            </TabsTrigger>
-            <TabsTrigger
-              className="flex items-center gap-2"
-              disabled={!isHydrated}
               value="api-keys"
             >
               <HugeiconsIcon className="size-4" icon={KeyIcon} />
@@ -99,18 +92,6 @@ function RouteComponent() {
                 organizationName={organization.name}
               />
             )}
-          </TabsContent>
-
-          <TabsContent className="mt-6 space-y-6" value="subscription">
-            <Suspense
-              fallback={
-                <div className="flex items-center justify-center py-12 text-muted-foreground text-sm">
-                  Loading subscription...
-                </div>
-              }
-            >
-              <SubscriptionOverview />
-            </Suspense>
           </TabsContent>
 
           <TabsContent className="mt-6 space-y-6" value="api-keys">

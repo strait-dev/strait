@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -11,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/billing"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
@@ -28,18 +29,22 @@ import (
 // mockProjectContextSetter implements ProjectContextSetter for testing.
 type mockProjectContextSetter struct {
 	APIStore
+
 	setErr   error
 	clearErr error
 	setCalls int
 }
 
-func (m *mockProjectContextSetter) SetProjectContext(_ context.Context, _ string) error {
+func (m *mockProjectContextSetter) SetProjectContext(_ context.Context, projectID string) error {
+	if projectID == "" {
+		return m.clearErr
+	}
 	m.setCalls++
 	return m.setErr
 }
 
-func (m *mockProjectContextSetter) ClearProjectContext(_ context.Context) error {
-	return m.clearErr
+func (m *mockProjectContextSetter) EnterPlatformScope(_ context.Context) error {
+	return nil
 }
 
 func TestProjectContextMiddleware_NoProjectID(t *testing.T) {
@@ -54,7 +59,7 @@ func TestProjectContextMiddleware_NoProjectID(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	// No project ID in context -- middleware should still call next.
 	handler.ServeHTTP(w, r)
 	require.True(
@@ -74,7 +79,7 @@ func TestProjectContextMiddleware_WithProjectID(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
@@ -99,7 +104,7 @@ func TestProjectContextMiddleware_SetError(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
@@ -125,11 +130,11 @@ func TestProjectContextMiddleware_ClearError(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
-	// Should not panic even when ClearProjectContext returns an error.
+	// Should not panic even when naming no project afterwards returns an error.
 	handler.ServeHTTP(w, r)
 	require.True(
 		t, called)
@@ -148,7 +153,7 @@ func TestProjectContextMiddleware_StoreDoesNotImplementSetter(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
@@ -163,6 +168,7 @@ func TestProjectContextMiddleware_StoreDoesNotImplementSetter(t *testing.T) {
 // methods the middleware calls (Exec, Commit, Rollback) are implemented.
 type rlsFakeTx struct {
 	pgx.Tx
+
 	execErr       error
 	commitErr     error
 	rollbackErr   error
@@ -213,7 +219,7 @@ func TestRLSTxMiddleware_NoProjectID_PassThrough(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/test", nil))
+	handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil))
 	require.True(
 		t, called)
 	require.False(t, tx.execCalls !=
@@ -237,13 +243,16 @@ func TestRLSTxMiddleware_HappyPath_BeginsSetsConfigCommits(t *testing.T) {
 		gotTx, ok := store.TxFromContext(r.Context())
 		assert.True(t,
 			ok)
-		assert.Equal(
-			t, tx, gotTx)
+		// The transaction is marked with the project its session names, so a
+		// write for that project binds nothing.
+		project, known := store.TxProject(gotTx)
+		assert.True(t, known)
+		assert.Equal(t, "proj-123", project)
 
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -268,7 +277,7 @@ func TestRLSTxMiddleware_BeginFails_FailsClosed(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -289,7 +298,7 @@ func TestRLSTxMiddleware_SetConfigFails_RollsBackAnd500(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -310,7 +319,7 @@ func TestRLSTxMiddleware_HandlerPanic_RollsBack(t *testing.T) {
 		panic("handler blew up")
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 
@@ -333,7 +342,7 @@ func TestRLSTxMiddleware_NoTxPool_FallsBackToLegacy(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -355,7 +364,7 @@ func TestRequestMetrics_NilMetrics(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	handler.ServeHTTP(w, r)
 	require.True(
 		t, called)
@@ -375,7 +384,7 @@ func TestRequestMetrics_RecordsStatusOnSuccess(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/test", nil)
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.StatusCreated,
 		w.Code,
@@ -391,7 +400,7 @@ func TestRequestMetrics_RecordsErrorStatus(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.StatusInternalServerError,
 
@@ -545,13 +554,12 @@ func newTriggerTestServer(t *testing.T, ms *APIStoreMock) *Server {
 	}
 	var p pubsub.Publisher
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  p,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: p,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -566,7 +574,7 @@ func TestValidateTriggerRequest_Valid(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 	}
@@ -682,7 +690,7 @@ func TestValidateTriggerRequest_QuotaExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{MaxQueuedRuns: 5}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
@@ -703,13 +711,13 @@ func TestValidateTriggerRequest_QuotaExceeded(t *testing.T) {
 func TestHandleCreateProject_StoreError_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
-			return errors.New("connection refused")
+		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
+			return false, errors.New("connection refused")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-1","org_id":"org-1","name":"Test Project"}`
+	body := `{"org_id":"org-1","name":"Test Project"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusInternalServerError,
@@ -720,13 +728,13 @@ func TestHandleCreateProject_StoreError_Adversarial(t *testing.T) {
 func TestHandleCreateProject_DuplicateName_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
-			return errors.New("duplicate key value violates unique constraint")
+		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
+			return false, errors.New("duplicate key value violates unique constraint")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-dup","org_id":"org-1","name":"Duplicate"}`
+	body := `{"org_id":"org-1","name":"Duplicate"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
 	require.Equal(t, http.StatusInternalServerError,
@@ -738,14 +746,6 @@ func TestHandleCreateProject_DuplicateName_Adversarial(t *testing.T) {
 
 func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 	t.Parallel()
-	limitErr := &billing.LimitError{
-		Code:         "project_limit_exceeded",
-		Message:      "project limit reached",
-		CurrentUsage: 5,
-		Limit:        5,
-		Plan:         "free",
-		UpgradeURL:   "https://example.com/upgrade",
-	}
 
 	cfg := &config.Config{
 		InternalSecret:      "test-secret-value",
@@ -754,52 +754,32 @@ func TestHandleCreateProject_ProjectLimitExceeded_Adversarial(t *testing.T) {
 	}
 
 	ms := &APIStoreMock{
-		// CreateProject should not be called when limit check fails.
-		CreateProjectFunc: func(_ context.Context, _ *domain.Project) error {
-			require.Fail(t,
-
-				"CreateProject should not be called when limit is exceeded")
-			return nil
+		// The store writes only after the limit check admits the project.
+		ProvisionProjectFunc: func(ctx context.Context, _ *domain.Project, admit func(context.Context) error) (bool, error) {
+			if err := admit(ctx); err != nil {
+				return false, err
+			}
+			require.Fail(t, "a project over the limit must not be written")
+			return false, nil
 		},
 	}
 
-	enforcer := &adversarialBillingEnforcer{
-		checkProjectLimitFn: func(_ context.Context, _ string) error {
-			return limitErr
-		},
-	}
+	limit := &recordingProjectLimit{err: huma.Error402PaymentRequired("project limit reached")}
 
 	srv := NewServer(ServerDeps{
-		Config:          cfg,
-		Store:           ms,
-		Queue:           &mockQueue{},
-		Edition:         domain.EditionCloud,
-		BillingEnforcer: enforcer,
+		Config:       cfg,
+		Store:        ms,
+		Queue:        &mockQueue{},
+		ProjectLimit: limit,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	body := `{"id":"proj-new","org_id":"org-1","name":"Over Limit"}`
+	body := `{"org_id":"org-1","name":"Over Limit"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", body))
-	require.Equal(t, http.StatusPaymentRequired,
-
-		w.
-			Code)
-
-	var resp QuotaExceededBody
-	require.NoError(t, json.Unmarshal(w.Body.
-		Bytes(), &resp))
-	require.Equal(t, "quota_exceeded",
-		resp.
-			Code)
-	require.Equal(t, "project_limit_exceeded",
-
-		resp.
-			Kind)
-	require.Equal(t, "project limit reached",
-
-		resp.
-			Message)
+	require.Equal(t, http.StatusPaymentRequired, w.Code)
+	require.Contains(t, w.Body.String(), "project limit reached")
+	require.Equal(t, []string{"org-1"}, limit.orgs)
 }
 
 func TestHandleCreateProject_InvalidBody_Adversarial(t *testing.T) {
@@ -829,9 +809,9 @@ func TestHandleCreateProject_ForbiddenForAPIKeyAuth_Adversarial(t *testing.T) {
 	ms := &APIStoreMock{}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"id":"proj-1","org_id":"org-1","name":"My Project"}`
+	body := `{"org_id":"org-1","name":"My Project"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/projects/", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/projects/", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	// Simulate a request with scopes set (API key auth) via internal secret + context.
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
@@ -849,10 +829,11 @@ func TestHandleCreateProject_ForbiddenForAPIKeyAuth_Adversarial(t *testing.T) {
 func TestHandleDeleteSecret_Success_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "test-project", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, id, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, scope store.TenantScope, id string) error {
+			require.Equal(t, "test-project", scope.ProjectID())
 			require.Equal(t, "sec-123", id)
 
 			return nil
@@ -861,7 +842,7 @@ func TestHandleDeleteSecret_Success_Adversarial(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/secrets/sec-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/secrets/sec-123", "", "test-project"))
 	require.Equal(t, http.StatusNoContent,
 		w.
 			Code)
@@ -870,17 +851,17 @@ func TestHandleDeleteSecret_Success_Adversarial(t *testing.T) {
 func TestHandleDeleteSecret_NotFound_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, _, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.JobSecret, error) {
 			return nil, store.ErrJobSecretNotFound
 		},
-		DeleteJobSecretFunc: func(_ context.Context, _, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrJobSecretNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/secrets/sec-missing", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/secrets/sec-missing", "", "test-project"))
 	require.Equal(t, http.StatusNotFound,
 		w.
 			Code)
@@ -889,17 +870,17 @@ func TestHandleDeleteSecret_NotFound_Adversarial(t *testing.T) {
 func TestHandleDeleteSecret_StoreError_Adversarial(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "test-project", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, _, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return errors.New("unexpected IO error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/secrets/sec-err", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/secrets/sec-err", "", "test-project"))
 	require.Equal(t, http.StatusInternalServerError,
 
 		w.Code)
@@ -907,7 +888,7 @@ func TestHandleDeleteSecret_StoreError_Adversarial(t *testing.T) {
 
 // Additional edge cases for normalizeAPIError / defaultErrorCode
 
-func TestDefaultErrorCode_AllStatusCodes(t *testing.T) {
+func TestDefaultErrorCode_AllStatusCodes_REST082(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		status int
@@ -1061,7 +1042,7 @@ func TestTriggerJob_ScheduledAtInThePast(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
@@ -1071,7 +1052,7 @@ func TestTriggerJob_ScheduledAtInThePast(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	pastTime := time.Now().Add(-1 * time.Hour).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, pastTime)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, pastTime)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body, "proj-1"))
 	require.Equal(t, http.StatusBadRequest,
@@ -1090,7 +1071,7 @@ func TestTriggerJob_ScheduledAtFarFuture(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
@@ -1100,67 +1081,10 @@ func TestTriggerJob_ScheduledAtFarFuture(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	futureTime := time.Now().Add(60 * 24 * time.Hour).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, futureTime)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, futureTime)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body, "proj-1"))
 	require.Equal(t, http.StatusBadRequest,
 
 		w.Code)
-}
-
-// Helper: mock billing enforcer
-
-// adversarialBillingEnforcer satisfies the BillingEnforcer interface for tests.
-type adversarialBillingEnforcer struct {
-	checkProjectLimitFn     func(ctx context.Context, orgID string) error
-	ensureOrgSubscriptionFn func(ctx context.Context, orgID string) error
-}
-
-func (m *adversarialBillingEnforcer) CheckProjectLimit(ctx context.Context, orgID string) error {
-	if m.checkProjectLimitFn != nil {
-		return m.checkProjectLimitFn(ctx, orgID)
-	}
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) CheckMemberLimit(_ context.Context, _ string) error {
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) CheckOrgCreationLimit(_ context.Context, _ string, _ domain.PlanTier) error {
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) CheckProjectBudgetLimit(_ context.Context, _ string) error {
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) GetProjectOrgID(_ context.Context, _ string) (string, error) {
-	return "", nil
-}
-
-func (m *adversarialBillingEnforcer) GetActiveProjectOrgID(_ context.Context, _ string) (string, error) {
-	return "", nil
-}
-
-func (m *adversarialBillingEnforcer) GetOrgPlanLimits(_ context.Context, _ string) (billing.OrgPlanLimits, error) {
-	return billing.OrgPlanLimits{}, nil
-}
-
-func (m *adversarialBillingEnforcer) GetMonthlyRunCount(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
-
-func (m *adversarialBillingEnforcer) CheckMaxDispatchPriority(_ context.Context, _ string, _ int) error {
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) EnsureOrgSubscription(ctx context.Context, orgID string) error {
-	if m.ensureOrgSubscriptionFn != nil {
-		return m.ensureOrgSubscriptionFn(ctx, orgID)
-	}
-	return nil
-}
-
-func (m *adversarialBillingEnforcer) DispatchBilling(_ context.Context, _ string, _ domain.PlanTier, _ string, _ map[string]any) {
 }

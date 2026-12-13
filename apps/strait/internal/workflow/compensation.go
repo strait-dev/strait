@@ -2,9 +2,11 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
-	"sort"
+
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 )
@@ -34,339 +36,49 @@ func BuildCompensationPlan(
 	stepRuns []domain.WorkflowStepRun,
 ) (*CompensationPlan, error) {
 	if len(steps) == 0 || len(stepRuns) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil plan means there is nothing to compensate.
 	}
 
-	// Collect completed steps with compensation jobs by definition index so the
-	// final plan can be produced by one reverse topological pass.
-	runLookup := stepRunLookup{runs: stepRuns}
-	if stepsFormOrderedLinearChainByRef(steps) {
-		return buildLinearCompensationPlan(workflowRunID, steps, &runLookup)
+	runByRef := make(map[string]*domain.WorkflowStepRun, len(stepRuns))
+	for i := range stepRuns {
+		runByRef[stepRuns[i].StepRef] = &stepRuns[i]
 	}
 
-	compensableRuns := make([]*domain.WorkflowStepRun, len(steps))
-	compensableCount := 0
-	for i := range steps {
+	plan := &CompensationPlan{WorkflowRunID: workflowRunID}
+	for _, i := range slices.Backward(undoOrder(steps)) {
 		step := &steps[i]
-		if step.CompensationJobID == "" {
+		stepRun, ok := runByRef[step.StepRef]
+		if step.CompensationJobID == "" || !ok || stepRun.Status != domain.StepCompleted {
 			continue
 		}
-		sr, ok := runLookup.get(i, step.StepRef)
-		if !ok || sr.Status != domain.StepCompleted {
-			continue
-		}
-		compensableRuns[i] = sr
-		compensableCount++
-	}
-
-	if compensableCount == 0 {
-		return nil, nil
-	}
-
-	topoOrder := []int(nil)
-	if !stepsFormOrderedLinearChainByRef(steps) {
-		stepIndex := buildStepIndex(steps)
-		if stepsAreTopologicallyOrdered(steps, stepIndex) {
-			stepIndex = nil
-		}
-		if stepIndex != nil {
-			topoOrder = buildTopologicalOrderIndexesWithStepIndex(steps, stepIndex)
-		}
-	}
-
-	plan := &CompensationPlan{
-		WorkflowRunID: workflowRunID,
-		Steps:         make([]CompensationStep, 0, compensableCount),
-	}
-	if topoOrder == nil {
-		for stepIdx := range slices.Backward(steps) {
-			appendCompensationStep(plan, steps, compensableRuns, stepIdx)
-		}
-	} else {
-		for _, stepIdx := range slices.Backward(topoOrder) {
-			appendCompensationStep(plan, steps, compensableRuns, stepIdx)
-		}
-	}
-
-	return plan, nil
-}
-
-func buildLinearCompensationPlan(
-	workflowRunID string,
-	steps []domain.WorkflowStep,
-	runLookup *stepRunLookup,
-) (*CompensationPlan, error) {
-	compensableCount := 0
-	for i := range steps {
-		step := &steps[i]
-		if step.CompensationJobID == "" {
-			continue
-		}
-		sr, ok := runLookup.get(i, step.StepRef)
-		if ok && sr.Status == domain.StepCompleted {
-			compensableCount++
-		}
-	}
-	if compensableCount == 0 {
-		return nil, nil
-	}
-
-	plan := &CompensationPlan{
-		WorkflowRunID: workflowRunID,
-		Steps:         make([]CompensationStep, 0, compensableCount),
-	}
-	for stepIdx := range slices.Backward(steps) {
-		step := &steps[stepIdx]
-		if step.CompensationJobID == "" {
-			continue
-		}
-		stepRun, ok := runLookup.get(stepIdx, step.StepRef)
-		if !ok || stepRun.Status != domain.StepCompleted {
-			continue
-		}
-		appendCompensationStepFromRun(plan, step, stepRun)
-	}
-	return plan, nil
-}
-
-type stepRunLookup struct {
-	runs  []domain.WorkflowStepRun
-	byRef map[string]*domain.WorkflowStepRun
-}
-
-func (l *stepRunLookup) get(definitionIndex int, stepRef string) (*domain.WorkflowStepRun, bool) {
-	if l.byRef == nil && definitionIndex < len(l.runs) && l.runs[definitionIndex].StepRef == stepRef {
-		return &l.runs[definitionIndex], true
-	}
-	if l.byRef == nil {
-		l.byRef = make(map[string]*domain.WorkflowStepRun, len(l.runs))
-		for i := range l.runs {
-			l.byRef[l.runs[i].StepRef] = &l.runs[i]
-		}
-	}
-	run, ok := l.byRef[stepRef]
-	return run, ok
-}
-
-func appendCompensationStep(
-	plan *CompensationPlan,
-	steps []domain.WorkflowStep,
-	compensableRuns []*domain.WorkflowStepRun,
-	stepIdx int,
-) {
-	stepRun := compensableRuns[stepIdx]
-	if stepRun == nil {
-		return
-	}
-	step := &steps[stepIdx]
-	appendCompensationStepFromRun(plan, step, stepRun)
-}
-
-func appendCompensationStepFromRun(plan *CompensationPlan, step *domain.WorkflowStep, stepRun *domain.WorkflowStepRun) {
-	plan.Steps = append(plan.Steps, CompensationStep{
-		StepRef:           step.StepRef,
-		StepRunID:         stepRun.ID,
-		CompensationJobID: step.CompensationJobID,
-		TimeoutSecs:       step.CompensationTimeoutSecs,
-		OriginalOutput:    stepRun.Output,
-	})
-}
-
-func stepsAreTopologicallyOrdered(steps []domain.WorkflowStep, stepIndex map[string]int) bool {
-	for stepIdx := range steps {
-		for _, dep := range steps[stepIdx].DependsOn {
-			depIdx, ok := stepIndex[dep]
-			if !ok || depIdx >= stepIdx {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func stepsFormOrderedLinearChainByRef(steps []domain.WorkflowStep) bool {
-	if len(steps) <= 1 {
-		return true
-	}
-	if len(steps[0].DependsOn) != 0 {
-		return false
-	}
-	for stepIdx := 1; stepIdx < len(steps); stepIdx++ {
-		deps := steps[stepIdx].DependsOn
-		if len(deps) != 1 || deps[0] != steps[stepIdx-1].StepRef {
-			return false
-		}
-	}
-	return true
-}
-
-// buildTopologicalOrder returns step refs in topological order using Kahn's algorithm.
-func buildTopologicalOrder(steps []domain.WorkflowStep) []string {
-	if stepsFormOrderedLinearChainByRef(steps) {
-		order := make([]string, len(steps))
-		for i := range steps {
-			order[i] = steps[i].StepRef
-		}
-		return order
-	}
-	indexes := buildTopologicalOrderIndexes(steps)
-	order := make([]string, len(indexes))
-	for i, stepIdx := range indexes {
-		order[i] = steps[stepIdx].StepRef
-	}
-	return order
-}
-
-func buildTopologicalOrderIndexes(steps []domain.WorkflowStep) []int {
-	if stepsFormOrderedLinearChainByRef(steps) {
-		return orderedStepIndexes(len(steps))
-	}
-	stepIndex := make(map[string]int, len(steps))
-	for i, s := range steps {
-		if _, ok := stepIndex[s.StepRef]; !ok {
-			stepIndex[s.StepRef] = i
-		}
-	}
-	return buildTopologicalOrderIndexesWithStepIndex(steps, stepIndex)
-}
-
-func buildStepIndex(steps []domain.WorkflowStep) map[string]int {
-	stepIndex := make(map[string]int, len(steps))
-	for i, s := range steps {
-		if _, ok := stepIndex[s.StepRef]; !ok {
-			stepIndex[s.StepRef] = i
-		}
-	}
-	return stepIndex
-}
-
-func buildTopologicalOrderIndexesWithStepIndex(steps []domain.WorkflowStep, stepIndex map[string]int) []int {
-	if stepsFormOrderedLinearChain(steps, stepIndex) {
-		return orderedStepIndexes(len(steps))
-	}
-
-	needsDepDedup := false
-	for _, s := range steps {
-		needsDepDedup = needsDepDedup || len(s.DependsOn) > 1
-	}
-
-	inDegree := make([]int, len(steps))
-	childCounts := make([]int, len(steps))
-	var depSeen []int
-	if needsDepDedup {
-		depSeen = make([]int, len(steps))
-	}
-	totalEdges := 0
-	for stepIdx, s := range steps {
-		seenMarker := stepIdx + 1
-		for _, dep := range s.DependsOn {
-			depIdx, ok := stepIndex[dep]
-			if !ok {
-				inDegree[stepIdx]++
-				continue
-			}
-			if depSeen != nil {
-				if depSeen[depIdx] == seenMarker {
-					continue
-				}
-				depSeen[depIdx] = seenMarker
-			}
-			inDegree[stepIdx]++
-			childCounts[depIdx]++
-			totalEdges++
-		}
-	}
-
-	children := make([][]int, len(steps))
-	edgeStorage := make([]int, totalEdges)
-	offset := 0
-	for i, count := range childCounts {
-		children[i] = edgeStorage[offset : offset : offset+count]
-		offset += count
-	}
-	for stepIdx, s := range steps {
-		seenMarker := len(steps) + stepIdx + 1
-		for _, dep := range s.DependsOn {
-			depIdx, ok := stepIndex[dep]
-			if !ok {
-				continue
-			}
-			if depSeen != nil {
-				if depSeen[depIdx] == seenMarker {
-					continue
-				}
-				depSeen[depIdx] = seenMarker
-			}
-			children[depIdx] = append(children[depIdx], stepIdx)
-		}
-	}
-
-	queue := childCounts[:0]
-	for idx, deg := range inDegree {
-		if deg == 0 {
-			queue = append(queue, idx)
-		}
-	}
-	// Sort roots for deterministic order.
-	if len(queue) > 1 {
-		sort.Slice(queue, func(i, j int) bool {
-			return steps[queue[i]].StepRef < steps[queue[j]].StepRef
+		plan.Steps = append(plan.Steps, CompensationStep{
+			StepRef:           step.StepRef,
+			StepRunID:         stepRun.ID,
+			CompensationJobID: step.CompensationJobID,
+			TimeoutSecs:       step.CompensationTimeoutSecs,
+			OriginalOutput:    stepRun.Output,
 		})
 	}
-
-	order := make([]int, 0, len(steps))
-	for i := 0; i < len(queue); i++ {
-		stepIdx := queue[i]
-		order = append(order, stepIdx)
-
-		kids := children[stepIdx]
-		if len(kids) > 1 {
-			sort.Slice(kids, func(i, j int) bool {
-				return steps[kids[i]].StepRef < steps[kids[j]].StepRef
-			})
-		}
-		for _, child := range kids {
-			inDegree[child]--
-			if inDegree[child] == 0 {
-				queue = append(queue, child)
-			}
-		}
+	if len(plan.Steps) == 0 {
+		return nil, nil //nolint:nilnil // A nil plan means there is nothing to compensate.
 	}
-
-	return order
+	return plan, nil
 }
 
-func stepsFormOrderedLinearChain(steps []domain.WorkflowStep, stepIndex map[string]int) bool {
-	if len(steps) <= 1 {
-		return true
+// undoOrder is the order compensation runs backwards: the definition's own order when it lists
+// every dependency first, and the topological order otherwise.
+func undoOrder(steps []domain.WorkflowStep) []int {
+	g := newStepGraph(steps)
+	if g.listedAfterDependencies() {
+		return lo.Range(len(steps))
 	}
-	if len(steps[0].DependsOn) != 0 {
-		return false
-	}
-	for stepIdx := 1; stepIdx < len(steps); stepIdx++ {
-		deps := steps[stepIdx].DependsOn
-		if len(deps) != 1 {
-			return false
-		}
-		if depIdx, ok := stepIndex[deps[0]]; !ok || depIdx != stepIdx-1 {
-			return false
-		}
-	}
-	return true
-}
-
-func orderedStepIndexes(size int) []int {
-	indexes := make([]int, size)
-	for i := range indexes {
-		indexes[i] = i
-	}
-	return indexes
+	return g.topoOrder()
 }
 
 // ValidateCompensationRequest checks that a workflow run is eligible for compensation.
 func ValidateCompensationRequest(run *domain.WorkflowRun) error {
 	if run == nil {
-		return fmt.Errorf("workflow run is nil")
+		return errors.New("workflow run is nil")
 	}
 
 	switch run.Status {

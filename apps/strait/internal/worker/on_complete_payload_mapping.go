@@ -3,9 +3,9 @@ package worker
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 
 	"github.com/tidwall/gjson"
 )
@@ -13,7 +13,7 @@ import (
 // applyPayloadMapping extracts fields from result using the mapping definition.
 // The mapping is a JSON object where keys are output field names and values
 // are dot-notation paths into the result.
-func applyPayloadMapping(result json.RawMessage, mapping json.RawMessage) (json.RawMessage, error) {
+func applyPayloadMapping(result, mapping json.RawMessage) (json.RawMessage, error) {
 	if len(result) == 0 || len(mapping) == 0 {
 		return result, nil
 	}
@@ -29,24 +29,33 @@ func applyPayloadMapping(result json.RawMessage, mapping json.RawMessage) (json.
 		return applyPayloadMappingViaMaps(result, payloadMappingPathsToMap(paths))
 	}
 
-	out := make([]byte, 0, len(mapping)+len(paths)*8)
+	return appendMappedFields(make([]byte, 0, len(mapping)+len(paths)*8), result, paths)
+}
+
+// appendMappedFields writes to out the object of the mapped fields result holds.
+func appendMappedFields(out []byte, result json.RawMessage, paths []payloadMappingPath) (json.RawMessage, error) {
 	out = append(out, '{')
 	fieldCount := 0
 	for i := range paths {
 		val := gjson.GetBytes(result, paths[i].path)
-		if val.Exists() && val.Type != gjson.Null {
-			if fieldCount > 0 {
-				out = append(out, ',')
-			}
-			out = strconv.AppendQuote(out, paths[i].key)
-			out = append(out, ':')
-			if val.Raw != "" {
-				out = append(out, val.Raw...)
-			} else {
-				out = append(out, mappedPayloadFieldRaw(val)...)
-			}
-			fieldCount++
+		if !val.Exists() || val.Type == gjson.Null {
+			continue
 		}
+		if fieldCount > 0 {
+			out = append(out, ',')
+		}
+		key, err := json.Marshal(paths[i].key)
+		if err != nil {
+			return nil, fmt.Errorf("marshal mapped payload key: %w", err)
+		}
+		out = append(out, key...)
+		out = append(out, ':')
+		if val.Raw != "" {
+			out = append(out, val.Raw...)
+		} else {
+			out = append(out, mappedPayloadFieldRaw(val)...)
+		}
+		fieldCount++
 	}
 	out = append(out, '}')
 	return out, nil
@@ -56,7 +65,7 @@ func mappedPayloadFieldRaw(val gjson.Result) []byte {
 	if val.Raw != "" {
 		return []byte(val.Raw)
 	}
-	raw, _ := json.Marshal(val.Value())
+	raw, _ := json.Marshal(val.Value()) //nolint:errchkjson // a value gjson parsed from JSON encodes again
 	return raw
 }
 
@@ -67,7 +76,7 @@ type payloadMappingPath struct {
 
 func parsePayloadMapping(mapping json.RawMessage) ([]payloadMappingPath, bool, error) {
 	if firstNonSpaceJSONByte(mapping) != '{' || !gjson.ValidBytes(mapping) {
-		return nil, false, fmt.Errorf("unmarshal payload mapping: invalid JSON object")
+		return nil, false, errors.New("unmarshal payload mapping: invalid JSON object")
 	}
 
 	paths := make([]payloadMappingPath, 0, bytes.Count(mapping, []byte{':'}))
@@ -148,16 +157,17 @@ func extractPath(data map[string]any, path string) any {
 	current := any(data)
 	start := 0
 	for i := 0; i <= len(path); i++ {
-		if i == len(path) || path[i] == '.' {
-			key := path[start:i]
-			start = i + 1
-
-			m, ok := current.(map[string]any)
-			if !ok {
-				return nil
-			}
-			current = m[key]
+		if i != len(path) && path[i] != '.' {
+			continue
 		}
+		key := path[start:i]
+		start = i + 1
+
+		m, ok := current.(map[string]any)
+		if !ok {
+			return nil
+		}
+		current = m[key]
 	}
 	return current
 }

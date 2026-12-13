@@ -92,7 +92,7 @@ client, err := strait.NewClientFromEnv()
 import strait "github.com/strait-dev/strait-go"
 
 client := strait.NewClient(
-    strait.WithBaseURL("https://api.strait.dev"),
+    strait.WithBaseURL("http://localhost:8080"),
     strait.WithBearerToken(os.Getenv("STRAIT_API_KEY")),
     strait.WithTimeout(30 * time.Second),
 )
@@ -102,7 +102,7 @@ For SDK endpoints inside job handlers, authenticate with a run token instead:
 
 ```go
 runClient := strait.NewClient(
-    strait.WithBaseURL("https://api.strait.dev"),
+    strait.WithBaseURL("http://localhost:8080"),
     strait.WithRunToken(os.Getenv("RUN_TOKEN")),
 )
 ```
@@ -171,7 +171,7 @@ syncInventory := authoring.DefineJob(authoring.JobConfig{
     Name:           "Sync Inventory",
     Slug:           "sync-inventory",
     EndpointURL:    "https://worker.example/jobs/sync",
-    ProjectID:      "proj_abc123",
+    ProjectID:      "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     MaxConcurrency: 5,
     MaxAttempts:    5,
     RetryStrategy:  "exponential",
@@ -202,7 +202,7 @@ import "github.com/strait-dev/strait-go/authoring"
 pipeline := authoring.DefineWorkflow(authoring.WorkflowConfig{
     Name:      "Order Pipeline",
     Slug:      "order-pipeline",
-    ProjectID: "proj_abc123",
+    ProjectID: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     Steps: []authoring.Step{
         authoring.JobStep("validate", "job_validate", nil),
         authoring.JobStep("charge", "job_charge", &authoring.StepOpts{
@@ -311,7 +311,7 @@ if err != nil {
 | `TransportError` | | Network failure, DNS resolution, connection refused |
 | `UnauthorizedError` | 401, 403 | Invalid or expired API key or run token |
 | `NotFoundError` | 404 | Resource does not exist |
-| `ConflictError` | 409 | Duplicate slug, version conflict |
+| `ConflictError` | 409 | Duplicate slug, version conflict, or a run token whose run was handed out again |
 | `ValidationError` | 422 | Invalid request payload |
 | `RateLimitedError` | 429 | Rate limit exceeded (includes `RetryAfter`) |
 | `ApiError` | other | Any other HTTP error |
@@ -354,7 +354,7 @@ Add request/response hooks for logging, metrics, or header injection:
 
 ```go
 client := strait.NewClient(
-    strait.WithBaseURL("https://api.strait.dev"),
+    strait.WithBaseURL("http://localhost:8080"),
     strait.WithBearerToken("strait_..."),
     strait.WithMiddleware(strait.Middleware{
         OnRequest: func(req *strait.Request) {

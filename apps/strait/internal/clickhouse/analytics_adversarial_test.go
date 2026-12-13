@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // AnalyticsStore construction
@@ -179,7 +181,7 @@ func TestAnalyticsStore_NilClient_QueryMethods(t *testing.T) {
 // AnalyticsStore methods that use QueryRow first (which has no nil-safety).
 // We use a closed-db client to exercise the error path without panicking.
 
-func TestAnalyticsStore_ClosedDB_QueryRowMethods(t *testing.T) {
+func TestAnalyticsStore_ClosedDB_QueryRowMethods_INS023(t *testing.T) {
 	t.Parallel()
 
 	client := newClosedDBClient(t)
@@ -256,12 +258,16 @@ type failingPgHealthQuerier struct {
 	depthErr error
 }
 
-func (f *failingPgHealthQuerier) CountJobs(_ context.Context, _ string) (int, int, error) {
+func (f *failingPgHealthQuerier) CountJobs(_ context.Context, _ string) (total, enabled int, err error) {
 	return 0, 0, f.countErr
 }
 
 func (f *failingPgHealthQuerier) QueueDepth(_ context.Context, _ string) (int, error) {
 	return 0, f.depthErr
+}
+
+func (*failingPgHealthQuerier) ReportedCostByPeriod(context.Context, string, time.Time, time.Time, bool) ([]store.ReportedCostPoint, error) {
+	return nil, nil
 }
 
 func TestAnalyticsStore_PgFallback_CountJobsError(t *testing.T) {
@@ -279,7 +285,7 @@ func TestAnalyticsStore_PgFallback_CountJobsError(t *testing.T) {
 
 // isShortPeriod edge cases
 
-func TestIsShortPeriod_Exact24Hours(t *testing.T) {
+func TestIsShortPeriod_Exact24Hours_INS014(t *testing.T) {
 	t.Parallel()
 
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -297,7 +303,7 @@ func TestIsShortPeriod_OneNanosecondOver(t *testing.T) {
 		to))
 }
 
-func TestIsShortPeriod_ZeroDuration(t *testing.T) {
+func TestIsShortPeriod_ZeroDuration_INS015(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()

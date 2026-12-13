@@ -4,15 +4,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestProperty_RetryDelay_Bounded verifies that for any attempt number and any
-// strategy, the returned delay is always within [800ms, 1h12m] (base 1s with
-// +/-20% jitter, max 1h with +20% jitter).
+// strategy, the returned delay stays within its bounds: at least 800ms (base 1s
+// less 20% jitter), at most 1h12m, or the largest listed delay plus 20% for custom.
 func TestProperty_RetryDelay_Bounded(t *testing.T) {
 	t.Parallel()
 
@@ -37,28 +40,27 @@ func TestProperty_RetryDelay_Bounded(t *testing.T) {
 
 		delay := NextRetryDelayWithStrategy(attempt, strategy, customDelays)
 		require.GreaterOrEqual(t, delay, lowerBound)
-		require.LessOrEqual(t,
-			delay, upperBound,
-		)
+		limit := upperBound
+		if strategy == RetryCustom {
+			longest := max(time.Duration(slices.Max(customDelays))*time.Second, time.Second)
+			limit = time.Duration(float64(longest) * 1.2)
+		}
+		require.LessOrEqual(t, delay, limit)
 	}
 }
 
 // TestProperty_Backoff_MonotonicallyNonDecreasing verifies that for exponential
-// strategy, the base delay (before jitter) is non-decreasing as attempts grow.
-// Because jitter adds randomness, we check that the exponentialDelay helper
-// itself is monotonic.
+// backoff the delay before jitter never shrinks as attempts grow.
 func TestProperty_Backoff_MonotonicallyNonDecreasing(t *testing.T) {
 	t.Parallel()
 
-	base := 1 * time.Second
-	maxDelay := 1 * time.Hour
-
+	policy := domain.RetryPolicy{}
 	for range 1000 {
 		startAttempt := rand.IntN(50) + 1
-		prev := exponentialDelay(startAttempt, base, maxDelay)
+		prev := policy.Delay(startAttempt, 0.5)
 
 		for attempt := startAttempt + 1; attempt <= startAttempt+20; attempt++ {
-			curr := exponentialDelay(attempt, base, maxDelay)
+			curr := policy.Delay(attempt, 0.5)
 			require.GreaterOrEqual(t, curr, prev)
 
 			prev = curr

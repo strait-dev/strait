@@ -10,18 +10,18 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestHandleUpdateEnvironment_Success(t *testing.T) {
 	t.Parallel()
 	var updatedName string
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -30,7 +30,7 @@ func TestHandleUpdateEnvironment_Success(t *testing.T) {
 				Variables: map[string]string{"FOO": "bar"},
 			}, nil
 		},
-		UpdateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, env *domain.Environment) error {
 			updatedName = env.Name
 			return nil
 		},
@@ -38,7 +38,7 @@ func TestHandleUpdateEnvironment_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/env-1", `{"name":"production"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/env-1", `{"name":"production"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -50,14 +50,14 @@ func TestHandleUpdateEnvironment_Success(t *testing.T) {
 func TestHandleUpdateEnvironment_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, _ string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Environment, error) {
 			return nil, store.ErrEnvironmentNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/missing", `{"name":"x"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/missing", `{"name":"x"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code)
@@ -67,7 +67,7 @@ func TestHandleUpdateEnvironment_UpdateVariables(t *testing.T) {
 	t.Parallel()
 	var updatedVars map[string]string
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -76,7 +76,7 @@ func TestHandleUpdateEnvironment_UpdateVariables(t *testing.T) {
 				Variables: map[string]string{"OLD": "val"},
 			}, nil
 		},
-		UpdateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		UpdateEnvironmentFunc: func(_ context.Context, _ store.TenantScope, env *domain.Environment) error {
 			updatedVars = env.Variables
 			return nil
 		},
@@ -84,7 +84,7 @@ func TestHandleUpdateEnvironment_UpdateVariables(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/env-1", `{"variables":{"NEW":"val2"}}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/env-1", `{"variables":{"NEW":"val2"}}`, "proj-1"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -95,14 +95,14 @@ func TestHandleUpdateEnvironment_UpdateVariables(t *testing.T) {
 func TestHandleUpdateEnvironment_InvalidBody(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "staging", Slug: "staging"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/environments/env-1", `{invalid`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/environments/env-1", `{invalid`, "proj-1"))
 	require.Equal(t, http.
 		StatusBadRequest,
 		w.Code)
@@ -112,10 +112,10 @@ func TestHandleDeleteEnvironment_Success(t *testing.T) {
 	t.Parallel()
 	var deletedID string
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "test", Slug: "test"}, nil
 		},
-		DeleteEnvironmentFunc: func(_ context.Context, id string, _ string) error {
+		DeleteEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) error {
 			deletedID = id
 			return nil
 		},
@@ -123,7 +123,7 @@ func TestHandleDeleteEnvironment_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/environments/env-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/environments/env-1", "", "proj-1"))
 	require.Equal(t, http.
 		StatusNoContent,
 		w.Code)
@@ -135,17 +135,17 @@ func TestHandleDeleteEnvironment_Success(t *testing.T) {
 func TestHandleDeleteEnvironment_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEnvironmentFunc: func(_ context.Context, _ string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Environment, error) {
 			return nil, store.ErrEnvironmentNotFound
 		},
-		DeleteEnvironmentFunc: func(_ context.Context, _ string, _ string) error {
+		DeleteEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return store.ErrEnvironmentNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/environments/missing", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/environments/missing", "", "proj-1"))
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code)
@@ -155,10 +155,10 @@ func TestHandleUpdateJobGroup_Success(t *testing.T) {
 	t.Parallel()
 	var updatedName string
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "proj-1", Name: "Core", Slug: "core"}, nil
 		},
-		UpdateJobGroupFunc: func(_ context.Context, group *domain.JobGroup) error {
+		UpdateJobGroupFunc: func(_ context.Context, _ store.ProjectScope, group *domain.JobGroup) error {
 			updatedName = group.Name
 			return nil
 		},
@@ -166,7 +166,7 @@ func TestHandleUpdateJobGroup_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/job-groups/group-1", `{"name":"Updated"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/job-groups/group-1", `{"name":"Updated"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -178,14 +178,14 @@ func TestHandleUpdateJobGroup_Success(t *testing.T) {
 func TestHandleUpdateJobGroup_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, _ string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.JobGroup, error) {
 			return nil, store.ErrJobGroupNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/job-groups/missing", `{"name":"x"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/job-groups/missing", `{"name":"x"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code)
@@ -195,10 +195,10 @@ func TestHandleUpdateJobGroup_UpdateDescription(t *testing.T) {
 	t.Parallel()
 	var updatedDesc string
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "proj-1", Name: "Core", Slug: "core"}, nil
 		},
-		UpdateJobGroupFunc: func(_ context.Context, group *domain.JobGroup) error {
+		UpdateJobGroupFunc: func(_ context.Context, _ store.ProjectScope, group *domain.JobGroup) error {
 			updatedDesc = group.Description
 			return nil
 		},
@@ -206,7 +206,7 @@ func TestHandleUpdateJobGroup_UpdateDescription(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/job-groups/group-1", `{"description":"A group of core jobs"}`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/job-groups/group-1", `{"description":"A group of core jobs"}`, "proj-1"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -219,14 +219,14 @@ func TestHandleUpdateJobGroup_UpdateDescription(t *testing.T) {
 func TestHandleUpdateJobGroup_InvalidBody(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobGroupFunc: func(_ context.Context, id string) (*domain.JobGroup, error) {
+		GetJobGroupFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.JobGroup, error) {
 			return &domain.JobGroup{ID: id, ProjectID: "proj-1", Name: "Core", Slug: "core"}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/job-groups/group-1", `{not valid json`))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/job-groups/group-1", `{not valid json`, "proj-1"))
 	require.Equal(t, http.
 		StatusBadRequest,
 		w.Code)
@@ -236,7 +236,7 @@ func TestHandleListRunCheckpoints_Success(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	ms := &APIStoreMock{
-		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			return []domain.RunCheckpoint{
 				{ID: "cp-1", RunID: runID, Sequence: 1, Source: "auto", State: json.RawMessage(`{"step":1}`), CreatedAt: now},
 				{ID: "cp-2", RunID: runID, Sequence: 2, Source: "manual", State: json.RawMessage(`{"step":2}`), CreatedAt: now.Add(time.Second)},
@@ -260,7 +260,7 @@ func TestHandleListRunCheckpoints_Success(t *testing.T) {
 func TestHandleListRunCheckpoints_Empty(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			return []domain.RunCheckpoint{}, nil
 		},
 	}
@@ -280,7 +280,7 @@ func TestHandleListRunCheckpoints_Empty(t *testing.T) {
 func TestHandleListRunCheckpoints_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.RunCheckpoint, error) {
+		ListRunCheckpointsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			return nil, store.ErrRunNotFound
 		},
 	}
@@ -321,7 +321,7 @@ func TestHandleListRunOutputs_Success(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	ms := &APIStoreMock{
-		ListRunOutputsFunc: func(_ context.Context, runID string, _ int, _ *time.Time) ([]domain.RunOutput, error) {
+		ListRunOutputsFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.RunOutput, error) {
 			return []domain.RunOutput{
 				{ID: "out-1", RunID: runID, OutputKey: "result", Value: json.RawMessage(`"hello"`), CreatedAt: now},
 			}, nil
@@ -347,7 +347,7 @@ func TestHandleListRunOutputs_Success(t *testing.T) {
 func TestHandleListRunOutputs_Empty(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListRunOutputsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.RunOutput, error) {
+		ListRunOutputsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.RunOutput, error) {
 			return []domain.RunOutput{}, nil
 		},
 	}
@@ -366,7 +366,7 @@ func TestHandleAPIReference_Returns200(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	// API reference endpoint is public (no auth required at route level, but let's use authed for consistency)
-	r := httptest.NewRequest(http.MethodGet, "/reference", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -381,7 +381,7 @@ func TestHandleOpenAPISpec_Returns200(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -399,7 +399,7 @@ func TestHandleOpenAPISpec_ContainsOpenAPI(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -412,7 +412,7 @@ func TestHandleOpenAPISpec_ReturnsPrecompressedGzip(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	r.Header.Set("Accept-Encoding", "gzip")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
@@ -443,7 +443,7 @@ func TestHandleOpenAPISpec_YAMLRedirect(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.yaml", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.yaml", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusMovedPermanently,
@@ -475,7 +475,7 @@ func openAPIPathParams(t *testing.T, spec map[string]any, path, method string) [
 	for _, p := range params {
 		pm, _ := p.(map[string]any)
 		if pm["in"] == "path" {
-			names = append(names, pm["name"].(string))
+			names = append(names, mustBe[string](t, pm["name"]))
 		}
 	}
 	return names
@@ -485,7 +485,7 @@ func fetchOpenAPISpec(t *testing.T) map[string]any {
 	t.Helper()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -555,8 +555,6 @@ func TestOpenAPISpec_MissingEndpoints_AreRegistered(t *testing.T) {
 		{"/v1/sse-token", "post"},
 		{"/v1/api-keys/expiring-soon", "get"},
 		{"/v1/audit-events/verify", "get"},
-		{"/v1/admin/outbox/{outbox_id}/retry", "post"},
-		{"/v1/admin/outbox/{outbox_id}/purge", "post"},
 	}
 
 	for _, r := range required {
@@ -573,32 +571,4 @@ func TestOpenAPISpec_MissingEndpoints_AreRegistered(t *testing.T) {
 				"method %q not found on path %q", r.method, r.path)
 		}
 	}
-}
-
-func TestOpenAPISpec_AdminOutboxRow_ExposesRetryLineageField(t *testing.T) {
-	t.Parallel()
-
-	spec := fetchOpenAPISpec(t)
-	components, ok := spec["components"].(map[string]any)
-	require.True(t, ok)
-
-	schemas, ok := components["schemas"].(map[string]any)
-	require.True(t, ok)
-
-	var found bool
-	for _, raw := range schemas {
-		schema, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		properties, ok := schema["properties"].(map[string]any)
-		if !ok {
-			continue
-		}
-		if _, ok := properties["retry_of_outbox_id"]; ok {
-			found = true
-			break
-		}
-	}
-	require.True(t, found)
 }

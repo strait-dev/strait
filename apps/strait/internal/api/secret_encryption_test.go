@@ -7,21 +7,22 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-func TestHandleCreateSecret_DelegatesValueEncryptionToStore(t *testing.T) {
+func TestHandleCreateSecret_DelegatesValueEncryptionToStore_PROJ067(t *testing.T) {
 	t.Parallel()
 
 	apiEncryptor := &countingSecretEncryptor{}
 	var storedSecret *domain.JobSecret
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			storedSecret = secret
 			secret.ID = "sec-enc-1"
-			secret.KeyVersion = 1
+			secret.KeyVersion = "v1"
 			secret.CreatedAt = time.Now().UTC()
 			secret.UpdatedAt = secret.CreatedAt
 			return nil
@@ -37,8 +38,7 @@ func TestHandleCreateSecret_DelegatesValueEncryptionToStore(t *testing.T) {
 		w.Code)
 	require.NotNil(t, storedSecret)
 	require.Equal(t, "super-secret-value",
-		storedSecret.
-			EncryptedValue,
+		string(storedSecret.Value.Reveal()),
 	)
 	require.Equal(t, 0, apiEncryptor.
 		calls)
@@ -49,10 +49,10 @@ func TestHandleCreateSecret_WithoutEncryptor_StoresRaw(t *testing.T) {
 
 	var storedSecret *domain.JobSecret
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			storedSecret = secret
 			secret.ID = "sec-raw-1"
-			secret.KeyVersion = 1
+			secret.KeyVersion = "v1"
 			secret.CreatedAt = time.Now().UTC()
 			secret.UpdatedAt = secret.CreatedAt
 			return nil
@@ -69,7 +69,7 @@ func TestHandleCreateSecret_WithoutEncryptor_StoresRaw(t *testing.T) {
 		w.Code)
 	require.NotNil(t, storedSecret)
 	require.Equal(t, "plain-value",
-		storedSecret.EncryptedValue,
+		string(storedSecret.Value.Reveal()),
 	)
 
 	// Without encryptor, value is stored as-is (backward compatible fallback).
@@ -89,10 +89,10 @@ func TestHandleCreateSecret_PassesPlaintextValuesToStore(t *testing.T) {
 
 			var storedSecret *domain.JobSecret
 			ms := &APIStoreMock{
-				CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+				CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 					storedSecret = secret
 					secret.ID = "sec-diff-1"
-					secret.KeyVersion = 1
+					secret.KeyVersion = "v1"
 					secret.CreatedAt = time.Now().UTC()
 					secret.UpdatedAt = secret.CreatedAt
 					return nil
@@ -108,9 +108,7 @@ func TestHandleCreateSecret_PassesPlaintextValuesToStore(t *testing.T) {
 			require.Equal(t, http.StatusCreated,
 				w.Code)
 			require.NotNil(t, storedSecret)
-			require.Equal(t, pt, storedSecret.
-				EncryptedValue,
-			)
+			require.Equal(t, pt, string(storedSecret.Value.Reveal()))
 			require.Equal(t, 0, apiEncryptor.
 				calls)
 		})

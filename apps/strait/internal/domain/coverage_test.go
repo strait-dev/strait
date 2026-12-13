@@ -1,20 +1,20 @@
 package domain
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewVersionID_PanicsOnGenerateError(t *testing.T) {
+func TestNewVersionID_PanicsOnGenerateError(t *testing.T) { //nolint:paralleltest // It replaces the package id generator.
 	// Not parallel: modifies package-level nanoidGenerate.
 	orig := nanoidGenerate
 	t.Cleanup(func() { nanoidGenerate = orig })
 
-	nanoidGenerate = func(alphabet string, size int) (string, error) {
-		return "", fmt.Errorf("injected failure")
+	nanoidGenerate = func(_ string, _ int) (string, error) {
+		return "", errors.New("injected failure")
 	}
 
 	defer func() {

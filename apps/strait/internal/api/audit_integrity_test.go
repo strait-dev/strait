@@ -7,14 +7,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-	"strait/internal/store"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/ratelimit"
 )
 
 func TestHandleVerifyAuditChain_ValidChain(t *testing.T) {
@@ -37,7 +36,7 @@ func TestHandleVerifyAuditChain_ValidChain(t *testing.T) {
 		TypedHandler(srv, http.StatusOK, srv.handleVerifyAuditChain),
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -79,7 +78,7 @@ func TestHandleVerifyAuditChain_BrokenChain(t *testing.T) {
 		TypedHandler(srv, http.StatusOK, srv.handleVerifyAuditChain),
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -109,7 +108,7 @@ func TestHandleVerifyAuditChain_Adversarial_WrongScope(t *testing.T) {
 		TypedHandler(srv, http.StatusOK, srv.handleVerifyAuditChain),
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsRead})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -151,7 +150,7 @@ func TestVerifyAuditChain_RateLimited(t *testing.T) {
 	)
 
 	makeRequest := func(projectID string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 		ctx := context.WithValue(req.Context(), ctxProjectIDKey, projectID)
 		ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -168,7 +167,7 @@ func TestVerifyAuditChain_RateLimited(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w1.Code)
 	assert.Equal(
-		t, "1", w1.Header().Get("X-RateLimit-Limit"))
+		t, "1", w1.Header().Get("X-Ratelimit-Limit"))
 
 	// Second call within window: 429 with Retry-After.
 	w2 := makeRequest("proj-rl-1")
@@ -178,7 +177,7 @@ func TestVerifyAuditChain_RateLimited(t *testing.T) {
 	assert.Equal(
 		t, "60", w2.Header().Get("Retry-After"))
 
-	// Different project is unaffected — the limit is per-project.
+	// Different project is unaffected: the limit is per-project.
 	w3 := makeRequest("proj-rl-2")
 	assert.Equal(
 		t, http.StatusOK,
@@ -199,7 +198,7 @@ func TestVerifyAuditChain_RateLimit_NoLimiter_FailsOpen(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 	// newTestServer's rateLimiter is constructed with a nil Redis client
 	// and enabled=false (the disabled limiter), but the auditVerifyRateLimit
-	// path explicitly checks for a nil rateLimiter — set it to nil so we
+	// path explicitly checks for a nil rateLimiter; set it to nil so we
 	// exercise the early-return branch.
 	srv.rateLimiter = nil
 
@@ -210,7 +209,7 @@ func TestVerifyAuditChain_RateLimit_NoLimiter_FailsOpen(t *testing.T) {
 	)
 
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 		ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-noredis")
 		ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -246,7 +245,7 @@ func TestVerifyAuditChain_RateLimit_InternalSecretBypass(t *testing.T) {
 	)
 
 	for range 5 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 		// Validated internal callers are identified by ctxInternalCallerKey,
 		// set after ConstantTimeCompare passes in internalSecretAuth.
 		ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-internal")
@@ -258,27 +257,4 @@ func TestVerifyAuditChain_RateLimit_InternalSecretBypass(t *testing.T) {
 		require.Equal(t, http.StatusOK,
 			w.Code)
 	}
-}
-
-func TestComputeAuditSignature_ConsistentWithStore(t *testing.T) {
-	t.Parallel()
-
-	key, err := store.DeriveAuditSigningKey("consistency-test")
-	require.NoError(t, err)
-
-	ev := &domain.AuditEvent{
-		ID:           "ev-1",
-		ProjectID:    "proj-1",
-		ActorID:      "actor-1",
-		ActorType:    "api_key",
-		Action:       "create",
-		ResourceType: "role",
-		ResourceID:   "role-1",
-		Details:      json.RawMessage(`{}`),
-		PreviousHash: store.ZeroHash,
-	}
-
-	sig := store.ComputeAuditSignature(ev, key)
-	assert.Len(t,
-		sig, 64)
 }

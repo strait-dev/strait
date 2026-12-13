@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -8,11 +9,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestAuditNegativePath_NoEmitOnStoreFailure verifies that when a store
@@ -44,7 +45,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			path:   "/v1/secrets",
 			body:   `{"project_id":"proj-1","secret_key":"k","value":"v","environment":"production"}`,
 			setup: func(ms *APIStoreMock) {
-				ms.CreateJobSecretFunc = func(_ context.Context, _ *domain.JobSecret) error {
+				ms.CreateJobSecretFunc = func(_ context.Context, _ store.TenantScope, _ *domain.JobSecret) error {
 					return forcedErr
 				}
 			},
@@ -55,10 +56,10 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			path:   "/v1/secrets/sec-1",
 			body:   "",
 			setup: func(ms *APIStoreMock) {
-				ms.GetJobSecretFunc = func(_ context.Context, id string, _ string) (*domain.JobSecret, error) {
+				ms.GetJobSecretFunc = func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 					return &domain.JobSecret{ID: id, ProjectID: "proj-1"}, nil
 				}
-				ms.DeleteJobSecretFunc = func(_ context.Context, _ string, _ string) error {
+				ms.DeleteJobSecretFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 					return forcedErr
 				}
 			},
@@ -72,7 +73,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 				ms.CreateAPIKeyFunc = func(_ context.Context, _ *domain.APIKey) error {
 					return forcedErr
 				}
-				ms.GetProjectQuotaFunc = func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+				ms.GetProjectQuotaFunc = func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 					return nil, nil
 				}
 			},
@@ -83,10 +84,10 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			path:   "/v1/api-keys/key-1",
 			body:   "",
 			setup: func(ms *APIStoreMock) {
-				ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+				ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 					return &domain.APIKey{ID: id, ProjectID: "proj-1"}, nil
 				}
-				ms.RevokeAPIKeyFunc = func(_ context.Context, _ string) error {
+				ms.RevokeAPIKeyFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 					return forcedErr
 				}
 			},
@@ -111,7 +112,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 				ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
 					return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 				}
-				ms.DeleteJobFunc = func(_ context.Context, _ string) error {
+				ms.DeleteJobFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 					return forcedErr
 				}
 			},
@@ -123,9 +124,9 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			body:   "",
 			setup: func(ms *APIStoreMock) {
 				ms.GetRunFunc = func(_ context.Context, id string) (*domain.JobRun, error) {
-					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusQueued}, nil
+					return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateQueued}, nil
 				}
-				ms.UpdateRunStatusFunc = func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+				ms.UpdateRunStatusScopedFunc = func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 					return forcedErr
 				}
 			},
@@ -150,7 +151,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 				ms.GetWebhookSubscriptionFunc = func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
 					return &domain.WebhookSubscription{ID: id, ProjectID: "proj-1"}, nil
 				}
-				ms.DeleteWebhookSubscriptionFunc = func(_ context.Context, _ string) error {
+				ms.DeleteWebhookSubscriptionFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 					return forcedErr
 				}
 			},
@@ -161,7 +162,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			path:   "/v1/projects/proj-1",
 			body:   "",
 			setup: func(ms *APIStoreMock) {
-				ms.DeleteProjectFunc = func(_ context.Context, _ string) error {
+				ms.DeleteProjectFunc = func(_ context.Context, _ store.ProjectScope) error {
 					return forcedErr
 				}
 			},
@@ -174,10 +175,14 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 
 			var auditCalls atomic.Int32
 			ms := &APIStoreMock{
-				CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
-					auditCalls.Add(1)
+				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+					// The record of the management secret's attempted write is not
+					// a claim that the change happened.
+					if ev.Action != domain.AuditActionInternalSecretWrite {
+						auditCalls.Add(1)
+					}
 					return nil
-				},
+				}),
 			}
 			if tc.setup != nil {
 				tc.setup(ms)
@@ -194,7 +199,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			assert.EqualValues(t, 0, auditCalls.
 				Load())
 
-			// Any failure status is acceptable — the key assertion is "no audit".
+			// Any failure status is acceptable: the key assertion is "no audit".
 		})
 	}
 }

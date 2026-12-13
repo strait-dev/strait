@@ -8,7 +8,7 @@ the product through the browser first.
 
 `bun run dogfood` starts or reuses:
 
-- Postgres 18 on `localhost:15432`
+- Postgres 19 on `localhost:15432`
 - Redis 8 on `localhost:16379`
 - the Go Strait backend in `all` mode on `localhost:18082`
 - the gRPC listener on `localhost:15053`
@@ -89,8 +89,7 @@ starting the full stack.
 
 ## Exclusions
 
-This dogfood pass intentionally excludes Stripe checkout, hosted billing flows,
-email magic links, SSO, passkeys, marketing/contact forms, and third-party
+This dogfood pass intentionally excludes email magic links, SSO, passkeys, marketing/contact forms, and third-party
 provider callback wiring. Those need separate staged or provider-contract
 checks.
 

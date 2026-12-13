@@ -18,7 +18,7 @@ test.describe("Dogfood runs journey", () => {
 
       await page.getByLabel("Search").fill(completed.run.id);
       await expect(
-        page.getByRole("link", { name: completed.run.id.slice(0, 8) }).first()
+        page.getByRole("link", { name: completed.run.id.slice(-8) }).first()
       ).toBeVisible({ timeout: 15_000 });
       await expect(
         page.getByText(/completed|succeeded/i).first()
@@ -27,7 +27,7 @@ test.describe("Dogfood runs journey", () => {
       await page.getByLabel("Search").fill(failed.run.id);
       const failedRow = page
         .getByRole("row", {
-          name: new RegExp(failed.run.id.slice(0, 8)),
+          name: new RegExp(failed.run.id.slice(-8)),
         })
         .first();
       await expect(failedRow).toBeVisible({ timeout: 15_000 });
@@ -38,12 +38,10 @@ test.describe("Dogfood runs journey", () => {
         .poll(async () => (await api.getRun(failed.run.id)).status, {
           timeout: 15_000,
         })
-        .toMatch(
-          /queued|dequeued|executing|waiting|completed|failed|dead_letter/
-        );
+        .toMatch(/queued|running|waiting|completed|failed|dead_letter/);
 
       await page
-        .getByRole("link", { name: failed.run.id.slice(0, 8) })
+        .getByRole("link", { name: failed.run.id.slice(-8) })
         .first()
         .click();
       await expect(page).toHaveURL(new RegExp(`/app/runs/${failed.run.id}`));
@@ -74,9 +72,7 @@ test.describe("Dogfood runs journey", () => {
     try {
       await expect(async () => {
         const current = await api.getRun(run.id);
-        expect(["queued", "dequeued", "executing", "waiting"]).toContain(
-          current.status
-        );
+        expect(["queued", "running", "waiting"]).toContain(current.status);
       }).toPass({ timeout: 30_000 });
 
       await page.goto(`/app/runs/${run.id}`, {

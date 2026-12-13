@@ -2,18 +2,19 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
+//nolint:maintidx // One insert with a parameter per column.
 func (q *Queries) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowStep) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowStep")
 	defer span.End()
@@ -51,9 +52,10 @@ func (q *Queries) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowS
 			concurrency_key, resource_class,
 			cost_gate_threshold_microusd, cost_gate_timeout_secs, cost_gate_default_action,
 			expected_duration_secs, stage_notifications,
-			compensation_job_id, compensation_timeout_secs
+			compensation_job_id, compensation_timeout_secs,
+			event_filter_expr
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)
 		RETURNING created_at`
 
 	err := q.db.QueryRow(
@@ -92,6 +94,7 @@ func (q *Queries) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowS
 		dbscan.NilIfEmptyRawMessage(step.StageNotifications),
 		dbscan.NilIfEmptyString(step.CompensationJobID),
 		step.CompensationTimeoutSecs,
+		dbscan.NilIfEmptyRawMessage(step.EventFilterExpr),
 	).Scan(&step.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create workflow step: %w", err)
@@ -104,13 +107,37 @@ func (q *Queries) ListStepsByWorkflow(ctx context.Context, workflowID string) ([
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByWorkflow")
 	defer span.End()
 
+	return q.listStepsByWorkflow(ctx, workflowID, "")
+}
+
+// ListStepsByWorkflowScoped is ListStepsByWorkflow for a workflow of the project. The steps of a
+// workflow of another project are not listed.
+func (q *Queries) ListStepsByWorkflowScoped(ctx context.Context, scope ProjectScope, workflowID string) ([]domain.WorkflowStep, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByWorkflowScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow steps: %w", err)
+	}
+	return q.listStepsByWorkflow(ctx, workflowID, projectID)
+}
+
+// listStepsByWorkflow lists the steps of a workflow. A projectID holds the workflow to that project.
+func (q *Queries) listStepsByWorkflow(ctx context.Context, workflowID, projectID string) ([]domain.WorkflowStep, error) {
+	within := ""
+	args := []any{workflowID}
+	if projectID != "" {
+		within = " AND w.project_id = $2 AND " + liveProject("$2")
+		args = append(args, projectID)
+	}
 	query := `
 		SELECT ws.id, ws.workflow_id, ws.job_id, ws.step_ref, ws.depends_on, ws.condition, ws.on_failure, ws.payload,
 		       ws.step_type, ws.approval_timeout_secs, ws.approval_approvers,
 		       ws.retry_max_attempts, ws.retry_backoff, ws.retry_initial_delay_secs, ws.retry_max_delay_secs,
 		       ws.timeout_secs_override, ws.output_transform,
 		       ws.sub_workflow_id, ws.max_nesting_depth,
-		       ws.event_key, ws.event_timeout_secs, ws.event_notify_url, ws.sleep_duration_secs, ws.event_emit_key,
+		       ws.event_key, ws.event_timeout_secs, ws.event_notify_url, ws.event_filter_expr, ws.sleep_duration_secs, ws.event_emit_key,
 		       ws.concurrency_key, ws.resource_class,
 		       ws.cost_gate_threshold_microusd, ws.cost_gate_timeout_secs, ws.cost_gate_default_action,
 		       ws.expected_duration_secs, ws.stage_notifications,
@@ -118,10 +145,10 @@ func (q *Queries) ListStepsByWorkflow(ctx context.Context, workflowID string) ([
 		       ws.created_at
 		FROM workflow_steps ws
 		JOIN workflows w ON w.id = ws.workflow_id
-		WHERE ws.workflow_id = $1
+		WHERE ws.workflow_id = $1` + within + `
 		ORDER BY ws.created_at ASC`
 
-	rows, err := q.db.Query(ctx, query, workflowID)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow steps: %w", err)
 	}
@@ -153,7 +180,7 @@ func (q *Queries) GetWorkflowStep(ctx context.Context, id string) (*domain.Workf
 		       ws.retry_max_attempts, ws.retry_backoff, ws.retry_initial_delay_secs, ws.retry_max_delay_secs,
 		       ws.timeout_secs_override, ws.output_transform,
 		       ws.sub_workflow_id, ws.max_nesting_depth,
-		       ws.event_key, ws.event_timeout_secs, ws.event_notify_url, ws.sleep_duration_secs, ws.event_emit_key,
+		       ws.event_key, ws.event_timeout_secs, ws.event_notify_url, ws.event_filter_expr, ws.sleep_duration_secs, ws.event_emit_key,
 		       ws.concurrency_key, ws.resource_class,
 		       ws.cost_gate_threshold_microusd, ws.cost_gate_timeout_secs, ws.cost_gate_default_action,
 		       ws.expected_duration_secs, ws.stage_notifications,
@@ -190,6 +217,7 @@ func (q *Queries) DeleteStepsByWorkflow(ctx context.Context, workflowID string) 
 	return nil
 }
 
+//nolint:maintidx // One variable and one destination per column of the row.
 func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 	var step domain.WorkflowStep
 	var jobID *string
@@ -210,6 +238,7 @@ func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 	var costGateTimeout *int
 	var costGateDefaultAction *string
 	var stageNotifications []byte
+	var eventFilterExpr []byte
 	var compensationJobID *string
 
 	err := scanner.Scan(
@@ -235,6 +264,7 @@ func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 		&eventKey,
 		&step.EventTimeoutSecs,
 		&eventNotifyURL,
+		&eventFilterExpr,
 		&step.SleepDurationSecs,
 		&eventEmitKey,
 		&concurrencyKey,
@@ -253,55 +283,28 @@ func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 	}
 
 	step.DependsOn = dependsOn
-	if jobID != nil {
-		step.JobID = *jobID
-	}
+	step.JobID = lo.FromPtr(jobID)
 	step.OnFailure = domain.FailurePolicy(onFailure)
 	step.StepType = domain.WorkflowStepType(stepType)
 	step.ApprovalApprovers = approvalApprovers
 	step.RetryBackoff = domain.RetryBackoffPolicy(retryBackoff)
-	if condition != nil {
-		step.Condition = json.RawMessage(condition)
-	}
-	if payload != nil {
-		step.Payload = json.RawMessage(payload)
-	}
-	if subWorkflowID != nil {
-		step.SubWorkflowID = *subWorkflowID
-	}
-	if eventKey != nil {
-		step.EventKey = *eventKey
-	}
-	if eventNotifyURL != nil {
-		step.EventNotifyURL = *eventNotifyURL
-	}
-	if eventEmitKey != nil {
-		step.EventEmitKey = *eventEmitKey
-	}
-	if concurrencyKey != nil {
-		step.ConcurrencyKey = *concurrencyKey
-	}
-	if resourceClass != nil {
-		step.ResourceClass = *resourceClass
-	}
+	step.Condition = condition
+	step.Payload = payload
+	step.SubWorkflowID = lo.FromPtr(subWorkflowID)
+	step.EventKey = lo.FromPtr(eventKey)
+	step.EventNotifyURL = lo.FromPtr(eventNotifyURL)
+	step.EventFilterExpr = eventFilterExpr
+	step.EventEmitKey = lo.FromPtr(eventEmitKey)
+	step.ConcurrencyKey = lo.FromPtr(concurrencyKey)
+	step.ResourceClass = lo.FromPtr(resourceClass)
 	if step.ResourceClass == "" {
 		step.ResourceClass = "small"
 	}
-	if costGateThreshold != nil {
-		step.CostGateThresholdMicrousd = *costGateThreshold
-	}
-	if costGateTimeout != nil {
-		step.CostGateTimeoutSecs = *costGateTimeout
-	}
-	if costGateDefaultAction != nil {
-		step.CostGateDefaultAction = *costGateDefaultAction
-	}
-	if stageNotifications != nil {
-		step.StageNotifications = json.RawMessage(stageNotifications)
-	}
-	if compensationJobID != nil {
-		step.CompensationJobID = *compensationJobID
-	}
+	step.CostGateThresholdMicrousd = lo.FromPtr(costGateThreshold)
+	step.CostGateTimeoutSecs = lo.FromPtr(costGateTimeout)
+	step.CostGateDefaultAction = lo.FromPtr(costGateDefaultAction)
+	step.StageNotifications = stageNotifications
+	step.CompensationJobID = lo.FromPtr(compensationJobID)
 
 	return &step, nil
 }

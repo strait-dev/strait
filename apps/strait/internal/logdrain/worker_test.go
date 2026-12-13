@@ -2,1038 +2,572 @@ package logdrain
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sort"
-	"strconv"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
+	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric/noop"
+
+	"strait/internal/domain"
 )
 
-// mockDrainStore implements DrainStore for testing.
-type mockDrainStore struct {
-	mu              sync.Mutex
-	enabledDrains   []domain.LogDrain
-	enabledErr      error
-	finishedRuns    map[string][]domain.JobRun // projectID -> runs
-	finishedRunsErr error
-	events          map[string][]domain.RunEvent // runID -> events
-	eventsErr       error
-	eventsErrByRun  map[string]error             // runID -> error (per-run override)
-	logDrains       map[string][]domain.LogDrain // projectID -> drains
+func runIDs(events []domain.RunEvent) []string {
+	return lo.Uniq(lo.Map(events, func(e domain.RunEvent, _ int) string { return e.RunID }))
 }
 
-func (m *mockDrainStore) ListLogDrains(_ context.Context, projectID string) ([]domain.LogDrain, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.logDrains[projectID], nil
-}
-
-func (m *mockDrainStore) ListEventsAsc(_ context.Context, runID string, limit int, afterTime *time.Time, afterID string) ([]domain.RunEvent, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.eventsErrByRun != nil {
-		if err, ok := m.eventsErrByRun[runID]; ok {
-			return nil, err
-		}
-	}
-	if m.eventsErr != nil {
-		return nil, m.eventsErr
-	}
-	allEvents := m.events[runID]
-	// Filter by composite cursor and apply limit for pagination testing.
-	var filtered []domain.RunEvent
-	for _, e := range allEvents {
-		if afterTime != nil {
-			if e.CreatedAt.Before(*afterTime) {
-				continue
-			}
-			if e.CreatedAt.Equal(*afterTime) && e.ID <= afterID {
-				continue
-			}
-		}
-		filtered = append(filtered, e)
-	}
-	sort.Slice(filtered, func(i, j int) bool {
-		if filtered[i].CreatedAt.Equal(filtered[j].CreatedAt) {
-			return filtered[i].ID < filtered[j].ID
-		}
-		return filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
-	})
-	if len(filtered) > limit {
-		filtered = filtered[:limit]
-	}
-	return filtered, nil
-}
-
-func (m *mockDrainStore) ListEnabledLogDrains(_ context.Context) ([]domain.LogDrain, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.enabledErr != nil {
-		return nil, m.enabledErr
-	}
-	return m.enabledDrains, nil
-}
-
-func (m *mockDrainStore) ListFinishedRunsSince(_ context.Context, projectID string, since time.Time, sinceRunID string, limit int) ([]domain.JobRun, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.finishedRunsErr != nil {
-		return nil, m.finishedRunsErr
-	}
-	allRuns := m.finishedRuns[projectID]
-	// Filter by composite cursor.
-	var filtered []domain.JobRun
-	for _, r := range allRuns {
-		if r.FinishedAt == nil {
+// delivered counts how often each event reached the endpoint in an accepted
+// request, given which answers were accepted.
+func delivered(rec *drainReceiver, accepted func(call int, req drainRequest) bool) map[string]int {
+	counts := map[string]int{}
+	for i, req := range rec.snapshot() {
+		if !accepted(i+1, req) {
 			continue
 		}
-		if r.FinishedAt.After(since) || (r.FinishedAt.Equal(since) && r.ID > sinceRunID) {
-			filtered = append(filtered, r)
+		for i := range req.events {
+			event := &req.events[i]
+			counts[event.ID]++
 		}
 	}
-	sort.Slice(filtered, func(i, j int) bool {
-		if filtered[i].FinishedAt.Equal(*filtered[j].FinishedAt) {
-			return filtered[i].ID < filtered[j].ID
-		}
-		return filtered[i].FinishedAt.Before(*filtered[j].FinishedAt)
-	})
-	if len(filtered) > limit {
-		filtered = filtered[:limit]
-	}
-	return filtered, nil
+	return counts
 }
 
-func TestWorker_StartStop(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	t.Parallel()
-	svc := NewService()
-	w := NewWorker(nil, svc, 50*time.Millisecond)
+func always(int, drainRequest) bool { return true }
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		w.Run(ctx)
-		close(done)
-	})
-
-	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "worker did not stop within 2s after context cancel")
-	}
-}
-
-func TestWorker_StopMethod(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	t.Parallel()
-	svc := NewService()
-	w := NewWorker(nil, svc, 50*time.Millisecond)
-
-	ctx := context.Background()
-	go w.Run(ctx)
-
-	stopped := make(chan struct{})
-	concWG.Go(func() {
+func startWorker(t *testing.T, w *Worker) {
+	t.Helper()
+	var running conc.WaitGroup
+	running.Go(func() { w.Run(context.Background()) })
+	t.Cleanup(func() {
 		w.Stop()
-		close(stopped)
+		running.Wait()
+	})
+}
+
+func TestEVT195_BatchesCoverEveryRunAndEventOnce(t *testing.T) {
+	t.Parallel()
+
+	for runs, requests := range map[int]int{99: 1, 100: 1, 101: 2, 250: 3} {
+		t.Run(fmt.Sprintf("EVT-195 %d runs go out once each in %d requests", runs, requests), func(t *testing.T) {
+			t.Parallel()
+			rec, srv := newDrainReceiver(t, nil)
+			memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+			memory.feedRuns("proj-1", runs)
+			w := NewWorker(memory, newTestService(), time.Hour)
+
+			drainDue(t, w)
+
+			ids := rec.eventIDs()
+			require.Len(t, ids, runs)
+			assert.True(t, slices.IsSorted(ids), "runs are sent in feed order")
+			assert.Len(t, lo.Uniq(ids), runs)
+			assert.Len(t, rec.snapshot(), requests)
+		})
+	}
+
+	for _, events := range []int{999, 1000, 1001, 2500} {
+		t.Run(fmt.Sprintf("EVT-195 a run of %d events is one request", events), func(t *testing.T) {
+			t.Parallel()
+			rec, srv := newDrainReceiver(t, nil)
+			memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+			memory.feedRun("proj-1", "run-big", events)
+			memory.feedRun("proj-1", "run-small", 1)
+			w := NewWorker(memory, newTestService(), time.Hour)
+
+			drainDue(t, w)
+
+			assert.Len(t, rec.eventIDs(), events+1)
+			assert.Len(t, lo.Uniq(rec.eventIDs()), events+1)
+			requests := rec.snapshot()
+			if events < defaultBatchEvents {
+				require.Len(t, requests, 1)
+				return
+			}
+			require.Len(t, requests, 2)
+			assert.Equal(t, []string{"run-big"}, runIDs(requests[0].events))
+		})
+	}
+
+	t.Run("EVT-195 EVT-196 a batch cut to fit is sent again as the same batch", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, func(call int, _ drainRequest) int {
+			if call == 1 {
+				return http.StatusServiceUnavailable
+			}
+			return http.StatusOK
+		})
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		for i := range 3 {
+			memory.feedRun("proj-1", fmt.Sprintf("run-%d", i), 600)
+		}
+		w := NewWorker(memory, newTestService(), time.Hour)
+
+		drainDue(t, w)
+		// A run that finishes before the retry does not join the batch.
+		memory.feedRun("proj-1", "run-late", 1)
+		memory.makeDue()
+		drainDue(t, w)
+
+		requests := rec.snapshot()
+		require.GreaterOrEqual(t, len(requests), 2)
+		assert.Equal(t, requests[0].token, requests[1].token)
+		assert.Equal(t, []string{"run-0"}, runIDs(requests[1].events))
+		assert.Len(t, delivered(rec, func(call int, _ drainRequest) bool { return call > 1 }), 1801)
 	})
 
-	select {
-	case <-stopped:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "Stop() did not return within 2s")
-	}
+	t.Run("EVT-200 a run fed twice and a run with no events send nothing extra", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, nil)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRun("proj-1", "run-a", 2)
+		memory.feedRun("proj-1", "run-a", 2)
+		memory.feedRun("proj-1", "run-empty", 0)
+		w := NewWorker(memory, newTestService(), time.Hour)
+
+		drainDue(t, w)
+		memory.feedRun("proj-1", "run-empty-too", 0)
+		drainDue(t, w)
+
+		assert.Len(t, rec.eventIDs(), 2)
+		assert.Len(t, rec.snapshot(), 1, "a batch without events is passed without a request")
+		assert.Equal(t, int64(4), memory.cursor("drain-1").last)
+	})
 }
 
-func TestWorker_Tick_NoDrains(t *testing.T) {
-	t.Parallel()
-	store := &mockDrainStore{
-		enabledDrains: nil,
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-}
-
-func TestWorker_Tick_DrainDisabled(t *testing.T) {
-	t.Parallel()
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-}
-
-func TestWorker_Tick_ListDrainsError(t *testing.T) {
-	t.Parallel()
-	store := &mockDrainStore{
-		enabledErr: fmt.Errorf("db connection lost"),
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-}
-
-func TestWorker_Tick_NoFinishedRuns(t *testing.T) {
-	t.Parallel()
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: "http://example.com", Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-}
-
-func TestWorker_Tick_DrainEventsDelivered(t *testing.T) {
+func TestEVT199_Restart(t *testing.T) {
 	t.Parallel()
 
-	var received []domain.RunEvent
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var events []domain.RunEvent
-		if err := json.NewDecoder(r.Body).Decode(&events); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+	t.Run("EVT-199 a restarted worker sends nothing that was already delivered", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, nil)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 5)
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
+		require.Len(t, rec.eventIDs(), 5)
+
+		restarted := NewWorker(memory, newTestService(), time.Hour)
+		drainDue(t, restarted)
+		assert.Len(t, rec.eventIDs(), 5)
+
+		memory.feedRun("proj-1", "run-after", 1)
+		drainDue(t, restarted)
+		assert.Len(t, rec.eventIDs(), 6)
+	})
+
+	t.Run("EVT-199 a crash before the cursor moves repeats the batch with its token", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, nil)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 3)
+		memory.fail["advance"] = errors.New("the process died")
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
+		require.Len(t, rec.snapshot(), 1)
+
+		delete(memory.fail, "advance")
+		memory.feedRun("proj-1", "run-after", 1)
+		memory.expireLeases()
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
+
+		requests := rec.snapshot()
+		require.Len(t, requests, 3)
+		assert.Equal(t, requests[0].token, requests[1].token)
+		assert.Equal(t, []string{"run-after"}, runIDs(requests[2].events))
+	})
+
+	t.Run("EVT-199 two nodes send each event once", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, nil)
+		drains := make([]domain.LogDrain, 0, 8)
+		for i := range 8 {
+			drains = append(drains, testDrain(fmt.Sprintf("drain-%d", i), fmt.Sprintf("proj-%d", i), srv.URL))
 		}
-		mu.Lock()
-		received = append(received, events...)
-		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	finishedAt := now.Add(-30 * time.Second)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {
-				{ID: "evt-1", RunID: "run-1", Message: "started", CreatedAt: now.Add(-2 * time.Second)},
-				{ID: "evt-2", RunID: "run-1", Message: "completed", CreatedAt: now.Add(-1 * time.Second)},
-			},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	mu.Lock()
-	defer mu.Unlock()
-	require.Len(t, received,
-		2)
-	assert.Equal(t, "evt-1",
-		received[0].ID)
-}
-
-func TestWorker_Tick_MultipleRuns(t *testing.T) {
-	t.Parallel()
-
-	deliveryCount := 0
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		deliveryCount++
-		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	f1 := now.Add(-2 * time.Minute)
-	f2 := now.Add(-1 * time.Minute)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusFailed},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
-			"run-2": {{ID: "evt-2", RunID: "run-2", Message: "failed", CreatedAt: now}},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, 2,
-		deliveryCount)
-}
-
-func TestWorker_Tick_CheckpointUpdated(t *testing.T) {
-	t.Parallel()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	f1 := now.Add(-2 * time.Minute)
-	f2 := now.Add(-1 * time.Minute)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
-			"run-2": {{ID: "evt-2", RunID: "run-2", Message: "done", CreatedAt: now}},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	w.mu.Lock()
-	cp := w.checkpoints["drain-1"]
-	w.mu.Unlock()
-	assert.True(t, cp.
-		FinishedAt.Equal(
-		f2))
-	assert.Equal(t, "run-2",
-		cp.RunID)
-}
-
-func TestWorker_Tick_DeliveryErrorContinuesToNextRun(t *testing.T) {
-	t.Parallel()
-
-	callCount := 0
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		callCount++
-		c := callCount
-		mu.Unlock()
-		if c == 1 {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
+		memory := newMemoryStore(drains...)
+		for _, drain := range drains {
+			memory.feedRuns(drain.ProjectID, 40)
 		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	f1 := now.Add(-2 * time.Minute)
-	f2 := now.Add(-1 * time.Minute)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
-			"run-2": {{ID: "evt-2", RunID: "run-2", Message: "done", CreatedAt: now}},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, 2,
-		callCount)
-
-	// run-1 fails, run-2 succeeds - both should be attempted.
-
-	// Checkpoint should advance past run-2 (success) but not run-1 (failure).
-	w.mu.Lock()
-	cp := w.checkpoints["drain-1"]
-	w.mu.Unlock()
-	assert.True(t, cp.
-		FinishedAt.Equal(
-		f2))
-}
-
-func TestWorker_Tick_NoEventsSkipsDelivery(t *testing.T) {
-	t.Parallel()
-
-	requestCount := 0
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		requestCount++
-		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	finishedAt := now.Add(-30 * time.Second)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, 0,
-		requestCount)
-}
-
-func TestWorker_Tick_NilStore(t *testing.T) {
-	t.Parallel()
-	svc := NewService()
-	w := NewWorker(nil, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-}
-
-func TestWorker_Tick_ListEventsError(t *testing.T) {
-	t.Parallel()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	finishedAt := now.Add(-30 * time.Second)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
-			},
-		},
-		eventsErr: fmt.Errorf("events query failed"),
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-}
-
-func TestWorker_Tick_ContextCancelled(t *testing.T) {
-	t.Parallel()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	f1 := now.Add(-2 * time.Minute)
-	f2 := now.Add(-1 * time.Minute)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-			{ID: "drain-2", ProjectID: "proj-2", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted}},
-			"proj-2": {{ID: "run-2", ProjectID: "proj-2", FinishedAt: &f2, Status: domain.StatusCompleted}},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
-			"run-2": {{ID: "evt-2", RunID: "run-2", Message: "done", CreatedAt: now}},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	w.tick(ctx)
-}
-
-func TestWorker_Tick_FinishedRunsError(t *testing.T) {
-	t.Parallel()
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: "http://example.com", Enabled: true},
-		},
-		finishedRunsErr: fmt.Errorf("connection timeout"),
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-}
-
-// ListEvents error does not advance checkpoint.
-
-func TestWorker_Tick_ListEventsError_DoesNotAdvanceCheckpoint(t *testing.T) {
-	t.Parallel()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	f1 := now.Add(-2 * time.Minute)
-	f2 := now.Add(-1 * time.Minute)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &f1, Status: domain.StatusCompleted},
-				{ID: "run-2", ProjectID: "proj-1", FinishedAt: &f2, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
-		},
-		eventsErrByRun: map[string]error{
-			"run-2": fmt.Errorf("events query failed for run-2"),
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	w.mu.Lock()
-	cp := w.checkpoints["drain-1"]
-	w.mu.Unlock()
-	assert.True(t, cp.
-		FinishedAt.Equal(
-		f1))
-
-	// Checkpoint should be at run-1, not run-2 (which had a ListEvents error).
-}
-
-// Poison run skip after max retries.
-
-func TestWorker_Tick_PoisonRunSkippedAfterMaxRetries(t *testing.T) {
-	t.Parallel()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	finishedAt := now.Add(-30 * time.Second)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	// Tick maxRunRetries times to accumulate failures.
-	for range maxRunRetries {
-		w.tick(ctx)
-	}
-
-	// After maxRunRetries failures, checkpoint should NOT have advanced.
-	w.mu.Lock()
-	cp := w.checkpoints["drain-1"]
-	w.mu.Unlock()
-	assert.False(t, cp.
-		FinishedAt.Equal(finishedAt))
-
-	// One more tick: now it should be skipped as a poison run.
-	w.tick(ctx)
-
-	w.mu.Lock()
-	cp = w.checkpoints["drain-1"]
-	w.mu.Unlock()
-	assert.True(t, cp.
-		FinishedAt.Equal(
-		finishedAt,
-	))
-}
-
-func TestWorker_Tick_SuccessResetsFailCount(t *testing.T) {
-	t.Parallel()
-
-	callCount := 0
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		callCount++
-		c := callCount
-		mu.Unlock()
-		if c == 1 {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
+		for range 2 {
+			w := NewWorker(memory, newTestService(), time.Millisecond)
+			w.batchRuns = 5
+			startWorker(t, w)
 		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
 
-	now := time.Now()
-	finishedAt := now.Add(-30 * time.Second)
+		require.Eventually(t, func() bool { return len(rec.eventIDs()) >= 320 }, 10*time.Second, time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx) // fails
-
-	w.mu.Lock()
-	fc := w.failCounts["drain-1:run-1"]
-	w.mu.Unlock()
-	require.Equal(t, 1,
-		fc)
-
-	w.tick(ctx) // succeeds
-
-	w.mu.Lock()
-	fc = w.failCounts["drain-1:run-1"]
-	w.mu.Unlock()
-	assert.Equal(t, 0,
-		fc)
+		counts := delivered(rec, always)
+		assert.Len(t, counts, 320)
+		for id, n := range counts {
+			assert.Equal(t, 1, n, id)
+		}
+	})
 }
 
-// Composite cursor handles timestamp collision.
-
-func TestWorker_Tick_TimestampCollisionPagination(t *testing.T) {
+func TestEVT196_FailuresBackOffAndLoseNothing(t *testing.T) {
 	t.Parallel()
 
-	var deliveredRuns []string
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var events []domain.RunEvent
-		if err := json.NewDecoder(r.Body).Decode(&events); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+	t.Run("EVT-196 an outage is retried with a doubling delay and gives nothing up", func(t *testing.T) {
+		t.Parallel()
+		var down atomic.Bool
+		down.Store(true)
+		rec, srv := newDrainReceiver(t, func(int, drainRequest) int {
+			if down.Load() {
+				return http.StatusBadGateway
+			}
+			return http.StatusOK
+		})
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 4)
+		counter := &drainCounter{Int64Counter: noop.Int64Counter{}}
+		w := NewWorker(memory, newTestService(), time.Hour).WithEventsCounter(counter)
+
+		const attempts = 3 * failuresBeforeSplit
+		for range attempts {
+			drainDue(t, w)
+			memory.makeDue()
 		}
-		mu.Lock()
-		if len(events) > 0 {
-			deliveredRuns = append(deliveredRuns, events[0].RunID)
-		}
-		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
 
-	now := time.Now()
-	sameTime := now.Add(-1 * time.Minute)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}, memory.delays[:3])
+		assert.Equal(t, retryCap, memory.delays[len(memory.delays)-1])
+		assert.Zero(t, memory.cursor("drain-1").last)
+		assert.Zero(t, counter.counts["dead"])
+		assert.Len(t, lo.UniqBy(rec.snapshot(), func(r drainRequest) string { return r.token }), 1)
 
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-a", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.StatusCompleted},
-				{ID: "run-b", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.StatusCompleted},
-				{ID: "run-c", ProjectID: "proj-1", FinishedAt: &sameTime, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-a": {{ID: "evt-a", RunID: "run-a", Message: "done", CreatedAt: now}},
-			"run-b": {{ID: "evt-b", RunID: "run-b", Message: "done", CreatedAt: now}},
-			"run-c": {{ID: "evt-c", RunID: "run-c", Message: "done", CreatedAt: now}},
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
+		down.Store(false)
+		drainDue(t, w)
+		assert.Len(t, delivered(rec, func(call int, _ drainRequest) bool { return call > attempts }), 4)
+		// A long outage leaves the drain quick to split until a batch goes
+		// through again.
+		memory.feedRun("proj-1", "run-after", 1)
+		drainDue(t, w)
+		assert.Zero(t, memory.cursor("drain-1").failures)
+	})
 
-	ctx := context.Background()
-	w.tick(ctx)
+	t.Run("EVT-196 a batch that cannot be read is retried", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, nil)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 2)
+		memory.fail["list"] = errors.New("events query failed")
+		w := NewWorker(memory, newTestService(), time.Hour)
 
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Len(t, deliveredRuns,
-		3)
+		drainDue(t, w)
+		assert.Zero(t, memory.cursor("drain-1").last)
+		assert.Equal(t, 1, memory.cursor("drain-1").failures)
+
+		delete(memory.fail, "list")
+		memory.makeDue()
+		drainDue(t, w)
+		assert.Len(t, rec.eventIDs(), 2)
+	})
+
+	t.Run("EVT-243 a request that times out keeps the cursor", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-time.After(2 * time.Second):
+			case <-r.Context().Done():
+			}
+		}))
+		t.Cleanup(srv.Close)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 1)
+		service := newTestService()
+		service.client.Timeout = 50 * time.Millisecond
+
+		drainDue(t, NewWorker(memory, service, time.Hour))
+
+		assert.Zero(t, memory.cursor("drain-1").last)
+		assert.Equal(t, 1, memory.cursor("drain-1").failures)
+	})
 }
 
-// Zero checkpoint and pagination on catch-up.
+func TestEVT198_OneBadRunDoesNotBlockTheRest(t *testing.T) {
+	t.Parallel()
+	const bad = "proj-1-run-0006"
+	holdsBad := func(req drainRequest) bool { return slices.Contains(runIDs(req.events), bad) }
 
-func TestWorker_Tick_FirstRunProcessesAllHistory(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity} {
+		t.Run(fmt.Sprintf("EVT-197 EVT-198 a %d is narrowed to the run that causes it", status), func(t *testing.T) {
+			t.Parallel()
+			rec, srv := newDrainReceiver(t, func(_ int, req drainRequest) int {
+				if holdsBad(req) {
+					return status
+				}
+				return http.StatusOK
+			})
+			memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+			memory.feedRuns("proj-1", 20)
+			counter := &drainCounter{Int64Counter: noop.Int64Counter{}}
+
+			drainDue(t, NewWorker(memory, newTestService(), time.Hour).WithEventsCounter(counter))
+
+			counts := delivered(rec, func(_ int, req drainRequest) bool { return !holdsBad(req) })
+			assert.Len(t, counts, 19)
+			for id, n := range counts {
+				assert.Equal(t, 1, n, id)
+			}
+			assert.Equal(t, int64(1), counter.counts["dead"])
+			assert.Equal(t, int64(20), memory.cursor("drain-1").last)
+		})
+	}
+
+	t.Run("EVT-198 a server error that follows one run is given up on for that run only", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, func(_ int, req drainRequest) int {
+			if holdsBad(req) {
+				return http.StatusInternalServerError
+			}
+			return http.StatusOK
+		})
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 20)
+		counter := &drainCounter{Int64Counter: noop.Int64Counter{}}
+		w := NewWorker(memory, newTestService(), time.Hour).WithEventsCounter(counter)
+
+		for range 4 * failuresBeforeSplit {
+			drainDue(t, w)
+			memory.makeDue()
+		}
+
+		assert.Len(t, delivered(rec, func(_ int, req drainRequest) bool { return !holdsBad(req) }), 19)
+		assert.Equal(t, int64(1), counter.counts["dead"])
+		assert.Equal(t, int64(20), memory.cursor("drain-1").last)
+	})
+
+	t.Run("EVT-198 a run given up on is recorded before the cursor passes it", func(t *testing.T) {
+		t.Parallel()
+		_, srv := newDrainReceiver(t, func(_ int, req drainRequest) int {
+			if holdsBad(req) {
+				return http.StatusBadRequest
+			}
+			return http.StatusOK
+		})
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 20)
+
+		drainDue(t, NewWorker(memory, newTestService(), time.Hour))
+
+		require.Len(t, memory.dead, 1)
+		assert.Equal(t, []string{bad}, memory.dead[0].RunIDs)
+		assert.Equal(t, domain.LogDrainDeadRefused, memory.dead[0].Reason)
+		assert.Equal(t, http.StatusBadRequest, memory.dead[0].StatusCode)
+		assert.Equal(t, int64(6), memory.dead[0].cursorThen, "the cursor had already passed the run when it was recorded")
+	})
+
+	t.Run("EVT-198 a long outage that answers only 500 gives runs up visibly", func(t *testing.T) {
+		t.Parallel()
+		_, srv := newDrainReceiver(t, func(int, drainRequest) int { return http.StatusInternalServerError })
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 4)
+		w := NewWorker(memory, newTestService(), time.Hour)
+
+		for range 12 * failuresBeforeSplit {
+			drainDue(t, w)
+			memory.makeDue()
+		}
+
+		require.Equal(t, int64(4), memory.cursor("drain-1").last, "the outage did not run through the feed")
+		var recorded []string
+		for _, d := range memory.dead {
+			assert.Equal(t, domain.LogDrainDeadServerError, d.Reason)
+			assert.Equal(t, http.StatusInternalServerError, d.StatusCode)
+			recorded = append(recorded, d.RunIDs...)
+		}
+		assert.ElementsMatch(t, []string{"proj-1-run-0000", "proj-1-run-0001", "proj-1-run-0002", "proj-1-run-0003"}, recorded)
+	})
+
+	t.Run("EVT-198 a give-up that cannot be recorded keeps the cursor and is tried again", func(t *testing.T) {
+		t.Parallel()
+		_, srv := newDrainReceiver(t, func(_ int, req drainRequest) int {
+			if holdsBad(req) {
+				return http.StatusBadRequest
+			}
+			return http.StatusOK
+		})
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 7)
+		memory.fail["record"] = errors.New("audit chain busy")
+		w := NewWorker(memory, newTestService(), time.Hour)
+
+		for range 4 {
+			drainDue(t, w)
+			memory.makeDue()
+		}
+		assert.Equal(t, int64(6), memory.cursor("drain-1").last, "the cursor passed a run nobody was told about")
+		assert.Empty(t, memory.dead)
+
+		delete(memory.fail, "record")
+		drainDue(t, w)
+		require.Len(t, memory.dead, 1)
+		assert.Equal(t, []string{bad}, memory.dead[0].RunIDs)
+		assert.Equal(t, int64(7), memory.cursor("drain-1").last)
+	})
+
+	t.Run("EVT-198 a hanging endpoint holds back its own drain only", func(t *testing.T) {
+		t.Parallel()
+		release := make(chan struct{})
+		hung := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}))
+		t.Cleanup(hung.Close)
+		t.Cleanup(func() { close(release) })
+		rec, fast := newDrainReceiver(t, nil)
+
+		drains := make([]domain.LogDrain, 0, 4)
+		drains = append(drains, testDrain("drain-hung", "proj-hung", hung.URL))
+		for i := range 3 {
+			drains = append(drains, testDrain(fmt.Sprintf("drain-%d", i), "proj-fast", fast.URL))
+		}
+		memory := newMemoryStore(drains...)
+		memory.feedRuns("proj-hung", 1)
+		memory.feedRuns("proj-fast", 1)
+		w := NewWorker(memory, newTestService(), time.Millisecond)
+		w.concurrency = 2
+		w.grace = 10 * time.Millisecond
+		startWorker(t, w)
+
+		require.Eventually(t, func() bool { return len(rec.eventIDs()) == 3 }, 2*time.Second, time.Millisecond)
+		memory.feedRun("proj-fast", "run-later", 1)
+		require.Eventually(t, func() bool { return len(rec.eventIDs()) == 6 }, 2*time.Second, time.Millisecond)
+		assert.Zero(t, memory.cursor("drain-hung").last)
+	})
+}
+
+func TestEVT199_Shutdown(t *testing.T) {
 	t.Parallel()
 
-	var deliveredCount int
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		deliveredCount++
-		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	now := time.Now()
-	// Run finished hours ago - should still be processed with zero checkpoint.
-	hoursAgo := now.Add(-5 * time.Hour)
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &hoursAgo, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": {{ID: "evt-1", RunID: "run-1", Message: "done", CreatedAt: now}},
-		},
+	hold := func(t *testing.T) (started <-chan struct{}, release chan struct{}, url string) {
+		t.Helper()
+		begun, done := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			once.Do(func() { close(begun) })
+			select {
+			case <-done:
+			case <-r.Context().Done():
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return begun, done, srv.URL
 	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
 
-	ctx := context.Background()
-	w.tick(ctx)
+	t.Run("EVT-199 stopping waits for the send in flight and records it", func(t *testing.T) {
+		t.Parallel()
+		started, release, url := hold(t)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", url))
+		memory.feedRuns("proj-1", 1)
+		w := NewWorker(memory, newTestService(), time.Millisecond)
+		var running conc.WaitGroup
+		running.Go(func() { w.Run(context.Background()) })
+		<-started
 
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, 1,
-		deliveredCount)
+		var stopping conc.WaitGroup
+		stopping.Go(w.Stop)
+		time.AfterFunc(50*time.Millisecond, func() { close(release) })
+		stopping.Wait()
+		running.Wait()
+
+		assert.Equal(t, int64(1), memory.cursor("drain-1").last)
+	})
+
+	t.Run("EVT-199 a send past the grace period is cut and its batch released", func(t *testing.T) {
+		t.Parallel()
+		started, release, url := hold(t)
+		defer close(release)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", url))
+		memory.feedRuns("proj-1", 1)
+		w := NewWorker(memory, newTestService(), time.Millisecond)
+		w.grace = 20 * time.Millisecond
+		ctx, cancel := context.WithCancel(context.Background())
+		var running conc.WaitGroup
+		running.Go(func() { w.Run(ctx) })
+		<-started
+
+		cancel()
+		running.Wait()
+		w.Stop()
+
+		cursor := memory.cursor("drain-1")
+		assert.Zero(t, cursor.last)
+		assert.Empty(t, cursor.owner, "another node need not wait for the lease to expire")
+		assert.Zero(t, cursor.failures, "the endpoint gave no answer to hold against it")
+	})
 }
 
-func TestWorker_Tick_PaginatesCatchUp(t *testing.T) {
+func TestEVT195_AWakeSendsWithoutWaitingForThePoll(t *testing.T) {
 	t.Parallel()
+	t.Run("EVT-195 a wake sends a run fed while the worker was idle", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, nil)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		w := NewWorker(memory, newTestService(), time.Hour)
+		startWorker(t, w)
+		require.Eventually(t, func() bool {
+			memory.mu.Lock()
+			defer memory.mu.Unlock()
+			return memory.looks > 0
+		}, 2*time.Second, time.Millisecond)
 
-	var deliveredCount int
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		deliveredCount++
-		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
+		memory.feedRuns("proj-1", 1)
+		w.Wake()
+		w.Wake() // never blocks, however many commits arrive
 
-	now := time.Now()
-	// Create 250 runs across multiple pages (batch size = 100).
-	runs := make([]domain.JobRun, 250)
-	events := make(map[string][]domain.RunEvent, 250)
-	for i := range 250 {
-		id := fmt.Sprintf("run-%03d", i)
-		finishedAt := now.Add(-time.Duration(250-i) * time.Second)
-		runs[i] = domain.JobRun{
-			ID:         id,
-			ProjectID:  "proj-1",
-			FinishedAt: &finishedAt,
-			Status:     domain.StatusCompleted,
-		}
-		events[id] = []domain.RunEvent{
-			{ID: fmt.Sprintf("evt-%03d", i), RunID: id, Message: "done", CreatedAt: now},
-		}
-	}
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": runs,
-		},
-		events: events,
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, 250,
-		deliveredCount,
-	)
+		require.Eventually(t, func() bool { return len(rec.eventIDs()) == 1 }, 2*time.Second, time.Millisecond)
+	})
 }
 
-// Event pagination across multiple pages.
-
-func TestWorker_Tick_EventPagination(t *testing.T) {
+func TestWorkerKeepsRunningThroughStoreErrors(t *testing.T) {
 	t.Parallel()
+	t.Run("EVT-196 a failed claim or sweep is logged and tried again", func(t *testing.T) {
+		t.Parallel()
+		rec, srv := newDrainReceiver(t, nil)
+		memory := newMemoryStore(testDrain("drain-1", "proj-1", srv.URL))
+		memory.feedRuns("proj-1", 1)
+		memory.fail["claim"] = errors.New("the database is away")
+		memory.fail["sweep"] = errors.New("the database is away")
+		w := NewWorker(memory, newTestService(), time.Millisecond)
+		w.sweep(context.Background())
+		startWorker(t, w)
+		time.Sleep(10 * time.Millisecond)
 
-	var receivedEvents []domain.RunEvent
-	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var events []domain.RunEvent
-		if err := json.NewDecoder(r.Body).Decode(&events); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		mu.Lock()
-		receivedEvents = append(receivedEvents, events...)
-		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
+		memory.mu.Lock()
+		delete(memory.fail, "claim")
+		delete(memory.fail, "sweep")
+		memory.expired = 2
+		memory.mu.Unlock()
 
-	now := time.Now()
-	finishedAt := now.Add(-30 * time.Second)
+		require.Eventually(t, func() bool { return len(rec.eventIDs()) == 1 }, 2*time.Second, time.Millisecond)
+		w.sweep(context.Background())
+	})
 
-	// Create 2500 events (more than defaultEventLimit of 1000).
-	events := make([]domain.RunEvent, 2500)
-	for i := range 2500 {
-		events[i] = domain.RunEvent{
-			ID:        fmt.Sprintf("evt-%04d", i),
-			RunID:     "run-1",
-			Message:   fmt.Sprintf("event %d", i),
-			CreatedAt: now.Add(time.Duration(i) * time.Millisecond),
-		}
-	}
-
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: srv.URL, Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
-			},
-		},
-		events: map[string][]domain.RunEvent{
-			"run-1": events,
-		},
-	}
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	mu.Lock()
-	defer mu.Unlock()
-	assert.Len(t, receivedEvents,
-		2500)
+	t.Run("EVT-196 a worker without a store does nothing", func(t *testing.T) {
+		t.Parallel()
+		w := NewWorker(nil, newTestService(), time.Millisecond)
+		w.sweep(context.Background())
+		startWorker(t, w)
+	})
 }
 
-func TestWorker_Tick_EventPaginationError(t *testing.T) {
+func TestRetryDelay(t *testing.T) {
 	t.Parallel()
-
-	now := time.Now()
-	finishedAt := now.Add(-30 * time.Second)
-
-	// Create events that will span 2 pages.
-	events := make([]domain.RunEvent, 1500)
-	for i := range 1500 {
-		events[i] = domain.RunEvent{
-			ID:        fmt.Sprintf("evt-%04d", i),
-			RunID:     "run-1",
-			Message:   fmt.Sprintf("event %d", i),
-			CreatedAt: now.Add(time.Duration(i) * time.Millisecond),
-		}
-	}
-
-	callCount := 0
-	store := &mockDrainStore{
-		enabledDrains: []domain.LogDrain{
-			{ID: "drain-1", ProjectID: "proj-1", EndpointURL: "http://example.com", Enabled: true},
-		},
-		finishedRuns: map[string][]domain.JobRun{
-			"proj-1": {
-				{ID: "run-1", ProjectID: "proj-1", FinishedAt: &finishedAt, Status: domain.StatusCompleted},
-			},
-		},
-	}
-
-	// We test that the error on event fetch does not advance the checkpoint.
-	store.eventsErr = fmt.Errorf("page 2 failure")
-
-	svc := NewService()
-	w := NewWorker(store, svc, time.Hour)
-
-	ctx := context.Background()
-	w.tick(ctx)
-
-	_ = callCount
-
-	// Checkpoint should not have advanced since event fetch failed.
-	w.mu.Lock()
-	cp := w.checkpoints["drain-1"]
-	w.mu.Unlock()
-	assert.True(t, cp.
-		FinishedAt.IsZero())
-}
-
-type benchmarkPagedEventStore struct {
-	events []domain.RunEvent
-}
-
-func (s *benchmarkPagedEventStore) ListLogDrains(context.Context, string) ([]domain.LogDrain, error) {
-	return nil, nil
-}
-
-func (s *benchmarkPagedEventStore) ListEventsAsc(_ context.Context, _ string, limit int, _ *time.Time, afterID string) ([]domain.RunEvent, error) {
-	start := 0
-	if afterID != "" {
-		idx, err := strconv.Atoi(afterID[4:])
-		if err != nil {
-			return nil, err
-		}
-		start = idx + 1
-	}
-	if start >= len(s.events) {
-		return nil, nil
-	}
-	end := start + limit
-	if end > len(s.events) {
-		end = len(s.events)
-	}
-	return s.events[start:end], nil
-}
-
-func (s *benchmarkPagedEventStore) ListEnabledLogDrains(context.Context) ([]domain.LogDrain, error) {
-	return nil, nil
-}
-
-func (s *benchmarkPagedEventStore) ListFinishedRunsSince(context.Context, string, time.Time, string, int) ([]domain.JobRun, error) {
-	return nil, nil
-}
-
-func TestWorkerFetchAllEvents_PagedNoNetwork(t *testing.T) {
-	t.Parallel()
-
-	now := time.Now()
-	events := make([]domain.RunEvent, 2500)
-	for i := range events {
-		events[i] = domain.RunEvent{
-			ID:        fmt.Sprintf("evt-%04d", i),
-			RunID:     "run-1",
-			Message:   "event",
-			CreatedAt: now.Add(time.Duration(i) * time.Millisecond),
-		}
-	}
-
-	w := NewWorker(&benchmarkPagedEventStore{events: events}, NewService(), time.Hour)
-	got, err := w.fetchAllEvents(t.Context(), "run-1")
-
-	require.NoError(t, err)
-	require.Len(t, got, len(events))
-	assert.Equal(t, "evt-0000", got[0].ID)
-	assert.Equal(t, "evt-2499", got[len(got)-1].ID)
-}
-
-func BenchmarkWorkerFetchAllEventsPaged(b *testing.B) {
-	now := time.Now()
-	events := make([]domain.RunEvent, 2500)
-	for i := range events {
-		events[i] = domain.RunEvent{
-			ID:        fmt.Sprintf("evt-%04d", i),
-			RunID:     "run-1",
-			Message:   "event",
-			CreatedAt: now.Add(time.Duration(i) * time.Millisecond),
-		}
-	}
-
-	w := NewWorker(&benchmarkPagedEventStore{events: events}, NewService(), time.Hour)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for b.Loop() {
-		got, err := w.fetchAllEvents(context.Background(), "run-1")
-		if err != nil {
-			b.Fatalf("fetchAllEvents() error = %v", err)
-		}
-		if len(got) != len(events) {
-			b.Fatalf("fetchAllEvents() returned %d events", len(got))
-		}
+	for failures, want := range map[int]time.Duration{
+		0: time.Second, 1: time.Second, 2: 2 * time.Second, 9: 256 * time.Second, 10: retryCap, 1 << 30: retryCap,
+	} {
+		t.Run(fmt.Sprintf("EVT-196 after %d failures", failures), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, retryDelay(failures))
+		})
 	}
 }

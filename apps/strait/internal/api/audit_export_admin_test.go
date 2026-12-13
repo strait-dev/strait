@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
 )
 
 func newTestServerWithCapConfig(t *testing.T, s APIStore, defaultCap int64) *Server {
@@ -25,11 +27,10 @@ func newTestServerWithCapConfig(t *testing.T, s APIStore, defaultCap int64) *Ser
 		AuditExportRowCapDefault: defaultCap,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   s,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  s,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -99,14 +100,14 @@ func TestUpdateAuditExportCap_PersistsAndEmitsAudit(t *testing.T) {
 			}
 			return 0, nil
 		},
-		SetAuditExportRowCapFunc: func(_ context.Context, projectID string, cap int64) error {
+		SetAuditExportRowCapFunc: func(_ context.Context, projectID string, rowCap int64) error {
 			mu.Lock()
 			defer mu.Unlock()
 			storedCapProject = projectID
-			storedCap = cap
+			storedCap = rowCap
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if ev.Action == domain.AuditActionExportCapUpdated {
@@ -121,7 +122,7 @@ func TestUpdateAuditExportCap_PersistsAndEmitsAudit(t *testing.T) {
 				}
 			}
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -155,7 +156,7 @@ func TestUpdateAuditExportCap_ZeroReinheritsDefault(t *testing.T) {
 	storedCap.Store(-1)
 
 	ms := &APIStoreMock{
-		GetAuditExportRowCapFunc: func(_ context.Context, projectID string) (int64, error) {
+		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) {
 			// After the reset, subsequent GetAuditExportRowCap returns 0
 			// (i.e. no override). resolveExportRowCap should then fall
 			// through to the configured server default.
@@ -164,11 +165,11 @@ func TestUpdateAuditExportCap_ZeroReinheritsDefault(t *testing.T) {
 			}
 			return 500, nil
 		},
-		SetAuditExportRowCapFunc: func(_ context.Context, _ string, cap int64) error {
-			storedCap.Store(cap)
+		SetAuditExportRowCapFunc: func(_ context.Context, _ string, rowCap int64) error {
+			storedCap.Store(rowCap)
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	// Default-aware server so the fallback can be asserted.
@@ -195,12 +196,13 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 	// Seed 100 events; per-project cap = 10. Stream must terminate early
 	// and emit the _capped sentinel.
 	const seeded = 100
-	const cap int64 = 10
+	const rowCap int64 = 10
 
 	var streamedCount atomic.Int64
 	ms := &APIStoreMock{
-		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) { return cap, nil },
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) { return rowCap, nil },
+		GetRecordHeadFunc:        auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			for range seeded {
 				ev := &domain.AuditEvent{
 					ID:        "ev",
@@ -216,7 +218,7 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 			}
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 
 	srv := newTestServerWithCapConfig(t, ms, 1_000_000)
@@ -224,26 +226,20 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 	// Exercise the stream helper directly to avoid wiring the full HTTP
 	// path. 0 flusher/canFlush: buffer to in-memory writer.
 	var buf strings.Builder
-	exported, capped, err := srv.streamAuditNDJSON(
+	page, err := srv.streamAuditNDJSON(
 		context.Background(), &buf, nil, false,
-		"proj-a", "", "",
-		time.Unix(0, 0), time.Now().Add(time.Hour),
-		cap,
+		"proj-a",
+		record.ExportRequest{From: time.Unix(0, 0), To: time.Now().Add(time.Hour), Limit: rowCap},
 	)
 	require.NoError(t, err)
-	require.True(
-		t, capped)
-	assert.Equal(
-		t, int(cap), exported,
-	)
+	require.NotEmpty(t, page.Next)
+	assert.Equal(t, int(rowCap), page.Count)
 
 	body := buf.String()
 	assert.Contains(t,
 		body, `"_capped":true`)
 	assert.Equal(
-		t, cap, streamedCount.
+		t, rowCap, streamedCount.
 			Load(),
 	)
-
-	// StreamAuditEvents short-circuits via errExportCapReached after cap rows.
 }

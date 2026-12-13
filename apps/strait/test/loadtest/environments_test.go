@@ -1,10 +1,9 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
@@ -12,8 +11,7 @@ import (
 )
 
 func TestEnvironments_Create(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-env-create-" + newID()
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/environments/", func() []byte {
 		slug := "env-" + newID()
@@ -30,19 +28,18 @@ func TestEnvironments_Create(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-environment", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "create-environment", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEnvironments_List(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-env-list-" + newID()
+	projectID := newProject(t)
 	for range 15 {
 		seedEnvironment(t, projectID)
 	}
@@ -56,19 +53,18 @@ func TestEnvironments_List(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-environments", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-environments", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEnvironments_Get(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-env-get-" + newID()
+	projectID := newProject(t)
 	envID := seedEnvironment(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/environments/"+envID+"/", nil)
@@ -80,19 +76,18 @@ func TestEnvironments_Get(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-environment", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-environment", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEnvironments_Update(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-env-upd-" + newID()
+	projectID := newProject(t)
 	envID := seedEnvironment(t, projectID)
 
 	var counter atomic.Int64
@@ -108,22 +103,21 @@ func TestEnvironments_Update(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "update-environment", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "update-environment", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEnvironments_Delete(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-env-del-" + newID()
+	projectID := newProject(t)
 
-	envIDs := make([]string, 200)
-	for i := range 200 {
+	envIDs := make([]string, baselineRequests())
+	for i := range envIDs {
 		envIDs[i] = seedEnvironment(t, projectID)
 	}
 
@@ -133,9 +127,7 @@ func TestEnvironments_Delete(t *testing.T) {
 		pos := i % int64(len(envIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/environments/" + envIDs[pos] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -147,8 +139,7 @@ func TestEnvironments_Delete(t *testing.T) {
 }
 
 func TestEnvironments_GetResolvedVariables(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-env-vars-" + newID()
+	projectID := newProject(t)
 	envID := seedEnvironment(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/environments/"+envID+"/variables", nil)
@@ -160,30 +151,29 @@ func TestEnvironments_GetResolvedVariables(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-resolved-vars", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-resolved-vars", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEnvironments_NestedInheritance(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-env-nest-" + newID()
+	projectID := newProject(t)
 
 	parentSlug := "parent-" + newID()
 	parentResp := httpDo(t, "POST", "/v1/environments/", fmt.Sprintf(
-		`{"project_id":"%s","name":"parent","slug":"%s","variables":{"BASE_URL":"https://api.example.com","LOG_LEVEL":"info"}}`,
+		`{"project_id":%q,"name":"parent","slug":%q,"variables":{"BASE_URL":"https://api.example.com","LOG_LEVEL":"info"}}`,
 		projectID, parentSlug,
 	), nil)
 	parentID := parentResp["id"].(string)
 
 	childSlug := "child-" + newID()
 	childResp := httpDo(t, "POST", "/v1/environments/", fmt.Sprintf(
-		`{"project_id":"%s","name":"child","slug":"%s","parent_id":"%s","variables":{"LOG_LEVEL":"debug","DB_HOST":"localhost"}}`,
+		`{"project_id":%q,"name":"child","slug":%q,"parent_id":%q,"variables":{"LOG_LEVEL":"debug","DB_HOST":"localhost"}}`,
 		projectID, childSlug, parentID,
 	), nil)
 	childID := childResp["id"].(string)
@@ -197,7 +187,7 @@ func TestEnvironments_NestedInheritance(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "nested-env-vars", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }

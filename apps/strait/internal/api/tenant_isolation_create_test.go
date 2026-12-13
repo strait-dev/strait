@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -8,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // TestCreateEnvironment_CrossProjectBlocked verifies that an API key for
@@ -20,7 +21,7 @@ func TestCreateEnvironment_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.Environment) error {
 			require.Fail(t,
 
 				"store.CreateEnvironment should not be called for cross-project request")
@@ -43,7 +44,7 @@ func TestCreateEnvironment_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateEnvironmentFunc: func(_ context.Context, env *domain.Environment) error {
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
 			env.ID = "env-1"
 			env.CreatedAt = time.Now()
 			env.UpdatedAt = time.Now()
@@ -60,9 +61,9 @@ func TestCreateEnvironment_SameProjectAllowed(t *testing.T) {
 	)
 }
 
-// TestCreateWebhookSubscription_CrossProjectBlocked verifies that an API key
+// TestCreateWebhookSubscription_CrossProjectBlocked_EVT079 verifies that an API key
 // for project A cannot create a webhook subscription in project B.
-func TestCreateWebhookSubscription_CrossProjectBlocked(t *testing.T) {
+func TestCreateWebhookSubscription_CrossProjectBlocked_EVT079(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -83,9 +84,9 @@ func TestCreateWebhookSubscription_CrossProjectBlocked(t *testing.T) {
 	)
 }
 
-// TestCreateDeploymentVersion_CrossProjectBlocked verifies that an API key
+// TestCreateDeploymentVersion_CrossProjectBlocked_RUNS220 verifies that an API key
 // for project A cannot create a deployment version in project B.
-func TestCreateDeploymentVersion_CrossProjectBlocked(t *testing.T) {
+func TestCreateDeploymentVersion_CrossProjectBlocked_RUNS220(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -106,9 +107,9 @@ func TestCreateDeploymentVersion_CrossProjectBlocked(t *testing.T) {
 	)
 }
 
-// TestFinalizeDeploymentVersion_CrossProjectBlocked verifies that finalize
+// TestFinalizeDeploymentVersion_CrossProjectBlocked_BUN073 verifies that finalize
 // rejects cross-project requests.
-func TestFinalizeDeploymentVersion_CrossProjectBlocked(t *testing.T) {
+func TestFinalizeDeploymentVersion_CrossProjectBlocked_BUN073(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -229,13 +230,13 @@ func TestDeleteEventSubscription_WrongSourceBlocked(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, subID string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{
 				ID:       subID,
 				SourceID: "source-REAL",
 			}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			require.Fail(t,
 
 				"store.DeleteEventSubscription should not be called when source mismatch")
@@ -260,13 +261,13 @@ func TestDeleteEventSubscription_CorrectSourceAllowed(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, subID string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{
 				ID:       subID,
 				SourceID: "source-1",
 			}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 	}
@@ -288,7 +289,7 @@ func TestDeleteEventSubscription_NotFoundReturns404(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, _ string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.EventSubscription, error) {
 			return nil, store.ErrEventSubscriptionNotFound
 		},
 	}
@@ -434,7 +435,7 @@ func TestDeleteJobDependency_WrongJobBlocked(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
 		},
-		GetJobDependencyFunc: func(_ context.Context, id string) (*domain.JobDependency, error) {
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
 			return &domain.JobDependency{
 				ID:             id,
 				JobID:          "job-REAL",
@@ -443,7 +444,7 @@ func TestDeleteJobDependency_WrongJobBlocked(t *testing.T) {
 				CreatedAt:      time.Now(),
 			}, nil
 		},
-		DeleteJobDependencyFunc: func(_ context.Context, _ string) error {
+		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			require.Fail(t,
 
 				"store.DeleteJobDependency should not be called when job mismatch")
@@ -468,7 +469,7 @@ func TestDeleteJobDependency_CorrectJobAllowed(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
 		},
-		GetJobDependencyFunc: func(_ context.Context, id string) (*domain.JobDependency, error) {
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
 			return &domain.JobDependency{
 				ID:             id,
 				JobID:          "job-1",
@@ -477,7 +478,7 @@ func TestDeleteJobDependency_CorrectJobAllowed(t *testing.T) {
 				CreatedAt:      time.Now(),
 			}, nil
 		},
-		DeleteJobDependencyFunc: func(_ context.Context, _ string) error {
+		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 	}
@@ -490,9 +491,9 @@ func TestDeleteJobDependency_CorrectJobAllowed(t *testing.T) {
 	)
 }
 
-// TestCreateJob_CrossProjectBlocked verifies that an API key for project A
+// TestCreateJob_CrossProjectBlocked_ACC135 verifies that an API key for project A
 // cannot create a job in project B.
-func TestCreateJob_CrossProjectBlocked(t *testing.T) {
+func TestCreateJob_CrossProjectBlocked_ACC135(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -696,7 +697,7 @@ func TestCreateLogDrain_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateLogDrainFunc: func(_ context.Context, drain *domain.LogDrain) error {
+		CreateLogDrainFunc: func(_ context.Context, _ *domain.LogDrain) error {
 			return nil
 		},
 	}
@@ -716,7 +717,7 @@ func TestCreateSecret_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, _ *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ *domain.JobSecret) error {
 			require.Fail(t,
 
 				"store.CreateJobSecret should not be called for cross-project request")
@@ -739,7 +740,7 @@ func TestCreateSecret_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateJobSecretFunc: func(_ context.Context, secret *domain.JobSecret) error {
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
 			secret.ID = "sec-1"
 			return nil
 		},
@@ -757,15 +758,14 @@ func TestCreateSecret_SameProjectAllowed(t *testing.T) {
 // TestTestWebhook_ErrorSanitized verifies that the webhook test endpoint
 // does not leak internal network topology in error messages.
 func TestTestWebhook_ErrorSanitized(t *testing.T) {
-	globalAllowPrivateEndpoints.Store(true)
-	t.Cleanup(func() { globalAllowPrivateEndpoints.Store(false) })
+	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	srv.config.AllowPrivateEndpoints = true
-	globalAllowPrivateEndpoints.Store(true)
 
-	// Use an unreachable host that will cause a connection error.
-	body := `{"url":"https://192.0.2.1:1/hook"}`
+	// Nothing listens on port 1, so the connection fails at once with an error
+	// that names the address, which the response must not carry.
+	body := `{"url":"https://127.0.0.1:1/hook"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhooks/test", body, "proj-A"))
 	require.Equal(t, http.StatusOK,
@@ -791,7 +791,7 @@ func TestDeleteJobDependency_NotFoundReturns404(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
 		},
-		GetJobDependencyFunc: func(_ context.Context, _ string) (*domain.JobDependency, error) {
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.JobDependency, error) {
 			return nil, store.ErrJobDependencyNotFound
 		},
 	}

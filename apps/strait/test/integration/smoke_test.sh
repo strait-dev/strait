@@ -3,7 +3,7 @@ set -euo pipefail
 
 API_KEY=$(cat /tmp/strait-test-api-key)
 BASE="http://localhost:8080"
-PROJECT_ID="test-project"
+PROJECT_ID="019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f"
 PASS=0
 FAIL=0
 ITER=${1:-1}

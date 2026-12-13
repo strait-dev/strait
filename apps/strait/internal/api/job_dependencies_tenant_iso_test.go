@@ -4,11 +4,11 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
-
-	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestTenantIso_JobDeps_List_RejectsCrossProject verifies that a caller
@@ -19,7 +19,7 @@ func TestTenantIso_JobDeps_List_RejectsCrossProject(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-bbb"}, nil
 		},
-		ListJobDependenciesFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobDependency, error) {
+		ListJobDependenciesFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 			require.Fail(t,
 
 				"ListJobDependencies must not be called for cross-project access")
@@ -45,7 +45,7 @@ func TestTenantIso_JobDeps_List_RejectsCrossEnv(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-aaa", EnvironmentID: "env-staging"}, nil
 		},
-		ListJobDependenciesFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobDependency, error) {
+		ListJobDependenciesFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobDependency, error) {
 			require.Fail(t,
 
 				"ListJobDependencies must not be called for cross-env access")
@@ -73,10 +73,10 @@ func TestTenantIso_JobDeps_Delete_RejectsCrossProject(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-bbb"}, nil
 		},
-		GetJobDependencyFunc: func(_ context.Context, id string) (*domain.JobDependency, error) {
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
 			return &domain.JobDependency{ID: id, JobID: "job-foreign"}, nil
 		},
-		DeleteJobDependencyFunc: func(_ context.Context, _ string) error {
+		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			require.Fail(t,
 
 				"DeleteJobDependency must not be called for cross-project access")
