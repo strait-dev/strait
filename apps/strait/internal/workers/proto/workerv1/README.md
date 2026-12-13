@@ -10,7 +10,9 @@ The messages, `WorkerServiceServer` and `WorkerServiceClient`, generated from
 ## Changing it
 
 Edit the `.proto` file and run `make proto` from `apps/strait`. Customer SDKs speak this protocol from their own
-repositories, so a change keeps old workers working: add fields, never renumber or reuse one.
+repositories, so a change keeps old workers working: add fields, never renumber or reuse one. `buf breaking` compares the file
+with the released protocol and fails in CI on a change that breaks it; the [protocol](../../protocol/README.md)
+package says how to release a version.
 
 ## Testing
 

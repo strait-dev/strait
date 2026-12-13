@@ -36,7 +36,8 @@ a dispatch gets a `workertask.Result`.
 
 Imports `apikeycache`, `cache`, `config`, `crypto`, `dispatch/workertask`, `domain`, `pubsub`, `ratelimit`,
 `store` and `telemetry`. Imported by `dispatch`, `worker` and `cmd/strait`. The generated protocol types in
-[proto/workerv1](proto/workerv1/README.md) are open to every package.
+[proto/workerv1](proto/workerv1/README.md) are open to every package. [protocol](protocol/README.md) holds the
+protocol's versions, limits, message rules and error codes.
 
 ## Data
 
@@ -96,6 +97,10 @@ API key, and appends to the Record.
   from the heartbeat, not from the batch ([specs/workerliveness](../../specs/workerliveness/README.md)).
 - A worker lifecycle audit event is committed before its stream counts as connected
   ([specs/auditgroup](../../specs/auditgroup/README.md)).
+
+- `credits`, `token_refresh`, `drain` and `tool_catalog` are part of the protocol, but nothing handles them yet:
+  a registered worker may send them, and they are ignored and counted against the stream's message rate. A
+  message this build does not know is refused, and a stream that keeps sending one closes.
 
 ## Testing
 

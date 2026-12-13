@@ -113,6 +113,10 @@ const (
 	workerMessageTaskResult   workerMessageKind = "task_result"
 	workerMessageLogLine      workerMessageKind = "log_line"
 	workerMessageAck          workerMessageKind = "ack"
+	workerMessageCredits      workerMessageKind = "credits"
+	workerMessageTokenRefresh workerMessageKind = "token_refresh"
+	workerMessageDrain        workerMessageKind = "drain"
+	workerMessageToolCatalog  workerMessageKind = "tool_catalog"
 	// workerMessageUnknown is an unset oneof, a nil case, or a case this server
 	// does not know (an unknown field number decodes to an unset oneof).
 	workerMessageUnknown workerMessageKind = "unknown"
@@ -140,6 +144,10 @@ var workerMessageRules = map[workerStreamState]map[workerMessageKind]workerMessa
 		workerMessageTaskResult:   workerMessageRefuse,
 		workerMessageLogLine:      workerMessageRefuse,
 		workerMessageAck:          workerMessageRefuse,
+		workerMessageCredits:      workerMessageRefuse,
+		workerMessageTokenRefresh: workerMessageRefuse,
+		workerMessageDrain:        workerMessageRefuse,
+		workerMessageToolCatalog:  workerMessageRefuse,
 		workerMessageUnknown:      workerMessageRefuse,
 	},
 	workerStreamRegistered: {
@@ -150,6 +158,12 @@ var workerMessageRules = map[workerStreamState]map[workerMessageKind]workerMessa
 		workerMessageTaskResult:   workerMessageHandle,
 		workerMessageLogLine:      workerMessageHandle,
 		workerMessageAck:          workerMessageHandle,
+		// Part of protocol 1.0, which this gateway does not act on yet. A worker
+		// that sends them is not at fault, so its stream stays open.
+		workerMessageCredits:      workerMessageIgnore,
+		workerMessageTokenRefresh: workerMessageIgnore,
+		workerMessageDrain:        workerMessageIgnore,
+		workerMessageToolCatalog:  workerMessageIgnore,
 		workerMessageUnknown:      workerMessageRefuse,
 	},
 }
@@ -161,6 +175,7 @@ func workerMessageRuleFor(state workerStreamState, kind workerMessageKind) worke
 	return workerMessageRefuse
 }
 
+//nolint:gocognit,gocyclo,cyclop // One flat case for each message of the protocol.
 func workerMessageKindOf(msg *workerv1.WorkerMessage) workerMessageKind {
 	if msg == nil {
 		return workerMessageUnknown
@@ -185,6 +200,22 @@ func workerMessageKindOf(msg *workerv1.WorkerMessage) workerMessageKind {
 	case *workerv1.WorkerMessage_Ack:
 		if p.Ack != nil {
 			return workerMessageAck
+		}
+	case *workerv1.WorkerMessage_Credits:
+		if p.Credits != nil {
+			return workerMessageCredits
+		}
+	case *workerv1.WorkerMessage_TokenRefresh:
+		if p.TokenRefresh != nil {
+			return workerMessageTokenRefresh
+		}
+	case *workerv1.WorkerMessage_Drain:
+		if p.Drain != nil {
+			return workerMessageDrain
+		}
+	case *workerv1.WorkerMessage_ToolCatalog:
+		if p.ToolCatalog != nil {
+			return workerMessageToolCatalog
 		}
 	}
 	return workerMessageUnknown
@@ -383,6 +414,8 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 	switch workerMessageRuleFor(workerStreamRegistered, kind) {
 	case workerMessageIgnore:
 		slog.Debug("grpc worker message ignored on an open stream", fieldWorkerID, workerID, "message", string(kind))
+		// Paced like a handled message, so a flood of them cannot spin the loop.
+		g.paceControlMessage(ctx, g.now())
 		return false, nil
 	case workerMessageRefuse:
 		return false, g.refuse(workerID, kind, &malformedWorkerMessageError{field: "payload", reason: "is not a message a registered worker may send"})

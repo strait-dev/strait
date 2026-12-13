@@ -26,14 +26,15 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // Message size caps on the worker stream. The receive cap keeps a hostile worker
 // from sending a huge message; a message over it closes the stream with
 // ResourceExhausted.
 const (
-	maxWorkerRecvMsgBytes = 1 * 1024 * 1024 // 1 MiB
-	maxWorkerSendMsgBytes = 4 * 1024 * 1024 // 4 MiB
+	maxWorkerRecvMsgBytes = protocol.MaxWorkerMessageBytes // 1 MiB
+	maxWorkerSendMsgBytes = protocol.MaxServerMessageBytes // 4 MiB
 )
 
 // Server wraps the gRPC server and all its dependencies.

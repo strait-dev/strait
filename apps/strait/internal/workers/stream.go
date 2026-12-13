@@ -19,6 +19,7 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // Resource bounds for incoming worker messages. Without these, a malicious or
@@ -40,7 +41,7 @@ const (
 	// unbounded value lets a buggy or malicious worker monopolize dispatch
 	// for its project. 1024 leaves several orders of magnitude of headroom
 	// over realistic SDK concurrency (4 to 32 typical).
-	maxSlotsPerWorker = 1024
+	maxSlotsPerWorker = protocol.MaxCredits
 	// Bounds for unconstrained string fields a worker advertises on
 	// registration. Without these a misbehaving SDK can register with
 	// megabyte-scale Hostname/SDK metadata, bloating the in-memory registry,

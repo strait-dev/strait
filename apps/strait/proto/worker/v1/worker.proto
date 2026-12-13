@@ -1,5 +1,17 @@
+// The worker protocol: what a worker and a gateway say to each other on one stream.
+//
+// The rules every change keeps:
+//   - Adding a field, a message or an enum value keeps the version. Removing or changing one does
+//     not pass `buf breaking` and needs a new version.
+//   - A duration is an int64 of milliseconds with a name that ends in _ms. A point in time is a
+//     google.protobuf.Timestamp. The fields that break this rule are older than version 1.0 and
+//     say so.
+//   - Limits are not in this file: internal/workers/protocol holds them and the gateway checks
+//     them when a message arrives.
 syntax = "proto3";
 package strait.worker.v1;
+
+import "google/protobuf/timestamp.proto";
 
 option go_package = "strait/internal/workers/proto/workerv1;workerv1";
 
@@ -7,6 +19,9 @@ service WorkerService {
   rpc StreamTasks(stream WorkerMessage) returns (stream ServerMessage);
 }
 
+// WorkerMessage is what a worker sends. The first message of a stream is the registration. A
+// worker sends the cases from credits on only after the gateway answered with connected, because a
+// gateway older than version 1.0 refuses them.
 message WorkerMessage {
   oneof payload {
     WorkerRegistration registration = 1;
@@ -14,14 +29,25 @@ message WorkerMessage {
     TaskResult task_result = 3;
     LogLine log_line = 4;
     Acknowledged ack = 5;
+    Credits credits = 6;
+    TokenRefresh token_refresh = 7;
+    DrainRequest drain = 8;
+    ToolCatalog tool_catalog = 9;
   }
 }
 
+// ServerMessage is what the gateway sends. A worker ignores a case it does not know.
 message ServerMessage {
   oneof payload {
     TaskAssignment task_assignment = 1;
     CancelTask cancel_task = 2;
     Acknowledged ack = 3;
+    Connected connected = 4;
+    // The answer to a token_refresh.
+    ConnectionToken connection_token = 5;
+    DrainNotice drain = 6;
+    // A refusal that leaves the stream open. One that closes it is a detail of the gRPC status.
+    ErrorDetail error = 7;
   }
 }
 
@@ -37,6 +63,55 @@ message WorkerRegistration {
   int32 slots_available = 9;
   repeated InFlightTask in_flight_tasks = 10;
   map<string, string> metadata = 11;
+  // The protocol version the worker speaks, as major.minor, such as "1.0".
+  string protocol_version = 12;
+}
+
+// Connected is the gateway's answer to a registration it accepted.
+message Connected {
+  // The protocol version of the gateway, as major.minor.
+  string protocol_version = 1;
+  ConnectionToken connection_token = 2;
+  // Set when the worker speaks the previous version: what to tell the person who runs it.
+  string upgrade_notice = 3;
+}
+
+// ConnectionToken proves that the API key of the stream was active when the token was issued. It is
+// bound to the project, the environment, the worker id and the key.
+message ConnectionToken {
+  string token = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  // How long after it arrives the worker asks for the next token. It is a duration, so the clock of
+  // the worker does not matter.
+  int64 refresh_after_ms = 3;
+}
+
+// TokenRefresh asks for a new connection token on the open stream. The gateway answers with
+// connection_token, or closes the stream when the key is no longer active.
+message TokenRefresh {
+  // The token the worker holds now.
+  string token = 1;
+}
+
+// Credits is how many calls the worker can hold at once, running ones included. It is the total, not
+// an addition, so a message that is lost or sent twice does not move the count. Zero pauses the
+// worker. Until the first one, the total is the registration's slots_total.
+message Credits {
+  int32 total = 1;
+}
+
+// DrainRequest says the worker is shutting down: the gateway sends it no new calls, and the calls it
+// runs finish on this stream.
+message DrainRequest {
+  string reason = 1;
+}
+
+// DrainNotice says the gateway is shutting down: no new calls arrive on this stream. The worker
+// finishes its calls and then connects again, which reaches another gateway.
+message DrainNotice {
+  string reason = 1;
+  // How long until the gateway closes the stream.
+  int64 grace_ms = 2;
 }
 
 message InFlightTask {
@@ -46,13 +121,23 @@ message InFlightTask {
   bytes output_json = 4;
   string assignment_id = 5;
   int32 attempt = 6;
+  // The fields below mean what they mean in TaskResult.
+  FailureReason failure_reason = 7;
+  ValueRef output_ref = 8;
+  int64 claim_generation = 9;
+  int64 duration_ms = 10;
 }
 
+// TaskAssignment is one call. Most calls are attempts of a plain job, so every field that only some
+// calls need stays unset for the others.
 message TaskAssignment {
+  // A public id, such as run_01h455vb4pex5vsknk084sn02q. A worker treats every id as opaque text and
+  // sends it back unchanged.
   string run_id = 1;
   string job_slug = 2;
   string queue = 3;
   bytes payload_json = 4;
+  // Older than version 1.0, and in seconds. timeout_ms wins when both are set.
   int32 timeout_secs = 5;
   string run_token_jwt = 6;
   string hmac_signature = 7;
@@ -62,6 +147,49 @@ message TaskAssignment {
   int32 attempt = 11;
   // The same on every attempt of one run, so the task handler can dedupe.
   string idempotency_key = 12;
+  // Which claim of the run this call belongs to. The worker sends it back with the result, so a
+  // result of an earlier claim is refused.
+  int64 claim_generation = 13;
+  int64 timeout_ms = 14;
+  // Unset for a job.
+  RunKind run_kind = 15;
+  // For a workflow run: the steps that already ran, in the order they ran.
+  repeated SavedResult saved_results = 16;
+  // Set in place of payload_json when the payload is too large to be sent inline.
+  ValueRef payload_ref = 17;
+}
+
+// RunKind is what the worker runs for a call.
+enum RunKind {
+  // The same as RUN_KIND_JOB.
+  RUN_KIND_UNSPECIFIED = 0;
+  RUN_KIND_JOB = 1;
+  RUN_KIND_WORKFLOW = 2;
+}
+
+// SavedResult is the saved outcome of one workflow step. Replay matches a step by its name and
+// counter, returns the outcome, and does not run the step again.
+message SavedResult {
+  string step_name = 1;
+  // 0 for the first step with this name in the run, 1 for the next.
+  int32 counter = 2;
+  // The kind of step, such as run or sleep, so replay can tell that the code changed.
+  string step_type = 3;
+  string status = 4; // completed | failed
+  // At most one of output_json and output_ref is set.
+  bytes output_json = 5;
+  ValueRef output_ref = 6;
+  string error_message = 7;
+}
+
+// ValueRef points to a value that is too large to be sent inline.
+message ValueRef {
+  // Issued by Strait. The gateway never opens a uri a worker made up: it accepts only a reference
+  // that belongs to the project of the stream.
+  string uri = 1;
+  int64 size_bytes = 2;
+  // The SHA-256 of the bytes, 32 bytes long.
+  bytes sha256 = 3;
 }
 
 message TaskResult {
@@ -72,25 +200,119 @@ message TaskResult {
   int64 duration_ms = 5;
   string assignment_id = 6;
   int32 attempt = 7;
+  // Why a failed result failed. Unset means FAILURE_REASON_JOB_ERROR.
+  FailureReason failure_reason = 8;
+  // Set in place of output_json when the output is too large to be sent inline.
+  ValueRef output_ref = 9;
+  // The claim_generation of the assignment.
+  int64 claim_generation = 10;
+}
+
+// FailureReason is a reason a worker may give. The other reasons a run can fail for are decided by
+// the server, so they have no value here.
+enum FailureReason {
+  FAILURE_REASON_UNSPECIFIED = 0;
+  // The handler failed. The run follows its retry policy.
+  FAILURE_REASON_JOB_ERROR = 1;
+  // The handler said that another attempt cannot succeed.
+  FAILURE_REASON_NON_RETRYABLE = 2;
 }
 
 message Heartbeat {
   int32 slots_available = 1;
+  // Older than version 1.0, and in seconds. sent_at wins when both are set.
   int64 timestamp_unix = 2;
+  google.protobuf.Timestamp sent_at = 3;
 }
 
 message LogLine {
   string run_id = 1;
   string level = 2;
   string message = 3;
+  // Older than version 1.0. logged_at wins when both are set.
   int64 timestamp_unix_ms = 4;
+  google.protobuf.Timestamp logged_at = 5;
 }
 
 message CancelTask {
   string run_id = 1;
   string reason = 2;
+  // The call to stop. A worker that already runs a later call of the run leaves that one alone.
+  string assignment_id = 3;
 }
 
+// Acknowledged says that a message arrived. id is the worker id for a registration and the run id
+// for everything else.
 message Acknowledged {
   string id = 1;
+  // The call, when id is a run id.
+  string assignment_id = 2;
+}
+
+// ToolCatalog is every typed tool the worker serves. A later one replaces it.
+message ToolCatalog {
+  repeated ToolDefinition tools = 1;
+}
+
+message ToolDefinition {
+  // Unique in the catalog.
+  string name = 1;
+  string description = 2;
+  // The JSON Schema of the input, which is an object.
+  bytes input_schema_json = 3;
+  // The input fields that never reach logs, events or the Record. Each is a JSON Pointer into the
+  // input, such as /card/number, where * stands for every item of a list.
+  repeated string hidden_fields = 4;
+  // Unset means the default of the server.
+  int64 timeout_ms = 5;
+}
+
+// ErrorDetail says why the gateway refused something, in a form a worker can act on. The worker
+// protocol reference lists what to do for each code.
+message ErrorDetail {
+  ErrorCode code = 1;
+  // For a person. It never holds a value of the refused message.
+  string message = 2;
+  // The field that broke a rule, such as task_result.attempt.
+  string field = 3;
+  // The call the refusal is about. Unset when it is about the whole stream.
+  string run_id = 4;
+  string assignment_id = 5;
+  // How long to wait before trying again. Unset means the worker uses its own backoff.
+  int64 retry_after_ms = 6;
+  // The oldest and the newest protocol version the gateway accepts, set with the version codes.
+  string minimum_version = 7;
+  string maximum_version = 8;
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  // Auth. The same answer for every bad key, so it does not say what is wrong with it.
+  ERROR_CODE_AUTH_FAILED = 1;
+  // Auth. The key of an open stream was revoked or expired.
+  ERROR_CODE_CREDENTIAL_ENDED = 2;
+  // Version. The registration has no protocol version, or it is not major.minor.
+  ERROR_CODE_VERSION_INVALID = 3;
+  // Version. The worker is older than the gateway supports.
+  ERROR_CODE_UPGRADE_REQUIRED = 4;
+  // Version. The worker is newer than the gateway.
+  ERROR_CODE_SERVER_OLDER = 5;
+  // Quota. A limit of the project or of the key is reached.
+  ERROR_CODE_QUOTA_EXCEEDED = 6;
+  // Protocol. A message broke a rule of the protocol.
+  ERROR_CODE_INVALID_MESSAGE = 7;
+  // Protocol. The output of a result is larger than Strait accepts.
+  ERROR_CODE_OUTPUT_TOO_LARGE = 8;
+  // Protocol. The message is about a call the worker no longer holds.
+  ERROR_CODE_STALE_ASSIGNMENT = 9;
+  // Protocol. Another live worker has this worker id.
+  ERROR_CODE_WORKER_ID_IN_USE = 10;
+  // Protocol. The worker stopped reading the stream or stopped sending heartbeats.
+  ERROR_CODE_STREAM_STALLED = 11;
+  // Unavailable. The gateway cannot serve the worker now.
+  ERROR_CODE_UNAVAILABLE = 12;
+  // Unavailable. The gateway is shutting down.
+  ERROR_CODE_DRAINING = 13;
+  // Unavailable. A person disconnected the worker.
+  ERROR_CODE_DISCONNECTED = 14;
 }

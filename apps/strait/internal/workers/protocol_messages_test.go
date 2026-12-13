@@ -16,6 +16,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -67,6 +70,10 @@ func TestProtocolMessages(t *testing.T) {
 			"result":    {Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{RunId: "r"}}},
 			"log":       {Payload: &workerv1.WorkerMessage_LogLine{LogLine: &workerv1.LogLine{RunId: "r"}}},
 			"ack":       {Payload: &workerv1.WorkerMessage_Ack{Ack: &workerv1.Acknowledged{Id: "r"}}},
+			"credits":   {Payload: &workerv1.WorkerMessage_Credits{Credits: &workerv1.Credits{Total: 1}}},
+			"refresh":   {Payload: &workerv1.WorkerMessage_TokenRefresh{TokenRefresh: &workerv1.TokenRefresh{Token: "t"}}},
+			"drain":     {Payload: &workerv1.WorkerMessage_Drain{Drain: &workerv1.DrainRequest{}}},
+			"tools":     {Payload: &workerv1.WorkerMessage_ToolCatalog{ToolCatalog: &workerv1.ToolCatalog{}}},
 			"unset":     {},
 		}
 		for name, msg := range notRegistrations {
@@ -77,7 +84,8 @@ func TestProtocolMessages(t *testing.T) {
 
 		kinds := []workerMessageKind{
 			workerMessageRegistration, workerMessageHeartbeat, workerMessageTaskResult,
-			workerMessageLogLine, workerMessageAck, workerMessageUnknown,
+			workerMessageLogLine, workerMessageAck, workerMessageCredits, workerMessageTokenRefresh,
+			workerMessageDrain, workerMessageToolCatalog, workerMessageUnknown,
 		}
 		want := map[workerStreamState]map[workerMessageKind]workerMessageRule{
 			workerStreamAwaitingRegistration: {
@@ -86,6 +94,10 @@ func TestProtocolMessages(t *testing.T) {
 				workerMessageTaskResult:   workerMessageRefuse,
 				workerMessageLogLine:      workerMessageRefuse,
 				workerMessageAck:          workerMessageRefuse,
+				workerMessageCredits:      workerMessageRefuse,
+				workerMessageTokenRefresh: workerMessageRefuse,
+				workerMessageDrain:        workerMessageRefuse,
+				workerMessageToolCatalog:  workerMessageRefuse,
 				workerMessageUnknown:      workerMessageRefuse,
 			},
 			workerStreamRegistered: {
@@ -94,6 +106,10 @@ func TestProtocolMessages(t *testing.T) {
 				workerMessageTaskResult:   workerMessageHandle,
 				workerMessageLogLine:      workerMessageHandle,
 				workerMessageAck:          workerMessageHandle,
+				workerMessageCredits:      workerMessageIgnore,
+				workerMessageTokenRefresh: workerMessageIgnore,
+				workerMessageDrain:        workerMessageIgnore,
+				workerMessageToolCatalog:  workerMessageIgnore,
 				workerMessageUnknown:      workerMessageRefuse,
 			},
 		}
@@ -310,115 +326,76 @@ func (g *protoGen) str() string {
 	return string(out)
 }
 
-func (g *protoGen) strs() []string {
-	n := g.r.IntN(4)
-	out := make([]string, n)
-	for i := range out {
-		out[i] = g.str()
-	}
-	return out
-}
-
 func (g *protoGen) bytes() []byte {
-	n := g.r.IntN(32)
-	if n == 0 {
-		return nil
-	}
-	out := make([]byte, n)
+	out := make([]byte, 1+g.r.IntN(32))
 	for i := range out {
 		out[i] = byte(g.r.IntN(256))
 	}
 	return out
 }
 
-func (g *protoGen) i32() int32 { return int32(g.r.Uint32()) }
-func (g *protoGen) i64() int64 { return int64(g.r.Uint64()) }
-
-func (g *protoGen) meta() map[string]string {
-	n := g.r.IntN(3)
-	if n == 0 {
-		return nil
+// fill sets a random half of the fields of m, and one case of each oneof, from the descriptor. A new
+// field or message is so covered by every test that uses it.
+func (g *protoGen) fill(m protoreflect.Message) {
+	// A timestamp has a range, outside which its JSON form does not exist.
+	if ts, ok := m.Interface().(*timestamppb.Timestamp); ok {
+		ts.Seconds, ts.Nanos = g.r.Int64N(1<<32), g.r.Int32N(1e9)
+		return
 	}
-	out := make(map[string]string, n)
-	for range n {
-		out[g.str()] = g.str()
-	}
-	return out
-}
-
-func (g *protoGen) inFlight() []*workerv1.InFlightTask {
-	n := g.r.IntN(3)
-	out := make([]*workerv1.InFlightTask, n)
-	for i := range out {
-		out[i] = &workerv1.InFlightTask{
-			RunId: g.str(), Status: g.str(), ErrorMessage: g.str(), OutputJson: g.bytes(),
-			AssignmentId: g.str(), Attempt: g.i32(),
+	fields := m.Descriptor().Fields()
+	for i := range fields.Len() {
+		field := fields.Get(i)
+		if field.ContainingOneof() != nil || g.r.IntN(2) == 0 {
+			continue
+		}
+		switch {
+		case field.IsMap():
+			for range g.r.IntN(3) {
+				m.Mutable(field).Map().Set(protoreflect.ValueOfString(g.str()).MapKey(), protoreflect.ValueOfString(g.str()))
+			}
+		case field.IsList():
+			list := m.Mutable(field).List()
+			for range g.r.IntN(4) {
+				list.Append(g.value(field, list.NewElement))
+			}
+		default:
+			m.Set(field, g.value(field, func() protoreflect.Value { return m.NewField(field) }))
 		}
 	}
-	return out
-}
-
-func (g *protoGen) registration() *workerv1.WorkerRegistration {
-	return &workerv1.WorkerRegistration{
-		WorkerId: g.str(), Name: g.str(), Queues: g.strs(), JobSlugs: g.strs(), SdkVersion: g.str(),
-		SdkLanguage: g.str(), Hostname: g.str(), SlotsTotal: g.i32(), SlotsAvailable: g.i32(),
-		InFlightTasks: g.inFlight(), Metadata: g.meta(),
+	oneofs := m.Descriptor().Oneofs()
+	for i := range oneofs.Len() {
+		cases := oneofs.Get(i).Fields()
+		field := cases.Get(g.r.IntN(cases.Len()))
+		m.Set(field, g.value(field, func() protoreflect.Value { return m.NewField(field) }))
 	}
 }
 
-func (g *protoGen) assignment() *workerv1.TaskAssignment {
-	return &workerv1.TaskAssignment{
-		RunId: g.str(), JobSlug: g.str(), Queue: g.str(), PayloadJson: g.bytes(), TimeoutSecs: g.i32(),
-		RunTokenJwt: g.str(), HmacSignature: g.str(), HmacTimestamp: g.str(), Metadata: g.meta(),
-		AssignmentId: g.str(), Attempt: g.i32(),
+func (g *protoGen) value(field protoreflect.FieldDescriptor, fresh func() protoreflect.Value) protoreflect.Value {
+	switch field.Kind() {
+	case protoreflect.StringKind:
+		return protoreflect.ValueOfString(g.str())
+	case protoreflect.BytesKind:
+		return protoreflect.ValueOfBytes(g.bytes())
+	case protoreflect.Int32Kind:
+		return protoreflect.ValueOfInt32(int32(g.r.Uint32()))
+	case protoreflect.Int64Kind:
+		return protoreflect.ValueOfInt64(int64(g.r.Uint64()))
+	case protoreflect.EnumKind:
+		// One past the known values, because an enum on the wire is open.
+		return protoreflect.ValueOfEnum(protoreflect.EnumNumber(g.r.IntN(field.Enum().Values().Len() + 1)))
+	case protoreflect.MessageKind:
+		value := fresh()
+		g.fill(value.Message())
+		return value
+	default:
+		panic("the protocol has no field of kind " + field.Kind().String())
 	}
 }
-
-func (g *protoGen) result() *workerv1.TaskResult {
-	return &workerv1.TaskResult{
-		RunId: g.str(), Status: g.str(), OutputJson: g.bytes(), ErrorMessage: g.str(),
-		DurationMs: g.i64(), AssignmentId: g.str(), Attempt: g.i32(),
-	}
-}
-
-func (g *protoGen) heartbeat() *workerv1.Heartbeat {
-	return &workerv1.Heartbeat{SlotsAvailable: g.i32(), TimestampUnix: g.i64()}
-}
-
-func (g *protoGen) logLine() *workerv1.LogLine {
-	return &workerv1.LogLine{RunId: g.str(), Level: g.str(), Message: g.str(), TimestampUnixMs: g.i64()}
-}
-
-func (g *protoGen) cancel() *workerv1.CancelTask {
-	return &workerv1.CancelTask{RunId: g.str(), Reason: g.str()}
-}
-
-func (g *protoGen) ack() *workerv1.Acknowledged { return &workerv1.Acknowledged{Id: g.str()} }
 
 func (g *protoGen) workerMessage() *workerv1.WorkerMessage {
-	switch g.r.IntN(5) {
-	case 0:
-		return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: g.registration()}}
-	case 1:
-		return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{Heartbeat: g.heartbeat()}}
-	case 2:
-		return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: g.result()}}
-	case 3:
-		return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_LogLine{LogLine: g.logLine()}}
-	default:
-		return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Ack{Ack: g.ack()}}
-	}
-}
-
-func (g *protoGen) serverMessage() *workerv1.ServerMessage {
-	switch g.r.IntN(3) {
-	case 0:
-		return &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: g.assignment()}}
-	case 1:
-		return &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_CancelTask{CancelTask: g.cancel()}}
-	default:
-		return &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Ack{Ack: g.ack()}}
-	}
+	msg := &workerv1.WorkerMessage{}
+	g.fill(msg.ProtoReflect())
+	return msg
 }
 
 // requireRoundTrip asserts that binary and JSON encodings both return an equal
@@ -447,18 +424,14 @@ func TestWorkerMessageRoundTrip(t *testing.T) {
 		t.Parallel()
 
 		g := newProtoGen(32)
-		for range roundTripValuesPerType {
-			requireRoundTrip(t, g.workerMessage(), func() *workerv1.WorkerMessage { return &workerv1.WorkerMessage{} })
-			requireRoundTrip(t, g.serverMessage(), func() *workerv1.ServerMessage { return &workerv1.ServerMessage{} })
-			requireRoundTrip(t, g.registration(), func() *workerv1.WorkerRegistration { return &workerv1.WorkerRegistration{} })
-			requireRoundTrip(t, g.assignment(), func() *workerv1.TaskAssignment { return &workerv1.TaskAssignment{} })
-			requireRoundTrip(t, g.result(), func() *workerv1.TaskResult { return &workerv1.TaskResult{} })
-			requireRoundTrip(t, g.heartbeat(), func() *workerv1.Heartbeat { return &workerv1.Heartbeat{} })
-			requireRoundTrip(t, g.logLine(), func() *workerv1.LogLine { return &workerv1.LogLine{} })
-			requireRoundTrip(t, g.cancel(), func() *workerv1.CancelTask { return &workerv1.CancelTask{} })
-			requireRoundTrip(t, g.ack(), func() *workerv1.Acknowledged { return &workerv1.Acknowledged{} })
-			for _, in := range g.inFlight() {
-				requireRoundTrip(t, in, func() *workerv1.InFlightTask { return &workerv1.InFlightTask{} })
+		messages := workerv1.File_worker_v1_worker_proto.Messages()
+		for i := range messages.Len() {
+			kind, err := protoregistry.GlobalTypes.FindMessageByName(messages.Get(i).FullName())
+			require.NoError(t, err)
+			for range roundTripValuesPerType {
+				in := kind.New()
+				g.fill(in)
+				requireRoundTrip(t, in.Interface(), func() proto.Message { return kind.New().Interface() })
 			}
 		}
 	})
@@ -468,8 +441,11 @@ func TestWorkerMessageRoundTrip(t *testing.T) {
 
 		g := newProtoGen(97)
 		for range roundTripValuesPerType {
-			requireRoundTrip(t, g.assignment(), func() *workerv1.TaskAssignment { return &workerv1.TaskAssignment{} })
-			requireRoundTrip(t, g.result(), func() *workerv1.TaskResult { return &workerv1.TaskResult{} })
+			assignment, result := &workerv1.TaskAssignment{}, &workerv1.TaskResult{}
+			g.fill(assignment.ProtoReflect())
+			g.fill(result.ProtoReflect())
+			requireRoundTrip(t, assignment, func() *workerv1.TaskAssignment { return &workerv1.TaskAssignment{} })
+			requireRoundTrip(t, result, func() *workerv1.TaskResult { return &workerv1.TaskResult{} })
 		}
 
 		// A varint where a string belongs is kept as an unknown field and leaves
