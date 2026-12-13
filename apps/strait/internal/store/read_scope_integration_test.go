@@ -40,12 +40,12 @@ func rlsPool(t *testing.T, ctx context.Context, tracer pgx.QueryTracer, mode pgx
 
 // A read scope runs each statement without a request transaction. Row level
 // security must hold every one of them to the project, and nothing may stay on
-// the pooled connection for its next user. The simple protocol is what a pool
-// behind a transaction-mode pooler uses.
+// the pooled connection for its next user. A pool behind a transaction-mode
+// pooler uses no prepared statements by default.
 func TestReadScope_DB090_DB091(t *testing.T) {
 	for name, mode := range map[string]pgx.QueryExecMode{
-		"prepared statements": pgx.QueryExecModeCacheStatement,
-		"simple protocol":     pgx.QueryExecModeSimpleProtocol,
+		"prepared statements":    pgx.QueryExecModeCacheStatement,
+		"no prepared statements": pgx.QueryExecModeCacheDescribe,
 	} {
 		t.Run(name, func(t *testing.T) { testReadScope(t, mode) })
 	}

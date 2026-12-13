@@ -23,7 +23,7 @@ func TestScopedWriteBindsItsProject(t *testing.T) {
 	mustClean(t, ctx)
 	owner := mustStore(t)
 
-	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol} {
+	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeCacheDescribe} {
 		app := appRolePool(t, ctx, mode, nil)
 		q := store.NewWithContextRouting(store.NewScopedPool(app, app, false))
 		q.SetSealer(testSealer(t))
@@ -99,7 +99,7 @@ func TestWriteByProjectIDBindsItsProject(t *testing.T) {
 		return got
 	}
 
-	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol} {
+	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeCacheDescribe} {
 		app := appRolePool(t, ctx, mode, nil)
 		q := store.NewWithContextRouting(store.NewScopedPool(app, app, false))
 		offline := string(domain.WorkerStatusOffline)
@@ -141,7 +141,7 @@ func TestWriteOfRecordBindsItsProject(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol} {
+	for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeCacheDescribe} {
 		app := appRolePool(t, ctx, mode, nil)
 		q := store.NewWithContextRouting(store.NewScopedPool(app, app, false))
 		worker := func(projectID string) *domain.Worker {

@@ -14,6 +14,15 @@ import (
 	"strait/internal/config"
 )
 
+// unpreparedExecMode is how a server behind a pooler that tracks no prepared
+// statements sends its queries: in the extended protocol with the unnamed
+// statement, parsed again in each round trip, so nothing has to survive on the
+// server connection. The client asks the server for the parameter types once per
+// connection and statement. The simple protocol also needs no statement, but it
+// guesses each type from the Go value and sends JSON bytes as bytea, which a jsonb
+// column refuses.
+const unpreparedExecMode = pgx.QueryExecModeCacheDescribe
+
 // NewPoolConfig builds the pgx pool configuration for every pool the server
 // opens. Statement, lock and idle-in-transaction timeouts ride in the startup
 // message of every connection, so a pool cannot be created without them: config
@@ -27,7 +36,7 @@ func NewPoolConfig(cfg *config.Config) (*pgxpool.Config, error) {
 		return nil, fmt.Errorf("parse postgres config: %w", err)
 	}
 	if cfg.DBPgBouncerMode && !cfg.DBPgBouncerPrepared {
-		poolConfig.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+		poolConfig.ConnConfig.DefaultQueryExecMode = unpreparedExecMode
 	}
 	poolConfig.MaxConns = cfg.DBMaxConns
 	poolConfig.MinConns = cfg.DBMinConns

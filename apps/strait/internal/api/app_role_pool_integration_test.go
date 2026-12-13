@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/config"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -72,14 +73,34 @@ func (p platformDefaultPool) Acquire(ctx context.Context) (*pgxpool.Conn, error)
 // owner role keep using db.Pool.
 func appRoleScopedPool(tb testing.TB, db *testutil.TestDB) platformDefaultPool {
 	tb.Helper()
-	cfg := db.Pool.Config()
+	cfg := appRolePoolConfig(tb, db)
 	cfg.MaxConns = 10
-	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, "SET ROLE strait_app")
-		return err
-	}
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	require.NoError(tb, err)
 	tb.Cleanup(pool.Close)
 	return platformDefaultPool{store.NewScopedPool(pool, pool, false)}
+}
+
+// appRolePoolConfig is how appRoleScopedPool connects: directly, or through a
+// transaction-mode pooler, configured as a server behind one is, when
+// STRAIT_TEST_POOLER asks for it (docs/testing.md).
+func appRolePoolConfig(tb testing.TB, db *testutil.TestDB) *pgxpool.Config {
+	tb.Helper()
+	prepared, pooled, err := testutil.PoolerProtocol()
+	require.NoError(tb, err)
+	if !pooled {
+		cfg := db.Pool.Config()
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "SET ROLE strait_app")
+			return err
+		}
+		return cfg
+	}
+	databaseURL, err := db.AppPoolerURL(context.Background(), prepared)
+	require.NoError(tb, err)
+	cfg, err := store.NewPoolConfig(&config.Config{
+		Mode: config.ModeAPI, DatabaseURL: databaseURL, DBPgBouncerMode: true, DBPgBouncerPrepared: prepared, DBMaxConns: 1,
+	})
+	require.NoError(tb, err)
+	return cfg
 }

@@ -68,6 +68,7 @@ Environment the helpers read:
 | `STRAIT_TEST_FRESH_CONTAINER=1` | one container per setup call, the slow path |
 | `STRAIT_TEST_DB_MAX_CONNS` | pool size per test database; CI uses 4 |
 | `STRAIT_TEST_TIMING=1` | log how long each setup step took |
+| `STRAIT_TEST_POOLER` | `prepared` or `unprepared`: the `internal/api` tests that connect as the application role go through a transaction-mode PgBouncer, with prepared statements it tracks or with none. `scripts/pooler-tests.sh` runs both |
 
 Gotchas:
 

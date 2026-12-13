@@ -40,7 +40,7 @@ func TestRequestTx_Isolation(t *testing.T) {
 		mode pgx.QueryExecMode
 	}{
 		{"prepared statements", pgx.QueryExecModeCacheStatement},
-		{"transaction pooler protocol", pgx.QueryExecModeExec},
+		{"transaction pooler protocol", pgx.QueryExecModeCacheDescribe},
 	} {
 		t.Run("DB-130 a pipelined request never sees or writes another project's rows, "+mode.name, func(t *testing.T) {
 			pool := appRolePool(t, ctx, mode.mode, nil)

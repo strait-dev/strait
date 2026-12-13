@@ -237,7 +237,8 @@ created by Strait v1 is refused.
 | `DB_LOCK_TIMEOUT` | 5 s | Wait for a row lock. |
 | `DB_TRANSACTION_TIMEOUT` | 60 s | Longest transaction. |
 | `DB_MAX_CONN_LIFETIME`, `DB_MAX_CONN_IDLE_TIME` | 30 m, 5 m | Connection recycling. |
-| `DB_PGBOUNCER_MODE` | false | Behind a transaction-mode pooler; needs `DATABASE_DIRECT_URL`. |
+| `DB_PGBOUNCER_MODE` | false | `DATABASE_URL` goes through a transaction-mode pooler; `api` mode only, and needs `DATABASE_DIRECT_URL`. |
+| `DB_PGBOUNCER_PREPARED_STATEMENTS` | false | The pooler tracks prepared statements. Without it queries use the unnamed statement (`unpreparedExecMode`), never the simple protocol, which sends JSON bytes as `bytea`. |
 | `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL` | none | The pools' endpoints and roles. |
 
 The complete list, with admission settings, is on the
@@ -248,7 +249,8 @@ statements per run are in [capacity](../../docs/perf/capacity.md).
 
 Unit tests mock `DBTX`. `-tags integration` runs the real SQL against PostgreSQL through `internal/testutil`;
 most of the package's files have an `_integration_test.go` twin, including the scope, RLS, claim and lock
-tests above. `schema_conformance_integration_test.go` reads the catalog and holds the id and policy rules.
+tests above. `planetscale_test.go` (`-tags planetscale`) runs by hand against a PlanetScale branch, and no
+CI job runs it. `schema_conformance_integration_test.go` reads the catalog and holds the id and policy rules.
 `internal/crash` kills processes around the statements that move many runs. Models that describe store
 statements: `specs/rowclaim`, `specs/runs`, `specs/moves`, `specs/usagelease`, `specs/budgets`, `specs/runcost`,
 `specs/retention`, `specs/deadletter-trim`, `specs/lock-sessions`, `specs/leader-failover`, `specs/purge`,
