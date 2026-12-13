@@ -13,9 +13,38 @@ Two bounds (`store.LockSessionLiveness`, used by `RunWithAdvisoryLock`) close th
   lock. A standby then leads on its next retry (1 s for the schedule leader).
 
 A standby therefore leads within about 21 s of the network dying, and never while the old holder
-runs, because 10 s < 15 s. `LeaderFailover.cfg` checks both, with the holder's stop time at its
-upper bound and the server's release at its lower bound. `LeaderFailoverBroken.cfg` lets the holder
-notice later than the server frees the lock and two loops lead.
+runs, because 10 s < 15 s. The model takes the holder's stop time at its upper bound and the
+server's release at its lower bound.
+
+## Two leaders, and the fence
+
+The 10 s hold only for a process that runs. One that is paused, or whose session the server ends
+early, can still work while a standby already leads. Its loop writes over other connections, which
+do not know about the lock, so the lock alone cannot stop it. The fence is the fire key: a schedule
+fire claims `schedule:<job>:<time>` in the transaction that writes its run, and a second claim writes
+no run. The model has two fire times and lets a leader commit a fire it read before it lost the lock.
+
+## Three engines and a rolling replace
+
+Three engine processes ask for each lock. `Stop` ends a process (a kill, or a deploy) and `Start`
+brings it back; with `Rolling` a process stops only while the others are up. One can then be down
+while another has lost its session, and the third still leads. With two engines nobody could.
+
+| Configuration | What it checks | Result |
+|---|---|---|
+| `LeaderFailover.cfg` | one leader, one run for each time, a standby always exists, the loop leads again, no time is lost | passes, 6,178 states |
+| `LeaderFailoverTwoLeaders.cfg` | the leader notices too late, two lead, and each time still has one run | passes, 7,972 states |
+| `LeaderFailoverBroken.cfg` | the leader notices after the server frees the lock | two leaders |
+| `LeaderFailoverBrokenNoFireKey.cfg` | the same, and a fire claims no key | two runs for one time |
+| `LeaderFailoverBrokenNoLease.cfg` | the server never ends the silent session | nobody leads again |
+| `LeaderFailoverBrokenTwoEngines.cfg` | two engines, a deploy and a silent session at once | no process can lead |
+| `LeaderFailoverBrokenAtOnce.cfg` | the deploy stops every engine at once | no process can lead |
+
+The crash tests show the same on real processes: `TestDUR056_HolderOfEachSingletonKilled` (a kill),
+`TestDUR053_RollingReplaceOfEveryEngine` (a deploy), and `TestTRIG035_TwoScheduleLeadersMakeOneRun`
+(two leaders across a fire time).
+
+## Where the lock is held
 
 The outbox relay holds its leader lock in a session of its own (`store.OutboxListener`), not in a
 `RunWithAdvisoryLock` section, and follows the same numbers: it pings every `PingInterval`, stops
@@ -55,12 +84,20 @@ network goes silent as well, the lock waits for the 21 s above, and the two add 
 |---|---|
 | `Acquire` | `RunWithAdvisoryLock` takes the lock and sets the lease (`takeSessionLock`) |
 | `Cut` | the network of the lock session goes silent |
-| `Tick` | a minute passes without a ping reaching the server |
+| `Tick` | time passes without a ping reaching the server |
 | `Detect` | `watchLockSession` returns `ErrLockSessionLost`; the loop's context is canceled and the session closed |
 | `ServerReleases` | `idle_session_timeout` ends the session, which frees the lock |
+| `Rejoin` | the loop asks for the lock again on a new session (`RunWithAdvisoryLock`) |
+| `Stop`, `Start` | an engine process is killed or replaced, and comes back |
+| `Read` | `TakeDueSchedules` returns the schedules that are due |
+| `Commit` | the fire transaction (`runFireTx`) claims the fire key, writes the run and moves the schedule |
+| `RollBack` | the canceled context ends the fire transaction |
 
 ## Assumptions
 
-- Pings and the idle timer use the same clock units; the model counts minutes for both.
+- Pings and the idle timer use the same clock units; the model counts ticks for both.
 - One lock, one session. A loop that nests a second leader lock is outside the model.
+- `Read` and `Commit` are two steps, which is weaker than the code: `TakeDueSchedules` also locks the
+  schedule rows, so two leaders seldom get as far as the key.
+- One session loses its network, and each process stops once.
 - It covers a session that stops answering. A session that ends with a close is freed at once.
