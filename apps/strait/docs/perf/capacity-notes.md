@@ -298,6 +298,69 @@ pass, and 10.7 percent of the busy readings in the earlier one).
 - The harness leaves the default project limit (1,000 burst, 500 a second refill), so HTTP runs above 500
   a second may be bucket-bound, not CPU-bound, in these cells.
 
+## Trigger group commit and the sizes of the request pools
+
+Measured on the default 4 vCPU sandbox with the `g-paths` scenarios of `sysbench`: single triggers, run
+reads, run lists and the SDK calls of the runs (heartbeat, checkpoint, complete) at once, for one
+project. Five paired rounds, binaries in turn, fsync on (about 0.1 ms each on this disk), with no added
+delay and with 3 ms to PostgreSQL. A figure is the median of the rounds. Nothing was measured at 16 vCPU.
+
+### Grouping single triggers does not pay
+
+`single` is the code today. `group` collects the triggers of a project for 2 ms, at most 64, and commits
+them in one transaction before it answers any. `no request tx` has no grouping: the trigger is one
+statement that commits by itself.
+
+| Delay, triggers/s | Trigger p50 ms: single / group / no request tx | Trigger p99 ms | Commits per run | Statements per run |
+|---|---|---|---|---|
+| 0 ms, 50 | 1.53 / 3.74 / 1.39 | 3.6 / 5.7 / 3.1 | 21.3 / 21.4 / 21.2 | 46.8 / 46.9 / 46.8 |
+| 0 ms, 100 | 1.51 / 3.75 / 1.43 | 4.4 / 7.3 / 3.8 | 16.3 / 16.3 / 16.4 | 35.4 / 35.4 / 35.4 |
+| 0 ms, 300 | 1.59 / 3.82 / 1.52 | 8.1 / 10.6 / 7.0 | 10.6 / 10.6 / 10.6 | 23.1 / 23.1 / 23.1 |
+| 0 ms, 500 | 2.48 / 4.97 / 2.13 | 14.4 / 17.7 / 22.6 | 9.1 / 8.7 / 9.1 | 20.0 / 20.8 / 20.0 |
+| 3 ms, 50 | 7.96 / 7.28 / 4.73 | 13.0 / 11.1 / 8.4 | 19.4 / 19.5 / 19.4 | 41.1 / 41.1 / 41.0 |
+| 3 ms, 100 | 7.62 / 6.90 / 4.43 | 11.8 / 10.2 / 8.4 | 15.0 / 15.2 / 15.2 | 31.3 / 31.3 / 31.4 |
+| 3 ms, 300 | 8.11 / 7.09 / 4.72 | 13.7 / 24.9 / 9.5 | 9.6 / 9.6 / 9.6 | 20.8 / 20.9 / 20.8 |
+| 3 ms, 500 | 9.22 / 21.23 / 5.41 | 18.3 / 36.2 / 14.2 | 8.0 / 7.7 / 8.1 | 17.4 / 18.3 / 17.8 |
+
+A trigger is one of the 8 to 21 commits of a run, and at these rates 2 ms rarely holds two triggers of a
+project, so a group saves at most 5 percent of the commits and every trigger pays the wait. What helps
+with a distant database is the round trip, not the commit: a trigger without a request transaction makes
+one instead of two. It was not built either, because a trigger that fails after its insert would then
+leave a run behind.
+
+### The API pool needs about as many connections as the trigger pool
+
+`all` mode, `DB_MAX_CONNS=50`, 3 ms to PostgreSQL. The columns are trigger / API connections; `shared` is
+one pool of 22 for both. Refusals are 429 answers a round, of 3,000 heartbeats and 9,000 triggers at 300
+a second and 5,000 and 15,000 at 500.
+
+| Triggers/s | | shared | 18 / 5 | 14 / 9 | 11 / 12 |
+|---|---|---|---|---|---|
+| 300 | heartbeats refused | 0 | 1,099 | 0 | 0 |
+| 300 | run read p50, p99 ms | 4.6, 8.9 | 23.4, 78.9 | 4.3, 38.1 | 4.4, 8.2 |
+| 300 | triggers refused | 6 | 0 | 0 | 18 |
+| 500 | heartbeats refused | 14 | 3,223 | 1,642 | 719 |
+| 500 | run read p50, p99 ms | 6.1, 30.5 | 25.2, 80.3 | 15.3, 76.5 | 6.1, 18.3 |
+| 500 | triggers refused | 85 | 41 | 90 | 71 |
+
+A second run of five rounds compared 11 / 12 with smaller trigger pools: at 300 a second 9 / 14 refused
+282 triggers and 8 / 15 refused 151, where 11 / 12 refused 17 and the shared pool 7. With no delay 11 / 12
+is level with the shared pool or better at 300, 500 and 800 a second. One path stays worse than the
+shared pool: SDK calls at 500 a second with 3 ms, where the runs need more than 12 connections (719
+heartbeats refused against 14 in the first run, 698 against 551 in the second). Such a node needs a
+larger `DB_MAX_CONNS`.
+
+In `api` mode, with an `engine` process on the same box, 20 / 19 was level with one pool of 35 at 300 and
+500 a second with and without the delay, and refused fewer triggers (43 against 144 at 500 with 3 ms).
+27 / 12 refused 811 heartbeats there, and 24 / 15 made run reads slower in four rounds of five.
+
+### Measure on analyzed tables
+
+On an empty table Postgres plans to read all of it, and a prepared statement keeps that plan until the
+table is analyzed. SDK completions then read thousands of buffers each and a round cost 1.7 times the
+Postgres CPU of the next. The scenarios now fill and analyze the tables before they measure. The dispatch
+pool is safe from this (`enable_seqscan=off`), the API and trigger pools are not.
+
 ## Decisions taken without asking
 
 - One round for schedules, the 5 level DAG, job chaining, both SSE areas and tenants, for time
