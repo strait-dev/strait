@@ -88,8 +88,8 @@
   {
     "name": "modes",
     "job": 4,
-    "run": "^TestMode(Smoke|Drain)$",
-    "seconds": 70
+    "run": "^(TestMode(Smoke|Drain)|TestPartition(OfAGateway)?|TestRollingDeploy|TestWRK118_APIDeployLeavesStreamsOpen)$",
+    "seconds": 125
   },
   {
     "name": "singletons",

@@ -21,7 +21,6 @@ strait/internal/testutil.WaitForStatus
 # Harness API of the crash and load suites that no scenario uses yet.
 strait/internal/crash.AllowStatuses
 strait/internal/crash.WorkerClient.DropConnection
-strait/internal/crash.WorkerClient.Streams
 strait/internal/loadtest.CompletionTracker.Run
 strait/internal/loadtest.CompletionTracker.Stats
 strait/internal/loadtest.CompletionTracker.Track
