@@ -106,7 +106,7 @@
   {
     "name": "three-engines",
     "job": 4,
-    "run": "^(TestDUR051_OneOfThreeEnginesKilled|TestDUR053_RollingReplaceOfEveryEngine|TestDUR055_EngineAddedUnderLoad|TestTRIG035_TwoScheduleLeadersMakeOneRun)$",
-    "seconds": 130
+    "run": "^(TestDUR051_OneOfThreeEnginesKilled|TestDUR053_RollingReplaceOfEveryEngine|TestDUR055_EngineAddedUnderLoad|TestTRIG035_TwoScheduleLeadersMakeOneRun|TestTickerLeaderKill)$",
+    "seconds": 185
   }
 ]
