@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,7 +17,12 @@ import (
 const (
 	defaultPoolTunerInterval       = 5 * time.Minute
 	poolAdviceSampleConsistencyMin = 3
-	poolAdviceMinWait              = 50 * time.Millisecond
+	// poolAdviceMinWait is how long a request waits for a connection on average before that is advice.
+	poolAdviceMinWait = 50 * time.Millisecond
+
+	adviceLargerPool   = "Consider a larger connection pool"
+	adviceFewerIdle    = "Consider decreasing DB_MIN_CONNS"
+	advicePoolPressure = "Connection pool under pressure, check query performance"
 )
 
 type poolProvider interface {
@@ -47,6 +53,8 @@ type PoolTuner struct {
 	minConns int32
 	// attributes names the pool on every gauge once Named is called.
 	attributes []metric.RecordOption
+	// setting is the variable that sizes the pool.
+	setting string
 
 	acquiredGauge  metric.Int64Gauge
 	idleGauge      metric.Int64Gauge
@@ -100,6 +108,7 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 		interval:       defaultPoolTunerInterval,
 		maxConns:       maxConns,
 		minConns:       minConns,
+		setting:        "DB_MAX_CONNS",
 		acquiredGauge:  acquiredGauge,
 		idleGauge:      idleGauge,
 		totalGauge:     totalGauge,
@@ -114,6 +123,7 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 func (t *PoolTuner) Named(class PoolClass) *PoolTuner {
 	t.attributes = []metric.RecordOption{metric.WithAttributes(attribute.String("pool", string(class)))}
 	t.logger = t.logger.With("pool", class)
+	t.setting = "DB_" + strings.ToUpper(string(class)) + "_MAX_CONNS"
 	return t
 }
 
@@ -156,8 +166,9 @@ func (t *PoolTuner) sample(ctx context.Context) {
 			"idle", snapshot.Idle,
 			"total", snapshot.Total,
 			"wait_count", snapshot.WaitCount,
-			"db_max_conns", t.maxConns,
-			"db_min_conns", t.minConns,
+			"max_conns", t.maxConns,
+			"min_conns", t.minConns,
+			"max_conns_setting", t.setting,
 		)
 	}
 }
@@ -165,15 +176,13 @@ func (t *PoolTuner) sample(ctx context.Context) {
 func evaluatePoolRecommendations(snapshot poolSnapshot, maxConns, minConns int32, state *poolTuningState) []string {
 	var recommendations []string
 
-	waitCountIncreased := state.lastWaitCount >= 0 && snapshot.WaitCount > state.lastWaitCount
-	waitDurationDelta := snapshot.WaitDuration - state.lastWaitDuration
 	poolAtMax := maxConns > 0 && snapshot.Acquired >= maxConns
-	poolPressure := waitCountIncreased && (poolAtMax || waitDurationDelta >= poolAdviceMinWait)
+	poolPressure := underPressure(snapshot, maxConns, state)
 
 	if poolAtMax {
 		state.acquiredAtMaxStreak++
 		if state.acquiredAtMaxStreak == poolAdviceSampleConsistencyMin {
-			recommendations = append(recommendations, "Consider increasing DB_MAX_CONNS")
+			recommendations = append(recommendations, adviceLargerPool)
 		}
 	} else {
 		state.acquiredAtMaxStreak = 0
@@ -182,17 +191,28 @@ func evaluatePoolRecommendations(snapshot poolSnapshot, maxConns, minConns int32
 	if minConns > 0 && snapshot.Idle >= minConns && !poolPressure {
 		state.idleAtMaxStreak++
 		if state.idleAtMaxStreak == poolAdviceSampleConsistencyMin {
-			recommendations = append(recommendations, "Consider decreasing DB_MIN_CONNS")
+			recommendations = append(recommendations, adviceFewerIdle)
 		}
 	} else {
 		state.idleAtMaxStreak = 0
 	}
 
 	if poolPressure {
-		recommendations = append(recommendations, "Connection pool under pressure, check query performance")
+		recommendations = append(recommendations, advicePoolPressure)
 	}
 	state.lastWaitCount = snapshot.WaitCount
 	state.lastWaitDuration = snapshot.WaitDuration
 
 	return recommendations
+}
+
+// underPressure reports whether requests waited long for a connection since the last sample because the
+// pool had none left to open. The driver counts the opening of a connection as a wait too, so waits of a
+// pool with room say nothing, and neither does the sum of many short ones.
+func underPressure(snapshot poolSnapshot, maxConns int32, state *poolTuningState) bool {
+	waits := snapshot.WaitCount - state.lastWaitCount
+	if state.lastWaitCount < 0 || waits <= 0 || maxConns <= 0 || snapshot.Total < maxConns {
+		return false
+	}
+	return (snapshot.WaitDuration-state.lastWaitDuration)/time.Duration(waits) >= poolAdviceMinWait
 }
