@@ -645,7 +645,7 @@ groups:
             increase if enqueue rate remains elevated.
 
       - alert: StraitGRPCWorkerStreamDisconnects
-        expr: sum(increase(strait_grpc_worker_stream_disconnects_total{reason!="graceful"}[10m])) > 0
+        expr: sum(increase(strait_grpc_worker_stream_disconnects_total{reason!~"graceful|draining"}[10m])) > 0
         for: 5m
         labels:
           app: strait
@@ -655,8 +655,8 @@ groups:
           summary: gRPC worker streams are disconnecting unexpectedly
           runbook_url: https://docs.strait.dev/operations/worker-fleet-scaling
           description: |
-            One or more connected worker streams disconnected for a reason
-            other than graceful shutdown. Investigate worker process
+            One or more worker streams ended for another reason than a worker
+            that left or a gateway that shut down. Investigate worker process
             health, network stability, and stream errors on the gateway.
 
       - alert: StraitWorkerConnectionsDropped
