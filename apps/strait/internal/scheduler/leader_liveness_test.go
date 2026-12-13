@@ -115,6 +115,7 @@ func TestTRIG034_EveryLeaderLockIsInTheLivenessTable(t *testing.T) {
 	}
 	require.Contains(t, constants, "OutboxRelayLockID")
 	require.Contains(t, constants, "TimerLeaderLockID")
+	require.Contains(t, constants, "DueRunLeaderLockID")
 
 	// These hand on a lock that a caller or a table names.
 	handsOn := map[string]bool{

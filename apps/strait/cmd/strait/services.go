@@ -401,7 +401,7 @@ func barrierTTLs(cfg *config.Config) map[string]time.Duration {
 
 // sessionURL is where everything that needs a server session of its own connects:
 // migrations, and the sessions that listen for wakes, which are the relay's, the
-// executors' and the timer leader's. LISTEN, like an advisory lock, belongs to one
+// executors', the timer leader's and the due run leader's. LISTEN, like an advisory lock, belongs to one
 // server session, which a transaction-mode pooler does not keep, so the direct URL
 // wins when one is set.
 func sessionURL(cfg *config.Config) string {
@@ -1165,6 +1165,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
 		scheduler.WithTimers(workflow.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default())),
+		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, WorkflowTrigger: deps.timer.engine,
 			WorkflowCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback),

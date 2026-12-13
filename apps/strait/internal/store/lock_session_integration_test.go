@@ -253,6 +253,15 @@ func TestLeaderLocksReportTheirHolder(t *testing.T) {
 			require.NoError(t, session.Close(ctx))
 		})
 	})
+	t.Run("DUR-056 the due run leader's session", func(t *testing.T) {
+		assertReports(t, store.DueRunLeaderLockID, func(held func()) {
+			session, leader, err := store.LeadDueRuns(ctx, url)
+			require.NoError(t, err)
+			require.True(t, leader)
+			held()
+			require.NoError(t, session.Close(ctx))
+		})
+	})
 	t.Run("DUR-056 the outbox relay's session", func(t *testing.T) {
 		assertReports(t, store.OutboxRelayLockID, func(held func()) {
 			listener, err := store.DialOutboxListener(ctx, url)

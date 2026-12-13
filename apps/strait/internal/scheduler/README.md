@@ -19,10 +19,12 @@ and dispatched by `internal/worker`.
   passes sooner than its interval when that names work due earlier. A component gives its
   `Job()`, `Retention.Jobs` gives one per delete, and `CanaryJob` wraps the canary evaluator.
 - Options: `WithJobs` adds jobs; a job with no pass does not start. `New` builds the jobs every
-  worker runs (poller, the reaper's three, index maintainer, debounce, batch, stats) and
+  worker runs (the reaper's three, index maintainer, debounce, batch, stats) and
   `cmd/strait` adds the
   rest. `WithTimers` (the timer leader of `internal/workflow`) and `WithSLOEvaluator` have loops of
-  their own, as the schedule leader does, because they also wake between ticks.
+  their own, as the schedule leader and `DelayedPoller` do, because they also wake between ticks.
+- `WithDueRunLeader(sessionURL)` lets `DelayedPoller` lead. Without it, it releases only runs that
+  are overdue by an interval.
 - `WithTimerPath` moves the schedule leader and `DelayedPoller` to a store and a queue on the timer pool,
   so a full background pool makes nothing that is due at a time late.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
@@ -96,8 +98,9 @@ partitions. It reads `jobs` and the pipeline tables to decide moves.
    gates that opened. It is the repair for a crash between a run's row and its event.
 5. **Sweeps.** `DependencyRelease` queues runs held on job dependencies, `ChainRelay` starts
    chained jobs whose pending row was never started, `DebouncePoller` and `BatchFlusher` fire
-   buffered triggers, `DelayedPoller` releases delayed runs, retries and snoozes whose time came, and `PriorityPromoter` raises the priority of
-   old queued runs so they are not starved.
+   buffered triggers, `DelayedPoller` releases scheduled runs, retries and
+   snoozes whose time came, and `PriorityPromoter` raises the priority of old queued runs so they
+   are not starved.
 6. **Retention** (`retention.go`). Eight jobs, each under its own lock and in short transactions
    that take one project at a time, and a ninth that trims the Record when `internal/record` gives
    one: finished runs past each project's retention, capped by the
@@ -120,10 +123,15 @@ partitions. It reads `jobs` and the pipeline tables to decide moves.
   session lock outside `RunWithAdvisoryLock`; a test fails for it.
 - The reaper only moves a run it saw stale, fenced on the claim generation it read. A run that
   moved on first answers `ErrRunConflict` and is skipped, not an error.
-- `DelayedPoller` sleeps until the next due time in the table, and looks at least once per
-  `POLLER_INTERVAL` for rows written since. A run is released on its time when it was written at
-  least one interval before it (every retry is, by default); one written later can be up to one
-  interval late.
+- `DelayedPoller` has one leader (`store.LeadDueRuns`, a session with its own lock). It releases due
+  runs a batch at a time, sleeps until the next due time, and is woken when a commit makes a run due
+  within two seconds (`wake.DueRuns`). It also looks once per `POLLER_INTERVAL`, at most a second
+  apart, because a wake can be lost. The other processes ask to lead once a second and release only
+  what is overdue by an interval, so a frozen leader delays a run by about that. No run depends on
+  the lock: a release checks the state on the row it locked
+  ([specs/activation](../../specs/activation/README.md)).
+- The start window of a scheduled run (`expires_at`) begins when the run is queued. A scheduled run
+  never expires, however late its release is; the reaper expires queued runs only.
 - `DebouncePoller` fires due triggers a page at a time, projects in turn and oldest first, up to 16
   pages a pass. It fires two projects at once, each on one pool connection beside the one that holds
   the advisory lock. A refusal puts the refused trigger off by 5 minutes and leaves the ones behind it

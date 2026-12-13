@@ -102,7 +102,7 @@ func newFixture(t *testing.T) fixture {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close(context.Background()) })
 	_, err = listener.Exec(ctx, "LISTEN "+wake.Outbox+"; LISTEN "+wake.RunQueue+"; LISTEN "+wake.WebhookQueue+"; LISTEN "+wake.LogDrainQueue+
-		"; LISTEN "+wake.NotificationQueue)
+		"; LISTEN "+wake.NotificationQueue+"; LISTEN "+wake.DueRuns)
 	require.NoError(t, err)
 
 	woken := func() []string {
@@ -324,6 +324,62 @@ func TestRunQueueWake(t *testing.T) {
 		_, err = f.pool.Exec(f.ctx, `UPDATE runs SET next_retry_at = NULL WHERE id = $1`, delayed.ID)
 		require.NoError(t, err)
 		assert.Equal(t, []string{wake.RunQueue}, onlyQueue(f.woken()), "a released retry becomes claimable")
+	})
+}
+
+func TestDueRunWake(t *testing.T) {
+	dueRuns := func(f fixture) []string {
+		return slices.DeleteFunc(f.woken(), func(c string) bool { return c != wake.DueRuns })
+	}
+	leader := []string{wake.DueRuns}
+	update := func(t *testing.T, f fixture, set, runID string) {
+		t.Helper()
+		_, err := f.pool.Exec(f.ctx, `UPDATE runs SET `+set+` WHERE id = $1`, runID)
+		require.NoError(t, err)
+	}
+
+	t.Run("TRIG-121 a scheduled run wakes the leader when it comes due within its sleep", func(t *testing.T) {
+		f := newFixture(t)
+		job := testutil.MustCreateJob(t, f.ctx, store.New(wakeDB.Pool), &testutil.JobOpts{ProjectID: &f.project})
+		scheduled := func(db store.DBTX, in time.Duration) *domain.JobRun {
+			run := &domain.JobRun{
+				ID: uuid.Must(uuid.NewV7()).String(), JobID: job.ID, ProjectID: f.project, Attempt: 1,
+				Status: domain.RunStateScheduled, TriggeredBy: domain.TriggerManual, ScheduledAt: new(time.Now().Add(in)),
+			}
+			require.NoError(t, store.New(db).CreateRun(f.ctx, run))
+			return run
+		}
+		scheduled(f.pool, time.Second)
+		assert.Equal(t, leader, dueRuns(f))
+
+		later := scheduled(f.pool, time.Hour)
+		assert.Empty(t, dueRuns(f), "the leader looks again before a run this far ahead")
+
+		update(t, f, "scheduled_at = now() + interval '1 second'", later.ID)
+		assert.Equal(t, leader, dueRuns(f), "a run moved to a sooner time")
+		update(t, f, "priority = 3", later.ID)
+		assert.Empty(t, dueRuns(f), "a write that moves no due time")
+
+		tx, err := f.pool.Begin(f.ctx)
+		require.NoError(t, err)
+		scheduled(tx, time.Second)
+		require.NoError(t, tx.Rollback(f.ctx))
+		assert.Empty(t, dueRuns(f), "a run that was rolled back")
+	})
+
+	t.Run("TRIG-121 a retry and a snooze wake the leader when they come due within its sleep", func(t *testing.T) {
+		f := newFixture(t)
+		queries := store.New(wakeDB.Pool)
+		job := testutil.MustCreateJob(t, f.ctx, queries, &testutil.JobOpts{ProjectID: &f.project})
+		for _, state := range []domain.RunStateName{domain.RunStateQueued, domain.RunStateWaiting} {
+			run := testutil.MustCreateRun(t, f.ctx, queries, job, &testutil.RunOpts{Status: new(domain.RunStateRunning)})
+			update(t, f, `state = '`+string(state)+`', next_retry_at = now() + interval '1 second'`, run.ID)
+			assert.Equal(t, leader, dueRuns(f), state)
+			update(t, f, `next_retry_at = now() + interval '1 hour'`, run.ID)
+			assert.Empty(t, dueRuns(f), state)
+			update(t, f, `next_retry_at = NULL`, run.ID)
+			assert.Empty(t, dueRuns(f), state)
+		}
 	})
 }
 

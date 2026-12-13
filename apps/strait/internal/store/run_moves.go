@@ -239,6 +239,10 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	if err != nil {
 		return false, err
 	}
+	if to == domain.RunStateQueued && runMustBeUnstarted(ctx, id) {
+		// The run waited for its job dependencies, which takes none of its start window.
+		sets = append(sets, "expires_at = "+runWindowFrom("now()"))
+	}
 	with = append(with, "moved AS (\n\tUPDATE runs r SET "+strings.Join(sets, ", ")+
 		"\n\tWHERE "+strings.Join(where, " AND ")+
 		"\n\tRETURNING old.state AS from_state, r.*\n)")

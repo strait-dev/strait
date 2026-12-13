@@ -43,7 +43,7 @@ func TestSingletons(t *testing.T) {
 		t.Parallel()
 		inTarget := lo.FilterMap(registry, func(s Singleton, _ int) (string, bool) { return s.Name, s.FailsOverInTarget() })
 		assert.ElementsMatch(t, []string{
-			"outbox_relay", "timers", "cron_leader", "debounce_poller", "batch_flusher", "reaper", "chain_relay",
+			"outbox_relay", "timers", "due_runs", "cron_leader", "debounce_poller", "batch_flusher", "reaper", "chain_relay",
 			"dependency_release", "late_worker_results", "pipeline_repair", "reaper_housekeeping", "retention_records",
 		}, inTarget)
 	})
@@ -80,8 +80,8 @@ func TestSingletonBoundsAreTheIntervalsOfTheLoops(t *testing.T) {
 
 	t.Run("DUR-056 each bound is how often the loop asks for its lock", func(t *testing.T) {
 		t.Parallel()
-		// The first four are not jobs: they also wake between ticks. cmd/strait builds the last.
-		ownLoops := []string{"outbox_relay", "timers", "cron_leader", "slo_evaluator", LateResultsName}
+		// The first five are not jobs: they also wake between ticks. cmd/strait builds the last.
+		ownLoops := []string{"outbox_relay", "timers", "due_runs", "cron_leader", "slo_evaluator", LateResultsName}
 		for _, singleton := range Singletons() {
 			job, ok := byName[singleton.Name]
 			if !ok {

@@ -45,8 +45,8 @@ lives next to the Go that calls it.
   run's claim for a transaction. A move is checked against `domain.TransitionRun`.
 - **Locks:** `RunWithAdvisoryLock(ctx, id, fn)` runs a leader pass on a pinned session with a lease and a
   ping (`LockSessionLiveness`); `EnterLeaderPass` refuses a nested leader lock (`ErrNestedLeaderLock`).
-  `LeadTimers` and `DialOutboxListener` open the timer and outbox sessions. `LeaderLockSight(id)` says when this
-  process last saw a holder of a lock it asks for; every one of these sessions reports to it.
+  `LeadTimers`, `LeadDueRuns` and `DialOutboxListener` open the timer, due-run and outbox sessions.
+  `LeaderLockSight(id)` says when this process last saw a holder of a lock it asks for; every one of these sessions reports to it.
 - **Pools** (`pool_split.go`): `PlanPools(cfg)` returns the pools a process opens and which path each serves
   (`PoolAPI`, `PoolDispatch`, `PoolBackground`, `PoolAnalytics`, `PoolLocks`, or one `PoolShared`).
 - **Migrations:** `RunMigrations`, `CheckMigrationState`, `MigrationFiles` over the embedded `migrations/`.

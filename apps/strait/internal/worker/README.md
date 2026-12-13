@@ -189,7 +189,7 @@ expiry. Model: `specs/drain`.
 | Variable | Default | Effect |
 |---|---|---|
 | `WORKER_CONCURRENCY` | 25 | Calls in flight (the pool size). |
-| `POLLER_INTERVAL` | 1 s | Ticker poll of the executor and the delayed-run poller; must be below the heartbeat interval. |
+| `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
 | `WORKER_QUEUE_SIZE` | 0 | Pool task queue; 0 is unbounded. |
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
 | `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. |

@@ -71,7 +71,7 @@ when their lease is over (DUR-006, `TestP0BarFailover`):
 | The lease runs out | `STALE_THRESHOLD` (20 s) after that heartbeat |
 | The reaper's leader looks for stale runs | within a quarter of the threshold (5 s), `reaperScanTicks` |
 | The retry delay of the requeued run | 1 s by default, with jitter |
-| The claim by a surviving process | the delayed poller's `POLLER_INTERVAL` (1 s) |
+| The claim by a surviving process | the delayed poller releases the retry when it is due; when the kill also took its leader, within about two intervals (`POLLER_INTERVAL`, 1 s) |
 
 The sum is under 30 s, against the bar of 45 s: the three kills of the test came back after 21.1,
 26.0 and 27.0 s. Only the scan interval is new, and it changes how often an existing step runs,

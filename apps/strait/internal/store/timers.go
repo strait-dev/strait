@@ -53,6 +53,10 @@ const (
 	// TimerLeaderLockID is the session advisory lock that makes one process fire
 	// timers. It is in the registry of scheduler.Singletons.
 	TimerLeaderLockID int64 = 900_100_060
+	// DueRunLeaderLockID is the session advisory lock that makes one process release
+	// the runs that come due: scheduled runs, retries and snoozes. It is in the same
+	// registry.
+	DueRunLeaderLockID int64 = 900_100_062
 
 	// TimerIdleInterval is the longest the leader sleeps without looking for the
 	// next due timer. A timer due later than the notify horizon is found by that
@@ -168,8 +172,9 @@ func (q *Queries) DelayTimer(ctx context.Context, kind TimerKind, subjectID stri
 	return nil
 }
 
-// TimerSession is the firing leader's own server session. It holds the leader
-// lock and receives the wake notifications, both of which end with the session,
+// TimerSession is the own server session of a leader of timed work: the one that
+// fires the timers, or the one that releases due runs. It holds the leader lock
+// and receives the wake notifications, both of which end with the session,
 // so it must reach PostgreSQL directly and never through a transaction-mode
 // pooler.
 //
@@ -183,14 +188,25 @@ type TimerSession struct {
 	live LockSessionLiveness
 	// lastSent is when the session last made a round trip.
 	lastSent time.Time
+	lockID   int64
 	// leading is set while the session holds the leader lock.
 	leading bool
 }
 
-// LeadTimers dials databaseURL and takes the leader lock with that session. It
-// reports false when another session holds the lock.
+// LeadTimers dials databaseURL and takes the leader lock of the timers with that
+// session. It reports false when another session holds the lock.
 func LeadTimers(ctx context.Context, databaseURL string) (*TimerSession, bool, error) {
-	leaders.asks(TimerLeaderLockID)
+	return leadTimedWork(ctx, databaseURL, TimerLeaderLockID, timerChannel, "strait-timers")
+}
+
+// LeadDueRuns is LeadTimers for the leader that releases due runs. The trigger on
+// runs wakes it with the same horizon.
+func LeadDueRuns(ctx context.Context, databaseURL string) (*TimerSession, bool, error) {
+	return leadTimedWork(ctx, databaseURL, DueRunLeaderLockID, wake.DueRuns, "strait-due-runs")
+}
+
+func leadTimedWork(ctx context.Context, databaseURL string, lockID int64, channel, application string) (*TimerSession, bool, error) {
+	leaders.asks(lockID)
 	live := DefaultLockSessionLiveness
 	cfg, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
@@ -200,7 +216,7 @@ func LeadTimers(ctx context.Context, databaseURL string) (*TimerSession, bool, e
 	if cfg.RuntimeParams == nil {
 		cfg.RuntimeParams = map[string]string{}
 	}
-	cfg.RuntimeParams["application_name"] = "strait-timers"
+	cfg.RuntimeParams["application_name"] = application
 	// A leader that stops running keeps its lock only until the server ends the
 	// quiet session.
 	cfg.RuntimeParams["idle_session_timeout"] = strconv.FormatInt(max(live.Lease.Milliseconds(), 1), 10)
@@ -208,18 +224,18 @@ func LeadTimers(ctx context.Context, databaseURL string) (*TimerSession, bool, e
 	if err != nil {
 		return nil, false, fmt.Errorf("connect timer session: %w", err)
 	}
-	session := &TimerSession{conn: conn, live: live, lastSent: time.Now()}
+	session := &TimerSession{conn: conn, live: live, lockID: lockID, lastSent: time.Now()}
 	var leader bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, TimerLeaderLockID).Scan(&leader); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, lockID).Scan(&leader); err != nil {
 		return nil, false, errors.Join(fmt.Errorf("take timer leader lock: %w", err), session.Close(ctx))
 	}
 	session.lastSent = time.Now()
-	leaders.answered(TimerLeaderLockID, leader)
+	leaders.answered(lockID, leader)
 	if !leader {
 		return nil, false, session.Close(ctx)
 	}
 	session.leading = true
-	if _, err := conn.Exec(ctx, "LISTEN "+timerChannel); err != nil {
+	if _, err := conn.Exec(ctx, "LISTEN "+channel); err != nil {
 		return nil, false, errors.Join(fmt.Errorf("listen for timers: %w", err), session.Close(ctx))
 	}
 	session.lastSent = time.Now()
@@ -268,7 +284,7 @@ func (s *TimerSession) Keepalive(ctx context.Context) error {
 func (s *TimerSession) Close(ctx context.Context) error {
 	if s.leading {
 		s.leading = false
-		leaders.gaveUp(TimerLeaderLockID, s.conn.IsClosed())
+		leaders.gaveUp(s.lockID, s.conn.IsClosed())
 	}
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timerDialTimeout)
 	defer cancel()

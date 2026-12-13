@@ -70,6 +70,19 @@ func TestStartWindowBeginsWhenTheRunIsQueued(t *testing.T) {
 		assert.InDelta(t, window.Seconds(), windowLeft(t, run.ID), tolerance.Seconds())
 	})
 
+	t.Run("RUNS-059 a run held on its job dependencies longer than its window has all of it once it is queued", func(t *testing.T) {
+		run := overdue(t, time.Minute)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'waiting' WHERE id = $1`, run.ID)
+		require.NoError(t, err)
+		require.Empty(t, expired(t), "a run that could not start yet does not expire")
+
+		require.NoError(t, q.UpdateRunStatus(store.WithRunNeverStarted(ctx, run.ID), run.ID,
+			domain.RunStateWaiting, domain.RunStateQueued, nil))
+
+		assert.Empty(t, expired(t))
+		assert.InDelta(t, window.Seconds(), windowLeft(t, run.ID), tolerance.Seconds())
+	})
+
 	t.Run("RUNS-058 a released run that nobody starts expires after its window", func(t *testing.T) {
 		run := overdue(t, time.Minute)
 		activate(t)

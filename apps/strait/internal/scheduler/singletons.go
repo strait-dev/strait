@@ -96,6 +96,7 @@ func Singletons() []Singleton {
 	singletons := []Singleton{
 		{Name: "outbox_relay", LockID: store.OutboxRelayLockID, Bound: time.Second, Owner: "events", Component: outboxRelayComponentName},
 		{Name: "timers", LockID: store.TimerLeaderLockID, Bound: store.TimerIdleInterval, Owner: "workflow"},
+		{Name: "due_runs", LockID: store.DueRunLeaderLockID, Bound: store.TimerIdleInterval},
 		{Name: "cron_leader", LockID: cronLeaderLockID, Bound: cronIdleInterval},
 		{Name: "debounce_poller", LockID: debounceAdvisoryLockID, Bound: time.Second},
 		{Name: "batch_flusher", LockID: batchAdvisoryLockID, Bound: time.Second},

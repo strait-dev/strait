@@ -74,11 +74,13 @@ func TestQueuedDelayedRunsAreCounted(t *testing.T) {
 				batches = batches[1:]
 				return next, nil
 			},
+			nextRunDelayFn: func(context.Context) (time.Duration, bool, error) { return 0, true, nil },
 		}, slog.Default(), time.Second).
 			WithBatchLimit(2).
 			WithMetrics(&telemetry.Metrics{PollerRunsQueued: queued})
 
-		poller.poll(context.Background())
+		require.Zero(t, poller.look(t.Context(), 0), "a full batch is followed at once")
+		require.Positive(t, poller.look(t.Context(), 0))
 
 		assert.EqualValues(t, 3, counterTotal(t, reader, "strait_scheduler_poller_runs_queued_total"))
 	})

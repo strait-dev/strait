@@ -31,7 +31,7 @@ func (s *Scheduler) components() []schedulerComponent {
 	reaper := s.reaper.Jobs()
 	components := []schedulerComponent{
 		component("cron_leader", s.cron.Run),
-		jobComponent(s.poller.Job()),
+		component("poller", s.poller.Run),
 		jobComponent(reaper[0]),
 		jobComponent(s.indexMaintainer.Job()),
 		jobComponent(s.debouncePoller.Job()),

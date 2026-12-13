@@ -102,6 +102,18 @@ func WithTimers(timers TimerRunner) SchedulerOption {
 	return func(s *Scheduler) { s.timers = timers }
 }
 
+// WithDueRunLeader lets this scheduler lead the release of due runs. sessionURL must
+// reach PostgreSQL without a transaction-mode pooler: the leader holds its lock and
+// listens on one session there.
+func WithDueRunLeader(sessionURL string) SchedulerOption {
+	return func(s *Scheduler) {
+		s.poller.WithLead(func(ctx context.Context) (DueRunSession, bool, error) {
+			session, leads, err := store.LeadDueRuns(ctx, sessionURL)
+			return session, leads, err
+		})
+	}
+}
+
 // TimerPath is what the work due at a time runs on: its store and queue take their
 // connections from the timer pool, so a full background pool makes no schedule late.
 type TimerPath struct {

@@ -44,7 +44,7 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 |---|---|---|
 | Attempt timeout | `timeout_secs` on the job; a trigger can shorten it | One call to your endpoint or worker; the most is 24 hours. A timed-out attempt is retried like any other failure. |
 | Run timeout | `run_timeout_secs` on the job or the trigger | The whole run, retries and waits included. `0` means no limit; the most is 30 days. The run ends `timed_out`. |
-| Start deadline | `ttl_secs` on the trigger | How long the run may wait for its first start, counted from when it is queued. A delayed run is queued at its `scheduled_at`, or later if Strait was down then, and has the whole time from there. The run ends `expired`. Defaults to the job's attempt timeout plus 60 seconds. |
+| Start deadline | `ttl_secs` on the trigger | How long the run may wait for its first start, counted from when it is queued. A delayed run is queued at its `scheduled_at`, or later if Strait was down then, and has the whole time from there. So does a run that waited for its job dependencies. The run ends `expired`. Defaults to the job's attempt timeout plus 60 seconds. |
 
 When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored. A worker result for a run that ended any other way is ignored. The `strait_worker_late_results_total` metric counts both, by the state the run ended in.
 
