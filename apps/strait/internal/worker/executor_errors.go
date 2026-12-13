@@ -24,6 +24,12 @@ type abandonedTaskError struct{ message string }
 
 func (e *abandonedTaskError) Error() string { return e.message }
 
+// refusedTaskError is the failure of a task that fails the same way on every
+// attempt, see workertask.StatusRefused.
+type refusedTaskError struct{ message string }
+
+func (e *refusedTaskError) Error() string { return e.message }
+
 // runFailureReason maps a failed call to the reason the run records. Which
 // answers are worth another attempt is decided by
 // dispatch.TargetRejectedError.Retryable.
@@ -34,6 +40,7 @@ func runFailureReason(err error) domain.FailureReason {
 	var answered *domain.EndpointError
 	var setupErr *dispatch.SetupError
 	var abandoned *abandonedTaskError
+	var refused *refusedTaskError
 	switch {
 	case err == nil:
 		return domain.FailureReasonJobError
@@ -48,6 +55,8 @@ func runFailureReason(err error) domain.FailureReason {
 		return domain.FailureReasonJobError
 	case isOOMError(err):
 		// The same input runs out of memory again (RUNS-114).
+		return domain.FailureReasonNonRetryable
+	case errors.As(err, &refused):
 		return domain.FailureReasonNonRetryable
 	case errors.As(err, &abandoned):
 		return domain.FailureReasonCrash

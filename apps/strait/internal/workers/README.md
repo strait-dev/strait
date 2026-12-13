@@ -254,6 +254,14 @@ anew.
   was paused and resumed is on the same attempt under a new claim. A worker that sends `claim_generation` back
   is checked when the result is stored, and every move checks the claim of the row
   ([specs/workerresult](../../specs/workerresult/README.md)).
+- An output over 1 MiB and an `output_ref` are refused in `refused_output.go`: the result is stored with the
+  status `workertask.StatusRefused`, which ends the run without a retry, and the worker gets an `error` message.
+  The receive limit is twice the output limit, so that such a result arrives instead of closing the stream.
+  Every message without an output keeps its own limit of 1 MiB.
+- An assignment over the send limit is refused the same way before it is queued, because sending it would end
+  the stream on every attempt. The send limit fits the largest payload a trigger accepts, as `jsonb` writes it.
+- A worker that closes its side gets the status `OK` once its results are stored, and `Unavailable` when the
+  last one could not be.
 - A worker's result that the database does not take is tried again for up to 25 s, which holds up only
   its own stream. If that does not help, the stream closes with `Unavailable`
   (disconnect reason `result_not_stored`) and its open assignments stay open: the worker has 30 s to
@@ -279,6 +287,7 @@ anew.
 - `credits` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
   worker may send them, and they are ignored and counted against one of the stream's message rates. A
   message this build does not know is refused, and a stream that keeps sending one closes.
+- `sent_at` and `logged_at` win over the older number fields of a heartbeat and a log line.
 
 ## Testing
 
@@ -289,7 +298,9 @@ prefixes are `WRK` and, for the messages, `PROTO`.
 
 ## Changing it
 
-The protocol is a contract with deployed SDKs: see [proto/workerv1](proto/workerv1/README.md). A change to the
+The protocol is a contract with deployed SDKs: see [proto/workerv1](proto/workerv1/README.md). A new protocol
+version needs its sessions in [conformance](conformance/README.md), under `conformance/sessions/<version>/`,
+before the suite passes. A change to the
 order of connect, deliver, answer or cleanup changes the models in [specs](../../specs/README.md) first. A
 change to what `WorkerDispatch` returns changes `WorkerTarget` in `internal/dispatch` and the worker-mode
 path of `internal/worker`.

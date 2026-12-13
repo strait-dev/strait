@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/crashpoint"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -216,11 +217,15 @@ func (d *delivery) refuse(ctx context.Context, task *store.GatewayTask, cause er
 	slog.ErrorContext(ctx, "grpc worker delivery: assignment could not be built",
 		"task_id", task.ID, "run_id", task.RunID, fieldError, cause)
 	recordGatewayDelivery(ctx, cause)
+	status, message := wordFailed, unbuildableAssignmentError
+	if errors.Is(cause, errAssignmentTooLarge) {
+		status, message = workertask.StatusRefused, cause.Error()
+	}
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
 	receipt, err := d.store.RecordWorkerAnswer(ctx, store.WorkerAnswer{
 		TaskID: task.ID, WorkerID: task.WorkerID, ProjectID: task.ProjectID, RunID: task.RunID, Attempt: task.Attempt,
-		Claim: task.Call.Claim, GatewayID: d.gatewayID, Status: wordFailed, Error: unbuildableAssignmentError,
+		Claim: task.Call.Claim, GatewayID: d.gatewayID, Status: status, Error: message,
 	})
 	if err != nil {
 		d.failed(ctx, "refuse", err)

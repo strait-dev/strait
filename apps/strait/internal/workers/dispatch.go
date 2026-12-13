@@ -394,6 +394,12 @@ func (d *WorkerDispatcher) WorkerDispatch(
 
 	// Build and send the TaskAssignment.
 	assignment, err := d.buildAssignment(run, job, task)
+	if errors.Is(err, errAssignmentTooLarge) {
+		d.withdrawCall(ctx, run)
+		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		trace.Result = "assignment_too_large"
+		return &workertask.Result{AssignmentID: task.ID, Status: workertask.StatusRefused, Error: err.Error()}, nil
+	}
 	if err != nil {
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
 		d.withdrawCall(ctx, run)

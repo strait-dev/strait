@@ -42,7 +42,7 @@ func NewClient(session Session) *Client { return &Client{session: session} }
 func ReferenceWorker(ctx context.Context, session Session) error { return NewClient(session).Run(ctx) }
 
 // Run connects and serves calls until the session stops it, the stream ends or ctx does.
-// It returns nil for a stream it ended itself.
+// It returns nil for a stream that it ended itself and whose every message the server took.
 func (c *Client) Run(ctx context.Context) error {
 	conn, err := grpc.NewClient(c.session.Addr, grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(protocol.MaxServerMessageBytes)))
@@ -106,11 +106,9 @@ func (c *Client) serve(
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-ended:
-			if s.closed {
-				return nil
-			}
-			return fmt.Errorf("the stream ended: %w", err)
+			return s.end(err)
 		case <-stop:
+			// The end of the stream says that the server has stored every result sent before.
 			stop, s.closed = nil, true
 			err = stream.CloseSend()
 		case <-beat.C:
@@ -126,6 +124,15 @@ func (c *Client) serve(
 			return err
 		}
 	}
+}
+
+// end is what Run returns for a stream that ended with err. A server that has stored every result sent
+// before the close ends the stream without an error, which gRPC reports as io.EOF.
+func (s *serving) end(err error) error {
+	if s.closed && errors.Is(err, io.EOF) {
+		return nil
+	}
+	return fmt.Errorf("the stream ended: %w", err)
 }
 
 // beat sends a heartbeat, and before it a renewal of the connection token when one is due.

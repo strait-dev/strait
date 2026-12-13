@@ -16,6 +16,10 @@ const StatusSuccess = "success"
 // as it reports on reconnect for work it lost. The attempt failed by a crash.
 const StatusAbandoned = "abandoned"
 
+// StatusRefused is the status of a task that can never succeed as it is: the server does not take the
+// output of it, or the assignment is too large to be sent. The run fails without another attempt.
+const StatusRefused = "refused"
+
 // Result is what a worker answered for one assignment.
 type Result struct {
 	// AssignmentID names the worker task the result closes. It is empty when

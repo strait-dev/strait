@@ -7,15 +7,25 @@ import (
 	"strconv"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // errNoAssignmentSecret refuses a task of a job that signs its calls and whose secret the process
 // that sends the task cannot find. It is never sent unsigned.
 var errNoAssignmentSecret = errors.New("the job's signing secret was not found")
+
+// errAssignmentTooLarge refuses a task whose message is over what a gateway sends. The stream of its
+// worker would end over it, on every attempt.
+var errAssignmentTooLarge = fmt.Errorf("the payload is too large to be sent to a worker: an assignment has at most %d bytes", protocol.MaxServerMessageBytes)
+
+// maxAssignmentBytes leaves room for the server message around the assignment.
+const maxAssignmentBytes = protocol.MaxServerMessageBytes - 16
 
 // callOf is what the process that holds the worker's stream needs from the one that claimed the
 // run, whether they are the same or not.
@@ -77,7 +87,7 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 		if call.Signed {
 			return nil, errNoAssignmentSecret
 		}
-		return a, nil
+		return sendable(a)
 	}
 	secret, err := straitcrypto.DecryptField(s.decryptor, task.SigningSecret)
 	if err != nil {
@@ -86,6 +96,13 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 	ts := strconv.FormatInt(now.UTC().Unix(), 10)
 	a.HmacTimestamp = ts
 	a.HmacSignature = straitcrypto.SignRequest([]byte(secret), ts, a.GetRunId(), task.Payload)
+	return sendable(a)
+}
+
+func sendable(a *workerv1.TaskAssignment) (*workerv1.TaskAssignment, error) {
+	if proto.Size(a) > maxAssignmentBytes {
+		return nil, errAssignmentTooLarge
+	}
 	return a, nil
 }
 

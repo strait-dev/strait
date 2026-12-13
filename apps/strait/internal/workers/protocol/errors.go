@@ -66,7 +66,7 @@ var errorTable = []ErrorInfo{
 	},
 	{
 		Code: workerv1.ErrorCode_ERROR_CODE_OUTPUT_TOO_LARGE, Category: ErrorProtocol, GRPC: codes.InvalidArgument,
-		Action: "Report the call as failed. The output is over the largest size Strait accepts.",
+		Action: "Do not send the output again. It is over the largest size a result carries, and the run failed.",
 	},
 	{
 		Code: workerv1.ErrorCode_ERROR_CODE_STALE_ASSIGNMENT, Category: ErrorProtocol, GRPC: codes.FailedPrecondition,

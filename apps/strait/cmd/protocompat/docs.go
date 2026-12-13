@@ -77,10 +77,10 @@ func errorTable(errs []protocol.ErrorInfo) string {
 
 func limitTable() string {
 	rows := [][]string{
-		{"Message from a worker", size(protocol.MaxWorkerMessageBytes)},
+		{"`task_result` or `registration`, whole message", size(protocol.MaxReceivedMessageBytes)},
+		{"Any other message from a worker", size(protocol.MaxWorkerMessageBytes)},
 		{"Message from a gateway", size(protocol.MaxServerMessageBytes)},
-		{"Output inside a result", size(protocol.MaxInlineOutputBytes)},
-		{"Output by reference", size(protocol.MaxOutputBytes)},
+		{"Output of one call", size(protocol.MaxInlineOutputBytes)},
 		{"Saved step results of one assignment, together", size(protocol.MaxSavedResultsBytes)},
 		{"Credits of one worker", strconv.Itoa(protocol.MaxCredits)},
 		{"Tools of one worker", strconv.Itoa(protocol.MaxTools)},

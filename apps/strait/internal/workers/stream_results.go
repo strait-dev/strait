@@ -218,6 +218,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	cancelDrain()
 	// Cap error message so a worker can't bloat DB rows or page logs.
 	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
+	refusal := refuseResultOutput(tr)
 	if taskResultOutputInvalid(tr.GetStatus(), tr.GetOutputJson()) {
 		slog.Warn("grpc task result: invalid output_json for success result - treating as failure",
 			fieldWorkerID, workerID,
@@ -234,6 +235,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		tr.Status, tr.ErrorMessage, tr.OutputJson = wordFailed, unstorableWorkerResultError, nil
 	})
 	if err == nil {
+		s.tellRefusal(projectID, workerID, refusal)
 		return nil
 	}
 	slog.Warn("grpc task result: not stored",
@@ -419,6 +421,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			continue
 		}
 		t.ErrorMessage = truncateWithMarker(t.GetErrorMessage(), maxErrorMsgBytes)
+		refusal := refuseReportedOutput(t)
 		if taskResultOutputInvalid(t.GetStatus(), t.GetOutputJson()) {
 			slog.Warn("grpc reconcile: invalid output_json for completed task - treating as failure",
 				fieldWorkerID, workerID,
@@ -433,6 +436,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			return s.reconcileInFlightTask(ctx, scope, workerID, projectID, t)
 		}, func() { failUnstorableTask(t) })
 		if err == nil {
+			s.tellRefusal(projectID, workerID, refusal)
 			continue
 		}
 		slog.Warn("grpc reconcile: result not stored",
@@ -516,7 +520,7 @@ func inFlightTaskResult(t *workerv1.InFlightTask) (*workerv1.TaskResult, bool) {
 	switch t.GetStatus() {
 	case "completed":
 		result.Status, result.OutputJson = workertask.StatusSuccess, t.GetOutputJson()
-	case wordFailed, workertask.StatusAbandoned:
+	case wordFailed, workertask.StatusAbandoned, workertask.StatusRefused:
 		result.Status, result.ErrorMessage = t.GetStatus(), t.GetErrorMessage()
 	default:
 		return nil, false

@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -222,12 +223,21 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		closeRevokeSubOnEarlyReturn: &closeRevokeSubOnEarlyReturn,
 		closeExpireSubOnEarlyReturn: &closeExpireSubOnEarlyReturn,
 	})
+	if errors.Is(firstErr, io.EOF) {
+		// The worker closed its side, which is how a stream ends normally.
+		firstErr = nil
+	}
 	streamEndErr = firstErr
 	// A result the worker sent just before it closed the stream is still being
 	// recorded by its handler; let it commit before cleanup requeues open tasks.
 	handlerGate.closeAndWait()
 	if handlerGate.resultUnstored() {
 		s.releaseLostStream(projectID, registered.worker)
+		if firstErr == nil {
+			// The worker has closed and must learn that its last result was not taken.
+			streamEndErr = errTaskResultNotStored
+			return errTaskResultNotStored
+		}
 		return firstErr
 	}
 	s.cleanupRegistration(projectID, reg.GetWorkerId(), myToken)

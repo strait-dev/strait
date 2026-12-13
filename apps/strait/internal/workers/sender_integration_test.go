@@ -33,6 +33,8 @@ type routing struct {
 	channels map[string]chan struct{}
 	// deaf drops every notification, so only polls find work.
 	deaf bool
+	// resultRetryWindow replaces the default of the gateways started after it is set.
+	resultRetryWindow time.Duration
 }
 
 func newRouting(t *testing.T) *routing {

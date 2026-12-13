@@ -48,17 +48,27 @@ func (r *routing) apiKey() {
 	}))
 }
 
-func (r *routing) newServer(id string) *Server {
+// newServer is the worker plane of a gateway, or of a process that also is the engine when id is empty.
+func (r *routing) newServer(id string, opts ...ServerOption) *Server {
 	r.t.Helper()
+	if id != "" {
+		opts = append(opts, WithGateway(id, r.listen(GatewayChannel(id)), r.notify))
+	}
 	server, err := NewServer(&config.Config{JWTSigningKey: testTokenSigningKey, WorkerDBSyncInterval: 100 * time.Millisecond},
-		r.q, noopPub{}, WithGateway(id, r.listen(GatewayChannel(id)), r.notify))
+		r.q, noopPub{}, opts...)
 	require.NoError(r.t, err)
+	if r.resultRetryWindow > 0 {
+		svc := server.newWorkerService()
+		svc.liveness, svc.logs, svc.audit, svc.resultRetryWindow = server.liveness, server.logs, server.audit, r.resultRetryWindow
+		server.gs, err = server.buildServer(svc)
+		require.NoError(r.t, err)
+	}
 	return server
 }
 
-func (r *routing) liveGateway(id string) *liveGateway {
+func (r *routing) liveGateway(id string, opts ...ServerOption) *liveGateway {
 	r.t.Helper()
-	server := r.newServer(id)
+	server := r.newServer(id, opts...)
 	return r.serveWorkers(id, server)
 }
 
@@ -108,6 +118,7 @@ type fakeWorker struct {
 	gotAt   []time.Time
 	cancels []*workerv1.CancelTask
 	notices []*workerv1.DrainNotice
+	errors  []*workerv1.ErrorDetail
 	open    int
 	maxOpen int
 }
@@ -124,10 +135,16 @@ type workerOptions struct {
 
 const neverAnswers = -1
 
+// authenticated is a context that outlives t's, because the cleanup of t ends the streams.
+func (g *liveGateway) authenticated(t *testing.T) context.Context {
+	t.Helper()
+	return metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+deliveryRawKey)
+}
+
 func (g *liveGateway) connect(workerID string, o workerOptions) *fakeWorker {
 	t := g.r.t
 	t.Helper()
-	ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+deliveryRawKey))
+	ctx, cancel := context.WithCancel(g.authenticated(t))
 	stream, err := g.client.StreamTasks(ctx)
 	require.NoError(t, err)
 	w := &fakeWorker{t: t, id: workerID, stream: stream, leave: cancel, ended: make(chan error, 1)}
@@ -171,6 +188,10 @@ func (w *fakeWorker) read(connected chan<- struct{}, work time.Duration) {
 			w.mu.Lock()
 			w.notices = append(w.notices, msg.GetDrain())
 			w.mu.Unlock()
+		case msg.GetError() != nil:
+			w.mu.Lock()
+			w.errors = append(w.errors, msg.GetError())
+			w.mu.Unlock()
 		case msg.GetTaskAssignment() != nil:
 			a := msg.GetTaskAssignment()
 			w.mu.Lock()
@@ -197,6 +218,28 @@ func (w *fakeWorker) answer(a *workerv1.TaskAssignment) {
 		RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), Status: workertask.StatusSuccess,
 		OutputJson: []byte(`{"by":"` + w.id + `"}`),
 	}}})
+}
+
+// result is a success with the identity of the assignment.
+func result(a *workerv1.TaskAssignment, output []byte) *workerv1.TaskResult {
+	return &workerv1.TaskResult{
+		RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), ClaimGeneration: a.GetClaimGeneration(),
+		Status: workertask.StatusSuccess, OutputJson: output,
+	}
+}
+
+func (w *fakeWorker) sendResult(tr *workerv1.TaskResult) {
+	w.t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.open--
+	require.NoError(w.t, w.stream.Send(resultMessage(tr)))
+}
+
+func (w *fakeWorker) refusals() []*workerv1.ErrorDetail {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.errors)
 }
 
 func (w *fakeWorker) assignments() []*workerv1.TaskAssignment {

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -231,6 +232,21 @@ func TestIntegration_WorkerAnswerOfAnEarlierClaim(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, map[int]string{f.run.Attempt: `{"from": "attempt 1"}`, second.Attempt: ""}, late)
 		assert.Equal(t, domain.WorkerTaskStatusCompleted, f.taskStatus())
+	})
+
+	t.Run("WRK-082 an output the server refused ends the run on its first attempt", func(t *testing.T) {
+		const refusal = "the output has 1048577 bytes and the largest a result carries is 1048576"
+		f := newAnsweredClaim(t, workertask.StatusRefused, refusal, nil)
+
+		f.sweep()
+
+		run := f.current()
+		assert.True(t, run.Status.IsTerminal(), "the run is %s", run.Status)
+		assert.NotEqual(t, domain.RunStateCompleted, run.Status)
+		assert.Equal(t, f.run.Attempt, run.Attempt)
+		assert.Equal(t, domain.FailureReasonNonRetryable, run.FailureReason)
+		assert.Equal(t, refusal, run.Error)
+		assert.Equal(t, domain.WorkerTaskStatusFailed, f.taskStatus())
 	})
 
 	t.Run("an answer whose run was deleted is closed", func(t *testing.T) {

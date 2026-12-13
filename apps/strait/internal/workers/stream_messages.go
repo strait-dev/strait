@@ -8,9 +8,11 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // Stream abuse limits. The malformed-message and stall rules are the decided
@@ -287,6 +289,12 @@ func validateHeartbeat(hb *workerv1.Heartbeat, now time.Time) error {
 	if hb.GetSlotsAvailable() < 0 || hb.GetSlotsAvailable() > maxSlotsPerWorker {
 		return &malformedWorkerMessageError{field: "heartbeat.slots_available", reason: "is out of range"}
 	}
+	if sentAt := hb.GetSentAt(); sentAt != nil {
+		if sentAt.CheckValid() != nil || !heartbeatTimePlausible(sentAt.AsTime(), now) {
+			return &malformedWorkerMessageError{field: "heartbeat.sent_at", reason: "is out of range"}
+		}
+		return nil
+	}
 	if !heartbeatTimestampPlausible(hb.GetTimestampUnix(), now) {
 		return &malformedWorkerMessageError{field: "heartbeat.timestamp_unix", reason: "is out of range (seconds since the epoch)"}
 	}
@@ -316,7 +324,10 @@ func heartbeatTimestampPlausible(tsSeconds int64, now time.Time) bool {
 	if tsSeconds == 0 {
 		return true
 	}
-	ts := time.Unix(tsSeconds, 0)
+	return heartbeatTimePlausible(time.Unix(tsSeconds, 0), now)
+}
+
+func heartbeatTimePlausible(ts, now time.Time) bool {
 	return !ts.After(now.Add(heartbeatMaxFutureSkew)) && !ts.Before(now.Add(-heartbeatMaxAge))
 }
 
@@ -489,6 +500,9 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 // often: each one reads the database.
 func (g *workerStreamGuard) check(kind workerMessageKind, msg *workerv1.WorkerMessage) error {
 	now := g.now()
+	if kind != workerMessageTaskResult && proto.Size(msg) > protocol.MaxWorkerMessageBytes {
+		return &malformedWorkerMessageError{field: string(kind), reason: "is too large"}
+	}
 	if err := validateWorkerMessage(msg, now); err != nil {
 		return err
 	}

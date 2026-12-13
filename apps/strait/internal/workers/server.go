@@ -33,8 +33,8 @@ import (
 // from sending a huge message; a message over it closes the stream with
 // ResourceExhausted.
 const (
-	maxWorkerRecvMsgBytes = protocol.MaxWorkerMessageBytes // 1 MiB
-	maxWorkerSendMsgBytes = protocol.MaxServerMessageBytes // 4 MiB
+	maxWorkerRecvMsgBytes = protocol.MaxReceivedMessageBytes
+	maxWorkerSendMsgBytes = protocol.MaxServerMessageBytes
 )
 
 // Server wraps the gRPC server and all its dependencies.

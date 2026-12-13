@@ -66,6 +66,21 @@ func (r *ConnectionRegistry) cancel(projectID, workerID, taskID string, msg *wor
 	return nil
 }
 
+// tell queues a message the worker can do without. It is dropped for a worker that is gone or that
+// does not read.
+func (r *ConnectionRegistry) tell(projectID, workerID string, msg *workerv1.ServerMessage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
+	if !ok || w.endingLocked() {
+		return
+	}
+	select {
+	case w.SendCh <- msg:
+	default:
+	}
+}
+
 // answered gives back the slot of a task the worker answered, whether or not its row took the answer.
 func (r *ConnectionRegistry) answered(projectID, workerID, taskID string) {
 	r.mu.Lock()

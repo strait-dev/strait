@@ -15,8 +15,10 @@ A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and s
 1. The worker sends `registration` first, with the `protocol_version` it speaks. Any other first message is refused, and a stream that sends nothing for 10 seconds is closed. A version outside [the support rule](/reference/protocol-compat#the-support-rule) is refused before the worker is registered.
 2. Strait answers with `ack`, whose `id` is the worker ID, then with `connected`, and then starts to send `task_assignment`.
 3. The worker sends `ack` with the run ID, runs the call, and sends `heartbeat` while the stream is open.
-4. The worker sends `task_result` with the `run_id`, `assignment_id` and `attempt` of the assignment.
+4. The worker sends `task_result` with the `run_id`, `assignment_id`, `attempt` and `claim_generation` of the assignment.
 5. After a lost stream, the worker connects again and reports its calls in `in_flight_tasks`. Strait gives up a call that a gateway had sent and the worker does not report, and the run is retried as its job allows.
+
+To stop a worker, send the last results, close your side of the stream, and read until the stream ends. An end with the status `OK` says that Strait has stored every result you sent. With any other status, connect again and report the calls you answered in `in_flight_tasks`. A worker that exits without waiting can lose its last result, and that run is then retried.
 
 `cancel_task` carries the `assignment_id` of the call to stop. Two attempts of one run can be on a worker at the same time, so stop that call only. The `reason` is text for your log.
 
@@ -78,9 +80,10 @@ A revoked key closes its streams at once. The token covers the case where that s
 Version 1.0 defines these messages and fields, but this server does not act on them yet:
 
 - It accepts and ignores `credits` and `tool_catalog`. They never close a stream.
-- It does not read `sent_at`, `logged_at`, `failure_reason`, `output_ref` or the worker's `claim_generation`.
-- It does not set `claim_generation`, `timeout_ms`, `run_kind`, `saved_results` or `payload_ref` in an assignment.
-- It does not apply the limits for outputs, saved results, credits and tools below. An output can be as large as the message allows.
+- It does not read `failure_reason`.
+- It does not set `run_kind`, `saved_results` or `payload_ref` in an assignment.
+- It refuses `output_ref`. See [Outputs](#outputs).
+- It does not apply the limits for saved results, credits and tools below.
 
 A worker sends these two messages, `drain` and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
 
@@ -90,10 +93,22 @@ A worker sends these two messages, `drain` and `token_refresh` only after it rec
 - **Durations** are whole milliseconds in a field that ends in `_ms`. **Points in time** are `google.protobuf.Timestamp`. `timeout_secs`, `timestamp_unix` and `timestamp_unix_ms` are older than version 1.0. `timeout_ms`, `sent_at` and `logged_at` win when both are set.
 - **Unknown fields and messages** must be ignored. A new server can send them.
 - **`idempotency_key`** is the same on every attempt of a run. Use it to make a handler safe to run twice.
-- **`claim_generation`** in a result is the value from the assignment.
+- **`claim_generation`** in a result is the value from the assignment. Strait refuses a result with another one. A run can be paused and started again on the same attempt, and only this number tells the two calls apart.
 - **`failure_reason`** is `FAILURE_REASON_JOB_ERROR` or `FAILURE_REASON_NON_RETRYABLE`. Strait decides every other reason a run can fail for.
-- **Large values** go by reference: a `uri` that Strait issued, the size and the SHA-256. Set the reference in place of the inline value, never both.
 - **Hidden fields** of a tool are JSON Pointers into its input, such as `/card/number`. `*` stands for every item of a list, as in `/items/*/ssn`. Each must exist in the input schema.
+
+## Outputs
+
+A worker sends the output of a call as JSON in `output_json`, up to 1 MiB. Check the size before you send it: a larger message than the whole-message limit below closes the stream.
+
+Strait refuses a successful result whose output is larger, or that carries an `output_ref`, because references are not supported yet. The stream stays open and the worker gets an `error` message:
+
+- `ERROR_CODE_OUTPUT_TOO_LARGE` with the field `task_result.output_json` for an output over 1 MiB.
+- `ERROR_CODE_INVALID_MESSAGE` with the field `task_result.output_ref` for a reference.
+
+The run fails with the reason `non_retryable` and the same text, because another attempt would return the same output. To return more, store the value yourself and return its address.
+
+The same rules hold for `in_flight_tasks`. A registration carries all of its outputs in one message. Report as many calls as fit; a call you leave out runs again.
 
 ## Rate and Stream Limits
 
@@ -103,14 +118,16 @@ One stream may send 200 `log_line` and `tool_catalog` messages per second, with 
 
 ## Limits
 
+Let your gRPC client read messages of the gateway's size: most clients stop at 4 MiB. The payload of an assignment is JSON as the database writes it, with a space after each comma and colon, so it can be larger than what the trigger sent. A payload too large for one message fails the run with the reason `non_retryable`.
+
 {/* generated:limits, do not edit: run make proto-release in apps/strait */}
 
 | What | Largest |
 |---|---|
-| Message from a worker | 1 MiB |
-| Message from a gateway | 4 MiB |
-| Output inside a result | 256 KiB |
-| Output by reference | 10 MiB |
+| `task_result` or `registration`, whole message | 2 MiB |
+| Any other message from a worker | 1 MiB |
+| Message from a gateway | 8 MiB |
+| Output of one call | 1 MiB |
 | Saved step results of one assignment, together | 1 MiB |
 | Credits of one worker | 1024 |
 | Tools of one worker | 128 |
@@ -138,7 +155,7 @@ When Strait closes a stream, the details of the gRPC status hold an `ErrorDetail
 | `ERROR_CODE_SERVER_OLDER` | version | `FailedPrecondition` | No | Stop. Upgrade the server, or use an SDK that speaks `maximum_version`. |
 | `ERROR_CODE_QUOTA_EXCEEDED` | quota | `ResourceExhausted` | No | Stop, unless `retry_after_ms` is set: then wait that long and connect again. |
 | `ERROR_CODE_INVALID_MESSAGE` | protocol | `InvalidArgument` | No | Do not send the message again. `field` names what broke the rule. |
-| `ERROR_CODE_OUTPUT_TOO_LARGE` | protocol | `InvalidArgument` | No | Report the call as failed. The output is over the largest size Strait accepts. |
+| `ERROR_CODE_OUTPUT_TOO_LARGE` | protocol | `InvalidArgument` | No | Do not send the output again. It is over the largest size a result carries, and the run failed. |
 | `ERROR_CODE_STALE_ASSIGNMENT` | protocol | `FailedPrecondition` | No | Drop the call. Strait already gave it to another attempt or ended it. |
 | `ERROR_CODE_WORKER_ID_IN_USE` | protocol | `AlreadyExists` | No | Stop. Give this worker its own `worker_id`. |
 | `ERROR_CODE_STREAM_STALLED` | protocol | `DeadlineExceeded` | Yes | Connect again with backoff. Read the stream and send heartbeats while calls run. |

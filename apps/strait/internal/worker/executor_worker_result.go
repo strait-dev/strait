@@ -139,8 +139,11 @@ func (e *Executor) applyWorkerRunResult(
 ) (domain.WorkerTaskStatus, bool) {
 	if !result.Succeeded() {
 		failure := errors.New(result.FailureMessage())
-		if result.Status == workertask.StatusAbandoned {
+		switch result.Status {
+		case workertask.StatusAbandoned:
 			failure = &abandonedTaskError{message: result.FailureMessage()}
+		case workertask.StatusRefused:
+			failure = &refusedTaskError{message: result.FailureMessage()}
 		}
 		return domain.WorkerTaskStatusFailed, e.handleFailure(ctx, run, job, policy, failure, nil)
 	}

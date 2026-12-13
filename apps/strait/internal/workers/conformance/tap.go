@@ -47,7 +47,7 @@ func startTap(ctx context.Context, gatewayAddr string, check *checker) (*tap, er
 	// The gateway's own limit on a worker message decides, not one of the tap.
 	t := &tap{
 		gateway: conn, check: check, addr: listener.Addr().String(),
-		gs: grpc.NewServer(grpc.MaxRecvMsgSize(2 * protocol.MaxWorkerMessageBytes)),
+		gs: grpc.NewServer(grpc.MaxRecvMsgSize(2 * protocol.MaxReceivedMessageBytes)),
 	}
 	workerv1.RegisterWorkerServiceServer(t.gs, t)
 	t.loops.Go(func() { _ = t.gs.Serve(listener) })

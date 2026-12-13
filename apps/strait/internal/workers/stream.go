@@ -589,10 +589,10 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 		RunID:   ll.GetRunId(),
 		Level:   level,
 		Message: msg,
-		// timestamp_unix_ms is fully worker-controlled; clamp implausible values
+		// The time is fully worker-controlled; clamp implausible values
 		// (non-positive, far-future, or stale/replayed) to server time so they
 		// cannot corrupt downstream ordering.
-		Timestamp: sanitizeWorkerLogTimestamp(ll.GetTimestampUnixMs(), time.Now()),
+		Timestamp: sanitizeWorkerLogTimestamp(loggedAtUnixMs(ll), time.Now()),
 	})
 	channel := grpcWorkerLogChannel(ll.GetRunId())
 	if s.logs != nil {
@@ -627,6 +627,14 @@ func (s *workerService) ownsLogRun(ctx context.Context, workerID, projectID, run
 		return false
 	}
 	return true
+}
+
+// loggedAtUnixMs is when the worker says it logged the line. logged_at wins over the older field.
+func loggedAtUnixMs(ll *workerv1.LogLine) int64 {
+	if at := ll.GetLoggedAt(); at != nil {
+		return at.AsTime().UnixMilli()
+	}
+	return ll.GetTimestampUnixMs()
 }
 
 func grpcWorkerLogChannel(runID string) string {

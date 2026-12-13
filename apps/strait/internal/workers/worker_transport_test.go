@@ -82,7 +82,8 @@ func startTransportServerWithLimit(t *testing.T, cfg *config.Config, limit Conne
 
 func dialTransport(t *testing.T, addr string) workerv1.WorkerServiceClient {
 	t.Helper()
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxWorkerSendMsgBytes)))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	return workerv1.NewWorkerServiceClient(conn)
@@ -115,8 +116,8 @@ func TestWorkerTransport(t *testing.T) {
 	t.Run("WRK-034 a message at the limit is received and one byte over closes the stream with a typed reason", func(t *testing.T) {
 		t.Parallel()
 
-		require.Equal(t, 1<<20, maxWorkerRecvMsgBytes, "the receive limit is the 1 MiB decided for WRK-Q14")
-		require.Equal(t, 4<<20, maxWorkerSendMsgBytes)
+		require.Equal(t, 2<<20, maxWorkerRecvMsgBytes, "a result over the output limit has to arrive to be refused")
+		require.Equal(t, 8<<20, maxWorkerSendMsgBytes)
 
 		addr, _ := startTransportServer(t, &config.Config{})
 		client := dialTransport(t, addr)
