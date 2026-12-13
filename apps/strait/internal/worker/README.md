@@ -189,13 +189,13 @@ expiry. Model: `specs/drain`.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `WORKER_CONCURRENCY` | 25 | Calls in flight (the pool size). |
+| `WORKER_CONCURRENCY` | 100 | Where the limit on runs going at once starts and returns to when idle. A start below the maximum makes a first burst wait for the limit to grow. |
 | `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
 | `WORKER_QUEUE_SIZE` | 0 | Pool task queue; 0 is unbounded. |
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
 | `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. A gateway uses it for the calls of its workers. |
 | `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |
-| `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once, which starts at `WORKER_CONCURRENCY`. |
+| `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once. The pool has room for the maximum. |
 | `QUEUE_WAKE_POLL_GAP`, `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | The wake gap and its ceiling. |
 | `HEARTBEAT_INTERVAL`, `STALE_THRESHOLD` | 5 s, 20 s | Beat interval and the lease; stale must be at least 3 times the beat. |
 | `EXECUTOR_HTTP_TIMEOUT` | 5 m | Longest HTTP call. |

@@ -82,7 +82,7 @@ Both are required. Strait fails fast when PostgreSQL or Redis is missing or unre
 |---|---|---|
 | Laptop / development | 2 CPU, 2-4 GB RAM | `WORKER_CONCURRENCY=10`, `DB_MAX_CONNS=30` |
 | Small self-host | 2 CPU, 4 GB RAM | `WORKER_CONCURRENCY=25`, `DB_MAX_CONNS=50` |
-| Production single node | 4 CPU, 8 GB RAM | `WORKER_CONCURRENCY=50`, `DB_MAX_CONNS=100` |
+| Production single node | 4 CPU, 8 GB RAM | `WORKER_CONCURRENCY=100`, `DB_MAX_CONNS=100` |
 
 `DB_MAX_CONNS` is split into [one pool per path](/configuration/environment-variables#connection-pools): triggers, other API requests, run dispatch, timers, background work, and analytics. A worker holds a database connection only while it runs a statement, not while it waits for your endpoint, so raise `DB_DISPATCH_MAX_CONNS` or `DB_MAX_CONNS` when `strait_db_pool_*` shows the dispatch pool full. Add headroom for migrations and the dashboard. If you scale Strait horizontally, multiply `DB_MAX_CONNS` by the number of Strait containers and make sure PostgreSQL `max_connections` can handle the total.
 
@@ -100,7 +100,7 @@ The variables teams change most often:
 
 | Variable | Default | Description |
 |---|---|---|
-| `WORKER_CONCURRENCY` | `25` | Maximum concurrent job executions |
+| `WORKER_CONCURRENCY` | `25` | Runs the server may have going when it starts. It grows to `ADAPTIVE_CONCURRENCY_MAX` under load |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
 | `RATE_LIMIT_REQUESTS` | `100` | Requests per minute per IP for requests with no API key. `0` turns the limit off |
 | `DEFAULT_JOB_TIMEOUT_SECS` | `300` | Default job timeout |

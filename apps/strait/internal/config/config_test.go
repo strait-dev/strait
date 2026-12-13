@@ -41,7 +41,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 	}{
 		{"Mode", cfg.Mode, "all"},
 		{"Port", cfg.Port, 8080},
-		{"WorkerConcurrency", cfg.WorkerConcurrency, 25},
+		{"WorkerConcurrency", cfg.WorkerConcurrency, 100},
 		{"LogLevel", cfg.LogLevel, "info"},
 		{"HeartbeatInterval", cfg.HeartbeatInterval, 5 * time.Second},
 		{"ReaperInterval", cfg.ReaperInterval, 30 * time.Second},
@@ -142,6 +142,19 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 			require.Equal(t, tt.want, tt.got)
 		})
 	}
+}
+
+// An executor that starts under its maximum grows one step every three seconds, and a burst that
+// lands meanwhile waits: 2.0 s at p99 in place of 0.6 s at 800 runs a second, 3 ms from Postgres.
+//
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_WorkerConcurrencyStartsAtTheAdaptiveMaximum(t *testing.T) {
+	setRequiredEnv(t)
+
+	cfg, err := Load()
+	require.NoError(t, err)
+
+	assert.Equal(t, cfg.AdaptiveConcurrencyMax, cfg.WorkerConcurrency)
 }
 
 //nolint:paralleltest // t.Setenv cannot run in a parallel test

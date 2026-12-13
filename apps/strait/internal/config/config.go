@@ -58,38 +58,41 @@ type Config struct {
 	Port                       int           `env:"PORT" default:"8080"`
 	OpsBindAddr                string        `env:"OPS_BIND_ADDR" default:"0.0.0.0"`
 	OpsPort                    int           `env:"OPS_PORT" default:"8081"`
-	WorkerConcurrency          int           `env:"WORKER_CONCURRENCY" default:"25"`
-	InternalSecret             string        `env:"INTERNAL_SECRET" secret:"true"`
-	JWTSigningKey              string        `env:"JWT_SIGNING_KEY" secret:"true"`
-	SecretEncryptionKey        string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
-	EncryptionKey              string        `env:"ENCRYPTION_KEY" secret:"true"`
-	EncryptionKeyOld           []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
-	KeyProvider                string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
-	KMSRequired                bool          `env:"KMS_REQUIRED" default:"false"`
-	KMSKeyID                   string        `env:"KMS_KEY_ID" secret:"false"`
-	OIDCEnabled                bool          `env:"OIDC_ENABLED" default:"false"`
-	OIDCIssuer                 string        `env:"OIDC_ISSUER"`
-	OIDCAudience               string        `env:"OIDC_AUDIENCE"`
-	OIDCPublicKeyPEM           string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
-	OIDCJWKSURL                string        `env:"OIDC_JWKS_URL"`
-	SessionJWKSURL             string        `env:"SESSION_JWKS_URL"`
-	SessionIssuer              string        `env:"SESSION_ISSUER"`
-	SessionAudience            string        `env:"SESSION_AUDIENCE"`
-	LogLevel                   string        `env:"LOG_LEVEL" default:"info"`
-	LogFormat                  string        `env:"LOG_FORMAT" default:"json"`
-	DeploymentEnvironment      string        `env:"STRAIT_ENV" default:"production"`
-	HeartbeatInterval          time.Duration `env:"HEARTBEAT_INTERVAL" default:"5s"`
-	ReaperInterval             time.Duration `env:"REAPER_INTERVAL" default:"30s"`
-	StaleThreshold             time.Duration `env:"STALE_THRESHOLD" default:"20s"`
-	PollerInterval             time.Duration `env:"POLLER_INTERVAL" default:"1s"`
-	RunRetentionShort          time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
-	RunRetentionLong           time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
-	OTELEndpoint               string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
-	OTELTracesSampleRate       float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
-	WorkflowRunRetentionDays   int           `env:"WORKFLOW_RUN_RETENTION_DAYS" default:"30"`
-	EventTriggerRetentionDays  int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
-	AuditRetentionDefaultDays  int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
-	AuditAsyncBufferSize       int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
+	// WorkerConcurrency is how many runs an executor may have going when it starts, and what it goes
+	// back to when idle. The default is AdaptiveConcurrencyMax: the limit grows one step every three
+	// seconds, so a lower start makes the first burst wait for it.
+	WorkerConcurrency         int           `env:"WORKER_CONCURRENCY" default:"100"`
+	InternalSecret            string        `env:"INTERNAL_SECRET" secret:"true"`
+	JWTSigningKey             string        `env:"JWT_SIGNING_KEY" secret:"true"`
+	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
+	EncryptionKey             string        `env:"ENCRYPTION_KEY" secret:"true"`
+	EncryptionKeyOld          []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
+	KeyProvider               string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
+	KMSRequired               bool          `env:"KMS_REQUIRED" default:"false"`
+	KMSKeyID                  string        `env:"KMS_KEY_ID" secret:"false"`
+	OIDCEnabled               bool          `env:"OIDC_ENABLED" default:"false"`
+	OIDCIssuer                string        `env:"OIDC_ISSUER"`
+	OIDCAudience              string        `env:"OIDC_AUDIENCE"`
+	OIDCPublicKeyPEM          string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
+	OIDCJWKSURL               string        `env:"OIDC_JWKS_URL"`
+	SessionJWKSURL            string        `env:"SESSION_JWKS_URL"`
+	SessionIssuer             string        `env:"SESSION_ISSUER"`
+	SessionAudience           string        `env:"SESSION_AUDIENCE"`
+	LogLevel                  string        `env:"LOG_LEVEL" default:"info"`
+	LogFormat                 string        `env:"LOG_FORMAT" default:"json"`
+	DeploymentEnvironment     string        `env:"STRAIT_ENV" default:"production"`
+	HeartbeatInterval         time.Duration `env:"HEARTBEAT_INTERVAL" default:"5s"`
+	ReaperInterval            time.Duration `env:"REAPER_INTERVAL" default:"30s"`
+	StaleThreshold            time.Duration `env:"STALE_THRESHOLD" default:"20s"`
+	PollerInterval            time.Duration `env:"POLLER_INTERVAL" default:"1s"`
+	RunRetentionShort         time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
+	RunRetentionLong          time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
+	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
+	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
+	WorkflowRunRetentionDays  int           `env:"WORKFLOW_RUN_RETENTION_DAYS" default:"30"`
+	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
+	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
+	AuditAsyncBufferSize      int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
 	// OperatorAlertWebhookURL receives alerts meant for whoever runs the server,
 	// such as a project delete. Empty sends none; the log and the Record stay.
 	OperatorAlertWebhookURL string        `env:"OPERATOR_ALERT_WEBHOOK_URL" secret:"true"`
