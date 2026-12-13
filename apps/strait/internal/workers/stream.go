@@ -244,16 +244,21 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 }
 
 // declineUnsent stops a stream of a gateway from sending tasks and gives those it never sent back to their
-// engines.
+// engines. It does so in the worker's turn: a registration that settled the calls of earlier streams
+// between the two steps would take these for calls the worker lost, and their runs would pay an attempt.
 func (s *workerService) declineUnsent(ctx context.Context, w *ConnectedWorker) {
 	if s.delivery == nil {
 		return
 	}
-	if unsent := s.registry.endDelivery(w); len(unsent) > 0 {
-		ctx = context.WithoutCancel(ctx)
-		s.delivery.awaitGivingBack(ctx)
-		s.delivery.decline(ctx, unsent)
+	w.handoff.lose()
+	if !s.registry.holdsUnsent(w) {
+		return
 	}
+	ctx = context.WithoutCancel(ctx)
+	// Before the turn: a drain gives nothing back until no registration is under way.
+	s.delivery.awaitGivingBack(ctx)
+	defer s.registry.takeTurn(w.ProjectID, w.WorkerID)()
+	s.delivery.decline(ctx, s.registry.endDelivery(w))
 }
 
 // streamEnd waits for the end of the stream and returns why the stream ends. A worker that does not

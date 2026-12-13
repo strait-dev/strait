@@ -187,10 +187,11 @@ same statement, so an engine never counts it twice.
 A worker often connects again before its old stream is cleaned up. Two things keep the old one from touching
 the new one, its row or its calls:
 
-- **An order in the process** (`takeTurn`). A registration, from its entry in the registry to its row, and the end
-  of a stream of the same worker exclude each other. The end first waits for a liveness flush under way, which can
-  take seconds, and a registration does not wait for that: it takes over the calls as at any reconnect, and
-  the old stream has nothing left to write (`beginEnd`).
+- **An order in the process** (`takeTurn`). A registration, from its entry in the registry to its row, and the end of
+  a stream of the same worker exclude each other. So do a registration and the decline of what a stream never sent
+  (`declineUnsent`), or the registration would close those calls as lost. The end first waits for a liveness flush
+  under way, which can take seconds, and a registration does not wait for that: it takes over the calls as at any
+  reconnect, and the old stream has nothing left to write (`beginEnd`).
 - **The registration in the row** (`registration_id`), for a stream in another process. Two `all` processes both write
   no `gateway_id`, so in a restart the name of the gateway does not tell them apart. The old process then
   requeues nothing, and each dispatch that still waits gives its call back if it is not answered in 30 s.

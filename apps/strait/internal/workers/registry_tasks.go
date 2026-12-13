@@ -222,6 +222,18 @@ func (r *ConnectionRegistry) endDelivery(w *ConnectedWorker) []string {
 	return w.unsentLocked()
 }
 
+// holdsUnsent reports whether the stream holds tasks it has not sent.
+func (r *ConnectionRegistry) holdsUnsent(w *ConnectedWorker) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for id := range w.tasks {
+		if !w.handoff.sent(id) {
+			return true
+		}
+	}
+	return false
+}
+
 // tasksOf returns the open tasks of the stream.
 func (r *ConnectionRegistry) tasksOf(w *ConnectedWorker) []string {
 	r.mu.RLock()

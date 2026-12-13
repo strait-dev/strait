@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -267,6 +268,58 @@ func TestGivenUpRegistration(t *testing.T) {
 		assert.True(t, r.tasks(run.ID)[0].Declined)
 		assert.False(t, r.callRecorded(run.ID), "the attempt is not spent")
 	})
+
+	// The decline is a statement of its own, and the worker may connect again before it has run.
+	t.Run("WRK-261 they cost none either when the worker connects again before they are declined", func(t *testing.T) {
+		r := newDeliveryRouting(t)
+		r.resultRetryWindow = 200 * time.Millisecond
+		server := r.newServer("g1")
+		server.delivery.store = slowDeclines{deliveryStore: server.delivery.store, wait: 700 * time.Millisecond}
+		g := r.serveWorkers("g1", server)
+		first := g.connect("w1", workerOptions{slots: 2, work: neverAnswers})
+		reported := r.addressed(1, "w1", "g1", "e")[0]
+		r.notify(GatewayChannel("g1"))
+		sent := first.waitFor(1)[0]
+		release := r.hold(`SELECT 1 FROM worker_tasks WHERE id = $1`, reported.ID)
+		done := stillRunning(sent)
+		done.Status, done.OutputJson = "completed", []byte(`{}`)
+		leave := g.tryStream("w1", workerOptions{slots: 2, inFlight: []*workerv1.InFlightTask{done}})
+		<-first.ended
+		run := r.run()
+		out := dispatched(t, within(t), r.engine(r.q, r.q), run, r.job)
+		require.Eventually(t, func() bool {
+			rows := r.tasks(run.ID)
+			return len(rows) == 1 && rows[0].Delivered
+		}, 5*time.Second, time.Millisecond)
+		leave()
+		// The registration is given up once its result write has ended, and its stream sends nothing from then on.
+		require.Eventually(t, func() bool {
+			server.registry.mu.RLock()
+			defer server.registry.mu.RUnlock()
+			w := server.registry.workers[workerRegistryKey(r.projectID, "w1")]
+			return w == nil || w.endingLocked()
+		}, 15*time.Second, time.Millisecond)
+		release()
+		again := g.connect("w1", workerOptions{slots: 2})
+
+		got := awaitOutcome(t, out)
+		require.ErrorIs(t, got.err, ErrCallNotSent)
+		assert.True(t, r.tasks(run.ID)[0].Declined)
+		assert.False(t, r.callRecorded(run.ID), "the attempt is not spent")
+		assert.Empty(t, again.taskIDs())
+	})
+}
+
+// slowDeclines is a database that takes a while to take tasks back.
+type slowDeclines struct {
+	deliveryStore
+
+	wait time.Duration
+}
+
+func (s slowDeclines) DeclineGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string, taskIDs []string) ([]string, error) {
+	time.Sleep(s.wait)
+	return s.deliveryStore.DeclineGatewayTasks(ctx, system, gatewayID, taskIDs)
 }
 
 // A worker can name any text as a call it has. One that no call can have is not the worker's.
