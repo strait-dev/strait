@@ -2,9 +2,8 @@
 
 The ready path of a run: inserting a run with its ready event, and claiming runs from PgQue. It
 also owns enqueue backpressure (the per-project token bucket and the leases cut from it), the
-enqueue outbox writer, the parking of runs that cannot start, and the wake listener that tells an
-executor to look. PostgreSQL holds the run; PgQue's ready-event log only says "this run, at this
-generation, is ready", and a claim moves the run to `running` in the same statement that reads it.
+parking of runs that cannot start, and the wake listener that tells an executor to look. PostgreSQL
+holds the run; PgQue's ready-event log only says "this run, at this generation, is ready", and a claim moves the run to `running` in the same statement that reads it.
 The API, the worker, the scheduler, the workflow engine and `cmd/strait` call it.
 
 ## Interface
@@ -65,10 +64,11 @@ Imports `store`, `domain`, `dbscan`, `usage`, `wake` and `crashpoint`. Imported 
 ## Data
 
 Writes `runs`, `run_attempts`, `run_slots`, `run_parked`, `strait_pgque_ready_events`,
-`strait_pgque_routes` and `project_rate_limits`, and reads `jobs` and the endpoint
-circuit and health tables. The `pgque` schema is the vendored SQL installed by migration
-`000001_extensions_pgque`; Strait's own functions over it (`pgque.nack_many`, `queue_receive`,
-`queue_release_parked`, `queue_purge_dead_letter`) are at the end of that file and in `000025`.
+`strait_pgque_routes` and `project_rate_limits`, and reads `jobs`,
+`projects`, `cost_budgets` and the endpoint circuit and health tables. The `pgque` schema is the
+vendored SQL installed by migration `000001_extensions_pgque`; Strait's own functions over it (`pgque.nack_many`, `queue_receive`,
+`queue_release_parked`, `queue_force_tick`, `queue_purge_dead_letter`) are at the end of that file and in
+`000025`, `000028` and `000061`. A later file can replace a function of an earlier one, so read the last.
 
 ## How it works
 
@@ -271,6 +271,9 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 - A database that stops answering opens the `DBCircuit` the executor wraps its claim in, so a poll skips
   until a half-open probe succeeds. The wait between probes doubles from 2 s to at most 15 s, which bounds how
   long a poller stays idle after the database is back.
+- `strait_queue_oldest_queued_age_seconds` counts from when a run was created, so a delayed run that is now
+  due, a retry or a parked run is old from the start. `strait_queue_depth_by_status` keeps the last count of
+  a state that has no runs left; read `strait_queue_depth` instead.
 - Metrics to watch: `strait_queue_runs_parked_total` and `strait_queue_parked_runs` by `reason`,
   `strait_queue_parked_swept_total` (a steady rate means releases are being missed),
   `strait_queue_pgque_returned_events_total` by `reason` (`not_claimable`, `invalid`; any `invalid` is a

@@ -37,6 +37,8 @@ they start with `apps/` or `docs/`.
   `ARCHITECTURE.md`.
 - Adding a module, an import between modules, or a mode, or finding where a feature lives:
   `docs/architecture/overview.md`.
+- Changing what a mode runs, adding a loop with one owner, or sizing connection pools:
+  `docs/architecture/services.md`.
 - Moving a run between states, or touching retries, timeouts, or dead letters:
   `docs/architecture/run-lifecycle.md`. The move table lives in `internal/domain` and the
   models in `specs/` are checked against it.
