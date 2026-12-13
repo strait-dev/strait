@@ -35,10 +35,13 @@ var acceptedProcessTimes = []string{
 	"worker/executor_failure_transition.go: if floor := now.Add(min(rejected.RetryAfter, limit)); floor.After(at) {",
 	"worker/executor_limits.go: retryAt := time.Now().Add(admissionBackoff(failures))",
 	"worker/executor_snooze.go: if latest := now.Add(maxSnoozeDelay); wake.After(latest) {",
+	"worker/executor_worker_mode.go: e.waitRun(ctx, run, \"waiting for a worker that runs the job\", new(time.Now().Add(noWorkerForJobWait)))",
 
 	"queue/enqueue_retry.go: deadline := time.Now().Add(cfg.MaxElapsed)",
 	"queue/enqueue_retry.go: if time.Now().Add(delay).After(deadline) {",
 	"queue/pgque_batch.go: deadline = time.Now().Add(pgQueSliceWait)",
+	"queue/pgque_batch.go: if first := time.Now().Add(pgQueLookGap); state.nextLook.Before(first) {",
+	"queue/pgque_turns.go: state.nextLook = time.Now().Add(max(state.lookGap, pgQueLookRest*time.Since(began)))",
 	// A guess of the state the database will give the run; the insert decides it.
 	"queue/pgque_enqueue.go: if run.ScheduledAt != nil && run.ScheduledAt.After(store.ProcessNow()) {",
 	// A metric.
