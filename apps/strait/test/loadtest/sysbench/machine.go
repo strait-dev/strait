@@ -68,12 +68,13 @@ func (m machine) remote() bool { return m.SSH != "" }
 // command runs a program on the machine. One ssh connection serves every command.
 func (m machine) command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	if !m.remote() {
-		return exec.CommandContext(ctx, name, args...)
+		return exec.CommandContext(ctx, name, args...) // #nosec G702 -- the operator of this load tool names the machine and the program
 	}
 	words := make([]string, 0, len(args)+1)
 	for _, word := range append([]string{name}, args...) {
 		words = append(words, shellQuote(word))
 	}
+	// #nosec G702 -- the operator names the machine, and every word is quoted for its shell.
 	return exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ControlMaster=auto", "-o", "ControlPersist=60",
 		"-o", "ControlPath=~/.ssh/sysbench-%C", m.SSH, "--", strings.Join(words, " "))
 }

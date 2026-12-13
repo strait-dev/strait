@@ -54,7 +54,7 @@ func run(stdout io.Writer, docs, fixtures string, check bool) error {
 			stale = errors.Join(stale, fmt.Errorf("%s: %w", path, errStale))
 			continue
 		}
-		if err := os.WriteFile(path, content, 0o644); err != nil { //nolint:gosec // committed files, readable by everyone
+		if err := os.WriteFile(path, content, 0o644); err != nil { // #nosec G306 -- committed files, readable by everyone
 			return fmt.Errorf("write: %w", err)
 		}
 		fmt.Fprintln(stdout, "wrote", path)
