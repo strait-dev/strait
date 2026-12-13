@@ -1,0 +1,147 @@
+# 10,000 workers on one gateway
+
+`TestGatewayLoad` (LOAD-026) connects a fleet of workers to one gateway, holds them with heartbeats,
+sends them runs at a set rate and lets them leave. This page says how to run it, how to read it and what
+it measured.
+
+**It does not pass today.** With an api, an engine and a gateway process at 631d37776, 10,000 workers
+for 10 minutes at 200 runs a second keep the dispatch bound and break the heartbeat bound:
+
+| What | Bound | Measured | |
+|---|---:|---:|---|
+| Dispatch p99, from the task row to the worker | 250 ms | 31 ms | holds |
+| Heartbeat lag p99, from the worker to the database | 5 s | 9.8 s | **broken** |
+| Oldest heartbeat of the fleet, past its interval | 5 s | 10.3 s | **broken** |
+| Workers connected, streams lost | 10,000, 0 | 10,000, 0 | holds |
+| Runs completed, delivered twice | 120,000, 0 | 120,000, 0 | holds |
+| Queue health | the limits of [queue-health.md](queue-health.md) | none broken | holds |
+
+The cause is the plan of the liveness write; see [what limits it](#what-limits-it).
+
+## Run it
+
+It needs a machine for itself, with Docker. The defaults are the load of LOAD-026. From `apps/strait`:
+
+```bash
+STRAIT_TEST_FRESH_CONTAINER=1 \
+STRAIT_TEST_POSTGRES_ARGS="shared_preload_libraries=pg_stat_statements max_connections=400 fsync=on" \
+LOADTEST_GATEWAY=1 LOADTEST_GATEWAY_TOPOLOGY=split LOADTEST_SERVER_LOG_LEVEL=warn \
+LOADTEST_RESULTS_DIR=/tmp/gateway-load \
+go test -count=1 -timeout 40m -tags loadtest,integration -run '^TestGatewayLoad$' -v ./test/loadtest/
+```
+
+`fsync=on` matters: test databases run without it, and then no figure has the disk in it. The result
+records the setting. The results directory gets the result, the raw health series and the server logs.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `LOADTEST_GATEWAY_TOPOLOGY` | `all` | `split` runs `api`, `engine` and `gateway` processes; `all` runs one |
+| `LOADTEST_GATEWAY_WORKERS` | 10000 | Workers, each with one stream |
+| `LOADTEST_GATEWAY_RAMP` | 60s | The time they connect over, evenly |
+| `LOADTEST_GATEWAY_HOLD` | 10m | How long they stay while runs are sent |
+| `LOADTEST_GATEWAY_RATE` | 200 | Runs triggered a second |
+| `LOADTEST_GATEWAY_HEARTBEAT` | 10s | How often a worker sends a heartbeat |
+| `LOADTEST_GATEWAY_WORK` | 0 | How long a worker takes for a run |
+| `LOADTEST_GATEWAY_SLOTS` | 8 | Slots of a worker |
+| `LOADTEST_GATEWAY_KEYS` | 10 | API keys the workers share |
+| `LOADTEST_GATEWAY_STREAMS_PER_CONN` | 1 | Streams on one connection; a real worker has its own |
+| `LOADTEST_GATEWAY_CLIENTS` | 4 | Client processes the test starts |
+| `LOADTEST_STRAIT_BIN`, `LOADTEST_FLEET_BIN` | built | Prebuilt server and client |
+| `LOADTEST_SERVER_<NAME>` | | Setting `<NAME>` of the server |
+
+The test raises its own limit of open files and those of its clients, up to the hard limit: 10,000
+workers need a hard limit of 21,000 (`ulimit -Hn`). It raises the stream limits of its project in
+`project_settings`, because the defaults are 1,000 for a project and 100 for a key.
+
+**Clients on other machines.** Set `LOADTEST_GATEWAY_REMOTE_CLIENTS` to their number,
+`LOADTEST_GATEWAY_HOST` to the address they reach this machine at and `LOADTEST_GATEWAY_CONTROL_PORT` to
+a fixed port, then start `workerfleet -control <host>:<port>` on each
+(`go build -tags loadtest ./internal/loadtest/cmd/workerfleet`). The control port has no authentication
+and the gateway runs without TLS, so use a private network only. The clients of 10,000 workers take 0.2
+cores, so one machine is enough for this load.
+
+## What is measured
+
+- **Dispatch latency** is from `worker_tasks.assigned_at`, by the database's clock, to the message in the
+  client. `assigned_at` is the start of the transaction, so the commit is in it. `row_to_gateway` is the
+  part until the gateway claimed the row.
+- **Heartbeat lag** follows 100 workers: from the client's send to the first read, every 100 ms, that
+  finds it in `workers.stream_lease_expires_at`. `received` is the same until the gateway had it. The
+  oldest heartbeat covers every worker, every 2 s. A gateway writes every 2 s, so about 2 s is the floor.
+- **Liveness write** is the statement of `store.FlushWorkerLiveness` in `pg_stat_statements`.
+- **Memory per socket** is the gateway process after the ramp, less the same process before it, over the
+  workers.
+- **Queue health** uses the limits of the system benchmark.
+
+## Numbers
+
+All on one box of 4 vCPU and 8 GB that also runs Postgres, Redis and the clients. A box of 16 vCPU was
+not measured. Read them against each other, not as what a production node does.
+
+| | `all`, d3df8b2a2 | `all`, d3df8b2a2 | split, 631d37776 |
+|---|---:|---:|---:|
+| `fsync` | off | on | on |
+| Dispatch p50 / p99 / max | 0.8 / 3 / 29 ms | 1 / 7 / 59 ms | 5 / 31 / 151 ms |
+| Heartbeat stored p50 / p99 / max | 1.1 / 2.1 / 2.3 s | 1.1 / 2.2 / 2.4 s | 3.4 / 9.8 / 11.1 s |
+| Liveness write mean / max | 39 / 91 ms | 42 / 167 ms | 1,565 / 4,732 ms |
+| Workers in one write | 3,051 | 3,056 | 4,983 |
+| WAL of one write | 1.33 MB | 1.33 MB | 2.21 MB |
+| Liveness share of all WAL | 18% | 18% | 15% |
+| Memory per socket (RSS) | 123 KB | 128 KB | 124 KB |
+| Queued to claimed p99 | 49 ms | 69 ms | 736 ms |
+| Postgres / server / machine cores | 0.6 / 0.7 / 1.8 | 0.7 / 0.7 / 1.9 | 1.6 / 0.9 / 3.0 |
+| Triggers refused, of 120,000 | 0 | 8 | 0 |
+| Verdict | pass | fail: 8 triggers refused | fail: heartbeat lag |
+
+The first two columns are from before a gateway process delivered the runs of an engine. The topology
+and the revision both differ from the third column, so the difference is not the cost of the split alone.
+
+A socket costs about 125 KB: 50 KB of it is the stacks of 9 goroutines and 60 to 80 KB is heap. The
+gateway process peaked at 1.9 GB with 10,000 workers. From 1,000 to 20,000 workers a socket cost 112 to
+128 KB.
+
+### Other sizes
+
+In `all` mode at d3df8b2a2, with `fsync` off and a hold of 1 or 2 minutes:
+
+| Workers | Runs/s | Dispatch p99 | Heartbeat p99 | Liveness write mean | Machine cores | Refused triggers |
+|---:|---:|---:|---:|---:|---:|---:|
+| 200 | 50 | 1 ms | 2.0 s | 0.7 ms | 0.6 | 0 |
+| 1,000 | 200 | 2 ms | 2.0 s | 3.3 ms | 1.2 | 0 |
+| 2,500 | 200 | 2 ms | 2.1 s | 8.3 ms | 1.2 | 0 |
+| 10,000 | 200 | 2 ms | 2.1 s | 34 ms | 1.6 | 0 |
+| 20,000 | 200 | 6 ms | 2.6 s | 83 ms | 2.1 | 3 of 12,000 |
+| 10,000 | 400 | 6 ms | 2.2 s | 45 ms | 2.3 | 0 |
+| 10,000 | 800 | 8 ms | 2.1 s | 39 ms | 2.4 | 24,349 of 48,000 |
+
+## What limits it
+
+**The liveness write, at 631d37776.** `FlushWorkerLiveness` returns which workers it renewed by joining
+the batch to the rows it updated. Postgres expects 1 row from that update and picks a nested loop, so the
+cost grows with the square of the batch: one write of 3,716 workers compared 13.8 million pairs. A slow
+write lets more heartbeats gather, which makes the next one slower. The longest took 4.7 s, and the
+gateway gives up on a write after 5 s. The form before it, one `UPDATE` with `RETURNING`, took 42 ms for
+the same load.
+
+**The choice of a worker, at 631d37776.** The engine reads every live worker of the queue for each batch
+of runs and counts the open tasks of each. With 10,000 workers on one queue the two statements that do
+it take 48 ms each, 12 times a second: 0.6 cores of Postgres.
+
+**A connect storm.** 10,000 workers that connect within 1 s are all in after 6 s, but the gateway refuses
+them 11,000 to 18,000 times first. Each connect checks its stream limit in Redis. The wait for one of the
+30 Redis connections of the process counts against the 500 ms of the call, so the circuit breaker opens
+while Redis uses 0.08 cores, and it refuses the rest. `REDIS_POOL_SIZE=200` alone, or
+`REDIS_GUARDED_CALL_TIMEOUT=10s` alone, removes every refusal. The connects still take 6 s, on a machine
+that is nearly full.
+
+**More runs.** 800 runs a second from one project go over its enqueue limit
+(`BACKPRESSURE_DEFAULT_REFILL_PER_SEC`, 500). More database connections do not change that. With the
+limit out of the way the machine is full (3.9 of 4 cores) and runs wait 7 s to be claimed, while dispatch
+p99 stays at 29 ms and heartbeats at 2.5 s.
+
+**Stray refusals.** The 8 refused triggers came within 40 ms of each other. Each had waited the 75 ms of
+`DB_BACKPRESSURE_MAX_WAIT` for a place on the trigger pool.
+
+**The liveness write touches indexes.** None of its updates is HOT in any run, because
+`stream_lease_expires_at` and `last_seen_at` are both indexed. It also writes about 1.5 rows for each
+heartbeat, since `last_seen_at` is refreshed on a clock of its own.
