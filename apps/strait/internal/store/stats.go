@@ -69,7 +69,7 @@ func (q *Queries) GetQueueStatsScoped(ctx context.Context, scope TenantScope) (*
 // on unfinished runs applies.
 func (q *Queries) queueStats(ctx context.Context, conditions, running string, args ...any) (*QueueStats, error) {
 	query := `
-		SELECT unfinished.active - running.runs, running.runs, unfinished.scheduled
+		SELECT unfinished.active - running.runs AS queued, running.runs, unfinished.scheduled
 		FROM (
 			SELECT count(*) FILTER (WHERE r.index_state = 'active') AS active,
 			       count(*) FILTER (WHERE r.index_state = 'scheduled') AS scheduled
