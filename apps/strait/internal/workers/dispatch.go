@@ -452,9 +452,9 @@ func (d *WorkerDispatcher) WorkerDispatch(
 				trace.Result = "stream_superseded"
 				return nil, ErrWorkerTaskRequeued
 			}
-			if handoff.lost() {
-				giveBack.Reset(grace)
-			}
+			// The worker names the calls it still runs when it connects again. One that it does not name in
+			// time is gone with the process that had it.
+			giveBack.Reset(grace)
 
 		case <-draining:
 			draining = nil

@@ -455,7 +455,7 @@ func (s *workerService) endStream(w *ConnectedWorker, grace time.Duration) error
 	defer cancel()
 	engines, err := s.queries.EndWorkerStream(ctx, store.WorkerStreamEnd{
 		WorkerID: w.WorkerID, ProjectID: w.ProjectID, GatewayID: s.gatewayID(), Grace: grace,
-		Registrations: s.registry.registrationsOf(w),
+		Registrations: w.names(),
 	})
 	if err != nil {
 		return err

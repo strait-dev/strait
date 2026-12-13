@@ -225,12 +225,16 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 // gatewayOfTask is the gateway that delivers for the worker of a worker_tasks row now.
 const gatewayOfTask = `(SELECT w.gateway_id FROM workers w WHERE w.id = worker_tasks.worker_id AND w.project_id = worker_tasks.project_id)`
 
+// openTaskClaim is the claim of the run that the task wt was written for, 0 when the row does not say.
+const openTaskClaim = `COALESCE((wt.call ->> 'claim')::bigint, 0) AS claim`
+
 // requeueLostWorkerRunsSQL builds the statement that gives up open worker tasks. open_tasks
-// selects (id, run_id, attempt) of the tasks. A running run with attempts left goes back to the queue
-// with the attempt spent; one on its last attempt keeps running with no open task, and the reaper ends
-// it. A task of an earlier attempt is only closed: the attempt that replaced it belongs to another
-// worker. reason is the placeholder of the error recorded on the run. It returns the number of tasks
-// and the ids of the runs this statement put back in the queue.
+// selects (id, run_id, attempt, claim) of the tasks, the last one with openTaskClaim. A running run with
+// attempts left goes back to the queue with the attempt spent; one on its last attempt keeps running with
+// no open task, and the reaper ends it. A task of an earlier attempt, or of an earlier claim of the same
+// attempt, is only closed: the run belongs to another worker by now. reason is the placeholder of the
+// error recorded on the run. It returns the number of tasks and the ids of the runs this statement put
+// back in the queue.
 // It names no claim, so it frees one taken while it waited for the run (runLateClaimEffect).
 // The tasks are locked in id order before they are failed, the order every claim of worker tasks
 // uses, so two statements that hold several of them cannot wait on each other.
@@ -244,6 +248,8 @@ candidates AS (
 	SELECT r.id FROM runs r
 	JOIN jobs j ON j.id = r.definition_id AND j.project_id = r.project_id
 	WHERE (r.id, r.attempt) IN (SELECT run_id, attempt FROM open_tasks) AND r.state = 'running' AND r.attempt < r.max_attempts
+	  AND EXISTS (SELECT 1 FROM open_tasks o WHERE o.run_id = r.id AND o.attempt = r.attempt
+	              AND (o.claim = 0 OR o.claim = r.ready_generation))
 	  AND COALESCE(j.retry_policy -> 'retry_on' ? 'crash', true)
 	ORDER BY r.id
 	FOR UPDATE OF r
@@ -311,7 +317,7 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 	activeWorkerIDs, activeProjectIDs := activeWorkerRefArrays(activeWorkers)
 
 	query := requeueLostWorkerRunsSQL(`
-	SELECT wt.id, wt.run_id, wt.attempt
+	SELECT wt.id, wt.run_id, wt.attempt, `+openTaskClaim+`
 	FROM worker_tasks wt
 	JOIN workers w ON w.id = wt.worker_id AND w.project_id = wt.project_id
 	WHERE wt.status IN ('assigned', 'accepted')
@@ -939,8 +945,8 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 	defer span.End()
 
 	query := requeueLostWorkerRunsSQL(`
-	SELECT id, run_id, attempt
-	FROM worker_tasks
+	SELECT wt.id, wt.run_id, wt.attempt, `+openTaskClaim+`
+	FROM worker_tasks wt
 	WHERE worker_id = $1
 	  AND project_id = $2
 	  AND status IN ('assigned', 'accepted')

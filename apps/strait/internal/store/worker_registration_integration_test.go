@@ -42,7 +42,7 @@ func TestWorkerRowOfANewerRegistration(t *testing.T) {
 			}
 			flush := func(registration string) {
 				rows := livenessOf(job.ProjectID, "w1")
-				rows[0].SlotsCarried, rows[0].Registration = 1, registration
+				rows[0].SlotsCarried, rows[0].Registrations = 1, []string{registration}
 				written, moved, err := q.FlushWorkerLiveness(ctx, gatewayID, rows)
 				require.NoError(t, err)
 				assert.Len(t, written, 1, "the worker is here, so its row is not written anew and its stream is not closed")

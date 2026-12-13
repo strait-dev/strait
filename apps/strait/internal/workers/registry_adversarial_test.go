@@ -38,6 +38,24 @@ func TestAdversarial_WorkerIDHijackSameProject(t *testing.T) {
 	assert.Equal(t, "key-legit", snap[0].APIKeyID)
 }
 
+// A worker that connects with the key of a rotation while the end of its old stream is being written.
+func TestRegister_WRK272_TakesANewKeyOnceTheOldStreamIsOver(t *testing.T) {
+	t.Parallel()
+
+	r := NewConnectionRegistry()
+	old := makeWorker("w1", "proj-a", "key-old", []string{"q"}, 4)
+	require.NoError(t, r.Register(old))
+	require.NotNil(t, r.retire(old.regToken))
+	rotated := makeWorker("w1", "proj-a", "key-new", []string{"q"}, 4)
+	require.NoError(t, r.Register(rotated))
+
+	assert.False(t, r.Deregister("w1", old.regToken), "the end of the old stream leaves the new one alone")
+	snap := r.Snapshot()
+	require.Len(t, snap, 1)
+	assert.Equal(t, "key-new", snap[0].APIKeyID)
+	require.Error(t, r.Register(makeWorker("w1", "proj-a", "key-old", []string{"q"}, 4)), "a live stream keeps its id")
+}
+
 func TestAdversarial_WorkerIDNamespaceAllowsSameIDAcrossProjects(t *testing.T) {
 	t.Parallel()
 

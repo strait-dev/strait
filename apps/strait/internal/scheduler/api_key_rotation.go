@@ -177,6 +177,9 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 	}
 }
 
+// finishRotationWindow is how long finishRotation starts new tries. Other keys wait for it.
+const finishRotationWindow = 20 * time.Second
+
 // finishRotation puts the new key in the place of the old one together with the audit event that says so.
 func finishRotation(ctx context.Context, keys AutoRotateAPIKeysStore, scope store.ProjectScope, oldKeyID, newKeyID string, graceExpiresAt time.Time) error {
 	details, err := json.Marshal(map[string]any{
@@ -187,7 +190,7 @@ func finishRotation(ctx context.Context, keys AutoRotateAPIKeysStore, scope stor
 	if err != nil {
 		return fmt.Errorf("encode audit details: %w", err)
 	}
-	return keys.FinishAPIKeyRotation(ctx, scope, oldKeyID, newKeyID, graceExpiresAt, domain.AuditEvent{
+	entry := domain.AuditEvent{
 		ProjectID:    scope.ProjectID(),
 		ActorID:      "system",
 		ActorType:    "system",
@@ -195,7 +198,16 @@ func finishRotation(ctx context.Context, keys AutoRotateAPIKeysStore, scope stor
 		ResourceType: "api_key",
 		ResourceID:   oldKeyID,
 		Details:      details,
-	})
+	}
+	// The customer has the new key by now, so a chain that another writer holds, or a database that is
+	// away for a moment, is no reason to revoke it.
+	until := time.Now().Add(finishRotationWindow)
+	for waits := 0; ; waits++ {
+		err := keys.FinishAPIKeyRotation(ctx, scope, oldKeyID, newKeyID, graceExpiresAt, entry)
+		if !store.AuditWriteUnanswered(err) || !time.Now().Before(until) || !store.WaitAuditRetry(ctx, store.AuditRetryDelays, waits) {
+			return err
+		}
+	}
 }
 
 func autoRotatedAPIKeyExpiry(ctx context.Context, rotateStore AutoRotateAPIKeysStore, scope store.ProjectScope, oldKey domain.APIKey) (*time.Time, error) {

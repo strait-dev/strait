@@ -679,7 +679,7 @@ func (s *workerService) finalizeDisconnect(w *ConnectedWorker) {
 	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), 5*time.Second)
 	defer cancel()
 	reason := "worker disconnected before reporting result"
-	if lost, err := s.queries.RequeueOpenWorkerTasks(ctx, workerID, projectID, reason, s.registry.registrationsOf(w)...); err != nil {
+	if lost, err := s.queries.RequeueOpenWorkerTasks(ctx, workerID, projectID, reason, w.names()...); err != nil {
 		slog.Warn("grpc worker disconnect: failed to requeue open tasks",
 			fieldWorkerID, workerID,
 			fieldProjectID, projectID,

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,8 +23,9 @@ type WorkerLiveness struct {
 	Seen bool
 	// SlotsCarried is what domain.Worker says.
 	SlotsCarried int
-	// Registration is the registration the row is expected to name, "" when that is not known.
-	Registration string
+	// Registrations are those the row may name for the stream, its own first, none when that is not known.
+	// The row names its own from then on.
+	Registrations []string
 }
 
 // The rows that were written and the rows that exist are grouped, not joined: PostgreSQL expects one
@@ -31,19 +33,20 @@ type WorkerLiveness struct {
 // compared 25 million pairs and took seconds.
 const flushWorkerLivenessSQL = `
 		WITH live AS MATERIALIZED (
-			SELECT u.*, NULLIF(u.registration, '')::uuid AS registration_id
+			SELECT u.*, string_to_array(NULLIF(u.registrations, ''), ',')::uuid[] AS names
 			FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[], $7::int[], $8::text[])
-				AS u(id, project_id, status, lease_expires_at, seen, slots_carried, registration)
+				AS u(id, project_id, status, lease_expires_at, seen, slots_carried, registrations)
 		),
 		written AS (
 			UPDATE workers w SET
 				stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, u.lease_expires_at),
 				last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
 				status = u.status,
-				slots_carried = u.slots_carried
+				slots_carried = u.slots_carried,
+				registration_id = COALESCE(u.names[1], w.registration_id)
 			FROM live u
 			WHERE w.project_id = u.project_id AND w.id = u.id AND w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '')
-			  AND (u.registration_id IS NULL OR w.registration_id IS NULL OR w.registration_id = u.registration_id)
+			  AND (u.names IS NULL OR w.registration_id IS NULL OR w.registration_id = ANY (u.names))
 			RETURNING w.id, w.project_id
 		)
 		SELECT known.id, known.project_id::text, bool_or(known.renewed)
@@ -51,7 +54,7 @@ const flushWorkerLivenessSQL = `
 			SELECT id, project_id, true AS renewed FROM written
 			UNION ALL
 			SELECT w.id, w.project_id,
-			       w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '') AND COALESCE(w.registration_id <> u.registration_id, false)
+			       w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '') AND COALESCE(w.registration_id <> ALL (u.names), false)
 			FROM live u JOIN workers w ON w.project_id = u.project_id AND w.id = u.id
 		) known
 		GROUP BY known.project_id, known.id`
@@ -61,10 +64,10 @@ const flushWorkerLivenessSQL = `
 // row names another gateway than gatewayID, which is empty for a process that
 // delivers for no other: they have connected there, so this process neither
 // renews their lease nor speaks for them. A worker in neither has no row. A row of
-// the same gateway that names another registration is left as it is and counts as
-// written: the worker has a newer stream, whose own flush writes it. A
-// gateway node writes the streams of many projects at once, and each row is
-// matched on its own project and worker ID.
+// the same gateway that names none of the registrations is left as it is and counts
+// as written: the worker has a newer stream, whose own flush writes it. A gateway
+// node writes the streams of many projects at once, and each row is matched on its
+// own project and worker ID.
 func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, workers []WorkerLiveness) (written, moved []ActiveWorkerRef, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FlushWorkerLiveness")
 	defer span.End()
@@ -82,7 +85,7 @@ func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, wor
 	for i, w := range workers {
 		ids[i], projectIDs[i], statuses[i] = w.WorkerID, w.ProjectID, w.Status
 		leases[i], seen[i], carried[i] = w.LeaseExpiresAt, w.Seen, w.SlotsCarried
-		registrations[i] = w.Registration
+		registrations[i] = strings.Join(w.Registrations, ",")
 	}
 
 	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID, carried, registrations)

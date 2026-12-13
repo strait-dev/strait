@@ -163,8 +163,9 @@ func (q *Queries) RevokeAPIKey(ctx context.Context, scope ProjectScope, id strin
 	if err != nil {
 		return fmt.Errorf("revoke api key: %w", err)
 	}
-	query := `UPDATE api_keys SET revoked_at = NOW() WHERE id = $1 AND project_id = $2 AND revoked_at IS NULL`
-	tag, err := q.db.Exec(ctx, query, id, projectID)
+	tag, err := q.db.Exec(ctx, `
+		WITH `+revokeUnfinishedReplacement("$2")+`
+		UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND project_id = $2 AND revoked_at IS NULL`+afterUnfinished, id, projectID)
 	if err != nil {
 		return fmt.Errorf("revoke api key: %w", err)
 	}
@@ -472,10 +473,11 @@ func (q *Queries) CreateRotatedAPIKeyScoped(ctx context.Context, scope ProjectSc
 
 	return q.createRotatedAPIKey(ctx, oldKeyID, newKey, func(tx *Queries) error {
 		tag, err := tx.db.Exec(ctx, `
+			WITH `+revokeUnfinishedReplacement("$4")+`
 			UPDATE api_keys
 			SET replaced_by_key_id = $2, grace_expires_at = $3
 			WHERE id = $1 AND project_id = $4 AND revoked_at IS NULL AND replaced_by_key_id IS NULL
-			  AND `+liveProject("$4"), oldKeyID, newKey.ID, graceExpiresAt, projectID)
+			  AND `+liveProject("$4")+afterUnfinished, oldKeyID, newKey.ID, graceExpiresAt, projectID)
 		if err != nil {
 			return fmt.Errorf("mark api key rotated: %w", err)
 		}

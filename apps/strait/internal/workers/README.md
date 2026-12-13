@@ -166,7 +166,7 @@ future and its status is not `offline`. The engine acts on what it reads:
 | closed with no answer | any | ends the attempt with `ErrWorkerLost` |
 
 An attempt is offered to at most four workers (`maxReroutes`). When all refused it, when none is left to
-offer it to after a refusal, or when the database did not take the task, `Send` returns `ErrCallNotSent`: the
+offer it to after a refusal, or when the database did not take the task, `send` returns `ErrCallNotSent`: the
 run waits one second out of the queue and spends no attempt. The engine tries to write that wait for 10
 seconds while the database does not answer, with the heartbeat of the run registered (`waitUnsent`,
 [specs/unsentcall](../../specs/unsentcall/README.md)). An outage that outlasts those tries, or an engine that
@@ -197,7 +197,10 @@ the new one, its row or its calls:
   reconnect, and the old stream has nothing left to write (`beginEnd`).
 - **The registration in the row** (`registration_id`), for a stream in another process. Two `all` processes both write
   no `gateway_id`, so in a restart the name of the gateway does not tell them apart. The old process then
-  requeues nothing, and each dispatch that still waits gives its call back if it is not answered in 30 s.
+  requeues nothing, and each dispatch that still waits gives its call back if it is not answered in 30 s and the
+  worker did not come back with it. A write whose answer was lost may be stored, and one of an older stream may
+  come late, so a stream remembers the names of those it replaced (`names`): the flush renews a row with any of
+  them and writes its own.
 
 A call that came over an earlier stream can be ended by the settlement of the registration, by its answer and, in an
 `all` process, by its dispatch. Each gives the slot back through the registry, which knows the calls the worker

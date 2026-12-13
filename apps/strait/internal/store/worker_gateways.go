@@ -194,8 +194,8 @@ func (q *Queries) MarkGatewayDraining(ctx context.Context, system SystemScope, g
 
 // MarkWorkerDraining takes one worker out of service that said it shuts down. gatewayID is the
 // gateway it is connected to, empty in a process that delivers for no other. A worker that has
-// registered elsewhere is left alone.
-func (q *Queries) MarkWorkerDraining(ctx context.Context, scope ProjectScope, gatewayID, workerID string) error {
+// registered again since, with none of registrations, is left alone.
+func (q *Queries) MarkWorkerDraining(ctx context.Context, scope ProjectScope, gatewayID, workerID string, registrations []string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkWorkerDraining")
 	defer span.End()
 
@@ -205,8 +205,9 @@ func (q *Queries) MarkWorkerDraining(ctx context.Context, scope ProjectScope, ga
 	}
 	if _, err := q.db.Exec(ctx, `
 		UPDATE workers SET status = 'draining'
-		WHERE id = $1 AND project_id = $2 AND gateway_id IS NOT DISTINCT FROM NULLIF($3::text, '') AND status = 'active'`,
-		workerID, projectID, gatewayID); err != nil {
+		WHERE id = $1 AND project_id = $2 AND gateway_id IS NOT DISTINCT FROM NULLIF($3::text, '') AND status = 'active'
+		  AND (registration_id IS NULL OR registration_id = ANY ($4::uuid[]))`,
+		workerID, projectID, gatewayID, registrations); err != nil {
 		return fmt.Errorf("mark worker draining: %w", err)
 	}
 	return nil

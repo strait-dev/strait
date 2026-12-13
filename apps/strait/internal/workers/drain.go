@@ -392,7 +392,7 @@ func (s *workerService) drainStream(ctx context.Context, w *ConnectedWorker, rea
 	s.liveness.quiesce()
 	scope, err := store.NewProjectScope(w.ProjectID)
 	if err == nil {
-		err = s.queries.MarkWorkerDraining(ctx, scope, s.gatewayID(), w.WorkerID)
+		err = s.queries.MarkWorkerDraining(ctx, scope, s.gatewayID(), w.WorkerID, w.names())
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "grpc worker drain: not recorded, the next liveness flush does it",

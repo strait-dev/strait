@@ -15,8 +15,25 @@ import (
 
 // An automatic rotation delivers the new key to a webhook between two transactions: one that stores the
 // replacement and one that puts it in the place of the old key. api_keys.pending_replacement_id names the
-// replacement in between, so however a rotation ends early, the next one finds it and revokes it
-// (specs/auditedchange).
+// replacement in between, so however a rotation ends early, the next one, a manual rotation or the revoke of
+// the old key finds it and revokes it (specs/auditedchange).
+
+// revokeUnfinishedReplacement is a WITH query that revokes the unfinished replacement of the key $1, which
+// its own statement revokes or replaces. It locks the old key first, as a finish that is under way does. The
+// statement has to read it (afterUnfinished), or PostgreSQL runs it last, when the old key is no longer valid.
+func revokeUnfinishedReplacement(project string) string {
+	return `unfinished AS (
+			UPDATE api_keys SET revoked_at = now()
+			WHERE project_id = ` + project + ` AND revoked_at IS NULL AND id = (
+				SELECT pending_replacement_id FROM api_keys
+				WHERE id = $1 AND project_id = ` + project + ` AND revoked_at IS NULL AND replaced_by_key_id IS NULL
+				FOR UPDATE
+			)
+			RETURNING id
+		)`
+}
+
+const afterUnfinished = ` AND (SELECT count(*) FROM unfinished) >= 0`
 
 // StartAPIKeyRotation stores newKey as the unfinished replacement of the old key and revokes the one an
 // earlier rotation left behind, so at most one works. It returns ErrAPIKeyNotRotatable when the old key
@@ -71,7 +88,8 @@ func (q *Queries) StartAPIKeyRotation(ctx context.Context, scope ProjectScope, o
 // FinishAPIKeyRotation puts the unfinished replacement in the place of the old key, which works until
 // graceExpiresAt, and appends entry to the Record in the same transaction. It returns
 // ErrAPIKeyNotRotatable, and writes neither, when the old key or its replacement was revoked since or
-// another rotation started.
+// another rotation started. A rotation that is finished already stays as it is, so a caller that lost the
+// answer may call it again.
 func (q *Queries) FinishAPIKeyRotation(
 	ctx context.Context, scope ProjectScope, oldKeyID, newKeyID string, graceExpiresAt time.Time, entry domain.AuditEvent,
 ) error {
@@ -98,6 +116,12 @@ func (q *Queries) FinishAPIKeyRotation(
 			return err
 		}
 		if tag.RowsAffected() == 0 {
+			var finished bool
+			if err := tx.db.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = $1 AND project_id = $2 AND replaced_by_key_id = $3)`,
+				oldKeyID, projectID, newKeyID).Scan(&finished); err != nil || finished {
+				return err
+			}
 			return ErrAPIKeyNotRotatable
 		}
 		// A copy: the append fills what it is given, and a retry starts again.

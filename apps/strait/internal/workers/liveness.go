@@ -200,6 +200,10 @@ func (l *workerLiveness) writeRows(ctx context.Context, due []livenessWrite, now
 	rows := make([]store.WorkerLiveness, len(due))
 	for i := range due {
 		d := &due[i]
+		var names []string
+		if d.worker.rowNamed {
+			names = d.worker.names()
+		}
 		rows[i] = store.WorkerLiveness{
 			WorkerID:       d.worker.WorkerID,
 			ProjectID:      d.worker.ProjectID,
@@ -207,7 +211,7 @@ func (l *workerLiveness) writeRows(ctx context.Context, due []livenessWrite, now
 			LeaseExpiresAt: time.Unix(0, d.heartbeat).Add(l.lease),
 			Seen:           d.seen,
 			SlotsCarried:   int(d.worker.carried),
-			Registration:   d.worker.storedRegistration,
+			Registrations:  names,
 		}
 	}
 

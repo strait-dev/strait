@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -14,6 +15,35 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
+
+// impatientRotations finishes each rotation with a short lock timeout, and calls unanswered after the first
+// try that the database did not answer.
+type impatientRotations struct {
+	*store.Queries
+
+	pool       *pgxpool.Pool
+	unanswered func()
+	tries      int
+}
+
+func (k *impatientRotations) FinishAPIKeyRotation(
+	ctx context.Context, scope store.ProjectScope, oldKeyID, newKeyID string, graceExpiresAt time.Time, entry domain.AuditEvent,
+) error {
+	k.tries++
+	tx, err := k.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '100ms'`); err != nil {
+		return err
+	}
+	if err := store.New(tx).FinishAPIKeyRotation(ctx, scope, oldKeyID, newKeyID, graceExpiresAt, entry); err != nil {
+		k.unanswered()
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
 func TestAutoRotateAPIKeysInOneTransaction(t *testing.T) {
 	ctx := context.Background()
@@ -97,6 +127,39 @@ func TestAutoRotateAPIKeysInOneTransaction(t *testing.T) {
 		})
 	}
 
+	t.Run("SEC-103 a key that was delivered works after another writer held the chain past the lock timeout", func(t *testing.T) {
+		require.NoError(t, db.CleanTables(ctx))
+		project := testutil.ID("rotate")
+		require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: project, OrgID: "org-1", Name: "rotate"}))
+		days, due, expires := 30, time.Now().Add(-time.Hour), time.Now().Add(20*24*time.Hour)
+		old := &domain.APIKey{
+			ProjectID: project, Name: "deploy", KeyHash: testutil.ID("hash"), KeyPrefix: "strait_old12", Scopes: []string{"jobs:read"},
+			ExpiresAt: &expires, RotationIntervalDays: &days, NextRotationAt: &due,
+			RotationWebhookURL: rotationWebhookURLForTest(t), RotationWebhookSecret: rotationWebhookSecretForTest(),
+		}
+		require.NoError(t, q.CreateAPIKey(ctx, old))
+		scope, err := store.NewProjectScope(project)
+		require.NoError(t, err)
+
+		tx, err := db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, err = tx.Exec(ctx, `LOCK TABLE record_heads IN EXCLUSIVE MODE`)
+		require.NoError(t, err)
+		keys := &impatientRotations{Queries: store.New(db.Pool), pool: db.Pool, unanswered: func() { _ = tx.Rollback(ctx) }}
+		r := newSignedAutoRotateReaper(keys)
+		r.rotationWebhookClient = successfulRotationWebhookClient()
+		r.autoRotateAPIKeys(ctx)
+
+		assert.Equal(t, 2, keys.tries)
+		got, err := q.GetAPIKeyByID(ctx, scope, old.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, got.ReplacedByKeyID)
+		replacement, err := q.GetAPIKeyByID(ctx, scope, got.ReplacedByKeyID)
+		require.NoError(t, err)
+		assert.Nil(t, replacement.RevokedAt)
+	})
+
 	t.Run("SEC-101 a finished rotation keeps its replacement when it is abandoned or finished again", func(t *testing.T) {
 		require.NoError(t, db.CleanTables(ctx))
 		project := testutil.ID("rotate")
@@ -116,6 +179,7 @@ func TestAutoRotateAPIKeysInOneTransaction(t *testing.T) {
 		require.ErrorIs(t, q.FinishAPIKeyRotation(ctx, scope, old.ID, first.ID, grace, entry), store.ErrAPIKeyNotRotatable,
 			"the rotation that a later one replaced")
 		require.NoError(t, q.FinishAPIKeyRotation(ctx, scope, old.ID, second.ID, grace, entry))
+		require.NoError(t, q.FinishAPIKeyRotation(ctx, scope, old.ID, second.ID, grace, entry), "the caller may have lost the answer")
 		require.NoError(t, q.AbandonAPIKeyRotation(ctx, scope, old.ID, second.ID), "the caller may have lost the answer")
 		require.ErrorIs(t, q.StartAPIKeyRotation(ctx, scope, old.ID, key("third")), store.ErrAPIKeyNotRotatable)
 

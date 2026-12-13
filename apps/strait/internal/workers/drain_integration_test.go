@@ -469,10 +469,10 @@ func TestStoreGatewayDrain(t *testing.T) {
 		require.NoError(t, err)
 		other, err := store.NewProjectScope(uuid.NewString())
 		require.NoError(t, err)
-		require.NoError(t, r.q.MarkWorkerDraining(ctx, other, "g1", "w1"))
-		require.NoError(t, r.q.MarkWorkerDraining(ctx, mine, "g2", "w1"))
+		require.NoError(t, r.q.MarkWorkerDraining(ctx, other, "g1", "w1", nil))
+		require.NoError(t, r.q.MarkWorkerDraining(ctx, mine, "g2", "w1", nil))
 		assert.Equal(t, "active", r.workerRow("w1").Status)
-		require.NoError(t, r.q.MarkWorkerDraining(ctx, mine, "g1", "w1"))
+		require.NoError(t, r.q.MarkWorkerDraining(ctx, mine, "g1", "w1", nil))
 		assert.Equal(t, "draining", r.workerRow("w1").Status)
 	})
 

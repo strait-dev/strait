@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -68,10 +67,13 @@ type ConnectedWorker struct {
 	// handoff tracks what this stream has sent. A reconnect under the same
 	// worker ID marks it replaced.
 	handoff *streamHandoff
-	// registration names this registration in the worker's row, and storedRegistration is the one the row
-	// names as far as this process knows: this one once it is stored, before that the one of a stream it
-	// replaced, or "". The registry's lock guards the second.
-	registration, storedRegistration string
+	// registration names this registration in the worker's row. earlier are those of the streams this one
+	// replaced, newest first. The row may name any of them: a write whose answer was lost may be stored,
+	// and one of an older stream may come late.
+	registration string
+	earlier      []string
+	// rowNamed is true once the row is known to name one of them. The registry's lock guards it.
+	rowNamed bool
 	// ended is true once the stream is over and its end is being written. It takes no task from then on,
 	// and a reconnect replaces it like any other. The registry's lock guards it.
 	ended bool
@@ -199,10 +201,12 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	}
 	key := workerRegistryKey(w.ProjectID, w.WorkerID)
 	if existing, ok := r.workers[key]; ok {
-		if existing.APIKeyID != w.APIKeyID {
+		// A stream that is over, and whose end is still being written, holds its id against no other key: a
+		// worker changes its key after a rotation.
+		if existing.APIKeyID != w.APIKeyID && !existing.ended {
 			return fmt.Errorf("worker_id %q already registered in project %q under a different api key", w.WorkerID, w.ProjectID)
 		}
-		// Same key reconnecting: signal the stale stream to exit, then evict
+		// The worker reconnects: signal the stale stream to exit, then evict
 		// it. It is marked replaced first, which is how it tells a reconnect from
 		// a revoked key. The once guards against a concurrent CloseByAPIKey racing
 		// to close the same channel.
@@ -210,7 +214,7 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 			existing.handoff.replace()
 			w.runs = existing.runs
 			w.announced = existing.announced
-			w.storedRegistration = existing.storedRegistration
+			w.earlier, w.rowNamed = existing.names(), existing.rowNamed
 			w.unsent = existing.unsentLocked()
 		}
 		if existing.revokeCh != nil {
@@ -537,16 +541,22 @@ func (r *ConnectionRegistry) stored(token uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if w := r.byToken[token]; w != nil {
-		w.storedRegistration = w.registration
+		w.rowNamed = true
 	}
 }
 
-// registrationsOf returns the registrations the worker's row may name for this stream. One whose write
-// failed may be stored all the same.
-func (r *ConnectionRegistry) registrationsOf(w *ConnectedWorker) []string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return lo.Uniq(lo.Compact([]string{w.registration, w.storedRegistration}))
+// keptRegistrations is how many registrations a stream remembers. A write of one that is older than that
+// would have to wait through as many reconnects.
+const keptRegistrations = 8
+
+// names returns the registrations the worker's row may name for this stream, its own first. A worker that
+// never registered has none.
+func (w *ConnectedWorker) names() []string {
+	if w.registration == "" {
+		return nil
+	}
+	names := append([]string{w.registration}, w.earlier...)
+	return names[:min(len(names), keptRegistrations)]
 }
 
 // snapshotOf returns a copy of a registered worker, whose slots and status change under the lock.
