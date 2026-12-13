@@ -166,11 +166,11 @@ describe("apiRequest path validation", () => {
     vi.stubEnv("INTERNAL_SECRET", "test-secret");
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 409,
-        text: async () => JSON.stringify({ message: "job is in use" }),
-      })
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ message: "job is in use" }), {
+          status: 409,
+        })
+      )
     );
 
     await expect(apiRequest("/v1/jobs/job-1")).rejects.toThrow(
@@ -178,15 +178,32 @@ describe("apiRequest path validation", () => {
     );
   });
 
+  it("REST-491 carries the Retry-After of a busy API in the message", async () => {
+    vi.stubEnv("INTERNAL_SECRET", "test-secret");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ message: "busy" }), {
+          status: 429,
+          headers: { "Retry-After": "2" },
+        })
+      )
+    );
+
+    await expect(apiRequest("/v1/analytics/performance")).rejects.toThrow(
+      "API GET /v1/analytics/performance failed (429, retry after 2 s): busy"
+    );
+  });
+
   it("carries the HTTP status of a failed API response as a typed field", async () => {
     vi.stubEnv("INTERNAL_SECRET", "test-secret");
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 404,
-        text: async () => JSON.stringify({ message: "not found" }),
-      })
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ message: "not found" }), {
+          status: 404,
+        })
+      )
     );
 
     const error = await apiRequest("/v1/jobs/job-1").catch(

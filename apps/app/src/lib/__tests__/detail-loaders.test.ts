@@ -2,8 +2,9 @@ import { QueryClient } from "@tanstack/react-query";
 import { isNotFound } from "@tanstack/react-router";
 import { APIError } from "better-auth/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiErrorStatus, apiFailureMessage } from "@/lib/api-error-status";
 import { deleteBackendProjects } from "@/lib/delete-backend-projects.server";
-import { shouldRetryQuery } from "@/lib/query-retry";
+import { queryRetryDelay, shouldRetryQuery } from "@/lib/query-retry";
 import { Route as jobRoute } from "@/routes/app/jobs/$id";
 import { Route as organizationRoute } from "@/routes/app/org/$id";
 import { Route as runRoute } from "@/routes/app/runs/$id";
@@ -241,6 +242,40 @@ describe("retrying a failed query", () => {
 
     expect(shouldRetryQuery(2, failure)).toBe(true);
     expect(shouldRetryQuery(3, failure)).toBe(false);
+    expect(queryRetryDelay(0, failure)).toBe(1000);
+    expect(queryRetryDelay(2, failure)).toBe(4000);
+  });
+
+  it("REST-491 asks a busy API again twice, after the wait it named", () => {
+    const busy = new Error(
+      apiFailureMessage("GET", "/v1/analytics/costs/top", 429, "busy", "2")
+    );
+
+    expect(shouldRetryQuery(0, busy)).toBe(true);
+    expect(shouldRetryQuery(1, busy)).toBe(true);
+    expect(shouldRetryQuery(2, busy)).toBe(false);
+    expect(queryRetryDelay(1, busy)).toBe(2000);
+  });
+
+  it.each([
+    ["names no wait", null],
+    ["names a date", "Wed, 21 Oct 2026 07:28:00 GMT"],
+    ["asks for a longer wait than a page is worth", "30"],
+  ])("REST-491 does not repeat a 429 that %s", (_, retryAfter) => {
+    const refused = new Error(
+      apiFailureMessage("GET", "/v1/runs", 429, "over quota", retryAfter)
+    );
+
+    expect(apiErrorStatus(refused)).toBe(429);
+    expect(shouldRetryQuery(0, refused)).toBe(false);
+  });
+
+  it("REST-491 reads the wait only from what the client wrote", () => {
+    const quoted = new Error(
+      "API GET /v1/x failed (429): API GET /v1/y failed (429, retry after 1 s): "
+    );
+
+    expect(shouldRetryQuery(0, quoted)).toBe(false);
   });
 });
 

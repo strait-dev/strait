@@ -367,7 +367,13 @@ export function apiRequestEffect<T>(
       return yield* Effect.fail(
         new ApiClientError({
           reason: "http_error",
-          message: apiFailureMessage(method, path, response.status, detail),
+          message: apiFailureMessage(
+            method,
+            path,
+            response.status,
+            detail,
+            response.headers.get("Retry-After")
+          ),
           path,
           method,
           status: response.status,

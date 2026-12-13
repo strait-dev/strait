@@ -527,7 +527,10 @@ timers wait for a connection.
 `dbBackpressure` (`internal/api/db_admission_gate.go`) holds reads and writes each to a share of their
 pool: `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` for GET, HEAD and OPTIONS, and
 `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` for everything else, rounded up to a whole connection. A request
-over its share waits in line for a slot for at most `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. The queue is the way overload is absorbed: the pool never holds more than the shares
+over its share waits in line for a slot for at most `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429.
+A read on the `analytics` pool waits up to 2 seconds instead: the analytics page sends three reads at
+once to a pool of two or three connections. Its line holds 8 requests for each slot, so the longer
+wait cannot gather a pile. The queue is the way overload is absorbed: the pool never holds more than the shares
 allow, so the database sees the same number of concurrent statements as before and a request pays a
 short wait instead of an error.
 

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -59,16 +60,40 @@ func newPoolShares(cfg *config.Config) poolShares {
 	return shares
 }
 
+const (
+	// analyticsMaxWait is how long an analytics read waits for a slot. A page sends several reads
+	// at once to a pool of two or three connections, and a person waits for all of them.
+	analyticsMaxWait = 2 * time.Second
+
+	// analyticsMaxQueuePerSlot keeps the longer wait from gathering a pile of requests: it is what
+	// one slot serves in analyticsMaxWait at a quarter of a second a read.
+	analyticsMaxQueuePerSlot = 8
+)
+
+// poolGateWait is how long a request waits for a slot of pool. An operator who turned waiting off
+// turned it off for every pool.
+func poolGateWait(pool store.PoolClass, cfg *config.Config) time.Duration {
+	if pool == store.PoolAnalytics && cfg.DBBackpressureMaxWait > 0 {
+		return analyticsMaxWait
+	}
+	return cfg.DBBackpressureMaxWait
+}
+
 func newPoolGate(pool store.PoolClass, stats PoolStatter, cfg *config.Config) *poolGate {
 	shares := newPoolShares(cfg)
+	maxQueuePerSlot := dbAdmissionMaxQueuePerSlot
+	if pool == store.PoolAnalytics {
+		maxQueuePerSlot = analyticsMaxQueuePerSlot
+	}
 	gate := &poolGate{
 		pool:    pool,
 		sampler: newPoolBackpressureSampler(stats, cfg.DBBackpressureSampleInterval, cfg.DBBackpressureAcquireWaitThreshold),
 		admission: newDBAdmissionGate(dbAdmissionConfig{
-			Stats:          func() PoolBackpressureStats { return poolBackpressureStats(stats) },
-			ReadThreshold:  shares.read,
-			WriteThreshold: shares.write,
-			MaxWait:        cfg.DBBackpressureMaxWait,
+			Stats:           func() PoolBackpressureStats { return poolBackpressureStats(stats) },
+			ReadThreshold:   shares.read,
+			WriteThreshold:  shares.write,
+			MaxWait:         poolGateWait(pool, cfg),
+			MaxQueuePerSlot: maxQueuePerSlot,
 		}),
 	}
 	gate.sampler.Start()

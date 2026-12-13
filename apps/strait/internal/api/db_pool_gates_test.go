@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -144,4 +146,109 @@ func TestDBAdmissionFollowsThePoolSize(t *testing.T) {
 			}
 		})
 	}
+}
+
+// analyticsLoad serves requests for a path together on the analytics pool the plan of a process
+// gives it. Each read holds a connection of that pool for readTime.
+func analyticsLoad(t *testing.T, mode string, conns int32, path string, requests int, readTime time.Duration) (answers []*httptest.ResponseRecorder, waited []time.Duration) {
+	t.Helper()
+	cfg := &config.Config{
+		Mode: mode, DBMaxConns: conns, DBBackpressureMaxWait: 75 * time.Millisecond,
+	}
+	plan := store.PlanPools(cfg)
+	apiPool, pool := newMockPoolStatter(0, 1), newMockPoolStatter(0, plan.Size(store.PoolAnalytics))
+	srv := &Server{dbGates: newPoolGates(ServerDeps{Config: cfg, PoolStatter: apiPool, AnalyticsPoolStatter: pool})}
+	defer srv.dbGates.stop()
+	handler := srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stats := apiPool
+		if isAnalyticsRead(r) {
+			stats = pool
+		}
+		stats.acquired.Add(1)
+		time.Sleep(readTime)
+		stats.acquired.Add(-1)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	answers, waited = make([]*httptest.ResponseRecorder, requests), make([]time.Duration, requests)
+	var wg sync.WaitGroup
+	for i := range requests {
+		answers[i] = httptest.NewRecorder()
+		wg.Go(func() {
+			started := time.Now()
+			handler.ServeHTTP(answers[i], httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+			waited[i] = time.Since(started)
+		})
+	}
+	wg.Wait()
+	return answers, waited
+}
+
+// The analytics page sends three reads at once, and the pool holds two or three connections.
+func TestAnalyticsReadsOfAPageWaitTheirTurn(t *testing.T) {
+	t.Parallel()
+
+	const (
+		analytics = "/v1/analytics/performance"
+		readTime  = 250 * time.Millisecond
+	)
+	for _, budget := range []struct {
+		mode  string
+		conns int32
+	}{{config.ModeAPI, 25}, {config.ModeAll, 50}} {
+		name := fmt.Sprintf("%s with %d connections", budget.mode, budget.conns)
+		for _, users := range []int{1, 2} {
+			t.Run(fmt.Sprintf("DB-167 %d users lose no panel, %s", users, name), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					answers, _ := analyticsLoad(t, budget.mode, budget.conns, analytics, 3*users, readTime)
+					for _, w := range answers {
+						assert.Equal(t, http.StatusOK, w.Code)
+					}
+				})
+			})
+		}
+
+		t.Run("DB-168 a flood is refused, "+name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				answers, waited := analyticsLoad(t, budget.mode, budget.conns, analytics, 500, readTime)
+				served := 0
+				for i, w := range answers {
+					if w.Code == http.StatusOK {
+						served++
+						continue
+					}
+					assert.Equal(t, http.StatusTooManyRequests, w.Code)
+					assert.NotEmpty(t, w.Header().Get("Retry-After"))
+					assert.LessOrEqual(t, waited[i], analyticsMaxWait)
+				}
+				assert.GreaterOrEqual(t, served, 6)
+				assert.LessOrEqual(t, served, 3*(1+analyticsMaxQueuePerSlot), "the line is bounded")
+			})
+		})
+	}
+
+	t.Run("DB-168 the other gates keep their short wait", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			answers, waited := analyticsLoad(t, config.ModeAPI, 25, "/v1/jobs", 2, readTime)
+			refused := 0
+			for i, w := range answers {
+				if w.Code == http.StatusTooManyRequests {
+					refused++
+					assert.Equal(t, 75*time.Millisecond, waited[i])
+				}
+			}
+			assert.Equal(t, 1, refused)
+		})
+	})
+}
+
+func TestAnalyticsWaitFollowsAnOperatorWhoTurnedWaitingOff(t *testing.T) {
+	t.Parallel()
+
+	assert.Zero(t, poolGateWait(store.PoolAnalytics, &config.Config{}))
+	assert.Equal(t, analyticsMaxWait, poolGateWait(store.PoolAnalytics, &config.Config{DBBackpressureMaxWait: time.Millisecond}))
+	assert.Equal(t, time.Millisecond, poolGateWait(store.PoolAPI, &config.Config{DBBackpressureMaxWait: time.Millisecond}))
 }

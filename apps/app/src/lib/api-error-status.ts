@@ -7,14 +7,31 @@
  * The status is read only from the start of the message, so text the API echoes
  * in the detail cannot stand for it.
  */
-const API_FAILURE = /^API [A-Z]+ \S+ failed \((\d{3})\): /;
+const API_FAILURE =
+  /^API [A-Z]+ \S+ failed \((\d{3})(?:, retry after (\d{1,5}) s)?\): /;
+const WHOLE_SECONDS = /^\d{1,5}$/;
 
+/** `retryAfter` is the `Retry-After` header of the answer, kept when it is a number of seconds. */
 export const apiFailureMessage = (
   method: string,
   path: string,
   status: number,
-  detail: string
-): string => `API ${method} ${path} failed (${status}): ${detail}`;
+  detail: string,
+  retryAfter?: string | null
+): string => {
+  const wait =
+    retryAfter && WHOLE_SECONDS.test(retryAfter)
+      ? `, retry after ${retryAfter} s`
+      : "";
+  return `API ${method} ${path} failed (${status}${wait}): ${detail}`;
+};
+
+/** The seconds the API asked to wait before the request is sent again, when it named them. */
+export const apiRetryAfterSeconds = (error: unknown): number | undefined => {
+  const seconds =
+    error instanceof Error && API_FAILURE.exec(error.message)?.[2];
+  return seconds ? Number(seconds) : undefined;
+};
 
 /** The HTTP status of a failed API request, on the server or in the browser. */
 export const apiErrorStatus = (error: unknown): number | undefined => {

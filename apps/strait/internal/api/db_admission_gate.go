@@ -74,6 +74,9 @@ type dbAdmissionConfig struct {
 	// MaxWait bounds the wait for a slot. Zero or less sheds a request that
 	// finds the pool full without waiting.
 	MaxWait time.Duration
+	// MaxQueuePerSlot bounds the line behind each slot. Zero takes
+	// dbAdmissionMaxQueuePerSlot.
+	MaxQueuePerSlot int
 }
 
 // dbAdmissionGate holds each class to a share of the connection pool. A request
@@ -89,7 +92,10 @@ type dbAdmissionGate struct {
 	stats      func() PoolBackpressureStats
 	thresholds [dbAdmissionClassCount]float64
 	maxWait    time.Duration
-	lanes      [dbAdmissionClassCount]dbAdmissionLane
+	// maxQueuePerSlot bounds the line whatever the estimate of its drain time says.
+	maxQueuePerSlot int
+
+	lanes [dbAdmissionClassCount]dbAdmissionLane
 }
 
 type dbAdmissionLane struct {
@@ -111,7 +117,10 @@ type dbAdmissionWaiter struct {
 }
 
 func newDBAdmissionGate(cfg dbAdmissionConfig) *dbAdmissionGate {
-	g := &dbAdmissionGate{stats: cfg.Stats, maxWait: cfg.MaxWait}
+	g := &dbAdmissionGate{stats: cfg.Stats, maxWait: cfg.MaxWait, maxQueuePerSlot: cfg.MaxQueuePerSlot}
+	if g.maxQueuePerSlot <= 0 {
+		g.maxQueuePerSlot = dbAdmissionMaxQueuePerSlot
+	}
 	g.thresholds[dbAdmissionRead] = cfg.ReadThreshold
 	g.thresholds[dbAdmissionWrite] = cfg.WriteThreshold
 	return g
@@ -230,7 +239,7 @@ func (g *dbAdmissionGate) acquire(ctx context.Context, class dbAdmissionClass) (
 	// The estimate says how fast a line drains, so it counts only behind one. A request that finds
 	// nobody waiting joins: when the last requests were slow, a cold start or one long write, the
 	// estimate stayed high with nothing to correct it, and refused requests at an idle gate.
-	if (depth > 0 && drain > g.maxWait) || depth >= limit*dbAdmissionMaxQueuePerSlot {
+	if (depth > 0 && drain > g.maxWait) || depth >= limit*g.maxQueuePerSlot {
 		lane.mu.Unlock()
 		return nil, dbAdmissionVerdict{
 			Reason: dbBackpressureReasonQueueDepth, QueueDepth: depth, RetryAfterSeconds: drainRetryAfterSeconds(drain),

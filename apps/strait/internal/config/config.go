@@ -151,7 +151,8 @@ type Config struct {
 	// may occupy. DBBackpressureOccupancyThreshold is the share for writes.
 	DBBackpressureReadOccupancyThreshold float64 `env:"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD" default:"0.85"`
 	// DBBackpressureMaxWait is how long a request waits for a slot before it is
-	// shed. Zero sheds a request that finds the pool full without waiting.
+	// shed. Zero sheds a request that finds the pool full without waiting. The
+	// analytics pool has a longer wait of its own, which zero turns off too.
 	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"75ms"`
 
 	// QueuePgQueTickInterval is how often the ready-event log closes a batch.
