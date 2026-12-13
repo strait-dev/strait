@@ -928,7 +928,7 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 	  AND status IN ('assigned', 'accepted')
 	  AND engine_id IS NULL
 	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)
-	  AND ($5::uuid[] IS NULL OR NOT EXISTS (
+	  AND (COALESCE(cardinality($5::uuid[]), 0) = 0 OR NOT EXISTS (
 	      SELECT 1 FROM workers w WHERE w.id = $1 AND w.project_id = $2 AND w.registration_id <> ALL ($5::uuid[])))`, "$3")
 
 	var lost LostWorkerTasks

@@ -104,6 +104,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 			SlotsCarried:    1,
 			Status:          domain.WorkerStatusActive,
 			GatewayID:       "gateway-1",
+			RegistrationID:  "registration-1",
 
 			StreamLeaseExpiresAt: &leaseUntil,
 		}))

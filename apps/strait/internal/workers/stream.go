@@ -515,6 +515,7 @@ func (s *workerService) releaseLostStream(ctx context.Context, projectID string,
 		if s.delivery != nil {
 			grace = defaultLostStreamGrace
 		}
+		//nolint:contextcheck // the end is written although the context of the stream is over
 		s.recordDisconnect(worker, grace, worker.announced.Load())
 	}
 }

@@ -172,61 +172,6 @@ func NewConnectionRegistry() *ConnectionRegistry {
 	}
 }
 
-// takeTurn waits until nothing else registers the worker or ends a stream of it in this process, and keeps
-// others waiting until done is called. So the end of a stream is written before the worker has a newer
-// one here, or not at all, and it finds no call that a newer one was given.
-func (r *ConnectionRegistry) takeTurn(projectID, workerID string) (done func()) {
-	key := workerRegistryKey(projectID, workerID)
-	r.mu.Lock()
-	turn := r.turns[key]
-	if turn == nil {
-		turn = &workerTurn{}
-		r.turns[key] = turn
-	}
-	turn.users++
-	r.mu.Unlock()
-
-	turn.Lock()
-	return func() {
-		turn.Unlock()
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		turn.users--
-		if turn.users == 0 {
-			delete(r.turns, key)
-		}
-	}
-}
-
-// retire takes a stream that is over out of service and returns it, or nil when the worker has a newer one.
-// It stays registered until its end is written, so a worker that connects meanwhile takes over its calls.
-func (r *ConnectionRegistry) retire(token uint64) *ConnectedWorker {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	w := r.byToken[token]
-	if w != nil {
-		r.changeLocked(w, func() { w.ended = true })
-	}
-	return w
-}
-
-// stored records that the worker's row names the registration.
-func (r *ConnectionRegistry) stored(token uint64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if w := r.byToken[token]; w != nil {
-		w.storedRegistration = w.registration
-	}
-}
-
-// registrationsOf returns the registrations the worker's row may name for this stream. One whose write
-// failed may be stored all the same.
-func (r *ConnectionRegistry) registrationsOf(w *ConnectedWorker) []string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return lo.Uniq(lo.Compact([]string{w.registration, w.storedRegistration}))
-}
-
 func workerRegistryKey(projectID, workerID string) string {
 	return projectID + "\x00" + workerID
 }
@@ -547,6 +492,61 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 		Queues:         out,
 		SlotsAvailable: slotsAvailable,
 	}
+}
+
+// takeTurn waits until nothing else registers the worker or ends a stream of it in this process, and keeps
+// others waiting until done is called. So the end of a stream is written before the worker has a newer
+// one here, or not at all, and it finds no call that a newer one was given.
+func (r *ConnectionRegistry) takeTurn(projectID, workerID string) (done func()) {
+	key := workerRegistryKey(projectID, workerID)
+	r.mu.Lock()
+	turn := r.turns[key]
+	if turn == nil {
+		turn = &workerTurn{}
+		r.turns[key] = turn
+	}
+	turn.users++
+	r.mu.Unlock()
+
+	turn.Lock()
+	return func() {
+		turn.Unlock()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		turn.users--
+		if turn.users == 0 {
+			delete(r.turns, key)
+		}
+	}
+}
+
+// retire takes a stream that is over out of service and returns it, or nil when the worker has a newer one.
+// It stays registered until its end is written, so a worker that connects meanwhile takes over its calls.
+func (r *ConnectionRegistry) retire(token uint64) *ConnectedWorker {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w := r.byToken[token]
+	if w != nil {
+		r.changeLocked(w, func() { w.ended = true })
+	}
+	return w
+}
+
+// stored records that the worker's row names the registration.
+func (r *ConnectionRegistry) stored(token uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w := r.byToken[token]; w != nil {
+		w.storedRegistration = w.registration
+	}
+}
+
+// registrationsOf returns the registrations the worker's row may name for this stream. One whose write
+// failed may be stored all the same.
+func (r *ConnectionRegistry) registrationsOf(w *ConnectedWorker) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return lo.Uniq(lo.Compact([]string{w.registration, w.storedRegistration}))
 }
 
 // snapshotOf returns a copy of a registered worker, whose slots and status change under the lock.
