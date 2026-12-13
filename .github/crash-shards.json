@@ -71,7 +71,7 @@
   },
   {
     "name": "replica-failover",
-    "job": 2,
+    "job": 5,
     "run": "^(TestReplicaFailoverUnderLoad|TestReplicaFailoverUnderLoadAsync|TestPostgresProxyRepoint)$",
     "seconds": 120
   },
@@ -105,7 +105,7 @@
   },
   {
     "name": "three-engines",
-    "job": 5,
+    "job": 2,
     "run": "^(TestDUR051_OneOfThreeEnginesKilled|TestDUR053_RollingReplaceOfEveryEngine|TestDUR055_EngineAddedUnderLoad|TestTRIG035_TwoScheduleLeadersMakeOneRun|TestTickerLeaderKill)$",
     "seconds": 185
   }

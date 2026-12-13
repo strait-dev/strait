@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	fleet "strait/internal/loadtest"
+	"strait/internal/testutil"
 )
 
 // gatewayLoad is the load of one TestGatewayLoad run. The defaults are the ones LOAD-026 names.
@@ -167,7 +168,7 @@ func gatewayResultsDir(t *testing.T) string {
 
 func startGatewayProcess(t *testing.T, bin, mode, dir, host string) *gatewayProcess {
 	t.Helper()
-	port, ops, grpcPort := freeTCPPort(t), freeTCPPort(t), freeTCPPort(t)
+	port, ops, grpcPort := testutil.FreePort(t), testutil.FreePort(t), testutil.FreePort(t)
 	p := &gatewayProcess{
 		mode: mode, exited: make(chan struct{}), logPath: filepath.Join(dir, "gateway-load-"+mode+".log"),
 		url: fmt.Sprintf("http://127.0.0.1:%d", port), opsURL: fmt.Sprintf("http://127.0.0.1:%d", ops),

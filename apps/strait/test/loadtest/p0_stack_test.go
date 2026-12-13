@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -204,7 +203,7 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 
 	recorder := newStartRecorder(t)
 
-	port := freeTCPPort(t)
+	port := testutil.FreePort(t)
 	logPath := filepath.Join(t.TempDir(), "strait.log")
 	logFile, err := os.Create(logPath)
 	require.NoError(t, err)
@@ -627,16 +626,6 @@ func (r *startRecorder) startedBetween(samples []triggerSample, from, to time.Ti
 		}
 	}
 	return n
-}
-
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := ln.Addr().(*net.TCPAddr).Port
-	require.NoError(t, ln.Close())
-	return port
 }
 
 func tailFile(path string, lines int) string {

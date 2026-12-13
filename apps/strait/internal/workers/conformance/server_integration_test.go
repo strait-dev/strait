@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -72,7 +71,7 @@ func startServer(t *testing.T, binary string) Server {
 	require.NoError(t, err)
 	t.Cleanup(func() { env.Cleanup(context.Background()) })
 
-	httpPort, grpcPort := freePort(t), freePort(t)
+	httpPort, grpcPort := testutil.FreePort(t), testutil.FreePort(t)
 	var log bytes.Buffer
 	process := exec.Command(binary, "--mode", "all") //nolint:noctx // SIGTERM ends it, so that it drains
 	process.Stdout, process.Stderr = &log, &log
@@ -177,20 +176,4 @@ func createAPIKey(t *testing.T, server Server) string {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&key))
 	require.Equal(t, http.StatusCreated, resp.StatusCode, key.Detail)
 	return key.Key
-}
-
-// freePort returns an unused port below the range the system hands to outgoing connections and
-// containers, so nothing takes it before the server does.
-func freePort(t *testing.T) int {
-	t.Helper()
-	for range 100 {
-		port := 20000 + rand.IntN(12000)
-		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		if err == nil {
-			require.NoError(t, l.Close())
-			return port
-		}
-	}
-	require.FailNow(t, "no free port")
-	return 0
 }

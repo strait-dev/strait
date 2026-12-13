@@ -43,6 +43,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	workerv1 "strait/internal/workers/proto/workerv1"
 	"strait/internal/workers/protocol"
 )
@@ -105,7 +106,7 @@ func TestP3WritesPerRun(t *testing.T) {
 	path := cmp.Or(os.Getenv("WRITES_PATH"), "http")
 	var env map[string]string
 	if path == "worker" {
-		env = map[string]string{"GRPC_ALLOW_PLAINTEXT": "true", "GRPC_PORT": strconv.Itoa(freeTCPPort(t)), "GRPC_BIND_ADDR": "127.0.0.1"}
+		env = map[string]string{"GRPC_ALLOW_PLAINTEXT": "true", "GRPC_PORT": strconv.Itoa(testutil.FreePort(t)), "GRPC_BIND_ADDR": "127.0.0.1"}
 	}
 	stack := startP0Stack(t, env)
 	sc := newWritesScenario(t, stack, path, env)

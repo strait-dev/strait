@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -49,14 +48,6 @@ type splitStack struct {
 	start func(t *testing.T, mode string) string
 }
 
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 func startSplitStack(t *testing.T) splitStack {
 	t.Helper()
 	s, databaseURL := newDeployment(t)
@@ -88,7 +79,7 @@ func newDeployment(t *testing.T) (splitStack, string) {
 	require.NoError(t, env.Redis.FlushAll(ctx))
 	databaseURL := createEmptyDatabase(t, env.DB)
 
-	httpPort, grpcPort := freeTCPPort(t), freeTCPPort(t)
+	httpPort, grpcPort := testutil.FreePort(t), testutil.FreePort(t)
 	s := splitStack{
 		baseURL:  "http://127.0.0.1:" + strconv.Itoa(httpPort),
 		grpcAddr: "127.0.0.1:" + strconv.Itoa(grpcPort),
@@ -163,7 +154,7 @@ func newDeployment(t *testing.T) (splitStack, string) {
 			waitFor(t, s.baseURL+"/health/ready")
 			return s.baseURL
 		}
-		port := strconv.Itoa(freeTCPPort(t))
+		port := strconv.Itoa(testutil.FreePort(t))
 		t.Setenv("OPS_BIND_ADDR", "127.0.0.1")
 		t.Setenv("OPS_PORT", port)
 		run(mode)
@@ -447,7 +438,7 @@ func TestWRK170_OneOwnerPerRun(t *testing.T) {
 	s.start(t, config.ModeEngine)
 	addrs := make([]string, 2)
 	for i := range addrs {
-		port := freeTCPPort(t)
+		port := testutil.FreePort(t)
 		addrs[i] = "127.0.0.1:" + strconv.Itoa(port)
 		t.Setenv("GRPC_PORT", strconv.Itoa(port))
 		as(fmt.Sprintf("gateway-%d", i+1))
