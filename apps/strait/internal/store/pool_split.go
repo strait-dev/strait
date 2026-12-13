@@ -149,9 +149,9 @@ func enginePools() modePools {
 	}}
 }
 
-// gatewayPools is for a process that holds the streams of workers and runs their
-// runs: those are dispatch work, and worker liveness is background work. It runs no
-// scheduler, so it opens no lock sessions.
+// gatewayPools is for a process that holds the streams of workers. Passing the runs of
+// engines to them and storing the answers is dispatch work, and worker liveness is
+// background work. It runs no scheduler, so it opens no lock sessions.
 func gatewayPools() modePools {
 	return modePools{shares: []poolShare{
 		{class: PoolDispatch, percent: 70},
