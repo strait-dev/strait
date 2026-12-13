@@ -12,17 +12,20 @@ A rejected step and an automatic decision of a cost gate take the path of the ap
 
 - `NoApprovalWithoutEvent`: a decided step has its event.
 - `NoMarkWithoutEvent`, `NoEventWithoutMark`: an old key is marked as replaced exactly when the event
-  exists, and the event names the new key that took its place.
+  exists, and the one event names the new key that took its place.
 - `NeverTwoNewKeys`: at most one new key of a rotation works, however many passes ran.
 - `TheReplacementWorks`: the new key that the old one names is never revoked by a rotation.
+- `DeliveredKeyGetsItsWindow`: the customer has a delivered key, so the pass that delivered it revokes it only
+  after it tried to finish for the whole window. A pass that starts meanwhile still revokes it.
 
 | Configuration | Expected |
 |---|---|
-| `AuditedChange.cfg` | passes, 9,319 states |
+| `AuditedChange.cfg` | passes, 30,703 states |
 | `AuditedChangeBroken.cfg` | violates `NoApprovalWithoutEvent`: the event is written after the commit, and the process dies between the two |
 | `AuditedChangeBrokenRotation.cfg` | violates `NoMarkWithoutEvent`: the same for the rotation |
 | `AuditedChangeBrokenLeftKey.cfg` | violates `NeverTwoNewKeys`: a rotation does not revoke the replacement an earlier one left |
 | `AuditedChangeBrokenBlindAbandon.cfg` | violates `TheReplacementWorks`: a pass that lost the answer of its commit revokes the key it made official |
+| `AuditedChangeBrokenOneTry.cfg` | violates `DeliveredKeyGetsItsWindow`: the finish is tried once, another writer holds the chain, and the pass revokes the key the customer has |
 
 ## What each action stands for
 
@@ -31,7 +34,9 @@ A rejected step and an automatic decision of a cost gate take the path of the ap
 | `Approve` | `approveStep`, `skipStep` and `recordApproval` (`workflow/callback_progression.go`, `workflow/callback.go`): `beforeCommit` appends the event as the last write of the transaction |
 | `Start` | `StartAPIKeyRotation` (`store/api_key_rotation.go`), one transaction on the locked old key |
 | `Deliver`, `DeliveryFails` | `notifyRotationWebhook` (`scheduler/api_key_rotation.go`) |
-| `Finish`, `FinishAnswerLost`, `FinishFails` | `FinishAPIKeyRotation`, one transaction: the mark, then the event |
+| `Finish`, `FinishAnswerLost`, `FinishRefused` | `FinishAPIKeyRotation`, one transaction: the mark, then the event |
+| `FinishAgain` | the same for a rotation that is finished already: it answers success and writes nothing |
+| `FinishUnanswered`, `WindowEnds` | `finishRotation` (`scheduler/api_key_rotation.go`): an error for which `AuditWriteUnanswered` holds is tried again for `finishRotationWindow` |
 | `Abandon` | `AbandonAPIKeyRotation`, tried once |
 | `ApproverDies`, `Dies`, `Down`, `Recover` | nothing in the code: a kill and an outage |
 | `WriteApprovalEvent`, `WriteRotationEvent` | nothing in the code: they exist only with `Atomic` off |

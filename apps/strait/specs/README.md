@@ -21,7 +21,7 @@ which function or statement each action stands for.
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [child-counter](child-counter/README.md) | the counter of a parent's open child waits: concurrent ends, event waits, lock order, crashes |
 | [child-limit](child-limit/README.md) | the limit on the runs one run starts: racing spawns, rollbacks, retention |
-| [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against disconnect cleanup and the lost-worker sweep |
+| [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against reconnects whose row write is lost or late, disconnect cleanup and the lost-worker sweep |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
 | [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |
@@ -54,11 +54,11 @@ which function or statement each action stands for.
 | [redisadapter](redisadapter/README.md) | a node's Redis subscription (resubscribe, ring drops, L1 flush) and the breaker in front of Redis commands |
 | [ratelease](ratelease/README.md) | a rate limit window in Redis and the slices of it that API nodes lease and spend on their own |
 | [streamauth](streamauth/README.md) | the API key behind an open worker stream: a token refresh against a revocation, a rotation and the key's expiry, with lost messages |
-| [unsentcall](unsentcall/README.md) | a call that reached no worker: the bounded retry of the move of its run to waiting, against an outage, lost answers, the heartbeat, the reaper, a later claim and a shutdown |
+| [unsentcall](unsentcall/README.md) | a call that reached no worker: the bounded retry of the move of its run to waiting, against an outage, lost answers, the heartbeat, the reaper, a later claim, the open task it may leave behind and a shutdown |
 | [gatewayroute](gatewayroute/README.md) | an engine that sends a run to a worker of another process through one row: re-routes, reconnects, cancels, lost notifications and kills |
 | [gatewaydrain](gatewaydrain/README.md) | a gateway that stops for a deploy while an engine sends and a worker answers: what it gives back, the grace, the reconnect, and the order of the steps; and a worker that shuts down on its own |
 | [workerresult](workerresult/README.md) | the answer of a worker against a requeue of its run, a reconnect to another gateway, the sweep of late answers and kills |
-| [stoppedcalls](stoppedcalls/README.md) | the end of a wait for a worker's answer against an answer that comes at the same moment, and what a worker that comes back is told about its calls |
+| [stoppedcalls](stoppedcalls/README.md) | the end of a wait for a worker's answer against an answer that comes at the same moment, what a worker that comes back is told about its calls, and the calls it lost in a restart |
 | [workerslots](workerslots/README.md) | the slots of a worker over reconnects, in a process that dispatches to its workers itself |
 | [gatewayslots](gatewayslots/README.md) | the slots of a worker over reconnects between gateways, with the count in its row that engines choose by |
 | [connlease](connlease/README.md) | a worker stream renewing the connection slot it holds while Redis comes and goes |
