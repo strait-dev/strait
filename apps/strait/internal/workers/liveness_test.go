@@ -186,6 +186,7 @@ func TestWorkerLiveness(t *testing.T) {
 		require.Equal(t, []*domain.Worker{{
 			ID: "a", ProjectID: "project-1", QueueName: "critical", Hostname: "host-a",
 			Version: "v1.2.3", Status: domain.WorkerStatusActive,
+			Queues: []string{"critical", "default"}, SlotsTotal: 4,
 		}}, st.registered)
 
 		delete(st.missing, "a")

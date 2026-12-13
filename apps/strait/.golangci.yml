@@ -1546,7 +1546,6 @@ linters:
             - "strait/internal/wake$"
             - "strait/internal/worker$"
             - "strait/internal/worker/"
-            - "strait/internal/workers$"
             - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
@@ -1649,6 +1648,7 @@ linters:
           list-mode: lax
           files:
             - "**/cmd/**"
+            - "!**/cmd/strait/engine_workers.go"
             - "!**/cmd/strait/main.go"
             - "!**/cmd/strait/migrate.go"
             - "!**/cmd/strait/pools.go"

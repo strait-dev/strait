@@ -7,8 +7,11 @@ import (
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
-	"strait/internal/workers"
 )
+
+// noWorkerForJobWait is how long a run stays out of the queue when workers with room in its queue
+// do not run its job. It would be claimed again at once otherwise, and refused again.
+const noWorkerForJobWait = 2 * time.Second
 
 // executeWorkerMode dispatches a run to a connected gRPC worker. It mirrors
 // the HTTP dispatch flow for cost recording, status transitions, and retry logic.
@@ -96,7 +99,7 @@ func (e *Executor) handleWorkerDispatchError(
 		e.handleTimeout(ctx, run, job, policy, nil)
 		return workerDispatchOutcomeTimeout
 	}
-	if errors.Is(err, workers.ErrWorkerTaskRequeued) {
+	if errors.Is(err, dispatch.ErrCallRequeued) {
 		// The disconnect cleanup already moved the run back to queued and
 		// re-enqueued it; another transition here would burn an attempt.
 		recordWorkerRetry(ctx, workerRetryReasonDispatchError)
@@ -115,6 +118,11 @@ func (e *Executor) handleWorkerDispatchError(
 		"job_id", run.JobID,
 		"error", err,
 	)
+	if errors.Is(err, dispatch.ErrNoWorkerForJob) {
+		recordWorkerRetry(ctx, workerRetryReasonNoWorker)
+		e.waitRun(ctx, run, "waiting for a worker that runs the job", new(time.Now().Add(noWorkerForJobWait)))
+		return workerDispatchOutcomeError
+	}
 	if errors.Is(err, dispatch.ErrNoWorkerAvailable) {
 		recordWorkerRetry(ctx, workerRetryReasonNoWorker)
 		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonNoWorker)

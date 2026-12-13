@@ -51,7 +51,6 @@ internal/worker github.com/jackc/pgx/v5/pgconn P3 runs
 internal/worker strait/internal/cache P3 runs
 internal/worker strait/internal/httputil P3 dispatch
 internal/worker strait/internal/queue P3 runs
-internal/worker strait/internal/workers P4 workers
 internal/workers strait/internal/apikeycache P4 workers
 internal/workers strait/internal/cache P4 workers
 internal/workers strait/internal/pubsub P4 workers

@@ -87,7 +87,10 @@ func TestRegistry_ReserveTakesTheLeastLoadedWorker(t *testing.T) {
 		best, exists := eligibleBest(r, project, queue, environment)
 
 		r.mu.RLock()
-		picked := r.pickLocked(project, queue, environment)
+		var picked *ConnectedWorker
+		if index := r.ready[projectQueue{projectID: project, queue: queue}]; index != nil {
+			picked, _ = index.leastLoaded(environment, "")
+		}
 		r.mu.RUnlock()
 		if !exists {
 			require.Nil(t, picked, "step %d: nothing is eligible for %s/%s/%q", step, project, queue, environment)
@@ -100,8 +103,8 @@ func TestRegistry_ReserveTakesTheLeastLoadedWorker(t *testing.T) {
 		require.True(t, slices.Contains(picked.Queues, queue), "step %d", step)
 
 		if rng.IntN(2) == 0 {
-			reserved, ok := r.reserveStreamForQueue(project, queue, environment)
-			require.True(t, ok, "step %d", step)
+			reserved, err := r.reserveStream(project, queue, environment, "")
+			require.NoError(t, err, "step %d", step)
 			require.NotEmpty(t, reserved.workerID, "step %d", step)
 		}
 	}
@@ -122,8 +125,8 @@ func BenchmarkRegistryReserve(b *testing.B) {
 			b.ReportAllocs()
 			b.RunParallel(func(pb *testing.PB) {
 				for pb.Next() {
-					reserved, ok := r.reserveStreamForQueue("proj", "default", "")
-					if !ok {
+					reserved, err := r.reserveStream("proj", "default", "", "")
+					if err != nil {
 						b.Error("no stream to reserve")
 						return
 					}

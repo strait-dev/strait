@@ -1,8 +1,9 @@
 # workers
 
 The gRPC worker plane: the server that holds connected customer workers' streams, sends them
-runs, and records what they answer. A `gateway` process serves it, or an
-`all` process beside the [API](../api/README.md); the executor in `internal/worker` reaches it through `internal/dispatch`.
+runs, and records what they answer, and the sender with which an engine reaches a stream of another
+process. A `gateway` process serves the streams, or an `all` process beside the
+[API](../api/README.md); the executor in `internal/worker` reaches both through `internal/dispatch`.
 
 ## Interface
 
@@ -11,10 +12,18 @@ runs, and records what they answer. A `gateway` process serves it, or an
   [worker.proto](../../proto/worker/v1/worker.proto).
 - `WorkerDispatcher`: picks a worker from the `ConnectionRegistry`, sends the assignment and
   returns the worker's answer as a `workertask.Result`. `CompleteWorkerTask` closes the
-  assignment once the run holds it. `ErrNoWorkerForQueue` leaves the run queued.
+  assignment once the run holds it. `ErrNoWorkerForQueue` leaves the run queued, and so does
+  `ErrNoWorkerForJob`, which says that the queue has workers but none that runs the job.
+- `Sender`: the same for workers of other processes. `Send` writes a task row, tells the gateway of
+  the worker and waits for the answer in the row; `Run` watches every row it waits for.
+  `ErrWorkerGone` ends the attempt. See
+  [sending a task to another process](#sending-a-task-to-another-process).
+- `LiveWorkers`: the workers of every gateway, read from the database. It is the `Selector` of a
+  `Sender` and tells the executor which queues to claim from.
 - `WorkerRunResultFinalizer`: owns the run's move for a result that arrives with no dispatcher
   waiting for it. Wire it with `SetRunResultFinalizer`: the worker plane has no run state
-  machine of its own, so until then the sweep finalizes the stored result.
+  machine of its own, so until then `RecoverLateResults` finalizes the stored result.
+- `RecoverLateResults`: one pass that finalizes the stored results nobody applied to their run.
 - `ConnectionLimit`: the connect-time gate on streams. A nil value admits every worker, and a
   connected stream is never evicted to make room.
 - `ReadyRunEnqueuer`: emits the ready event for a run that recovery put back in `queued`.
@@ -30,12 +39,13 @@ a dispatch gets a `workertask.Result`.
 - `ConnectionLimit`: real. `usage.ConnectionLimiter` in `cmd/strait`, and fakes in tests.
 - `WorkerRunResultFinalizer`: one adapter, the executor, and fakes in tests.
 - `ReadyRunEnqueuer`: one adapter, the queue, and fakes in tests.
+- `Selector`: one adapter, `LiveWorkers`, and fakes in tests.
 - `SecretDecryptor`: one adapter, the encryptor `cmd/strait` builds, and fakes in tests.
 
 ## Edges
 
-Imports `apikeycache`, `cache`, `config`, `crypto`, `dispatch/workertask`, `domain`, `pubsub`, `ratelimit`,
-`store` and `telemetry`. Imported by `dispatch`, `worker` and `cmd/strait`. The generated protocol types in
+Imports `apikeycache`, `cache`, `config`, `crypto`, `dispatch/workertask`, `crashpoint`, `domain`, `pubsub`,
+`ratelimit`, `store`, `telemetry` and `wake` (the channel names). Imported by `dispatch` and `cmd/strait`. The generated protocol types in
 [proto/workerv1](proto/workerv1/README.md) are open to every package. [protocol](protocol/README.md) holds the
 protocol's versions, limits, message rules and error codes.
 
@@ -51,15 +61,85 @@ API key, and appends to the Record.
    checks the protocol version, signs a connection token, takes a connection reservation, adds the stream
    to the `ConnectionRegistry`, writes the worker row and settles the results the worker reports from an
    earlier stream. Only then does it answer with the ack and `connected`.
-2. **Deliver.** `WorkerDispatch` takes a slot on the least loaded stream of the run's queue, stores the
-   assignment and queues it on the stream's send buffer. One send loop writes the buffer to the worker.
+2. **Deliver.** `WorkerDispatch` takes a slot on the least loaded stream of the run's queue whose worker
+   runs the job, stores the assignment and queues it on the stream's send buffer. The assignments of runs
+   claimed together share one statement. One send loop writes the buffer to the worker.
 3. **Answer.** The receive loop checks each message against its bounds. A result is stored with its
    assignment, then goes to the dispatch that waits for it, or to the `WorkerRunResultFinalizer` when
    none does.
 4. **End.** A stream ends when the worker leaves, its key is revoked or expires, its connection token ends
    with no refresh, an operator disconnects it, or it breaks a bound. Cleanup requeues its open assignments and marks the worker offline.
 5. **Sweep.** Every node closes its silent streams and recovers the assignments of workers that no live
-   node holds.
+   node holds. One `engine` or `all` process at a time finalizes the late results.
+
+## Sending a task to another process
+
+The contract between the engine that claimed a run and the gateway that holds the worker's stream. The
+engine keeps the attempt and owns every move of the run; the gateway only sends and reports. The
+`worker_tasks` row is the whole conversation, and every step below is one statement that checks the row.
+[specs/gatewayroute](../../specs/gatewayroute/README.md) is the model.
+
+No gateway takes tasks today. An engine sends nothing until `gatewaysDeliver` in
+`cmd/strait/engine_workers.go` is true and a gateway writes its name in `workers.gateway_id`. Until
+then the executor of a `gateway` process claims the runs of its own workers. The two must never claim
+worker-mode runs at the same time.
+
+**Columns of `workers`.** The registration writes `queues`, `job_slugs` (empty: every job) and
+`slots_total`. `gateway_id` is the gateway that delivers for the worker, null when none does. A gateway
+writes it when it registers a worker, and clears it on a disconnect only while it still holds its own name.
+
+**Columns of `worker_tasks`.**
+
+| Column | Written by | Meaning |
+|---|---|---|
+| `gateway_id` | engine | the gateway the row is addressed to |
+| `engine_id` | engine | the engine that waits; null when the engine held the stream itself |
+| `call` | engine | `domain.WorkerCall`: what the assignment needs and the run and job rows do not say. It holds no secret and no token |
+| `delivered_at` | gateway | the gateway claimed the row and will send it or decline it. In no index, so that claims can stay HOT |
+| `declined_at` | gateway | the row was claimed and not sent |
+| `cancel_requested_at` | engine | the worker has to be told to stop; the gateway clears it |
+
+**Notifications.** The engine listens on `EngineChannel(engineID)`, a gateway on
+`GatewayChannel(gatewayID)`, each on a direct connection. The payload is empty. A notification goes out
+after the commit, coalesced by `wake.Nodes`, and may be lost: an engine looks at its rows every second,
+a gateway has to every 500 ms.
+
+**Steps.**
+
+1. **Claim.** The engine claims runs of the queues with a free slot on a worker that a gateway delivers to.
+2. **Route.** It picks the worker with the most free slots that runs the job, counting the open tasks in the
+   database and its own choices since, and writes the row with status `assigned`. Runs claimed together
+   are routed with one read and one write.
+3. **Take.** The gateway claims its rows with `ClaimGatewayTasks`, which stamps `delivered_at`. It never
+   returns a row of a worker whose `gateway_id` is another one. `assignmentSigner` builds and signs the
+   message from the claimed row.
+4. **Decline.** A claimed task that was not sent (no free slot, the stream closed first) goes through
+   `DeclineGatewayTasks`, and the engines it returns are notified. Never decline a task that may have
+   reached the worker: the engine gives it to another one.
+5. **Answer.** The gateway stores the result with `MarkWorkerTaskResultReceivedByAssignment`, notifies the
+   engine and moves no run. A result for a closed row is refused and dropped.
+6. **Cancel.** An engine that stops waiting closes the row. If the row was claimed it sets
+   `cancel_requested_at`, addresses the row to the gateway the worker is at now and notifies it. The
+   gateway reads `ListGatewayCancels`, tells the worker and calls `FinishGatewayCancels`.
+7. **Reconnect.** When a worker registers, the gateway declines the tasks still queued on the stream it
+   replaces, and closes each claimed task of the worker that is not in its `in_flight_tasks`. Without that
+   the lease is alive again and the engine waits until the attempt times out.
+
+**When the worker goes away.** A worker is there while `workers.stream_lease_expires_at` is in the
+future and its status is not `offline`. The engine acts on what it reads:
+
+| Row | Worker | Engine |
+|---|---|---|
+| not claimed | lease ended, or 5 s passed | takes the row back and offers the call to another worker |
+| not claimed | at another gateway | takes the row back and may pick the same worker |
+| declined | any | offers the call to another worker |
+| claimed | lease ended | closes the row and ends the attempt with `ErrWorkerGone` |
+| closed with no answer | any | ends the attempt with `ErrWorkerGone` |
+
+An attempt is offered to at most four workers (`maxReroutes`), then ends with `ErrWorkerGone`. With no
+worker left to offer it to, the run goes back to the queue and no attempt is spent. A gateway's own
+recovery (the disconnect requeue, the stale sweep) leaves rows with an `engine_id` alone, unless the
+attempt of the row has had no heartbeat for a lease and a half: then its engine is dead.
 
 ## Invariants and gotchas
 
@@ -87,8 +167,12 @@ API key, and appends to the Record.
   the caller's failure block.
 - Recovery enqueues exactly the runs its requeue statement returned, never a list read before
   it.
-- The registry is process memory, so only the executor in the same process dispatches to these
-  streams.
+- The registry is process memory. A process that holds the stream hands a task over in memory and writes
+  its row claimed already: reading the row back would cost two statements for each run and tell it nothing.
+- A worker that lists `job_slugs` gets only runs of those jobs. A run whose job no connected worker of the
+  queue runs waits two seconds out of the queue, and spends no attempt.
+- A task row never holds a signing secret or a run token. `call` says whether the job signs its calls, and
+  a gateway that finds no secret for such a job refuses the task rather than send it unsigned.
 - A stream's disconnect cleanup waits for the message handler that is running, so a result sent
   just before a close is not requeued over.
 - Results of one stream are stored beside its receive loop while the node has one of its 4 extra result

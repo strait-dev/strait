@@ -26,6 +26,12 @@ var (
 	// ErrNoWorkerAvailable reports that no connected worker can take the call.
 	// Nothing was sent, so the run stays queued and no attempt is spent.
 	ErrNoWorkerAvailable = errors.New("dispatch: no worker available")
+	// ErrNoWorkerForJob is ErrNoWorkerAvailable where workers of the queue have room and none of
+	// them takes the job, so asking again at once is of no use.
+	ErrNoWorkerForJob = fmt.Errorf("%w for the job", ErrNoWorkerAvailable)
+	// ErrCallRequeued is ErrTargetUnreachable for a worker whose loss already sent the run back
+	// to the queue. The caller has nothing left to move.
+	ErrCallRequeued = fmt.Errorf("%w, and its run was requeued", ErrTargetUnreachable)
 	// ErrBadResult reports an answer whose output the result schema rejects.
 	ErrBadResult = errors.New("dispatch: result does not match the result schema")
 

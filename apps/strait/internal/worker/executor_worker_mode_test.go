@@ -589,6 +589,27 @@ func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
 	assertQueuedResetFields(t, requeue.fields)
 }
 
+// WRK-063: a run whose job no live worker runs stays out of the queue for a moment and spends no
+// attempt. Requeued at once it would be claimed and refused in a loop.
+func TestExecuteWorkerMode_WaitsForAWorkerOfTheJob_WRK063(t *testing.T) {
+	t.Parallel()
+	ms := &mockExecutorStore{}
+	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{err: fmt.Errorf("pick: %w", workers.ErrNoWorkerForJob)})
+	run := testRun(1)
+	run.Status = domain.RunStateRunning
+	before := time.Now()
+	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
+
+	updates := ms.statusUpdates()
+	require.NotEmpty(t, updates)
+	last := updates[len(updates)-1]
+	assert.Equal(t, domain.RunStateWaiting, last.to)
+	assert.NotContains(t, last.fields, "attempt")
+	wakeAt, ok := last.fields["next_retry_at"].(*time.Time)
+	require.True(t, ok)
+	assert.WithinDuration(t, before.Add(noWorkerForJobWait), *wakeAt, time.Second)
+}
+
 // TestExecuteWorkerMode_RegistersHeartbeatWhileDispatchInFlight verifies that
 // worker-mode runs participate in the executor heartbeat loop for the full
 // duration of the remote task. Without this, long-running worker-mode runs

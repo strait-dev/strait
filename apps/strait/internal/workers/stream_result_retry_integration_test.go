@@ -119,7 +119,7 @@ func TestIntegration_AResultTheDatabaseDoesNotTakeAtOnce(t *testing.T) {
 		svc := fallbackServiceWithFinalizer(q, &recordingRunFinalizer{err: errors.New("the database is away")})
 
 		require.NoError(t, svc.handleTaskResult(ctx, workerID, projectID, assignedTaskResult(runID, taskID, "success")))
-		recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer { return &storeRunFinalizer{q: q} }, time.Now().Add(time.Minute))
+		RecoverLateResults(ctx, q, func() WorkerRunResultFinalizer { return &storeRunFinalizer{q: q} }, time.Now().Add(time.Minute))
 
 		run, err := q.GetRun(ctx, runID)
 		require.NoError(t, err)

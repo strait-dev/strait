@@ -53,6 +53,9 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
    starts those of the mode; `services.go`, `usage.go` and `ops_server.go` hold their `start*` functions.
 5. `workers_wiring.go` decides how a worker-mode run reaches a worker: through the executor of the process
    that holds the worker's stream, a `gateway` or an `all` process. An `engine` leaves these runs queued.
+   `engine_workers.go` holds the sender with which an engine reaches the workers of every gateway. It is
+   off (`gatewaysDeliver`) until gateways take tasks from the database, because an engine and the
+   executor of a gateway would otherwise claim the same runs. It also holds the pass over late worker results.
 6. On a signal readiness starts to refuse, the API drains requests and the executor drains in-flight runs
    up to the drain timeout. Once every service has returned the exporter flushes, the ops listener closes,
    and then the pools close.

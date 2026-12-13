@@ -37,7 +37,7 @@ const (
 	maxRunIDLen          = 128
 	maxErrorMsgBytes     = 8192
 	// maxSlotsPerWorker bounds the slots count a worker can advertise on
-	// registration. reserveStreamForQueue ranks by SlotsAvailable, so an
+	// registration. reserveStream ranks by SlotsAvailable, so an
 	// unbounded value lets a buggy or malicious worker monopolize dispatch
 	// for its project. 1024 leaves several orders of magnitude of headroom
 	// over realistic SDK concurrency (4 to 32 typical).

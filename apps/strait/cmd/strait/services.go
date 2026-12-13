@@ -1012,6 +1012,8 @@ type workerRuntimeDeps struct {
 	workerPlane        *workers.Server
 	encryptor          api.Encryptor
 	usage              *usageRuntime
+	// lateResults is set by the executor and used by the scheduler.
+	lateResults *lateResultFinalizer
 	// sloEvaluator is shared by the scheduler, which runs it, and the outbox
 	// relay, which wakes it.
 	sloEvaluator *scheduler.SLOEvaluator
@@ -1085,11 +1087,13 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 
 	execCfg := buildExecutorConfig(deps, p, wakeCh, notifier, adaptive)
 	execCfg.WorkerQueuesOnly = workerQueuesOnly
+	stopGateways := applyGatewaysToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
 	if workerPlane != nil {
 		workerPlane.SetRunResultFinalizer(exec)
 	}
+	deps.lateResults.set(exec)
 
 	registerWorkerSubscribers(exec, metrics)
 	registerPoolMetrics(metrics, p)
@@ -1115,6 +1119,7 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 	})
 
 	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
+		defer stopGateways()
 		<-ctx.Done()
 		shutdownStartedAt := time.Now()
 		inFlightRuns := p.RunningWorkers()
@@ -1400,6 +1405,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 			Logger:   slog.Default(),
 		}).WithAdvisoryLocker(queries).Job(),
 		scheduler.CanaryJob(workflow.NewCanaryEvaluator(queries, slog.Default())),
+		newLateResultsJob(deps),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
 		jobs = append(jobs,

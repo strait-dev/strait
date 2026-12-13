@@ -66,6 +66,21 @@ func TestWorkerTarget(t *testing.T) {
 		assert.Equal(t, []string{testOptions().Key, testOptions().Key}, plane.keys)
 	})
 
+	t.Run("WRK-063 no worker for the job is a missing worker of its own kind", func(t *testing.T) {
+		t.Parallel()
+		_, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrNoWorkerForJob}}), nil, testOptions())
+		require.ErrorIs(t, err, ErrNoWorkerForJob)
+		require.ErrorIs(t, err, ErrNoWorkerAvailable)
+		require.NotErrorIs(t, err, ErrTargetUnreachable)
+	})
+
+	t.Run("WRK-124 a worker that is gone is unreachable and the run was not requeued", func(t *testing.T) {
+		t.Parallel()
+		_, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrWorkerGone}}), nil, testOptions())
+		require.ErrorIs(t, err, ErrTargetUnreachable)
+		require.NotErrorIs(t, err, ErrCallRequeued)
+	})
+
 	t.Run("a successful task returns its output and result", func(t *testing.T) {
 		t.Parallel()
 		task := &workertask.Result{AssignmentID: "task-1", Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)}

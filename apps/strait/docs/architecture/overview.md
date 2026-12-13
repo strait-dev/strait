@@ -32,7 +32,7 @@ not product logic: `main.go` connects dependencies, `pools.go` opens
 | Mode | Starts |
 |---|---|
 | `api` | the HTTP API (chi and Huma, `internal/api`) |
-| `engine` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the event relay (`internal/events`), the webhook, notification and log drain workers, the queue ticker, the usage sweeps, the database watchdog and the queue health sampler |
+| `engine` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the event relay (`internal/events`), the webhook, notification and log drain workers, the queue ticker, the usage sweeps, the pass over late worker results, the database watchdog and the queue health sampler |
 | `gateway` | the gRPC worker plane (`internal/workers`), with an executor that claims only the worker-mode runs of the queues connected to it |
 | `all` | everything above, for local development and small self-host |
 
@@ -43,7 +43,9 @@ API, so each opens an ops listener on `OPS_PORT` with `/livez`, `/readyz` and `/
 
 An `api` or a `gateway` runs no loop that has one owner. The executor of a gateway is the one part
 of the engine outside it: a worker's stream ends in the gateway's memory, so only that process can
-send it a task (`workers_wiring.go`).
+send it a task (`workers_wiring.go`). `engine_workers.go` holds the sender that lets an `engine` reach
+the workers of every gateway through the database. It stays off until gateways take tasks from there
+([the contract](../../internal/workers/README.md#sending-a-task-to-another-process)).
 
 ## From trigger to run to dispatch
 

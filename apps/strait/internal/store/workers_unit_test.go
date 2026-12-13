@@ -86,7 +86,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 				if execCalls == 1 {
 					require.Contains(t, sql, "INSERT INTO workers")
 					require.Contains(t, sql, "ON CONFLICT (project_id, id)")
-					require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0"}, args)
+					require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4}, args)
 					return pgconn.NewCommandTag("INSERT 0 1"), nil
 				}
 				require.Contains(t, sql, "UPDATE workers SET status")
@@ -103,6 +103,8 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 			Hostname:        "host-1",
 			Version:         "v1",
 			ProtocolVersion: "1.0",
+			Queues:          []string{"critical", "bulk"},
+			SlotsTotal:      4,
 			Status:          domain.WorkerStatusActive,
 		}))
 		require.NoError(t, q.SetWorkerStatus(context.Background(), "worker-1", "project-1", domain.WorkerStatusDraining))
@@ -266,7 +268,7 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 				switch execCalls {
 				case 1:
 					require.Contains(t, sql, "INSERT INTO worker_tasks")
-					require.Equal(t, []any{"task-1", "worker-1", "run-1", "project-1", 1, "assigned"}, args)
+					require.Equal(t, []any{"task-1", "worker-1", "run-1", "project-1", 1, "assigned", "", "", json.RawMessage(nil), true}, args)
 				case 2:
 					require.Contains(t, sql, "accepted_at = NOW()")
 					require.Equal(t, []any{"accepted", "task-1"}, args)
@@ -280,7 +282,7 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 			},
 		}
 		q := New(db)
-		task := &domain.WorkerTask{ID: "task-1", WorkerID: "worker-1", RunID: "run-1", ProjectID: "project-1", Status: domain.WorkerTaskStatusAssigned}
+		task := &domain.WorkerTask{ID: "task-1", WorkerID: "worker-1", RunID: "run-1", ProjectID: "project-1", Status: domain.WorkerTaskStatusAssigned, Delivered: true}
 		require.NoError(t, q.CreateWorkerTask(context.Background(), task))
 		require.Equal(t, 1, task.Attempt)
 		require.NoError(t, q.UpdateWorkerTaskStatus(context.Background(), "task-1", domain.WorkerTaskStatusAccepted))

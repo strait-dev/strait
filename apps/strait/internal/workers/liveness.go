@@ -339,6 +339,9 @@ func workerRow(w ConnectedWorker) *domain.Worker {
 		Hostname:        w.Hostname,
 		Version:         w.SDKVersion,
 		ProtocolVersion: w.ProtocolVersion,
+		Queues:          slices.Clone(w.Queues),
+		JobSlugs:        slices.Clone(w.JobSlugs),
+		SlotsTotal:      int(w.SlotsTotal),
 		Status:          domain.WorkerStatus(w.Status),
 	}
 }

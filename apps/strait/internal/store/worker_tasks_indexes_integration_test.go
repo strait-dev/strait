@@ -47,6 +47,10 @@ func TestWorkerTasksKeepOnlyTheIndexesTheirReadersUse(t *testing.T) {
 			"the tasks of a run": {
 				query: `SELECT id FROM worker_tasks WHERE run_id = '00000000-0000-0000-0000-000000000003'::uuid AND attempt = 1`,
 			},
+			"the tasks and cancels a gateway still has to deal with": {
+				query: `SELECT id FROM worker_tasks WHERE gateway_id = 'g' AND engine_id IS NOT NULL AND status = 'assigned' AND delivered_at IS NULL
+					UNION ALL SELECT id FROM worker_tasks WHERE gateway_id = 'g' AND engine_id IS NOT NULL AND cancel_requested_at IS NOT NULL`,
+			},
 			"the tasks of a worker": {
 				query: `SELECT id FROM worker_tasks WHERE worker_id = 'w'
 					AND project_id = '00000000-0000-0000-0000-000000000002'::uuid ORDER BY assigned_at DESC LIMIT 10`,

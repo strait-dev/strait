@@ -44,7 +44,7 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK07
 	}
 
 	finalizer := &storeRunFinalizer{q: q}
-	recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(-5*time.Minute))
+	RecoverLateResults(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(-5*time.Minute))
 	require.EqualValues(t, 1,
 		finalizer.
 			called.Load())
@@ -99,7 +99,7 @@ func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure
 			"age result handoff: %v", err)
 	}
 
-	recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer {
+	RecoverLateResults(ctx, q, func() WorkerRunResultFinalizer {
 		return failingFinalizer{}
 	}, time.Now().Add(-5*time.Minute))
 
@@ -147,7 +147,7 @@ func TestIntegration_SweepEnqueuesWhatItRequeues(t *testing.T) {
 		}}
 		ready := &recordingReadyRunQueue{}
 
-		sweepOnce(ctx, NewConnectionRegistry(), queries, time.Minute, nil, ready)
+		sweepOnce(ctx, NewConnectionRegistry(), queries, time.Minute, ready)
 
 		run, err := q.GetRun(ctx, runID)
 		require.NoError(t, err)
@@ -182,7 +182,7 @@ func TestIntegration_SweepRecoversTasksOfADeadDispatcher(t *testing.T) {
 			require.EqualValues(t, 1, tag.RowsAffected(), "the run has one open attempt")
 			ready := &recordingReadyRunQueue{}
 
-			sweepOnce(ctx, NewConnectionRegistry(), q, time.Minute, nil, ready)
+			sweepOnce(ctx, NewConnectionRegistry(), q, time.Minute, ready)
 
 			run, err := q.GetRun(ctx, runID)
 			require.NoError(t, err)

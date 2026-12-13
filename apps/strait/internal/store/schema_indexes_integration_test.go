@@ -61,7 +61,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_event_triggers_workflow_run",
 	},
 	"workers, reshaped in phase 4": {
-		"idx_worker_tasks_open_run_owner", "idx_worker_tasks_run", "idx_worker_tasks_worker",
+		"idx_worker_tasks_gateway", "idx_worker_tasks_open_run_owner", "idx_worker_tasks_run", "idx_worker_tasks_worker",
 		"idx_workers_last_seen", "idx_workers_stream_lease_expires_at",
 	},
 	"pipelines, reshaped in phase 5": {

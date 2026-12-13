@@ -16,9 +16,9 @@ type workerQueueDequeuer interface {
 	DequeueNForWorkerQueues(ctx context.Context, n int, queues []domain.WorkerQueueRef) ([]domain.JobRun, error)
 }
 
-// QueueSnapshotter returns the environment-qualified queues that have active
-// workers connected to this replica. Implemented by grpc.ConnectionRegistry via
-// an adapter to avoid a circular import.
+// QueueSnapshotter returns the environment-qualified queues whose workers this
+// executor can send runs to: those connected to this process
+// (workers.ConnectionRegistry), or those of every gateway (workers.LiveWorkers).
 type QueueSnapshotter interface {
 	SnapshotWorkerQueues() []domain.WorkerQueueRef
 }

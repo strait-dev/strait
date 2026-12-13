@@ -27,14 +27,14 @@ func sweepStatement(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 type workerSweepQueries interface {
-	workerResultRecoveryQueries
 	recoveredRunLoader
 	RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []store.ActiveWorkerRef) (store.LostWorkerTasks, error)
 	EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.Time, activeWorkers []store.ActiveWorkerRef) (int64, error)
 	DeleteStaleOfflineWorkers(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
-type workerResultRecoveryQueries interface {
+// ResultRecoveryStore holds the results no process applied; store.Queries is the implementation.
+type ResultRecoveryStore interface {
 	ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff time.Time, limit int) ([]domain.WorkerTask, error)
 	ResetWorkerTaskFinalizingToResultReceived(ctx context.Context, taskID string) error
 	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
@@ -55,7 +55,6 @@ func runSweep(
 	q workerSweepQueries,
 	heartbeatTimeout time.Duration,
 	interval time.Duration,
-	finalizer func() WorkerRunResultFinalizer,
 	readyRunQueue ReadyRunEnqueuer,
 ) {
 	if interval <= 0 {
@@ -72,7 +71,7 @@ func runSweep(
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			sweepOnce(ctx, registry, q, heartbeatTimeout, finalizer, readyRunQueue)
+			sweepOnce(ctx, registry, q, heartbeatTimeout, readyRunQueue)
 		}
 	}
 }
@@ -82,7 +81,6 @@ func sweepOnce(
 	registry *ConnectionRegistry,
 	q workerSweepQueries,
 	heartbeatTimeout time.Duration,
-	finalizer func() WorkerRunResultFinalizer,
 	readyRunQueue ReadyRunEnqueuer,
 ) {
 	cutoff := time.Now().Add(-heartbeatTimeout)
@@ -94,7 +92,6 @@ func sweepOnce(
 			slog.Warn("grpc sweep: closed streams silent past the heartbeat timeout", "count", n)
 		}
 	}
-	recoverDurableResultHandoffs(ctx, q, finalizer, cutoff)
 	connectedWorkers := connectedWorkerRefs(registry)
 	recoverCtx, recoverCancel := sweepStatement(ctx)
 	lost, err := q.RecoverStaleWorkerTasksExceptRefs(recoverCtx, cutoff, lostWorkerTaskReason, connectedWorkers)
@@ -130,9 +127,13 @@ func sweepOnce(
 	}
 }
 
-func recoverDurableResultHandoffs(
+// RecoverLateResults finalizes the results that reached a task row before cutoff and that the
+// process waiting for them never applied, because it died or gave up. Only an engine moves runs, so
+// one engine of a deployment makes this pass. finalizer returns nil while the process has none, and
+// then nothing is claimed.
+func RecoverLateResults(
 	ctx context.Context,
-	q workerResultRecoveryQueries,
+	q ResultRecoveryStore,
 	finalizer func() WorkerRunResultFinalizer,
 	cutoff time.Time,
 ) {
@@ -149,7 +150,7 @@ func recoverDurableResultHandoffs(
 	tasks, err := q.ClaimRecoverableWorkerTaskResults(claimCtx, cutoff, 100)
 	claimCancel()
 	if err != nil {
-		slog.Warn("grpc sweep: claim recoverable worker results failed", fieldError, err)
+		slog.Warn("late worker results: claim recoverable worker results failed", fieldError, err)
 		return
 	}
 	for i := range tasks {
@@ -160,27 +161,27 @@ func recoverDurableResultHandoffs(
 
 // recoverResultHandoff finalizes one claimed result, and gives the claim back
 // when it cannot.
-func recoverResultHandoff(ctx context.Context, q workerResultRecoveryQueries, runFinalizer WorkerRunResultFinalizer, task domain.WorkerTask) {
+func recoverResultHandoff(ctx context.Context, q ResultRecoveryStore, runFinalizer WorkerRunResultFinalizer, task domain.WorkerTask) {
 	if task.Result == nil {
 		if resetErr := q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID); resetErr != nil {
-			slog.Warn("grpc sweep: reset malformed worker result claim failed", "task_id", task.ID, fieldError, resetErr)
+			slog.Warn("late worker results: reset malformed worker result claim failed", "task_id", task.ID, fieldError, resetErr)
 		}
 		return
 	}
 	taskStatus, err := runFinalizer.FinalizeWorkerRunResult(ctx, task.RunID, task.Result.Status, task.Result.Error, task.Result.Output)
 	if err != nil {
-		slog.Warn("grpc sweep: finalize recoverable worker result failed",
+		slog.Warn("late worker results: finalize recoverable worker result failed",
 			"task_id", task.ID,
 			"run_id", task.RunID,
 			fieldError, err,
 		)
 		if resetErr := q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID); resetErr != nil {
-			slog.Warn("grpc sweep: reset worker result recovery claim failed", "task_id", task.ID, fieldError, resetErr)
+			slog.Warn("late worker results: reset worker result recovery claim failed", "task_id", task.ID, fieldError, resetErr)
 		}
 		return
 	}
 	if err := q.UpdateWorkerTaskStatus(ctx, task.ID, taskStatus); err != nil {
-		slog.Warn("grpc sweep: update recovered worker task status failed",
+		slog.Warn("late worker results: update recovered worker task status failed",
 			"task_id", task.ID,
 			"run_id", task.RunID,
 			"status", taskStatus,

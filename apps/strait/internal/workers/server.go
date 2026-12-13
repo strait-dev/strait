@@ -355,15 +355,6 @@ func (s *Server) sentryMetadata() grpcSentryMetadata {
 	return meta
 }
 
-func (s *Server) runResultFinalizer() WorkerRunResultFinalizer {
-	v := s.runFinalizer.Load()
-	if v == nil {
-		return nil
-	}
-	finalizer, _ := v.(WorkerRunResultFinalizer)
-	return finalizer
-}
-
 func grpcListenAddress(cfg *config.Config) string {
 	host := grpcBindAddr(cfg)
 	return net.JoinHostPort(host, strconv.Itoa(cfg.GRPCPort))
@@ -424,7 +415,7 @@ func (s *Server) backgroundLoops() []func(context.Context) {
 	}
 	return []func(context.Context){
 		func(ctx context.Context) {
-			runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.runResultFinalizer, s.readyRunQueue)
+			runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.readyRunQueue)
 		},
 	}
 }

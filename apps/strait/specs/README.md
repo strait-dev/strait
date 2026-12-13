@@ -52,6 +52,7 @@ which function or statement each action stands for.
 | [redisadapter](redisadapter/README.md) | a node's Redis subscription (resubscribe, ring drops, L1 flush) and the breaker in front of Redis commands |
 | [ratelease](ratelease/README.md) | a rate limit window in Redis and the slices of it that API nodes lease and spend on their own |
 | [streamauth](streamauth/README.md) | the API key behind an open worker stream: a token refresh against a revocation, a rotation and the key's expiry, with lost messages |
+| [gatewayroute](gatewayroute/README.md) | an engine that sends a run to a worker of another process through one row: re-routes, reconnects, cancels, lost notifications and kills |
 | [connlease](connlease/README.md) | a worker stream renewing the connection slot it holds while Redis comes and goes |
 | [project-state](project-state/README.md) | the cached project state gate on several nodes: a suspension against reads in flight and lost invalidations |
 | [revoke-barrier](revoke-barrier/README.md) | a revoked API key against its shared cache entry: the barrier write, its fallbacks, and what the handler answers |

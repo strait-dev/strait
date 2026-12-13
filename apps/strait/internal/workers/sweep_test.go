@@ -88,7 +88,7 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes_WRK072(t *testing.T) {
 	}
 	readyQueue := &fakeReadyRunQueue{}
 
-	sweepOnce(context.Background(), registry, queries, 5*time.Minute, nil, readyQueue)
+	sweepOnce(context.Background(), registry, queries, 5*time.Minute, readyQueue)
 
 	require.Len(t, queries.recoverActiveWorkers, 1)
 	require.Equal(t, store.ActiveWorkerRef{WorkerID: "worker-active", ProjectID: "project-1"}, queries.recoverActiveWorkers[0])
@@ -106,7 +106,7 @@ func TestSweepOnce_RecoverErrorSkipsEvictAndDelete_WRK074(t *testing.T) {
 
 	queries := &fakeSweepQueries{recoverErr: errors.New("recover failed")}
 
-	sweepOnce(context.Background(), nil, queries, time.Minute, nil, &fakeReadyRunQueue{})
+	sweepOnce(context.Background(), nil, queries, time.Minute, &fakeReadyRunQueue{})
 
 	require.Equal(t, 1, queries.recoverCalls)
 	require.Zero(t, queries.evictCalls)
@@ -118,31 +118,31 @@ func TestSweepOnce_EvictErrorSkipsDelete(t *testing.T) {
 
 	queries := &fakeSweepQueries{evictErr: errors.New("evict failed")}
 
-	sweepOnce(context.Background(), nil, queries, time.Minute, nil, &fakeReadyRunQueue{})
+	sweepOnce(context.Background(), nil, queries, time.Minute, &fakeReadyRunQueue{})
 
 	require.Equal(t, 1, queries.recoverCalls)
 	require.Equal(t, 1, queries.evictCalls)
 	require.Zero(t, queries.deleteCalls)
 }
 
-func TestRecoverDurableResultHandoffs_HandlesNilFinalizer(t *testing.T) {
+func TestRecoverLateResults_HandlesNilFinalizer(t *testing.T) {
 	t.Parallel()
 
 	queries := &fakeSweepQueries{claimedTasks: []domain.WorkerTask{{ID: "task-1"}}}
 
-	recoverDurableResultHandoffs(context.Background(), queries, nil, time.Now())
+	RecoverLateResults(context.Background(), queries, nil, time.Now())
 
 	require.Zero(t, queries.claimCalls)
 }
 
-func TestRecoverDurableResultHandoffs_ResetsMalformedResult(t *testing.T) {
+func TestRecoverLateResults_ResetsMalformedResult(t *testing.T) {
 	t.Parallel()
 
 	queries := &fakeSweepQueries{
 		claimedTasks: []domain.WorkerTask{{ID: "task-malformed", RunID: "run-1"}},
 	}
 
-	recoverDurableResultHandoffs(context.Background(), queries, func() WorkerRunResultFinalizer {
+	RecoverLateResults(context.Background(), queries, func() WorkerRunResultFinalizer {
 		return &fakeWorkerRunResultFinalizer{}
 	}, time.Now())
 
@@ -150,7 +150,7 @@ func TestRecoverDurableResultHandoffs_ResetsMalformedResult(t *testing.T) {
 	require.Empty(t, queries.updatedTaskStatuses)
 }
 
-func TestRecoverDurableResultHandoffs_ResetsFinalizerError(t *testing.T) {
+func TestRecoverLateResults_ResetsFinalizerError(t *testing.T) {
 	t.Parallel()
 
 	queries := &fakeSweepQueries{
@@ -164,7 +164,7 @@ func TestRecoverDurableResultHandoffs_ResetsFinalizerError(t *testing.T) {
 		}},
 	}
 
-	recoverDurableResultHandoffs(context.Background(), queries, func() WorkerRunResultFinalizer {
+	RecoverLateResults(context.Background(), queries, func() WorkerRunResultFinalizer {
 		return &fakeWorkerRunResultFinalizer{err: errors.New("finalize failed")}
 	}, time.Now())
 
@@ -172,7 +172,7 @@ func TestRecoverDurableResultHandoffs_ResetsFinalizerError(t *testing.T) {
 	require.Empty(t, queries.updatedTaskStatuses)
 }
 
-func TestRecoverDurableResultHandoffs_UpdatesRecoveredTaskStatus(t *testing.T) {
+func TestRecoverLateResults_UpdatesRecoveredTaskStatus(t *testing.T) {
 	t.Parallel()
 
 	queries := &fakeSweepQueries{
@@ -187,7 +187,7 @@ func TestRecoverDurableResultHandoffs_UpdatesRecoveredTaskStatus(t *testing.T) {
 	}
 	finalizer := &fakeWorkerRunResultFinalizer{status: domain.WorkerTaskStatusCompleted}
 
-	recoverDurableResultHandoffs(context.Background(), queries, func() WorkerRunResultFinalizer {
+	RecoverLateResults(context.Background(), queries, func() WorkerRunResultFinalizer {
 		return finalizer
 	}, time.Now())
 
@@ -355,15 +355,20 @@ func TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline(t *testing.T) {
 	sweepStatementTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { sweepStatementTimeout = prev })
 
-	finalizer := func() WorkerRunResultFinalizer { return nopFinalizer{} }
-	for name, q := range map[string]*blockingSweepQueries{
-		"DUR-329 the result claim":  {fakeSweepQueries: &fakeSweepQueries{}, blockClaim: true},
-		"DUR-329 the task recovery": {fakeSweepQueries: &fakeSweepQueries{}, blockRecover: true},
+	for name, pass := range map[string]func(){
+		"DUR-329 the result claim": func() {
+			q := &blockingSweepQueries{fakeSweepQueries: &fakeSweepQueries{}, blockClaim: true}
+			RecoverLateResults(context.Background(), q, func() WorkerRunResultFinalizer { return nopFinalizer{} }, time.Now())
+		},
+		"DUR-329 the task recovery": func() {
+			q := &blockingSweepQueries{fakeSweepQueries: &fakeSweepQueries{}, blockRecover: true}
+			sweepOnce(context.Background(), NewConnectionRegistry(), q, time.Minute, nil)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
-				sweepOnce(context.Background(), NewConnectionRegistry(), q, time.Minute, finalizer, nil)
+				pass()
 				close(done)
 			}()
 			select {

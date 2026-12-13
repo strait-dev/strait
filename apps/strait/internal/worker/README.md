@@ -8,7 +8,7 @@ customer code: an HTTP job is a signed POST through `internal/dispatch`, and a w
 streamed to a connected gRPC worker. `cmd/strait` builds one `Executor` in `engine` and `all` modes, and in
 a `gateway` one that claims only the runs of its connected workers (`WorkerQueuesOnly`);
 `internal/workers` calls `FinalizeWorkerRunResult`, through its own interface, for results that arrive
-off the call path.
+off the call path, also from the pass over late results that one process at a time makes.
 
 ## Interface
 
@@ -41,7 +41,7 @@ batched, and the lifecycle event fan-out.
 ## Edges
 
 Imports `domain`, `store`, `dispatch`, `queue`, `telemetry`, `cache`, `crypto`, `httputil`, `deadletter`,
-`crashpoint` and `workers` (for `ErrWorkerTaskRequeued`). Imported by `cmd/strait`.
+and `crashpoint`. It knows the worker plane through `dispatch` only. Imported by `cmd/strait`.
 
 ## Data
 

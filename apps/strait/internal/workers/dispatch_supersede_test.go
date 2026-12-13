@@ -69,9 +69,9 @@ func startSupersedeDispatch(t *testing.T, opts ...func(*WorkerDispatcher)) super
 	ready := supersedeReadyRuns{enqueued: make(chan string, 1)}
 	sendCh := make(chan *workerv1.ServerMessage, 1)
 	registerDispatchTestWorker(t, registry, sendCh)
-	reserved, ok := registry.reserveStreamForQueue("proj-a", "q", "")
+	reserved, err := registry.reserveStream("proj-a", "q", "", "")
+	require.NoError(t, err)
 	handoff := reserved.handoff
-	require.True(t, ok)
 
 	dispatcher := &WorkerDispatcher{
 		registry:       registry,
@@ -182,9 +182,9 @@ func TestWorkerDispatchReplacedStream(t *testing.T) {
 		fresh := reconnectSupersedeWorker(t, registry)
 
 		for range 4 {
-			reserved, ok := registry.reserveStreamForQueue("proj-a", "q", "")
+			reserved, err := registry.reserveStream("proj-a", "q", "", "")
+			require.NoError(t, err)
 			sendCh := reserved.sendCh
-			require.True(t, ok)
 			var want chan<- *workerv1.ServerMessage = fresh
 			assert.Equal(t, want, sendCh)
 		}

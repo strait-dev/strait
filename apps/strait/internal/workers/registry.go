@@ -35,10 +35,12 @@ type ConnectedWorker struct {
 	// ProtocolVersion is the worker protocol version the worker stated.
 	ProtocolVersion string
 	Queues          []string
-	SlotsTotal      int32
-	SlotsAvailable  int32
-	Status          string                         // active | draining
-	SendCh          chan<- *workerv1.ServerMessage // populated by stream goroutine on Register
+	// JobSlugs are the jobs the worker said it runs. With none it takes every job of its queues.
+	JobSlugs       []string
+	SlotsTotal     int32
+	SlotsAvailable int32
+	Status         string                         // active | draining
+	SendCh         chan<- *workerv1.ServerMessage // populated by stream goroutine on Register
 	// revokeCh is closed by the registry when the authenticating API key is
 	// revoked or when a same-id reconnect supersedes this entry. The stream
 	// goroutine selects on this channel to close itself immediately.
@@ -387,17 +389,23 @@ func (x *readyWorkers) remove(w *ConnectedWorker) {
 
 func (x *readyWorkers) empty() bool { return x.top == 0 }
 
-// leastLoaded returns a worker with the most free slots that serves the environment, or nil.
-// Workers with equally many free slots come back in no fixed order, which spreads the load.
-func (x *readyWorkers) leastLoaded(environmentID string) *ConnectedWorker {
+// leastLoaded returns a worker with the most free slots that serves the environment and takes the
+// job. With none it returns nil and whether a worker of the environment with a free slot turned
+// the job down. Workers with equally many free slots come back in no fixed order, which spreads
+// the load.
+func (x *readyWorkers) leastLoaded(environmentID, jobSlug string) (best *ConnectedWorker, jobRefused bool) {
 	for free := x.top; free > 0; free-- {
 		for w := range x.byFree[free] {
-			if w.EnvironmentID == "" || w.EnvironmentID == environmentID {
-				return w
+			if w.EnvironmentID != "" && w.EnvironmentID != environmentID {
+				continue
 			}
+			if runsJob(w.JobSlugs, jobSlug) {
+				return w, false
+			}
+			jobRefused = true
 		}
 	}
-	return nil
+	return nil, jobRefused
 }
 
 // IncrementProjectSlots increases a worker's available slots by one (called
@@ -557,31 +565,30 @@ func (r *ConnectionRegistry) recordHeartbeat(projectID, workerID string, at time
 	}
 }
 
-// reserveStreamForQueue atomically picks the least-loaded active worker for the
+// reserveStream atomically picks the least-loaded active worker that takes the job of the
 // queue and takes one of its slots, in one critical section, so N concurrent
 // dispatchers cannot all take the same last slot. The caller selects on
 // ctx.Done() when it sends on sendCh, and on any failure to deliver the work
-// calls IncrementProjectSlots to give the slot back.
-func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environmentID string) (reservedStream, bool) {
+// calls IncrementProjectSlots to give the slot back. It returns ErrNoWorkerForQueue
+// when no worker has a free slot, and ErrNoWorkerForJob when those that have one do
+// not take the job.
+func (r *ConnectionRegistry) reserveStream(projectID, queue, environmentID, jobSlug string) (reservedStream, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	best := r.pickLocked(projectID, queue, environmentID)
-	if best == nil {
-		return reservedStream{}, false
-	}
-	r.changeLocked(best, func() { best.SlotsAvailable-- })
-	return reservedStream{workerID: best.WorkerID, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, true
-}
-
-// pickLocked returns the least-loaded active worker for the queue, or nil if
-// none qualify. Caller must hold r.mu (read or write).
-func (r *ConnectionRegistry) pickLocked(projectID, queue, environmentID string) *ConnectedWorker {
 	index := r.ready[projectQueue{projectID: projectID, queue: queue}]
 	if index == nil {
-		return nil
+		return reservedStream{}, ErrNoWorkerForQueue
 	}
-	return index.leastLoaded(environmentID)
+	best, jobRefused := index.leastLoaded(environmentID, jobSlug)
+	if best == nil {
+		if jobRefused {
+			return reservedStream{}, ErrNoWorkerForJob
+		}
+		return reservedStream{}, ErrNoWorkerForQueue
+	}
+	r.changeLocked(best, func() { best.SlotsAvailable-- })
+	return reservedStream{workerID: best.WorkerID, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, nil
 }
 
 func (r *ConnectionRegistry) addReadyLocked(w *ConnectedWorker) {

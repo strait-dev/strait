@@ -1628,10 +1628,15 @@ type Worker struct {
 	Version       string `json:"version"`
 	// ProtocolVersion is the worker protocol version of its newest stream, "" for a
 	// worker that last connected before versions were stored.
-	ProtocolVersion string       `json:"-"`
-	Status          WorkerStatus `json:"status"`
-	LastSeenAt      time.Time    `json:"last_seen_at"`
-	RegisteredAt    time.Time    `json:"registered_at"`
+	ProtocolVersion string `json:"-"`
+	// Queues, JobSlugs and SlotsTotal are what the worker said when it connected, for an
+	// engine in another process. No JobSlugs means every job.
+	Queues       []string     `json:"-"`
+	JobSlugs     []string     `json:"-"`
+	SlotsTotal   int          `json:"-"`
+	Status       WorkerStatus `json:"status"`
+	LastSeenAt   time.Time    `json:"last_seen_at"`
+	RegisteredAt time.Time    `json:"registered_at"`
 }
 
 // WorkerTaskStatus is the lifecycle state of a task assigned to a worker.
@@ -1658,6 +1663,33 @@ type WorkerTask struct {
 	AcceptedAt *time.Time        `json:"accepted_at,omitempty"`
 	FinishedAt *time.Time        `json:"finished_at,omitempty"`
 	Result     *WorkerTaskResult `json:"result,omitempty"`
+
+	// GatewayID is the process that delivers the task, EngineID the one that waits for its
+	// answer when that is another process, and Call what the first needs from the second.
+	GatewayID string      `json:"-"`
+	EngineID  string      `json:"-"`
+	Call      *WorkerCall `json:"-"`
+	// Delivered marks a task written by the process that also sends it, which needs no claim.
+	Delivered bool `json:"-"`
+}
+
+// WorkerCall is what an engine knows of a call and a gateway cannot read from the run or its job.
+// It is stored with the task, so it holds no secret and no token: the gateway signs both itself.
+type WorkerCall struct {
+	JobSlug string `json:"job_slug"`
+	Queue   string `json:"queue"`
+	// JobVersion is the version of the job the run is pinned to, whose signing secret applies.
+	JobVersion int `json:"job_version"`
+	// Signed is true when the job has a signing secret, so a gateway that finds none refuses the
+	// task instead of sending it unsigned.
+	Signed bool `json:"signed,omitempty"`
+	// Claim is the claim generation the run token is bound to.
+	Claim int64 `json:"claim"`
+	// Deadline is when the engine stops waiting for the attempt.
+	Deadline time.Time `json:"deadline"`
+	// TokenExpiresAt is when the run token ends.
+	TokenExpiresAt time.Time `json:"token_expires_at"`
+	IdempotencyKey string    `json:"idempotency_key"`
 }
 
 // WorkerTaskResult is the durable TaskResult payload accepted from the worker

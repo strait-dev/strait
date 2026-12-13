@@ -401,6 +401,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		usage:              usageRT,
 	}
 	workerDeps.sloEvaluator = newSLOEvaluator(paths.background.queries)
+	workerDeps.lateResults = &lateResultFinalizer{}
 
 	server := &process{
 		cfg:            cfg,

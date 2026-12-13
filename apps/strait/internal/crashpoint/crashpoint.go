@@ -46,6 +46,13 @@ const (
 	WorkerAfterRetrySchedule Point = "worker.after_retry_schedule"
 )
 
+// Kill points on the way of a run to a customer worker.
+const (
+	// WorkersAfterTaskRow fires after the row of a worker task is committed and before the process
+	// that holds the worker's stream is told.
+	WorkersAfterTaskRow Point = "workers.after_task_row"
+)
+
 // Kill points around the statements that move many runs.
 const (
 	// WorkerBeforeCompletionBatch fires when two or more finished runs were
@@ -139,6 +146,7 @@ func Names() []Point {
 	return []Point{
 		WorkerAfterClaim,
 		WorkerBeforeDispatch,
+		WorkersAfterTaskRow,
 		WorkerAfterDispatch,
 		WorkerBeforeComplete,
 		WorkerAfterComplete,

@@ -273,14 +273,14 @@ func TestServer_RunResultFinalizer(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{}
-	require.Nil(t, srv.runResultFinalizer())
+	require.Nil(t, srv.newWorkerService().finalizer())
 
 	srv.SetRunResultFinalizer(nil)
-	require.Nil(t, srv.runResultFinalizer())
+	require.Nil(t, srv.newWorkerService().finalizer())
 
 	finalizer := &fakeServerRunFinalizer{}
 	srv.SetRunResultFinalizer(finalizer)
-	require.Same(t, finalizer, srv.runResultFinalizer())
+	require.Same(t, finalizer, srv.newWorkerService().finalizer())
 }
 
 func TestServer_SentryMetadata(t *testing.T) {

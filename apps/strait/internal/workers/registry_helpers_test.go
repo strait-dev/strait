@@ -4,8 +4,8 @@ import workerv1 "strait/internal/workers/proto/workerv1"
 
 // reserveWorker takes a slot the way a dispatch does and says whose it is.
 func reserveWorker(r *ConnectionRegistry, projectID, queue, environmentID string) (workerID string, send chan<- *workerv1.ServerMessage, ok bool) {
-	reserved, ok := r.reserveStreamForQueue(projectID, queue, environmentID)
-	return reserved.workerID, reserved.sendCh, ok
+	reserved, err := r.reserveStream(projectID, queue, environmentID, "")
+	return reserved.workerID, reserved.sendCh, err == nil
 }
 
 // pickWorker says which worker a dispatch would take and gives the slot back.

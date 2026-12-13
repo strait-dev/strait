@@ -55,8 +55,10 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	defer span.End()
 
 	query := `
-		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version, last_seen_at, registered_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8, NOW(), NOW())
+		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version,
+		                          queues, job_slugs, slots_total, last_seen_at, registered_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8,
+		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
 		SET queue_name       = EXCLUDED.queue_name,
 		    hostname         = EXCLUDED.hostname,
@@ -64,6 +66,9 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    status           = EXCLUDED.status,
 		    environment_id   = EXCLUDED.environment_id,
 		    protocol_version = EXCLUDED.protocol_version,
+		    queues           = EXCLUDED.queues,
+		    job_slugs        = EXCLUDED.job_slugs,
+		    slots_total      = EXCLUDED.slots_total,
 		    last_seen_at     = NOW()
 		WHERE EXCLUDED.environment_id IS NULL
 		   OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
@@ -76,6 +81,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
+		w.Queues, w.JobSlugs, w.SlotsTotal,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)
@@ -294,6 +300,9 @@ func (q *Queries) RecoverStaleWorkerTasksExcept(ctx context.Context, cutoff time
 // node, and may have sent its result to the dead process, so it would never send it again and
 // nothing else would move the run. The lease proves the process is gone; the half is the worker's
 // time to reconnect and report the result itself.
+//
+// A task an engine in another process waits for is only of the second kind: that engine sees the
+// worker's lease end and moves the run itself.
 func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []ActiveWorkerRef) (LostWorkerTasks, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecoverStaleWorkerTasks")
 	defer span.End()
@@ -305,7 +314,8 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 	JOIN workers w ON w.id = wt.worker_id AND w.project_id = wt.project_id
 	WHERE wt.status IN ('assigned', 'accepted')
 	  AND ((
-	    w.last_seen_at < $1
+	    wt.engine_id IS NULL
+	    AND w.last_seen_at < $1
 	    AND (w.stream_lease_expires_at IS NULL OR w.stream_lease_expires_at < now())
 	    AND NOT EXISTS (
 	      SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS active(id, project_id)
@@ -386,6 +396,11 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 		t.Attempt = 1
 	}
 
+	call, err := encodeWorkerCall(t.Call)
+	if err != nil {
+		return fmt.Errorf("create worker task: %w", err)
+	}
+
 	tag, err := q.db.Exec(ctx,
 		`WITH sent AS (
 			UPDATE run_attempts a SET target = COALESCE(a.target, '`+string(CallWorker)+`:' || a.claim_generation)
@@ -393,11 +408,14 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 			WHERE r.id = $3::uuid AND r.state = 'running'
 			  AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
 		 )
-		 INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at, environment_id)
+		 INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at, environment_id,
+		                           gateway_id, engine_id, call, delivered_at)
 		 SELECT $1::uuid, $2::text, $3::uuid, $4::uuid, $5::int, $6::text, NOW(),
-		        (SELECT environment_id FROM runs WHERE id = $3::uuid)
+		        (SELECT environment_id FROM runs WHERE id = $3::uuid),
+		        NULLIF($7::text, ''), NULLIF($8::text, ''), $9::jsonb, CASE WHEN $10::boolean THEN NOW() END
 		 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE id = $3::uuid AND state = 'canceled')`,
 		t.ID, t.WorkerID, t.RunID, t.ProjectID, t.Attempt, string(t.Status),
+		t.GatewayID, t.EngineID, call, t.Delivered,
 	)
 	if err != nil {
 		return fmt.Errorf("create worker task: %w", err)
@@ -536,6 +554,9 @@ var workerTaskFinalizingLease = 5 * time.Minute
 // and its lease starts over. A claimant that outlives its lease finalizes a task another node
 // also claimed; finalizing a run twice is a move from a state the run has left, which is refused.
 //
+// Only a result of the run's current attempt is claimed. An earlier attempt was given up, and its
+// answer must not end the one that replaced it (specs/gatewayroute).
+//
 // Sweeps on several nodes may pick the same tasks without a lock. Each locks
 // its picks in id order, checks them again once the lock is held, and moves
 // only the ones still waiting to finalizing (specs/rowclaim). The update adds
@@ -559,6 +580,7 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 			  AND wt.result_received_at IS NOT NULL
 			  AND wt.result_received_at < $2
 			  AND jr.state = 'running'
+			  AND jr.attempt = wt.attempt
 			  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < $5))
 			ORDER BY wt.result_received_at ASC
 			LIMIT $3
@@ -825,7 +847,8 @@ func (q *Queries) RequeueOpenWorkerTask(ctx context.Context, workerID, projectID
 }
 
 // requeueOpenWorkerTasks requeues every open assignment of the worker, or only
-// taskID when it is set.
+// taskID when it is set. It leaves the ones an engine in another process waits for, which moves
+// their runs itself.
 func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string) (LostWorkerTasks, error) {
 	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueOpenWorkerTasks")
@@ -837,6 +860,7 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 	WHERE worker_id = $1
 	  AND project_id = $2
 	  AND status IN ('assigned', 'accepted')
+	  AND engine_id IS NULL
 	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)`, "$3")
 
 	var lost LostWorkerTasks

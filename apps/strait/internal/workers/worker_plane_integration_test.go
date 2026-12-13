@@ -149,7 +149,7 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		sweepOnce(ctx, NewConnectionRegistry(), q, timeout, nil, nil)
+		sweepOnce(ctx, NewConnectionRegistry(), q, timeout, nil)
 
 		assert.Equal(t, "active", workerRowStatus(t, ctx, env, inProject, inWorker), "29 s of silence is inside the 30 s window")
 		assert.Equal(t, domain.WorkerTaskStatusAssigned, domain.WorkerTaskStatus(workerTaskRowStatus(t, ctx, env, inTask)))
@@ -176,7 +176,7 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 		chatty.send(heartbeatMessage())
 		time.Sleep(20 * time.Millisecond)
 
-		sweepOnce(ctx, svc.registry, q, window, nil, nil)
+		sweepOnce(ctx, svc.registry, q, window, nil)
 
 		err := silent.requireEnds(t, 3*time.Second)
 		require.ErrorIs(t, err, errWorkerHeartbeatTimeout)
@@ -206,7 +206,7 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 		// stream's worker is stale.
 		_, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() WHERE id = $1 AND project_id = $2`, otherWorker, projectID)
 		require.NoError(t, err)
-		sweepOnce(ctx, svc.registry, q, window, nil, nil)
+		sweepOnce(ctx, svc.registry, q, window, nil)
 
 		require.ErrorIs(t, idle.requireEnds(t, 3*time.Second), errWorkerHeartbeatTimeout)
 		_, _, ok = reserveWorker(svc.registry, keyProject, "default", "")

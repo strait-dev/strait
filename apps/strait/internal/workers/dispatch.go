@@ -7,14 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
-	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -41,6 +38,9 @@ type WorkerDispatcher struct {
 	lostStreamGrace time.Duration
 	// readyRunQueue re-announces a run this dispatcher requeues. Optional.
 	readyRunQueue ReadyRunEnqueuer
+	// recorder writes the task rows of runs dispatched together in one statement. Without one,
+	// each row has its own.
+	recorder *taskRecorder
 }
 
 // defaultCancelEnqueueTimeout is how long a cancel waits for room in a full
@@ -125,6 +125,7 @@ func NewWorkerDispatcher(
 		queries:        queries,
 		jwtSigningKey:  jwtSigningKey,
 		resultChannels: resultChannels,
+		recorder:       newTaskRecorder(queries),
 	}
 }
 
@@ -325,12 +326,12 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	// Atomic pick + slot reservation under the registry write lock. Without
 	// this, N concurrent dispatchers can all see SlotsAvailable=1 on the
 	// same worker, all decrement, and oversubscribe a single-slot worker.
-	reserved, ok := d.registry.reserveStreamForQueue(run.ProjectID, job.Queue, job.EnvironmentID)
+	reserved, err := d.registry.reserveStream(run.ProjectID, job.Queue, job.EnvironmentID, job.Slug)
 	workerID, sendCh, handoff := reserved.workerID, reserved.sendCh, reserved.handoff
 	trace.WorkerID = workerID
-	if !ok {
+	if err != nil {
 		trace.Decision = "no_worker"
-		return nil, ErrNoWorkerAvailable
+		return nil, err
 	}
 	trace.Decision = "worker_reserved"
 	if sendCh == nil {
@@ -354,8 +355,10 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		ProjectID: run.ProjectID,
 		Attempt:   attempt,
 		Status:    domain.WorkerTaskStatusAssigned,
+		// The stream ends in this process, so the row is written claimed and no gateway looks at it.
+		Delivered: true,
 	}
-	if err := d.queries.CreateWorkerTask(ctx, task); err != nil {
+	if err := d.recordTask(ctx, task); err != nil {
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
 		trace.TaskID = task.ID
 		trace.Result = "task_record_failed"
@@ -575,8 +578,7 @@ const (
 // the run timeout. It is rounded up and is never zero.
 func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) int32 {
 	timeout := time.Duration(cmp.Or(run.TimeoutSecsOverride, job.TimeoutSecs)) * time.Second
-	left := run.AttemptDeadline(now, timeout).Sub(now)
-	return int32(min(max(math.Ceil(left.Seconds()), 1), math.MaxInt32))
+	return wholeSeconds(run.AttemptDeadline(now, timeout).Sub(now))
 }
 
 // taskResult is what the worker answered for one assignment. A success whose
@@ -615,6 +617,14 @@ func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, result *worke
 		return fmt.Errorf("worker dispatch: unsupported terminal worker task status %q", status)
 	}
 	return d.queries.UpdateWorkerTaskStatus(ctx, result.AssignmentID, status)
+}
+
+// recordTask writes the row of a task, together with others when the dispatcher has a recorder.
+func (d *WorkerDispatcher) recordTask(ctx context.Context, task *domain.WorkerTask) error {
+	if d.recorder != nil {
+		return d.recorder.record(ctx, task)
+	}
+	return d.queries.CreateWorkerTask(ctx, task)
 }
 
 func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, taskID, runID string) {
@@ -670,64 +680,31 @@ func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, run
 // withdrawCall takes back what the assignment record says of a call, for an assignment that never
 // reached the worker's stream, so the run is not charged for it.
 func (d *WorkerDispatcher) withdrawCall(ctx context.Context, run *domain.JobRun) {
+	withdrawCall(ctx, d.queries, run)
+}
+
+type callWithdrawer interface {
+	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
+}
+
+func withdrawCall(ctx context.Context, queries callWithdrawer, run *domain.JobRun) {
 	scope, err := store.NewProjectScope(run.ProjectID)
 	if err == nil {
-		err = d.queries.WithdrawCall(context.WithoutCancel(ctx), scope, run.ID, run.ClaimGeneration, store.CallWorker)
+		err = queries.WithdrawCall(context.WithoutCancel(ctx), scope, run.ID, run.ClaimGeneration, store.CallWorker)
 	}
 	if err != nil {
 		slog.Warn("worker dispatch: failed to withdraw a call that was not sent", "run_id", run.ID, fieldError, err)
 	}
 }
 
-// buildAssignment constructs a TaskAssignment for the given run and job,
-// including JWT run-token and HMAC signature (matching the HTTP dispatch path).
+// buildAssignment is the message that gives a run to a worker of this process.
 func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, assignmentID string) (*workerv1.TaskAssignment, error) {
-	attempt := run.Attempt
-	if attempt <= 0 {
-		attempt = 1
-	}
-	a := &workerv1.TaskAssignment{
-		RunId:        run.ID,
-		JobSlug:      job.Slug,
-		Queue:        job.Queue,
-		PayloadJson:  run.Payload,
-		TimeoutSecs:  assignmentTimeoutSecs(run, job, time.Now()),
-		AssignmentId: assignmentID,
-		Attempt:      int32(attempt),
-	}
-
-	// JWT run-token so the worker SDK can authenticate callbacks. A task is
-	// never assigned without one.
-	if d.jwtSigningKey == "" {
-		return nil, errNoRunTokenKey
-	}
-	signed, err := straitcrypto.SignRunToken(d.jwtSigningKey, straitcrypto.RunTokenClaims{
-		Attempt:      attempt,
-		Claim:        run.ClaimGeneration,
-		AssignmentID: assignmentID,
-		Subject:      run.ID,
-	}, domain.RunTokenExpiry(run, job.TimeoutSecs, time.Now()))
-	if err != nil {
-		// Do not dispatch a worker task with an empty run token: every SDK
-		// callback would 401 and the run would hang in executing. Fail the
-		// assignment so dispatch surfaces the error instead of swallowing it.
-		return nil, err
-	}
-	a.RunTokenJwt = signed
-
-	// The assignment is signed like an HTTP call: over the timestamp, the run
-	// ID, and the payload.
-	if job.EndpointSigningSecret != "" {
-		signingSecret, err := straitcrypto.DecryptField(d.secretDecryptor, job.EndpointSigningSecret)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt endpoint signing secret: %w", err)
-		}
-		ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
-		a.HmacTimestamp = ts
-		a.HmacSignature = straitcrypto.SignRequest([]byte(signingSecret), ts, run.ID, run.Payload)
-	}
-
-	return a, nil
+	now := time.Now()
+	signer := assignmentSigner{jwtSigningKey: d.jwtSigningKey, decryptor: d.secretDecryptor}
+	return signer.assignment(store.GatewayTask{
+		ID: assignmentID, RunID: run.ID, ProjectID: run.ProjectID, Attempt: max(run.Attempt, 1),
+		Call: callOf(run, job, "", now), Payload: run.Payload, SigningSecret: job.EndpointSigningSecret,
+	}, now)
 }
 
 func isTerminalWorkerTaskCompletionStatus(status domain.WorkerTaskStatus) bool {

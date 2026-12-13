@@ -9,7 +9,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
-	"strait/internal/workers"
 )
 
 // ExecutorStore is the subset of store operations needed by Executor.
@@ -96,14 +95,12 @@ type WorkflowCallback interface {
 
 // WorkerRunDispatcher is the worker plane as the executor uses it: dispatch
 // sends the run, and the executor closes the assignment once the run holds the
-// result. Injected via ExecutorConfig.WorkerDispatcher; grpc.WorkerDispatcher
-// satisfies it.
+// result. cmd/strait injects it through ExecutorConfig.WorkerDispatcher:
+// workers.WorkerDispatcher or workers.Sender.
 type WorkerRunDispatcher interface {
 	dispatch.Workers
 	CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error
 }
-
-var _ WorkerRunDispatcher = (*workers.WorkerDispatcher)(nil)
 
 type SecretDecryptor interface {
 	Decrypt(ciphertext []byte) ([]byte, error)

@@ -480,7 +480,7 @@ func TestIntegration_AResultBeforeTheFinalizerIsWired(t *testing.T) {
 			require.Equal(t, domain.WorkerTaskStatusResultReceived, task.Status)
 
 			finalizer := &storeRunFinalizer{q: q}
-			recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(time.Second))
+			RecoverLateResults(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(time.Second))
 
 			run, err = q.GetRun(ctx, runID)
 			require.NoError(t, err)

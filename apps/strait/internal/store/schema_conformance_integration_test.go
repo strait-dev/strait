@@ -110,6 +110,10 @@ var schemaTextReferences = map[string]bool{
 	"tag_policies.user_id":                       true,
 	"workflow_simulations.user_id":               true,
 	"worker_tasks.worker_id":                     true,
+	// Names of processes, not rows.
+	"worker_tasks.engine_id":  true,
+	"worker_tasks.gateway_id": true,
+	"workers.gateway_id":      true,
 }
 
 func TestSchemaConformance(t *testing.T) {
