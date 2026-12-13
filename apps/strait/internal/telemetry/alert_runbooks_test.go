@@ -24,7 +24,7 @@ var (
 
 // alertRule is what the checks below read of an alert of either rule file.
 type alertRule struct {
-	expr, runbook string
+	expr, after, runbook string
 }
 
 // TestAlertRules checks what an operator meets when an alert fires: an expression
@@ -56,6 +56,20 @@ func TestAlertRules(t *testing.T) {
 			assert.Empty(t, runbookProblem(name, alert.runbook, pages), name)
 		}
 		assert.Positive(t, linked)
+	})
+
+	// An audit entry that was dropped is lost for good, so one is enough. The first one of a process creates
+	// its series, and increase() sees no change in a series that starts at 1.
+	t.Run("OBS-107 one lost audit entry alerts at once and opens the page about lost entries", func(t *testing.T) {
+		t.Parallel()
+		const metric = "strait_audit_events_dropped_total"
+		alert, ok := alerts["StraitAuditEventsLost"]
+		require.True(t, ok)
+		expr := strings.Join(strings.Fields(alert.expr), " ")
+		assert.Contains(t, expr, "increase("+metric+"[15m]) > 0")
+		assert.Contains(t, expr, "or ("+metric+" > 0 unless "+metric+" offset 15m)")
+		assert.Equal(t, "0m", alert.after)
+		assert.Equal(t, docsSite+"operations/crash-data-loss", alert.runbook)
 	})
 
 	t.Run("OBS-102 every alert an operations page names exists and links to a runbook", func(t *testing.T) {
@@ -178,7 +192,7 @@ func loadAlertRules(t *testing.T) (alerts map[string]alertRule, records map[stri
 		for _, group := range doc.Groups {
 			for _, rule := range group.Rules {
 				if rule.Alert != "" {
-					alerts[rule.Alert] = alertRule{expr: rule.Expr, runbook: rule.Annotations["runbook_url"]}
+					alerts[rule.Alert] = alertRule{expr: rule.Expr, after: rule.For, runbook: rule.Annotations["runbook_url"]}
 				} else {
 					records[rule.Record] = rule.Expr
 				}
