@@ -18,7 +18,7 @@ import (
 func TestWorkerSentryScopeAttachesDispatchRequestContext(t *testing.T) {
 	t.Parallel()
 
-	exec := &Executor{mode: "worker", defaultRegion: "iad", version: "test-version"}
+	exec := &Executor{mode: "engine", defaultRegion: "iad", version: "test-version"}
 	run := &domain.JobRun{
 		ID:          "run-1",
 		JobID:       "job-1",
@@ -44,7 +44,7 @@ func TestWorkerSentryScopeAttachesDispatchRequestContext(t *testing.T) {
 
 	wantTags := map[string]string{
 		string(telemetry.TagSubsystem): "worker",
-		string(telemetry.TagMode):      "worker",
+		string(telemetry.TagMode):      "engine",
 		string(telemetry.TagRegion):    "iad",
 		string(telemetry.TagVersion):   "test-version",
 		string(telemetry.TagRunID):     "run-1",
@@ -93,7 +93,7 @@ func TestWorkerSentryCaptureContract(t *testing.T) {
 		"status_code":   503,
 	})
 
-	exec := &Executor{mode: "worker", defaultRegion: "iad", version: "test-version"}
+	exec := &Executor{mode: "engine", defaultRegion: "iad", version: "test-version"}
 	run := &domain.JobRun{
 		ID:          "run-1",
 		JobID:       "job-1",
@@ -128,7 +128,7 @@ func TestWorkerSentryCaptureContract(t *testing.T) {
 
 	wantTags := map[string]string{
 		string(telemetry.TagSubsystem): "worker",
-		string(telemetry.TagMode):      "worker",
+		string(telemetry.TagMode):      "engine",
 		string(telemetry.TagRegion):    "iad",
 		string(telemetry.TagVersion):   "test-version",
 		string(telemetry.TagRunID):     "run-1",

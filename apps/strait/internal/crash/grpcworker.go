@@ -32,7 +32,7 @@ func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return append([]ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine", Mode: ModeEngine}}, gateways...), addrs, nil
+	return append([]ProcessSpec{{Name: apiName, Mode: ModeAPI}, {Name: "engine", Mode: ModeEngine}}, gateways...), addrs, nil
 }
 
 // InProcessGateways returns n all processes, named gateway-1 to gateway-n, that

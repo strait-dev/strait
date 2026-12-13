@@ -51,7 +51,7 @@ const relayStaleFenceLog = "relay fence is stale"
 // and two engine processes whose relays elect one leader.
 func RelayProcesses(relayEnv map[string]string) []ProcessSpec {
 	return []ProcessSpec{
-		{Name: "api", Mode: ModeAPI},
+		{Name: apiName, Mode: ModeAPI},
 		{Name: "relay-a", Mode: ModeEngine, Env: relayEnv},
 		{Name: "relay-b", Mode: ModeEngine, Env: relayEnv},
 	}

@@ -137,10 +137,13 @@ func (c Config) dependencies(ctx context.Context, migrations string) (*testutil.
 	return &testutil.TestEnv{DB: c.postgres, Redis: redis}, nil
 }
 
+// apiName is the name of the API process in every split stack.
+const apiName = "api"
+
 // DefaultProcesses is one API process and two engine processes.
 func DefaultProcesses() []ProcessSpec {
 	return []ProcessSpec{
-		{Name: "api", Mode: ModeAPI},
+		{Name: apiName, Mode: ModeAPI},
 		{Name: "engine-1", Mode: ModeEngine},
 		{Name: "engine-2", Mode: ModeEngine},
 	}

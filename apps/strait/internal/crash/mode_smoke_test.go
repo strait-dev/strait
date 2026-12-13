@@ -94,7 +94,7 @@ func TestModeSmoke(t *testing.T) {
 			p := s.Process(name)
 			env := maps.Clone(p.baseEnv)
 			maps.Copy(env, map[string]string{"MODE": string(p.spec.Mode), "PORT": portOf(t, p), "OPS_PORT": portOf(t, p)})
-			cmd := exec.CommandContext(ctx, p.binary, "health", "--quiet") //nolint:gosec // the harness runs the binary it built
+			cmd := exec.CommandContext(ctx, p.binary, "health", "--quiet")
 			cmd.Env = os.Environ()
 			for k, v := range env {
 				cmd.Env = append(cmd.Env, k+"="+v)
@@ -105,7 +105,7 @@ func TestModeSmoke(t *testing.T) {
 	})
 
 	t.Run("WRK-217 the renamed worker mode is refused and names engine", func(t *testing.T) {
-		cmd := exec.CommandContext(ctx, s.Process("api").binary, "serve", "--mode", "worker") //nolint:gosec // the harness runs the binary it built
+		cmd := exec.CommandContext(ctx, s.Process("api").binary, "serve", "--mode", "worker")
 		cmd.Env = os.Environ()
 		for k, v := range s.Process("api").baseEnv {
 			cmd.Env = append(cmd.Env, k+"="+v)
