@@ -4,6 +4,7 @@ package pubsub_test
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,12 +31,19 @@ func TestEVT353_ABackgroundBatchOutlivesAShortRedisStall(t *testing.T) {
 	t.Cleanup(func() { _ = control.Close() })
 
 	const channel = "test:background-stall"
-	sub, err := pub.Subscribe(t.Context(), channel)
-	require.NoError(t, err)
+	// A subscription of the publisher keeps a few hundred messages and drops the rest. This one has room
+	// for both batches, so a message that is missing was never published.
+	sub := control.Subscribe(t.Context(), channel)
 	defer sub.Close()
-	messages := make([]pubsub.PubSubMessage, batchSize)
-	for i := range messages {
-		messages[i] = pubsub.PubSubMessage{Channel: channel, Data: []byte(strconv.Itoa(i))}
+	_, err := sub.Receive(t.Context())
+	require.NoError(t, err)
+	arrived := sub.Channel(redis.WithChannelSize(2 * batchSize))
+	batch := func(name string) []pubsub.PubSubMessage {
+		messages := make([]pubsub.PubSubMessage, batchSize)
+		for i := range messages {
+			messages[i] = pubsub.PubSubMessage{Channel: channel, Data: []byte(name + strconv.Itoa(i))}
+		}
+		return messages
 	}
 	// An open connection, so that the stall meets the batch and not a handshake.
 	require.NoError(t, pub.Ping(t.Context()))
@@ -44,17 +52,20 @@ func TestEVT353_ABackgroundBatchOutlivesAShortRedisStall(t *testing.T) {
 		require.NoError(t, control.Do(t.Context(), "CLIENT", "PAUSE", stall.Milliseconds(), "ALL").Err())
 	}
 	pause()
-	require.Error(t, pub.PublishBatch(t.Context(), messages), "a request does not wait for the stall")
+	require.Error(t, pub.PublishBatch(t.Context(), batch("request ")), "a request does not wait for the stall")
 	require.NoError(t, control.Ping(t.Context()).Err())
 
 	pause()
-	require.NoError(t, pub.PublishBatch(pubsub.InBackground(t.Context()), messages))
+	require.NoError(t, pub.PublishBatch(pubsub.InBackground(t.Context()), batch("background ")))
 
 	received := 0
 	for received < batchSize {
 		select {
-		case <-sub.Ch:
-			received++
+		case message := <-arrived:
+			// Redis can still run what the request gave up on.
+			if strings.HasPrefix(message.Payload, "background ") {
+				received++
+			}
 		case <-time.After(5 * time.Second):
 			assert.Equal(t, batchSize, received)
 			return
