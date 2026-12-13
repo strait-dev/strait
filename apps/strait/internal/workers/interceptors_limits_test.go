@@ -183,7 +183,7 @@ func TestStreamConnectionRefusal(t *testing.T) {
 		assert.Equal(t, codes.ResourceExhausted, status.Code(err))
 		refusal := refusalOf(t, err)
 		assert.Equal(t, workerv1.ErrorCode_ERROR_CODE_QUOTA_EXCEEDED, refusal.GetCode())
-		assert.EqualValues(t, 30_000, refusal.GetRetryAfterMs())
+		assert.EqualValues(t, 10_000, refusal.GetRetryAfterMs())
 		assert.Equal(t, []string{"100"}, trailer.Get("x-ratelimit-limit"))
 		assert.Equal(t, []string{"0"}, trailer.Get("x-ratelimit-remaining"))
 		assert.Equal(t, []string{"10"}, trailer.Get("retry-after"))
