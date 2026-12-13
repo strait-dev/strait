@@ -510,8 +510,9 @@ func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir st
 			if round > roundsFor(a.Name, plan.Rounds, plan.Single) {
 				continue
 			}
-			for _, config := range wanted {
-				config = strings.TrimSpace(config)
+			for i := range wanted {
+				// The order turns from round to round, so no configuration always runs first.
+				config := strings.TrimSpace(wanted[(i+round-1)%len(wanted)])
 				if config == "pool200" && !a.Tuned {
 					continue
 				}

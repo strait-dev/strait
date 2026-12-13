@@ -599,6 +599,42 @@ func (e *env) startStages(ctx context.Context, samples []sample) map[string][]ti
 	return stages
 }
 
+// workerStages splits the time from the claim of a worker-mode run to its assignment on a worker's
+// stream. The whole is comparable between an all process and split ones. Of the two parts, the first is
+// the engine's choice of a worker and the write of the task row, and the second is the way to the
+// stream, which crosses to the gateway in a split deployment.
+func (e *env) workerStages(ctx context.Context, samples []sample, obs seen) map[string][]time.Duration {
+	if e.runsConn == nil || e.runsTable != "runs" || len(samples) == 0 {
+		return nil
+	}
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	rows, err := e.runsConn.Query(ctx, statementMarker+` SELECT r.id::text, r.queued_at, r.started_at, t.assigned_at
+		FROM runs r JOIN LATERAL (SELECT assigned_at FROM worker_tasks WHERE run_id = r.id ORDER BY id LIMIT 1) t ON true
+		WHERE r.id = ANY($1::uuid[]) AND r.attempt = 1 AND r.queued_at IS NOT NULL AND r.started_at IS NOT NULL`, runIDs(samples))
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	stages := map[string][]time.Duration{}
+	for rows.Next() {
+		var id string
+		var queued, claimed, written time.Time
+		if err := rows.Scan(&id, &queued, &claimed, &written); err != nil {
+			return nil
+		}
+		received, ok := obs.startOf(id)
+		if !ok {
+			continue
+		}
+		stages["stage_queued_to_claimed"] = append(stages["stage_queued_to_claimed"], claimed.Sub(queued))
+		stages["stage_claimed_to_task_row"] = append(stages["stage_claimed_to_task_row"], written.Sub(claimed))
+		stages["stage_task_row_to_stream"] = append(stages["stage_task_row_to_stream"], received.Sub(written))
+		stages["stage_claimed_to_stream"] = append(stages["stage_claimed_to_stream"], received.Sub(claimed))
+	}
+	return stages
+}
+
 func (e *env) stop(ctx context.Context) {
 	if e.health != nil {
 		e.health.cancel()

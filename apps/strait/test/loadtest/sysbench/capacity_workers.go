@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
+	"strait/internal/domain"
 	"strait/internal/workers/proto/workerv1"
 	"strait/internal/workers/protocol"
 )
@@ -62,6 +63,16 @@ func (w *workerPool) startOf(id string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return v.(time.Time), true
+}
+
+// rawRunID is the UUID behind the prefixed run id of an assignment, which is the id the HTTP API
+// returns. A server of an earlier version sends the UUID itself.
+func rawRunID(sent string) string {
+	id, err := domain.ParseID(domain.IDPrefixRun, sent)
+	if err != nil {
+		return sent
+	}
+	return id.String()
 }
 
 func (w *workerPool) close() {
@@ -157,7 +168,7 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 			if a == nil {
 				continue
 			}
-			w.started.LoadOrStore(a.GetRunId(), time.Now())
+			w.started.LoadOrStore(rawRunID(a.GetRunId()), time.Now())
 			send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
 				RunId: a.GetRunId(), Status: "success", OutputJson: []byte(`{"ok":true}`), DurationMs: 1,
 				AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(),
