@@ -157,12 +157,12 @@ func TestPgQueTurns_ALookTakesOnlyRunsThatCanStart(t *testing.T) {
 func TestLookAheadUsesItsIndexesWhenPlannedOnASmallDatabase(t *testing.T) {
 	f := newSliceFixture(t)
 	for _, tc := range []struct{ name, change string }{
-		{"DB-160 tables that were never analyzed", `SELECT 1`},
-		{"DB-160 tables analyzed while they are empty", `TRUNCATE runs, run_parked CASCADE`},
-		{"DB-160 tables analyzed while they hold a few rows", `
+		{"DB-162 tables that were never analyzed", `SELECT 1`},
+		{"DB-162 tables analyzed while they are empty", `TRUNCATE runs, run_parked CASCADE`},
+		{"DB-162 tables analyzed while they hold a few rows", `
 			INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation, priority, run_created_at, queue_name, payload, released_at)
 			SELECT id, project_id, definition_id, '', ready_generation, priority, created_at, 'queue', '{}', now() FROM runs LIMIT 20`},
-		{"DB-160 tables analyzed after their rows were deleted", `DELETE FROM runs`},
+		{"DB-162 tables analyzed after their rows were deleted", `DELETE FROM runs`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f.enqueue(t, f.job, samePriority(runsAtFirstAnalyze, 1)...)
