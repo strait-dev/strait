@@ -193,6 +193,15 @@ func runStateSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) 
 	return nil
 }
 
+// runReleaseSets returns the SET terms of a release before the first start. The run waited for its
+// job dependencies, which takes none of its start window.
+func runReleaseSets(ctx context.Context, id string, to domain.RunStateName) []string {
+	if to != domain.RunStateQueued || !runMustBeUnstarted(ctx, id) {
+		return nil
+	}
+	return []string{"expires_at = " + runWindowFrom("now()")}
+}
+
 // moveRun applies one compare-and-set move. It reports false when the run is not in the state,
 // attempt or claim the caller saw.
 //
@@ -239,10 +248,7 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	if err != nil {
 		return false, err
 	}
-	if to == domain.RunStateQueued && runMustBeUnstarted(ctx, id) {
-		// The run waited for its job dependencies, which takes none of its start window.
-		sets = append(sets, "expires_at = "+runWindowFrom("now()"))
-	}
+	sets = append(sets, runReleaseSets(ctx, id, to)...)
 	with = append(with, "moved AS (\n\tUPDATE runs r SET "+strings.Join(sets, ", ")+
 		"\n\tWHERE "+strings.Join(where, " AND ")+
 		"\n\tRETURNING old.state AS from_state, r.*\n)")
