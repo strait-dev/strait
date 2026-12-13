@@ -357,11 +357,9 @@ func TestValidateRegistration_WRK024_WRK028_WRK029_WRK030(t *testing.T) {
 func TestValidateRegistration_WRK252_TextTheDatabaseRefuses(t *testing.T) {
 	t.Parallel()
 	fields := map[string]func(r *workerv1.WorkerRegistration, text string){
-		"worker_id":   func(r *workerv1.WorkerRegistration, text string) { r.WorkerId = text },
-		"hostname":    func(r *workerv1.WorkerRegistration, text string) { r.Hostname = text },
-		"sdk_version": func(r *workerv1.WorkerRegistration, text string) { r.SdkVersion = text },
-		"queues":      func(r *workerv1.WorkerRegistration, text string) { r.Queues = []string{"default", text} },
-		"job_slugs":   func(r *workerv1.WorkerRegistration, text string) { r.JobSlugs = []string{"job", text} },
+		"worker_id": func(r *workerv1.WorkerRegistration, text string) { r.WorkerId = text },
+		"queues":    func(r *workerv1.WorkerRegistration, text string) { r.Queues = []string{"default", text} },
+		"job_slugs": func(r *workerv1.WorkerRegistration, text string) { r.JobSlugs = []string{"job", text} },
 	}
 	for field, set := range fields {
 		for name, c := range map[string]struct {
@@ -393,5 +391,25 @@ func TestValidateRegistration_WRK252_TextTheDatabaseRefuses(t *testing.T) {
 				require.NotContains(t, detail.GetMessage(), c.text)
 			})
 		}
+	}
+}
+
+func TestCleanRegisteredDescription_WRK252(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{
+		"web-1\n":       "web-1",
+		"a\tb":          "a b",
+		"a\x00b":        "a b",
+		"a\xffb":        "ab",
+		"a\u0085b":      "a b",
+		"Zürich 東京-1":   "Zürich 東京-1",
+		"1.2.3+build.5": "1.2.3+build.5",
+		"":              "",
+	} {
+		reg := &workerv1.WorkerRegistration{WorkerId: "w1", Queues: []string{"default"}, SlotsTotal: 1, Hostname: text, SdkVersion: text}
+		require.NoError(t, validateRegistration(reg), "%q", text)
+		cleanRegisteredDescription(reg)
+		require.Equal(t, want, reg.GetHostname(), "%q", text)
+		require.Equal(t, want, reg.GetSdkVersion(), "%q", text)
 	}
 }

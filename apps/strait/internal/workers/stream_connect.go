@@ -138,6 +138,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	if err := validateRegistration(reg); err != nil {
 		return err
 	}
+	cleanRegisteredDescription(reg)
 	token, issued, err := s.newStreamToken(apiKey, reg.GetWorkerId(), keyCheckedAt)
 	if err != nil {
 		return refusef(workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "the server could not issue a connection token")
@@ -594,7 +595,22 @@ func validateRegisteredDescription(reg *workerv1.WorkerRegistration) error {
 	return nil
 }
 
-// validateRegisteredText refuses text the database does not store, or that breaks the lines it is
+// cleanRegisteredDescription makes the text that only people read storable. It names nothing, so a host
+// name that was read from a file with its line end is no reason to refuse the worker.
+func cleanRegisteredDescription(reg *workerv1.WorkerRegistration) {
+	clean := func(text string) string {
+		return strings.TrimSpace(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, strings.ToValidUTF8(text, "")))
+	}
+	reg.Hostname = clean(reg.GetHostname())
+	reg.SdkVersion = clean(reg.GetSdkVersion())
+}
+
+// validateRegisteredText refuses names the database does not store, or that break the lines they are
 // shown in. The rows of many workers are written in one statement, so a value that fails its statement
 // would fail it for all of them.
 func validateRegisteredText(reg *workerv1.WorkerRegistration) error {
@@ -605,8 +621,6 @@ func validateRegisteredText(reg *workerv1.WorkerRegistration) error {
 		{name: "worker_id", values: []string{reg.GetWorkerId()}},
 		{name: "queues", values: reg.GetQueues()},
 		{name: "job_slugs", values: reg.GetJobSlugs()},
-		{name: "hostname", values: []string{reg.GetHostname()}},
-		{name: "sdk_version", values: []string{reg.GetSdkVersion()}},
 	} {
 		for _, value := range field.values {
 			if !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) {

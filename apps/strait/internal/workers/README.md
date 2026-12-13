@@ -98,8 +98,9 @@ liveness flush write it, and engines offer no call for these slots. `gateway_id`
 delivers for the worker, null when none does. A gateway writes it when it registers a worker, and clears it
 on a disconnect only while it still holds its own name.
 
-The liveness flush writes the rows of all workers of the process, of every project, in one statement. Text a
-worker registers with is checked for control characters first (`validateRegisteredText`), and a statement the
+The liveness flush writes the rows of all workers of the process, of every project, in one statement. The names
+a worker registers with are checked for control characters first (`validateRegisteredText`), its host name and
+SDK version are cleaned of them (`cleanRegisteredDescription`), and a statement the
 database refuses for a value is written again in halves, so that one row never stops the leases of the others.
 
 **Columns of `worker_tasks`.**
