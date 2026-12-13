@@ -38,8 +38,8 @@ var errAuditHeld = errors.New("the database is away; the audit event waits in me
 // errAuditQueueFull is why an event is lost that finds no room in an outage.
 var errAuditQueueFull = errors.New("the database is away and the audit queue is full")
 
-// auditAppender is what the group commit writes through. internal/record is not importable from
-// the gRPC package, and its Append is a call of this method.
+// auditAppender is what the group commit writes through. This package may not import
+// internal/record, and its Append is a call of this method.
 type auditAppender interface {
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 }

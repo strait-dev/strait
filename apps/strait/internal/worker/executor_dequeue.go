@@ -17,13 +17,9 @@ type workerQueueDequeuer interface {
 }
 
 // QueueSnapshotter returns the environment-qualified queues whose workers this
-// executor can send runs to: those connected to this process
-// (workers.ConnectionRegistry), or those of every gateway (workers.LiveWorkers).
+// executor can send runs to: those connected to this process or to any gateway
+// (workers.LocalFirst), or those of every gateway (workers.LiveWorkers).
 type QueueSnapshotter interface {
-	SnapshotWorkerQueues() []domain.WorkerQueueRef
-}
-
-type workerQueueAvailabilitySnapshotter interface {
 	SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability
 }
 
@@ -74,16 +70,9 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 	if e.queueSnapshotter == nil {
 		return -1
 	}
-	workerLimit := claimed.remaining()
-	var workerQueues []domain.WorkerQueueRef
-	if snapshotter, ok := e.queueSnapshotter.(workerQueueAvailabilitySnapshotter); ok {
-		availability := snapshotter.SnapshotWorkerQueueAvailability()
-		workerQueues = availability.Queues
-		workerLimit = min(workerLimit, availability.SlotsAvailable)
-	} else {
-		workerQueues = e.queueSnapshotter.SnapshotWorkerQueues()
-	}
-	workerQueues = e.partitionWorkerQueues(workerQueues)
+	availability := e.queueSnapshotter.SnapshotWorkerQueueAvailability()
+	workerLimit := min(claimed.remaining(), availability.SlotsAvailable)
+	workerQueues := e.partitionWorkerQueues(availability.Queues)
 	if len(workerQueues) == 0 {
 		return 0
 	}

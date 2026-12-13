@@ -24,11 +24,6 @@ func NewLocalFirst(registry *ConnectionRegistry, local *WorkerDispatcher, live *
 	return &LocalFirst{registry: registry, local: local, live: live, remote: remote}
 }
 
-// SnapshotWorkerQueues returns the queues of SnapshotWorkerQueueAvailability.
-func (l *LocalFirst) SnapshotWorkerQueues() []domain.WorkerQueueRef {
-	return l.SnapshotWorkerQueueAvailability().Queues
-}
-
 // SnapshotWorkerQueueAvailability returns the queues a worker of this process or of a gateway serves.
 func (l *LocalFirst) SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability {
 	here, elsewhere := l.registry.SnapshotWorkerQueueAvailability(), l.live.SnapshotWorkerQueueAvailability()

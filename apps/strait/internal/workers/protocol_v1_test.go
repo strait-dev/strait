@@ -40,7 +40,7 @@ func TestProtocolV1(t *testing.T) {
 			kind := workerMessageKindOf(msg)
 			assert.NotEqual(t, workerMessageUnknown, kind, "%s would be refused as an unknown message", cases.Get(i).Name())
 			assert.False(t, seen[kind], "%s shares kind %s", cases.Get(i).Name(), kind)
-			assert.Contains(t, workerMessageRules[workerStreamRegistered], kind)
+			assert.Contains(t, workerMessageRules, kind)
 			seen[kind] = true
 		}
 	})
@@ -58,7 +58,7 @@ func TestProtocolV1(t *testing.T) {
 		streamErr := make(chan error, 2)
 		var wg conc.WaitGroup
 		svc := &workerService{registry: registry}
-		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj")
+		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
 		for range 3 * maxMalformedMessagesPerWindow {
 			for _, msg := range unhandledMessages() {
 				stream.recvCh <- msg

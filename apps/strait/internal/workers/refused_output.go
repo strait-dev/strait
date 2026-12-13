@@ -9,18 +9,10 @@ import (
 	"strait/internal/workers/protocol"
 )
 
-// reportedOutput is what a worker says a call returned, in a result or in its registration.
-type reportedOutput interface {
-	GetRunId() string
-	GetAssignmentId() string
-	GetOutputJson() []byte
-	GetOutputRef() *workerv1.ValueRef
-}
-
 // refuseOutput returns why the server does not take the output of a call that succeeded, or nil. The
 // same call would return the same output again, so a refused one ends the run for good, with the text
 // of the refusal. message is the message or field that holds the output.
-func refuseOutput(message string, r reportedOutput) *workerv1.ErrorDetail {
+func refuseOutput(message string, r *workerv1.TaskResult) *workerv1.ErrorDetail {
 	refusal := &workerv1.ErrorDetail{RunId: publicRunID(r.GetRunId()), AssignmentId: r.GetAssignmentId()}
 	switch {
 	case r.GetOutputRef() != nil:
@@ -41,8 +33,8 @@ func refuseOutput(message string, r reportedOutput) *workerv1.ErrorDetail {
 // refuseResultOutput makes a result whose output is refused a permanent failure, and returns the
 // refusal for the worker. The output of a failed call is never read, so one that is too large is only
 // dropped.
-func refuseResultOutput(tr *workerv1.TaskResult) *workerv1.ErrorDetail {
-	refusal := refuseOutput("task_result", tr)
+func refuseResultOutput(message string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
+	refusal := refuseOutput(message, tr)
 	if refusal == nil {
 		return nil
 	}
@@ -51,20 +43,6 @@ func refuseResultOutput(tr *workerv1.TaskResult) *workerv1.ErrorDetail {
 		return nil
 	}
 	tr.Status, tr.ErrorMessage = workertask.StatusRefused, refusal.GetMessage()
-	return refusal
-}
-
-// refuseReportedOutput is refuseResultOutput for a call the worker reports when it registers.
-func refuseReportedOutput(t *workerv1.InFlightTask) *workerv1.ErrorDetail {
-	refusal := refuseOutput("registration.in_flight_tasks", t)
-	if refusal == nil {
-		return nil
-	}
-	t.OutputJson, t.OutputRef = nil, nil
-	if !taskResultStatusRequiresJSONOutput(t.GetStatus()) {
-		return nil
-	}
-	t.Status, t.ErrorMessage = workertask.StatusRefused, refusal.GetMessage()
 	return refusal
 }
 

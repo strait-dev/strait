@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ import (
 type noWorkerAvailableDispatcher struct{ closesNothing }
 
 func (noWorkerAvailableDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (*workertask.Result, error) {
-	return nil, errors.Join(errors.New("dispatcher unavailable"), workers.ErrNoWorkerAvailable)
+	return nil, errors.Join(errors.New("dispatcher unavailable"), workers.ErrNoWorkerForQueue)
 }
 
 // closesNothing is for fakes with no worker task to close.
@@ -37,8 +38,8 @@ type staticQueueSnapshotter struct {
 	queues []domain.WorkerQueueRef
 }
 
-func (s staticQueueSnapshotter) SnapshotWorkerQueues() []domain.WorkerQueueRef {
-	return s.queues
+func (s staticQueueSnapshotter) SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability {
+	return domain.WorkerQueueAvailability{Queues: s.queues, SlotsAvailable: math.MaxInt32}
 }
 
 type successfulWorkerDispatcher struct {

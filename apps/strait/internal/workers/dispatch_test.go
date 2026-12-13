@@ -656,7 +656,7 @@ func TestIsTerminalWorkerTaskCompletionStatus_PROTO022(t *testing.T) {
 	}
 }
 
-// TestWorkerDispatch_NoWorkerAvailable verifies ErrNoWorkerAvailable when registry is empty.
+// TestWorkerDispatch_NoWorkerAvailable verifies ErrNoWorkerForQueue when registry is empty.
 func TestWorkerDispatch_NoWorkerAvailable(t *testing.T) {
 	t.Parallel()
 	registry := NewConnectionRegistry()
@@ -676,7 +676,7 @@ func TestWorkerDispatch_NoWorkerAvailable(t *testing.T) {
 
 	_, err := d.WorkerDispatch(context.Background(), run, job)
 	assert.ErrorIs(t,
-		err, ErrNoWorkerAvailable)
+		err, ErrNoWorkerForQueue)
 }
 
 // TestWorkerDispatch_NilSendCh verifies that a nil SendCh is handled gracefully before
@@ -706,7 +706,7 @@ func TestWorkerDispatch_NilSendCh(t *testing.T) {
 
 	_, err := d.WorkerDispatch(context.Background(), run, job)
 	require.ErrorIs(t,
-		err, ErrNoWorkerAvailable)
+		err, ErrNoWorkerForQueue)
 
 	// Slots must NOT be decremented because the guard fires before a slot is taken.
 	snap := registry.Snapshot()

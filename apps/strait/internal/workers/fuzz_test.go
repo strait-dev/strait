@@ -85,7 +85,7 @@ func FuzzQueueName(f *testing.F) {
 
 		// Must not panic.
 		_, _ = pickWorker(r, "proj-a", queueName)
-		queues := r.SnapshotWorkerQueues()
+		queues := r.SnapshotWorkerQueueAvailability().Queues
 		_ = queues
 	})
 }

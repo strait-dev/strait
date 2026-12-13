@@ -166,11 +166,6 @@ func (l *LiveWorkers) Forget() {
 	l.trustFrom = time.Now()
 }
 
-// SnapshotWorkerQueues returns the queues of SnapshotWorkerQueueAvailability.
-func (l *LiveWorkers) SnapshotWorkerQueues() []domain.WorkerQueueRef {
-	return l.SnapshotWorkerQueueAvailability().Queues
-}
-
 // SnapshotWorkerQueueAvailability returns the queues with a free slot on a live worker and how many
 // slots are free in all, so that the engine never claims a run no live worker can take. A read that
 // fails returns none, and the runs stay queued.

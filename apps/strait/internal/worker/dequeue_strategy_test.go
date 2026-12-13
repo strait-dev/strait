@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -63,16 +64,12 @@ type staticStrategySnapshotter struct {
 	queues []domain.WorkerQueueRef
 }
 
-func (s staticStrategySnapshotter) SnapshotWorkerQueues() []domain.WorkerQueueRef {
-	return s.queues
+func (s staticStrategySnapshotter) SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability {
+	return domain.WorkerQueueAvailability{Queues: s.queues, SlotsAvailable: math.MaxInt32}
 }
 
 type capacityStrategySnapshotter struct {
 	availability domain.WorkerQueueAvailability
-}
-
-func (s capacityStrategySnapshotter) SnapshotWorkerQueues() []domain.WorkerQueueRef {
-	return s.availability.Queues
 }
 
 func (s capacityStrategySnapshotter) SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability {

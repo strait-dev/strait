@@ -307,7 +307,7 @@ func TestAdversarial_SnapshotDuringDrain_WRK064(t *testing.T) {
 	concWG.Go(func() {
 		defer wg.Done()
 		for range 20 {
-			_ = r.SnapshotWorkerQueues()
+			_ = r.SnapshotWorkerQueueAvailability().Queues
 		}
 	})
 

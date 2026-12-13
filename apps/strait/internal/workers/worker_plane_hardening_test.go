@@ -163,7 +163,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		streamErr := make(chan error, 2)
 		var wg conc.WaitGroup
 		svc := &workerService{registry: registry}
-		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj")
+		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
 		// Many repeats: an ignored message never counts toward the abuse limit.
 		for range 3 * maxMalformedMessagesPerWindow {
 			stream.recvCh <- registrationMessage("w1", "hijacked", "other")
@@ -256,7 +256,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		streamErr := make(chan error, 2)
 		var wg conc.WaitGroup
 		svc := &workerService{registry: NewConnectionRegistry()}
-		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj")
+		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
 		for range maxMalformedMessagesPerWindow {
 			stream.recvCh <- &workerv1.WorkerMessage{}
 		}
@@ -551,7 +551,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		var wg conc.WaitGroup
 		// A service with no store: the log line handler dereferences it and panics.
 		svc := &workerService{registry: registry}
-		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "victim", "proj")
+		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "victim", "proj", newWorkerStreamGuard(nil))
 
 		delivered := make(chan struct{})
 		go func() {

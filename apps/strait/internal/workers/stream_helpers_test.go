@@ -322,7 +322,7 @@ func TestStartWorkerRecvLoop(t *testing.T) {
 	var wg conc.WaitGroup
 
 	svc := &workerService{}
-	svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "worker-1", "proj-1")
+	svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "worker-1", "proj-1", newWorkerStreamGuard(nil))
 
 	require.ErrorIs(t, requireLoopErr(t, streamErr), io.EOF)
 	wg.Wait()

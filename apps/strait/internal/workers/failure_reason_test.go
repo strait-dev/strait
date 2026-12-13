@@ -30,10 +30,10 @@ func TestEndedStatus(t *testing.T) {
 	t.Run("PROTO-018 a call the worker reports when it connects keeps its reason, also with a text that cannot be stored", func(t *testing.T) {
 		t.Parallel()
 		report := &workerv1.InFlightTask{RunId: "r", AssignmentId: "a", Attempt: 1, Status: wordFailed, ErrorMessage: "bad\x00text", FailureReason: nonRetryable}
-		report.Status = endedStatus(report.GetStatus(), report.GetFailureReason())
-		failUnstorableTask(report)
 		got, known := inFlightTaskResult(report)
 		require.True(t, known)
+		judgeResult("w", "registration.in_flight_tasks", got)
+		failUnstorable(got)
 		assert.Equal(t, workertask.StatusRefused, got.GetStatus())
 		assert.Equal(t, unstorableWorkerResultError, got.GetErrorMessage())
 	})

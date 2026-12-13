@@ -73,7 +73,7 @@ func TestIntegration_ResultsOfOneStreamDoNotWaitForEachOther(t *testing.T) {
 		var wg conc.WaitGroup
 		svc := fallbackService(f.q)
 		svc.resultWrites = make(chan struct{}, maxExtraResultWrites)
-		svc.startWorkerRecvLoop(streamCtx, f.gate, &wg, f.streamErr, f.stream, workerID, projectID)
+		svc.startWorkerRecvLoop(streamCtx, f.gate, &wg, f.streamErr, f.stream, workerID, projectID, newWorkerStreamGuard(nil))
 		t.Cleanup(func() {
 			cancel()
 			wg.Wait()

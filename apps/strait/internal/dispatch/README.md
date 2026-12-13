@@ -41,8 +41,9 @@ the shape of transport errors, and how the worker plane reports a lost worker.
 
 ## Seams
 
-`Target` is the seam, with two adapters: HTTP and worker. `Workers` is the part of the worker plane `WorkerTarget` uses, with two
-adapters: `workers.WorkerDispatcher` for the streams of this process and `workers.Sender` for those of others.
+`Target` is the seam, with two adapters: HTTP and worker. `Workers` is the part of the worker plane `WorkerTarget` uses, with three
+adapters: `workers.WorkerDispatcher` for the streams of this process, `workers.Sender` for those of
+others, and `workers.LocalFirst`, which prefers the first to the second.
 
 ## Edges
 

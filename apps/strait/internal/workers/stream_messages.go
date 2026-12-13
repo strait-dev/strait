@@ -130,14 +130,6 @@ func (e *malformedWorkerMessageError) GRPCStatus() *status.Status {
 	return status.New(codes.InvalidArgument, e.Error())
 }
 
-// workerStreamState is where a worker stream is in its lifecycle.
-type workerStreamState uint8
-
-const (
-	workerStreamAwaitingRegistration workerStreamState = iota + 1
-	workerStreamRegistered
-)
-
 // workerMessageKind names one case of the WorkerMessage oneof.
 type workerMessageKind string
 
@@ -156,7 +148,7 @@ const (
 	workerMessageUnknown workerMessageKind = "unknown"
 )
 
-// workerMessageRule is what the gateway does with a message in a given state.
+// workerMessageRule is what the gateway does with a message of a registered stream.
 type workerMessageRule uint8
 
 const (
@@ -169,41 +161,28 @@ const (
 	workerMessageRefuse
 )
 
-// workerMessageRules is the one table of which messages a stream may send in
-// each state. A message missing from the table is refused.
-var workerMessageRules = map[workerStreamState]map[workerMessageKind]workerMessageRule{
-	workerStreamAwaitingRegistration: {
-		workerMessageRegistration: workerMessageHandle,
-		workerMessageHeartbeat:    workerMessageRefuse,
-		workerMessageTaskResult:   workerMessageRefuse,
-		workerMessageLogLine:      workerMessageRefuse,
-		workerMessageAck:          workerMessageRefuse,
-		workerMessageCredits:      workerMessageRefuse,
-		workerMessageTokenRefresh: workerMessageRefuse,
-		workerMessageDrain:        workerMessageRefuse,
-		workerMessageToolCatalog:  workerMessageRefuse,
-		workerMessageUnknown:      workerMessageRefuse,
-	},
-	workerStreamRegistered: {
-		// A second registration on an open stream is ignored: the registration
-		// that opened the stream stays authoritative and no state changes.
-		workerMessageRegistration: workerMessageIgnore,
-		workerMessageHeartbeat:    workerMessageHandle,
-		workerMessageTaskResult:   workerMessageHandle,
-		workerMessageLogLine:      workerMessageHandle,
-		workerMessageAck:          workerMessageHandle,
-		workerMessageTokenRefresh: workerMessageHandle,
-		workerMessageDrain:        workerMessageHandle,
-		// Part of protocol 1.0, which this gateway does not act on yet. A worker
-		// that sends them is not at fault, so its stream stays open.
-		workerMessageCredits:     workerMessageIgnore,
-		workerMessageToolCatalog: workerMessageIgnore,
-		workerMessageUnknown:     workerMessageRefuse,
-	},
+// workerMessageRules is the one table of which messages a registered stream may send. The first
+// message of a stream is its registration (workerRegistrationFromFirstMessage). A message missing
+// from the table is refused.
+var workerMessageRules = map[workerMessageKind]workerMessageRule{
+	// A second registration on an open stream is ignored: the registration
+	// that opened the stream stays authoritative and no state changes.
+	workerMessageRegistration: workerMessageIgnore,
+	workerMessageHeartbeat:    workerMessageHandle,
+	workerMessageTaskResult:   workerMessageHandle,
+	workerMessageLogLine:      workerMessageHandle,
+	workerMessageAck:          workerMessageHandle,
+	workerMessageTokenRefresh: workerMessageHandle,
+	workerMessageDrain:        workerMessageHandle,
+	// Part of protocol 1.0, which this gateway does not act on yet. A worker
+	// that sends them is not at fault, so its stream stays open.
+	workerMessageCredits:     workerMessageIgnore,
+	workerMessageToolCatalog: workerMessageIgnore,
+	workerMessageUnknown:     workerMessageRefuse,
 }
 
-func workerMessageRuleFor(state workerStreamState, kind workerMessageKind) workerMessageRule {
-	if rule, ok := workerMessageRules[state][kind]; ok {
+func workerMessageRuleFor(kind workerMessageKind) workerMessageRule {
+	if rule, ok := workerMessageRules[kind]; ok {
 		return rule
 	}
 	return workerMessageRefuse
@@ -472,7 +451,7 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 		g.touch()
 	}
 	kind := workerMessageKindOf(msg)
-	switch workerMessageRuleFor(workerStreamRegistered, kind) {
+	switch workerMessageRuleFor(kind) {
 	case workerMessageIgnore:
 		slog.Debug("grpc worker message ignored on an open stream", fieldWorkerID, workerID, "message", string(kind))
 		// Paced like a handled message, so a flood of them cannot spin the loop.

@@ -64,7 +64,7 @@ func workerError(err error) error {
 		return fmt.Errorf("%w: %w", ErrNoWorkerForJob, err)
 	case errors.Is(err, workers.ErrCallNotSent):
 		return fmt.Errorf("%w: %w", ErrCallNotSent, err)
-	case errors.Is(err, workers.ErrNoWorkerAvailable):
+	case errors.Is(err, workers.ErrNoWorkerForQueue):
 		return fmt.Errorf("%w: %w", ErrNoWorkerAvailable, err)
 	case errors.Is(err, workers.ErrWorkerTaskRequeued):
 		return fmt.Errorf("%w: %w", ErrCallRequeued, err)

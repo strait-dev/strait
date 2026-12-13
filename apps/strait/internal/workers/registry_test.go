@@ -193,7 +193,7 @@ func TestRegistry_SnapshotWorkerQueues_OnlyActiveWorkers(t *testing.T) {
 		Register(draining),
 	)
 
-	queues := r.SnapshotWorkerQueues()
+	queues := r.SnapshotWorkerQueueAvailability().Queues
 
 	for _, q := range queues {
 		assert.NotEqual(t, "q3",
@@ -208,7 +208,7 @@ func TestRegistry_SnapshotWorkerQueues_OnlyActiveWorkers(t *testing.T) {
 func TestRegistry_SnapshotWorkerQueues_Empty(t *testing.T) {
 	t.Parallel()
 	r := NewConnectionRegistry()
-	queues := r.SnapshotWorkerQueues()
+	queues := r.SnapshotWorkerQueueAvailability().Queues
 	assert.Nil(t, queues)
 }
 
@@ -229,7 +229,7 @@ func TestRegistry_SnapshotWorkerQueues_IncludesEnvironmentScopes(t *testing.T) {
 			Register(w))
 	}
 
-	got := r.SnapshotWorkerQueues()
+	got := r.SnapshotWorkerQueueAvailability().Queues
 	seen := make(map[domain.WorkerQueueRef]struct{}, len(got))
 	for _, ref := range got {
 		seen[ref] = struct{}{}
@@ -350,16 +350,6 @@ func TestRegistry_PickWorkerForQueue_WrongQueue(t *testing.T) {
 	_, ok := pickWorker(r, "proj-a", "q2")
 	assert.False(
 		t, ok)
-}
-
-func TestRegistry_ErrNoWorkerForQueueSentinel(t *testing.T) {
-	t.Parallel()
-	require.ErrorIs(
-		t, ErrNoWorkerAvailable, ErrNoWorkerForQueue)
-
-	wrapped := fmt.Errorf("dispatch failed: %w", ErrNoWorkerForQueue)
-	require.ErrorIs(
-		t, wrapped, ErrNoWorkerForQueue)
 }
 
 // TestRegistry_PickWorkerForQueue_DrainedSkipped verifies draining workers are skipped.

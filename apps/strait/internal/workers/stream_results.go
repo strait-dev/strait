@@ -216,15 +216,11 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	drainCtx, cancelDrain := context.WithTimeout(ctx, taskResultWriteTimeout)
 	s.logs.drain(drainCtx, grpcWorkerLogChannel(tr.GetRunId()))
 	cancelDrain()
-	// Cap error message so a worker can't bloat DB rows or page logs.
-	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
-	refusal := judgeResult(workerID, tr)
+	refusal := judgeResult(workerID, "task_result", tr)
 
 	err := storeResultOrFail(ctx, s.resultRetryUntil(), workerID, tr.GetRunId(), func(ctx context.Context) error {
 		return s.storeTaskResult(ctx, workerID, projectID, tr)
-	}, func() {
-		tr.Status, tr.ErrorMessage, tr.OutputJson = unstorableStatus(tr.GetStatus()), unstorableWorkerResultError, nil
-	})
+	}, func() { failUnstorable(tr) })
 	if err == nil {
 		s.tellRefusal(projectID, workerID, refusal)
 		return nil
@@ -243,9 +239,11 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 
 // judgeResult gives a result the status it is stored with, and returns what the worker has to be told of
 // its output, or nil.
-func judgeResult(workerID string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
+func judgeResult(workerID, message string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
+	// Cap error message so a worker can't bloat DB rows or page logs.
+	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
 	tr.Status = endedStatus(tr.GetStatus(), tr.GetFailureReason())
-	refusal := refuseResultOutput(tr)
+	refusal := refuseResultOutput(message, tr)
 	if taskResultOutputInvalid(tr.GetStatus(), tr.GetOutputJson()) {
 		slog.Warn("grpc task result: invalid output_json for success result - treating as failure",
 			fieldWorkerID, workerID,
@@ -404,22 +402,18 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			)
 			continue
 		}
-		t.ErrorMessage = truncateWithMarker(t.GetErrorMessage(), maxErrorMsgBytes)
-		t.Status = endedStatus(t.GetStatus(), t.GetFailureReason())
-		refusal := refuseReportedOutput(t)
-		if taskResultOutputInvalid(t.GetStatus(), t.GetOutputJson()) {
-			slog.Warn("grpc reconcile: invalid output_json for completed task - treating as failure",
-				fieldWorkerID, workerID,
-				"run_id", t.GetRunId(),
-			)
-			t.Status = wordFailed
-			t.ErrorMessage = invalidWorkerOutputError
-			t.OutputJson = nil
+		result, ended := inFlightTaskResult(t)
+		if !ended {
+			if t.GetStatus() != statusRunning {
+				slog.Warn("grpc reconcile: unknown in-flight task status",
+					fieldWorkerID, workerID, "run_id", t.GetRunId(), "status", t.GetStatus())
+			}
+			continue
 		}
-
+		refusal := judgeResult(workerID, "registration.in_flight_tasks", result)
 		err := storeResultOrFail(ctx, retryUntil, workerID, t.GetRunId(), func(ctx context.Context) error {
-			return s.reconcileInFlightTask(ctx, scope, workerID, projectID, t)
-		}, func() { failUnstorableTask(t) })
+			return s.reconcileInFlightTask(ctx, scope, workerID, projectID, result)
+		}, func() { failUnstorable(result) })
 		if err == nil {
 			s.tellRefusal(projectID, workerID, refusal)
 			continue
@@ -437,30 +431,19 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 	return nil
 }
 
-// failUnstorableTask makes the report of t a failure whose text the database takes.
-func failUnstorableTask(t *workerv1.InFlightTask) {
-	t.Status, t.ErrorMessage, t.OutputJson = unstorableStatus(t.GetStatus()), unstorableWorkerResultError, nil
+// failUnstorable makes tr a failure whose text the database takes.
+func failUnstorable(tr *workerv1.TaskResult) {
+	tr.Status, tr.ErrorMessage, tr.OutputJson = unstorableStatus(tr.GetStatus()), unstorableWorkerResultError, nil
 }
 
 // reconcileInFlightTask makes one try at settling a task the worker reports. An
 // error means its result is not stored and another try may store it.
-func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.ProjectScope, workerID, projectID string, t *workerv1.InFlightTask) error {
-	result, ended := inFlightTaskResult(t)
-	if !ended {
-		if t.GetStatus() != statusRunning {
-			slog.Warn("grpc reconcile: unknown in-flight task status",
-				fieldWorkerID, workerID,
-				"run_id", t.GetRunId(),
-				"status", t.GetStatus(),
-			)
-		}
-		return nil
-	}
+func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.ProjectScope, workerID, projectID string, result *workerv1.TaskResult) error {
 	if s.delivery != nil {
 		return s.storeGatewayResult(ctx, workerID, projectID, result)
 	}
 	// Adversarial guard: verify ownership via worker_tasks.
-	taskRow, err := s.queries.GetOpenWorkerTaskByAssignment(ctx, t.GetAssignmentId(), workerID, projectID, t.GetRunId(), int(t.GetAttempt()))
+	taskRow, err := s.queries.GetOpenWorkerTaskByAssignment(ctx, result.GetAssignmentId(), workerID, projectID, result.GetRunId(), int(result.GetAttempt()))
 	if err != nil {
 		return fmt.Errorf("ownership lookup: %w", err)
 	}
@@ -469,13 +452,13 @@ func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.P
 	}
 	// The run must be in the worker's own project: the executor loads it by
 	// id alone.
-	run, err := s.queries.GetRunScoped(ctx, scope, t.GetRunId())
+	run, err := s.queries.GetRunScoped(ctx, scope, result.GetRunId())
 	if err != nil && !errors.Is(err, store.ErrRunNotFound) {
 		return fmt.Errorf("load run: %w", err)
 	}
 	if err != nil || run == nil {
 		slog.Warn("grpc reconcile: run not found in the worker's project",
-			fieldWorkerID, workerID, "run_id", t.GetRunId(), "worker_project", projectID, fieldError, err)
+			fieldWorkerID, workerID, "run_id", result.GetRunId(), "worker_project", projectID, fieldError, err)
 		s.tellStale(projectID, workerID, result)
 		return nil
 	}
@@ -496,10 +479,11 @@ const statusRunning = "running"
 func inFlightTaskResult(t *workerv1.InFlightTask) (*workerv1.TaskResult, bool) {
 	result := &workerv1.TaskResult{
 		RunId: t.GetRunId(), AssignmentId: t.GetAssignmentId(), Attempt: t.GetAttempt(), ClaimGeneration: t.GetClaimGeneration(),
+		FailureReason: t.GetFailureReason(),
 	}
 	switch t.GetStatus() {
 	case "completed":
-		result.Status, result.OutputJson = workertask.StatusSuccess, t.GetOutputJson()
+		result.Status, result.OutputJson, result.OutputRef = workertask.StatusSuccess, t.GetOutputJson(), t.GetOutputRef()
 	case wordFailed, workertask.StatusAbandoned, workertask.StatusRefused:
 		result.Status, result.ErrorMessage = t.GetStatus(), t.GetErrorMessage()
 	default:

@@ -107,7 +107,7 @@ func FuzzWorkerResultBytes(f *testing.F) {
 
 		sentRef, succeeded := tr.GetOutputRef() != nil, tr.GetStatus() == workertask.StatusSuccess
 		permanent := tr.GetStatus() == wordFailed && tr.GetFailureReason() == workerv1.FailureReason_FAILURE_REASON_NON_RETRYABLE
-		refusal := judgeResult("w", tr)
+		refusal := judgeResult("w", "task_result", tr)
 		got := taskResult("task-1", tr)
 		assert.False(t, permanent && got.Status != workertask.StatusRefused, "a failure that a retry cannot help stays one")
 		if succeeded && sentRef {

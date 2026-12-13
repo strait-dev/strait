@@ -112,9 +112,6 @@ type ConnectionRegistry struct {
 	mu       sync.RWMutex
 	workers  map[string]*ConnectedWorker   // keyed by project_id + worker_id
 	byAPIKey map[string][]*ConnectedWorker // keyed by api_key_id
-	// byQueue holds the workers that serve each queue of a project, so a
-	// dispatch looks only at them.
-	byQueue map[projectQueue]map[*ConnectedWorker]struct{}
 	// ready holds, for each queue of a project, the active workers that have a free slot,
 	// grouped by how many are free, so a dispatch takes the least loaded one without reading
 	// every stream of the project.
@@ -143,7 +140,6 @@ func NewConnectionRegistry() *ConnectionRegistry {
 	return &ConnectionRegistry{
 		workers:  make(map[string]*ConnectedWorker),
 		byAPIKey: make(map[string][]*ConnectedWorker),
-		byQueue:  make(map[projectQueue]map[*ConnectedWorker]struct{}),
 		ready:    make(map[projectQueue]*readyWorkers),
 		byToken:  make(map[uint64]*ConnectedWorker),
 		draining: make(chan struct{}),
@@ -432,14 +428,6 @@ func (r *ConnectionRegistry) Snapshot() []ConnectedWorker {
 	return out
 }
 
-// SnapshotWorkerQueues returns the deduplicated set of queue/environment
-// scopes across active workers that have at least one available slot on this
-// replica. Empty EnvironmentID means a project-wide worker can accept runs
-// from any environment in the same project.
-func (r *ConnectionRegistry) SnapshotWorkerQueues() []domain.WorkerQueueRef {
-	return r.SnapshotWorkerQueueAvailability().Queues
-}
-
 // SnapshotWorkerQueueAvailability returns the deduplicated queue/environment
 // scopes for workers that can accept at least one more task on this replica,
 // plus the total number of available slots across those workers.
@@ -490,13 +478,6 @@ func (r *ConnectionRegistry) addLocked(key string, w *ConnectedWorker) {
 	if w.APIKeyID != "" {
 		r.byAPIKey[w.APIKeyID] = append(r.byAPIKey[w.APIKeyID], w)
 	}
-	for _, queue := range w.Queues {
-		pq := projectQueue{projectID: w.ProjectID, queue: queue}
-		if r.byQueue[pq] == nil {
-			r.byQueue[pq] = make(map[*ConnectedWorker]struct{})
-		}
-		r.byQueue[pq][w] = struct{}{}
-	}
 	r.addReadyLocked(w)
 }
 
@@ -512,13 +493,6 @@ func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
 			delete(r.byAPIKey, w.APIKeyID)
 		} else {
 			r.byAPIKey[w.APIKeyID] = list
-		}
-	}
-	for _, queue := range w.Queues {
-		pq := projectQueue{projectID: w.ProjectID, queue: queue}
-		delete(r.byQueue[pq], w)
-		if len(r.byQueue[pq]) == 0 {
-			delete(r.byQueue, pq)
 		}
 	}
 }

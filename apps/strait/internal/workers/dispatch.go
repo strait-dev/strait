@@ -23,7 +23,7 @@ import (
 // It is called from the executor dispatch path when job.ExecutionMode == "worker".
 //
 // On no available worker for the run's queue, WorkerDispatch returns
-// ErrNoWorkerAvailable so the caller can leave the run queued for the next tick.
+// ErrNoWorkerForQueue so the caller can leave the run queued for the next tick.
 type WorkerDispatcher struct {
 	registry        *ConnectionRegistry
 	queries         workerDispatchQueries
@@ -287,11 +287,6 @@ func (e resultChannelEntry) matches(projectID, workerID string, result *workerv1
 		int(result.GetAttempt()) == e.attempt
 }
 
-// ErrNoWorkerAvailable is returned when no connected worker services the run's queue.
-//
-// Deprecated: use ErrNoWorkerForQueue.
-var ErrNoWorkerAvailable = ErrNoWorkerForQueue
-
 const (
 	invalidWorkerOutputError    = "worker returned invalid output_json"
 	unstorableWorkerResultError = "worker returned a result that cannot be stored, such as one with a NUL character"
@@ -345,7 +340,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		// pickable, but if one slipped through, release the reservation.
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
 		trace.Result = "nil_send_channel"
-		return nil, ErrNoWorkerAvailable
+		return nil, ErrNoWorkerForQueue
 	}
 
 	// The row says which claim of the run the worker answers, for whoever applies a late answer.
@@ -653,13 +648,25 @@ func taskResultStatusRequiresJSONOutput(status string) bool {
 
 // CompleteWorkerTask closes the assignment of a result once the run holds it.
 func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error {
-	if result == nil || result.AssignmentID == "" || d.queries == nil {
+	if d.queries == nil {
+		return nil
+	}
+	return completeWorkerTask(ctx, d.queries, result, status)
+}
+
+type taskStatusStore interface {
+	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
+}
+
+// completeWorkerTask closes the task of a result. A result without a task has none to close.
+func completeWorkerTask(ctx context.Context, tasks taskStatusStore, result *workertask.Result, status domain.WorkerTaskStatus) error {
+	if result == nil || result.AssignmentID == "" {
 		return nil
 	}
 	if !isTerminalWorkerTaskCompletionStatus(status) {
 		return fmt.Errorf("worker dispatch: unsupported terminal worker task status %q", status)
 	}
-	return d.queries.UpdateWorkerTaskStatus(ctx, result.AssignmentID, status)
+	return tasks.UpdateWorkerTaskStatus(ctx, result.AssignmentID, status)
 }
 
 // recordTask writes the row of a task, together with others when the dispatcher has a recorder.

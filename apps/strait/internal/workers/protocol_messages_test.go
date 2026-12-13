@@ -62,7 +62,7 @@ func TestProtocolMessages(t *testing.T) {
 		require.Error(t, err, "marshal must refuse invalid UTF-8 too")
 	})
 
-	t.Run("PROTO-006 the first message must be a registration and one table lists every state", func(t *testing.T) {
+	t.Run("PROTO-006 the first message must be a registration and one table lists every later one", func(t *testing.T) {
 		t.Parallel()
 
 		notRegistrations := map[string]*workerv1.WorkerMessage{
@@ -87,40 +87,23 @@ func TestProtocolMessages(t *testing.T) {
 			workerMessageLogLine, workerMessageAck, workerMessageCredits, workerMessageTokenRefresh,
 			workerMessageDrain, workerMessageToolCatalog, workerMessageUnknown,
 		}
-		want := map[workerStreamState]map[workerMessageKind]workerMessageRule{
-			workerStreamAwaitingRegistration: {
-				workerMessageRegistration: workerMessageHandle,
-				workerMessageHeartbeat:    workerMessageRefuse,
-				workerMessageTaskResult:   workerMessageRefuse,
-				workerMessageLogLine:      workerMessageRefuse,
-				workerMessageAck:          workerMessageRefuse,
-				workerMessageCredits:      workerMessageRefuse,
-				workerMessageTokenRefresh: workerMessageRefuse,
-				workerMessageDrain:        workerMessageRefuse,
-				workerMessageToolCatalog:  workerMessageRefuse,
-				workerMessageUnknown:      workerMessageRefuse,
-			},
-			workerStreamRegistered: {
-				workerMessageRegistration: workerMessageIgnore,
-				workerMessageHeartbeat:    workerMessageHandle,
-				workerMessageTaskResult:   workerMessageHandle,
-				workerMessageLogLine:      workerMessageHandle,
-				workerMessageAck:          workerMessageHandle,
-				workerMessageCredits:      workerMessageIgnore,
-				workerMessageTokenRefresh: workerMessageHandle,
-				workerMessageDrain:        workerMessageHandle,
-				workerMessageToolCatalog:  workerMessageIgnore,
-				workerMessageUnknown:      workerMessageRefuse,
-			},
+		want := map[workerMessageKind]workerMessageRule{
+			workerMessageRegistration: workerMessageIgnore,
+			workerMessageHeartbeat:    workerMessageHandle,
+			workerMessageTaskResult:   workerMessageHandle,
+			workerMessageLogLine:      workerMessageHandle,
+			workerMessageAck:          workerMessageHandle,
+			workerMessageCredits:      workerMessageIgnore,
+			workerMessageTokenRefresh: workerMessageHandle,
+			workerMessageDrain:        workerMessageHandle,
+			workerMessageToolCatalog:  workerMessageIgnore,
+			workerMessageUnknown:      workerMessageRefuse,
 		}
-		for state, rules := range want {
-			require.Len(t, workerMessageRules[state], len(kinds), "every kind has a rule in state %d", state)
-			for _, kind := range kinds {
-				assert.Equal(t, rules[kind], workerMessageRuleFor(state, kind), "state %d kind %s", state, kind)
-			}
+		require.Len(t, workerMessageRules, len(kinds), "every kind has a rule")
+		for _, kind := range kinds {
+			assert.Equal(t, want[kind], workerMessageRuleFor(kind), kind)
 		}
-		assert.Equal(t, workerMessageRefuse, workerMessageRuleFor(workerStreamState(99), workerMessageHeartbeat),
-			"a state missing from the table refuses everything")
+		assert.Equal(t, workerMessageRefuse, workerMessageRuleFor("other"), "a kind missing from the table is refused")
 	})
 
 	t.Run("PROTO-017 result error text is cut at a character boundary with a marker", func(t *testing.T) {
@@ -217,7 +200,7 @@ func TestProtocolMessages(t *testing.T) {
 
 		err = validateWorkerMessage(&msg, time.Now())
 		require.NoError(t, err, "field validation has nothing to check on an unset payload")
-		assert.Equal(t, workerMessageRefuse, workerMessageRuleFor(workerStreamRegistered, workerMessageKindOf(&msg)))
+		assert.Equal(t, workerMessageRefuse, workerMessageRuleFor(workerMessageKindOf(&msg)))
 
 		guard := newWorkerStreamGuard(nil)
 		handle, closeErr := guard.admit(context.Background(), "w1", &msg)

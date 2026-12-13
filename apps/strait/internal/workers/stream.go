@@ -220,7 +220,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		cfg.stream,
 		reg.GetWorkerId(),
 		cfg.projectID,
-		withStreamGuard(newWorkerStreamGuardForWorker(cw)),
+		newWorkerStreamGuardForWorker(cw),
 	)
 	firstErr := streamEnd(streamErr, cw.ending.finished())
 	if s.delivery != nil {
@@ -306,15 +306,7 @@ func workerStreamGoroutineCount(disconnectSub, revokeKeySub *pubsub.Subscription
 	return goroutineCount
 }
 
-// recvLoopOption tunes startWorkerRecvLoop.
-type recvLoopOption func(*workerStreamGuard) *workerStreamGuard
-
-// withStreamGuard replaces the default per-stream guard.
-func withStreamGuard(g *workerStreamGuard) recvLoopOption {
-	return func(*workerStreamGuard) *workerStreamGuard { return g }
-}
-
-//nolint:gocognit,maintidx // Stream guard and message handling of the durability path stay together.
+//nolint:gocognit // Stream guard and message handling of the durability path stay together.
 func (s *workerService) startWorkerRecvLoop(
 	ctx context.Context,
 	gate *streamHandlerGate,
@@ -323,12 +315,8 @@ func (s *workerService) startWorkerRecvLoop(
 	stream workerv1.WorkerService_StreamTasksServer,
 	workerID string,
 	projectID string,
-	opts ...recvLoopOption,
+	guard *workerStreamGuard,
 ) {
-	guard := newWorkerStreamGuard(nil)
-	for _, opt := range opts {
-		guard = opt(guard)
-	}
 	var results storingResults
 	goStreamLoop(wg, "receive", reportStreamEnd(streamErr), func() {
 		defer gate.markRecvDone()
@@ -529,12 +517,6 @@ func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, proje
 	}
 }
 
-// handleLogLine publishes a worker log line to the per-run pub/sub channel.
-//
-// Adversarial guard: the worker may only emit logs for runs assigned to it
-// via worker_tasks (the same row written by WorkerDispatch). Without this
-// check, a worker authenticated to project A could publish forged log lines
-// to any run in any project, visible via the SSE log stream.
 // allowedWorkerLogLevels is the set of log levels a worker may report. Anything
 // else is normalized to "info".
 var allowedWorkerLogLevels = map[string]struct{}{
@@ -562,6 +544,12 @@ func sanitizeWorkerLogTimestamp(tsMillis int64, now time.Time) int64 {
 	return tsMillis
 }
 
+// handleLogLine publishes a worker log line to the per-run pub/sub channel.
+//
+// Adversarial guard: the worker may only emit logs for runs assigned to it
+// via worker_tasks (the same row written by WorkerDispatch). Without this
+// check, a worker authenticated to project A could publish forged log lines
+// to any run in any project, visible via the SSE log stream.
 func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID string, ll *workerv1.LogLine) error {
 	if ll == nil || ll.GetRunId() == "" {
 		return nil

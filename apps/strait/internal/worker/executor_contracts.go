@@ -97,7 +97,7 @@ type WorkflowCallback interface {
 // WorkerRunDispatcher is the worker plane as the executor uses it: dispatch
 // sends the run, and the executor closes the assignment once the run holds the
 // result. cmd/strait injects it through ExecutorConfig.WorkerDispatcher:
-// workers.WorkerDispatcher or workers.Sender.
+// workers.LocalFirst or workers.Sender.
 type WorkerRunDispatcher interface {
 	dispatch.Workers
 	CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error

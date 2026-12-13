@@ -572,7 +572,7 @@ func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081(t *testing.T) {
 func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
 	t.Parallel()
 	dispatcher := &fakeWorkerDispatcher{
-		err: fmt.Errorf("dispatcher busy: %w", workers.ErrNoWorkerAvailable),
+		err: fmt.Errorf("dispatcher busy: %w", workers.ErrNoWorkerForQueue),
 	}
 
 	ms := &mockExecutorStore{

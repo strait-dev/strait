@@ -43,7 +43,7 @@ func TestWorkerTarget(t *testing.T) {
 
 	t.Run("DISP-008 no connected worker is its own error and nothing was answered", func(t *testing.T) {
 		t.Parallel()
-		plane := &scriptedWorkers{errs: []error{workers.ErrNoWorkerAvailable}}
+		plane := &scriptedWorkers{errs: []error{workers.ErrNoWorkerForQueue}}
 
 		result, err := Call(context.Background(), workerTargetFor(plane), nil, testOptions())
 

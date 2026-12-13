@@ -41,12 +41,6 @@ func EngineChannel(engineID string) string { return wake.NodeChannel("engine", e
 // cancel waits for it.
 func GatewayChannel(gatewayID string) string { return wake.NodeChannel("gateway", gatewayID) }
 
-// Call is one attempt of a run that goes to a worker. Its idempotency key travels on the context.
-type Call struct {
-	Run *domain.JobRun
-	Job *domain.Job
-}
-
 // senderStore is what a Sender writes and reads; store.Queries is the implementation.
 type senderStore interface {
 	taskRecordStore
@@ -91,7 +85,7 @@ func (s *Sender) Run(ctx context.Context) { s.waiter.run(ctx) }
 func (s *Sender) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error) {
 	started := time.Now()
 	trace := newDispatchTrace(run, job)
-	result, err := s.Send(ctx, s.selector, Call{Run: run, Job: job})
+	result, err := s.send(ctx, run, job)
 	if err == nil {
 		trace.TaskID = result.AssignmentID
 		recordGRPCDispatchE2E(ctx, started)
@@ -103,16 +97,10 @@ func (s *Sender) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *do
 
 // CompleteWorkerTask closes the task of a result once the run holds it.
 func (s *Sender) CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error {
-	if result == nil || result.AssignmentID == "" {
-		return nil
-	}
-	if !isTerminalWorkerTaskCompletionStatus(status) {
-		return fmt.Errorf("worker dispatch: unsupported terminal worker task status %q", status)
-	}
-	return s.store.UpdateWorkerTaskStatus(ctx, result.AssignmentID, status)
+	return completeWorkerTask(ctx, s.store, result, status)
 }
 
-// Send gives the call to a worker the selector picks and returns what it answered.
+// send gives the run to a worker the selector picks and returns what it answered.
 //
 // A task that reached no worker is offered to another one, at most maxReroutes times, inside the
 // same attempt. A task that was sent never is: the worker may have done the work, so whether it is
@@ -122,8 +110,7 @@ func (s *Sender) CompleteWorkerTask(ctx context.Context, result *workertask.Resu
 // the call was refused by those it was offered to or the database failed before it was sent. Neither
 // costs an attempt. It returns ErrWorkerLost when the attempt is over, because a worker was sent the
 // task, and the error of ctx when the caller stopped waiting and the worker had not answered by then.
-func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*workertask.Result, error) {
-	run, job := call.Run, call.Job
+func (s *Sender) send(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error) {
 	scope, err := store.NewProjectScope(run.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("worker dispatch: %w", err)
@@ -140,7 +127,7 @@ func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*worke
 			withdrawCall(ctx, s.store, run)
 			return nil, fmt.Errorf("worker dispatch: %d workers did not take the task: %w", try, ErrCallNotSent)
 		}
-		choice, err := selector.Select(ctx, route, refused)
+		choice, err := s.selector.Select(ctx, route, refused)
 		if err != nil {
 			return nil, s.notOffered(ctx, run, try, err)
 		}
@@ -164,7 +151,7 @@ func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*worke
 			refused[choice.WorkerID] = true
 		case sendSameWorker:
 		}
-		selector.Forget()
+		s.selector.Forget()
 	}
 }
 
