@@ -26,7 +26,8 @@ Two cases are not the model's:
   alone, which is `WorkerResultBrokenAttempt.cfg`, until the last such row is closed.
 - The model ends a run and gives up its task in either order, but never gives up the task of a run that still
   runs under its claim. The code does for a time limit: the dispatch closes the task, and the executor ends the
-  run a moment later. An answer that arrives between the two is dropped, by every kind of process.
+  run a moment later. An answer that arrives between the two is dropped, by every kind of process. An answer that is stored before the wait ends wins, which is
+  [stoppedcalls](../stoppedcalls/README.md).
 
 Change this section with the code.
 
