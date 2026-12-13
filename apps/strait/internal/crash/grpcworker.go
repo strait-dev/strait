@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	grpcstatus "google.golang.org/grpc/status"
 
 	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -112,6 +114,8 @@ type WorkerClientConfig struct {
 	Queue    string
 	// Slots is how many tasks the worker runs at once. The default is 1.
 	Slots int32
+	// Work is how long the worker takes for a task. The default is no time.
+	Work time.Duration
 	// NoReconnect makes the client stop after its first stream ends.
 	NoReconnect bool
 }
@@ -137,6 +141,24 @@ type Task struct {
 	Abandoned bool
 }
 
+// WorkerStream is one stream of a fake worker, from the server's acknowledgment to its end.
+type WorkerStream struct {
+	// Gateway is the address the stream was opened to.
+	Gateway          string
+	Connected, Ended time.Time
+	// Code is why the server ended the stream. It is unspecified while the stream is open, and when
+	// the worker or the network ended it.
+	Code workerv1.ErrorCode
+}
+
+// WorkerNotice is a server's message that it shuts down.
+type WorkerNotice struct {
+	Gateway, Reason string
+	// Grace is how long the server said it goes on.
+	Grace time.Duration
+	At    time.Time
+}
+
 // rawRunID is the UUID behind a prefixed run id, or the text itself when it is none.
 func rawRunID(public string) string {
 	id, err := domain.ParseID(domain.IDPrefixRun, public)
@@ -159,10 +181,13 @@ type WorkerClient struct {
 	// the same way.
 	gate hold
 
+	// leaving hands a Drain to the stream that is open.
+	leaving chan struct{}
+
 	mu       sync.Mutex
 	tasks    []Task
-	streams  int
-	gateway  string
+	streams  []WorkerStream
+	notices  []WorkerNotice
 	dropNext bool
 	drop     context.CancelFunc
 	// progress wakes the waiters on every change to tasks or streams.
@@ -176,7 +201,7 @@ func StartWorkerClient(ctx context.Context, cfg WorkerClientConfig) *WorkerClien
 		cfg.Slots = 1
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	w := &WorkerClient{cfg: cfg, cancel: cancel}
+	w := &WorkerClient{cfg: cfg, cancel: cancel, leaving: make(chan struct{})}
 	w.loop.Go(func() { w.run(ctx) })
 	return w
 }
@@ -208,6 +233,23 @@ func (w *WorkerClient) DropConnection() {
 	}
 }
 
+// Drain shuts the worker down as an SDK does when its process is told to stop: it says so, finishes
+// the tasks it has, ends its side of the stream and waits until the server ends the other one. The
+// worker then connects again, as a new process does, unless NoReconnect is set.
+func (w *WorkerClient) Drain(ctx context.Context) error {
+	select {
+	case w.leaving <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("worker %s: no open stream to drain: %w", w.cfg.WorkerID, ctx.Err())
+	}
+	// The stream that took the request is the last one, and it stays open for drainSettle.
+	last := w.Streams() - 1
+	_, err := w.waitFor(ctx, "the end of its drained stream", func() bool {
+		return !w.streams[last].Ended.IsZero()
+	})
+	return err
+}
+
 // Kill closes the connection at once and never reconnects, as a SIGKILL of
 // the customer's worker process does: open tasks get no result.
 func (w *WorkerClient) Kill() {
@@ -231,14 +273,31 @@ func (w *WorkerClient) Tasks() []Task {
 func (w *WorkerClient) Streams() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.streams
+	return len(w.streams)
+}
+
+// StreamLog returns a copy of every stream the server acknowledged, in order.
+func (w *WorkerClient) StreamLog() []WorkerStream {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.streams)
+}
+
+// Notices returns a copy of every message of a server that it shuts down, in arrival order.
+func (w *WorkerClient) Notices() []WorkerNotice {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.notices)
 }
 
 // Gateway is the address of the current or last stream.
 func (w *WorkerClient) Gateway() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.gateway
+	if len(w.streams) == 0 {
+		return ""
+	}
+	return w.streams[len(w.streams)-1].Gateway
 }
 
 // WaitTasks waits until at least n assignments arrived and returns them.
@@ -248,7 +307,7 @@ func (w *WorkerClient) WaitTasks(ctx context.Context, n int) ([]Task, error) {
 
 // WaitStreams waits until the server acknowledged at least n streams.
 func (w *WorkerClient) WaitStreams(ctx context.Context, n int) error {
-	_, err := w.waitFor(ctx, fmt.Sprintf("%d streams", n), func() bool { return w.streams >= n })
+	_, err := w.waitFor(ctx, fmt.Sprintf("%d streams", n), func() bool { return len(w.streams) >= n })
 	return err
 }
 
@@ -335,14 +394,27 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 
 	var tokens protocol.TokenKeeper
 	var tasks conc.WaitGroup
-	defer tasks.Wait()
-	defer drop()
+	// acked is set by the receiving goroutine, which has ended by the time it is read.
+	acked, code := false, workerv1.ErrorCode_ERROR_CODE_UNSPECIFIED
+	defer func() {
+		drop()
+		tasks.Wait()
+		if !acked {
+			return
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		last := &w.streams[len(w.streams)-1]
+		last.Ended, last.Code = time.Now(), code
+		w.progress.broadcast()
+	}()
 	inbound := make(chan *workerv1.TaskAssignment)
 	results := make(chan int, 64)
 	tasks.Go(func() {
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
+				code = closeCode(err)
 				drop()
 				return
 			}
@@ -350,9 +422,17 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			// The server acknowledges after the stream replaced any older one,
 			// so only then is the stream open for the tests that order two.
 			if msg.GetAck() != nil {
+				acked = true
 				w.mu.Lock()
-				w.streams++
-				w.gateway = addr
+				w.streams = append(w.streams, WorkerStream{Gateway: addr, Connected: time.Now()})
+				w.progress.broadcast()
+				w.mu.Unlock()
+			}
+			if n := msg.GetDrain(); n != nil {
+				w.mu.Lock()
+				w.notices = append(w.notices, WorkerNotice{
+					Gateway: addr, Reason: n.GetReason(), Grace: time.Duration(n.GetGraceMs()) * time.Millisecond, At: time.Now(),
+				})
 				w.progress.broadcast()
 				w.mu.Unlock()
 			}
@@ -369,10 +449,29 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	running := int32(0)
 	beat := time.NewTicker(time.Second)
 	defer beat.Stop()
+	// leave fires when the last task that was on its way as the worker said it leaves has arrived.
+	var leave <-chan time.Time
+	settled := false
 	for {
+		if settled && running == 0 {
+			// Closing the connection instead could lose an answer the server has not read.
+			if err := stream.CloseSend(); err == nil {
+				<-sctx.Done()
+			}
+			return
+		}
 		select {
 		case <-sctx.Done():
 			return
+		case <-w.leaving:
+			if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Drain{
+				Drain: &workerv1.DrainRequest{Reason: "deploy of the worker"},
+			}}); err != nil {
+				return
+			}
+			leave = time.After(drainSettle)
+		case <-leave:
+			settled = true
 		case <-beat.C:
 			if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{Heartbeat: &workerv1.Heartbeat{
 				SlotsAvailable: w.cfg.Slots - running, TimestampUnix: time.Now().Unix(),
@@ -396,7 +495,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			w.mu.Unlock()
 			attempt := int(a.GetAttempt())
 			tasks.Go(func() {
-				if !w.gate.wait(sctx, attempt) {
+				if sleepCtx(sctx, w.cfg.Work) != nil || !w.gate.wait(sctx, attempt) {
 					return
 				}
 				select {
@@ -429,4 +528,14 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			}
 		}
 	}
+}
+
+// closeCode is the code a server ended a stream with, or unspecified when it gave none.
+func closeCode(err error) workerv1.ErrorCode {
+	for _, detail := range grpcstatus.Convert(err).Details() {
+		if d, ok := detail.(*workerv1.ErrorDetail); ok {
+			return d.GetCode()
+		}
+	}
+	return workerv1.ErrorCode_ERROR_CODE_UNSPECIFIED
 }

@@ -38,7 +38,7 @@ Everything except `doc.go` builds only with `-tags crash`.
   open transactions, advisory locks, and run state for a failure message.
 - `Running()`, `Exited()`, `SelfKilled()` (the last exit was a kill point), `CrashpointHits()`,
   `RefusedStatementLogs()` (log lines about a statement row level security refused),
-  `Starts()`, `LogTail()`, `SetEnv(key, value)` and `UnsetEnv(key)` (from the next start).
+  `Starts()`, `ExitCode()`, `LogTail()`, `SetEnv(key, value)` and `UnsetEnv(key)` (from the next start).
 
 **Runs and load** (`client.go`, `jobs.go`, `load.go`)
 
@@ -136,7 +136,12 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
 - `GatewayProcesses(n)` (an `api`, an `engine` and n gateways), `InProcessGateways(n)` (n `all`
   processes that dispatch to their own streams), `CreateAPIKey`, and `StartWorkerClient(ctx, WorkerClientConfig)`: a
   fake worker over gRPC with `Hold`, `Release`, `DropAfterNextResult`, `DropConnection`, `Kill`,
-  `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`.
+  `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`. `WorkerClientConfig.Work` is
+  how long it takes for a task. `Drain(ctx)` shuts it down as an SDK does and connects it again. `Notices()`
+  are the messages of servers that drain, and `StreamLog()` says when each stream began and ended, and with
+  which code the server ended it.
+- `NewPartition` and `PartitionPostgres` stop traffic without closing connections; `PostgresProxy` closes
+  them. `Roll` replaces processes as a deploy does.
 
 **Singletons** (`singletons.go`)
 
@@ -349,7 +354,10 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   the transaction there.
 - `mode_smoke_test.go`: one process of each mode on one database, seen from outside: its health, readiness
   and metrics endpoints, the `strait health` command, and the refused `worker` mode (WRK-217, WRK-218); and an
-  engine and a gateway stopped with a run in flight (WRK-219).
+  engine and a gateway stopped with a run in flight, and the exit code of a stop in every mode (WRK-219).
+- `gateway_drain_test.go`: both gateways replaced twice under a steady load, and the same with two `all`
+  processes (DUR-048, WRK-112); workers that shut down and start again under load (WRK-113); and calls that
+  outlast the grace (WRK-110, WRK-119).
 - `drain_test.go`: a worker stopped with SIGTERM while it holds every slot of a job with
   `max_concurrency`, with the drain outlasting its calls and ending before them (RUNS-197).
 

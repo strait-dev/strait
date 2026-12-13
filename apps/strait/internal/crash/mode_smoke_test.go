@@ -114,6 +114,20 @@ func TestModeSmoke(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, string(out), `renamed to "engine"`)
 	})
+
+	// Last, because no process runs after it.
+	t.Run("WRK-219 a stopped process exits with code 0 in every mode, and one that fails does not", func(t *testing.T) {
+		for _, name := range []string{"all", "gateway-1", "engine", "api"} {
+			p := s.Process(name)
+			tctx, tcancel := context.WithTimeout(ctx, time.Minute)
+			require.NoError(t, p.Terminate(tctx), name)
+			tcancel()
+			assert.Zero(t, p.ExitCode(), "%s", name)
+			p.SetEnv("DATABASE_URL", "not a database url")
+			require.Error(t, p.Start(ctx), name)
+			assert.Positive(t, p.ExitCode(), "%s", name)
+		}
+	})
 }
 
 func portOf(t *testing.T, p *Process) string {
@@ -164,6 +178,7 @@ func TestModeDrain(t *testing.T) {
 		release()
 		stopping.Wait()
 		require.NoError(t, stopErr)
+		assert.Zero(t, p.ExitCode(), "%s drained and stopped, which is no failure", name)
 		_, err = s.WaitRunStatus(ctx, runID, isTerminal)
 		require.NoError(t, err)
 		snap, err := readRunSnapshot(ctx, s, runID)

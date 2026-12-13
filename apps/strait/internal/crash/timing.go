@@ -18,6 +18,7 @@ const (
 	randomKillMaxGap       = 1500 * time.Millisecond
 	readyPoll              = 50 * time.Millisecond
 	reconnectPause         = 200 * time.Millisecond
+	drainSettle            = 300 * time.Millisecond
 	relayReadWait          = 15 * time.Second
 	relayStateWait         = 30 * time.Second
 	resumeSettle           = 500 * time.Millisecond

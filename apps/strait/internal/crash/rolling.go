@@ -32,6 +32,8 @@ type Replacement struct {
 	// Drained is how long it ran on after that, and Away how long no process took traffic
 	// in its place, from SIGTERM to the readiness of the next one.
 	Drained, Away time.Duration
+	// ExitCode is what the stopped process exited with.
+	ExitCode int
 }
 
 // Roll replaces the processes one after the other, as a rolling deploy does: each gets
@@ -73,7 +75,7 @@ func (s *Stack) replace(ctx context.Context, cfg RollConfig, p *Process) (Replac
 	if err := p.Terminate(tctx); err != nil {
 		return Replacement{}, err
 	}
-	r.Drained = time.Since(r.Stopping)
+	r.Drained, r.ExitCode = time.Since(r.Stopping), p.ExitCode()
 	if err := p.Start(ctx); err != nil {
 		return Replacement{}, err
 	}

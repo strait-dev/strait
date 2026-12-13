@@ -195,6 +195,23 @@ func (p *Process) Exited() <-chan struct{} {
 	return p.done
 }
 
+// ExitCode is what the last incarnation exited with: 0 for a clean exit, and -1 when a signal
+// ended it or it has not exited.
+func (p *Process) ExitCode() int {
+	if p.Running() {
+		return -1
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.exitErr == nil {
+		return 0
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](p.exitErr); ok {
+		return exit.ExitCode()
+	}
+	return -1
+}
+
 // SelfKilled reports whether the last incarnation died at a kill point.
 func (p *Process) SelfKilled() bool {
 	p.mu.Lock()

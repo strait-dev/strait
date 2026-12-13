@@ -88,8 +88,8 @@
   {
     "name": "modes",
     "job": 4,
-    "run": "^(TestMode(Smoke|Drain)|TestPartition(OfAGateway)?|TestRollingDeploy|TestWRK118_APIDeployLeavesStreamsOpen)$",
-    "seconds": 125
+    "run": "^(TestMode(Smoke|Drain)|TestPartition(OfAGateway)?|TestRollingDeploy|TestWRK118_APIDeployLeavesStreamsOpen|TestDUR048_RollingDeployOfEveryGateway|TestWRK113_WorkersThatShutDown|TestWRK119_RetryAfterADrainKeepsTheKey)$",
+    "seconds": 175
   },
   {
     "name": "singletons",
@@ -105,7 +105,7 @@
   },
   {
     "name": "three-engines",
-    "job": 4,
+    "job": 5,
     "run": "^(TestDUR051_OneOfThreeEnginesKilled|TestDUR053_RollingReplaceOfEveryEngine|TestDUR055_EngineAddedUnderLoad|TestTRIG035_TwoScheduleLeadersMakeOneRun|TestTickerLeaderKill)$",
     "seconds": 185
   }
