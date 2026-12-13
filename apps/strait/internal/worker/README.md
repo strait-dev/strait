@@ -191,7 +191,7 @@ expiry. Model: `specs/drain`.
 | `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
 | `WORKER_QUEUE_SIZE` | 0 | Pool task queue; 0 is unbounded. |
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
-| `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. |
+| `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. A gateway uses it for the calls of its workers. |
 | `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |
 | `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once, which starts at `WORKER_CONCURRENCY`. |
 | `QUEUE_WAKE_POLL_GAP`, `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | The wake gap and its ceiling. |

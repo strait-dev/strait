@@ -25,6 +25,7 @@ type sendLoopConfig struct {
 	abort        <-chan struct{}
 	abortErr     func() error
 	handoff      *streamHandoff
+	finish       <-chan struct{}
 }
 
 // withSendHandoff records each assignment before it is sent, and drops the ones
@@ -41,6 +42,12 @@ func withSendAbort(abort <-chan struct{}, abortErr func() error) sendLoopOption 
 	}
 }
 
+// withSendFinish ends the send loop with errGatewayDraining once finish is closed and everything that
+// was queued is sent.
+func withSendFinish(finish <-chan struct{}) sendLoopOption {
+	return func(c *sendLoopConfig) { c.finish = finish }
+}
+
 // withSendStallTimeout overrides how long a worker may stop reading while its
 // send buffer is full before the stream is closed.
 func withSendStallTimeout(d time.Duration) sendLoopOption {
@@ -52,7 +59,7 @@ func withSendStallTimeout(d time.Duration) sendLoopOption {
 // timeout with the send buffer full, the stream is closed so a stuck worker
 // cannot hold dispatchers and credits forever.
 //
-//nolint:gocognit // The claim of an assignment and its send stay in one loop.
+//nolint:gocognit // The ways a send loop ends stay together.
 func startWorkerSendLoop(
 	ctx context.Context,
 	wg *conc.WaitGroup,
@@ -69,6 +76,7 @@ func startWorkerSendLoop(
 	if cfg.stallTimeout > 0 {
 		watch = newSendStallWatch(cfg.stallTimeout, sendCh, streamErr)
 	}
+	sender := &messageSender{stream: stream, handoff: cfg.handoff, watch: watch, streamErr: streamErr}
 	goStreamLoop(wg, "send", reportStreamEnd(streamErr), func() {
 		defer watch.disarm()
 		for {
@@ -79,27 +87,59 @@ func startWorkerSendLoop(
 			case <-cfg.abort:
 				streamErr <- cfg.abortErr()
 				return
+			case <-cfg.finish:
+				if sender.flush(sendCh) {
+					streamErr <- errGatewayDraining
+				}
+				return
 			case msg, open := <-sendCh:
 				if !open {
 					streamErr <- nil
 					return
 				}
-				if !cfg.handoff.claim(msg) {
-					continue
-				}
-				watch.arm()
-				err := stream.Send(msg)
-				watch.disarm()
-				if err != nil {
-					streamErr <- fmt.Errorf("send: %w", err)
+				if !sender.send(msg) {
 					return
-				}
-				if msg.GetTaskAssignment() != nil {
-					crashpoint.Hit(crashpoint.WorkersAfterSend)
 				}
 			}
 		}
 	})
+}
+
+// messageSender writes the messages of one stream.
+type messageSender struct {
+	stream    workerv1.WorkerService_StreamTasksServer
+	handoff   *streamHandoff
+	watch     *sendStallWatch
+	streamErr chan<- error
+}
+
+// send writes one message, unless it is an assignment the stream may no longer send. It reports
+// whether the stream can go on.
+func (s *messageSender) send(msg *workerv1.ServerMessage) bool {
+	if !s.handoff.claim(msg) {
+		return true
+	}
+	s.watch.arm()
+	err := s.stream.Send(msg)
+	s.watch.disarm()
+	if err != nil {
+		s.streamErr <- fmt.Errorf("send: %w", err)
+		return false
+	}
+	if msg.GetTaskAssignment() != nil {
+		crashpoint.Hit(crashpoint.WorkersAfterSend)
+	}
+	return true
+}
+
+// flush writes what is queued. It reports whether the stream can go on.
+func (s *messageSender) flush(queued <-chan *workerv1.ServerMessage) bool {
+	for len(queued) > 0 {
+		if !s.send(<-queued) {
+			return false
+		}
+	}
+	return true
 }
 
 // sendStallWatch reports errWorkerSendStalled when one Send stays blocked for

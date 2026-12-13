@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -94,6 +95,13 @@ var (
 		reason: "replaced",
 		msg:    "another stream registered with this worker_id",
 		detail: workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE,
+	}
+	// errGatewayDraining refuses and ends streams of a process that shuts down.
+	errGatewayDraining = &streamCloseError{
+		code:   codes.Unavailable,
+		reason: string(domain.WorkerStatusDraining),
+		msg:    "the server is shutting down; connect again to reach another one",
+		detail: workerv1.ErrorCode_ERROR_CODE_DRAINING,
 	}
 	errCancelUndeliverable = &streamCloseError{
 		code:   codes.Unavailable,
@@ -183,10 +191,10 @@ var workerMessageRules = map[workerStreamState]map[workerMessageKind]workerMessa
 		workerMessageLogLine:      workerMessageHandle,
 		workerMessageAck:          workerMessageHandle,
 		workerMessageTokenRefresh: workerMessageHandle,
+		workerMessageDrain:        workerMessageHandle,
 		// Part of protocol 1.0, which this gateway does not act on yet. A worker
 		// that sends them is not at fault, so its stream stays open.
 		workerMessageCredits:     workerMessageIgnore,
-		workerMessageDrain:       workerMessageIgnore,
 		workerMessageToolCatalog: workerMessageIgnore,
 		workerMessageUnknown:     workerMessageRefuse,
 	},
@@ -416,6 +424,8 @@ type workerStreamGuard struct {
 	touch func()
 	// token takes the refreshes the worker asks for.
 	token *streamToken
+	// worker is the registration of the stream, nil for a stream without one.
+	worker *ConnectedWorker
 }
 
 func newWorkerStreamGuard(superseded <-chan struct{}) *workerStreamGuard {
@@ -429,6 +439,7 @@ func newWorkerStreamGuardForWorker(cw *ConnectedWorker) *workerStreamGuard {
 	g := newWorkerStreamGuard(cw.revokeCh)
 	g.touch = cw.touchMessage
 	g.token = cw.token
+	g.worker = cw
 	return g
 }
 

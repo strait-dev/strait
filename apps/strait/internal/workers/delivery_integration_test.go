@@ -36,6 +36,8 @@ type liveGateway struct {
 	client workerv1.WorkerServiceClient
 	// kill ends the process without any cleanup of its database rows.
 	kill func()
+	// drain ends it as a signal does, and returns once it would exit.
+	drain func(grace time.Duration)
 }
 
 func (r *routing) apiKey() {
@@ -57,6 +59,11 @@ func (r *routing) newServer(id string) *Server {
 func (r *routing) liveGateway(id string) *liveGateway {
 	r.t.Helper()
 	server := r.newServer(id)
+	return r.serveWorkers(id, server)
+}
+
+func (r *routing) serveWorkers(id string, server *Server) *liveGateway {
+	r.t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(r.t, err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -72,6 +79,15 @@ func (r *routing) liveGateway(id string) *liveGateway {
 			stopStreamWork()
 			// Stop does not wait for the handlers, and this does.
 			server.gs.GracefulStop()
+			wg.Wait()
+		})
+	}
+	g.drain = func(grace time.Duration) {
+		once.Do(func() {
+			server.cfg.WorkerDrainTimeout = grace
+			server.drain(ctx)
+			cancel()
+			stopStreamWork()
 			wg.Wait()
 		})
 	}
@@ -91,6 +107,7 @@ type fakeWorker struct {
 	got     []*workerv1.TaskAssignment
 	gotAt   []time.Time
 	cancels []*workerv1.CancelTask
+	notices []*workerv1.DrainNotice
 	open    int
 	maxOpen int
 }
@@ -149,6 +166,10 @@ func (w *fakeWorker) read(connected chan<- struct{}, work time.Duration) {
 		case msg.GetCancelTask() != nil:
 			w.mu.Lock()
 			w.cancels = append(w.cancels, msg.GetCancelTask())
+			w.mu.Unlock()
+		case msg.GetDrain() != nil:
+			w.mu.Lock()
+			w.notices = append(w.notices, msg.GetDrain())
 			w.mu.Unlock()
 		case msg.GetTaskAssignment() != nil:
 			a := msg.GetTaskAssignment()
@@ -324,7 +345,7 @@ func TestGatewayRegistry(t *testing.T) {
 		task := r.addressed(1, "w1", "g1", "e")[0]
 		r.notify(GatewayChannel("g1"))
 		sent := w.waitFor(1)[0]
-		g.server.registry.drainAll()
+		g.server.takeOutOfService(within(t))
 		require.Eventually(t, func() bool { return r.workerRow("w1").Status == "draining" }, 5*time.Second, 5*time.Millisecond)
 		late := r.addressed(1, "w1", "g1", "e")[0]
 		r.notify(GatewayChannel("g1"))

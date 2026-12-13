@@ -56,9 +56,15 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
    file also holds the pass over late worker results. `gateway_workers.go` is the other side: it makes the gRPC
    server of a `gateway` take the tasks engines address to it. Only an engine claims runs, so a gateway has no
    executor.
-6. On a signal readiness starts to refuse, the API drains requests and the executor drains in-flight runs
-   up to the drain timeout. Once every service has returned the exporter flushes, the ops listener closes,
-   and then the pools close.
+6. On a signal readiness starts to refuse and every service of the mode drains, all at once. An `api` finishes
+   its requests and an `engine` its runs, and neither holds a worker stream. A `gateway` takes no new stream, lets
+   the calls of its workers finish and ends their streams
+   ([the drain](../../internal/workers/README.md#the-drain)). An `all` process does all three.
+   `WORKER_DRAIN_TIMEOUT` bounds the runs and the calls.
+7. Once every service has returned, the listener and the wakes of a gateway's task delivery end, the exporter
+   flushes, the ops listener closes, and then the pools close. Open streams need each of them until their end.
+8. The process exits with code 0 after a signal, in every mode. A service that fails ends the others, and the
+   process exits with another code, also when the failure comes during the stop.
 
 ## Invariants and gotchas
 
@@ -67,6 +73,8 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 - Shutdown order is load-bearing: the exporter's `Stop` must run before pools close, and in-flight runs
   must finish or be handed back before the executor stops (`shutdown_wiring_test.go`,
   `api_shutdown_test.go`, `modes_test.go`). Do not reorder defers without those tests.
+- A service that returns the error of its canceled context did not fail (`failuresOf`), unless nothing told the
+  process to stop.
 - `/livez` answers during a drain, and stops only after every other service. An orchestrator that got no
   answer would kill the process with runs in flight.
 - An `api` or `gateway` process runs no loop that has one owner, and `all` is the union of the split modes.

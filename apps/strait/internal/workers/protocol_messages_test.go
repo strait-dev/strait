@@ -108,7 +108,7 @@ func TestProtocolMessages(t *testing.T) {
 				workerMessageAck:          workerMessageHandle,
 				workerMessageCredits:      workerMessageIgnore,
 				workerMessageTokenRefresh: workerMessageHandle,
-				workerMessageDrain:        workerMessageIgnore,
+				workerMessageDrain:        workerMessageHandle,
 				workerMessageToolCatalog:  workerMessageIgnore,
 				workerMessageUnknown:      workerMessageRefuse,
 			},

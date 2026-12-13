@@ -9,7 +9,8 @@ A `gateway` has no executor: engines own the runs and send through it.
 ## Interface
 
 - `Server` (`NewServer`, `Serve`, `GracefulStop`): `WorkerService.StreamTasks`, one
-  bidirectional stream per worker. The messages are defined in
+  bidirectional stream per worker. `Serve` returns once its context has ended and the [drain](#the-drain) is
+  over. The messages are defined in
   [worker.proto](../../proto/worker/v1/worker.proto).
 - `WorkerDispatcher`: picks a worker from the `ConnectionRegistry`, sends the assignment and
   returns the worker's answer as a `workertask.Result`. `CompleteWorkerTask` closes the
@@ -74,7 +75,7 @@ API key, and appends to the Record.
    assignment, then goes to the dispatch that waits for it, or to the `WorkerRunResultFinalizer` when
    none does.
 4. **End.** A stream ends when the worker leaves, its key is revoked or expires, its connection token ends
-   with no refresh, an operator disconnects it, or it breaks a bound. Cleanup requeues its open assignments and marks the worker offline.
+   with no refresh, an operator disconnects it, it breaks a bound, or the process drains. Cleanup requeues its open assignments and marks the worker offline.
 5. **Sweep.** Every node closes its silent streams and recovers the assignments of workers that no live
    node holds. One `engine` or `all` process at a time finalizes the late results.
 
@@ -161,6 +162,37 @@ slot when it is queued on the stream and gives it back when the worker answers i
 The slots a worker says are taken when it connects, without those of tasks it reports, come back with the
 answers to calls the gateway does not know.
 
+## The drain
+
+What a process that holds streams does when it is told to stop. The order is the contract of
+[specs/gatewaydrain](../../specs/gatewaydrain/README.md), which says what goes wrong without each step. The
+code is in `drain.go`.
+
+1. Readiness and the gRPC health check refuse, the listener closes, and no worker registers
+   (`ERROR_CODE_DRAINING`, which sends it to another gateway).
+2. No queued task is sent any more.
+3. The rows of the workers say `draining`, so engines choose others.
+4. Only then are the tasks that were not sent given back. `DeclineUnclaimedGatewayTasks` gives back the rows
+   nobody claimed, also those that an engine writes later in the drain.
+5. Each worker gets a `DrainNotice` with the time that is left.
+6. Calls go on, for `WORKER_DRAIN_TIMEOUT` at most: answers are stored and cancels are passed on. A stream with
+   nothing left to do is closed by the gateway with `ERROR_CODE_DRAINING`, whether or not the worker understood
+   the notice.
+7. At the end of the grace every stream that is left is ended. An answer the worker has sent by then is still
+   stored. What is open after that is closed as lost, and the runs are tried again with the same key.
+8. The gRPC server is stopped by force only after every handler has returned.
+
+A gateway whose workers are idle stops in under a second. The worst case is longer than the grace: up to 5 s to
+read what the workers have sent, up to 25 s more to store it while the database is away, and 2 s to close the
+connections. Give the platform's kill timeout that room.
+
+An `all` process does the same with its own streams while its executor drains. A run whose assignment was not sent
+looks for a worker of a `gateway`, or goes back to the queue, and spends no attempt.
+
+**A worker that shuts down** sends a `DrainRequest`. It gets no new call, its row says `draining` at once, and the
+calls it has go on. It ends the stream itself when they are done. It becomes active again when it registers
+anew.
+
 ## Invariants and gotchas
 
 - `NewServer` refuses a nil publisher, and refuses to start when TLS is configured and cannot
@@ -223,6 +255,10 @@ answers to calls the gateway does not know.
   an output that is not JSON does. The stored error is a fixed text.
 - A result no dispatch waits for is stored with its assignment before the finalizer runs, so the
   sweep takes it over when the finalizer fails.
+- A drain never uses `endDelivery` or `lose` of the hand-off: those say that the worker is gone, and a cancel would then
+  be finished without telling the worker.
+- A worker that closes its connection right after it sends an answer may lose the answer. It should wait for the
+  gateway to end the stream, or for the stream's end after its own `CloseSend`.
 - A panic in a goroutine of a stream closes that stream with `Internal` (disconnect reason
   `panic`), so no stream goes on without its revocation or expiry listener.
 - A node records liveness for all its streams in one batch per interval. The stored lease counts
@@ -230,7 +266,7 @@ answers to calls the gateway does not know.
 - A worker lifecycle audit event is committed before its stream counts as connected
   ([specs/auditgroup](../../specs/auditgroup/README.md)).
 
-- `credits`, `drain` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
+- `credits` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
   worker may send them, and they are ignored and counted against one of the stream's message rates. A
   message this build does not know is refused, and a stream that keeps sending one closes.
 

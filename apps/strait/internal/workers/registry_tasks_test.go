@@ -104,7 +104,7 @@ func TestRegistryDeliversTasks(t *testing.T) {
 		r := NewConnectionRegistry()
 		connectTasks(t, r, 5, 5, 8)
 		require.NoError(t, deliverTask(r, "a"))
-		r.drainAll()
+		r.startDrain()
 		require.ErrorIs(t, deliverTask(r, "b"), errNoFreeSlot)
 		r.answered(taskProject, "w1", "a")
 		assert.Equal(t, int32(5), freeSlots(r))

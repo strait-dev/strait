@@ -51,7 +51,7 @@ func (l *LocalFirst) WorkerDispatch(ctx context.Context, run *domain.JobRun, job
 	if !errors.Is(err, ErrNoWorkerForQueue) {
 		return result, err
 	}
-	// Nothing was sent, and nothing was written.
+	// Nothing was sent, and no task is open.
 	refusedHere := errors.Is(err, ErrNoWorkerForJob)
 	result, err = l.remote.WorkerDispatch(ctx, run, job)
 	if refusedHere && errors.Is(err, ErrNoWorkerForQueue) {

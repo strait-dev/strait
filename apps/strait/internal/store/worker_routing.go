@@ -295,6 +295,26 @@ func (q *Queries) WithdrawWorkerTask(ctx context.Context, scope ProjectScope, ta
 	return tag.RowsAffected() > 0, nil
 }
 
+// WithdrawUnsentTask takes back a task of a stream in this process that the stream will not send any
+// more. It reports false when the task was closed first, by the end of the stream, which has moved
+// the run already.
+func (q *Queries) WithdrawUnsentTask(ctx context.Context, scope ProjectScope, taskID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.WithdrawUnsentTask")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("withdraw unsent task: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `
+		UPDATE worker_tasks SET status = 'failed', finished_at = now()
+		WHERE id = $1 AND project_id = $2 AND status = 'assigned' AND engine_id IS NULL`, taskID, projectID)
+	if err != nil {
+		return false, fmt.Errorf("withdraw unsent task: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // CloseLostWorkerTask closes a task that was sent to a worker whose lease ended, so an answer that
 // still arrives is refused. It reports false when the task was closed first or the worker is back.
 func (q *Queries) CloseLostWorkerTask(ctx context.Context, scope ProjectScope, taskID string) (bool, error) {
@@ -465,6 +485,43 @@ func (q *Queries) DeclineGatewayTasks(ctx context.Context, system SystemScope, g
 		)
 		SELECT ARRAY(SELECT DISTINCT engine_id FROM declined)`, gatewayID, taskIDs).Scan(&engines); err != nil {
 		return nil, fmt.Errorf("decline gateway tasks: %w", err)
+	}
+	return engines, nil
+}
+
+// DeclineUnclaimedGatewayTasks closes every task addressed to a gateway that it has not claimed, for a
+// gateway that shuts down. It never claims them first: a worker that connects elsewhere between a claim
+// and a decline would have the task closed as lost (specs/gatewaydrain). It returns the engines to wake.
+func (q *Queries) DeclineUnclaimedGatewayTasks(ctx context.Context, system SystemScope, gatewayID string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeclineUnclaimedGatewayTasks")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("decline unclaimed gateway tasks: %w", err)
+	}
+	var engines []string
+	if err := q.db.QueryRow(ctx, `
+		WITH target AS MATERIALIZED (
+			SELECT l.id
+			FROM (
+				SELECT id FROM worker_tasks
+				WHERE gateway_id = $1 AND engine_id IS NOT NULL AND status = 'assigned' AND delivered_at IS NULL
+				ORDER BY id
+			) p
+			CROSS JOIN LATERAL (
+				SELECT t.id FROM worker_tasks t
+				WHERE t.id = p.id AND t.gateway_id = $1 AND t.status = 'assigned' AND t.delivered_at IS NULL
+				FOR UPDATE OF t
+			) l
+		),
+		declined AS (
+			UPDATE worker_tasks t SET status = 'failed', declined_at = now(), finished_at = now()
+			FROM target
+			WHERE t.id = target.id
+			RETURNING t.engine_id
+		)
+		SELECT ARRAY(SELECT DISTINCT engine_id FROM declined)`, gatewayID).Scan(&engines); err != nil {
+		return nil, fmt.Errorf("decline unclaimed gateway tasks: %w", err)
 	}
 	return engines, nil
 }

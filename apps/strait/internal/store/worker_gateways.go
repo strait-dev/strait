@@ -131,3 +131,54 @@ func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (en
 	}
 	return engines, open, nil
 }
+
+// MarkGatewayDraining takes every worker of a gateway that shuts down out of service: engines choose
+// among active workers only. The caller has no other write of these rows under way, or that write
+// would make the worker active again (specs/gatewaydrain).
+func (q *Queries) MarkGatewayDraining(ctx context.Context, system SystemScope, gatewayID string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkGatewayDraining")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return fmt.Errorf("mark gateway draining: %w", err)
+	}
+	// Locked in the order of the liveness flush, which writes many rows too.
+	if _, err := q.db.Exec(ctx, `
+		WITH target AS MATERIALIZED (
+			SELECT l.project_id, l.id
+			FROM (
+				SELECT project_id, id FROM workers WHERE gateway_id = $1 AND status = 'active' ORDER BY project_id, id
+			) p
+			CROSS JOIN LATERAL (
+				SELECT w.project_id, w.id FROM workers w
+				WHERE w.project_id = p.project_id AND w.id = p.id AND w.gateway_id = $1 AND w.status = 'active'
+				FOR UPDATE OF w
+			) l
+		)
+		UPDATE workers w SET status = 'draining'
+		FROM target
+		WHERE w.project_id = target.project_id AND w.id = target.id`, gatewayID); err != nil {
+		return fmt.Errorf("mark gateway draining: %w", err)
+	}
+	return nil
+}
+
+// MarkWorkerDraining takes one worker out of service that said it shuts down. gatewayID is the
+// gateway it is connected to, empty in a process that delivers for no other. A worker that has
+// registered elsewhere is left alone.
+func (q *Queries) MarkWorkerDraining(ctx context.Context, scope ProjectScope, gatewayID, workerID string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkWorkerDraining")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("mark worker draining: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `
+		UPDATE workers SET status = 'draining'
+		WHERE id = $1 AND project_id = $2 AND gateway_id IS NOT DISTINCT FROM NULLIF($3::text, '') AND status = 'active'`,
+		workerID, projectID, gatewayID); err != nil {
+		return fmt.Errorf("mark worker draining: %w", err)
+	}
+	return nil
+}

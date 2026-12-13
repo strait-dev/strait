@@ -89,6 +89,12 @@ type ConnectedWorker struct {
 	unsent []string
 	// takenOver is true once the tasks of earlier streams are settled, so tasks is complete.
 	takenOver bool
+
+	// toldDraining is true once the notice that the server shuts down is queued. The registry's lock
+	// guards it.
+	toldDraining bool
+	// ending ends the stream of a server that shuts down.
+	ending *streamFinish
 }
 
 // ConnectionRegistry is an in-memory store of all active worker streams on
@@ -112,6 +118,12 @@ type ConnectionRegistry struct {
 	// Deregister to keep test fixtures and accidental zero-valued callers from
 	// silently evicting live entries.
 	nextToken atomic.Uint64
+
+	// draining is closed under mu once the process shuts down. No worker registers after it.
+	draining chan struct{}
+	// registering is read locked by a registration from its entry here to the write of the worker's
+	// row, and locked by a drain to wait for those.
+	registering sync.RWMutex
 }
 
 type projectQueue struct {
@@ -127,6 +139,7 @@ func NewConnectionRegistry() *ConnectionRegistry {
 		byQueue:  make(map[projectQueue]map[*ConnectedWorker]struct{}),
 		ready:    make(map[projectQueue]*readyWorkers),
 		byToken:  make(map[uint64]*ConnectedWorker),
+		draining: make(chan struct{}),
 	}
 }
 
@@ -145,12 +158,16 @@ func workerRegistryKey(projectID, workerID string) string {
 // no-op because its token no longer matches.
 //
 // Register populates w.regToken with the assigned token; callers must pass
-// that token back to Deregister.
+// that token back to Deregister. In a process that shuts down it returns
+// errGatewayDraining.
 func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	w.fillDefaults()
 	w.lastMessageAt.Store(time.Now().UnixNano())
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.isDraining() {
+		return errGatewayDraining
+	}
 	key := workerRegistryKey(w.ProjectID, w.WorkerID)
 	if existing, ok := r.workers[key]; ok {
 		if existing.APIKeyID != w.APIKeyID {
@@ -199,6 +216,9 @@ func (w *ConnectedWorker) fillDefaults() {
 	}
 	if w.live == nil {
 		w.live = newStreamLiveness("", w.Status, time.Now())
+	}
+	if w.ending == nil {
+		w.ending = newStreamFinish()
 	}
 }
 
@@ -438,6 +458,13 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 		Queues:         out,
 		SlotsAvailable: slotsAvailable,
 	}
+}
+
+// snapshotOf returns a copy of a registered worker, whose slots and status change under the lock.
+func (r *ConnectionRegistry) snapshotOf(w *ConnectedWorker) ConnectedWorker {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return *w
 }
 
 // addLocked puts a registration into the registry and its indexes. Caller holds

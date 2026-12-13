@@ -18,6 +18,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 	workerv1 "strait/internal/workers/proto/workerv1"
 	"strait/internal/workers/protocol"
 )
@@ -152,6 +153,8 @@ type workerService struct {
 	delivery *delivery
 	// notifyEngine wakes the engine of another process. Without it engines poll.
 	notifyEngine func(channel string)
+	// streams counts the open streams of this process. A nil streamCount admits every stream.
+	streams *streamCount
 }
 
 type workerStreamLoopConfig struct {
@@ -206,6 +209,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	startWorkerSendLoop(cfg.ctx, &transport, streamErr, cfg.registered.sendCh, cfg.stream,
 		withSendAbort(cw.abortCh, cw.abortReason),
 		withSendHandoff(cw.handoff),
+		withSendFinish(cw.ending.finished()),
 	)
 	s.startWorkerRecvLoop(
 		cfg.ctx,
@@ -217,9 +221,17 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		cfg.projectID,
 		withStreamGuard(newWorkerStreamGuardForWorker(cw)),
 	)
-	firstErr := <-streamErr
+	firstErr := streamEnd(streamErr, cw.ending.finished())
 	if s.delivery != nil {
-		s.delivery.decline(context.WithoutCancel(cfg.ctx), s.registry.endDelivery(cw))
+		if unsent := s.registry.endDelivery(cw); len(unsent) > 0 {
+			giveBackCtx := context.WithoutCancel(cfg.ctx)
+			s.delivery.awaitGivingBack(giveBackCtx)
+			s.delivery.decline(giveBackCtx, unsent)
+		}
+	}
+	if errors.Is(firstErr, errGatewayDraining) {
+		// The worker may have sent an answer just before. It counts if it has reached this process.
+		cfg.handlerGate.awaitRecvIdle(recvQuiet, recvQuietLimit)
 	}
 	if workerStreamEndedByTransport(cfg.ctx, firstErr) {
 		// The send loop or a listener can report the end of the stream before
@@ -234,6 +246,24 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		}
 	}
 	return firstErr
+}
+
+// streamEnd waits for the end of the stream and returns why the stream ends. A worker that does not
+// read cannot hold up a server that wants to finish the stream.
+func streamEnd(streamErr <-chan error, finish <-chan struct{}) error {
+	select {
+	case err := <-streamErr:
+		return err
+	case <-finish:
+	}
+	flush := time.NewTimer(streamFlushTimeout)
+	defer flush.Stop()
+	select {
+	case err := <-streamErr:
+		return err
+	case <-flush.C:
+		return errGatewayDraining
+	}
 }
 
 // workerStreamEndedByTransport reports whether the stream ended because the
@@ -283,7 +313,7 @@ func withStreamGuard(g *workerStreamGuard) recvLoopOption {
 	return func(*workerStreamGuard) *workerStreamGuard { return g }
 }
 
-//nolint:gocognit // Stream guard and message handling of the durability path stay together.
+//nolint:gocognit,maintidx // Stream guard and message handling of the durability path stay together.
 func (s *workerService) startWorkerRecvLoop(
 	ctx context.Context,
 	gate *streamHandlerGate,
@@ -302,7 +332,9 @@ func (s *workerService) startWorkerRecvLoop(
 	goStreamLoop(wg, "receive", reportStreamEnd(streamErr), func() {
 		defer gate.markRecvDone()
 		for {
+			gate.receiving(true)
 			msg, err := stream.Recv()
+			gate.receiving(false)
 			if err != nil {
 				streamErr <- err
 				return
@@ -323,7 +355,7 @@ func (s *workerService) startWorkerRecvLoop(
 			}
 			handleNext := func() (stored bool) {
 				defer gate.leave()
-				return s.handleStreamMessage(ctx, gate, workerID, projectID, msg)
+				return s.handleStreamMessage(ctx, gate, guard.worker, workerID, projectID, msg)
 			}
 			if msg.GetTaskResult() != nil && s.takeResultWrite() {
 				stored := results.begin(runIDOf(msg))
@@ -347,8 +379,13 @@ func (s *workerService) startWorkerRecvLoop(
 // handleStreamMessage handles one message inside the gate. It reports false when
 // the message was a result that could not be stored.
 func (s *workerService) handleStreamMessage(
-	ctx context.Context, gate *streamHandlerGate, workerID, projectID string, msg *workerv1.WorkerMessage,
+	ctx context.Context, gate *streamHandlerGate, worker *ConnectedWorker, workerID, projectID string, msg *workerv1.WorkerMessage,
 ) bool {
+	if drain := msg.GetDrain(); drain != nil {
+		// Named by its registration: the worker may have a newer stream.
+		telemetry.RunRecovered("grpc worker drain request", func() { s.drainStream(ctx, worker, drain.GetReason()) })
+		return true
+	}
 	err := s.handleWorkerMessageRecovered(ctx, workerID, projectID, msg)
 	if err == nil {
 		return true
@@ -483,7 +520,8 @@ func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, proje
 		return s.handleAck(ctx, workerID, projectID, p.Ack)
 	case *workerv1.WorkerMessage_Registration, *workerv1.WorkerMessage_TokenRefresh:
 		// The guard of the receive loop drops a second registration and hands a
-		// token refresh to the goroutine that owns the token.
+		// token refresh to the goroutine that owns the token. The loop takes a
+		// drain request itself.
 		return nil
 	default:
 		return nil

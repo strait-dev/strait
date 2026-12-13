@@ -34,6 +34,8 @@ const (
 type deliveryStore interface {
 	ClaimGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string, limit int) ([]store.GatewayTask, error)
 	DeclineGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string, taskIDs []string) ([]string, error)
+	DeclineUnclaimedGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string) ([]string, error)
+	MarkGatewayDraining(ctx context.Context, system store.SystemScope, gatewayID string) error
 	ListClaimedGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string) ([]store.ClaimedTask, error)
 	ListGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, limit int) ([]store.GatewayCancel, error)
 	FinishGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, taskIDs []string) error
@@ -70,6 +72,11 @@ type delivery struct {
 
 	// told are the cancels the worker got and whose row may still ask for them. It belongs to the loop.
 	told map[string]struct{}
+
+	// givingBack is closed in a drain once engines know that the workers are out of service. Nothing is
+	// given back between the start of a drain and that moment, or engines would offer it here again.
+	givingBack     chan struct{}
+	givingBackOnce sync.Once
 }
 
 func (d *delivery) run(ctx context.Context) {
@@ -89,8 +96,12 @@ func (d *delivery) run(ctx context.Context) {
 }
 
 // pass delivers what waits. A wake that found tasks was about those, so cancels wait for the next
-// wake or poll then.
+// wake or poll then. In a drain it claims nothing.
 func (d *delivery) pass(ctx context.Context, polled bool) {
+	if d.registry.isDraining() {
+		d.passInDrain(ctx, polled)
+		return
+	}
 	claimed := 0
 	for {
 		n := d.deliver(ctx)
@@ -107,10 +118,52 @@ func (d *delivery) pass(ctx context.Context, polled bool) {
 	}
 }
 
+// passInDrain gives back what engines still address to this gateway and passes on cancels.
+func (d *delivery) passInDrain(ctx context.Context, polled bool) {
+	d.passOnCancels(ctx)
+	select {
+	case <-d.givingBack:
+	default:
+		return
+	}
+	d.giveBack(ctx)
+	if polled && time.Now().UnixNano() < d.orphansUntil.Load() {
+		d.declineOrphans(ctx)
+	}
+}
+
+func (d *delivery) startGivingBack() { d.givingBackOnce.Do(func() { close(d.givingBack) }) }
+
+// awaitGivingBack returns when tasks may be declined. Outside of a drain that is at once.
+func (d *delivery) awaitGivingBack(ctx context.Context) {
+	if !d.registry.isDraining() {
+		return
+	}
+	select {
+	case <-d.givingBack:
+	case <-ctx.Done():
+	}
+}
+
+// giveBack declines every task that is addressed to this gateway and not claimed.
+func (d *delivery) giveBack(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+	defer cancel()
+	engines, err := d.store.DeclineUnclaimedGatewayTasks(ctx, taskRoutingScope, d.gatewayID)
+	if err != nil {
+		d.failed(ctx, "give back", err)
+		return
+	}
+	d.wakeEngines(engines)
+}
+
 // deliver claims one batch and queues it. It returns how many tasks it claimed.
 func (d *delivery) deliver(ctx context.Context) int {
 	d.claiming.Lock()
 	defer d.claiming.Unlock()
+	if d.registry.isDraining() {
+		return 0
+	}
 
 	claimCtx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	tasks, err := d.store.ClaimGatewayTasks(claimCtx, taskRoutingScope, d.gatewayID, deliveryBatch)

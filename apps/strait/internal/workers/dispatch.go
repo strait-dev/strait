@@ -59,6 +59,7 @@ type SecretDecryptor interface {
 type workerDispatchQueries interface {
 	CreateWorkerTask(ctx context.Context, task *domain.WorkerTask) error
 	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
+	WithdrawUnsentTask(ctx context.Context, scope store.ProjectScope, taskID string) (bool, error)
 	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
 }
 
@@ -413,7 +414,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 
 	// Wait for the TaskResult, a replaced stream, or context cancellation.
 	defer handoff.forget(task.ID)
-	replaced := handoff.replacedCh()
+	replaced, draining := handoff.replacedCh(), handoff.drainingCh()
 	grace := d.lostStreamGrace
 	if grace <= 0 {
 		grace = defaultLostStreamGrace
@@ -435,6 +436,18 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			}
 			if handoff.lost() {
 				giveBack.Reset(grace)
+			}
+
+		case <-draining:
+			draining = nil
+			// The stream goes on for what it has sent. An assignment it has not sent never will be, so the
+			// run looks for another worker and spends no attempt. With the task still open the dispatch
+			// waits on: the end of the stream closes it and moves the run.
+			if !handoff.sent(task.ID) && d.withdrawUnsentTask(ctx, run, task.ID) {
+				d.withdrawCall(ctx, run)
+				d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+				trace.Result = "stream_draining"
+				return nil, ErrNoWorkerForQueue
 			}
 
 		case <-giveBack.C:
@@ -640,6 +653,22 @@ func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, t
 			fieldError, err,
 		)
 	}
+}
+
+// withdrawUnsentTask closes the task of an assignment its stream will not send. It reports false when
+// the task is still open, or was closed by someone who has moved the run.
+func (d *WorkerDispatcher) withdrawUnsentTask(ctx context.Context, run *domain.JobRun, taskID string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	scope, err := store.NewProjectScope(run.ProjectID)
+	closed := false
+	if err == nil {
+		closed, err = d.queries.WithdrawUnsentTask(ctx, scope, taskID)
+	}
+	if err != nil {
+		slog.Warn("worker dispatch: an unsent task could not be taken back", "run_id", run.ID, "task_id", taskID, fieldError, err)
+	}
+	return closed
 }
 
 // sendCancel queues a CancelTask message for the worker. It tries without

@@ -147,6 +147,13 @@ func (l *workerLiveness) quiesce() {
 	defer l.mu.Unlock() //nolint:gocritic // Taking the lock is the wait; there is nothing to do under it.
 }
 
+// excluding runs write while no flush runs. A flush that starts after it reads the registry again.
+func (l *workerLiveness) excluding(write func() error) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return write()
+}
+
 // flush renews the reservations that are due and records what changed since the
 // last flush. now is the time the flush judges what is due against. It returns
 // when the first reservation that could not be renewed runs out, or zero.

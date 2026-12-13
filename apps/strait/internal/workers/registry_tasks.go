@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 
-	"strait/internal/domain"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -118,8 +117,8 @@ func (w *ConnectedWorker) endingLocked() bool {
 	}
 }
 
-// unsentLocked takes the tasks the stream holds and never sent. The stream must be over, so that none
-// of them is sent later. Caller holds r.mu.
+// unsentLocked takes the tasks the stream holds and never sent. The stream must be over or drain, so that
+// none of them is sent later. Caller holds r.mu.
 func (w *ConnectedWorker) unsentLocked() []string {
 	var unsent []string
 	for id := range w.tasks {
@@ -177,13 +176,4 @@ func (r *ConnectionRegistry) unknown(tasks []store.ClaimedTask) []string {
 		}
 	}
 	return unknown
-}
-
-// drainAll takes every worker out of service: it keeps its stream and its tasks and gets no new one.
-func (r *ConnectionRegistry) drainAll() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, w := range r.workers {
-		r.changeLocked(w, func() { w.Status = string(domain.WorkerStatusDraining) })
-	}
 }

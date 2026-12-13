@@ -53,11 +53,10 @@ Each step names the configuration that fails without it.
    connections first.
 8. **Exit.** Once every handler returned: the loops, then the ops listener, then the pools.
 
-## Which function will do each action
+## What each action stands for
 
-The drain is not built. The statements and functions that exist are named; "new" is what the drain
-has to add. Rename this section to "What each action stands for" when it is built, so that
-`internal/docscheck` checks the names.
+The drain is `drain` in `internal/workers/drain.go`. It calls `takeOutOfService` for steps 2 to 4,
+`finishCalls` for steps 5 to 7 and `awaitHandlers` for the end of step 7.
 
 | Action | Code |
 |---|---|
@@ -67,21 +66,21 @@ has to add. Rename this section to "What each action stands for" when it is buil
 | `Unreachable` | `maxReroutes` in `Sender`, which returns `ErrWorkerGone` |
 | `Apply`, `Reroute`, `EndLost`, `Withdraw`, `GiveUp` | the cases of `settle` in `Sender` |
 | `Cancel` | `stopTask`: `CancelWorkerTask` |
-| `Claim` | `ClaimGatewayTasks` in the gateway's delivery loop. New: the loop stops claiming at the flag |
-| `Send` | the hand-over of a claimed task to the send loop of its stream. New: it reads the flag under the lock that sets it |
-| `DeclineHeld` | `DeclineGatewayTasks` for the claimed ids |
-| `DeclineRows` | new: a statement that closes the unclaimed rows of one gateway as declined without claiming them |
+| `Claim` | `ClaimGatewayTasks` in `deliver`, the pass of the gateway's delivery loop. From the flag on the pass is `passInDrain`, which claims nothing |
+| `Send` | `claim` of the stream's hand-off, which the send loop asks for each task. It refuses one once `drain` was called, under the same lock |
+| `DeclineHeld` | `takeUnsent`, then `DeclineGatewayTasks` for the claimed ids |
+| `DeclineRows` | `giveBack`: `DeclineUnclaimedGatewayTasks`, once at the mark, in each pass after it, and once more when every handler has returned |
 | `TellCancel` | `ListGatewayCancels`, the cancel message, `FinishGatewayCancels` |
 | `Store` | the result handler of the stream: `MarkWorkerTaskResultReceivedByAssignment` |
-| `StartWrite`, `EndWrite` | the liveness flush, and the registration's write of the worker's row |
-| `StartDrain` | new: the flag of the registry, set when the process gets SIGTERM |
-| `Mark` | new: one statement over the `workers` rows that name this gateway, after the flush under way |
-| `Tell` | new: `DrainNotice` on every stream |
-| `EndIdle` | new: the gateway ends a stream with nothing left to do |
-| `GraceEnds` | new: the gateway ends the streams that are left after `WORKER_DRAIN_TIMEOUT` |
+| `StartWrite`, `EndWrite` | the liveness `flush`, and `writeRow` around the registration's write of the worker's row |
+| `StartDrain` | `startDrain` of `ConnectionRegistry`, called when the process gets SIGTERM |
+| `Mark` | `markDraining`: `MarkGatewayDraining`, after `awaitRegistrations` and the flush under way. It is tried again until it is written or the grace ends |
+| `Tell` | `tellDraining`: `DrainNotice` on every stream |
+| `EndIdle` | `finishStreams` for each stream that `streamIdle` picks, every 50 ms |
+| `GraceEnds` | `finishStreams` for the streams that are left after `WORKER_DRAIN_TIMEOUT` |
 | `Notice` | the disconnect cleanup of a stream |
-| `Exit` | the shutdown of the process. New: it waits for the handlers before it stops the gRPC server by force |
-| `Connect` | the registration of a stream. New: it is refused at the flag, and one that passed the flag before it checks again after its row write |
+| `Exit` | the end of `drain`. It stops the gRPC server by force only after `awaitHandlers` |
+| `Connect` | the registration of a stream. `Register` refuses it at the flag, and one that passed the flag before it checks again after its row write and then calls `releaseLostStream` |
 | `Answer` | the worker's `TaskResult` |
 | `LeaseEnds` | `workers.stream_lease_expires_at` passes |
 | `Kill` | SIGKILL, or a stop that took longer than the platform allows |
@@ -131,7 +130,12 @@ One run, one worker, at most three attempts and three tasks for each attempt.
   read of the workers at any moment.
 - Lost notifications, the two steps of a claim, a worker that loses its stream and an engine that dies
   are in gatewayroute. A network that stops without closing a connection is in neither.
-- A drain that the worker asks for is left out. It is steps 2 to 4 for one stream.
-- A database that does not answer for longer than the grace ends the process by force, which is a kill.
+- A drain that the worker asks for is left out. It is steps 2 to 4 for one stream (`drainStream`). The gateway
+  goes on claiming for its other workers, so a row that an engine writes late for this one is claimed
+  and declined, as for a worker with no free slot.
+- An `all` process drains its streams in the same order, without steps 3 and 4: it has no rows that engines
+  address to it. Each of its dispatches sees the flag and puts a run it has not sent back in the queue.
+- A database that does not answer for the whole grace leaves the workers' rows unmarked. The gateway then
+  gives its tasks back all the same, and an engine may choose it again until the attempt ends.
 - A worker that closes its connection right after it sends an answer may lose that answer: nothing tells
   it that the answer was stored. The model has a worker that waits for the end of its stream.

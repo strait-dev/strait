@@ -10,6 +10,5 @@ package workers
 //     process is up. Used by load balancer and process liveness checks.
 //   - "strait.worker.v1.WorkerService": mirrors the overall status.
 //
-// When the server begins shutting down (GracefulStop called), the health
-// server automatically transitions to NOT_SERVING so load balancers stop
-// routing new connections before the drain window expires.
+// Server.drain sets both to NOT_SERVING before anything else, so that load balancers
+// that watch them stop routing new connections.

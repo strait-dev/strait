@@ -23,6 +23,9 @@ type streamHandlerGate struct {
 	closed bool
 	// unstored is set when a handler gave up on storing a task result.
 	unstored atomic.Bool
+	// waitingSince is the unix-nanosecond time since which the receive loop waits for the
+	// transport, zero while it has a message.
+	waitingSince atomic.Int64
 
 	doneInit sync.Once
 	doneEnd  sync.Once
@@ -112,5 +115,45 @@ func (g *streamHandlerGate) awaitRecvDone(timeout time.Duration) bool {
 		return true
 	case <-timer.C:
 		return false
+	}
+}
+
+// receiving records whether the receive loop waits for the next message.
+func (g *streamHandlerGate) receiving(waiting bool) {
+	if g == nil {
+		return
+	}
+	var since int64
+	if waiting {
+		since = time.Now().UnixNano()
+	}
+	g.waitingSince.Store(since)
+}
+
+// recvIdleLooks is how many times awaitRecvIdle looks within the quiet time.
+const recvIdleLooks = 5
+
+// awaitRecvIdle waits until the receive loop has found nothing to read for quiet, so that what the
+// transport holds has been handed to a handler. It gives up after limit, which a worker that never
+// stops sending reaches.
+func (g *streamHandlerGate) awaitRecvIdle(quiet, limit time.Duration) {
+	if g == nil {
+		return
+	}
+	until := time.NewTimer(limit)
+	defer until.Stop()
+	look := time.NewTicker(max(quiet/recvIdleLooks, time.Millisecond))
+	defer look.Stop()
+	for {
+		if since := g.waitingSince.Load(); since != 0 && time.Now().UnixNano()-since >= quiet.Nanoseconds() {
+			return
+		}
+		select {
+		case <-g.doneChan():
+			return
+		case <-until.C:
+			return
+		case <-look.C:
+		}
 	}
 }

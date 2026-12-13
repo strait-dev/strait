@@ -525,7 +525,7 @@ func TestRecvWorkerRegistrationMessage(t *testing.T) {
 		}
 		stream.recvCh <- msg
 
-		got, err := recvWorkerRegistrationMessage(t.Context(), stream, nil, "key-1", time.Time{}, false, defaultRegistrationTimeout)
+		got, err := recvWorkerRegistrationMessage(t.Context(), stream, nil, "key-1", time.Time{}, false, defaultRegistrationTimeout, nil)
 		require.NoError(t, err)
 		require.Same(t, msg, got)
 	})
@@ -535,7 +535,7 @@ func TestRecvWorkerRegistrationMessage(t *testing.T) {
 
 		stream := newUnitWorkerStream(t.Context())
 
-		got, err := recvWorkerRegistrationMessage(t.Context(), stream, nil, "key-1", time.Now().Add(-time.Millisecond), true, defaultRegistrationTimeout)
+		got, err := recvWorkerRegistrationMessage(t.Context(), stream, nil, "key-1", time.Now().Add(-time.Millisecond), true, defaultRegistrationTimeout, nil)
 		require.ErrorIs(t, err, errAPIKeyExpired)
 		require.Nil(t, got)
 	})
@@ -551,7 +551,7 @@ func TestRecvWorkerRegistrationMessage(t *testing.T) {
 		revokeSub := pubsub.NewSubscription(revokeCh, func() {})
 		revokeCh <- []byte("revoked")
 
-		got, err := recvWorkerRegistrationMessage(ctx, stream, revokeSub, "key-1", time.Now().Add(time.Minute), true, defaultRegistrationTimeout)
+		got, err := recvWorkerRegistrationMessage(ctx, stream, revokeSub, "key-1", time.Now().Add(time.Minute), true, defaultRegistrationTimeout, nil)
 		cancel()
 		require.ErrorIs(t, err, errAPIKeyRevoked)
 		require.Nil(t, got)
@@ -566,7 +566,7 @@ func TestRecvWorkerRegistrationMessage(t *testing.T) {
 		revokeSub := pubsub.NewSubscription(revokeCh, func() {})
 		cancel()
 
-		got, err := recvWorkerRegistrationMessage(ctx, stream, revokeSub, "key-1", time.Now().Add(time.Minute), true, defaultRegistrationTimeout)
+		got, err := recvWorkerRegistrationMessage(ctx, stream, revokeSub, "key-1", time.Now().Add(time.Minute), true, defaultRegistrationTimeout, nil)
 		require.ErrorIs(t, err, context.Canceled)
 		require.Nil(t, got)
 	})

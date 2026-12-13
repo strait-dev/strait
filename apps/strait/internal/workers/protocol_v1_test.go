@@ -20,7 +20,6 @@ func unhandledMessages() map[workerMessageKind]*workerv1.WorkerMessage {
 	return map[workerMessageKind]*workerv1.WorkerMessage{
 		// -1 would be refused by a gateway that reads it. Here it must not matter.
 		workerMessageCredits: {Payload: &workerv1.WorkerMessage_Credits{Credits: &workerv1.Credits{Total: -1}}},
-		workerMessageDrain:   {Payload: &workerv1.WorkerMessage_Drain{Drain: &workerv1.DrainRequest{Reason: "deploy"}}},
 		workerMessageToolCatalog: {Payload: &workerv1.WorkerMessage_ToolCatalog{ToolCatalog: &workerv1.ToolCatalog{
 			Tools: []*workerv1.ToolDefinition{{Name: "not a name"}},
 		}}},

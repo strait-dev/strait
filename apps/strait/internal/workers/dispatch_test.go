@@ -42,6 +42,9 @@ type fakeWorkerDispatchQueries struct {
 	tasks         []*domain.WorkerTask
 	statusUpdates []workerTaskStatusUpdate
 	withdrawn     []store.CallVia
+	// unsent are the tasks taken back, and closedFirst makes each of them closed by someone else.
+	unsent      []string
+	closedFirst bool
 }
 
 func newFakeWorkerDispatchQueries() *fakeWorkerDispatchQueries {
@@ -53,6 +56,16 @@ func (f *fakeWorkerDispatchQueries) WithdrawCall(_ context.Context, _ store.Proj
 	defer f.mu.Unlock()
 	f.withdrawn = append(f.withdrawn, via)
 	return nil
+}
+
+func (f *fakeWorkerDispatchQueries) WithdrawUnsentTask(_ context.Context, _ store.ProjectScope, taskID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateErr != nil {
+		return false, f.updateErr
+	}
+	f.unsent = append(f.unsent, taskID)
+	return !f.closedFirst, nil
 }
 
 func (f *fakeWorkerDispatchQueries) CreateWorkerTask(_ context.Context, task *domain.WorkerTask) error {

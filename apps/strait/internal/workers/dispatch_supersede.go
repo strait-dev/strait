@@ -28,8 +28,8 @@ var _ supersededTaskStore = (*store.Queries)(nil)
 // stream owns the registration. It reports false when the task could not be
 // requeued.
 //
-// It also gives back a sent assignment whose stream was lost and whose worker
-// did not answer it in time. reason is the error the run is left with.
+// It also gives back a sent assignment whose stream was lost and whose worker did
+// not answer it in time. reason is the error the run is left with.
 func (d *WorkerDispatcher) requeueSupersededTask(ctx context.Context, run *domain.JobRun, workerID, taskID, reason string) bool {
 	queries, ok := d.queries.(supersededTaskStore)
 	if !ok {
@@ -39,7 +39,7 @@ func (d *WorkerDispatcher) requeueSupersededTask(ctx context.Context, run *domai
 	defer cancel()
 	count, err := queries.RequeueOpenWorkerTask(requeueCtx, workerID, run.ProjectID, taskID, reason)
 	if err != nil {
-		slog.Warn("worker dispatch: requeue task of a replaced stream failed",
+		slog.Warn("worker dispatch: requeue task failed",
 			"run_id", run.ID,
 			fieldWorkerID, workerID,
 			"task_id", taskID,
@@ -48,10 +48,11 @@ func (d *WorkerDispatcher) requeueSupersededTask(ctx context.Context, run *domai
 		return false
 	}
 	if count > 0 {
-		slog.Info("worker dispatch: requeued task of a replaced stream",
+		slog.Info("worker dispatch: requeued task",
 			"run_id", run.ID,
 			fieldWorkerID, workerID,
 			"task_id", taskID,
+			"reason", reason,
 		)
 		enqueueRecoveredWorkerRuns(requeueCtx, queries, d.readyRunQueue, []string{run.ID}, "grpc worker reconnect")
 	}

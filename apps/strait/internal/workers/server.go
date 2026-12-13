@@ -54,6 +54,8 @@ type Server struct {
 	logs            *logPublisher
 	audit           *auditGroup
 	gs              *grpc.Server
+	health          *health.Server
+	streams         *streamCount
 	version         string
 	delivery        *delivery
 	notifyEngine    func(channel string)
@@ -134,7 +136,7 @@ func WithGateway(id string, woken <-chan struct{}, notify func(channel string)) 
 		s.notifyEngine = notify
 		s.delivery = &delivery{
 			gatewayID: id, store: s.queries, registry: s.registry, woken: woken, notify: notify,
-			poll: deliveryPollInterval, told: map[string]struct{}{},
+			poll: deliveryPollInterval, told: map[string]struct{}{}, givingBack: make(chan struct{}),
 		}
 	}
 }
@@ -164,6 +166,7 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 		pub:            pub,
 		registry:       NewConnectionRegistry(),
 		resultChannels: NewResultChannelRegistry(),
+		streams:        newStreamCount(),
 		apiKeyResolver: queryAPIKeyResolver(queries),
 		version:        wordUnknown,
 	}
@@ -260,7 +263,10 @@ func (s *Server) Serve(ctx context.Context) error {
 		bgWG.Go(func() { loop(ctx) })
 	}
 
-	shutdownWG.Go(func() { s.stopWhenDone(ctx) })
+	shutdownWG.Go(func() {
+		<-ctx.Done()
+		s.drain(context.WithoutCancel(ctx))
+	})
 
 	// A context cancelled right after start can reach GracefulStop before
 	// Serve runs; Serve then returns ErrServerStopped, which is a clean stop.
@@ -270,11 +276,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	return nil
 }
 
-// grpcGracefulStopTimeout is how long open streams get to end before the server
-// closes them.
-const grpcGracefulStopTimeout = 30 * time.Second
-
-// GracefulStop stops the gRPC server gracefully.
+// GracefulStop stops the gRPC server once its streams have ended by themselves. Serve drains them.
 func (s *Server) GracefulStop() {
 	s.gs.GracefulStop()
 }
@@ -309,6 +311,7 @@ func (s *Server) newWorkerService() *workerService {
 		resultWrites:    make(chan struct{}, maxExtraResultWrites),
 		delivery:        s.delivery,
 		notifyEngine:    s.notifyEngine,
+		streams:         s.streams,
 	}
 }
 
@@ -365,6 +368,7 @@ func (s *Server) buildServer(svc *workerService) (*grpc.Server, error) {
 	hs.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
 	hs.SetServingStatus("strait.worker.v1.WorkerService", grpc_health_v1.HealthCheckResponse_SERVING)
 	grpc_health_v1.RegisterHealthServer(gs, hs)
+	s.health = hs
 
 	return gs, nil
 }
@@ -447,31 +451,4 @@ func (s *Server) backgroundLoops() []func(context.Context) {
 			runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.readyRunQueue)
 		},
 	}
-}
-
-// stopWhenDone stops the server once ctx ends, by force when open streams do not
-// end in time.
-func (s *Server) stopWhenDone(ctx context.Context) {
-	<-ctx.Done()
-	slog.Info("grpc server shutting down")
-	if s.delivery != nil {
-		// The next liveness flush tells engines, which then send these workers nothing new.
-		s.registry.drainAll()
-	}
-	var stopWG conc.WaitGroup
-	stopped := make(chan struct{})
-	stopWG.Go(func() {
-		s.gs.GracefulStop()
-		close(stopped)
-	})
-	timer := time.NewTimer(grpcGracefulStopTimeout)
-	defer timer.Stop()
-	select {
-	case <-stopped:
-		slog.Info("grpc server stopped gracefully")
-	case <-timer.C:
-		slog.Warn("grpc graceful stop timed out; forcing stop")
-		s.gs.Stop()
-	}
-	stopWG.Wait()
 }

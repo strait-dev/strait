@@ -246,7 +246,8 @@ _In code today_: a `run_parked` row; the run's state stays `queued`.
 What a process does on SIGTERM: it stops taking new work and waits for work in flight,
 up to a timeout, before it exits.
 _Avoid_: Graceful kill, shutdown (for the waiting part)
-_In code today_: `WORKER_DRAIN_TIMEOUT` and the executor drain in `internal/worker`.
+_In code today_: `WORKER_DRAIN_TIMEOUT`, the executor drain in `internal/worker`, and the drain of worker
+streams in `internal/workers/drain.go`.
 
 **Timer**:
 A stored due time after which the engine wakes a run: a scheduled run's `scheduled_at`, or a

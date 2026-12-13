@@ -50,11 +50,17 @@ func subscribeRequiredWorkerControlChannel(ctx context.Context, pub pubsub.Publi
 //  4. Client sends TaskResult when a run completes or fails.
 //  5. Client sends LogLine for in-flight run logs.
 //  6. Client sends TokenRefresh before its connection token ends, which re-reads the API key.
-//  7. On disconnect: server deregisters the worker and emits an audit event.
+//  7. Server sends DrainNotice when it shuts down, and ends the stream once the worker has no
+//     call left or the grace period is over. Client sends DrainRequest when it shuts down itself.
+//  8. On disconnect: server deregisters the worker and emits an audit event.
 //
 //nolint:gocognit,gocyclo,maintidx,cyclop // Authentication, registration and cleanup of a worker stream stay in order.
 func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksServer) error {
 	ctx := stream.Context()
+	if !s.streams.enter() {
+		return errGatewayDraining
+	}
+	defer s.streams.leave()
 
 	// Authenticate the connecting worker via the Bearer API key in gRPC metadata.
 	apiKey, err := resolveAPIKeyFromContextWithLimitAndResolver(ctx, s.apiKeyLookupResolver(), s.authLimiter)
@@ -94,7 +100,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		return err
 	}
 
-	firstMsg, err := recvWorkerRegistrationMessage(ctx, stream, revokeKeySub, apiKey.ID, apiKeyExpiresAt, apiKeyHasExpiry, s.firstMessageTimeout())
+	firstMsg, err := recvWorkerRegistrationMessage(ctx, stream, revokeKeySub, apiKey.ID, apiKeyExpiresAt, apiKeyHasExpiry, s.firstMessageTimeout(), s.registry.draining)
 	if err != nil {
 		// A typed close or a transport status, such as ResourceExhausted for an oversize message,
 		// is the typed reason the worker can act on; keep it.
@@ -134,21 +140,30 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	}
 	configureGRPCSentryWorkerScope(ctx, reg.GetWorkerId(), reg.GetName(), reg.GetHostname(), reg.GetSdkLanguage(), reg.GetSdkVersion())
 
-	registered, err = s.registerWorkerStream(ctx, apiKey, projectID, reg, token, connection)
-	if err != nil {
-		return err
-	}
-
 	// The row is written before anything else is done for this worker id: a
 	// refusal means the id belongs to a live worker of another environment, or to
 	// one whose open tasks are in another environment.
-	if err := s.dbUpsertWorker(ctx, registered.worker); errors.Is(err, store.ErrWorkerIDInUse) {
+	err = s.registry.writeRow(func() error {
+		registered, err = s.registerWorkerStream(ctx, apiKey, projectID, reg, token, connection)
+		if err != nil {
+			return err
+		}
+		return s.dbUpsertWorker(ctx, registered.worker)
+	})
+	switch {
+	case registered.worker == nil:
+		return err
+	case errors.Is(err, store.ErrWorkerIDInUse):
 		s.registry.Deregister(reg.GetWorkerId(), registered.worker.regToken)
 		return refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", store.ErrWorkerIDInUse)
-	} else if err != nil {
+	case err != nil:
 		slog.Warn("grpc worker registration: not recorded", fieldWorkerID, reg.GetWorkerId(), fieldError, err)
 		s.releaseLostStream(projectID, registered.worker)
 		return errRegistrationNotStored
+	case s.registry.isDraining():
+		// The drain began after the worker got its entry. It reports its calls to the next server.
+		s.releaseLostStream(projectID, registered.worker)
+		return errGatewayDraining
 	}
 	recordWorkerStreamsOpen(ctx, reg.GetQueues(), 1)
 
@@ -276,6 +291,9 @@ func (s *workerService) registerWorkerStream(
 		// Their engines offer tasks the replaced stream never sent to other workers.
 		s.delivery.decline(ctx, cw.unsent)
 	}
+	if errors.Is(err, errGatewayDraining) {
+		return registeredWorkerStream{}, err
+	}
 	if err != nil {
 		return registeredWorkerStream{}, refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", err)
 	}
@@ -369,7 +387,7 @@ func (s *workerService) firstMessageTimeout() time.Duration {
 	return defaultRegistrationTimeout
 }
 
-//nolint:maintidx // Key revocation and expiry must end the wait for registration; the cases stay together.
+//nolint:maintidx,gocyclo,cyclop // Key revocation, expiry and a drain must end the wait for registration; the cases stay together.
 func recvWorkerRegistrationMessage(
 	ctx context.Context,
 	stream workerv1.WorkerService_StreamTasksServer,
@@ -378,6 +396,7 @@ func recvWorkerRegistrationMessage(
 	apiKeyExpiresAt time.Time,
 	apiKeyHasExpiry bool,
 	timeout time.Duration,
+	draining <-chan struct{},
 ) (*workerv1.WorkerMessage, error) {
 	if apiKeyHasExpiry && !apiKeyExpiresAt.After(time.Now()) {
 		return nil, errAPIKeyExpired
@@ -427,6 +446,8 @@ func recvWorkerRegistrationMessage(
 			return nil, errAPIKeyExpired
 		case <-idle.C:
 			return nil, errRegistrationTimeout
+		case <-draining:
+			return nil, errGatewayDraining
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -580,9 +601,12 @@ func (s *workerService) settleTasksOfWorker(ctx context.Context, w *ConnectedWor
 // dispatches to its workers itself it returns an error only for
 // store.ErrWorkerIDInUse; any other failure is logged, and the next flush writes
 // the row. In a gateway the row is how engines find the worker, and what keeps an
-// older stream from speaking for it, so every failure is returned.
+// older stream from speaking for it, so every failure is returned. Its time is
+// bounded, because the shutdown of the server waits for it.
 func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker) error {
-	if err := s.queries.RegisterWorker(ctx, workerRow(*cw, s.gatewayID())); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+	defer cancel()
+	if err := s.queries.RegisterWorker(ctx, workerRow(s.registry.snapshotOf(cw), s.gatewayID())); err != nil {
 		if s.delivery != nil || errors.Is(err, store.ErrWorkerIDInUse) {
 			return err
 		}

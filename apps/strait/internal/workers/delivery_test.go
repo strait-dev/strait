@@ -27,6 +27,11 @@ type scriptedDeliveries struct {
 	refused  []string
 	finished []string
 	lists    int
+
+	// markErrs are the answers to the first tries to mark the workers. steps is the order in which a
+	// drain marked them and gave tasks back.
+	markErrs []error
+	steps    []string
 }
 
 var _ deliveryStore = (*scriptedDeliveries)(nil)
@@ -45,7 +50,23 @@ func (s *scriptedDeliveries) DeclineGatewayTasks(_ context.Context, _ store.Syst
 		return nil, s.declineErr
 	}
 	s.declined = append(s.declined, ids...)
+	s.steps = append(s.steps, "decline")
 	return []string{"engine"}, nil
+}
+
+func (s *scriptedDeliveries) DeclineUnclaimedGatewayTasks(context.Context, store.SystemScope, string) ([]string, error) {
+	s.steps = append(s.steps, "give back")
+	return []string{"engine"}, nil
+}
+
+func (s *scriptedDeliveries) MarkGatewayDraining(context.Context, store.SystemScope, string) error {
+	if len(s.markErrs) > 0 {
+		err := s.markErrs[0]
+		s.markErrs = s.markErrs[1:]
+		return err
+	}
+	s.steps = append(s.steps, "mark")
+	return nil
 }
 
 func (s *scriptedDeliveries) ListClaimedGatewayTasks(context.Context, store.SystemScope, string) ([]store.ClaimedTask, error) {
@@ -80,6 +101,7 @@ func newScriptedDelivery(t *testing.T, s *scriptedDeliveries, slots int32, queue
 	return &delivery{
 		gatewayID: "g", store: s, registry: registry, signer: assignmentSigner{jwtSigningKey: testTokenSigningKey},
 		notify: func(channel string) { notified = append(notified, channel) }, told: map[string]struct{}{},
+		givingBack: make(chan struct{}),
 	}, stream, &notified
 }
 

@@ -155,7 +155,7 @@ func TestWRK174_PanicWhileReadingTheRegistrationEndsTheStream(t *testing.T) {
 	stream := panickingStream{unitWorkerStream: newUnitWorkerStream(ctx), onRecv: true}
 
 	_, err := recvWorkerRegistrationMessage(ctx, stream, pubsub.NewSubscription(make(chan []byte), func() {}),
-		"key-1", time.Time{}, false, defaultRegistrationTimeout)
+		"key-1", time.Time{}, false, defaultRegistrationTimeout, nil)
 
 	require.NoError(t, ctx.Err(), "the panic did not end the wait for the registration")
 	assert.Equal(t, codes.Internal, status.Code(err), "error %v", err)
