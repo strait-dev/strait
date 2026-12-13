@@ -3,7 +3,6 @@ package workers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -29,15 +28,15 @@ func apiKeyExpiresChannel(apiKeyID string) string {
 
 func subscribeRequiredWorkerControlChannel(ctx context.Context, pub pubsub.Publisher, channel, purpose string) (*pubsub.Subscription, error) {
 	if pub == nil {
-		return nil, status.Errorf(codes.Unavailable, "worker stream %s subscription unavailable", purpose)
+		return nil, refusef(workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "worker stream %s subscription unavailable", purpose)
 	}
 	sub, err := pub.Subscribe(ctx, channel)
 	if err != nil {
-		return nil, status.Errorf(codes.Unavailable, "worker stream %s subscription failed: %v", purpose, err)
+		return nil, refusef(workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "worker stream %s subscription failed: %v", purpose, err)
 	}
 	if sub == nil {
 		err = errors.New("nil subscription")
-		return nil, status.Errorf(codes.Unavailable, "worker stream %s subscription failed: %v", purpose, err)
+		return nil, refusef(workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "worker stream %s subscription failed: %v", purpose, err)
 	}
 	return sub, nil
 }
@@ -45,12 +44,14 @@ func subscribeRequiredWorkerControlChannel(ctx context.Context, pub pubsub.Publi
 // StreamTasks is the bidirectional streaming RPC between the server and a worker SDK.
 //
 // Protocol:
-//  1. Client sends WorkerRegistration as first message.
-//  2. Server registers the worker and begins dispatching TaskAssignment messages.
+//  1. Client sends WorkerRegistration as first message, with the protocol version it speaks.
+//  2. Server registers the worker, answers with Acknowledged and then Connected, which carries
+//     the connection token, and begins dispatching TaskAssignment messages.
 //  3. Client sends Heartbeat periodically, which renews its stream lease.
 //  4. Client sends TaskResult when a run completes or fails.
 //  5. Client sends LogLine for in-flight run logs.
-//  6. On disconnect: server deregisters the worker and emits an audit event.
+//  6. Client sends TokenRefresh before its connection token ends, which re-reads the API key.
+//  7. On disconnect: server deregisters the worker and emits an audit event.
 //
 //nolint:gocognit,gocyclo,maintidx,cyclop // Authentication, registration and cleanup of a worker stream stay in order.
 func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksServer) error {
@@ -94,18 +95,16 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		return err
 	}
 
-	firstMsg, err := recvWorkerRegistrationMessage(ctx, stream, revokeKeySub, apiKey.ID, apiKeyExpiresAt, apiKeyHasExpiry)
+	firstMsg, err := recvWorkerRegistrationMessage(ctx, stream, revokeKeySub, apiKey.ID, apiKeyExpiresAt, apiKeyHasExpiry, s.firstMessageTimeout())
 	if err != nil {
-		if errors.Is(err, errAPIKeyRevoked) || errors.Is(err, errAPIKeyExpired) {
-			return err
-		}
-		// A transport status, such as ResourceExhausted for an oversize message,
+		// A typed close or a transport status, such as ResourceExhausted for an oversize message,
 		// is the typed reason the worker can act on; keep it.
 		if _, isStatus := status.FromError(err); isStatus && status.Code(err) != codes.OK {
 			return err
 		}
 		return status.Errorf(codes.Internal, "recv registration: %v", err)
 	}
+	keyCheckedAt := time.Now()
 	apiKey, err = resolveAPIKeyFromContextWithResolver(ctx, s.apiKeyLookupResolver())
 	if err != nil {
 		return err
@@ -121,12 +120,21 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	if err != nil {
 		return err
 	}
+	// The version comes first: what another version means by a field is not known.
+	upgradeNotice, err := checkProtocolVersion(s.protocolReleases(), reg.GetProtocolVersion())
+	if err != nil {
+		return err
+	}
 	if err := validateRegistration(reg); err != nil {
 		return err
 	}
+	token, issued, err := s.newStreamToken(apiKey, reg.GetWorkerId(), keyCheckedAt)
+	if err != nil {
+		return refusef(workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "the server could not issue a connection token")
+	}
 	configureGRPCSentryWorkerScope(ctx, reg.GetWorkerId(), reg.GetName(), reg.GetHostname(), reg.GetSdkLanguage(), reg.GetSdkVersion())
 
-	registered, releaseWorkerConnection, err := s.registerWorkerStream(ctx, apiKey, projectID, reg, pendingProjectID, pendingAPIKeyID)
+	registered, releaseWorkerConnection, err := s.registerWorkerStream(ctx, apiKey, projectID, reg, token, pendingProjectID, pendingAPIKeyID)
 	if err != nil {
 		return err
 	}
@@ -143,7 +151,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// one whose open tasks are in another environment.
 	if err := s.dbUpsertWorker(ctx, registered.worker); err != nil {
 		s.registry.Deregister(reg.GetWorkerId(), registered.worker.regToken)
-		return status.Errorf(codes.AlreadyExists, "register worker: %v", store.ErrWorkerIDInUse)
+		return refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", store.ErrWorkerIDInUse)
 	}
 	recordWorkerStreamsOpen(ctx, reg.GetQueues(), 1)
 
@@ -171,7 +179,9 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		"slots_total", reg.GetSlotsTotal(),
 	)
 
+	// The send loop has not started, so these two come before every assignment.
 	sendWorkerRegistrationAck(stream, reg.GetWorkerId())
+	s.sendConnected(stream, issued, upgradeNotice)
 
 	// Clean up on any exit path. Pass the per-registration token so a stale
 	// goroutine cannot evict a live replacement that registered under the
@@ -252,6 +262,7 @@ func (s *workerService) registerWorkerStream(
 	apiKey *domain.APIKey,
 	projectID string,
 	reg *workerv1.WorkerRegistration,
+	token *streamToken,
 	pendingProjectID string,
 	pendingAPIKeyID string,
 ) (registeredWorkerStream, func(), error) {
@@ -262,14 +273,15 @@ func (s *workerService) registerWorkerStream(
 
 	sendCh := make(chan *workerv1.ServerMessage, 32)
 	cw := newConnectedWorkerFromRegistration(reg, apiKey, projectID, sendCh)
+	cw.token = token
 	cw.live = newStreamLiveness(workerConnectionReservationID, cw.Status, time.Now())
 	s.registry.ReleasePendingStream(pendingProjectID, pendingAPIKeyID)
 	if err := s.registry.Register(cw); err != nil {
 		releaseWorkerConnection()
 		if errors.Is(err, ErrWorkerStreamQuotaExceeded) {
-			return registeredWorkerStream{}, nil, status.Errorf(codes.ResourceExhausted, "register worker: %v", err)
+			return registeredWorkerStream{}, nil, refuseOverQuota("register worker: %v", err)
 		}
-		return registeredWorkerStream{}, nil, status.Errorf(codes.AlreadyExists, "register worker: %v", err)
+		return registeredWorkerStream{}, nil, refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", err)
 	}
 
 	return registeredWorkerStream{worker: cw, sendCh: sendCh}, releaseWorkerConnection, nil
@@ -277,11 +289,11 @@ func (s *workerService) registerWorkerStream(
 
 func workerRegistrationFromFirstMessage(msg *workerv1.WorkerMessage) (*workerv1.WorkerRegistration, error) {
 	if msg == nil {
-		return nil, status.Error(codes.InvalidArgument, "first message must be WorkerRegistration")
+		return nil, errFirstMessageNotRegistration
 	}
 	regPayload, ok := msg.GetPayload().(*workerv1.WorkerMessage_Registration)
 	if !ok || regPayload.Registration == nil {
-		return nil, status.Error(codes.InvalidArgument, "first message must be WorkerRegistration")
+		return nil, errFirstMessageNotRegistration
 	}
 	return regPayload.Registration, nil
 }
@@ -304,6 +316,14 @@ func sendWorkerRegistrationAck(stream workerv1.WorkerService_StreamTasksServer, 
 	})
 }
 
+func (s *workerService) sendConnected(stream workerv1.WorkerService_StreamTasksServer, token *workerv1.ConnectionToken, upgradeNotice string) {
+	_ = stream.Send(&workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Connected{Connected: &workerv1.Connected{
+		ProtocolVersion: s.protocolReleases().Newest().String(),
+		ConnectionToken: token,
+		UpgradeNotice:   upgradeNotice,
+	}}})
+}
+
 func newConnectedWorkerFromRegistration(
 	reg *workerv1.WorkerRegistration,
 	apiKey *domain.APIKey,
@@ -311,208 +331,24 @@ func newConnectedWorkerFromRegistration(
 	sendCh chan *workerv1.ServerMessage,
 ) *ConnectedWorker {
 	return &ConnectedWorker{
-		WorkerID:       reg.GetWorkerId(),
-		ProjectID:      projectID,
-		EnvironmentID:  apiKey.EnvironmentID,
-		APIKeyID:       apiKey.ID,
-		Name:           reg.GetName(),
-		Hostname:       reg.GetHostname(),
-		SDKVersion:     reg.GetSdkVersion(),
-		SDKLanguage:    reg.GetSdkLanguage(),
-		Queues:         reg.GetQueues(),
-		SlotsTotal:     reg.GetSlotsTotal(),
-		SlotsAvailable: reg.GetSlotsAvailable(),
-		Status:         wordActive,
-		SendCh:         sendCh,
-		revokeCh:       make(chan struct{}),
-		abortCh:        make(chan struct{}),
-		handoff:        newStreamHandoff(),
+		WorkerID:        reg.GetWorkerId(),
+		ProjectID:       projectID,
+		EnvironmentID:   apiKey.EnvironmentID,
+		APIKeyID:        apiKey.ID,
+		Name:            reg.GetName(),
+		Hostname:        reg.GetHostname(),
+		SDKVersion:      reg.GetSdkVersion(),
+		SDKLanguage:     reg.GetSdkLanguage(),
+		ProtocolVersion: reg.GetProtocolVersion(),
+		Queues:          reg.GetQueues(),
+		SlotsTotal:      reg.GetSlotsTotal(),
+		SlotsAvailable:  reg.GetSlotsAvailable(),
+		Status:          wordActive,
+		SendCh:          sendCh,
+		revokeCh:        make(chan struct{}),
+		abortCh:         make(chan struct{}),
+		handoff:         newStreamHandoff(),
 	}
-}
-
-func (s *workerService) listenForAPIKeyRevocation(
-	ctx context.Context,
-	wg *conc.WaitGroup,
-	streamErr chan<- error,
-	revokeKeySub *pubsub.Subscription,
-	cw *ConnectedWorker,
-	apiKeyID string,
-	workerID string,
-	projectID string,
-) {
-	goStreamLoop(wg, "api key revocation listener", reportStreamEnd(streamErr), func() {
-		defer revokeKeySub.Close()
-		signalCh := revokeKeySub.Ch
-		for {
-			select {
-			case <-ctx.Done():
-				streamErr <- nil
-				return
-			case _, ok := <-signalCh:
-				// Only a delivered message revokes. A subscription that ended
-				// says nothing about the key.
-				if !ok {
-					signalCh = nil
-					continue
-				}
-				slog.Info("grpc worker api key revoked, closing stream",
-					fieldWorkerID, workerID,
-					"api_key_id", apiKeyID,
-					fieldProjectID, projectID,
-				)
-				// Also close via registry so co-located streams for the same key are notified.
-				s.registry.CloseByAPIKey(apiKeyID)
-				streamErr <- errAPIKeyRevoked
-				return
-			case <-cw.revokeCh:
-				// Triggered locally by registry.CloseByAPIKey from another goroutine.
-				slog.Info("grpc worker api key revoked (local signal), closing stream",
-					fieldWorkerID, workerID,
-					"api_key_id", apiKeyID,
-				)
-				streamErr <- errAPIKeyRevoked
-				return
-			}
-		}
-	})
-}
-
-//nolint:gocognit,gocyclo,maintidx,cyclop // Closes the streams of an expired key; the auth cases stay together.
-func (s *workerService) listenForAPIKeyExpiry(
-	ctx context.Context,
-	wg *conc.WaitGroup,
-	streamErr chan<- error,
-	expiresAt time.Time,
-	hasExpiry bool,
-	expireKeySub *pubsub.Subscription,
-	_ *ConnectedWorker,
-	apiKeyID string,
-	workerID string,
-	projectID string,
-) {
-	goStreamLoop(wg, "api key expiry listener", reportStreamEnd(streamErr), func() {
-		var timer *time.Timer
-		var timerCh <-chan time.Time
-		resetTimer := func(deadline time.Time) bool {
-			wait := time.Until(deadline)
-			if wait <= 0 {
-				return false
-			}
-			if timer == nil {
-				timer = time.NewTimer(wait)
-			} else {
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(wait)
-			}
-			timerCh = timer.C
-			return true
-		}
-		if hasExpiry && !resetTimer(expiresAt) {
-			streamErr <- errAPIKeyExpired
-			s.registry.CloseByAPIKey(apiKeyID)
-			return
-		}
-		defer func() {
-			if timer != nil {
-				timer.Stop()
-			}
-			if expireKeySub != nil {
-				expireKeySub.Close()
-			}
-		}()
-		var expireSignalCh <-chan []byte
-		var reconnected, overflowed <-chan struct{}
-		if expireKeySub != nil {
-			expireSignalCh = expireKeySub.Ch
-			reconnected, overflowed = expireKeySub.Reconnected(), expireKeySub.Overflowed()
-		}
-		// The revocation and expiry channels share a connection, so one re-read
-		// here covers both after messages may have been lost.
-		var recheck apiKeyRecheck
-		for {
-			select {
-			case <-ctx.Done():
-				streamErr <- nil
-				return
-			case payload, ok := <-expireSignalCh:
-				if !ok {
-					expireSignalCh = nil
-					continue
-				}
-				nextExpiry, err := parseAPIKeyExpirySignal(payload)
-				if err != nil {
-					slog.Warn("grpc worker api key expiry signal invalid, closing stream",
-						fieldWorkerID, workerID,
-						"api_key_id", apiKeyID,
-						fieldProjectID, projectID,
-						fieldError, err,
-					)
-					s.registry.CloseByAPIKey(apiKeyID)
-					streamErr <- errAPIKeyExpired
-					return
-				}
-				if !resetTimer(nextExpiry) {
-					streamErr <- errAPIKeyExpired
-					s.registry.CloseByAPIKey(apiKeyID)
-					return
-				}
-			case <-reconnected:
-				recheck.schedule()
-			case <-overflowed:
-				recheck.schedule()
-			case <-recheck.due:
-				key, err := s.checkAPIKey(ctx, projectID, apiKeyID)
-				switch {
-				case errors.Is(err, errAPIKeyRevoked), errors.Is(err, errAPIKeyExpired):
-					slog.InfoContext(ctx, "grpc worker api key no longer valid after a control channel gap, closing stream",
-						fieldWorkerID, workerID,
-						"api_key_id", apiKeyID,
-						fieldProjectID, projectID,
-						"reason", err,
-					)
-					s.registry.CloseByAPIKey(apiKeyID)
-					streamErr <- err
-					return
-				case err != nil:
-					slog.DebugContext(ctx, "grpc worker api key re-read failed, keeping stream",
-						fieldWorkerID, workerID,
-						"api_key_id", apiKeyID,
-						fieldError, err,
-					)
-					recheck.retry()
-				default:
-					recheck = apiKeyRecheck{}
-					if next, ok := workerAPIKeyExpiresAt(key); ok && !resetTimer(next) {
-						s.registry.CloseByAPIKey(apiKeyID)
-						streamErr <- errAPIKeyExpired
-						return
-					}
-				}
-			case <-timerCh:
-				slog.Info("grpc worker api key rotation grace expired, closing stream",
-					fieldWorkerID, workerID,
-					"api_key_id", apiKeyID,
-					fieldProjectID, projectID,
-				)
-				streamErr <- errAPIKeyExpired
-				s.registry.CloseByAPIKey(apiKeyID)
-				return
-			}
-		}
-	})
-}
-
-func parseAPIKeyExpirySignal(payload []byte) (time.Time, error) {
-	deadline, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(payload)))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("parse api key expiry signal: %w", err)
-	}
-	return deadline, nil
 }
 
 // reserveWorkerConnection asks the ConnectionLimit for a slot and returns the
@@ -525,7 +361,7 @@ func (s *workerService) reserveWorkerConnection(ctx context.Context, projectID s
 	reservationID := uuid.Must(uuid.NewV7()).String()
 	release, err := s.connectionLimit.ReserveConnection(ctx, projectID, reservationID, s.workerConnectionLease())
 	if err != nil {
-		return "", func() {}, status.Errorf(codes.ResourceExhausted, "%v", err)
+		return "", func() {}, refuseOverQuota("%v", err)
 	}
 	if release == nil {
 		release = func() {}
@@ -546,7 +382,7 @@ func (s *workerService) workerConnectionLease() time.Duration {
 func (s *workerService) reservePendingWorkerStream(projectID, apiKeyID string) (func(), error) {
 	if err := s.registry.ReservePendingStream(projectID, apiKeyID); err != nil {
 		if errors.Is(err, ErrWorkerStreamQuotaExceeded) {
-			return nil, status.Errorf(codes.ResourceExhausted, "reserve worker stream: %v", err)
+			return nil, refuseOverQuota("reserve worker stream: %v", err)
 		}
 		return nil, status.Errorf(codes.Internal, "reserve worker stream: %v", err)
 	}
@@ -556,7 +392,26 @@ func (s *workerService) reservePendingWorkerStream(projectID, apiKeyID string) (
 	}, nil
 }
 
-//nolint:gocyclo,maintidx,cyclop // Key revocation and expiry must end the wait for registration; the cases stay together.
+// defaultRegistrationTimeout is how long a stream may stay open without its first
+// message. Until then it holds a place in the stream quota of its key.
+const defaultRegistrationTimeout = 10 * time.Second
+
+func (s *workerService) firstMessageTimeout() time.Duration {
+	if s.registrationTimeout > 0 {
+		return s.registrationTimeout
+	}
+	return defaultRegistrationTimeout
+}
+
+// workerQuotaRetryAfter is when a worker over a stream limit tries again: the slots
+// of a process that died come back when their lease ends.
+const workerQuotaRetryAfter = 30 * time.Second
+
+func refuseOverQuota(format string, args ...any) error {
+	return refuseFor(workerQuotaRetryAfter, workerv1.ErrorCode_ERROR_CODE_QUOTA_EXCEEDED, format, args...)
+}
+
+//nolint:maintidx // Key revocation and expiry must end the wait for registration; the cases stay together.
 func recvWorkerRegistrationMessage(
 	ctx context.Context,
 	stream workerv1.WorkerService_StreamTasksServer,
@@ -564,10 +419,8 @@ func recvWorkerRegistrationMessage(
 	apiKeyID string,
 	apiKeyExpiresAt time.Time,
 	apiKeyHasExpiry bool,
+	timeout time.Duration,
 ) (*workerv1.WorkerMessage, error) {
-	if revokeKeySub == nil && !apiKeyHasExpiry {
-		return stream.Recv()
-	}
 	if apiKeyHasExpiry && !apiKeyExpiresAt.After(time.Now()) {
 		return nil, errAPIKeyExpired
 	}
@@ -579,6 +432,8 @@ func recvWorkerRegistrationMessage(
 		expiryCh = expiryTimer.C
 		defer expiryTimer.Stop()
 	}
+	idle := time.NewTimer(timeout)
+	defer idle.Stop()
 	var revokeCh <-chan []byte
 	if revokeKeySub != nil {
 		revokeCh = revokeKeySub.Ch
@@ -612,11 +467,17 @@ func recvWorkerRegistrationMessage(
 		case <-expiryCh:
 			slog.Info("grpc worker api key expired before registration", "api_key_id", apiKeyID)
 			return nil, errAPIKeyExpired
+		case <-idle.C:
+			return nil, errRegistrationTimeout
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
 }
+
+var errFirstMessageNotRegistration = refuse(&workerv1.ErrorDetail{
+	Code: workerv1.ErrorCode_ERROR_CODE_INVALID_MESSAGE, Field: "payload", Message: "first message must be WorkerRegistration",
+})
 
 // validateRegistration enforces the resource bounds and slot-count sanity
 // checks on an incoming WorkerRegistration. Returning a typed gRPC status
@@ -631,13 +492,13 @@ func recvWorkerRegistrationMessage(
 // the server can enforce.
 func validateRegistration(reg *workerv1.WorkerRegistration) error {
 	if reg == nil {
-		return status.Error(codes.InvalidArgument, "registration must not be nil")
+		return refuseRegistration("worker_id", "registration must not be nil")
 	}
 	if strings.TrimSpace(reg.GetWorkerId()) == "" {
-		return status.Error(codes.InvalidArgument, "worker_id must be non-empty")
+		return refuseRegistration("worker_id", "worker_id must be non-empty")
 	}
 	if len(reg.GetWorkerId()) > maxWorkerIDLen {
-		return status.Errorf(codes.InvalidArgument, "worker_id exceeds %d bytes", maxWorkerIDLen)
+		return refuseRegistration("worker_id", "worker_id exceeds %d bytes", maxWorkerIDLen)
 	}
 	// The checks run in this order, and the first refusal is the answer.
 	for _, check := range []func(*workerv1.WorkerRegistration) error{
@@ -656,14 +517,14 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 
 func validateRegisteredQueues(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetQueues()) > maxQueuesPerWorker {
-		return status.Errorf(codes.InvalidArgument, "too many queues: max %d", maxQueuesPerWorker)
+		return refuseRegistration("queues", "too many queues: max %d", maxQueuesPerWorker)
 	}
 	for _, queue := range reg.GetQueues() {
 		if strings.TrimSpace(queue) == "" {
-			return status.Error(codes.InvalidArgument, "queue must be non-empty")
+			return refuseRegistration("queues", "queue must be non-empty")
 		}
 		if len(queue) > maxQueueNameBytes {
-			return status.Errorf(codes.InvalidArgument, "queue exceeds %d bytes", maxQueueNameBytes)
+			return refuseRegistration("queues", "queue exceeds %d bytes", maxQueueNameBytes)
 		}
 	}
 	return nil
@@ -671,14 +532,14 @@ func validateRegisteredQueues(reg *workerv1.WorkerRegistration) error {
 
 func validateRegisteredJobSlugs(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetJobSlugs()) > maxJobSlugsPerWorker {
-		return status.Errorf(codes.InvalidArgument, "too many job_slugs: max %d", maxJobSlugsPerWorker)
+		return refuseRegistration("job_slugs", "too many job_slugs: max %d", maxJobSlugsPerWorker)
 	}
 	for _, slug := range reg.GetJobSlugs() {
 		if strings.TrimSpace(slug) == "" {
-			return status.Error(codes.InvalidArgument, "job_slug must be non-empty")
+			return refuseRegistration("job_slugs", "job_slug must be non-empty")
 		}
 		if len(slug) > maxJobSlugBytes {
-			return status.Errorf(codes.InvalidArgument, "job_slug exceeds %d bytes", maxJobSlugBytes)
+			return refuseRegistration("job_slugs", "job_slug exceeds %d bytes", maxJobSlugBytes)
 		}
 	}
 	return nil
@@ -686,17 +547,17 @@ func validateRegisteredJobSlugs(reg *workerv1.WorkerRegistration) error {
 
 func validateRegisteredMetadata(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetMetadata()) > maxRegistrationMetadataEntries {
-		return status.Errorf(codes.InvalidArgument, "too many metadata entries: max %d", maxRegistrationMetadataEntries)
+		return refuseRegistration("metadata", "too many metadata entries: max %d", maxRegistrationMetadataEntries)
 	}
 	for key, value := range reg.GetMetadata() {
 		if strings.TrimSpace(key) == "" {
-			return status.Error(codes.InvalidArgument, "metadata key must be non-empty")
+			return refuseRegistration("metadata", "metadata key must be non-empty")
 		}
 		if len(key) > maxRegistrationMetadataKeyBytes {
-			return status.Errorf(codes.InvalidArgument, "metadata key exceeds %d bytes", maxRegistrationMetadataKeyBytes)
+			return refuseRegistration("metadata", "metadata key exceeds %d bytes", maxRegistrationMetadataKeyBytes)
 		}
 		if len(value) > maxRegistrationMetadataValueBytes {
-			return status.Errorf(codes.InvalidArgument, "metadata value exceeds %d bytes", maxRegistrationMetadataValueBytes)
+			return refuseRegistration("metadata", "metadata value exceeds %d bytes", maxRegistrationMetadataValueBytes)
 		}
 	}
 	return nil
@@ -704,35 +565,35 @@ func validateRegisteredMetadata(reg *workerv1.WorkerRegistration) error {
 
 func validateRegisteredLoad(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetInFlightTasks()) > maxInFlightTasks {
-		return status.Errorf(codes.InvalidArgument, "too many in-flight tasks: max %d", maxInFlightTasks)
+		return refuseRegistration("in_flight_tasks", "too many in-flight tasks: max %d", maxInFlightTasks)
 	}
 	if reg.GetSlotsTotal() < 0 {
-		return status.Errorf(codes.InvalidArgument, "slots_total must be non-negative, got %d", reg.GetSlotsTotal())
+		return refuseRegistration("slots_total", "slots_total must be non-negative")
 	}
 	if reg.GetSlotsTotal() > maxSlotsPerWorker {
-		return status.Errorf(codes.InvalidArgument, "slots_total exceeds %d", maxSlotsPerWorker)
+		return refuseRegistration("slots_total", "slots_total exceeds %d", maxSlotsPerWorker)
 	}
 	if reg.GetSlotsAvailable() < 0 {
-		return status.Errorf(codes.InvalidArgument, "slots_available must be non-negative, got %d", reg.GetSlotsAvailable())
+		return refuseRegistration("slots_available", "slots_available must be non-negative")
 	}
 	if reg.GetSlotsAvailable() > reg.GetSlotsTotal() {
-		return status.Errorf(codes.InvalidArgument, "slots_available (%d) exceeds slots_total (%d)", reg.GetSlotsAvailable(), reg.GetSlotsTotal())
+		return refuseRegistration("slots_available", "slots_available exceeds slots_total")
 	}
 	return nil
 }
 
 func validateRegisteredDescription(reg *workerv1.WorkerRegistration) error {
 	if len(reg.GetHostname()) > maxHostnameBytes {
-		return status.Errorf(codes.InvalidArgument, "hostname exceeds %d bytes", maxHostnameBytes)
+		return refuseRegistration("hostname", "hostname exceeds %d bytes", maxHostnameBytes)
 	}
 	if len(reg.GetSdkVersion()) > maxSDKVersionBytes {
-		return status.Errorf(codes.InvalidArgument, "sdk_version exceeds %d bytes", maxSDKVersionBytes)
+		return refuseRegistration("sdk_version", "sdk_version exceeds %d bytes", maxSDKVersionBytes)
 	}
 	if len(reg.GetSdkLanguage()) > maxSDKLanguageBytes {
-		return status.Errorf(codes.InvalidArgument, "sdk_language exceeds %d bytes", maxSDKLanguageBytes)
+		return refuseRegistration("sdk_language", "sdk_language exceeds %d bytes", maxSDKLanguageBytes)
 	}
 	if len(reg.GetName()) > maxNameBytes {
-		return status.Errorf(codes.InvalidArgument, "name exceeds %d bytes", maxNameBytes)
+		return refuseRegistration("name", "name exceeds %d bytes", maxNameBytes)
 	}
 	return nil
 }

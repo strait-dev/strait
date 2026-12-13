@@ -55,15 +55,16 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	defer span.End()
 
 	query := `
-		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, last_seen_at, registered_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, NOW(), NOW())
+		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version, last_seen_at, registered_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8, NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
-		SET queue_name     = EXCLUDED.queue_name,
-		    hostname       = EXCLUDED.hostname,
-		    version        = EXCLUDED.version,
-		    status         = EXCLUDED.status,
-		    environment_id = EXCLUDED.environment_id,
-		    last_seen_at   = NOW()
+		SET queue_name       = EXCLUDED.queue_name,
+		    hostname         = EXCLUDED.hostname,
+		    version          = EXCLUDED.version,
+		    status           = EXCLUDED.status,
+		    environment_id   = EXCLUDED.environment_id,
+		    protocol_version = EXCLUDED.protocol_version,
+		    last_seen_at     = NOW()
 		WHERE EXCLUDED.environment_id IS NULL
 		   OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
 		   OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
@@ -74,7 +75,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		             AND t.environment_id IS DISTINCT FROM EXCLUDED.environment_id))`
 
 	tag, err := q.db.Exec(ctx, query,
-		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID,
+		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)

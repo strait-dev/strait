@@ -63,6 +63,7 @@ func testConfig() *config.Config {
 		GRPCPort:             0,
 		GRPCKeepaliveTime:    30 * time.Second,
 		GRPCKeepaliveTimeout: 10 * time.Second,
+		JWTSigningKey:        testTokenSigningKey,
 	}
 }
 

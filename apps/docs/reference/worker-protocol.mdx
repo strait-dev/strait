@@ -12,11 +12,32 @@ The protocol is defined in [`worker.proto`](https://github.com/strait-dev/strait
 
 A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and sends its API key in the `authorization` metadata as `Bearer <key>`. The key needs the `workers:connect` scope. No message body carries the key.
 
-1. The worker sends `registration` first. Any other first message is refused.
-2. Strait answers with `ack`, whose `id` is the worker ID, and starts to send `task_assignment`.
+1. The worker sends `registration` first, with the `protocol_version` it speaks. Any other first message is refused, and a stream that sends nothing for 10 seconds is closed. A version outside [the support rule](/reference/protocol-compat#the-support-rule) is refused before the worker is registered.
+2. Strait answers with `ack`, whose `id` is the worker ID, then with `connected`, and then starts to send `task_assignment`.
 3. The worker sends `ack` with the run ID, runs the call, and sends `heartbeat` while the stream is open.
 4. The worker sends `task_result` with the `run_id`, `assignment_id` and `attempt` of the assignment.
 5. After a lost stream, the worker connects again and reports its calls in `in_flight_tasks`.
+
+Every API key that cannot connect a worker gets the same answer, `ERROR_CODE_AUTH_FAILED`: an unknown key, a revoked or expired one, and one without the scope. The server log names the reason.
+
+## The Connection Token
+
+`connected` holds a connection token. It proves that the stream's API key was checked a short time ago, and it lives at most 5 minutes and never longer than the key.
+
+1. Wait for `refresh_after_ms` from the moment the token arrived. That is two thirds of its life.
+2. Send `token_refresh` with the token.
+3. Strait reads the API key again and answers with `connection_token`, which holds the next token. Go back to step 1.
+
+| What happens | Answer |
+|---|---|
+| The key was revoked or expired, or lost its scope | The stream closes with `ERROR_CODE_CREDENTIAL_ENDED`. |
+| The token is not one of this stream, or it ended | The stream closes with `ERROR_CODE_AUTH_FAILED`, or `ERROR_CODE_STREAM_STALLED` when it ended. |
+| Strait cannot read the key now | An `error` message with `ERROR_CODE_UNAVAILABLE`. Wait `retry_after_ms` and send `token_refresh` again. |
+| No refresh before the token ends | The stream closes with `ERROR_CODE_STREAM_STALLED`. Connect again. |
+
+Send at most one `token_refresh` each second. The token works only on its own stream. It does not open a stream and it is not an API credential, so a worker always connects with its API key. Keep the token in memory and out of your logs.
+
+A revoked key closes its streams at once. The token covers the case where that signal is lost.
 
 ## Messages from a Worker
 
@@ -48,14 +69,13 @@ A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and s
 
 Version 1.0 defines these messages and fields, but this server does not act on them yet:
 
-- It accepts and ignores `credits`, `token_refresh`, `drain` and `tool_catalog`. They never close a stream.
-- It does not send `connected`, `connection_token`, `drain` or `error`.
-- It does not check `protocol_version`, and it does not read `sent_at`, `logged_at`, `failure_reason`, `output_ref` or the worker's `claim_generation`.
+- It accepts and ignores `credits`, `drain` and `tool_catalog`. They never close a stream.
+- It does not send `drain`.
+- It does not read `sent_at`, `logged_at`, `failure_reason`, `output_ref` or the worker's `claim_generation`.
 - It does not set `claim_generation`, `timeout_ms`, `run_kind`, `saved_results` or `payload_ref` in an assignment, and its IDs are UUIDs.
-- It closes a stream with a gRPC status and no `ErrorDetail`.
 - It does not apply the limits for outputs, saved results, credits and tools below. An output can be as large as the message allows.
 
-A worker sends the four messages of the first point only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
+A worker sends these three messages and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
 
 ## Rules
 

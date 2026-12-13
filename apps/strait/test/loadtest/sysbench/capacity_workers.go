@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 const (
@@ -119,6 +120,7 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 	reg := &workerv1.WorkerRegistration{
 		WorkerId: id, Name: id, Hostname: "capacity", SdkVersion: "1.0.0", SdkLanguage: "go",
 		Queues: []string{workerQueue}, SlotsTotal: slots, SlotsAvailable: slots,
+		ProtocolVersion: protocol.Current().Protocol.Newest().String(),
 	}
 	if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: reg}}); err != nil {
 		cancel()
@@ -139,6 +141,7 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 		defer sendMu.Unlock()
 		_ = stream.Send(msg)
 	}
+	var tokens protocol.TokenKeeper
 	w.wg.Add(2)
 	go func() {
 		defer w.wg.Done()
@@ -149,6 +152,7 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 			if err != nil {
 				return
 			}
+			tokens.Receive(msg, time.Now())
 			a := msg.GetTaskAssignment()
 			if a == nil {
 				continue
@@ -172,6 +176,9 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 				send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{
 					Heartbeat: &workerv1.Heartbeat{SlotsAvailable: slots, TimestampUnix: time.Now().Unix()},
 				}})
+				if refresh := tokens.Refresh(time.Now()); refresh != nil {
+					send(refresh)
+				}
 			}
 		}
 	}()

@@ -556,7 +556,7 @@ func TestValidateWorkerAPIKey_RequiresWorkersConnectScope(t *testing.T) {
 
 	s, _ := status.FromError(err)
 	require.Equal(
-		t, codes.PermissionDenied,
+		t, codes.Unauthenticated,
 		s.Code())
 }
 
@@ -629,7 +629,7 @@ func TestValidateWorkerAPIKey_EmptyScopesDenied(t *testing.T) {
 		err := validateWorkerAPIKey(&domain.APIKey{ID: "k", ProjectID: "p", Scopes: scopes})
 		require.Error(t, err)
 		s, _ := status.FromError(err)
-		require.Equal(t, codes.PermissionDenied, s.Code())
+		require.Equal(t, codes.Unauthenticated, s.Code())
 	}
 }
 

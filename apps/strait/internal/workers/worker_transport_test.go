@@ -40,6 +40,9 @@ const (
 func startTransportServer(t *testing.T, cfg *config.Config) (addr string, registry *ConnectionRegistry) {
 	t.Helper()
 
+	if cfg.JWTSigningKey == "" {
+		cfg.JWTSigningKey = testTokenSigningKey
+	}
 	srv := &Server{
 		cfg:            cfg,
 		pub:            noopPub{},
@@ -85,7 +88,7 @@ func registrationOfSize(t *testing.T, size int) *workerv1.WorkerMessage {
 	t.Helper()
 	build := func(padding int) *workerv1.WorkerMessage {
 		return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{
-			Registration: &workerv1.WorkerRegistration{WorkerId: "w1", Hostname: strings.Repeat("h", padding)},
+			Registration: &workerv1.WorkerRegistration{ProtocolVersion: testProtocolVersion, WorkerId: "w1", Hostname: strings.Repeat("h", padding)},
 		}}
 	}
 	padding := size

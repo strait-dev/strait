@@ -30,6 +30,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // WorkerConfig holds all tunables for the worker-mode load test scenario.
@@ -276,14 +277,15 @@ func connectAndStream(
 	if err := stream.Send(&workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId:       workerID,
-				Name:           "loadtest-worker",
-				Queues:         []string{cfg.QueueName},
-				SlotsTotal:     int32(cfg.SlotsPerWorker),
-				SlotsAvailable: int32(cfg.SlotsPerWorker),
-				SdkVersion:     "loadtest/1.0",
-				SdkLanguage:    "go",
-				Hostname:       "loadtest-host",
+				ProtocolVersion: protocol.Current().Protocol.Newest().String(),
+				WorkerId:        workerID,
+				Name:            "loadtest-worker",
+				Queues:          []string{cfg.QueueName},
+				SlotsTotal:      int32(cfg.SlotsPerWorker),
+				SlotsAvailable:  int32(cfg.SlotsPerWorker),
+				SdkVersion:      "loadtest/1.0",
+				SdkLanguage:     "go",
+				Hostname:        "loadtest-host",
 				Metadata: map[string]string{
 					"mode": "loadtest",
 				},
@@ -316,6 +318,7 @@ func connectAndStream(
 		}
 	})
 
+	var tokens protocol.TokenKeeper
 	hbTicker := time.NewTicker(cfg.HeartbeatInterval)
 	defer hbTicker.Stop()
 
@@ -342,6 +345,11 @@ func connectAndStream(
 			}); err != nil {
 				return fmt.Errorf("send heartbeat: %w", err)
 			}
+			if refresh := tokens.Refresh(time.Now()); refresh != nil {
+				if err := stream.Send(refresh); err != nil {
+					return fmt.Errorf("send token refresh: %w", err)
+				}
+			}
 
 		case msg := <-outbound:
 			if err := stream.Send(msg); err != nil {
@@ -349,6 +357,7 @@ func connectAndStream(
 			}
 
 		case msg := <-inbound:
+			tokens.Receive(msg, time.Now())
 			switch p := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
 				ta := p.TaskAssignment

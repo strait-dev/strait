@@ -221,6 +221,7 @@ func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker_WRK153(t *testing
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
 		connectionLimit: newLifecycleConnectionLimit(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 
 	err := svc.StreamTasks(stream)
@@ -258,14 +259,15 @@ func TestIntegration_StreamTasks_APIKeyRevokeReturnsWithoutClientRecv(t *testing
 	stream.recvCh <- &workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId:       workerID,
-				Name:           "test worker",
-				Hostname:       "host",
-				SdkVersion:     "1.0.0",
-				SdkLanguage:    "go",
-				Queues:         []string{"default"},
-				SlotsTotal:     1,
-				SlotsAvailable: 1,
+				ProtocolVersion: testProtocolVersion,
+				WorkerId:        workerID,
+				Name:            "test worker",
+				Hostname:        "host",
+				SdkVersion:      "1.0.0",
+				SdkLanguage:     "go",
+				Queues:          []string{"default"},
+				SlotsTotal:      1,
+				SlotsAvailable:  1,
 			},
 		},
 	}
@@ -276,6 +278,7 @@ func TestIntegration_StreamTasks_APIKeyRevokeReturnsWithoutClientRecv(t *testing
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
 		connectionLimit: newLifecycleConnectionLimit(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 
 	done := make(chan error, 1)
@@ -342,6 +345,7 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
 		connectionLimit: newLifecycleConnectionLimit(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 
 	done := make(chan error, 1)
@@ -382,14 +386,15 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 	stream.recvCh <- &workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId:       workerID,
-				Name:           "late worker",
-				Hostname:       "host",
-				SdkVersion:     "1.0.0",
-				SdkLanguage:    "go",
-				Queues:         []string{"default"},
-				SlotsTotal:     1,
-				SlotsAvailable: 1,
+				ProtocolVersion: testProtocolVersion,
+				WorkerId:        workerID,
+				Name:            "late worker",
+				Hostname:        "host",
+				SdkVersion:      "1.0.0",
+				SdkLanguage:     "go",
+				Queues:          []string{"default"},
+				SlotsTotal:      1,
+				SlotsAvailable:  1,
 			},
 		},
 	}
@@ -427,14 +432,15 @@ func TestIntegration_StreamTasks_APIKeyExpiryClosesRegisteredStream(t *testing.T
 	stream.recvCh <- &workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId:       workerID,
-				Name:           "expiring worker",
-				Hostname:       "host",
-				SdkVersion:     "1.0.0",
-				SdkLanguage:    "go",
-				Queues:         []string{"default"},
-				SlotsTotal:     1,
-				SlotsAvailable: 1,
+				ProtocolVersion: testProtocolVersion,
+				WorkerId:        workerID,
+				Name:            "expiring worker",
+				Hostname:        "host",
+				SdkVersion:      "1.0.0",
+				SdkLanguage:     "go",
+				Queues:          []string{"default"},
+				SlotsTotal:      1,
+				SlotsAvailable:  1,
 			},
 		},
 	}
@@ -445,6 +451,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryClosesRegisteredStream(t *testing.T
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
 		connectionLimit: newLifecycleConnectionLimit(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 
 	done := make(chan error, 1)
@@ -510,14 +517,15 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 	stream.recvCh <- &workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId:       workerID,
-				Name:           "rotation expiring worker",
-				Hostname:       "host",
-				SdkVersion:     "1.0.0",
-				SdkLanguage:    "go",
-				Queues:         []string{"default"},
-				SlotsTotal:     1,
-				SlotsAvailable: 1,
+				ProtocolVersion: testProtocolVersion,
+				WorkerId:        workerID,
+				Name:            "rotation expiring worker",
+				Hostname:        "host",
+				SdkVersion:      "1.0.0",
+				SdkLanguage:     "go",
+				Queues:          []string{"default"},
+				SlotsTotal:      1,
+				SlotsAvailable:  1,
 			},
 		},
 	}
@@ -528,6 +536,7 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
 		connectionLimit: newLifecycleConnectionLimit(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 
 	done := make(chan error, 1)
@@ -603,6 +612,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker_WRK
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
 		connectionLimit: newLifecycleConnectionLimit(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 
 	done := make(chan error, 1)
@@ -664,6 +674,7 @@ func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration_WRK01
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
 		connectionLimit: newLifecycleConnectionLimit(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 
 	done := make(chan error, 1)
@@ -687,14 +698,15 @@ func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration_WRK01
 	stream.recvCh <- &workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId:       workerID,
-				Name:           "stale worker",
-				Hostname:       "host",
-				SdkVersion:     "1.0.0",
-				SdkLanguage:    "go",
-				Queues:         []string{"default"},
-				SlotsTotal:     1,
-				SlotsAvailable: 1,
+				ProtocolVersion: testProtocolVersion,
+				WorkerId:        workerID,
+				Name:            "stale worker",
+				Hostname:        "host",
+				SdkVersion:      "1.0.0",
+				SdkLanguage:     "go",
+				Queues:          []string{"default"},
+				SlotsTotal:      1,
+				SlotsAvailable:  1,
 			},
 		},
 	}
@@ -739,6 +751,7 @@ func TestIntegration_StreamTasks_PreRegistrationStreamsCountTowardAPIKeyQuota(t 
 		registry:        registry,
 		resultChannels:  NewResultChannelRegistry(),
 		connectionLimit: newLifecycleConnectionLimit(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 
 	firstCtx, firstCancel := context.WithCancel(ctx)

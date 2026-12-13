@@ -18,6 +18,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
 	"strait/internal/store"
+	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 type grpcContextKey string
@@ -32,6 +33,10 @@ const (
 	grpcCtxAPIKeyExpiresKey grpcContextKey = "grpc_api_key_expires_at" //nolint:gosec // context key label, not a credential
 	grpcCtxEnvironmentIDKey grpcContextKey = "grpc_environment_id"
 )
+
+// errInvalidAPIKey is the one answer for a key that cannot connect a worker:
+// unknown, malformed, revoked, expired, past its grace, or without the scope.
+var errInvalidAPIKey = refusef(workerv1.ErrorCode_ERROR_CODE_AUTH_FAILED, "invalid api key")
 
 var grpcAPIKeyPattern = regexp.MustCompile(`^strait_[A-Za-z0-9]+$`)
 
@@ -78,7 +83,7 @@ func resolveAPIKeyFromContextWithLimitAndResolver(ctx context.Context, resolver 
 	ip := grpcPeerIP(ctx)
 	check := ratelimit.Check(ctx, limiter, ip, ratelimit.AuthScopeGRPCWorker)
 	if check.Blocked {
-		return nil, status.Errorf(codes.ResourceExhausted, "too many failed authentication attempts; retry after %s", check.RetryAfter.Truncate(time.Second))
+		return nil, refuseFor(check.RetryAfter, workerv1.ErrorCode_ERROR_CODE_QUOTA_EXCEEDED, "too many failed authentication attempts; retry after %s", check.RetryAfter.Truncate(time.Second))
 	}
 
 	apiKey, err := resolveAPIKeyFromContextWithResolver(ctx, resolver)
@@ -127,41 +132,41 @@ func resolveAPIKeyFromContext(ctx context.Context, q *store.Queries) (*domain.AP
 func resolveAPIKeyFromContextWithResolver(ctx context.Context, resolver apiKeyResolver) (*domain.APIKey, error) {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
-		return nil, status.Error(codes.Unauthenticated, "missing metadata")
+		return nil, refusef(workerv1.ErrorCode_ERROR_CODE_AUTH_FAILED, "missing metadata")
 	}
 
 	vals := md.Get("authorization")
 	if len(vals) == 0 {
-		return nil, status.Error(codes.Unauthenticated, "missing authorization header")
+		return nil, refusef(workerv1.ErrorCode_ERROR_CODE_AUTH_FAILED, "missing authorization header")
 	}
 
 	authHeader := vals[0]
 	if !strings.HasPrefix(authHeader, "Bearer ") {
-		return nil, status.Error(codes.Unauthenticated, "invalid authorization format")
+		return nil, refusef(workerv1.ErrorCode_ERROR_CODE_AUTH_FAILED, "invalid authorization format")
 	}
 
 	rawKey := strings.TrimPrefix(authHeader, "Bearer ")
 	if !validGRPCAPIKeyFormat(rawKey) {
-		return nil, status.Error(codes.Unauthenticated, "invalid api key")
+		return nil, errInvalidAPIKey
 	}
 	keyHash := hashGRPCAPIKey(rawKey)
 
 	if resolver == nil {
-		return nil, status.Error(codes.Unauthenticated, "invalid api key")
+		return nil, errInvalidAPIKey
 	}
 	apiKey, err := resolver.LookupAPIKeyByHash(ctx, keyHash)
 	if err != nil {
 		if errors.Is(err, store.ErrAPIKeyNotFound) {
-			return nil, status.Error(codes.Unauthenticated, "invalid api key")
+			return nil, errInvalidAPIKey
 		}
 		// The store could not answer. Fail closed with a retryable status so
 		// a healthy worker backs off and reconnects, instead of an
 		// unauthenticated answer it would treat as a permanent refusal.
 		slog.Warn("grpc worker auth lookup failed", fieldError, err)
-		return nil, status.Error(codes.Unavailable, "authentication temporarily unavailable; retry")
+		return nil, refusef(workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "authentication temporarily unavailable; retry")
 	}
 	if apiKey == nil {
-		return nil, status.Error(codes.Unauthenticated, "invalid api key")
+		return nil, errInvalidAPIKey
 	}
 
 	if err := validateWorkerAPIKey(apiKey); err != nil {
@@ -184,7 +189,7 @@ func grpcAPIKeyLengthValid(rawKey string) bool {
 
 func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 	if apiKey == nil {
-		return status.Error(codes.Unauthenticated, "invalid api key")
+		return errInvalidAPIKey
 	}
 
 	// Lifecycle failures return a single, uniform Unauthenticated message so a
@@ -193,19 +198,21 @@ func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 	// reason is logged server-side for operator forensics.
 	if lifetime := apiKey.LifetimeAt(time.Now()); lifetime != domain.KeyLive {
 		slog.Warn("grpc worker auth rejected", "reason", string(lifetime), "api_key_id", apiKey.ID)
-		return status.Error(codes.Unauthenticated, "invalid api key")
+		return errInvalidAPIKey
 	}
 
 	// A session is scoped to the project of its key. A key that names none
 	// has no scope to bind, so it is refused rather than left unscoped.
 	if apiKey.ProjectID == "" {
 		slog.Warn("grpc worker auth rejected", "reason", "no_project", "api_key_id", apiKey.ID)
-		return status.Error(codes.Unauthenticated, "invalid api key")
+		return errInvalidAPIKey
 	}
 
-	// Worker connection requires the workers:connect scope.
+	// Worker connection requires the workers:connect scope. The answer is the same
+	// as for a dead key, so it does not say that the key is alive.
 	if !apiKeyAllowsWorkerConnections(apiKey) {
-		return status.Error(codes.PermissionDenied, "api key does not allow worker connections")
+		slog.Warn("grpc worker auth rejected", "reason", "no_worker_scope", "api_key_id", apiKey.ID)
+		return errInvalidAPIKey
 	}
 	return nil
 }

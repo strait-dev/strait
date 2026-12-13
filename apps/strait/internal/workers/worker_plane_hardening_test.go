@@ -52,7 +52,7 @@ func logLineMessage(runID string) *workerv1.WorkerMessage {
 
 func registrationMessage(workerID string, queues ...string) *workerv1.WorkerMessage {
 	return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{
-		Registration: &workerv1.WorkerRegistration{WorkerId: workerID, Queues: queues, SlotsTotal: 64, SlotsAvailable: 64},
+		Registration: &workerv1.WorkerRegistration{ProtocolVersion: testProtocolVersion, WorkerId: workerID, Queues: queues, SlotsTotal: 64, SlotsAvailable: 64},
 	}}
 }
 

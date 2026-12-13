@@ -16,6 +16,7 @@ type workerPlaneMetrics struct {
 	streamDisconnects metric.Int64Counter
 	dispatchE2E       metric.Float64Histogram
 	apiKeyRechecks    metric.Int64Counter
+	tokenRefreshes    metric.Int64Counter
 	renewalFailures   metric.Int64Counter
 	livenessFlushes   metric.Int64Counter
 	livenessRows      metric.Int64Counter
@@ -46,7 +47,12 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 	)
 	apiKeyRechecks, _ := meter.Int64Counter(
 		"strait_grpc_worker_api_key_rechecks_total",
-		metric.WithDescription("API key re-reads after a control channel gap, by outcome"),
+		metric.WithDescription("API key re-reads of open streams, after a control channel gap or for a token refresh, by outcome"),
+		metric.WithUnit("1"),
+	)
+	tokenRefreshes, _ := meter.Int64Counter(
+		"strait_grpc_worker_token_refreshes_total",
+		metric.WithDescription("Connection token refreshes by outcome: refreshed, refused, key_ended or unavailable"),
 		metric.WithUnit("1"),
 	)
 	renewalFailures, _ := meter.Int64Counter(
@@ -74,6 +80,7 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		streamDisconnects: streamDisconnects,
 		dispatchE2E:       dispatchE2E,
 		apiKeyRechecks:    apiKeyRechecks,
+		tokenRefreshes:    tokenRefreshes,
 		renewalFailures:   renewalFailures,
 		livenessFlushes:   livenessFlushes,
 		livenessRows:      livenessRows,

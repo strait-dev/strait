@@ -134,14 +134,15 @@ func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry
 			seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
 
 			reg := &workerv1.WorkerRegistration{
-				WorkerId:       workerID,
-				Name:           "bounds worker",
-				Hostname:       "host",
-				SdkVersion:     "1.0.0",
-				SdkLanguage:    "go",
-				Queues:         []string{"default"},
-				SlotsTotal:     1,
-				SlotsAvailable: 1,
+				ProtocolVersion: testProtocolVersion,
+				WorkerId:        workerID,
+				Name:            "bounds worker",
+				Hostname:        "host",
+				SdkVersion:      "1.0.0",
+				SdkLanguage:     "go",
+				Queues:          []string{"default"},
+				SlotsTotal:      1,
+				SlotsAvailable:  1,
 			}
 			tc.mutate(reg)
 

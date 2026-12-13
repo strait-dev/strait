@@ -25,7 +25,7 @@ func startRegisteredStream(t *testing.T, ctx context.Context, wg *conc.WaitGroup
 	stream.recvCh <- &workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId: workerID, Name: "worker", Hostname: "host", SdkVersion: "1.0.0", SdkLanguage: "go",
+				ProtocolVersion: testProtocolVersion, WorkerId: workerID, Name: "worker", Hostname: "host", SdkVersion: "1.0.0", SdkLanguage: "go",
 				Queues: []string{"default"}, SlotsTotal: 1, SlotsAvailable: 1,
 			},
 		},
@@ -61,6 +61,7 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 		svc := &workerService{
 			queries: q, pub: pub, registry: NewConnectionRegistry(),
 			resultChannels: NewResultChannelRegistry(), connectionLimit: newLifecycleConnectionLimit(),
+			tokenSigningKey: testTokenSigningKey,
 		}
 		done, cancel := startRegisteredStream(t, ctx, &wg, svc, rawKey, "worker-acc057-revoke")
 		defer cancel()
@@ -89,6 +90,7 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 		svc := &workerService{
 			queries: q, pub: pub, registry: NewConnectionRegistry(),
 			resultChannels: NewResultChannelRegistry(), connectionLimit: newLifecycleConnectionLimit(),
+			tokenSigningKey: testTokenSigningKey,
 		}
 		done, cancel := startRegisteredStream(t, ctx, &wg, svc, rawKey, "worker-acc057-grace")
 		defer cancel()

@@ -71,6 +71,7 @@ func TestReleasesSupport(t *testing.T) {
 		list := releases(t, "1.6", "1.4", "1.7", "1.5")
 		assert.Equal(t, []Version{{1, 7}, {1, 6}}, list.Supported())
 		assert.Equal(t, []Version{{1, 7}, {1, 6}, {1, 5}, {1, 4}}, list.All())
+		assert.Equal(t, Version{1, 7}, list.Newest())
 		for text, want := range map[string]Support{
 			"1.7": SupportCurrent,
 			"1.6": SupportPrevious,
@@ -110,6 +111,7 @@ func TestReleasesSupport(t *testing.T) {
 		assert.Equal(t, []Version{{1, 0}}, list.Supported())
 		assert.Equal(t, SupportUpgradeRequired, list.Support(Version{0, 9}))
 		assert.False(t, Releases{}.Support(Version{1, 0}).Accepted())
+		assert.Equal(t, Version{}, Releases{}.Newest())
 	})
 
 	t.Run("PROTO-009 an empty list and a release listed twice are refused", func(t *testing.T) {

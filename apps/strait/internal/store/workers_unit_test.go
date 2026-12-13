@@ -86,7 +86,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 				if execCalls == 1 {
 					require.Contains(t, sql, "INSERT INTO workers")
 					require.Contains(t, sql, "ON CONFLICT (project_id, id)")
-					require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", ""}, args)
+					require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0"}, args)
 					return pgconn.NewCommandTag("INSERT 0 1"), nil
 				}
 				require.Contains(t, sql, "UPDATE workers SET status")
@@ -97,12 +97,13 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 		q := New(db)
 
 		require.NoError(t, q.RegisterWorker(context.Background(), &domain.Worker{
-			ID:        "worker-1",
-			ProjectID: "project-1",
-			QueueName: "critical",
-			Hostname:  "host-1",
-			Version:   "v1",
-			Status:    domain.WorkerStatusActive,
+			ID:              "worker-1",
+			ProjectID:       "project-1",
+			QueueName:       "critical",
+			Hostname:        "host-1",
+			Version:         "v1",
+			ProtocolVersion: "1.0",
+			Status:          domain.WorkerStatusActive,
 		}))
 		require.NoError(t, q.SetWorkerStatus(context.Background(), "worker-1", "project-1", domain.WorkerStatusDraining))
 	})

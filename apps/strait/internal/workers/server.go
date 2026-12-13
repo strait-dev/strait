@@ -131,11 +131,16 @@ func WithReadyRunEnqueuer(enqueuer ReadyRunEnqueuer) ServerOption {
 //     run-result / log-line fan-out. A nil publisher would panic the first
 //     time a worker connects (Subscribe / Publish dereference). We refuse
 //     to boot rather than serve a half-functional stream.
+//   - cfg.JWTSigningKey MUST be set. Every stream gets a connection token signed
+//     with it, and a stream with no token would not end with a lost revocation.
 //   - Returns an error if TLS is configured but cert/key cannot be loaded;
 //     silent fallback to plaintext would leak API keys in transit.
 func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, opts ...ServerOption) (*Server, error) {
 	if pub == nil {
 		return nil, errors.New("grpc server: pubsub publisher is required (set REDIS_URL or disable GRPC_ENABLED)")
+	}
+	if cfg.JWTSigningKey == "" {
+		return nil, errors.New("grpc server: JWT_SIGNING_KEY is required to issue connection tokens")
 	}
 	s := &Server{
 		cfg:            cfg,
@@ -258,6 +263,13 @@ func (s *Server) dbSyncInterval() time.Duration {
 	return s.cfg.WorkerDBSyncInterval
 }
 
+func (s *Server) tokenSigningKey() string {
+	if s.cfg == nil {
+		return ""
+	}
+	return s.cfg.JWTSigningKey
+}
+
 func (s *Server) newWorkerService() *workerService {
 	return &workerService{
 		queries:         s.queries,
@@ -268,6 +280,7 @@ func (s *Server) newWorkerService() *workerService {
 		runFinalizer:    &s.runFinalizer,
 		authLimiter:     s.authLimiter,
 		apiKeyResolver:  s.apiKeyResolver,
+		tokenSigningKey: s.tokenSigningKey(),
 		connectionLimit: s.connectionLimit,
 		readyRunQueue:   s.readyRunQueue,
 		resultWrites:    make(chan struct{}, maxExtraResultWrites),

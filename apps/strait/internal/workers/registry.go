@@ -24,19 +24,21 @@ var (
 
 // ConnectedWorker holds in-memory state for a single connected worker stream.
 type ConnectedWorker struct {
-	WorkerID       string
-	ProjectID      string
-	EnvironmentID  string
-	APIKeyID       string // ID of the API key that authenticated this stream
-	Name           string
-	Hostname       string
-	SDKVersion     string
-	SDKLanguage    string
-	Queues         []string
-	SlotsTotal     int32
-	SlotsAvailable int32
-	Status         string                         // active | draining
-	SendCh         chan<- *workerv1.ServerMessage // populated by stream goroutine on Register
+	WorkerID      string
+	ProjectID     string
+	EnvironmentID string
+	APIKeyID      string // ID of the API key that authenticated this stream
+	Name          string
+	Hostname      string
+	SDKVersion    string
+	SDKLanguage   string
+	// ProtocolVersion is the worker protocol version the worker stated.
+	ProtocolVersion string
+	Queues          []string
+	SlotsTotal      int32
+	SlotsAvailable  int32
+	Status          string                         // active | draining
+	SendCh          chan<- *workerv1.ServerMessage // populated by stream goroutine on Register
 	// revokeCh is closed by the registry when the authenticating API key is
 	// revoked or when a same-id reconnect supersedes this entry. The stream
 	// goroutine selects on this channel to close itself immediately.
@@ -68,6 +70,9 @@ type ConnectedWorker struct {
 	// handoff tracks what this stream has sent. A reconnect under the same
 	// worker ID marks it replaced.
 	handoff *streamHandoff
+	// token is the connection token of this stream. A worker registered without a
+	// stream has none.
+	token *streamToken
 	// live is what the stream still has to record about its liveness.
 	live *streamLiveness
 	// runs are the runs the worker may publish log lines for. A reconnect under
@@ -204,14 +209,15 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 			return fmt.Errorf("worker_id %q already registered in project %q under a different api key", w.WorkerID, w.ProjectID)
 		}
 		// Same key reconnecting: signal the stale stream to exit, then evict
-		// it. The once guards against a concurrent CloseByAPIKey racing to
-		// close the same channel.
-		if existing.revokeCh != nil {
-			existing.revokeOnce.Do(func() { close(existing.revokeCh) })
-		}
+		// it. It is marked replaced first, which is how it tells a reconnect from
+		// a revoked key. The once guards against a concurrent CloseByAPIKey racing
+		// to close the same channel.
 		if existing != w {
 			existing.handoff.replace()
 			w.runs = existing.runs
+		}
+		if existing.revokeCh != nil {
+			existing.revokeOnce.Do(func() { close(existing.revokeCh) })
 		}
 		r.removeLocked(existing)
 	}

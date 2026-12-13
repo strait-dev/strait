@@ -58,10 +58,30 @@ const (
 )
 
 var (
-	errForceDisconnected             = errors.New("force disconnected by API request")
-	errAPIKeyRevoked                 = errors.New("api key revoked")
-	errAPIKeyExpired                 = errors.New("api key expired")
-	errWorkerConnectionRenewalFailed = errors.New("worker connection reservation renewal failed")
+	errForceDisconnected = &streamCloseError{
+		code:   codes.Unavailable,
+		reason: "forced",
+		msg:    "force disconnected by API request",
+		detail: workerv1.ErrorCode_ERROR_CODE_DISCONNECTED,
+	}
+	errAPIKeyRevoked = &streamCloseError{
+		code:   codes.Unauthenticated,
+		reason: "revoked",
+		msg:    "api key revoked",
+		detail: workerv1.ErrorCode_ERROR_CODE_CREDENTIAL_ENDED,
+	}
+	errAPIKeyExpired = &streamCloseError{
+		code:   codes.Unauthenticated,
+		reason: "expired",
+		msg:    "api key expired",
+		detail: workerv1.ErrorCode_ERROR_CODE_CREDENTIAL_ENDED,
+	}
+	errWorkerConnectionRenewalFailed = &streamCloseError{
+		code:   codes.Unavailable,
+		reason: "worker_connection_reservation_lost",
+		msg:    "worker connection reservation renewal failed",
+		detail: workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE,
+	}
 
 	// errTaskResultNotStored closes a stream whose worker sent a result the
 	// database did not take. The worker's assignments stay open for a while, so
@@ -70,6 +90,7 @@ var (
 		code:   codes.Unavailable,
 		reason: "result_not_stored",
 		msg:    "a task result could not be stored; reconnect and report it in in_flight_tasks",
+		detail: workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE,
 	}
 )
 
@@ -96,6 +117,12 @@ type workerService struct {
 	// apiKeyByID replaces the database read that follows a gap in the control
 	// channels. It bypasses the auth cache, which may predate a revocation.
 	apiKeyByID func(ctx context.Context, projectID, apiKeyID string) (*domain.APIKey, error)
+	// tokenSigningKey signs the connection tokens. It is the key of the run tokens.
+	tokenSigningKey string
+	// tokenTTL, registrationTimeout and releases replace the defaults in tests.
+	tokenTTL            time.Duration
+	registrationTimeout time.Duration
+	releases            *protocol.Releases
 	// liveness records heartbeats and renews connection reservations for the
 	// streams of this node. A nil workerLiveness records nothing.
 	liveness *workerLiveness
@@ -130,6 +157,7 @@ type workerStreamLoopConfig struct {
 	closeExpireSubOnEarlyReturn *bool
 }
 
+//nolint:maintidx // The goroutines of a stream start in one place, each under its own condition.
 func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	reg := cfg.registration
 	disconnectSub := s.subscribeWorkerDisconnect(cfg.ctx, cfg.projectID, reg.GetWorkerId())
@@ -141,12 +169,13 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	var listeners, transport conc.WaitGroup
 	defer listeners.Wait()
 	defer stopListeners()
+	watchesKey := cfg.apiKeyHasExpiry || cfg.expireKeySub != nil || cfg.registered.worker.token != nil
 	// One extra slot: the send stall watchdog reports from a timer callback in
 	// addition to the loop goroutines, and no sender may ever block.
 	streamErr := make(chan error, workerStreamGoroutineCount(
 		disconnectSub,
 		cfg.revokeKeySub,
-		cfg.apiKeyHasExpiry || cfg.expireKeySub != nil,
+		watchesKey,
 	)+1+maxExtraResultWrites)
 
 	if disconnectSub != nil {
@@ -156,7 +185,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		*cfg.closeRevokeSubOnEarlyReturn = false
 		s.listenForAPIKeyRevocation(listenCtx, &listeners, streamErr, cfg.revokeKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
 	}
-	if cfg.apiKeyHasExpiry || cfg.expireKeySub != nil {
+	if watchesKey {
 		*cfg.closeExpireSubOnEarlyReturn = false
 		s.listenForAPIKeyExpiry(listenCtx, &listeners, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
 	}
@@ -196,15 +225,8 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 // purpose. Server-initiated ends leave the receive loop blocked on a live
 // stream until the handler returns, so waiting for it would only delay cleanup.
 func workerStreamEndedByTransport(ctx context.Context, err error) bool {
-	switch {
-	case errors.Is(err, errForceDisconnected),
-		errors.Is(err, errAPIKeyRevoked),
-		errors.Is(err, errAPIKeyExpired),
-		errors.Is(err, errWorkerConnectionRenewalFailed):
-		return false
-	}
-	// A typed close (stalled reader, silent stream, undeliverable cancel,
-	// malformed messages) is the gateway closing the stream on purpose.
+	// A typed close (revoked key, stalled reader, silent stream, undeliverable
+	// cancel, malformed messages) is the gateway closing the stream on purpose.
 	if _, ok := errors.AsType[*streamCloseError](err); ok {
 		return false
 	}
@@ -389,14 +411,6 @@ func streamDisconnectReason(err error) string {
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "graceful"
-	case errors.Is(err, errForceDisconnected):
-		return "forced"
-	case errors.Is(err, errAPIKeyRevoked):
-		return "revoked"
-	case errors.Is(err, errAPIKeyExpired):
-		return "expired"
-	case errors.Is(err, errWorkerConnectionRenewalFailed):
-		return "worker_connection_reservation_lost"
 	default:
 		return fieldError
 	}
@@ -445,8 +459,9 @@ func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, proje
 		return s.handleLogLine(ctx, workerID, projectID, p.LogLine)
 	case *workerv1.WorkerMessage_Ack:
 		return s.handleAck(ctx, workerID, projectID, p.Ack)
-	case *workerv1.WorkerMessage_Registration:
-		// Re-registration on an established stream is ignored (handled at connect).
+	case *workerv1.WorkerMessage_Registration, *workerv1.WorkerMessage_TokenRefresh:
+		// The guard of the receive loop drops a second registration and hands a
+		// token refresh to the goroutine that owns the token.
 		return nil
 	default:
 		return nil

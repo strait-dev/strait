@@ -112,6 +112,15 @@ func (r Releases) Supported() []Version {
 	return all[:min(2, len(all))]
 }
 
+// Newest returns the version the gateway speaks, which a worker built from this
+// code speaks too.
+func (r Releases) Newest() Version {
+	if len(r.sorted) == 0 {
+		return Version{}
+	}
+	return r.sorted[len(r.sorted)-1]
+}
+
 // Support returns what the gateway does with a worker that speaks version v.
 func (r Releases) Support(v Version) Support {
 	supported := r.Supported()

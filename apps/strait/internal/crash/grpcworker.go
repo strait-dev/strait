@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // WorkerScope is the API key scope a connected worker needs.
@@ -285,15 +286,16 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	}
 	w.mu.Unlock()
 	if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: &workerv1.WorkerRegistration{
-		WorkerId:       w.cfg.WorkerID,
-		Name:           "crash-worker",
-		Queues:         []string{w.cfg.Queue},
-		SdkVersion:     "crash/1.0",
-		SdkLanguage:    "go",
-		Hostname:       "crash-harness",
-		SlotsTotal:     w.cfg.Slots,
-		SlotsAvailable: w.cfg.Slots,
-		InFlightTasks:  inFlight,
+		ProtocolVersion: protocol.Current().Protocol.Newest().String(),
+		WorkerId:        w.cfg.WorkerID,
+		Name:            "crash-worker",
+		Queues:          []string{w.cfg.Queue},
+		SdkVersion:      "crash/1.0",
+		SdkLanguage:     "go",
+		Hostname:        "crash-harness",
+		SlotsTotal:      w.cfg.Slots,
+		SlotsAvailable:  w.cfg.Slots,
+		InFlightTasks:   inFlight,
 	}}}); err != nil {
 		return
 	}
@@ -304,6 +306,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	w.drop = drop
 	w.mu.Unlock()
 
+	var tokens protocol.TokenKeeper
 	var tasks conc.WaitGroup
 	defer tasks.Wait()
 	defer drop()
@@ -316,6 +319,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 				drop()
 				return
 			}
+			tokens.Receive(msg, time.Now())
 			// The server acknowledges after the stream replaced any older one,
 			// so only then is the stream open for the tests that order two.
 			if msg.GetAck() != nil {
@@ -347,6 +351,11 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 				SlotsAvailable: w.cfg.Slots - running, TimestampUnix: time.Now().Unix(),
 			}}}); err != nil {
 				return
+			}
+			if refresh := tokens.Refresh(time.Now()); refresh != nil {
+				if err := stream.Send(refresh); err != nil {
+					return
+				}
 			}
 		case a := <-inbound:
 			running++

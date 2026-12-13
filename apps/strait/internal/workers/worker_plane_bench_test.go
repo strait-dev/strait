@@ -47,7 +47,7 @@ const (
 //
 // Heap per stream counts the server side of a stream and the simulated worker together.
 func BenchmarkWorkerPlane(b *testing.B) {
-	for _, streams := range []int{1_000, 10_000} {
+	for _, streams := range []int{500, 1_000, 10_000} {
 		b.Run(fmt.Sprintf("streams=%d", streams), func(b *testing.B) {
 			benchmarkWorkerPlane(b, streams)
 		})
@@ -250,7 +250,7 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 	b.ReportMetric(float64(streams)/connectTime.Seconds(), "connects/s")
 }
 
-// startPlaneWorker opens one worker stream, registers it, waits for the ack, and then answers
+// startPlaneWorker opens one worker stream, registers it, waits for the ack and connected, and then answers
 // every assignment with log lines and a result until ctx ends. A heartbeat goes out every
 // planeHeartbeatEvery.
 func startPlaneWorker(ctx context.Context, done *sync.WaitGroup, conn *grpc.ClientConn, project *planeProject, workerID string) error {
@@ -261,13 +261,16 @@ func startPlaneWorker(ctx context.Context, done *sync.WaitGroup, conn *grpc.Clie
 	}
 	registration := &workerv1.WorkerRegistration{
 		WorkerId: workerID, Name: workerID, Hostname: "bench", SdkVersion: "1.0.0", SdkLanguage: "go",
-		Queues: []string{"default"}, SlotsTotal: 4, SlotsAvailable: 4,
+		Queues: []string{"default"}, SlotsTotal: 4, SlotsAvailable: 4, ProtocolVersion: testProtocolVersion,
 	}
 	if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: registration}}); err != nil {
 		return err
 	}
-	if _, err := stream.Recv(); err != nil {
-		return err
+	// The ack, and then connected: only after that may a worker use the stream in full.
+	for range 2 {
+		if _, err := stream.Recv(); err != nil {
+			return err
+		}
 	}
 
 	assignments := make(chan *workerv1.TaskAssignment, 8)

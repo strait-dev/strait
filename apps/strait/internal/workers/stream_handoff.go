@@ -81,6 +81,17 @@ func (h *streamHandoff) replacedCh() <-chan struct{} {
 	return h.replaced
 }
 
+// wasReplaced reports whether a reconnect under the same worker ID replaced the
+// stream.
+func (h *streamHandoff) wasReplaced() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.isReplaced && !h.isLost
+}
+
 func (h *streamHandoff) sent(assignmentID string) bool {
 	if h == nil {
 		return true

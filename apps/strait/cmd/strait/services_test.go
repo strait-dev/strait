@@ -212,6 +212,7 @@ func TestApplyWorkerPlaneToExecutorConfig_WiresDispatcherAndSnapshotter(t *testi
 		GRPCPort:             0,
 		GRPCKeepaliveTime:    30 * time.Second,
 		GRPCKeepaliveTimeout: 10 * time.Second,
+		JWTSigningKey:        "jwt-signing-key",
 	}
 	plane, err := workers.NewServer(cfg, nil, noopServicePub{})
 	require.NoError(t, err)

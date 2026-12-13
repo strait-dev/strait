@@ -18,7 +18,7 @@ Strait supports two versions: the current one and the release before it.
 | Newer than the server | Refused with `ERROR_CODE_SERVER_OLDER`. |
 | Missing, or not `major.minor` | Refused with `ERROR_CODE_VERSION_INVALID`. |
 
-This server does not apply the rule yet. Until it does, it accepts every worker, with or without a version.
+A worker is refused before it is registered, and the error names the oldest and the newest version the server accepts. A worker of the release before the current one finds its notice in `upgrade_notice` of the `connected` message.
 
 A new optional field, a new message or a new enum value does not change the version. Removing or changing one does.
 

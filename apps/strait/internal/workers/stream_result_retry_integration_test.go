@@ -156,7 +156,7 @@ func TestIntegration_AResultTheDatabaseDoesNotTakeAtOnce(t *testing.T) {
 				toWorker: make(chan *workerv1.ServerMessage, 4),
 			}
 			stream.toServer <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: &workerv1.WorkerRegistration{
-				WorkerId: workerID, Name: "retry", Hostname: "h", SdkVersion: "1.0.0", SdkLanguage: "go",
+				ProtocolVersion: testProtocolVersion, WorkerId: workerID, Name: "retry", Hostname: "h", SdkVersion: "1.0.0", SdkLanguage: "go",
 				Queues: []string{queue}, SlotsTotal: 1, SlotsAvailable: 1, InFlightTasks: inFlight,
 			}}}
 			closed := make(chan error, 1)
@@ -178,6 +178,7 @@ func TestIntegration_AResultTheDatabaseDoesNotTakeAtOnce(t *testing.T) {
 		defer cancel()
 		first, firstClosed := connect(&streams)
 		require.NotNil(t, next(first).GetAck())
+		require.NotNil(t, next(first).GetConnected())
 
 		dispatcher := NewWorkerDispatcher(svc.registry, q, "test-jwt-key", svc.resultChannels)
 		var answered supersedeOutcome

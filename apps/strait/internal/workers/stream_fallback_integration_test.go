@@ -132,10 +132,11 @@ func (f *storeRunFinalizer) FinalizeWorkerRunResult(ctx context.Context, runID, 
 // finalizer.
 func fallbackService(q *store.Queries) *workerService {
 	return withFinalizer(&workerService{
-		queries:        q,
-		pub:            &noopPublisher{},
-		registry:       NewConnectionRegistry(),
-		resultChannels: NewResultChannelRegistry(), // never registered for the runID
+		queries:         q,
+		pub:             &noopPublisher{},
+		registry:        NewConnectionRegistry(),
+		resultChannels:  NewResultChannelRegistry(), // never registered for the runID
+		tokenSigningKey: testTokenSigningKey,
 	}, &storeRunFinalizer{q: q})
 }
 

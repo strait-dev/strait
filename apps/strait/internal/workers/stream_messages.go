@@ -49,33 +49,59 @@ type streamCloseError struct {
 	code   codes.Code
 	reason string
 	msg    string
+	// detail is the error code the worker acts on. It is unset for a defect of the
+	// server, which has no code.
+	detail workerv1.ErrorCode
 }
 
 func (e *streamCloseError) Error() string { return e.msg }
 
 // GRPCStatus lets gRPC return the typed code to the worker.
-func (e *streamCloseError) GRPCStatus() *status.Status { return status.New(e.code, e.msg) }
+func (e *streamCloseError) GRPCStatus() *status.Status {
+	if e.detail == workerv1.ErrorCode_ERROR_CODE_UNSPECIFIED {
+		return status.New(e.code, e.msg)
+	}
+	return status.Convert(refusef(e.detail, "%s", e.msg))
+}
 
 var (
 	errTooManyMalformedMessages = &streamCloseError{
 		code:   codes.InvalidArgument,
 		reason: "malformed_messages",
 		msg:    "too many malformed messages on one stream",
+		detail: workerv1.ErrorCode_ERROR_CODE_INVALID_MESSAGE,
 	}
 	errWorkerSendStalled = &streamCloseError{
 		code:   codes.DeadlineExceeded,
 		reason: "stalled",
 		msg:    "worker stopped reading its stream",
+		detail: workerv1.ErrorCode_ERROR_CODE_STREAM_STALLED,
 	}
 	errWorkerHeartbeatTimeout = &streamCloseError{
 		code:   codes.DeadlineExceeded,
 		reason: "heartbeat_timeout",
 		msg:    "worker sent nothing for longer than the heartbeat timeout",
+		detail: workerv1.ErrorCode_ERROR_CODE_STREAM_STALLED,
+	}
+	errRegistrationTimeout = &streamCloseError{
+		code:   codes.DeadlineExceeded,
+		reason: "registration_timeout",
+		msg:    "worker sent no registration in time",
+		detail: workerv1.ErrorCode_ERROR_CODE_STREAM_STALLED,
+	}
+	// errStreamReplaced ends the older of two streams with one worker ID. After a
+	// reconnect nobody reads it; two live workers that share an ID learn it here.
+	errStreamReplaced = &streamCloseError{
+		code:   codes.AlreadyExists,
+		reason: "replaced",
+		msg:    "another stream registered with this worker_id",
+		detail: workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE,
 	}
 	errCancelUndeliverable = &streamCloseError{
 		code:   codes.Unavailable,
 		reason: "cancel_undeliverable",
 		msg:    "a cancel for a running call could not be queued; reconnect to resync",
+		detail: workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE,
 	}
 )
 
@@ -158,13 +184,13 @@ var workerMessageRules = map[workerStreamState]map[workerMessageKind]workerMessa
 		workerMessageTaskResult:   workerMessageHandle,
 		workerMessageLogLine:      workerMessageHandle,
 		workerMessageAck:          workerMessageHandle,
+		workerMessageTokenRefresh: workerMessageHandle,
 		// Part of protocol 1.0, which this gateway does not act on yet. A worker
 		// that sends them is not at fault, so its stream stays open.
-		workerMessageCredits:      workerMessageIgnore,
-		workerMessageTokenRefresh: workerMessageIgnore,
-		workerMessageDrain:        workerMessageIgnore,
-		workerMessageToolCatalog:  workerMessageIgnore,
-		workerMessageUnknown:      workerMessageRefuse,
+		workerMessageCredits:     workerMessageIgnore,
+		workerMessageDrain:       workerMessageIgnore,
+		workerMessageToolCatalog: workerMessageIgnore,
+		workerMessageUnknown:     workerMessageRefuse,
 	},
 }
 
@@ -226,13 +252,7 @@ func workerMessageKindOf(msg *workerv1.WorkerMessage) workerMessageKind {
 func validateWorkerMessage(msg *workerv1.WorkerMessage, now time.Time) error {
 	switch p := msg.GetPayload().(type) {
 	case *workerv1.WorkerMessage_Heartbeat:
-		hb := p.Heartbeat
-		if hb.GetSlotsAvailable() < 0 || hb.GetSlotsAvailable() > maxSlotsPerWorker {
-			return &malformedWorkerMessageError{field: "heartbeat.slots_available", reason: "is out of range"}
-		}
-		if !heartbeatTimestampPlausible(hb.GetTimestampUnix(), now) {
-			return &malformedWorkerMessageError{field: "heartbeat.timestamp_unix", reason: "is out of range (seconds since the epoch)"}
-		}
+		return validateHeartbeat(p.Heartbeat, now)
 	case *workerv1.WorkerMessage_TaskResult:
 		tr := p.TaskResult
 		if err := requireBoundedID("task_result.run_id", tr.GetRunId()); err != nil {
@@ -251,6 +271,25 @@ func validateWorkerMessage(msg *workerv1.WorkerMessage, now time.Time) error {
 		return requireBoundedID("log_line.run_id", p.LogLine.GetRunId())
 	case *workerv1.WorkerMessage_Ack:
 		return requireBoundedID("ack.id", p.Ack.GetId())
+	case *workerv1.WorkerMessage_TokenRefresh:
+		return validateTokenRefresh(p.TokenRefresh)
+	}
+	return nil
+}
+
+func validateHeartbeat(hb *workerv1.Heartbeat, now time.Time) error {
+	if hb.GetSlotsAvailable() < 0 || hb.GetSlotsAvailable() > maxSlotsPerWorker {
+		return &malformedWorkerMessageError{field: "heartbeat.slots_available", reason: "is out of range"}
+	}
+	if !heartbeatTimestampPlausible(hb.GetTimestampUnix(), now) {
+		return &malformedWorkerMessageError{field: "heartbeat.timestamp_unix", reason: "is out of range (seconds since the epoch)"}
+	}
+	return nil
+}
+
+func validateTokenRefresh(refresh *workerv1.TokenRefresh) error {
+	if size := len(refresh.GetToken()); size == 0 || size > maxConnectionTokenBytes {
+		return &malformedWorkerMessageError{field: "token_refresh.token", reason: "is missing or too long"}
 	}
 	return nil
 }
@@ -373,10 +412,13 @@ type workerStreamGuard struct {
 	now        func() time.Time
 	malformed  malformedMessageGuard
 	logs       messageBucket
+	refreshes  messageBucket
 	control    messageBucket
 	superseded <-chan struct{}
 	// touch records that a message arrived; it feeds the silent-stream check.
-	touch    func()
+	touch func()
+	// token takes the refreshes the worker asks for.
+	token    *streamToken
 	logDrops int
 }
 
@@ -390,6 +432,7 @@ func newWorkerStreamGuard(superseded <-chan struct{}) *workerStreamGuard {
 func newWorkerStreamGuardForWorker(cw *ConnectedWorker) *workerStreamGuard {
 	g := newWorkerStreamGuard(cw.revokeCh)
 	g.touch = cw.touchMessage
+	g.token = cw.token
 	return g
 }
 
@@ -399,6 +442,7 @@ func newWorkerStreamGuardWithClock(superseded <-chan struct{}, now func() time.T
 		now:        now,
 		malformed:  malformedMessageGuard{window: malformedMessageWindow, limit: maxMalformedMessagesPerWindow},
 		logs:       newMessageBucket(workerLogLinesPerSecond, workerLogLinesBurst, start),
+		refreshes:  newMessageBucket(tokenRefreshesPerSecond, tokenRefreshesBurst, start),
 		control:    newMessageBucket(workerMessagesPerSecond, workerMessagesBurst, start),
 		superseded: superseded,
 	}
@@ -421,7 +465,7 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 		return false, g.refuse(workerID, kind, &malformedWorkerMessageError{field: "payload", reason: "is not a message a registered worker may send"})
 	case workerMessageHandle:
 	}
-	if err := validateWorkerMessage(msg, g.now()); err != nil {
+	if err := g.check(kind, msg); err != nil {
 		return false, g.refuse(workerID, kind, err)
 	}
 	if kind == workerMessageHeartbeat && g.streamSuperseded() {
@@ -436,7 +480,31 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 	if !g.paceControlMessage(ctx, now) {
 		return false, nil
 	}
-	return true, nil
+	return !g.takeTokenRefresh(msg), nil
+}
+
+// check refuses a message with a bad field, and a token refresh that comes too
+// often: each one reads the database.
+func (g *workerStreamGuard) check(kind workerMessageKind, msg *workerv1.WorkerMessage) error {
+	now := g.now()
+	if err := validateWorkerMessage(msg, now); err != nil {
+		return err
+	}
+	if kind == workerMessageTokenRefresh && !g.refreshes.allow(now) {
+		return &malformedWorkerMessageError{field: "token_refresh", reason: "is sent too often"}
+	}
+	return nil
+}
+
+// takeTokenRefresh hands a token refresh to the goroutine that owns the token. It
+// reports false for every other message.
+func (g *workerStreamGuard) takeTokenRefresh(msg *workerv1.WorkerMessage) bool {
+	refresh := msg.GetTokenRefresh()
+	if refresh == nil {
+		return false
+	}
+	g.token.requestRefresh(refresh.GetToken())
+	return true
 }
 
 // dropLogLine counts a line over the rate limit, and says so now and then.

@@ -1,8 +1,8 @@
 # protocol
 
 The rules of the worker protocol that the `.proto` file cannot say: which versions a server supports, how large
-each part of a message may be, what a worker may state, and what each error code asks of a worker. It holds no
-state and does no input or output.
+each part of a message may be, what a worker may state, and what each error code asks of a worker. Apart from
+the `TokenKeeper` of a worker it holds no state, and it does no input or output.
 
 ## Interface
 
@@ -12,14 +12,16 @@ state and does no input or output.
 - `ParseVersion`: reads `major.minor`. `ErrMalformedVersion` for anything else.
 - `CheckCredits`, `ResultFailureReason`, `CheckSavedResults`, `CheckToolCatalog`: the rules of one message.
   Each returns a `FieldError`, which names the field and never its value.
+- `TokenKeeper`: the worker's side of the connection token, for the workers written in Go in this repository.
+  It says when to send `token_refresh`.
 - `Errors()`: every error code with its gRPC status and what the worker does. `Status(detail)` is the status
   that closes a stream with that detail.
 - The limits are the constants of `limits.go`.
 
 ## Invariants and gotchas
 
-- The worker plane uses the message sizes and `MaxCredits` only. It does not check versions, credits, saved
-  results, failure reasons or tools yet, and it sends no `ErrorDetail`.
+- The worker plane uses the message sizes, `MaxCredits`, the release list and the error codes. It does not check
+  credits, saved results, failure reasons or tools yet.
 - A tool's input schema comes from a customer, so compiling it never follows a reference out of the schema: no
   file is read and no address is called. The nesting limit bounds the recursion of the compiler.
 - `releases.json` is checked when the process starts: a malformed list panics.

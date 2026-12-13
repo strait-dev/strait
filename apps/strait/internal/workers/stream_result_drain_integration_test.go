@@ -126,7 +126,7 @@ func TestIntegration_StreamTasks_ResultReadAfterStreamEnd(t *testing.T) {
 		result:     assignedTaskResult(runID, taskID, "success"),
 		settle:     150 * time.Millisecond,
 		reg: &workerv1.WorkerRegistration{
-			WorkerId: workerID, Name: "drain", Hostname: "h", SdkVersion: "1.0.0", SdkLanguage: "go",
+			ProtocolVersion: testProtocolVersion, WorkerId: workerID, Name: "drain", Hostname: "h", SdkVersion: "1.0.0", SdkLanguage: "go",
 			Queues: []string{"default"}, SlotsTotal: 1, SlotsAvailable: 1,
 		},
 	}

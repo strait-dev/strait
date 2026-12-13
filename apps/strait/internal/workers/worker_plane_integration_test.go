@@ -32,14 +32,17 @@ type liveStream struct {
 	done     chan error
 	workerID string
 	cancel   context.CancelFunc
+	// connected is the message the gateway sent after the registration ack.
+	connected *workerv1.Connected
 }
 
 func newIntegrationService(q *store.Queries, pub pubsub.Publisher) *workerService {
 	return &workerService{
-		queries:        q,
-		pub:            pub,
-		registry:       NewConnectionRegistry(),
-		resultChannels: NewResultChannelRegistry(),
+		queries:         q,
+		pub:             pub,
+		registry:        NewConnectionRegistry(),
+		resultChannels:  NewResultChannelRegistry(),
+		tokenSigningKey: testTokenSigningKey,
 	}
 }
 
@@ -53,7 +56,7 @@ func startLiveStream(t *testing.T, svc *workerService, rawKey, workerID string, 
 	t.Cleanup(cancel)
 	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{
 		Registration: &workerv1.WorkerRegistration{
-			WorkerId: workerID, Name: "scripted", Hostname: "host-" + workerID, SdkVersion: "1.0.0",
+			ProtocolVersion: testProtocolVersion, WorkerId: workerID, Name: "scripted", Hostname: "host-" + workerID, SdkVersion: "1.0.0",
 			SdkLanguage: "go", Queues: queues, SlotsTotal: slots, SlotsAvailable: slots,
 		},
 	}}
@@ -67,7 +70,23 @@ func startLiveStream(t *testing.T, svc *workerService, rawKey, workerID string, 
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "timed out waiting for the registration ack")
 	}
+	live.connected = live.next(t).GetConnected()
+	require.NotNil(t, live.connected, "the second server message is connected")
 	return live
+}
+
+// next returns the next message the gateway sent.
+func (l *liveStream) next(t *testing.T) *workerv1.ServerMessage {
+	t.Helper()
+	select {
+	case msg := <-l.stream.sentCh:
+		return msg
+	case err := <-l.done:
+		require.FailNow(t, "stream ended before the next server message", "%v", err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "timed out waiting for a server message")
+	}
+	return nil
 }
 
 func (l *liveStream) send(msg *workerv1.WorkerMessage) { l.stream.recvCh <- msg }
@@ -308,7 +327,7 @@ func TestIntegration_WorkerPlane_SameWorkerTwoStreams(t *testing.T) {
 		older := startLiveStream(t, svc, rawKey, "dup-worker", []string{"old-queue"}, 2)
 		newer := startLiveStream(t, svc, rawKey, "dup-worker", []string{"new-queue"}, 3)
 
-		require.Error(t, older.requireEnds(t, 3*time.Second), "the older stream is closed")
+		require.ErrorIs(t, older.requireEnds(t, 3*time.Second), errStreamReplaced, "the older stream is closed, and not as a revoked key")
 		newer.requireOpen(t, 200*time.Millisecond)
 
 		snap := svc.registry.Snapshot()
@@ -465,6 +484,8 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 
 	live := startLiveStream(t, svc, rawKey, workerID, []string{"default"}, 2)
 	live.send(heartbeatMessage())
+	connectionToken := live.connected.GetConnectionToken().GetToken()
+	require.NotEmpty(t, connectionToken)
 
 	type dispatchOutcome struct {
 		out *workertask.Result
@@ -524,11 +545,13 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 	t.Run("WRK-159 api keys, hashes, and run tokens appear in no log line, audit event, or worker row", func(t *testing.T) {
 		logs := capture.String()
 		for name, secret := range map[string]string{
-			"raw api key":   rawKey,
-			"api key hash":  hashGRPCAPIKey(rawKey),
-			"run token":     assignment.RunTokenJwt,
-			"signing key":   signingKey,
-			"run token sig": assignment.RunTokenJwt[strings.LastIndex(assignment.RunTokenJwt, ".")+1:],
+			"raw api key":          rawKey,
+			"api key hash":         hashGRPCAPIKey(rawKey),
+			"run token":            assignment.RunTokenJwt,
+			"signing key":          signingKey,
+			"connection token":     connectionToken,
+			"connection token sig": connectionToken[strings.LastIndex(connectionToken, ".")+1:],
+			"run token sig":        assignment.RunTokenJwt[strings.LastIndex(assignment.RunTokenJwt, ".")+1:],
 		} {
 			assert.NotContains(t, logs, secret, "%s must not reach the logs", name)
 		}
@@ -542,7 +565,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 			var action, details string
 			require.NoError(t, rows.Scan(&action, &details))
 			actions[action] = details
-			for name, secret := range map[string]string{"raw api key": rawKey, "api key hash": hashGRPCAPIKey(rawKey), "run token": assignment.RunTokenJwt} {
+			for name, secret := range map[string]string{"raw api key": rawKey, "api key hash": hashGRPCAPIKey(rawKey), "run token": assignment.RunTokenJwt, "connection token": connectionToken} {
 				assert.NotContains(t, details, secret, "%s must not reach the %s audit event", name, action)
 			}
 		}
@@ -566,6 +589,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(listJSON), rawKey)
 		assert.NotContains(t, string(listJSON), hashGRPCAPIKey(rawKey))
+		assert.NotContains(t, string(listJSON), connectionToken)
 	})
 }
 

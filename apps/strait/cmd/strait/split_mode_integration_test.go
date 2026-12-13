@@ -31,6 +31,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // splitStack is an api process and a worker process of the server, sharing one
@@ -200,7 +201,8 @@ func (s splitStack) serveOneWorker(t *testing.T, apiKey, queueName string) {
 		Registration: &workerv1.WorkerRegistration{
 			WorkerId: "split-worker", Name: "split-worker", Queues: []string{queueName},
 			SdkVersion: "test/1.0", SdkLanguage: "go", Hostname: "split-test",
-			SlotsTotal: 1, SlotsAvailable: 1,
+			ProtocolVersion: protocol.Current().Protocol.Newest().String(),
+			SlotsTotal:      1, SlotsAvailable: 1,
 		},
 	}}))
 	ack, err := stream.Recv()

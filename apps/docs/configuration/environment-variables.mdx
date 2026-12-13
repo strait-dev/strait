@@ -18,7 +18,7 @@ random secrets.
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `REDIS_URL` | Redis connection string. Required unless `REDIS_SENTINEL_MASTER` and `REDIS_SENTINEL_ADDRS` are configured. |
 | `INTERNAL_SECRET` | Secret for trusted service-to-service access. Minimum 16 characters; 32 or more recommended. |
-| `JWT_SIGNING_KEY` | Secret used to sign run tokens for SDK calls. 32 or more characters recommended. |
+| `JWT_SIGNING_KEY` | Secret used to sign run tokens for SDK calls and the connection tokens of workers. 32 or more characters recommended. |
 | `ENCRYPTION_KEY` | Key used for encrypted data at rest. Startup fails without it. Generate one with `openssl rand -base64 32`. |
 | `SECRET_ENCRYPTION_KEY` | Key used to encrypt stored secrets. |
 | `STRAIT_ENV` | Deployment environment for runtime safety checks. Use `development` or `test` only outside production-like deployments. |

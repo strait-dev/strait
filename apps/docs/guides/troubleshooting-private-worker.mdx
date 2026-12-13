@@ -28,7 +28,7 @@ Expected result: the worker drains the same queue as the job.
 
 ## 2. Check Authentication
 
-Confirm the worker uses a valid project API key with worker access.
+Confirm the worker uses an active project API key with the `workers:connect` scope. The worker gets the same error for every key that cannot connect. The server log names the reason: `revoked`, `expired` or `no_worker_scope`.
 
 If the key was rotated or revoked, create a new key and restart the worker.
 
@@ -58,6 +58,8 @@ Expected result: the run is either completed by a healthy worker or retried.
 | Worker authenticates but claims nothing | Queue mismatch or no matching jobs. |
 | Runs retry after worker exit | Worker stopped during execution. |
 | All workers rejected | API key project or scopes are wrong. |
+| Rejected with `ERROR_CODE_UPGRADE_REQUIRED` or `ERROR_CODE_VERSION_INVALID` | The SDK is too old. See [Protocol Compatibility](/reference/protocol-compat). |
+| Disconnected with `ERROR_CODE_STREAM_STALLED` | The worker did not read its stream, send heartbeats or refresh its [connection token](/reference/worker-protocol#the-connection-token). |
 
 ## Next
 

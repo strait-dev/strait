@@ -47,16 +47,17 @@ API key, and appends to the Record.
 
 ## How it works
 
-1. **Connect.** `StreamTasks` authenticates the API key, waits for the registration, takes a connection
-   reservation, adds the stream to the `ConnectionRegistry`, writes the worker row and settles the results
-   the worker reports from an earlier stream. Only then does it answer the registration.
+1. **Connect.** `StreamTasks` authenticates the API key, waits for the registration, reads the key again,
+   checks the protocol version, signs a connection token, takes a connection reservation, adds the stream
+   to the `ConnectionRegistry`, writes the worker row and settles the results the worker reports from an
+   earlier stream. Only then does it answer with the ack and `connected`.
 2. **Deliver.** `WorkerDispatch` takes a slot on the least loaded stream of the run's queue, stores the
    assignment and queues it on the stream's send buffer. One send loop writes the buffer to the worker.
 3. **Answer.** The receive loop checks each message against its bounds. A result is stored with its
    assignment, then goes to the dispatch that waits for it, or to the `WorkerRunResultFinalizer` when
    none does.
-4. **End.** A stream ends when the worker leaves, its key is revoked or expires, an operator disconnects it,
-   or it breaks a bound. Cleanup requeues its open assignments and marks the worker offline.
+4. **End.** A stream ends when the worker leaves, its key is revoked or expires, its connection token ends
+   with no refresh, an operator disconnects it, or it breaks a bound. Cleanup requeues its open assignments and marks the worker offline.
 5. **Sweep.** Every node closes its silent streams and recovers the assignments of workers that no live
    node holds.
 
@@ -67,6 +68,21 @@ API key, and appends to the Record.
 - A worker authenticates with an API key that has the `workers:connect` scope. Every statement
   of the session runs under the key's project, and a result for another project's run is
   refused.
+- Every key that cannot connect a worker gets the same answer, also one that is alive and lacks the scope.
+  The reason is in the log only.
+- The API key decides whether a stream lives. The connection token is an extra proof on top of it: a refresh
+  reads the key from the database and not from the auth cache, and no token opens a stream. One goroutine per
+  stream owns the end of the key, the end of the token and the refreshes
+  ([specs/streamauth](../../specs/streamauth/README.md)).
+- A stream closes when its token ends (`connectionTokenTTL`, 5 minutes after the key was last read). So a
+  revocation lost without a trace ends the stream then, and a database that stays away for longer than the
+  worker's retries ends it too, with a code the worker reconnects on.
+- A worker states its protocol version first, and nothing is registered for one the gateway refuses. The
+  version is in `workers.protocol_version`, which no API route returns.
+- A stream replaced by a reconnect under the same worker ID closes with `ERROR_CODE_WORKER_ID_IN_USE`, never
+  as a revoked key.
+- A refusal goes through `refuse` in `refusal.go`, so the worker gets an `ErrorDetail` to act on. A refused
+  field is named, and its value is not repeated.
 - A store outage during authentication answers a retryable status and does not count against
   the caller's failure block.
 - Recovery enqueues exactly the runs its requeue statement returned, never a list read before
@@ -98,8 +114,8 @@ API key, and appends to the Record.
 - A worker lifecycle audit event is committed before its stream counts as connected
   ([specs/auditgroup](../../specs/auditgroup/README.md)).
 
-- `credits`, `token_refresh`, `drain` and `tool_catalog` are part of the protocol, but nothing handles them yet:
-  a registered worker may send them, and they are ignored and counted against the stream's message rate. A
+- `credits`, `drain` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
+  worker may send them, and they are ignored and counted against the stream's message rate. A
   message this build does not know is refused, and a stream that keeps sending one closes.
 
 ## Testing

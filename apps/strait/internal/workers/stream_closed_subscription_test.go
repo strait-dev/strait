@@ -92,7 +92,7 @@ func TestWRK163_ClosedSubscriptionIsNotAControlSignal(t *testing.T) {
 			stream.recvCh <- &workerv1.WorkerMessage{}
 		})
 
-		msg, err := recvWorkerRegistrationMessage(t.Context(), stream, closedPubSubSubscription(t), "key-1", time.Time{}, false)
+		msg, err := recvWorkerRegistrationMessage(t.Context(), stream, closedPubSubSubscription(t), "key-1", time.Time{}, false, defaultRegistrationTimeout)
 
 		require.NoError(t, err)
 		assert.NotNil(t, msg)
