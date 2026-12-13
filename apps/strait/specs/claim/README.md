@@ -24,9 +24,11 @@ From `apps/strait`:
 ```sh
 everystate -workers auto specs/claim/Claim.tla                                                  # passes
 everystate -workers auto -config specs/claim/ClaimSlots.cfg specs/claim/Claim.tla               # passes
+everystate -workers auto -config specs/claim/ClaimCancel.cfg specs/claim/Claim.tla              # passes
 everystate -workers auto -config specs/claim/ClaimBroken.cfg specs/claim/Claim.tla              # fails on OneHolder
 everystate -workers auto -config specs/claim/ClaimBrokenLeaseFromClaim.cfg specs/claim/Claim.tla # fails on AttemptCountedOnce
 everystate -workers auto -config specs/claim/ClaimBrokenSlotLease.cfg specs/claim/Claim.tla     # fails on LimitHeld
+everystate -workers auto -config specs/claim/ClaimBrokenLateSlot.cfg specs/claim/Claim.tla      # fails on SlotMatchesState
 ```
 
 ## What each action stands for
@@ -42,6 +44,7 @@ everystate -workers auto -config specs/claim/ClaimBrokenSlotLease.cfg specs/clai
 | `ReapScan` | `Queries.ListStaleRuns` (`internal/store/runs.go`): open attempts of running runs whose `heartbeat_at` is older than the reaper's threshold or than the attempt's `lease_duration`. |
 | `ReapWrite` | the lost-worker reaper's move (`internal/scheduler/reaper.go`): checks the claim generation again, and that `heartbeat_at` is the one the scan read (`store.WithRunSilentSince`). |
 | `ReleaseRetry` | `PgQueQueue.ActivateDueRuns` (`internal/queue/pgque_ready.go`): clears `next_retry_at` and sends the ready event in one transaction. |
+| `CancelBegin`, `CancelMove` | a move that names no claim (`moveRunsSQL`, a `moveRun` or a batch move without a fence, the lost-worker requeue in `internal/store`), as two steps: its snapshot, and the rest of the statement once it holds the run's row lock. Its slot delete reads the snapshot and `release_late_claims` reads `run_slots` afresh. |
 | `Tick`, `Stall`, `Crash` | the environment: time passing, a paused or partitioned process, and a killed one. |
 
 ## What the guards are for
@@ -57,6 +60,10 @@ Each constant turns one guard off. Every one fails the check when set to `FALSE`
 | `LeaseFromHeartbeat` | a lease measured from the claim takes the attempt of a worker that is still beating (`AttemptCountedOnce`). |
 | `CountEverySlot` | a limit that skips the slot of a lapsed lease admits a second run while the first still runs (`LimitHeld`). |
 
+`LateReleaseBySeen` is the other way round and fails when set to `TRUE`: a cancel that waited while its
+run was requeued and claimed again takes the slot its snapshot shows for the one to free, and the
+slot of the new claim outlives the run (`SlotMatchesState`).
+
 ## Bounds
 
 `Claim.cfg`: 1 run, 2 workers, 2 reapers, 2 attempts, 1 pause, 2 crashes, 1 stall, no binding
@@ -65,8 +72,12 @@ limit (333,774 distinct states).
 `ClaimSlots.cfg`: 2 runs under a limit of 1, 2 workers, 1 reaper, 2 attempts, no pause, 1 crash,
 1 stall (389,591 distinct states).
 
+`ClaimCancel.cfg`: the same with 1 cancel and no stall (473,044 distinct states).
+
 ## Left out
 
+- The open attempt of a claim. A cancel reads it from its snapshot and frees a later one with the same
+  function and the same rule as the slot.
 - A limit-bound run is nacked and redelivered without writing anything, so the model only lets a
   consumer read an event it can act on. The limit can still be taken between its read and its
   claim.
