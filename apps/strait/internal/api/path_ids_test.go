@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 )
 
@@ -102,6 +104,17 @@ func TestRequireUUIDPath(t *testing.T) {
 			assert.Equal(t, id, call.params["jobID"], name)
 			assert.Equal(t, id, call.inline["jobID"], "the route's own middleware sees the canonical id: %s", name)
 		}
+	})
+
+	t.Run("PROTO-014 a run is also named by its public id, and nothing else is", func(t *testing.T) {
+		t.Parallel()
+		rec, call := servePathID(database, http.MethodPost, "/grouped/"+publicRunID(t, id))
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, id, call.params["runID"])
+
+		rec, call = servePathID(database, http.MethodGet, "/jobs/"+publicRunID(t, id))
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Zero(t, call.handled)
 	})
 
 	t.Run("REST-222 text that is no UUID is a 400 before the route's own middleware", func(t *testing.T) {
@@ -228,6 +241,13 @@ func TestIdempotencyPath(t *testing.T) {
 	})
 }
 
+func publicRunID(t *testing.T, id string) string {
+	t.Helper()
+	public, err := domain.EncodeID(domain.IDPrefixRun, uuid.MustParse(id))
+	require.NoError(t, err)
+	return public
+}
+
 // TestRunTokenAuthComparesTheRunNotItsSpelling pins that a run token reaches its
 // run however the path writes the id, and no other run.
 func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
@@ -262,6 +282,7 @@ func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
 		"braced, encoded in lower case": "%7b" + id + "%7d",
 		"urn":                           "urn:uuid:" + id,
 		"urn with encoded colons":       "urn%3Auuid%3A" + id,
+		"public id":                     publicRunID(t, id),
 	} {
 		t.Run("REST-259 "+name, func(t *testing.T) {
 			t.Parallel()
@@ -275,6 +296,8 @@ func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
 	for name, segment := range map[string]string{
 		"another run":          other,
 		"another run, spelled": "urn%3Auuid%3A" + other,
+		"another run, public":  publicRunID(t, other),
+		"a public job id":      strings.Replace(publicRunID(t, id), "run_", "job_", 1),
 		"text that is no uuid": "nope",
 		"encoded twice":        "%257B" + id + "%257D",
 	} {

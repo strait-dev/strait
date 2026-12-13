@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 )
 
@@ -18,6 +19,9 @@ import (
 // route added later is checked without being told. These are text: a key, a
 // reference, and ids a caller, the sign-in service or a worker chooses.
 var textPathParams = []string{"eventKey", "prefix", fieldKey, "stepRef", "orgID", "userID", "workerID", "fromVersionID", "toVersionID"}
+
+// pathParamRunID is the parameter of every route about one run.
+const pathParamRunID = "runID"
 
 // isTextPathParam reports whether the parameter takes any text. A workflow
 // version is addressed by text; a job version of the same name is a UUID.
@@ -48,7 +52,7 @@ func (s *Server) requireUUIDPath(next http.Handler) http.Handler {
 				if name == "*" || isTextPathParam(pattern, name) {
 					continue
 				}
-				id, ok := canonicalPathID(r, rctx.URLParams.Values[i])
+				id, ok := canonicalPathID(r, name, rctx.URLParams.Values[i])
 				if !ok {
 					respondError(w, r, http.StatusBadRequest, store.MalformedIDMessage)
 					return
@@ -136,14 +140,20 @@ func canonicalIDList(value string) string {
 // canonicalPathID reads the value of a path parameter as a UUID and returns it in
 // canonical form. chi matches the encoded path of a request that keeps one, and
 // then hands out values still encoded: those are decoded once, so that an id is
-// read the same whichever of its characters the client chose to encode.
-func canonicalPathID(r *http.Request, value string) (string, bool) {
+// read the same whichever of its characters the client chose to encode. A run may
+// also be named by its public id, which is how a worker knows it.
+func canonicalPathID(r *http.Request, name, value string) (string, bool) {
 	if r.URL.RawPath != "" {
 		decoded, err := url.PathUnescape(value)
 		if err != nil {
 			return "", false
 		}
 		value = decoded
+	}
+	if name == pathParamRunID {
+		if id, err := domain.ParseID(domain.IDPrefixRun, value); err == nil {
+			return id.String(), true
+		}
 	}
 	return canonicalUUID(value)
 }
