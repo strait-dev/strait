@@ -345,7 +345,9 @@ func approvalAuditActor(actor string) (actorID, actorType string) {
 	return actor, "user"
 }
 
-func (s *StepCallback) emitApprovalAuditEvent(
+// recordApproval appends the audit event of a decided approval in the decision's own transaction, so
+// both are stored or neither is.
+func (s *StepCallback) recordApproval(
 	ctx context.Context,
 	wfRun *domain.WorkflowRun,
 	stepRun *domain.WorkflowStepRun,
@@ -354,11 +356,7 @@ func (s *StepCallback) emitApprovalAuditEvent(
 	action,
 	decision,
 	reason string,
-) {
-	if wfRun == nil || stepRun == nil || approval == nil {
-		return
-	}
-
+) error {
 	details := map[string]any{
 		keyWorkflowRunID: wfRun.ID,
 		keyWorkflowID:    wfRun.WorkflowID,
@@ -369,18 +367,13 @@ func (s *StepCallback) emitApprovalAuditEvent(
 	if reason != "" {
 		details["reason"] = reason
 	}
-
 	detailsJSON, err := json.Marshal(details)
 	if err != nil {
-		s.logger.Warn("failed to marshal approval audit event details",
-			"approval_id", approval.ID,
-			"action", action,
-			"error", err)
-		return
+		return fmt.Errorf("encode approval audit details: %w", err)
 	}
 
 	actorID, actorType := approvalAuditActor(actor)
-	event := &domain.AuditEvent{
+	return s.record(ctx, s.store, &domain.AuditEvent{
 		ProjectID:    wfRun.ProjectID,
 		ActorID:      actorID,
 		ActorType:    actorType,
@@ -388,15 +381,6 @@ func (s *StepCallback) emitApprovalAuditEvent(
 		ResourceType: "workflow_step_approval",
 		ResourceID:   approval.ID,
 		Details:      detailsJSON,
-	}
-	root := s.outside()
-	s.after(ctx, func(ctx context.Context) {
-		if err := root.store.AppendAuditEvents(ctx, event); err != nil {
-			root.logger.Warn("failed to create approval audit event",
-				"approval_id", event.ResourceID,
-				"action", event.Action,
-				"error", err)
-		}
 	})
 }
 

@@ -110,6 +110,11 @@ func (b boundQueue) RequeuePausedJobRuns(ctx context.Context, workflowRunID stri
 	return b.queue.RequeuePausedJobRunsInTx(queue.DeferRouteSetup(ctx), b.tx, workflowRunID)
 }
 
+// auditAppender appends audit events to the Record, in its transaction if it has one.
+type auditAppender interface {
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
+}
+
 // effects are what a transition does once it has committed.
 type effects struct {
 	run []func(context.Context)
@@ -120,9 +125,14 @@ type effects struct {
 	// last run in the transaction once everything else has, in the order they
 	// were added.
 	last []func(context.Context) error
+	// audit are the audit events of the transition, which appender writes.
+	audit    []*domain.AuditEvent
+	appender auditAppender
 }
 
-// beforeCommit runs what the transition left for last, including what that adds.
+// beforeCommit runs what the transition left for last, including what that adds, and then appends
+// its audit events. The append is the last write, and one for all projects: it locks the heads of
+// their chains until the commit, and whoever holds a head must not wait for another row.
 func (e *effects) beforeCommit(ctx context.Context) error {
 	// An index loop that re-reads the length: a call may append to e.last, and
 	// ranging over len(e.last) would leave what it adds unrun.
@@ -130,6 +140,12 @@ func (e *effects) beforeCommit(ctx context.Context) error {
 		if err := e.last[i](ctx); err != nil {
 			return err
 		}
+	}
+	if len(e.audit) == 0 {
+		return nil
+	}
+	if err := e.appender.AppendAuditEvents(ctx, e.audit...); err != nil {
+		return fmt.Errorf("append audit events: %w", err)
 	}
 	return nil
 }
@@ -168,6 +184,17 @@ func (t transition) after(ctx context.Context, fn func(context.Context)) {
 		return
 	}
 	t.effects.run = append(t.effects.run, fn)
+}
+
+// record appends an audit event through appender when the current transition commits, in its
+// transaction, or at once outside one.
+func (t transition) record(ctx context.Context, appender auditAppender, event *domain.AuditEvent) error {
+	if t.effects == nil {
+		return appender.AppendAuditEvents(ctx, event)
+	}
+	t.effects.appender = appender
+	t.effects.audit = append(t.effects.audit, event)
+	return nil
 }
 
 // transact runs fn in one transaction. The effects fn collects run once it
