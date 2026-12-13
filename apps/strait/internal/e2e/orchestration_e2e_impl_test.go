@@ -269,37 +269,44 @@ func TestEndToEndWorkerMode(t *testing.T) {
 			assignment := ta.TaskAssignment
 			tasksReceived.Add(1)
 
+			// The worker knows the run by its public id, the store and the waiting dispatch by its UUID.
+			id, err := domain.ParseID(domain.IDPrefixRun, assignment.GetRunId())
+			if !assert.NoError(t, err) {
+				continue
+			}
+			runID := id.String()
+
 			// Simulate run executing -> complete: update DB status.
 			runStore := store.New(testEnv.DB.Pool)
-			if err := runStore.UpdateRunStatus(ctx, assignment.GetRunId(), domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}); err != nil {
+			if err := runStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}); err != nil {
 				assert.Failf(t, "test failure",
 
-					"set run %s executing: %v", assignment.GetRunId(), err)
+					"set run %s executing: %v", runID, err)
 				continue
 			}
 
 			// Send TaskResult back via result channel.
 			result := &workerv1.TaskResult{
-				RunId:        assignment.GetRunId(),
+				RunId:        runID,
 				Status:       "success",
 				AssignmentId: assignment.GetAssignmentId(),
 				Attempt:      assignment.GetAttempt(),
 			}
-			if _, err := resultChannels.SendAfterHandoff(assignment.RunId, projectID, workerID, result, deliverWithoutHandoff); err != nil {
-				t.Logf("deliver result for run %s: %v", assignment.RunId, err)
+			if _, err := resultChannels.SendAfterHandoff(runID, projectID, workerID, result, deliverWithoutHandoff); err != nil {
+				t.Logf("deliver result for run %s: %v", runID, err)
 			}
 
 			// Update run to completed.
-			if err := runStore.UpdateRunStatus(ctx, assignment.GetRunId(), domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
+			if err := runStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
 				assert.Failf(t, "test failure",
 
-					"complete run %s: %v", assignment.GetRunId(), err)
+					"complete run %s: %v", runID, err)
 				continue
 			}
 
 			// Record cost.
-			if costErr := costRecorder.RecordWorkerRunCost(ctx, orgID, projectID, assignment.GetRunId()); costErr != nil {
-				t.Logf("cost recording error for run %s: %v", assignment.GetRunId(), costErr)
+			if costErr := costRecorder.RecordWorkerRunCost(ctx, orgID, projectID, runID); costErr != nil {
+				t.Logf("cost recording error for run %s: %v", runID, costErr)
 			}
 		}
 	})

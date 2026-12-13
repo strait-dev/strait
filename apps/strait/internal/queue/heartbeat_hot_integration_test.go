@@ -81,6 +81,9 @@ func TestDB056HeartbeatsAreHOTUpdates(t *testing.T) {
 	})
 
 	t.Run("DB-056 a claim is a HOT update of its run", func(t *testing.T) {
+		// The sessions of earlier tests report their updates when they end, not in the middle of this one.
+		testDB.Pool.Reset()
+		time.Sleep(time.Second)
 		conn, err := testDB.Pool.Acquire(ctx)
 		require.NoError(t, err)
 		defer conn.Release()
