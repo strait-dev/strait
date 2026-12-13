@@ -20,7 +20,7 @@ import (
 // uses the direct URL.
 func TestDB162_APIBehindAPooler(t *testing.T) {
 	for name, prepared := range map[string]bool{"prepared statements": true, "no prepared statements": false} {
-		t.Run("DB-162 a run triggered through the pooler completes, "+name, func(t *testing.T) {
+		t.Run("DB-163 a run triggered through the pooler completes, "+name, func(t *testing.T) {
 			ctx := context.Background()
 			s, databaseURL := newDeployment(t)
 			// The first process migrates the empty database.

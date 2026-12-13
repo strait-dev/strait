@@ -365,6 +365,7 @@ groups:
           severity: warning
         annotations:
           summary: No engine runs the Strait queue ticker
+          runbook_url: https://docs.strait.dev/operations/leader-gap
           description: |
             A queue has had no tick for more than 2 minutes. Runs still
             start, because each claim forces its own tick, but returned

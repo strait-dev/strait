@@ -30,7 +30,7 @@ func TestSessionURL(t *testing.T) {
 	t.Parallel()
 
 	pooled, direct := "postgres://pooler/strait", "postgres://postgres/strait"
-	t.Run("EVT-024 DB-163 the direct connection is used when there is one", func(t *testing.T) {
+	t.Run("EVT-024 DB-164 the direct connection is used when there is one", func(t *testing.T) {
 		t.Parallel()
 
 		assert.Equal(t, direct, sessionURL(&config.Config{DatabaseURL: pooled, DatabaseDirectURL: direct}))

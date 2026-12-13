@@ -14,8 +14,9 @@ for the full list; a test spells out what each mode gets. The parts that set a m
 |---|---|---|---|---|
 | HTTP API and dashboard streams | yes | yes | | |
 | gRPC server for customer workers | yes | | | yes |
-| Executor | yes | | yes | only worker-mode runs of the queues connected to it |
+| Executor | yes | | yes | |
 | Scheduler and its singletons | yes | | yes | |
+| Queue ticker, on one process at a time | yes | | yes | |
 | Outbox relay | yes | | yes | |
 | Webhook, notification and log drain delivery | yes | | yes | |
 | Budget release, run cost sweep, usage reconcile | yes | | yes | |
@@ -29,8 +30,8 @@ tokens, its own usage leases, and the job dependents listener.
 - The default is `all`. `config.Modes` lists the names, and `--mode worker` is refused with a message
   that names `engine`.
 - A `gateway` needs `GRPC_ENABLED`, and its `OPS_PORT` must differ from its `GRPC_PORT`.
-- An `engine` claims no worker-mode run. It stays queued until a `gateway` or `all` process that the
-  worker is connected to claims it.
+- Only an `engine` or `all` process claims runs. It sends a worker-mode run to the `gateway` that holds the
+  worker's stream through a task row, and the `gateway` stores the answer for it.
 - `all` and `api` serve health checks and `/metrics` on the API port, so they have no ops listener.
 - An `api` or `gateway` process is never a singleton's holder. Stop all of them and due work still
   happens; stop every `engine` and `all` process and it does not.
@@ -48,7 +49,7 @@ held it is killed while another one runs, which is how often each process asks f
 
 | Bound | Singletons |
 |---|---|
-| 1 s | `outbox_relay`, `timers`, `due_runs`, `cron_leader`, `debounce_poller`, `batch_flusher` |
+| 1 s | `outbox_relay`, `timers`, `due_runs`, `cron_leader`, `queue_ticker`, `debounce_poller`, `batch_flusher` |
 | 5 s | `reaper`, `chain_relay`, `dependency_release` |
 | 10 s | `late_worker_results` |
 | 30 s | `pipeline_repair`, `reaper_housekeeping`, `retention_records` |
@@ -109,6 +110,8 @@ path, and `poolsOfMode` gives each mode the pools it has work for. With the defa
 
 - A path that has no pool in a mode uses the `background` pool.
 - The lock sessions are an eighth of the budget, at least 4 and at most 8, and come off it first.
+- The schedule leader and the queue ticker keep one of the lock sessions each, so an `engine` or `all`
+  process needs at least 3.
 - A budget under 16 connections is one shared pool.
 - `DB_API_MAX_CONNS`, `DB_TRIGGER_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_TIMER_MAX_CONNS`,
   `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS` and `DB_LOCK_MAX_CONNS` each replace one share.
@@ -120,7 +123,8 @@ Some connections are outside the budget. Count them when you size `max_connectio
 |---|---|
 | 1 for the database health check, so a full pool does not fail a probe | every mode |
 | 1 for the job dependents listener | every mode |
-| 1 for the executor's wake listener | `all`, `engine`, `gateway` |
+| 1 for the executor's wake listener | `all`, `engine` |
+| 1 for the listener of tasks and their answers | `all`, `engine`, `gateway` |
 | Up to 6 more sessions: the webhook, notification and log drain listeners, the outbox relay, the timer leader and the due-run leader | `all`, `engine` |
 | 2 for the purge pool, with `DATABASE_PURGE_URL` | `all`, `engine` |
 

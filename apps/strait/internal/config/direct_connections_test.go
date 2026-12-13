@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// DB-162: only an api process may go through a transaction-mode pooler. The other
+// DB-163: only an api process may go through a transaction-mode pooler. The other
 // modes keep leader locks, listening sessions and startup settings in the sessions
 // of their pools, so a pooler would let two processes lead at once.
 func TestOnlyAPIModeMayUseAPooler(t *testing.T) {
@@ -85,7 +85,7 @@ func TestOnlyAPIModeMayUseAPooler(t *testing.T) {
 		},
 	} {
 		for _, mode := range tc.modes {
-			t.Run("DB-162 "+mode+" with "+tc.name, func(t *testing.T) {
+			t.Run("DB-163 "+mode+" with "+tc.name, func(t *testing.T) {
 				setRequiredEnv(t)
 				for name, value := range tc.env {
 					t.Setenv(name, value)
@@ -107,7 +107,7 @@ func TestOnlyAPIModeMayUseAPooler(t *testing.T) {
 	}
 }
 
-// DB-162: the port check reads a connection string the way the driver connects with
+// DB-163: the port check reads a connection string the way the driver connects with
 // it. A port the check misses would let a pooler through.
 func TestPoolerPortReadsWhatTheDriverDoes(t *testing.T) {
 	t.Parallel()

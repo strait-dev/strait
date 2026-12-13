@@ -59,7 +59,7 @@ func TestLockSessionsForTheOtherLoops(t *testing.T) {
 		{name: "a gateway runs no singleton", mode: ModeGateway, total: 50, locks: 1},
 		{name: "an api runs no singleton", mode: ModeAPI, total: 2},
 	} {
-		t.Run("DB-162 "+tc.name, func(t *testing.T) {
+		t.Run("DB-165 "+tc.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := validConfig()
 			cfg.Mode, cfg.DBMaxConns, cfg.DBMinConns, cfg.DBLockMaxConns = tc.mode, tc.total, 0, tc.locks

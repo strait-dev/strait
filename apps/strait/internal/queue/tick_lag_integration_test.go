@@ -47,16 +47,16 @@ func TestHealthSamplerReportsTheTickLag(t *testing.T) {
 	}
 
 	age()
-	t.Run("OBS-101 the lag is the age of the last tick of the queue that waits longest", func(t *testing.T) {
+	t.Run("OBS-103 the lag is the age of the last tick of the queue that waits longest", func(t *testing.T) {
 		assert.InDelta(t, 3600, lag(), 60)
 	})
-	t.Run("OBS-101 a queue whose ticker is paused is not behind", func(t *testing.T) {
+	t.Run("OBS-103 a queue whose ticker is paused is not behind", func(t *testing.T) {
 		exec(`SELECT pgque.set_queue_config($1, 'ticker_paused', 'true')`, name)
 		assert.Less(t, lag(), 3000.0)
 		exec(`SELECT pgque.set_queue_config($1, 'ticker_paused', 'false')`, name)
 		assert.Greater(t, lag(), 3000.0)
 	})
-	t.Run("OBS-101 the ticker ticks an idle queue that is behind, and the lag is gone", func(t *testing.T) {
+	t.Run("OBS-103 the ticker ticks an idle queue that is behind, and the lag is gone", func(t *testing.T) {
 		exec(`SELECT pgque.ticker()`)
 		assert.Less(t, lag(), 60.0)
 	})
