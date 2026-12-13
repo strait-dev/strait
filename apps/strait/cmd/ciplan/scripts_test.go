@@ -193,8 +193,8 @@ func TestEveryLoadTestRunsInOneLane(t *testing.T) {
 	t.Run("TOOL-094 every attack test is in exactly one lane", func(t *testing.T) {
 		t.Parallel()
 		for _, name := range tests {
-			// The capacity job runs the P0 measurements; the P3 ones are run by hand.
-			if name == "TestMain" || strings.HasPrefix(name, "TestP0") || strings.HasPrefix(name, "TestP3") {
+			// The capacity job runs the P0 measurements; the P3 ones and the gateway load are run by hand.
+			if name == "TestMain" || name == "TestGatewayLoad" || strings.HasPrefix(name, "TestP0") || strings.HasPrefix(name, "TestP3") {
 				continue
 			}
 			matched := 0
