@@ -82,6 +82,17 @@ type p0Tier struct {
 	TimerWindow time.Duration
 	// LOAD-025: runs enqueued and dequeued per measurement.
 	QueueRuns int
+	// LOAD-027: NoisyProjects small projects that each trigger NoisyRate runs a second
+	// (NoisyRaisedRate with the enqueue limit raised) for NoisyDuration, beside one that triggers
+	// 100 times that. NoisyDelay is the slow endpoint of the case that has one.
+	NoisyProjects   int
+	NoisyRate       int
+	NoisyRaisedRate int
+	NoisyDelay      time.Duration
+	NoisyDuration   time.Duration
+	// NoisyRounds is how often the case is measured; the medians of the rounds are judged, so a
+	// moment in which the box stalls does not decide.
+	NoisyRounds int
 	// How long a run may take to start after its trigger before it counts as
 	// not started.
 	DrainTimeout time.Duration
@@ -100,7 +111,13 @@ func p0TierFromEnv() p0Tier {
 			CeilingStepDuration: 30 * time.Second,
 			Timers:              100_000,
 			TimerWindow:         60 * time.Second,
-			QueueRuns:           50_000,
+			QueueRuns:           envInt("LOADTEST_QUEUE_RUNS", 50_000),
+			NoisyProjects:       10,
+			NoisyRate:           5,
+			NoisyRaisedRate:     envInt("LOADTEST_NOISY_RAISED_RATE", 8),
+			NoisyDelay:          200 * time.Millisecond,
+			NoisyDuration:       30 * time.Second,
+			NoisyRounds:         3,
 			DrainTimeout:        60 * time.Second,
 		}
 	}
@@ -114,6 +131,12 @@ func p0TierFromEnv() p0Tier {
 		Timers:              2_000,
 		TimerWindow:         20 * time.Second,
 		QueueRuns:           2_000,
+		NoisyProjects:       10,
+		NoisyRate:           2,
+		NoisyRaisedRate:     3,
+		NoisyDelay:          200 * time.Millisecond,
+		NoisyDuration:       15 * time.Second,
+		NoisyRounds:         1,
 		DrainTimeout:        30 * time.Second,
 	}
 }
@@ -353,12 +376,18 @@ func (s *p0Stack) createHTTPJob(t *testing.T, name string) string {
 // its own queue with no worker connected, so its runs stay queued.
 func (s *p0Stack) createJob(t *testing.T, name, mode string) string {
 	t.Helper()
+	return s.createJobAt(t, name, mode, s.Endpoint.URL+"/run")
+}
+
+// createJobAt is createJob with the URL its runs are sent to.
+func (s *p0Stack) createJobAt(t *testing.T, name, mode, endpointURL string) string {
+	t.Helper()
 	slug := name + "-" + newID()
 	body := map[string]any{
 		"project_id":     s.ProjectID,
 		"name":           slug,
 		"slug":           slug,
-		"endpoint_url":   s.Endpoint.URL + "/run",
+		"endpoint_url":   endpointURL,
 		"execution_mode": mode,
 		"max_attempts":   1,
 		"timeout_secs":   30,
@@ -404,16 +433,12 @@ func (s *p0Stack) attackTriggers(t *testing.T, jobID string, load p0Load) attack
 // attackPath is attackTriggers for any trigger route that answers with the new run's id.
 func (s *p0Stack) attackPath(t *testing.T, path string, load p0Load) attackResult {
 	t.Helper()
-	targeter := vegeta.NewStaticTargeter(vegeta.Target{
-		Method: http.MethodPost,
-		URL:    s.URL + path,
-		Body:   []byte(p0TriggerBody),
-		Header: http.Header{
-			"Content-Type":      []string{"application/json"},
-			"X-Internal-Secret": []string{p0InternalSecret},
-			"X-Project-Id":      []string{s.ProjectID},
-		},
-	})
+	return attackTargets([]vegeta.Target{s.triggerTarget(path)}, load)
+}
+
+// attackTargets sends the trigger calls in turn, at load.Rate a second for all of them together.
+func attackTargets(targets []vegeta.Target, load p0Load) attackResult {
+	targeter := vegeta.NewStaticTargeter(targets...)
 	attacker := vegeta.NewAttacker(
 		vegeta.Workers(uint64(min(max(load.Rate/10, 10), 200))),
 		vegeta.MaxWorkers(p0AttackMaxWorkers),
@@ -499,8 +524,8 @@ func waitRunCount(t *testing.T, jobID, status string, want int, timeout time.Dur
 	}
 }
 
-// startRecorder is the job endpoint. It answers 200 at once, unless a test
-// holds its calls, and records the first time it saw each run ID (the X-Run-ID
+// startRecorder is the job endpoint. It answers 200 at once, unless the URL names a delay
+// (delayedURL) or a test holds its calls, and records the first time it saw each run ID (the X-Run-ID
 // dispatch header).
 type startRecorder struct {
 	URL        string
@@ -535,6 +560,13 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		r.mu.Unlock()
 	}
+	if delay, err := time.ParseDuration(req.URL.Query().Get("delay")); err == nil {
+		select {
+		case <-time.After(delay):
+		case <-req.Context().Done():
+			return
+		}
+	}
 	if release := r.hold.Load(); release != nil {
 		select {
 		case <-*release:
@@ -545,6 +577,16 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+// delayedURL is a job endpoint that answers after delay.
+func (r *startRecorder) delayedURL(delay time.Duration) string {
+	return r.URL + "/run?delay=" + delay.String()
+}
+
+// waiting counts the runs that have not been called yet.
+func (r *startRecorder) waiting(samples []triggerSample) int {
+	return len(samples) - r.countStarted(samples)
 }
 
 // holdCalls makes every later call wait until the test ends.
