@@ -17,6 +17,9 @@ x-server-image: &server-image
   build:
     context: ./apps/strait
   pull_policy: ${STRAIT_PULL_POLICY:-build}
+  # 35 s above WORKER_DRAIN_TIMEOUT (30 s): runs in flight finish before Docker
+  # kills the server. Raise both together.
+  stop_grace_period: 65s
 
 x-dashboard-image: &dashboard-image
   image: ${STRAIT_APP_IMAGE:-strait-app-selfhost:local}
