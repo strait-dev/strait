@@ -23,8 +23,6 @@ import (
 // gauge increment when the node type changes or cost drifts beyond a
 // tolerance.
 
-const planDriftAdvisoryLockID int64 = 0x53745064526674 // "StPdRft"
-
 // costDriftTolerance is the relative cost delta below which a cost
 // change alone is not reported (node-type changes always report).
 const costDriftTolerance = 0.20

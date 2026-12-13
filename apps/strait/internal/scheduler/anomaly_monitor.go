@@ -36,9 +36,6 @@ type AnomalyCooldown interface {
 // in the baseline window plus today cannot have a spike.
 const anomalyLookbackDays = 8
 
-// Advisory lock ID for the anomaly monitor (arbitrary unique constant).
-const anomalyMonitorLockID int64 = 900_100_003
-
 // AnomalyMonitor periodically runs anomaly detection and fires notifications.
 type AnomalyMonitor struct {
 	store          AnomalyMonitorStore

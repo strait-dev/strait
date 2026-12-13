@@ -61,18 +61,6 @@ func (s *Stack) DescribeDatabase(ctx context.Context, runIDs ...string) string {
 	return b.String()
 }
 
-// reaperLockClass and reaperLockObj are the two halves of the reaper's
-// advisory lock key (the scheduler's reaperAdvisoryLockID, "StraitRe"), the
-// form pg_locks reports it in.
-const (
-	reaperLockClass int64 = 0x53747261
-	reaperLockObj   int64 = 0x69745265
-)
-
-// pipelineRepairLock is the scheduler's pipelineRepairLockID, under which the
-// reaper repairs the pipelines a stalled process left.
-const pipelineRepairLock int64 = 900_100_071
-
 // activateDueRunsLock is the name the queue hashes into the advisory lock of
 // the loop that releases due retries and delayed runs.
 const activateDueRunsLock = "strait:activate-due-runs"
@@ -88,9 +76,9 @@ func (s *Stack) takeoverLockHeld(ctx context.Context) (bool, error) {
 		SELECT EXISTS (
 			SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 			WHERE a.datname = current_database() AND l.locktype = 'advisory' AND l.granted
-			  AND ((l.classid::bigint = $1 AND l.objid::bigint = $2)
-			       OR (l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint IN (hashtextextended($3, 0), $4))))`,
-		reaperLockClass, reaperLockObj, activateDueRunsLock, pipelineRepairLock).Scan(&held)
+			  AND l.objsubid = 1
+			  AND (l.classid::bigint << 32) | l.objid::bigint IN (hashtextextended($1, 0), $2, $3))`,
+		activateDueRunsLock, singletonLock("reaper"), singletonLock("pipeline_repair")).Scan(&held)
 	if err != nil {
 		return false, fmt.Errorf("read takeover locks: %w", err)
 	}

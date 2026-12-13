@@ -19,8 +19,7 @@ import (
 )
 
 const (
-	debounceAdvisoryLockID        int64 = 900001
-	debounceAdmissionRetryBackoff       = 5 * time.Minute
+	debounceAdmissionRetryBackoff = 5 * time.Minute
 	// debounceMaxPages bounds one pass, so that a backlog does not hold the
 	// advisory lock for ever. The next pass goes on from the oldest trigger left.
 	debounceMaxPages = 16

@@ -21,9 +21,9 @@ The outbox relay holds its leader lock in a session of its own (`store.OutboxLis
 `RunWithAdvisoryLock` section, and follows the same numbers: it pings every `PingInterval`, stops
 leading when a ping fails or takes `PingTimeout`, and its session has the same lease.
 `TestTRIG034_OutboxRelayOnASilentSessionStopsAndIsReplaced` shows it, and
-`TestTRIG034_EveryLeaderOnASilentSessionIsReplaced` runs every lock a scheduler loop takes (21 of
-them, listed in `leaderLocks`) against a session that goes silent. A loop that takes a new lock
-must be added to that table: `TestTRIG034_EveryLeaderLockIsInTheLivenessTable` fails otherwise,
+`TestTRIG034_EveryLeaderOnASilentSessionIsReplaced` runs the lock of every singleton
+(`scheduler.Singletons`) against a session that goes silent. A loop that takes a new lock
+must be added to that registry: `TestTRIG034_EveryLeaderLockIsInTheLivenessTable` fails otherwise,
 and `TestTRIG034_SessionAdvisoryLocksAreTakenOnlyWhereTheSessionIsKeptAlive` fails for a session
 lock taken anywhere but `RunWithAdvisoryLock` and the relay listener.
 

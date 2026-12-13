@@ -16,8 +16,6 @@ import (
 // current month and the months ahead, so a long-lived service never reaches a
 // month with no partition.
 
-const partitionEnsurerAdvisoryLockID int64 = 0x5450727448454E00 // "StPrtHEN"
-
 // PartitionEnsurer runs periodically to keep outbox history partitions current.
 type PartitionEnsurer struct {
 	store          PartitionEnsurerStore

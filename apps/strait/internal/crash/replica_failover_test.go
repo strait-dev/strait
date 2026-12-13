@@ -7,14 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"maps"
 	"net/http"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/scheduler"
 )
 
 const (
@@ -47,89 +43,20 @@ const (
 	replicaAsyncSettle = time.Minute
 )
 
-// slowSingletons are the locks of the loops whose next pass can come later than
-// the failover bound, with how often they pass. No holder is expected in the
-// test; it checks that the promoted server has the lock free for the next pass.
-// Every other singleton must be held again within the bound.
-var slowSingletons = map[string]string{
-	"anomalyMonitorLockID":             "15m",
-	"dlqAgeOutAdvisoryLockID":          "24h",
-	"indexMaintainerAdvisoryLockID":    "24h",
-	"partitionEnsurerAdvisoryLockID":   "24h",
-	"partitionReclaimerAdvisoryLockID": "off by default",
-	"planDriftAdvisoryLockID":          "24h",
-	"promoterAdvisoryLockID":           "1m",
-	"retentionAlertsLockID":            "1m",
-	"retentionBuffersLockID":           "15m",
-	"retentionConnectionsLockID":       "1h",
-	"retentionEngineLockID":            "15m",
-	"retentionEventsLockID":            "10m",
-	"retentionKeysLockID":              "5m",
-	"retentionPurgeLockID":             "1h",
-	"retentionRunsLockID":              "5m",
-	"sloEvaluatorLockID":               "5m",
-	"statsAggregatorLockID":            "1h",
-}
-
-// singletonLocks reads the advisory lock key of every singleton from the source
-// of the packages that define them, so a new singleton joins the test by itself.
-func singletonLocks(t *testing.T) (frequent, slow map[string]int64) {
-	t.Helper()
+// singletonLocks returns the advisory lock key of every singleton by its name: the
+// ones that must be held again within the failover bound, and the slow ones, whose
+// next pass can come later. No holder is expected of a slow one in a test; its lock
+// must be free for the next pass.
+func singletonLocks() (frequent, slow map[string]int64) {
 	frequent, slow = make(map[string]int64), make(map[string]int64)
-	for _, dir := range []string{"../scheduler", "../store"} {
-		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-		require.NoError(t, err)
-		for _, path := range files {
-			if strings.HasSuffix(path, "_test.go") {
-				continue
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-			require.NoError(t, err)
-			for name, key := range lockConstants(t, file) {
-				if _, ok := slowSingletons[name]; ok {
-					slow[name] = key
-				} else {
-					frequent[name] = key
-				}
-			}
+	for _, s := range scheduler.Singletons() {
+		if s.FailsOverInTarget() {
+			frequent[s.Name] = s.LockID
+		} else {
+			slow[s.Name] = s.LockID
 		}
 	}
-	require.Len(t, slow, len(slowSingletons), "slowSingletons names a lock that no longer exists")
-	require.Contains(t, frequent, "outboxRelayLockID")
-	require.Contains(t, frequent, "timerLeaderLockID")
-	require.Contains(t, frequent, "cronLeaderLockID")
-	require.Contains(t, frequent, "reaperAdvisoryLockID")
 	return frequent, slow
-}
-
-// lockConstants returns the constants of a file named as a lock's key.
-func lockConstants(t *testing.T, file *ast.File) map[string]int64 {
-	t.Helper()
-	out := make(map[string]int64)
-	for _, decl := range file.Decls {
-		group, ok := decl.(*ast.GenDecl)
-		if !ok || group.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range group.Specs {
-			value, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for i, name := range value.Names {
-				if !strings.HasSuffix(name.Name, "LockID") {
-					continue
-				}
-				require.Less(t, i, len(value.Values), "%s has no value of its own", name.Name)
-				literal, ok := value.Values[i].(*ast.BasicLit)
-				require.True(t, ok, "%s is not a literal", name.Name)
-				key, err := strconv.ParseInt(literal.Value, 0, 64)
-				require.NoError(t, err, name.Name)
-				out[name.Name] = key
-			}
-		}
-	}
-	return out
 }
 
 // lockHolders watches a server until a session held each lock, and returns how
@@ -283,7 +210,7 @@ func failOver(ctx context.Context, t *testing.T, cfg PairConfig, settle time.Dur
 	t.Helper()
 	s, pair := StartOnPair(t, Config{Endpoint: EndpointConfig{Dedupe: true, MaxLatency: 200 * time.Millisecond}}, cfg)
 	f := replicaFailover{s: s, acknowledged: make(map[string]string)}
-	f.frequent, f.slow = singletonLocks(t)
+	f.frequent, f.slow = singletonLocks()
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "replica-failover"})
 	require.NoError(t, err)
 

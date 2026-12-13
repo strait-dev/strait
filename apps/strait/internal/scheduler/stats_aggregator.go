@@ -24,9 +24,6 @@ type StatsAggregator struct {
 	retryHours     []time.Time
 }
 
-// statsAggregatorLockID is the pg_advisory_lock key for single-leader aggregation.
-const statsAggregatorLockID int64 = 0x5374726169745361 // "StraitSa" as int64
-
 // NewStatsAggregator creates a new stats aggregator.
 func NewStatsAggregator(s StatsAggregatorStore) *StatsAggregator {
 	return &StatsAggregator{
@@ -46,7 +43,7 @@ func (a *StatsAggregator) WithAdvisoryLocker(locker AdvisoryLocker) *StatsAggreg
 // Job aggregates the hour that ended.
 func (a *StatsAggregator) Job() Job {
 	return Job{
-		Name: "stats_aggregator", Long: true, Loop: "stats_aggregator", Interval: time.Hour, Logger: a.logger,
+		Name: statsAggregatorName, Long: true, Loop: statsAggregatorName, Interval: time.Hour, Logger: a.logger,
 		LockID: statsAggregatorLockID, Locker: a.advisoryLocker, Pass: a.runLocked,
 	}
 }

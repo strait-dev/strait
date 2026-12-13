@@ -55,9 +55,6 @@ func budgetBelowWarning(budget float64) bool {
 	return budget < sloBudgetWarningThreshold-sloBudgetEpsilon
 }
 
-// sloEvaluatorLockID is the advisory lock key for single-leader SLO evaluation.
-const sloEvaluatorLockID int64 = 900_100_022
-
 // NewSLOEvaluator creates a new SLO evaluator.
 func NewSLOEvaluator(st sloEvaluationStore, logger *slog.Logger, opts ...SLOEvaluatorOption) *SLOEvaluator {
 	if logger == nil {

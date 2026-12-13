@@ -27,6 +27,12 @@ and dispatched by `internal/worker`.
   so a full background pool makes nothing that is due at a time late.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
   both; a nil locker runs the loop unlocked, which only tests do.
+- `Singletons()` (`singletons.go`): the registry of every loop that runs on one process at a time, also
+  the outbox relay and the timer leader, whose code is in `events` and `workflow`. Each entry has the
+  name, lock id, owner module, the component of `cmd/strait` that starts it, its modes, and its bound:
+  the longest it goes without a holder after the holder's process is killed.
+  `Singleton.FailsOverInTarget` tells the loops that another process leads within `FailoverTarget` (45 s)
+  from those whose work waits for the next pass.
 - `Reaper.ReapOnce` and `CronScheduler.FireDue` run one pass for integration tests.
 - Narrow store interfaces per loop (`CronStore`, `ReaperStore`, `RetentionStore`, ...): each loop
   declares only what it reads and writes, and `SchedulerStore` is their union.
@@ -65,8 +71,8 @@ partitions. It reads `jobs` and the pipeline tables to decide moves.
 1. **Singleton loops.** Every loop below that must run on one node takes a session advisory lock
    through `runWithOptionalAdvisoryLock`. The lock is held on a connection the store pings; a
    holder whose session dies silently stops within a bound and a standby takes over
-   ([specs/leader-failover](../../specs/leader-failover/README.md)). Lock ids are constants in
-   each file; a new loop adds its id to the `leaderLocks` table that the liveness test reads. A job whose
+   ([specs/leader-failover](../../specs/leader-failover/README.md)). Lock ids are constants of
+   `singletons.go`, and a new loop adds its entry to `Singletons` there. A job whose
    pass can run for minutes sets `Job.Long`: such passes share half of the lock sessions.
 2. **Schedule leader** (`cron_leader.go`, `cron_batch.go`). The holder of `cronLeaderLockID` takes
    due rows of `schedules` in batches. One transaction per batch moves each schedule to its next
@@ -100,6 +106,15 @@ partitions. It reads `jobs` and the pipeline tables to decide moves.
 
 ## Invariants and gotchas
 
+- The store remembers when this process last saw a holder of each lock it asks for
+  (`store.LeaderLockSight`), and `singleton_metrics.go` reports it by the `singleton` label:
+  `strait_scheduler_singleton_gap_seconds`, `strait_scheduler_singleton_bound_seconds` and
+  `strait_scheduler_singleton_holder_changes_total`. One process sees its own asks only, so the gap
+  of the fleet is the smallest of its processes:
+  `min by (singleton) (strait_scheduler_singleton_gap_seconds)`. It is too long above the bound plus the
+  20 s lease of a silent session.
+- A loop that passes less often than `FailoverTarget` does not fail over sooner than its next pass on
+  another process. A pass its holder did not finish waits until then.
 - A loop that does work outside its lock is a bug: every pass runs inside the `fn` handed to the
   lock runner, on the context it provides, which is canceled when the session is lost. Take no new
   session lock outside `RunWithAdvisoryLock`; a test fails for it.
@@ -150,8 +165,8 @@ partitions. It reads `jobs` and the pipeline tables to decide moves.
 
 ## Changing it
 
-A new periodic pass: a store interface of its own, a `Job` added in `cmd/strait`, a lock id in the
-leader liveness table, a metric and a log line for each pass, a spec if two nodes could both run it,
+A new periodic pass: a store interface of its own, a `Job` added in `cmd/strait`, a lock id and an
+entry in `Singletons`, a metric and a log line for each pass, a spec if two nodes could both run it,
 and an integration test. A change to a move the reaper makes also changes
 [run lifecycle](../../docs/architecture/run-lifecycle.md), the `runs` spec, and the crash tests
 that cover it. A new `SCHEDULER_*` setting goes in `internal/config`, `.env.example`, and the

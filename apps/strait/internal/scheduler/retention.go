@@ -29,18 +29,6 @@ const statusError = "error"
 // time.
 
 const (
-	retentionRunsLockID        int64 = 900_100_050
-	retentionKeysLockID        int64 = 900_100_051
-	retentionEngineLockID      int64 = 900_100_052
-	retentionPurgeLockID       int64 = 900_100_053
-	retentionConnectionsLockID int64 = 900_100_054
-	retentionBuffersLockID     int64 = 900_100_055
-	retentionAlertsLockID      int64 = 900_100_056
-	retentionEventsLockID      int64 = 900_100_057
-	retentionRecordsLockID     int64 = 900_100_058
-)
-
-const (
 	retentionRunBatch    = 500
 	retentionEngineBatch = 5000
 	retentionAlertBatch  = 100

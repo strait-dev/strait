@@ -207,3 +207,73 @@ func TestDUR324_APanicInTheLeaderReleasesTheLock(t *testing.T) {
 		lockSessionTestID+2).Scan(&held))
 	assert.False(t, held, "no session keeps the lock")
 }
+
+// Every session that takes a leader lock reports its holder, which is what the gap
+// metric of the singletons reads.
+func TestLeaderLocksReportTheirHolder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	url := testDB.ConnStr
+	gap := func(lockID int64) time.Duration {
+		seen, asked := store.LeaderLockSight(lockID)
+		require.True(t, asked, "lock %d", lockID)
+		return time.Since(seen.HeldAt)
+	}
+	// assertReports holds the lock for a moment and looks at its gap meanwhile and after.
+	assertReports := func(t *testing.T, lockID int64, hold func(held func())) {
+		t.Helper()
+		before, _ := store.LeaderLockSight(lockID)
+		hold(func() {
+			time.Sleep(300 * time.Millisecond)
+			assert.Less(t, gap(lockID), 100*time.Millisecond, "the lock is held")
+		})
+		time.Sleep(300 * time.Millisecond)
+		assert.GreaterOrEqual(t, gap(lockID), 300*time.Millisecond, "nothing holds the lock")
+		after, _ := store.LeaderLockSight(lockID)
+		assert.Equal(t, before.Taken+1, after.Taken)
+	}
+
+	t.Run("DUR-056 a pass of RunWithAdvisoryLock", func(t *testing.T) {
+		const lockID = lockSessionTestID + 1
+		assertReports(t, lockID, func(held func()) {
+			acquired, err := store.New(lockSessionPool(t, ctx, "", 0)).RunWithAdvisoryLock(ctx, lockID, func(context.Context) error {
+				held()
+				return nil
+			})
+			require.NoError(t, err)
+			require.True(t, acquired)
+		})
+	})
+	t.Run("DUR-056 the timer leader's session", func(t *testing.T) {
+		assertReports(t, store.TimerLeaderLockID, func(held func()) {
+			session, leader, err := store.LeadTimers(ctx, url)
+			require.NoError(t, err)
+			require.True(t, leader)
+			held()
+			require.NoError(t, session.Close(ctx))
+		})
+	})
+	t.Run("DUR-056 the outbox relay's session", func(t *testing.T) {
+		assertReports(t, store.OutboxRelayLockID, func(held func()) {
+			listener, err := store.DialOutboxListener(ctx, url)
+			require.NoError(t, err)
+			leader, err := listener.TryLead(ctx)
+			require.NoError(t, err)
+			require.True(t, leader)
+			held()
+			require.NoError(t, listener.Close(ctx))
+		})
+	})
+	t.Run("DUR-056 a process that another one refused has seen a holder", func(t *testing.T) {
+		const lockID = lockSessionTestID + 2
+		holder, asker := store.New(lockSessionPool(t, ctx, "", 0)), store.New(lockSessionPool(t, ctx, "", 0))
+		_, err := holder.RunWithAdvisoryLock(ctx, lockID, func(context.Context) error {
+			acquired, err := asker.RunWithAdvisoryLock(ctx, lockID, func(context.Context) error { return nil })
+			require.NoError(t, err)
+			assert.False(t, acquired)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Less(t, gap(lockID), time.Second)
+	})
+}

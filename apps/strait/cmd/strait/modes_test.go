@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
+	"strait/internal/scheduler"
 )
 
 func namesOf(running []component) []string {
@@ -81,6 +82,22 @@ func TestWRK217_OnlyAnEngineRunsEngineLoops(t *testing.T) {
 	engine := namesOf(componentsOf(config.ModeEngine))
 	assert.NotContains(t, engine, "http api")
 	assert.NotContains(t, engine, "grpc server")
+}
+
+// DUR-056: a singleton starts where its registry entry says: an api or gateway process
+// runs none, so none of them asks for a singleton's lock.
+func TestDUR056_SingletonsStartInAnEngineOnly(t *testing.T) {
+	t.Parallel()
+	byName := lo.KeyBy(components, func(c component) string { return c.name })
+	for _, s := range scheduler.Singletons() {
+		c, ok := byName[s.Component]
+		if !assert.True(t, ok, "%s is started by %q, which is no component", s.Name, s.Component) {
+			continue
+		}
+		assert.ElementsMatch(t, c.modes, s.Modes, "%s is started by %s", s.Name, c.name)
+		assert.NotContains(t, c.modes, config.ModeAPI, s.Name)
+		assert.NotContains(t, c.modes, config.ModeGateway, s.Name)
+	}
 }
 
 // WRK-219: a component that cannot start ends the process, and what already runs

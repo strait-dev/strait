@@ -321,8 +321,8 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `replica_failover_test.go`: the primary killed under 50 runs a second and its standby promoted
   after 5 s: no acknowledged run lost, every singleton held again, and the downtime (DUR-435). The
   asynchronous variant only reports what it loses. The victim is Postgres, so no kill point is
-  armed. A singleton that passes less often than the bound is listed in `slowSingletons`; a new
-  lock constant joins the test by itself. `postgres_replica_test.go`: the proxy's repoint.
+  armed. The singletons come from `scheduler.Singletons`: one that passes less often than the
+  bound only has to have its lock free for the next pass. `postgres_replica_test.go`: the proxy's repoint.
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).

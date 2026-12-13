@@ -693,6 +693,7 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 		return false, err
 	}
 	defer end()
+	leaders.asks(lockID)
 
 	acquirer, err := q.lockSessionSource()
 	if err != nil {
@@ -712,9 +713,14 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 
 	live := q.lockLiveness.orDefault()
 	acquired, err = takeSessionLock(ctx, conn, lockID, live)
-	if err != nil || !acquired {
-		return acquired, err
+	if err != nil {
+		return false, err
 	}
+	leaders.answered(lockID, acquired)
+	if !acquired {
+		return false, nil
+	}
+	defer func() { leaders.gaveUp(lockID, errors.Is(err, ErrLockSessionLost)) }()
 
 	fnCtx, cancel := context.WithCancelCause(pass)
 	defer cancel(nil)

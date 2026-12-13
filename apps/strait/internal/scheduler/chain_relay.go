@@ -22,10 +22,6 @@ import (
 // chain that the process had started before it died is not started a second time.
 // specs/job-chain models it.
 
-// chainRelayAdvisoryLockID keeps one relay claiming at a time across replicas.
-// 0x5374636861696E72 = "Stchainr".
-const chainRelayAdvisoryLockID int64 = 0x5374636861696E72
-
 const (
 	// DefaultChainRelayInterval is how often the relay looks for a chain that was not started.
 	DefaultChainRelayInterval = 5 * time.Second
@@ -96,7 +92,7 @@ func NewChainRelay(s ChainRelayStore, starter ChainStarter, cfg ChainRelayConfig
 // Run blocks until ctx ends.
 // Job starts the chains of ended runs that no process started.
 func (r *ChainRelay) Job() Job {
-	return Job{Name: "chain_relay", Loop: "chain_relay", Interval: r.cfg.Interval, Pass: r.RunOnce, Logger: r.logger}
+	return Job{Name: chainRelayName, Loop: chainRelayName, Interval: r.cfg.Interval, Pass: r.RunOnce, Logger: r.logger}
 }
 
 // RunOnce claims the rows that are due and starts their chains. A pass that does not hold the

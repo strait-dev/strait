@@ -10,10 +10,6 @@ import (
 )
 
 const (
-	// cronLeaderLockID is the session advisory lock that makes one process the
-	// schedule leader.
-	cronLeaderLockID int64 = 900_100_061
-
 	// cronLeaderTerm is how long one lock hold lasts before the lock is asked
 	// for again, so a leader whose session the server dropped stops by itself.
 	cronLeaderTerm = 30 * time.Second
