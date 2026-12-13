@@ -164,10 +164,14 @@ created by Strait v1 is refused.
   fails the test run for a query with `state` alone; one that another index serves says which in a
   `// state-ok: <reason>` comment above it. An index that names `state`, also in its predicate, makes every claim
   write all the indexes again.
+- **A move that names no claim looks for a later one.** It can wait for the run while the run is requeued and
+  claimed again, and its snapshot does not show the slot and the attempt of that claim. `runLateClaimEffect`
+  frees them. A move fenced on its claim or on the holder's silence is refused then, and does without
+  (`runMoveIsFenced`).
 - **Queued and running runs are counted from the slots** (`run_counts.go`). Running is the slots whose run is
   `running`, queued is the active runs less those, both in one statement. Every running run has a slot, so a
-  quota never counts too few; a slot can outlive its run, so a count looks at the state of each slot's run and
-  never counts slots alone. A new count builds on `runningRunsOf`, `RunningRunsSQL` or `CountQueuedRunsSQL`.
+  quota never counts too few; a count still looks at the state of each slot's run and never counts slots
+  alone. A new count builds on `runningRunsOf`, `RunningRunsSQL` or `CountQueuedRunsSQL`.
 - **The database clock decides due.** Statements add a delay to `now()`; a caller that has a `time.Time` on
   its own clock hands it over and the store converts it to a delay (`db_clock.go`), so a skewed process moves
   neither the delay nor the due time. What deletes by age reads `DatabaseTime`, and `CostBudgetSet.Now` is

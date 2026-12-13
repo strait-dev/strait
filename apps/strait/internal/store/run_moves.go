@@ -205,7 +205,8 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	if attempt != nil {
 		where = append(where, "r.attempt = "+args.add(*attempt))
 	}
-	if generation, ok := runClaimGeneration(ctx, id); ok {
+	generation, held := runClaimGeneration(ctx, id)
+	if held {
 		where = append(where, "r.ready_generation = "+args.add(generation))
 	}
 	if within != nil {
@@ -225,7 +226,8 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	}
 	// Locking the open attempt orders this move after a heartbeat in flight, which then no
 	// longer matches the one the caller saw. The run is locked first, as every move locks it.
-	if lastBeat, ok := runSilentSince(ctx, id); ok {
+	lastBeat, onSilence := runSilentSince(ctx, id)
+	if onSilence {
 		with = append(with,
 			"held AS (\n\tSELECT r.id FROM runs r WHERE "+strings.Join(where, " AND ")+"\n\tFOR UPDATE\n)",
 			"silent AS (\n\tSELECT a.run_id FROM run_attempts a WHERE a.run_id IN (SELECT id FROM held)"+
@@ -243,6 +245,9 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	effects := RunMoveEffects(RunNoLease)
 	if to.IsFinal() {
 		effects += ",\n" + runChargeEffect("moved m")
+	}
+	if to != domain.RunStateRunning && !runMoveIsFenced(generation, onSilence) {
+		effects += runLateClaimEffect
 	}
 	query := "WITH " + strings.Join(with, ",\n") + effects + "\nSELECT count(*) FROM moved"
 
@@ -436,9 +441,10 @@ const pgLockNotAvailable = "55P03"
 // A run it ends is locked with the parent that awaits it, counters first, before the statement
 // reads the runs it would lock (runChildEndLocks).
 //
-// candidates may select runs that are still queued, so a claim can commit while the statement waits
-// for a run's lock. The statement then moves the run the claim made running, and the slot and the
-// attempt the claim wrote are not in the snapshot it reads them from: runLateClaimEffect frees them.
+// candidates name no claim, so one can commit while the statement waits for a run's lock, of a run
+// that was queued or of one that was running and went around. The statement then moves the run that
+// claim made running, and the slot and the attempt the claim wrote are not in the snapshot it reads
+// them from: runLateClaimEffect frees them.
 //
 //nolint:unparam // Every set move is a cancel today; the SET clause stays at the call site, which says what moves.
 func moveRunsSQL(candidates, set, result string) string {
@@ -484,19 +490,31 @@ func buildMoveRunsSQLWith(effects string, endsChildren bool, candidates, fence, 
 }
 
 // runLateClaimEffect frees what a claim wrote while the statement waited for the run's lock, from a
-// fresh snapshot (release_late_claims). The row it writes is the one statement of the CTE every run
-// of the statement reaches, whether or not there was a claim to free; it is written only for a run
-// that had one. It reads moved, not changed: a parent the statement resumes keeps the attempt it
-// suspended open, and no claim took it.
+// fresh snapshot (release_late_claims). It follows the effects of a move and belongs to every move
+// that can take a run from a claim its mover does not know (runMoveIsFenced).
+//
+// The function leaves alone the runs whose slot and attempt the statement freed itself, and those
+// are the rows its own writes returned, not the rows its snapshot shows. The snapshot can show the
+// slot of an earlier claim that was requeued during the wait: that row is gone, and a run counted
+// as seen because of it would keep the slot of the claim that came after.
+//
+// The row it writes is the one statement of the CTE every run of the statement reaches, whether or
+// not there was a claim to free; it is written only for a run that had one. It reads moved, not
+// changed: a parent the statement resumes keeps the attempt it suspended open, and no claim took it.
 const runLateClaimEffect = `,
 late_claims AS (
 	INSERT INTO run_events (run_id, type, level, message)
 	SELECT l, 'claim_released', 'warn', 'a claim that committed while the run was moved was released'
 	FROM release_late_claims(
 		(SELECT array_agg(m.id) FROM moved m WHERE m.state <> 'running'),
-		(SELECT array_agg(s.run_id) FROM run_slots s WHERE s.run_id IN (SELECT id FROM moved)),
-		(SELECT array_agg(t.run_id) FROM attempt_locks t)) AS l
+		(SELECT array_agg(s.run_id) FROM run_slot_release s),
+		(SELECT array_agg(a.run_id) FROM run_attempt_close a)) AS l
 )`
+
+// runMoveIsFenced reports whether a move can only take the run from the claim its mover knows: it
+// names the claim, or the last heartbeat of its attempt. The claim was committed before the mover
+// learned of it, so the snapshot of the move shows its slot and its attempt.
+func runMoveIsFenced(claim int64, onSilence bool) bool { return claim != 0 || onSilence }
 
 const runAttemptLocks = `attempt_locks AS (
 	SELECT a.run_id, a.heartbeat_at FROM run_attempts a

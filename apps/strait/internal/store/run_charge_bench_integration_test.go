@@ -14,11 +14,16 @@ import (
 	"strait/internal/testutil"
 )
 
-const chargeBenchBatch = 50
+const (
+	chargeBenchBatch = 50
+	// benchClaim is the claim generation the seeded runs are held under.
+	benchClaim = 7
+)
 
-// BenchmarkRunChargeEndings ends batches of runs that made a call, through the two statements
-// that end most of them: the finish batch of the executor and the bulk cancel. Each records the
-// compute cost of the runs it ends. Setup is outside the measurement.
+// BenchmarkRunChargeEndings ends batches of runs that made a call, through the statements that end
+// most of them: the finish batch of the executor, whose moves name their claims, the batch of run
+// timeouts, whose moves name none, and the bulk cancel. Each records the compute cost of the runs it
+// ends. Setup is outside the measurement.
 func BenchmarkRunChargeEndings(b *testing.B) {
 	ctx := context.Background()
 	counter := &testutil.RoundTrips{}
@@ -27,16 +32,13 @@ func BenchmarkRunChargeEndings(b *testing.B) {
 	b.Cleanup(pool.Close)
 	q, seed := store.New(pool), store.New(testDB.Pool)
 
-	for _, tc := range []struct {
-		name string
-		end  func(b *testing.B, ids []string)
-	}{
-		{"finish-batch", func(b *testing.B, ids []string) {
+	endBatch := func(to domain.RunStateName, claim int64) func(b *testing.B, ids []string) {
+		return func(b *testing.B, ids []string) {
 			b.Helper()
 			moves := make([]store.RunMove, len(ids))
 			for i, id := range ids {
 				moves[i] = store.RunMove{
-					RunID: id, From: domain.RunStateRunning, To: domain.RunStateCompleted,
+					RunID: id, From: domain.RunStateRunning, To: to, Claim: claim,
 					Fields: map[string]any{"finished_at": time.Now()},
 					Charge: &store.RunCharge{},
 				}
@@ -46,7 +48,15 @@ func BenchmarkRunChargeEndings(b *testing.B) {
 			for _, moveErr := range results {
 				require.NoError(b, moveErr)
 			}
-		}},
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		end  func(b *testing.B, ids []string)
+	}{
+		{"finish-batch", endBatch(domain.RunStateCompleted, benchClaim)},
+		{"timeout-batch", endBatch(domain.RunStateTimedOut, 0)},
 		{"bulk-cancel", func(b *testing.B, ids []string) {
 			b.Helper()
 			canceled, err := q.BulkCancelRuns(ctx, ids, time.Now(), "bench")
@@ -70,6 +80,8 @@ func BenchmarkRunChargeEndings(b *testing.B) {
 					require.NoError(b, seed.CreateRun(ctx, run))
 					ids[i] = run.ID
 				}
+				_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET ready_generation = $2 WHERE id = ANY($1)`, ids, benchClaim)
+				require.NoError(b, err)
 				b.StartTimer()
 
 				tc.end(b, ids)

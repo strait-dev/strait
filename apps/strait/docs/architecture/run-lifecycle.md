@@ -199,12 +199,16 @@ run from the table: a project's whole backlog on each trigger. The counts use th
   with the job, so the cost follows the project and not what other projects run.
 - **Queued** is the active runs, counted in an index without reading the table, less the running ones.
 
-Every move into `running` takes the slot in the same statement, and only a move out of `running` frees it,
-so a running run always has one and a limit never counts too few. The reverse is not exact: a move that
-waited for a lock while its run was requeued and claimed again frees the slot it read, and the slot of the new
-claim can outlive the run. That is why a count checks the state of each slot's run and does not count
-slots alone. Both halves are read by one statement, so a run claimed between them is not counted twice or
-missed.
+Every move into `running` takes the slot in the same statement, and every move out of `running` frees it.
+A move that names no claim, such as a cancel, a pause, a run timeout or the requeue of a lost worker's
+run, can wait for the run's row lock while the run is requeued and claimed again. Its snapshot then shows
+the slot of the first claim and not the slot and the attempt of the second, so it also calls
+`release_late_claims`, which reads them again under the lock and frees what the statement itself did not.
+A finish or a reaper move is refused once the run has another claim, so it needs no second look.
+
+A count still checks the state of each slot's run and does not count slots alone, so that a slot left by a
+fault takes a run off a limit at worst and never makes a count wrong. Both halves are read by one
+statement, so a run claimed between them is not counted twice or missed.
 
 ### Worker and workflow paths
 

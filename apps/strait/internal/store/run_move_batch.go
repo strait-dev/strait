@@ -344,16 +344,19 @@ func runCircuitClose(source string) string {
 // The side effects of a batch of moves are as many tables as the moves can touch, and each one
 // the statement names costs it the setup of that table and the statement triggers on it, whether
 // or not a row is written. A batch says which effects it can have: a delivery, a closed circuit,
-// a run that ends, which is charged, and a move into running. The statement of its shape names
-// only those.
+// a run that ends, which is charged, a move into running, and a move without a fence, which can
+// meet a claim it does not know (runLateClaimEffect). The statement of its shape names only those,
+// so a batch of finishes, each under its claim, does not look for late claims.
 const (
 	runBatchDeliveries = 1 << iota
 	runBatchCircuits
 	runBatchEndings
 	runBatchIntoRunning
+	runBatchUnfenced
+	runBatchShapes // How many shapes the bits above make.
 )
 
-var runBatchStatements = func() (statements [runBatchDeliveries | runBatchCircuits | runBatchEndings | runBatchIntoRunning + 1]string) {
+var runBatchStatements = func() (statements [runBatchShapes]string) {
 	for shape := range statements {
 		var effects strings.Builder
 		if shape&runBatchDeliveries != 0 {
@@ -366,6 +369,9 @@ var runBatchStatements = func() (statements [runBatchDeliveries | runBatchCircui
 		}
 		if shape&runBatchCircuits != 0 {
 			effects.WriteString(",\n" + runCircuitClose("FROM candidates i JOIN moved m ON m.id = i.id WHERE i.circuit <> ''"))
+		}
+		if shape&runBatchUnfenced != 0 {
+			effects.WriteString(runLateClaimEffect)
 		}
 		statements[shape] = buildMoveRunsSQLWith(
 			runMoveEffects(RunNoLease, shape&runBatchIntoRunning != 0), true,
@@ -392,6 +398,8 @@ func runBatchShape(rows []runMoveRow, deliveries runDeliveryRows) int {
 		}
 		if move.To == domain.RunStateRunning {
 			shape |= runBatchIntoRunning
+		} else if !runMoveIsFenced(move.Claim, move.Silence != nil) {
+			shape |= runBatchUnfenced
 		}
 	}
 	return shape

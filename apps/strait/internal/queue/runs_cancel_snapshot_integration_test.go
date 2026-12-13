@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 )
 
@@ -85,4 +88,57 @@ func TestDUR326_ACancelSeesTheSlotAClaimTookWhileItWaited(t *testing.T) {
 		`SELECT count(*) FROM run_attempts WHERE run_id = $1 AND outcome IS NULL`, runID).Scan(&openAttempts))
 	assert.Zero(t, slots, "DUR-326 a canceled run keeps no concurrency slot")
 	assert.Zero(t, openAttempts, "DUR-326 a canceled run keeps no open attempt")
+}
+
+// TestACancelFreesTheSlotOfAClaimThatFollowedARequeue is the same wait with one turn more: the run is
+// already running when the cancel begins, and is requeued and claimed again while the cancel waits.
+// The cancel reads the slot of the first claim, which is gone, and must still free the slot of the
+// second, and with it the run that waits for the job's room.
+func TestDUR365_ACancelFreesTheSlotOfAClaimThatFollowedARequeue(t *testing.T) {
+	set, running, parked := parkBehindOneSlot(t, "cancel-reclaimed", 1)
+
+	// The requeue below frees the first slot, which would already release the parked run. It is put
+	// back behind the second claim, as the claim that finds the job full again does.
+	var queueName, payload string
+	require.NoError(t, testDB.Pool.QueryRow(set.ctx,
+		`DELETE FROM run_parked WHERE run_id = $1 RETURNING queue_name, payload`, parked[0]).Scan(&queueName, &payload))
+
+	holder, err := testDB.Pool.Begin(set.ctx)
+	require.NoError(t, err)
+	defer func() { _ = holder.Rollback(set.ctx) }()
+	_, err = holder.Exec(set.ctx, `SELECT 1 FROM runs WHERE id = $1 FOR UPDATE`, running)
+	require.NoError(t, err)
+
+	var wg conc.WaitGroup
+	var canceled []store.BulkCancelResult
+	var cancelErr error
+	wg.Go(func() { canceled, cancelErr = set.st.BulkCancelRuns(set.ctx, []string{running}, time.Now(), "test") })
+	waitForLockWaiter(set.ctx, t)
+
+	require.NoError(t, store.New(holder).UpdateRunStatus(set.ctx, running, domain.RunStateRunning, domain.RunStateQueued,
+		map[string]any{"attempt": 2}))
+	_, err = holder.Exec(set.ctx, `
+		WITH moved AS (
+			UPDATE runs r SET state = 'running', started_at = now() WHERE r.id = $1
+			RETURNING old.state AS from_state, r.*
+		)`+store.RunClaimEffects("interval '30 seconds'")+`
+		SELECT 1`, running)
+	require.NoError(t, err)
+	_, err = holder.Exec(set.ctx, `
+		INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation,
+		                        priority, run_created_at, queue_name, payload)
+		SELECT id, project_id, definition_id, '', ready_generation, priority, created_at, $2, $3
+		FROM runs WHERE id = $1`, parked[0], queueName, payload)
+	require.NoError(t, err)
+	require.NoError(t, holder.Commit(set.ctx))
+	wg.Wait()
+	require.NoError(t, cancelErr)
+	require.Len(t, canceled, 1)
+
+	assert.Zero(t, set.active(t), "the canceled run keeps no slot")
+	waiting, released := set.parkedRuns(t)
+	assert.Empty(t, waiting, "the freed slot releases the run that waited for it")
+	assert.Equal(t, parked, released)
+	assert.Equal(t, parked, claimedIDs(set.claimAll(t)), "the job runs at its full limit again")
+	assert.Equal(t, 1, set.active(t))
 }

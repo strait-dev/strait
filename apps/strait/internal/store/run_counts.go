@@ -5,9 +5,9 @@ package store
 // state reads every active run from the table, which costs a project its whole backlog.
 //
 // run_slots tells them apart. A run takes its slot in the statement that makes it running, and
-// nothing frees the slot of a run that stays running, so every running run has one. The reverse does
-// not hold: a move that waited for a lock while its run was requeued and claimed again deletes the
-// slot it read, and the new one outlives the run. So a slot only says which runs to look at, each is
+// nothing frees the slot of a run that stays running, so every running run has one. The statement that
+// takes a run out of running frees its slot, also one that a claim took while that statement waited
+// (runLateClaimEffect). A count does not lean on that: a slot only says which runs to look at, each is
 // looked up by id, and its state decides. Queued runs are then the active ones less the running ones.
 // Both halves must be read by one statement, so that they come from one snapshot: a run claimed
 // between two statements would be counted twice or not at all.

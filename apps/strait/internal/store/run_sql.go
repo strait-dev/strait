@@ -78,10 +78,13 @@ run_outbox AS (
 	WHERE m.from_state IS DISTINCT FROM m.state
 )`
 
+// runSlotReleaseEffect returns the runs whose slot it freed. A slot that another statement deleted
+// first is not among them, although this statement's snapshot still shows it (runLateClaimEffect).
 const runSlotReleaseEffect = `
 run_slot_release AS (
 	DELETE FROM run_slots s USING changed m
 	WHERE s.run_id = m.id AND m.state <> 'running'
+	RETURNING s.run_id
 )`
 
 // A run that leaves running ends its open attempt, except into waiting or paused, which suspend

@@ -39,13 +39,14 @@ func TestRunMoveEffectsDropTheStartOfARunOnlyWhenNothingStarts(t *testing.T) {
 	}
 }
 
-func TestRunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
+func TestDB161_RunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 	t.Parallel()
-	plain := runMoveRow{move: &RunMove{To: domain.RunStatePaused}}
-	ends := runMoveRow{move: &RunMove{To: domain.RunStateCompleted}}
+	plain := runMoveRow{move: &RunMove{To: domain.RunStatePaused, Claim: 1}}
+	ends := runMoveRow{move: &RunMove{To: domain.RunStateCompleted, Claim: 1}}
 	into := runMoveRow{move: &RunMove{To: domain.RunStateRunning}}
-	circuit := runMoveRow{move: &RunMove{To: domain.RunStateFailed, ClosedCircuit: "https://e.example"}}
-	requeue := runMoveRow{move: &RunMove{To: domain.RunStateQueued}}
+	circuit := runMoveRow{move: &RunMove{To: domain.RunStateFailed, ClosedCircuit: "https://e.example", Claim: 1}}
+	requeue := runMoveRow{move: &RunMove{To: domain.RunStateQueued, Silence: &RunSilence{}}}
+	unfenced := runMoveRow{move: &RunMove{To: domain.RunStateTimedOut}}
 
 	for _, tc := range []struct {
 		name       string
@@ -57,12 +58,13 @@ func TestRunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 		{"into running", []runMoveRow{plain, into}, nil, runBatchIntoRunning},
 		{"circuit", []runMoveRow{circuit}, nil, runBatchCircuits | runBatchEndings},
 		{"ends a run", []runMoveRow{plain, ends}, nil, runBatchEndings},
+		{"names no claim", []runMoveRow{plain, unfenced}, nil, runBatchEndings | runBatchUnfenced},
 		{"deliveries", []runMoveRow{plain}, runDeliveryRows{{}}, runBatchDeliveries},
 		{
 			"all",
-			[]runMoveRow{into, circuit, ends},
+			[]runMoveRow{into, circuit, ends, unfenced},
 			runDeliveryRows{{}},
-			runBatchDeliveries | runBatchCircuits | runBatchEndings | runBatchIntoRunning,
+			runBatchShapes - 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,13 +74,14 @@ func TestRunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 	}
 }
 
-func TestRunBatchStatementsWriteOnlyTheEffectsOfTheirShape(t *testing.T) {
+func TestDB161_RunBatchStatementsWriteOnlyTheEffectsOfTheirShape(t *testing.T) {
 	t.Parallel()
 	markers := map[int]string{
 		runBatchDeliveries:  "run_deliveries AS",
 		runBatchCircuits:    "run_circuits AS",
 		runBatchEndings:     "run_charged AS",
 		runBatchIntoRunning: "run_slot_take AS",
+		runBatchUnfenced:    "late_claims AS",
 	}
 	for shape, statement := range runBatchStatements {
 		for bit, marker := range markers {

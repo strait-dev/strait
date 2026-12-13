@@ -230,6 +230,7 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 // the attempt spent; one on its last attempt keeps running with no open task, and the reaper ends
 // it. reason is the placeholder of the error recorded on the run. It returns the number of tasks
 // and the ids of the runs this statement put back in the queue.
+// It names no claim, so it frees one taken while it waited for the run (runLateClaimEffect).
 // The tasks are locked in id order before they are failed, the order every claim of worker tasks
 // uses, so two statements that hold several of them cannot wait on each other.
 func requeueLostWorkerRunsSQL(openTasks, reason string) string {
@@ -251,7 +252,7 @@ moved AS (
 	FROM candidates c
 	WHERE r.id = c.id
 	RETURNING old.state AS from_state, r.*
-)` + RunMoveEffects(RunNoLease) + `,
+)` + RunMoveEffects(RunNoLease) + runLateClaimEffect + `,
 locked_tasks AS MATERIALIZED (
 	SELECT l.id
 	FROM (SELECT id FROM open_tasks ORDER BY id) o

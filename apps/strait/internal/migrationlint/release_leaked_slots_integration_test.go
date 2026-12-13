@@ -19,10 +19,10 @@ import (
 // The version before the migration that frees the slots claims left behind.
 const beforeReleaseLeakedSlots = 63
 
-// TestMigrationReleaseLeakedSlots checks that the slot and the open attempt of a run that ended are
+// TestDB160_MigrationReleaseLeakedSlots checks that the slot and the open attempt of a run that ended are
 // let go, that a run between two claims loses the slot and keeps the attempt it continues, and that
 // a run which is running, or starts to run while the migration waits for it, keeps both.
-func TestMigrationReleaseLeakedSlots(t *testing.T) {
+func TestDB160_MigrationReleaseLeakedSlots(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
