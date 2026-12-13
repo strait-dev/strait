@@ -185,15 +185,15 @@ func newLifecycleConnectionLimit() *lifecycleConnectionLimit {
 	return &lifecycleConnectionLimit{active: make(map[string]struct{})}
 }
 
-func (l *lifecycleConnectionLimit) ReserveConnection(_ context.Context, _, reservationID string, _ time.Duration) (func(), error) {
+func (l *lifecycleConnectionLimit) ReserveConnection(_ context.Context, ref domain.WorkerConnectionRef, _ time.Duration) (domain.WorkerConnection, error) {
 	l.mu.Lock()
-	l.active[reservationID] = struct{}{}
+	l.active[ref.ReservationID] = struct{}{}
 	l.mu.Unlock()
-	return func() {
+	return domain.WorkerConnection{Release: func() {
 		l.mu.Lock()
-		delete(l.active, reservationID)
+		delete(l.active, ref.ReservationID)
 		l.mu.Unlock()
-	}, nil
+	}}, nil
 }
 
 func (l *lifecycleConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
@@ -726,74 +726,6 @@ func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration_WRK01
 
 			"stale registration mutated registry: got %d workers", len(got))
 	}
-}
-
-func TestIntegration_StreamTasks_PreRegistrationStreamsCountTowardAPIKeyQuota(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	ctx := context.Background()
-	env := cleanIntegrationEnv(t, ctx)
-
-	q := store.New(env.DB.Pool)
-	var (
-		projectID = testutil.ID("proj-pre-registration-quota")
-		apiKeyID  = testutil.ID("key-pre-registration-quota")
-		rawKey    = "strait_preRegistrationQuotaKey"
-	)
-	seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
-
-	registry := NewConnectionRegistry()
-	registry.maxStreamsPerProject = 10
-	registry.maxStreamsPerAPIKey = 1
-	svc := &workerService{
-		queries:         q,
-		pub:             &noopPublisher{},
-		registry:        registry,
-		resultChannels:  NewResultChannelRegistry(),
-		connectionLimit: newLifecycleConnectionLimit(),
-		tokenSigningKey: testTokenSigningKey,
-	}
-
-	firstCtx, firstCancel := context.WithCancel(ctx)
-	defer firstCancel()
-	firstStream := newBlockingWorkerStream(firstCtx, rawKey)
-	firstDone := make(chan error, 1)
-	concWG.Go(func() {
-		firstDone <- svc.StreamTasks(firstStream)
-	})
-	select {
-	case <-firstStream.recvWait:
-	case err := <-firstDone:
-		require.Failf(t, "test failure", "first StreamTasks returned before registration wait: %v", err)
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "timed out waiting for first pre-registration recv")
-	}
-
-	secondStream := newBlockingWorkerStream(ctx, rawKey)
-	err := svc.StreamTasks(secondStream)
-	require.Equal(t,
-		codes.
-			ResourceExhausted,
-
-		status.
-			Code(
-				err))
-
-	firstCancel()
-	select {
-	case <-firstDone:
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "first pre-registration stream did not exit after cancellation")
-	}
-	require.NoError(t,
-
-		svc.registry.
-			ReservePendingStream(projectID,
-
-				apiKeyID),
-	)
-
-	svc.registry.ReleasePendingStream(projectID, apiKeyID)
 }
 
 // mustAccessScope is the project scope of projectID.

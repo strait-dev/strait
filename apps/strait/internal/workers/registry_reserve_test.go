@@ -164,13 +164,11 @@ func TestReserveWorkerForQueueFollowsRegistrations(t *testing.T) {
 		assert.Equal(t, "w1", reserve(r, "proj-a", "new"))
 	})
 
-	t.Run("WRK-052 a deregistered worker is no longer picked and frees its quota", func(t *testing.T) {
+	t.Run("WRK-052 a deregistered worker is no longer picked", func(t *testing.T) {
 		t.Parallel()
 		r := NewConnectionRegistry()
-		r.maxStreamsPerProject = 1
 		first := makeWorker("w1", "proj-a", "key-a", []string{"q"}, 1)
 		require.NoError(t, r.Register(first))
-		require.ErrorIs(t, r.Register(makeWorker("w2", "proj-a", "key-b", []string{"q"}, 1)), ErrWorkerStreamQuotaExceeded)
 
 		require.True(t, r.Deregister("w1", first.regToken))
 

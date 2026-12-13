@@ -1,9 +1,7 @@
-//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package workers
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,36 +18,43 @@ import (
 // cappedConnectionLimit is a ConnectionLimit with a per-project cap. cap < 0
 // means unlimited. It counts live reservations so tests can assert none leak.
 type cappedConnectionLimit struct {
-	mu     sync.Mutex
-	caps   map[string]int
-	live   map[string]map[string]struct{}
-	denied atomic.Int32
+	mu      sync.Mutex
+	caps    map[string]int
+	live    map[string]map[string]struct{}
+	granted atomic.Int32
 }
 
 func newCappedConnectionLimit(caps map[string]int) *cappedConnectionLimit {
 	return &cappedConnectionLimit{caps: caps, live: map[string]map[string]struct{}{}}
 }
 
-func (c *cappedConnectionLimit) ReserveConnection(_ context.Context, projectID, reservationID string, _ time.Duration) (func(), error) {
+// streamCapReached is a refusal by a limit, as the usage module reports one.
+type streamCapReached struct{ limit int }
+
+func (e *streamCapReached) Error() string { return "worker connection limit reached" }
+
+func (e *streamCapReached) OverLimit() (kind string, limit int64) { return "workers", int64(e.limit) }
+
+func (c *cappedConnectionLimit) ReserveConnection(_ context.Context, ref domain.WorkerConnectionRef, _ time.Duration) (domain.WorkerConnection, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	limit, ok := c.caps[projectID]
+	limit, ok := c.caps[ref.ProjectID]
 	if !ok {
 		limit = -1
 	}
-	if c.live[projectID] == nil {
-		c.live[projectID] = map[string]struct{}{}
+	if c.live[ref.ProjectID] == nil {
+		c.live[ref.ProjectID] = map[string]struct{}{}
 	}
-	if limit >= 0 && len(c.live[projectID]) >= limit {
-		c.denied.Add(1)
-		return nil, errors.New("worker connection limit reached")
+	if limit >= 0 && len(c.live[ref.ProjectID]) >= limit {
+		return domain.WorkerConnection{}, &streamCapReached{limit: limit}
 	}
-	c.live[projectID][reservationID] = struct{}{}
-	return func() {
+	c.granted.Add(1)
+	c.live[ref.ProjectID][ref.ReservationID] = struct{}{}
+	return domain.WorkerConnection{Release: func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		delete(c.live[projectID], reservationID)
-	}, nil
+		delete(c.live[ref.ProjectID], ref.ReservationID)
+	}}, nil
 }
 
 func (c *cappedConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
@@ -72,12 +77,12 @@ func TestReserveWorkerConnection(t *testing.T) {
 
 		s := &workerService{}
 
-		id, release, err := s.reserveWorkerConnection(ctx, "proj-1")
+		connection, err := s.reserveWorkerConnection(ctx, projectKey("proj-1"))
 
 		require.NoError(t, err)
-		assert.Empty(t, id)
-		require.NotNil(t, release)
-		assert.NotPanics(t, release)
+		assert.Empty(t, connection.reservationID)
+		require.NotNil(t, connection.release)
+		assert.NotPanics(t, connection.release)
 	})
 
 	t.Run("WRK-041 below the project limit a worker connects with a reservation", func(t *testing.T) {
@@ -86,12 +91,12 @@ func TestReserveWorkerConnection(t *testing.T) {
 		limit := newCappedConnectionLimit(map[string]int{"proj-1": 2})
 		s := &workerService{connectionLimit: limit}
 
-		id, release, err := s.reserveWorkerConnection(ctx, "proj-1")
+		connection, err := s.reserveWorkerConnection(ctx, projectKey("proj-1"))
 
 		require.NoError(t, err)
-		assert.NotEmpty(t, id)
+		assert.NotEmpty(t, connection.reservationID)
 		assert.Equal(t, 1, limit.liveCount("proj-1"))
-		release()
+		connection.release()
 		assert.Zero(t, limit.liveCount("proj-1"))
 	})
 
@@ -100,15 +105,14 @@ func TestReserveWorkerConnection(t *testing.T) {
 
 		limit := newCappedConnectionLimit(map[string]int{"proj-1": 1})
 		s := &workerService{connectionLimit: limit}
-		_, _, err := s.reserveWorkerConnection(ctx, "proj-1")
+		_, err := s.reserveWorkerConnection(ctx, projectKey("proj-1"))
 		require.NoError(t, err)
 
-		id, release, err := s.reserveWorkerConnection(ctx, "proj-1")
+		connection, err := s.reserveWorkerConnection(ctx, projectKey("proj-1"))
 
 		require.Error(t, err)
 		assert.Equal(t, codes.ResourceExhausted, status.Code(err))
-		assert.Empty(t, id)
-		assert.NotPanics(t, release, "a refused reservation still returns a safe release")
+		assert.Empty(t, connection.reservationID)
 		assert.Equal(t, 1, limit.liveCount("proj-1"))
 	})
 
@@ -119,7 +123,7 @@ func TestReserveWorkerConnection(t *testing.T) {
 		s := &workerService{connectionLimit: limit}
 
 		for range 50 {
-			_, _, err := s.reserveWorkerConnection(ctx, "proj-open")
+			_, err := s.reserveWorkerConnection(ctx, projectKey("proj-open"))
 			require.NoError(t, err)
 		}
 
@@ -136,7 +140,7 @@ func TestReserveWorkerConnection(t *testing.T) {
 		var ok, refused atomic.Int32
 		for range 20 {
 			wg.Go(func() {
-				if _, _, err := s.reserveWorkerConnection(ctx, "proj-1"); err != nil {
+				if _, err := s.reserveWorkerConnection(ctx, projectKey("proj-1")); err != nil {
 					refused.Add(1)
 					return
 				}
@@ -158,15 +162,15 @@ func TestReserveWorkerConnection(t *testing.T) {
 
 		var live []func()
 		for i := range 100 {
-			_, release, err := s.reserveWorkerConnection(ctx, "proj-1")
+			connection, err := s.reserveWorkerConnection(ctx, projectKey("proj-1"))
 			if err != nil {
 				continue
 			}
 			if i%2 == 0 {
-				release()
+				connection.release()
 				continue
 			}
-			live = append(live, release)
+			live = append(live, connection.release)
 		}
 
 		assert.Equal(t, len(live), limit.liveCount("proj-1"))
@@ -183,9 +187,9 @@ func TestReserveWorkerConnection(t *testing.T) {
 		limit := newCappedConnectionLimit(map[string]int{"proj-a": 1, "proj-b": 1})
 		s := &workerService{connectionLimit: limit}
 
-		_, _, errA := s.reserveWorkerConnection(ctx, "proj-a")
-		_, _, errB := s.reserveWorkerConnection(ctx, "proj-b")
-		_, _, errA2 := s.reserveWorkerConnection(ctx, "proj-a")
+		_, errA := s.reserveWorkerConnection(ctx, projectKey("proj-a"))
+		_, errB := s.reserveWorkerConnection(ctx, projectKey("proj-b"))
+		_, errA2 := s.reserveWorkerConnection(ctx, projectKey("proj-a"))
 
 		require.NoError(t, errA)
 		require.NoError(t, errB, "a full project does not consume another project's slot")
@@ -198,7 +202,7 @@ func TestReserveWorkerConnection(t *testing.T) {
 		limit := newCappedConnectionLimit(map[string]int{"": 0})
 		s := &workerService{connectionLimit: limit}
 
-		_, _, err := s.reserveWorkerConnection(ctx, "")
+		_, err := s.reserveWorkerConnection(ctx, projectKey(""))
 
 		require.Error(t, err)
 		assert.Equal(t, codes.ResourceExhausted, status.Code(err))
@@ -209,18 +213,22 @@ func TestReserveWorkerConnection(t *testing.T) {
 
 		s := &workerService{connectionLimit: nilReleaseLimit{}}
 
-		_, release, err := s.reserveWorkerConnection(ctx, "proj-1")
+		connection, err := s.reserveWorkerConnection(ctx, projectKey("proj-1"))
 
 		require.NoError(t, err)
-		require.NotNil(t, release)
-		assert.NotPanics(t, release)
+		require.NotNil(t, connection.release)
+		assert.NotPanics(t, connection.release)
 	})
+}
+
+func projectKey(projectID string) *domain.APIKey {
+	return &domain.APIKey{ID: "key-1", ProjectID: projectID}
 }
 
 type nilReleaseLimit struct{}
 
-func (nilReleaseLimit) ReserveConnection(context.Context, string, string, time.Duration) (func(), error) {
-	return nil, nil
+func (nilReleaseLimit) ReserveConnection(context.Context, domain.WorkerConnectionRef, time.Duration) (domain.WorkerConnection, error) {
+	return domain.WorkerConnection{}, nil
 }
 
 func (nilReleaseLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {

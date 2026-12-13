@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -63,19 +62,19 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		return err
 	}
 	ctx = withAPIKeyContext(ctx, apiKey)
-	projectID := apiKey.ProjectID
-	pendingProjectID := projectID
-	pendingAPIKeyID := apiKey.ID
 	apiKeyExpiresAt, apiKeyHasExpiry := APIKeyExpiresAtFromContext(ctx)
 
-	releasePending, err := s.reservePendingWorkerStream(pendingProjectID, pendingAPIKeyID)
+	connection, err := s.reserveWorkerConnection(ctx, apiKey)
 	if err != nil {
 		return err
 	}
+	var registered registeredWorkerStream
 	defer func() {
-		if releasePending != nil {
-			releasePending()
+		if registered.worker != nil {
+			// A running flush may still be renewing the reservation.
+			s.liveness.quiesce()
 		}
+		connection.release()
 	}()
 
 	var revokeKeySub *pubsub.Subscription
@@ -110,7 +109,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		return err
 	}
 	ctx = withAPIKeyContext(ctx, apiKey)
-	projectID = apiKey.ProjectID
+	projectID := apiKey.ProjectID
 	apiKeyExpiresAt, apiKeyHasExpiry = APIKeyExpiresAtFromContext(ctx)
 	revokeKeySub, expireKeySub, err = s.ensureAPIKeyControlSubscriptions(ctx, apiKey.ID, revokeKeySub, expireKeySub)
 	if err != nil {
@@ -134,17 +133,10 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	}
 	configureGRPCSentryWorkerScope(ctx, reg.GetWorkerId(), reg.GetName(), reg.GetHostname(), reg.GetSdkLanguage(), reg.GetSdkVersion())
 
-	registered, releaseWorkerConnection, err := s.registerWorkerStream(ctx, apiKey, projectID, reg, token, pendingProjectID, pendingAPIKeyID)
+	registered, err = s.registerWorkerStream(apiKey, projectID, reg, token, connection)
 	if err != nil {
 		return err
 	}
-	// A running flush may still be renewing the reservation, so it is released
-	// only after the flush is done.
-	defer func() {
-		s.liveness.quiesce()
-		releaseWorkerConnection()
-	}()
-	releasePending = nil
 
 	// The row is written before anything else is done for this worker id: a
 	// refusal means the id belongs to a live worker of another environment, or to
@@ -258,33 +250,22 @@ type registeredWorkerStream struct {
 }
 
 func (s *workerService) registerWorkerStream(
-	ctx context.Context,
 	apiKey *domain.APIKey,
 	projectID string,
 	reg *workerv1.WorkerRegistration,
 	token *streamToken,
-	pendingProjectID string,
-	pendingAPIKeyID string,
-) (registeredWorkerStream, func(), error) {
-	workerConnectionReservationID, releaseWorkerConnection, err := s.reserveWorkerConnection(ctx, projectID)
-	if err != nil {
-		return registeredWorkerStream{}, nil, err
-	}
-
+	connection workerConnection,
+) (registeredWorkerStream, error) {
 	sendCh := make(chan *workerv1.ServerMessage, 32)
 	cw := newConnectedWorkerFromRegistration(reg, apiKey, projectID, sendCh)
 	cw.token = token
-	cw.live = newStreamLiveness(workerConnectionReservationID, cw.Status, time.Now())
-	s.registry.ReleasePendingStream(pendingProjectID, pendingAPIKeyID)
+	cw.live = newStreamLiveness(connection.reservationID, cw.Status, time.Now())
+	cw.live.renewedAt = connection.reservedAt
 	if err := s.registry.Register(cw); err != nil {
-		releaseWorkerConnection()
-		if errors.Is(err, ErrWorkerStreamQuotaExceeded) {
-			return registeredWorkerStream{}, nil, refuseOverQuota("register worker: %v", err)
-		}
-		return registeredWorkerStream{}, nil, refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", err)
+		return registeredWorkerStream{}, refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", err)
 	}
 
-	return registeredWorkerStream{worker: cw, sendCh: sendCh}, releaseWorkerConnection, nil
+	return registeredWorkerStream{worker: cw, sendCh: sendCh}, nil
 }
 
 func workerRegistrationFromFirstMessage(msg *workerv1.WorkerMessage) (*workerv1.WorkerRegistration, error) {
@@ -351,24 +332,6 @@ func newConnectedWorkerFromRegistration(
 	}
 }
 
-// reserveWorkerConnection asks the ConnectionLimit for a slot and returns the
-// reservation ID and the release function. With no ConnectionLimit it returns
-// an empty reservation ID and a no-op release, so the stream is admitted.
-func (s *workerService) reserveWorkerConnection(ctx context.Context, projectID string) (id string, done func(), err error) {
-	if s.connectionLimit == nil {
-		return "", func() {}, nil
-	}
-	reservationID := uuid.Must(uuid.NewV7()).String()
-	release, err := s.connectionLimit.ReserveConnection(ctx, projectID, reservationID, s.workerConnectionLease())
-	if err != nil {
-		return "", func() {}, refuseOverQuota("%v", err)
-	}
-	if release == nil {
-		release = func() {}
-	}
-	return reservationID, release, nil
-}
-
 // defaultWorkerConnectionLease is the lease with no heartbeat timeout set.
 const defaultWorkerConnectionLease = 90 * time.Second
 
@@ -379,21 +342,8 @@ func (s *workerService) workerConnectionLease() time.Duration {
 	return defaultWorkerConnectionLease
 }
 
-func (s *workerService) reservePendingWorkerStream(projectID, apiKeyID string) (func(), error) {
-	if err := s.registry.ReservePendingStream(projectID, apiKeyID); err != nil {
-		if errors.Is(err, ErrWorkerStreamQuotaExceeded) {
-			return nil, refuseOverQuota("reserve worker stream: %v", err)
-		}
-		return nil, status.Errorf(codes.Internal, "reserve worker stream: %v", err)
-	}
-
-	return func() {
-		s.registry.ReleasePendingStream(projectID, apiKeyID)
-	}, nil
-}
-
 // defaultRegistrationTimeout is how long a stream may stay open without its first
-// message. Until then it holds a place in the stream quota of its key.
+// message. It holds a place in the stream limits from its start.
 const defaultRegistrationTimeout = 10 * time.Second
 
 func (s *workerService) firstMessageTimeout() time.Duration {
@@ -401,14 +351,6 @@ func (s *workerService) firstMessageTimeout() time.Duration {
 		return s.registrationTimeout
 	}
 	return defaultRegistrationTimeout
-}
-
-// workerQuotaRetryAfter is when a worker over a stream limit tries again: the slots
-// of a process that died come back when their lease ends.
-const workerQuotaRetryAfter = 30 * time.Second
-
-func refuseOverQuota(format string, args ...any) error {
-	return refuseFor(workerQuotaRetryAfter, workerv1.ErrorCode_ERROR_CODE_QUOTA_EXCEEDED, format, args...)
 }
 
 //nolint:maintidx // Key revocation and expiry must end the wait for registration; the cases stay together.

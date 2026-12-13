@@ -21,6 +21,7 @@ type workerPlaneMetrics struct {
 	livenessFlushes   metric.Int64Counter
 	livenessRows      metric.Int64Counter
 	logLines          metric.Int64Counter
+	messagesDelayed   metric.Int64Counter
 	auditGroupCommits metric.Int64Counter
 	auditGroupItems   metric.Int64Histogram
 	auditGroupCommit  metric.Float64Histogram
@@ -75,6 +76,11 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		metric.WithDescription("Worker log lines by result: published, dropped (queue full), or failed"),
 		metric.WithUnit("1"),
 	)
+	messagesDelayed, _ := meter.Int64Counter(
+		"strait_grpc_worker_messages_delayed_total",
+		metric.WithDescription("Log lines and tool messages that waited because their stream was over its message limit"),
+		metric.WithUnit("1"),
+	)
 	m := workerPlaneMetrics{
 		streamsOpen:       streamsOpen,
 		streamDisconnects: streamDisconnects,
@@ -85,6 +91,7 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		livenessFlushes:   livenessFlushes,
 		livenessRows:      livenessRows,
 		logLines:          logLines,
+		messagesDelayed:   messagesDelayed,
 	}
 	m.registerAuditInstruments(meter)
 	return m

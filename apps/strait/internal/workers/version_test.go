@@ -193,7 +193,8 @@ func TestWRK016_FirstMessage(t *testing.T) {
 		t.Parallel()
 		svc := connectService(liveWorkerKey())
 		svc.registrationTimeout = 50 * time.Millisecond
-		svc.registry.maxStreamsPerAPIKey = 1
+		limit := newCappedConnectionLimit(map[string]int{"proj-1": 1})
+		svc.connectionLimit = limit
 		stream := newUnitWorkerStream(bearerContext(t.Context(), testRawKey))
 
 		err := svc.StreamTasks(stream)
@@ -202,7 +203,8 @@ func TestWRK016_FirstMessage(t *testing.T) {
 		assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
 		assert.Equal(t, workerv1.ErrorCode_ERROR_CODE_STREAM_STALLED, refusalOf(t, err).GetCode())
 		assert.Equal(t, "registration_timeout", streamDisconnectReason(err))
-		require.NoError(t, svc.registry.ReservePendingStream("proj-1", "key-1"), "the silent stream held the only place")
+		assert.EqualValues(t, 1, limit.granted.Load(), "a stream holds its place before it registers")
+		assert.Zero(t, limit.liveCount("proj-1"))
 	})
 
 	t.Run("WRK-016 the default wait is ten seconds", func(t *testing.T) {

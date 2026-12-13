@@ -20,8 +20,8 @@ func (fakeServerSecretDecryptor) Decrypt(ciphertext []byte) ([]byte, error) {
 
 type fakeServerConnectionLimit struct{}
 
-func (*fakeServerConnectionLimit) ReserveConnection(_ context.Context, _, _ string, _ time.Duration) (func(), error) {
-	return func() {}, nil
+func (*fakeServerConnectionLimit) ReserveConnection(_ context.Context, _ domain.WorkerConnectionRef, _ time.Duration) (domain.WorkerConnection, error) {
+	return domain.WorkerConnection{}, nil
 }
 
 func (*fakeServerConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {

@@ -128,11 +128,9 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 	publisher := pubsub.NewRedisPublisher(publisherClient)
 	b.Cleanup(func() { _ = publisher.Close() })
 	redisTrips := &countingPublisher{Publisher: publisher}
+	// It has no connection limit: a project here holds more streams than the defaults allow.
 	srv, err := NewServer(testConfig(), queries, redisTrips, WithAPIKeyCache(grpcTestEnv.Redis.Client, time.Minute))
 	require.NoError(b, err)
-	// The stream quotas are not what this benchmark measures; a project here holds more streams
-	// than the defaults allow.
-	srv.registry.maxStreamsPerProject, srv.registry.maxStreamsPerAPIKey = 0, 0
 	var loops sync.WaitGroup
 	loops.Add(2)
 	go func() { defer loops.Done(); srv.liveness.run(ctx) }()

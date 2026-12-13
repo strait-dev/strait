@@ -162,6 +162,9 @@ Key limit fields:
 | `max_jobs` | Maximum job definitions in the project. Creating, cloning or batch creating a job past it is refused. |
 | `max_workflows` | Maximum workflow definitions in the project. |
 | `rate_limit_requests` | Maximum API requests per second. |
+| `max_workers` | Maximum worker streams open at once. `1000` when not set. |
+| `max_workers_per_key` | Maximum worker streams open at once with one API key. `100` when not set. |
+| `worker_messages_per_second` | Maximum log lines and tool messages one worker stream sends per second, with a burst of two seconds. `200` when not set, and a value under `50` counts as `50`. Past it the stream is slowed down. |
 
 When a limit is reached, Strait rejects the operation with a clear error rather than silently dropping work. A trigger that would exceed the queued or executing-run quota returns `429` with the `enqueue_throttled` code:
 

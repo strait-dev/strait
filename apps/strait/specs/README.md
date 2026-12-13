@@ -55,6 +55,7 @@ which function or statement each action stands for.
 | [streamauth](streamauth/README.md) | the API key behind an open worker stream: a token refresh against a revocation, a rotation and the key's expiry, with lost messages |
 | [gatewayroute](gatewayroute/README.md) | an engine that sends a run to a worker of another process through one row: re-routes, reconnects, cancels, lost notifications and kills |
 | [connlease](connlease/README.md) | a worker stream renewing the connection slot it holds while Redis comes and goes |
+| [streamquota](streamquota/README.md) | worker streams counted against the limit of their project and of their API key at once, across gateways and a Redis outage |
 | [project-state](project-state/README.md) | the cached project state gate on several nodes: a suspension against reads in flight and lost invalidations |
 | [revoke-barrier](revoke-barrier/README.md) | a revoked API key against its shared cache entry: the barrier write, its fallbacks, and what the handler answers |
 | [key-hint](key-hint/README.md) | the guess about an API key's project that lets its quota be read with the key: a wrong guess never applies, and a revoked key is refused whatever the hint says |

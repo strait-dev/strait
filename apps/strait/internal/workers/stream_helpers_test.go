@@ -500,29 +500,6 @@ func TestWorkerConnectionLease(t *testing.T) {
 	}).workerConnectionLease())
 }
 
-func TestReservePendingWorkerStream(t *testing.T) {
-	t.Parallel()
-
-	registry := NewConnectionRegistry()
-	registry.maxStreamsPerProject = 1
-	registry.maxStreamsPerAPIKey = 1
-	svc := &workerService{registry: registry}
-
-	release, err := svc.reservePendingWorkerStream("proj-1", "key-1")
-	require.NoError(t, err)
-	require.NotNil(t, release)
-
-	_, err = svc.reservePendingWorkerStream("proj-1", "key-2")
-	require.Error(t, err)
-	require.Equal(t, codes.ResourceExhausted, status.Code(err))
-
-	release()
-	release, err = svc.reservePendingWorkerStream("proj-1", "key-2")
-	require.NoError(t, err)
-	require.NotNil(t, release)
-	release()
-}
-
 func TestParseAPIKeyExpirySignal(t *testing.T) {
 	t.Parallel()
 

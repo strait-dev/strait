@@ -462,6 +462,7 @@ var platformAccess = map[string]int{
 	"cmd/strait/services.go startQueueTicker":           1,
 	"cmd/strait/services.go startJobDependentsListener": 1,
 	"cmd/strait/usage.go startBudgetRelease":            1,
+	"cmd/strait/usage.go startGatewayLimits":            1,
 	"cmd/strait/usage.go startUsageLeases":              1,
 	"cmd/strait/usage.go startUsageReconcile":           1,
 

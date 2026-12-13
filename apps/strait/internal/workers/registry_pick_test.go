@@ -40,7 +40,6 @@ func TestRegistry_ReserveTakesTheLeastLoadedWorker(t *testing.T) {
 	environments := []string{"", "env-1", "env-2"}
 
 	r := NewConnectionRegistry()
-	r.maxStreamsPerProject, r.maxStreamsPerAPIKey = 0, 0
 	type stream struct {
 		project, id string
 		token       uint64
@@ -117,7 +116,6 @@ func BenchmarkRegistryReserve(b *testing.B) {
 	for _, streams := range []int{1_000, 10_000} {
 		b.Run(fmt.Sprintf("streams=%d", streams), func(b *testing.B) {
 			r := NewConnectionRegistry()
-			r.maxStreamsPerProject, r.maxStreamsPerAPIKey = 0, 0
 			for i := range streams {
 				w := makeWorker(fmt.Sprintf("w%d", i), "proj", "key", []string{"default"}, 4)
 				require.NoError(b, r.Register(w))

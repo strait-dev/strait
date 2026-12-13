@@ -88,6 +88,12 @@ A worker sends these three messages and `token_refresh` only after it received `
 - **Large values** go by reference: a `uri` that Strait issued, the size and the SHA-256. Set the reference in place of the inline value, never both.
 - **Hidden fields** of a tool are JSON Pointers into its input, such as `/card/number`. `*` stands for every item of a list, as in `/items/*/ssn`. Each must exist in the input schema.
 
+## Rate and Stream Limits
+
+A project may have 1,000 worker streams open at once and an API key 100, unless the [deployment](/configuration/environment-variables#usage-limits) sets other limits. A stream over a limit is refused before its registration is read, with `ERROR_CODE_QUOTA_EXCEEDED` and `retry_after_ms`. The same numbers are in the gRPC trailers `x-ratelimit-limit`, `x-ratelimit-remaining` and `retry-after` (seconds).
+
+One stream may send 200 `log_line` and `tool_catalog` messages per second, with a burst of 400. Over that, Strait reads the stream more slowly, so `send` blocks in the worker. It drops nothing and does not close the stream for it. Heartbeats and results are not counted, but messages arrive in order: one sent behind a flood of log lines waits for them. Keep logs below the limit when the time of a result matters.
+
 ## Limits
 
 {/* generated:limits, do not edit: run make proto-release in apps/strait */}

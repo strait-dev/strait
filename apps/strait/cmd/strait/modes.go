@@ -329,10 +329,14 @@ func startAnalyticsExport(p *process) {
 // executor of the same process.
 func startWorkerPlane(p *process) error {
 	dispatch := p.paths.dispatch
+	limits := usage.NewGatewayLimits(p.usage.svc, dispatch.queries)
 	plane, err := startGRPCServer(p.group, p.cfg, dispatch.queries, p.publisher, p.redis, dispatch.queue, version, p.encryptor, //nolint:contextcheck // each stream carries its own context to the interceptors
-		workers.WithConnectionLimit(usage.NewConnectionLimiter(p.usage.svc, p.redis)))
+		workers.WithConnectionLimit(usage.NewConnectionLimiter(limits, p.redis)))
 	if err != nil {
 		return err
+	}
+	if plane != nil {
+		startGatewayLimits(p.group, limits)
 	}
 	p.runtime.workerPlane = plane
 	return nil

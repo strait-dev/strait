@@ -26,8 +26,8 @@ type slotLimit struct {
 	calls atomic.Int64
 }
 
-func (*slotLimit) ReserveConnection(context.Context, string, string, time.Duration) (func(), error) {
-	return func() {}, nil
+func (*slotLimit) ReserveConnection(context.Context, domain.WorkerConnectionRef, time.Duration) (domain.WorkerConnection, error) {
+	return domain.WorkerConnection{Release: func() {}}, nil
 }
 
 func (l *slotLimit) RenewConnections(ctx context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
@@ -169,8 +169,8 @@ type redisSlotLimit struct {
 	renewed atomic.Int64
 }
 
-func (*redisSlotLimit) ReserveConnection(context.Context, string, string, time.Duration) (func(), error) {
-	return func() {}, nil
+func (*redisSlotLimit) ReserveConnection(context.Context, domain.WorkerConnectionRef, time.Duration) (domain.WorkerConnection, error) {
+	return domain.WorkerConnection{Release: func() {}}, nil
 }
 
 func (l *redisSlotLimit) RenewConnections(ctx context.Context, refs []domain.WorkerConnectionRef, lease time.Duration) []error {

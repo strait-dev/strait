@@ -70,8 +70,8 @@ type recordingConnectionLimit struct {
 	fail  map[string]bool
 }
 
-func (r *recordingConnectionLimit) ReserveConnection(context.Context, string, string, time.Duration) (func(), error) {
-	return func() {}, nil
+func (r *recordingConnectionLimit) ReserveConnection(context.Context, domain.WorkerConnectionRef, time.Duration) (domain.WorkerConnection, error) {
+	return domain.WorkerConnection{Release: func() {}}, nil
 }
 
 func (r *recordingConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
@@ -208,8 +208,8 @@ func TestWorkerLiveness(t *testing.T) {
 		liveness.flush(t.Context(), start.Add(lease/3+2*time.Second))
 		require.Len(t, limit.calls, 1)
 		assert.ElementsMatch(t, []domain.WorkerConnectionRef{
-			{ProjectID: "project-1", ReservationID: "reservation-a"},
-			{ProjectID: "project-1", ReservationID: "reservation-b"},
+			{ProjectID: "project-1", APIKeyID: "key-1", ReservationID: "reservation-a"},
+			{ProjectID: "project-1", APIKeyID: "key-1", ReservationID: "reservation-b"},
 		}, limit.calls[0])
 	})
 

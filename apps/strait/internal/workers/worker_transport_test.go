@@ -39,15 +39,21 @@ const (
 // needed for the transport rules.
 func startTransportServer(t *testing.T, cfg *config.Config) (addr string, registry *ConnectionRegistry) {
 	t.Helper()
+	return startTransportServerWithLimit(t, cfg, nil)
+}
+
+func startTransportServerWithLimit(t *testing.T, cfg *config.Config, limit ConnectionLimit) (addr string, registry *ConnectionRegistry) {
+	t.Helper()
 
 	if cfg.JWTSigningKey == "" {
 		cfg.JWTSigningKey = testTokenSigningKey
 	}
 	srv := &Server{
-		cfg:            cfg,
-		pub:            noopPub{},
-		registry:       NewConnectionRegistry(),
-		resultChannels: NewResultChannelRegistry(),
+		cfg:             cfg,
+		pub:             noopPub{},
+		registry:        NewConnectionRegistry(),
+		resultChannels:  NewResultChannelRegistry(),
+		connectionLimit: limit,
 		apiKeyResolver: apiKeyResolverFunc(func(context.Context, string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID: "key-transport", ProjectID: "proj-transport",

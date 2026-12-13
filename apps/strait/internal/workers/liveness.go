@@ -285,7 +285,7 @@ func (l *workerLiveness) dueRenewals(workers []ConnectedWorker, now time.Time) (
 		default:
 		}
 		due = append(due, *w)
-		refs = append(refs, domain.WorkerConnectionRef{ProjectID: w.ProjectID, ReservationID: w.live.reservationID})
+		refs = append(refs, domain.WorkerConnectionRef{ProjectID: w.ProjectID, APIKeyID: w.APIKeyID, ReservationID: w.live.reservationID})
 	}
 	return due, refs
 }

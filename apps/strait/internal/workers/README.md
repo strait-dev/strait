@@ -24,8 +24,8 @@ process. A `gateway` process serves the streams, or an `all` process beside the
   waiting for it. Wire it with `SetRunResultFinalizer`: the worker plane has no run state
   machine of its own, so until then `RecoverLateResults` finalizes the stored result.
 - `RecoverLateResults`: one pass that finalizes the stored results nobody applied to their run.
-- `ConnectionLimit`: the connect-time gate on streams. A nil value admits every worker, and a
-  connected stream is never evicted to make room.
+- `ConnectionLimit`: the connect-time gate on streams, by project and by API key, and the message limit of
+  each stream. A nil value admits every worker, and a connected stream is never evicted to make room.
 - `ReadyRunEnqueuer`: emits the ready event for a run that recovery put back in `queued`.
 
 ## Hides
@@ -57,14 +57,15 @@ API key, and appends to the Record.
 
 ## How it works
 
-1. **Connect.** `StreamTasks` authenticates the API key, waits for the registration, reads the key again,
-   checks the protocol version, signs a connection token, takes a connection reservation, adds the stream
+1. **Connect.** `StreamTasks` authenticates the API key, takes a connection reservation, waits for the
+   registration, reads the key again, checks the protocol version, signs a connection token, adds the stream
    to the `ConnectionRegistry`, writes the worker row and settles the results the worker reports from an
    earlier stream. Only then does it answer with the ack and `connected`.
 2. **Deliver.** `WorkerDispatch` takes a slot on the least loaded stream of the run's queue whose worker
    runs the job, stores the assignment and queues it on the stream's send buffer. The assignments of runs
    claimed together share one statement. One send loop writes the buffer to the worker.
-3. **Answer.** The receive loop checks each message against its bounds. A result is stored with its
+3. **Answer.** `streamLimitInterceptor` delays a log line or tool message over the stream's limit. The
+   receive loop checks each message against its bounds. A result is stored with its
    assignment, then goes to the dispatch that waits for it, or to the `WorkerRunResultFinalizer` when
    none does.
 4. **End.** A stream ends when the worker leaves, its key is revoked or expires, its connection token ends
@@ -163,6 +164,16 @@ attempt of the row has had no heartbeat for a lease and a half: then its engine 
   as a revoked key.
 - A refusal goes through `refuse` in `refusal.go`, so the worker gets an `ErrorDetail` to act on. A refused
   field is named, and its value is not repeated.
+- `interceptors_limits.go` is the only place that enforces the stream and message limits; the registry counts
+  nothing. A stream over a limit gets `ERROR_CODE_QUOTA_EXCEEDED`, and one whose limit cannot be checked
+  `ERROR_CODE_UNAVAILABLE`.
+- A message check reads no database and no Redis: the limit comes with the reservation and is an atomic
+  load.
+- The message limit delays reads, so nothing is lost and the stream stays open. A stream is in order, so a
+  heartbeat or result sent behind a flood of log lines waits for what the stream has already taken in,
+  about 110 KB: measured at 200 lines a second, 13 s for empty lines and under 1 s for lines of 1 KB. A much
+  lower limit can hold a heartbeat for longer than the stream lease.
+- Messages that limit does not count share a guard of 2,000 a second per stream, which also delays.
 - A store outage during authentication answers a retryable status and does not count against
   the caller's failure block.
 - Recovery enqueues exactly the runs its requeue statement returned, never a list read before
@@ -199,7 +210,7 @@ attempt of the row has had no heartbeat for a lease and a half: then its engine 
   ([specs/auditgroup](../../specs/auditgroup/README.md)).
 
 - `credits`, `drain` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
-  worker may send them, and they are ignored and counted against the stream's message rate. A
+  worker may send them, and they are ignored and counted against one of the stream's message rates. A
   message this build does not know is refused, and a stream that keeps sending one closes.
 
 ## Testing

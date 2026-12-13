@@ -33,6 +33,7 @@ func streamInterceptorChainWithMetadata(meta grpcSentryMetadata) []grpc.StreamSe
 		streamRecoveryInterceptor(),
 		streamSentryInterceptor(meta),
 		streamLoggingInterceptor(),
+		streamLimitInterceptor(),
 	}
 }
 

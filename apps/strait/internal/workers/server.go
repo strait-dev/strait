@@ -60,20 +60,21 @@ type Server struct {
 	background []func(context.Context)
 }
 
-// ConnectionLimit is the worker connection limit seam. The server calls
-// ReserveConnection while it registers a worker stream, before the stream is
-// added to the registry. A nil ConnectionLimit admits every worker.
+// ConnectionLimit is the worker connection limit seam: how many streams a project
+// and an API key may have open, and how fast each may send. A nil ConnectionLimit
+// admits every worker.
 //
-// ReserveConnection returns a release function that the server calls when the
-// stream ends or its registration fails. A non-nil error refuses the stream
-// with codes.ResourceExhausted. RenewConnections extends the leases of many
+// ReserveConnection is called once a stream has authenticated, before its first
+// message. The server calls the returned Release when the stream ends. An error
+// that says it is over a limit (OverLimit) refuses the stream as over its quota,
+// and any other as unavailable. RenewConnections extends the leases of many
 // reservations in one call and returns one error per reservation, in order; the
 // server calls it for reservations that have used a third of their lease, and
 // closes the stream of one only once its renewals have failed for as long as a
 // lease lasts. Existing connections are never evicted: this is a connect-time
 // gate.
 type ConnectionLimit interface {
-	ReserveConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) (release func(), err error)
+	ReserveConnection(ctx context.Context, ref domain.WorkerConnectionRef, lease time.Duration) (domain.WorkerConnection, error)
 	RenewConnections(ctx context.Context, refs []domain.WorkerConnectionRef, lease time.Duration) []error
 }
 
@@ -109,8 +110,7 @@ func WithSecretDecryptor(dec SecretDecryptor) ServerOption {
 	}
 }
 
-// WithConnectionLimit attaches the worker connection limit consulted when a
-// worker stream registers.
+// WithConnectionLimit attaches the limits of worker streams.
 func WithConnectionLimit(limit ConnectionLimit) ServerOption {
 	return func(s *Server) {
 		s.connectionLimit = limit
@@ -161,6 +161,9 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 		// wiring always passes WithAuthLimiter; warn loudly so a manual/community
 		// deployment that omits it does not silently run without throttling.
 		slog.Warn("grpc server: no auth limiter configured; gRPC worker authentication is NOT rate limited")
+	}
+	if s.connectionLimit == nil {
+		slog.Warn("grpc server: no connection limit configured; the number of worker streams is NOT limited")
 	}
 	svc := s.newWorkerService()
 	s.liveness = newWorkerLiveness(s.registry, s.queries, s.connectionLimit, svc.workerConnectionLease(), s.dbSyncInterval())

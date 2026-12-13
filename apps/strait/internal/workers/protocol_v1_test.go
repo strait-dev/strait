@@ -90,6 +90,10 @@ func TestProtocolV1(t *testing.T) {
 			handle, err := guard.admit(t.Context(), "w1", msg)
 			require.NoError(t, err)
 			assert.False(t, handle)
+			if kind == workerMessageToolCatalog {
+				assert.InDelta(t, tokens, guard.control.tokens, 1e-9, "the message limit of the stream counts it instead")
+				continue
+			}
 			assert.InDelta(t, tokens-1, guard.control.tokens, 1e-9, "%s takes a token", kind)
 		}
 	})

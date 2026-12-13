@@ -189,5 +189,5 @@ func TestStreamInterceptorChain_OrderAndCount(t *testing.T) {
 
 	chain := streamInterceptorChain()
 	assert.Len(t,
-		chain, 3)
+		chain, 4)
 }

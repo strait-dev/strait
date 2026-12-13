@@ -34,8 +34,8 @@ const (
 
 type countingConnectionLimit struct{ roundTrips int64 }
 
-func (c *countingConnectionLimit) ReserveConnection(context.Context, string, string, time.Duration) (func(), error) {
-	return func() {}, nil
+func (c *countingConnectionLimit) ReserveConnection(context.Context, domain.WorkerConnectionRef, time.Duration) (domain.WorkerConnection, error) {
+	return domain.WorkerConnection{Release: func() {}}, nil
 }
 
 func (c *countingConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {

@@ -184,9 +184,11 @@ func TestWorkerPlaneHardening(t *testing.T) {
 
 		registry := NewConnectionRegistry()
 		limiter := &fakeGRPCAuthLimiter{}
+		connections := newCappedConnectionLimit(nil)
 		svc := &workerService{
-			registry:    registry,
-			authLimiter: limiter,
+			registry:        registry,
+			authLimiter:     limiter,
+			connectionLimit: connections,
 			apiKeyResolver: apiKeyResolverFunc(func(context.Context, string) (*domain.APIKey, error) {
 				return nil, errors.New("connection refused")
 			}),
@@ -199,9 +201,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		assert.Equal(t, codes.Unavailable, status.Code(err), "an outage is retryable, never a permanent refusal")
 		assert.Empty(t, registry.Snapshot(), "no half-registered worker")
 		assert.Empty(t, limiter.failures, "an outage is not a failed credential")
-		registry.mu.RLock()
-		assert.Empty(t, registry.pendingByProject, "no pending stream reservation leaks")
-		registry.mu.RUnlock()
+		assert.Zero(t, connections.granted.Load(), "a worker that is not authenticated takes no place")
 
 		// A key the store does not know stays a permanent, uniform refusal and
 		// does count toward the address limit.
@@ -311,36 +311,10 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		wg.Wait()
 	})
 
-	t.Run("WRK-062 a flood from one stream is limited and other streams are unaffected", func(t *testing.T) {
+	t.Run("WRK-062 a flood of heartbeats or results is delayed, never lost", func(t *testing.T) {
 		t.Parallel()
 
 		clock := &fakeClock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
-		flooder := newWorkerStreamGuardWithClock(nil, clock.Now)
-		neighbor := newWorkerStreamGuardWithClock(nil, clock.Now)
-
-		accepted := 0
-		for range 10 * workerLogLinesBurst {
-			handle, err := flooder.admit(t.Context(), "flooder", logLineMessage("run-1"))
-			require.NoError(t, err)
-			if handle {
-				accepted++
-			}
-		}
-		assert.Equal(t, workerLogLinesBurst, accepted, "only the burst passes at one instant; the rest is dropped")
-
-		handle, err := neighbor.admit(t.Context(), "neighbor", logLineMessage("run-2"))
-		require.NoError(t, err)
-		assert.True(t, handle, "another worker's stream has its own bucket")
-
-		clock.Advance(time.Second)
-		refilled := 0
-		for range 2 * workerLogLinesPerSecond {
-			if handle, _ := flooder.admit(t.Context(), "flooder", logLineMessage("run-1")); handle {
-				refilled++
-			}
-		}
-		assert.InDelta(t, workerLogLinesPerSecond, refilled, 2, "the bucket refills at the stream rate")
-
 		// Results and heartbeats are throttled, never dropped: the wait is
 		// bounded by the stream rate and every message is still handled.
 		results := newWorkerStreamGuardWithClock(nil, clock.Now)

@@ -13,7 +13,7 @@ import (
 )
 
 // Stream abuse limits. The malformed-message and stall rules are the decided
-// WRK-Q15 values; the rate limits keep one hostile worker from using more than
+// WRK-Q15 values; the rate limit keeps one hostile worker from using more than
 // its own stream's share of the gateway.
 const (
 	// maxMalformedMessagesPerWindow malformed messages inside malformedMessageWindow
@@ -25,11 +25,9 @@ const (
 	// while the send buffer is full before the stream is closed.
 	workerSendStallTimeout = 30 * time.Second
 
-	// Per-stream receive rates. Log lines are best effort and dropped over the
-	// limit. Every other message is throttled: the receive loop waits, so
-	// gRPC flow control slows the worker instead of losing a result.
-	workerLogLinesPerSecond = 500
-	workerLogLinesBurst     = 1000
+	// Per-stream receive rate of everything that streamLimitInterceptor does not count. It
+	// is far above what a worker needs: the receive loop waits over it, so gRPC flow
+	// control slows a hostile worker instead of losing a result.
 	workerMessagesPerSecond = 2000
 	workerMessagesBurst     = 4000
 
@@ -411,15 +409,13 @@ func (b *messageBucket) reserve(now time.Time) time.Duration {
 type workerStreamGuard struct {
 	now        func() time.Time
 	malformed  malformedMessageGuard
-	logs       messageBucket
 	refreshes  messageBucket
 	control    messageBucket
 	superseded <-chan struct{}
 	// touch records that a message arrived; it feeds the silent-stream check.
 	touch func()
 	// token takes the refreshes the worker asks for.
-	token    *streamToken
-	logDrops int
+	token *streamToken
 }
 
 func newWorkerStreamGuard(superseded <-chan struct{}) *workerStreamGuard {
@@ -441,7 +437,6 @@ func newWorkerStreamGuardWithClock(superseded <-chan struct{}, now func() time.T
 	return &workerStreamGuard{
 		now:        now,
 		malformed:  malformedMessageGuard{window: malformedMessageWindow, limit: maxMalformedMessagesPerWindow},
-		logs:       newMessageBucket(workerLogLinesPerSecond, workerLogLinesBurst, start),
 		refreshes:  newMessageBucket(tokenRefreshesPerSecond, tokenRefreshesBurst, start),
 		control:    newMessageBucket(workerMessagesPerSecond, workerMessagesBurst, start),
 		superseded: superseded,
@@ -459,7 +454,7 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 	case workerMessageIgnore:
 		slog.Debug("grpc worker message ignored on an open stream", fieldWorkerID, workerID, "message", string(kind))
 		// Paced like a handled message, so a flood of them cannot spin the loop.
-		g.paceControlMessage(ctx, g.now())
+		g.paceControlMessage(ctx, kind, g.now())
 		return false, nil
 	case workerMessageRefuse:
 		return false, g.refuse(workerID, kind, &malformedWorkerMessageError{field: "payload", reason: "is not a message a registered worker may send"})
@@ -473,11 +468,7 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 		return false, nil
 	}
 	now := g.now()
-	if kind == workerMessageLogLine && !g.logs.allow(now) {
-		g.dropLogLine(workerID)
-		return false, nil
-	}
-	if !g.paceControlMessage(ctx, now) {
+	if !g.paceControlMessage(ctx, kind, now) {
 		return false, nil
 	}
 	return !g.takeTokenRefresh(msg), nil
@@ -507,20 +498,12 @@ func (g *workerStreamGuard) takeTokenRefresh(msg *workerv1.WorkerMessage) bool {
 	return true
 }
 
-// dropLogLine counts a line over the rate limit, and says so now and then.
-func (g *workerStreamGuard) dropLogLine(workerID string) {
-	g.logDrops++
-	if g.logDrops == 1 || g.logDrops%1000 == 0 {
-		slog.Warn("grpc worker log line rate limit exceeded; dropping lines",
-			fieldWorkerID, workerID,
-			"dropped", g.logDrops,
-		)
-	}
-}
-
 // paceControlMessage waits for the message's turn; false means the stream ended
-// first.
-func (g *workerStreamGuard) paceControlMessage(ctx context.Context, now time.Time) bool {
+// first. What the stream's message limit counts has waited there already.
+func (g *workerStreamGuard) paceControlMessage(ctx context.Context, kind workerMessageKind, now time.Time) bool {
+	if countsTowardMessageLimit(kind) {
+		return true
+	}
 	wait := g.control.reserve(now)
 	if wait <= 0 {
 		return true

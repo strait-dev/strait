@@ -12,6 +12,7 @@ import (
 	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/queue"
+	"strait/internal/telemetry"
 	"strait/internal/usage"
 )
 
@@ -108,6 +109,16 @@ func startBudgetRelease(g *pool.ContextPool, budgets *usage.Budgets) {
 			if released > 0 {
 				slog.Info("released runs held by cost budgets", "runs", released)
 			}
+		})
+	})
+}
+
+// startGatewayLimits keeps the limits of the projects this gateway serves current, until ctx
+// ends.
+func startGatewayLimits(g *pool.ContextPool, limits *usage.GatewayLimits) {
+	goPlatform(g, usageWork, func(ctx context.Context) error {
+		return everyInterval(ctx, usage.GatewayLimitsRefreshInterval, func() {
+			telemetry.RunRecovered("gateway limits refresh", func() { limits.Refresh(ctx) })
 		})
 	})
 }

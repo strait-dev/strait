@@ -63,16 +63,29 @@ it, `ErrBudgetInvalid` is 400) and `*ConfigError` (a bad limit in config; start 
 in spend totals.
 
 **Seam adapters:** `APILimits` (`NewAPILimits(svc)`) fills the API's project create, member assign and
-dispatch priority seams. `ConnectionLimiter` fills the gRPC worker connection seam: a lease in a Redis
-sorted set (or memory without Redis), renewed in one pipelined call; existing connections are never evicted.
+dispatch priority seams.
+
+**Gateway limits** (`gateway_limits.go`, `connections.go`, `gateway_limits_callbacks.go`), built with
+`NewGatewayLimits(svc, store)`: the limits of worker streams, their messages and `serve()` callbacks, from the
+project's settings, else `USAGE_LIMITS`, else the built-in value, always answered from memory.
+`Refresh(ctx)` reads the settings of the projects in use again; `cmd/strait` runs it every
+`GatewayLimitsRefreshInterval`.
+
+- `ConnectionLimiter` fills the gRPC worker connection seam. `ReserveConnection` takes a lease in the Redis sorted
+  sets of the project and of the API key (or in memory without Redis) in one script, and returns the stream's
+  message limit with it. `RenewConnections` renews many in one pipelined call. Existing connections are never
+  evicted.
+- `CallbackLimiter.Admit(ctx, project)` counts one `serve()` callback on the project's own token bucket. It is
+  tested with a fake caller; no route calls it yet.
 
 **Limits config** (`limits.go`, types in `domain/usage_limits.go`): `ParseLimits(json)` from `USAGE_LIMITS`.
 Keys are `<meter>_per_day` and `<meter>_per_month`, the counted resources, `concurrency`,
 `run_retention_days`, `record_retention_days`, `rest_requests_per_minute`, `projects`,
-`max_dispatch_priority`, `pipeline_steps` and `subscriptions_per_source`. A value is a positive integer or
+`max_dispatch_priority`, `pipeline_steps`, `subscriptions_per_source`, `workers_per_key`,
+`worker_messages_per_second` and `serve_callbacks_per_second`. A value is a positive integer or
 `"unlimited"`; anything else, and any unknown key, fails the load with a `*ConfigError` naming the key.
-`subscriptions_per_source` is the one key with a built-in value (100), used when neither the project nor
-`default` sets it. The user-facing table is on the
+`subscriptions_per_source` (100), `workers` (1000), `workers_per_key` (100), `worker_messages_per_second` (200) and
+`serve_callbacks_per_second` (200) have a built-in value, used when neither the project nor `default` sets them. The user-facing table is on the
 [environment variables page](../../../docs/configuration/environment-variables.mdx). `USAGE_ENFORCEMENT` is
 `enforce` (default), `warn` (allow, report the breach through `OnBreach`) or `disabled` (skip the check,
 still record).
@@ -87,6 +100,8 @@ shape of the tables, the count cache and its barrier, and how config is parsed.
 - **Meter sink** (`Store`): `PGStore` (Postgres, the source of truth) and `MemoryStore` (the fake). Real. Only
   `PGStore` leases.
 - **Count cache** (`CacheBackend`): `MemoryCache` and `RedisCache`. Real.
+- **Gateway settings** (`GatewayLimitStore`): `store.Queries`, and a fake in tests.
+- **Callback bucket** (`CallbackBucket`): `ratelimit.RedisRateLimiter`, and a fake in tests.
 - **Cost store** (`CostStore`) and **budget store** (`BudgetData`, `BudgetTx`): one real adapter each over
   `store.Queries`, and fakes in tests. Hypothetical.
 
@@ -103,7 +118,8 @@ recorder through its `RunCostRecorder` seam; `internal/insights` reads cost rows
 ## Data
 
 Migrations `000008_usage`, `000023_cost_budget_counters`, `000024_usage_leases`, `000055_run_cost_owed`,
-`000056_usage_lease_shards`, `000058_usage_daily_shards` and `000059_cost_budget_counter_shards`. The queries
+`000056_usage_lease_shards`, `000058_usage_daily_shards`, `000059_cost_budget_counter_shards` and
+`000067_gateway_limits` (columns of `project_settings`). The queries
 live in `store/cost_*.go` and take a scope.
 
 | Table | Holds |
@@ -214,7 +230,16 @@ every 15 s in `engine` and `all` modes. Model: `specs/budgets`.
   may not read. A cost is recorded for every project; the ledger row of a project without an organization
   has an empty `org_id`.
 - **`MemoryStore` ignores transactions and locks.** Rollback and concurrency are proved against Postgres.
-- **The limit config is read once at start.** Counts live in Postgres.
+- **The limit config is read once at start.** Counts live in Postgres. Only the gateway limits have project
+  settings on top, which need no restart.
+- **A gateway limit that cannot be read is never unlimited:** the last known value stays, and a project that
+  was never read has the configured or built-in value. Only `"unlimited"` in config lifts one; zero in the
+  settings is refused by the database.
+- **`warn` and `disabled` mode keep the built-in gateway limits as a guard.** They refuse past the larger of the
+  configured and the built-in value, so switching limits off does not open the gateway.
+- **A Redis outage refuses new worker streams and ends no open one.**
+- **A message limit under 50 a second counts as 50,** so that a heartbeat behind a flood of log lines arrives
+  within the worker's lease.
 
 ### Failure modes and recovery
 
@@ -242,7 +267,8 @@ Unit tests use `MemoryStore`, `MemoryCache`, miniredis and a fake clock (`Option
 `CostStore` and `BudgetData` fakes. Integration tests (`-tags integration`) run `PGStore` against Postgres:
 rollback, concurrent admission at limit minus one, counted-resource races, concurrent budget claims, hold
 release and the events. `TestRunCostKilledAfterResult` in `internal/crash` kills the worker right after a result, with and without a
-budget, so both the inline settle and the debt row are covered. Models: `specs/usagelease`, `specs/budgets`, `specs/runcost`. Scenario ID prefix: `USE`
+budget, so both the inline settle and the debt row are covered. Models: `specs/usagelease`, `specs/budgets`, `specs/runcost`,
+`specs/streamquota`, `specs/connlease`. Scenario ID prefix: `USE`
 (also `CFG`, `REST` and `RUNS` rows where the test names them).
 
 ## Changing it

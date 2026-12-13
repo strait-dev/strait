@@ -1,7 +1,8 @@
 # Connection lease: a worker stream and its slot
 
 `ConnLease.tla` checks when the gateway closes a worker stream over the connection slot it holds in
-Redis (the `workers` limit).
+Redis, when the operator configured the limit (`workers` or `workers_per_key`). Streams that only the built-in
+limits count stay open through an outage: see [streamquota](../streamquota/README.md).
 
 ## Promises
 

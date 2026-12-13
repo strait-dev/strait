@@ -12,15 +12,8 @@ import (
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
-const (
-	defaultMaxWorkerStreamsPerProject = 1000
-	defaultMaxWorkerStreamsPerAPIKey  = 100
-)
-
-var (
-	ErrWorkerStreamQuotaExceeded = errors.New("worker stream quota exceeded")
-	ErrNoWorkerForQueue          = errors.New("no worker available for queue")
-)
+// ErrNoWorkerForQueue is returned when no connected worker serves a queue.
+var ErrNoWorkerForQueue = errors.New("no worker available for queue")
 
 // ConnectedWorker holds in-memory state for a single connected worker stream.
 type ConnectedWorker struct {
@@ -98,12 +91,6 @@ type ConnectionRegistry struct {
 	// every stream of the project.
 	ready   map[projectQueue]*readyWorkers
 	byToken map[uint64]*ConnectedWorker // keyed by registration token
-	// projectStreams counts the registered streams of each project.
-	projectStreams       map[string]int
-	pendingByProject     map[string]int
-	pendingByAPIKey      map[string]int
-	maxStreamsPerProject int
-	maxStreamsPerAPIKey  int
 	// nextToken issues monotonically increasing registration tokens. Any value
 	// > 0 is valid; a zero token signals "unassigned" and is rejected on
 	// Deregister to keep test fixtures and accidental zero-valued callers from
@@ -119,54 +106,16 @@ type projectQueue struct {
 // NewConnectionRegistry creates an empty ConnectionRegistry.
 func NewConnectionRegistry() *ConnectionRegistry {
 	return &ConnectionRegistry{
-		workers:              make(map[string]*ConnectedWorker),
-		byAPIKey:             make(map[string][]*ConnectedWorker),
-		byQueue:              make(map[projectQueue]map[*ConnectedWorker]struct{}),
-		ready:                make(map[projectQueue]*readyWorkers),
-		byToken:              make(map[uint64]*ConnectedWorker),
-		projectStreams:       make(map[string]int),
-		pendingByProject:     make(map[string]int),
-		pendingByAPIKey:      make(map[string]int),
-		maxStreamsPerProject: defaultMaxWorkerStreamsPerProject,
-		maxStreamsPerAPIKey:  defaultMaxWorkerStreamsPerAPIKey,
+		workers:  make(map[string]*ConnectedWorker),
+		byAPIKey: make(map[string][]*ConnectedWorker),
+		byQueue:  make(map[projectQueue]map[*ConnectedWorker]struct{}),
+		ready:    make(map[projectQueue]*readyWorkers),
+		byToken:  make(map[uint64]*ConnectedWorker),
 	}
 }
 
 func workerRegistryKey(projectID, workerID string) string {
 	return projectID + "\x00" + workerID
-}
-
-func (r *ConnectionRegistry) ReservePendingStream(projectID, apiKeyID string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.projectStreamQuotaReachedLocked(projectID, r.pendingByProject[projectID]) {
-		return fmt.Errorf("%w: project %s has reached %d active streams", ErrWorkerStreamQuotaExceeded, projectID, r.maxStreamsPerProject)
-	}
-	if r.apiKeyStreamQuotaReachedLocked(apiKeyID, r.pendingByAPIKey[apiKeyID]) {
-		return fmt.Errorf("%w: api key %s has reached %d active streams", ErrWorkerStreamQuotaExceeded, apiKeyID, r.maxStreamsPerAPIKey)
-	}
-	r.pendingByProject[projectID]++
-	if apiKeyID != "" {
-		r.pendingByAPIKey[apiKeyID]++
-	}
-	return nil
-}
-
-func (r *ConnectionRegistry) ReleasePendingStream(projectID, apiKeyID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.pendingByProject[projectID] > 1 {
-		r.pendingByProject[projectID]--
-	} else {
-		delete(r.pendingByProject, projectID)
-	}
-	if apiKeyID != "" {
-		if r.pendingByAPIKey[apiKeyID] > 1 {
-			r.pendingByAPIKey[apiKeyID]--
-		} else {
-			delete(r.pendingByAPIKey, apiKeyID)
-		}
-	}
 }
 
 // Register adds or replaces a worker entry and indexes it by API key.
@@ -181,8 +130,6 @@ func (r *ConnectionRegistry) ReleasePendingStream(projectID, apiKeyID string) {
 //
 // Register populates w.regToken with the assigned token; callers must pass
 // that token back to Deregister.
-//
-//nolint:gocognit,gocyclo,cyclop // Stream quota admission and registration happen under one lock.
 func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	if w.revokeOnce == nil {
 		w.revokeOnce = &sync.Once{}
@@ -222,12 +169,6 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 			existing.revokeOnce.Do(func() { close(existing.revokeCh) })
 		}
 		r.removeLocked(existing)
-	}
-	if r.projectStreamQuotaReachedLocked(w.ProjectID, 0) {
-		return fmt.Errorf("%w: project %s has reached %d active streams", ErrWorkerStreamQuotaExceeded, w.ProjectID, r.maxStreamsPerProject)
-	}
-	if r.apiKeyStreamQuotaReachedLocked(w.APIKeyID, 0) {
-		return fmt.Errorf("%w: api key %s has reached %d active streams", ErrWorkerStreamQuotaExceeded, w.APIKeyID, r.maxStreamsPerAPIKey)
 	}
 	if w.runs == nil {
 		w.runs = &streamRuns{}
@@ -480,7 +421,6 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 func (r *ConnectionRegistry) addLocked(key string, w *ConnectedWorker) {
 	r.workers[key] = w
 	r.byToken[w.regToken] = w
-	r.projectStreams[w.ProjectID]++
 	if w.APIKeyID != "" {
 		r.byAPIKey[w.APIKeyID] = append(r.byAPIKey[w.APIKeyID], w)
 	}
@@ -500,10 +440,6 @@ func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
 	r.removeReadyLocked(w)
 	delete(r.workers, workerRegistryKey(w.ProjectID, w.WorkerID))
 	delete(r.byToken, w.regToken)
-	r.projectStreams[w.ProjectID]--
-	if r.projectStreams[w.ProjectID] <= 0 {
-		delete(r.projectStreams, w.ProjectID)
-	}
 	if w.APIKeyID != "" {
 		list := slices.DeleteFunc(r.byAPIKey[w.APIKeyID], func(entry *ConnectedWorker) bool { return entry == w })
 		if len(list) == 0 {
@@ -519,14 +455,6 @@ func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
 			delete(r.byQueue, pq)
 		}
 	}
-}
-
-func (r *ConnectionRegistry) projectStreamQuotaReachedLocked(projectID string, pending int) bool {
-	return r.maxStreamsPerProject > 0 && r.projectStreams[projectID]+pending >= r.maxStreamsPerProject
-}
-
-func (r *ConnectionRegistry) apiKeyStreamQuotaReachedLocked(apiKeyID string, pending int) bool {
-	return apiKeyID != "" && r.maxStreamsPerAPIKey > 0 && len(r.byAPIKey[apiKeyID])+pending >= r.maxStreamsPerAPIKey
 }
 
 // abortRegistration is AbortStream for one registration: a stream that has
