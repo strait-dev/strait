@@ -173,7 +173,8 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 
 	// Reconcile in-flight tasks from the registration (reconnect recovery).
 	// Passing workerID enables the adversarial ownership check.
-	if err := s.settleTasksOfWorker(ctx, registered.worker, reg.GetInFlightTasks()); err != nil {
+	closed, err := s.settleTasksOfWorker(ctx, registered.worker, reg.GetInFlightTasks())
+	if err != nil {
 		recordWorkerStreamsOpen(ctx, reg.GetQueues(), -1)
 		recordWorkerStreamDisconnect(ctx, streamDisconnectReason(err))
 		s.releaseLostStream(projectID, registered.worker)
@@ -196,9 +197,10 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		"slots_total", reg.GetSlotsTotal(),
 	)
 
-	// The send loop has not started, so these two come before every assignment.
+	// The send loop has not started, so these come before every assignment.
 	sendWorkerRegistrationAck(stream, reg.GetWorkerId())
 	s.sendConnected(stream, issued, upgradeNotice)
+	s.stopClosedCalls(stream, registered.worker, closed)
 
 	// Clean up on any exit path. Pass the per-registration token so a stale
 	// goroutine cannot evict a live replacement that registered under the
@@ -617,21 +619,23 @@ func validateRegisteredText(reg *workerv1.WorkerRegistration) error {
 
 // settleTasksOfWorker records what the worker reported of the tasks it had, and ends those it no longer
 // has. A process that dispatches to its workers itself goes on without the second part when it fails:
-// its own tasks do not depend on it.
-func (s *workerService) settleTasksOfWorker(ctx context.Context, w *ConnectedWorker, reported []*workerv1.InFlightTask) error {
+// its own tasks do not depend on it. It returns the calls the worker has to stop.
+func (s *workerService) settleTasksOfWorker(
+	ctx context.Context, w *ConnectedWorker, reported []*workerv1.InFlightTask,
+) (closed []*workerv1.InFlightTask, err error) {
 	if err := s.reconcileInFlightTasks(ctx, w.WorkerID, w.ProjectID, reported); err != nil {
-		return err
+		return nil, err
 	}
-	err := s.settleEarlierTasks(ctx, w, reported)
+	closed, err = s.settleEarlierTasks(ctx, w, reported)
 	if err == nil {
-		return nil
+		return closed, nil
 	}
 	slog.Warn("grpc worker registration: tasks of earlier streams not settled",
 		fieldWorkerID, w.WorkerID, fieldProjectID, w.ProjectID, fieldError, err)
 	if s.delivery == nil {
-		return nil
+		return nil, nil
 	}
-	return errRegistrationNotStored
+	return nil, errRegistrationNotStored
 }
 
 // dbUpsertWorker writes the worker row and its first stream lease in one

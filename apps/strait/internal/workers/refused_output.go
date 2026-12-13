@@ -76,5 +76,10 @@ func (s *workerService) tellRefusal(projectID, workerID string, refusal *workerv
 	}
 	slog.Warn("grpc task result: output refused", fieldWorkerID, workerID,
 		"run_id", internalRunID(refusal.GetRunId()), "code", refusal.GetCode().String(), fieldError, refusal.GetMessage())
+	s.sendError(projectID, workerID, refusal)
+}
+
+// sendError tells the worker why something it sent was refused, on a stream that stays open.
+func (s *workerService) sendError(projectID, workerID string, refusal *workerv1.ErrorDetail) {
 	s.registry.tell(projectID, workerID, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Error{Error: refusal}})
 }

@@ -293,6 +293,7 @@ func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID
 	if err != nil || run == nil {
 		slog.Warn("grpc task result: run not found in the worker's project",
 			fieldWorkerID, workerID, "run_id", tr.GetRunId(), "worker_project", projectID, fieldError, err)
+		s.tellStale(projectID, workerID, tr)
 		return nil
 	}
 
@@ -473,6 +474,7 @@ func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.P
 	if err != nil || run == nil {
 		slog.Warn("grpc reconcile: run not found in the worker's project",
 			fieldWorkerID, workerID, "run_id", t.GetRunId(), "worker_project", projectID, fieldError, err)
+		s.tellStale(projectID, workerID, result)
 		return nil
 	}
 

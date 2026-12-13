@@ -350,8 +350,10 @@ func cancelMessage(runID, taskID, reason string) *workerv1.ServerMessage {
 
 // settleEarlierTasks ends the tasks of the worker's earlier streams that it no longer has, before the
 // new stream is sent anything the worker does not expect. reported are the tasks the worker named
-// when it registered.
-func (s *workerService) settleEarlierTasks(ctx context.Context, w *ConnectedWorker, reported []*workerv1.InFlightTask) error {
+// when it registered. It returns those of them that the worker still runs although they are closed.
+func (s *workerService) settleEarlierTasks(
+	ctx context.Context, w *ConnectedWorker, reported []*workerv1.InFlightTask,
+) (closed []*workerv1.InFlightTask, err error) {
 	if s.delivery != nil {
 		s.delivery.claiming.RLock()
 		defer s.delivery.claiming.RUnlock()
@@ -362,15 +364,39 @@ func (s *workerService) settleEarlierTasks(ctx context.Context, w *ConnectedWork
 	}
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
-	engines, open, err := s.queries.TakeOverWorkerTasks(ctx, store.WorkerHandover{
+	over, err := s.queries.TakeOverWorkerTasks(ctx, store.WorkerHandover{
 		WorkerID: w.WorkerID, ProjectID: w.ProjectID, GatewayID: s.gatewayID(), Reported: ids, Handed: s.registry.tasksOf(w),
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	wakeEngines(s.notifyEngine, engines)
-	s.registry.tookOver(w, open)
-	return nil
+	wakeEngines(s.notifyEngine, over.Engines)
+	s.registry.tookOver(w, over.Open)
+	for _, t := range reported {
+		if stillRuns(t) && !slices.Contains(over.Open, t.GetAssignmentId()) && !slices.Contains(over.OwnOpen, t.GetAssignmentId()) {
+			closed = append(closed, t)
+		}
+	}
+	return closed, nil
+}
+
+// stillRuns reports whether the worker says that it has the call and no answer to it.
+func stillRuns(t *workerv1.InFlightTask) bool {
+	if t.GetAssignmentId() == "" || len(t.GetAssignmentId()) > maxRunIDLen || t.GetRunId() == "" || len(t.GetRunId()) > maxRunIDLen {
+		return false
+	}
+	_, ended := inFlightTaskResult(t)
+	return !ended
+}
+
+// stopClosedCalls tells a worker that has just connected to stop the calls it reported that are closed.
+// The answer is the same for a call that does not exist and for one that is not the worker's. It is
+// sent before the send loop starts, so none of them is lost to a full queue.
+func (s *workerService) stopClosedCalls(stream workerv1.WorkerService_StreamTasksServer, w *ConnectedWorker, closed []*workerv1.InFlightTask) {
+	for _, t := range closed {
+		s.registry.dropCarried(w, t.GetAssignmentId())
+		_ = stream.Send(cancelMessage(t.GetRunId(), t.GetAssignmentId(), cancelReasonClosed))
+	}
 }
 
 // gatewayID is the name of this process as a gateway, empty when it delivers for no other process.

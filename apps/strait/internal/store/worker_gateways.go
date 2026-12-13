@@ -82,16 +82,26 @@ type WorkerHandover struct {
 	Reported, Handed []string
 }
 
+// WorkerTakeover is what became of the tasks of a WorkerHandover.
+type WorkerTakeover struct {
+	// Engines have to be woken, because a task they wait for was closed.
+	Engines []string
+	// Open are the reported and handed tasks that engines of other processes still wait for.
+	Open []string
+	// OwnOpen are the reported and handed tasks that are open and were not sent for another process.
+	OwnOpen []string
+}
+
 // TakeOverWorkerTasks settles what earlier streams of the worker left open for engines of other
-// processes. A task that was claimed and is not in Keep went to a stream the worker had left, so it is
-// closed. A task addressed to another gateway that no gateway claimed is declined: that gateway may
+// processes. A task that was claimed and is neither reported nor handed went to a stream the worker had
+// left, so it is closed. A task addressed to another gateway that no gateway claimed is declined: that gateway may
 // have read the row before the worker moved, and finds it closed when it locks it.
 //
 // A reported task that is still open counts as an open task from here on, so the row of the worker no
 // longer counts its slot as carried (ConnectionRegistry.tookOver does the same in memory).
 //
-// It returns the engines to wake and the tasks of the worker that are still open.
-func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (engines, open []string, err error) {
+// It moves nothing that this process sent itself.
+func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (WorkerTakeover, error) {
 	q = q.boundTo(h.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TakeOverWorkerTasks")
 	defer span.End()
@@ -99,6 +109,7 @@ func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (en
 	// Never nil: a comparison with a null array matches no row.
 	handed := append([]string{}, h.Handed...)
 	keep := append(append([]string{}, h.Reported...), h.Handed...)
+	var over WorkerTakeover
 	if err := q.db.QueryRow(ctx, `
 		WITH target AS MATERIALIZED (
 			SELECT l.id
@@ -134,12 +145,15 @@ func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (en
 			WHERE w.id = $1 AND w.project_id = $2 AND w.gateway_id IS NOT DISTINCT FROM NULLIF($3::text, '')
 			  AND known.tasks > 0 AND w.slots_carried > 0
 		)
-		SELECT ARRAY(SELECT DISTINCT engine_id FROM closed), ARRAY(SELECT id FROM kept)`,
+		SELECT ARRAY(SELECT DISTINCT engine_id FROM closed), ARRAY(SELECT id FROM kept),
+		       ARRAY(SELECT t.id::text FROM worker_tasks t
+		             WHERE t.worker_id = $1 AND t.project_id = $2 AND t.engine_id IS NULL
+		               AND t.status IN ('assigned', 'accepted') AND t.id::text = ANY ($4::text[]))`,
 		h.WorkerID, h.ProjectID, h.GatewayID, keep, handed,
-	).Scan(&engines, &open); err != nil {
-		return nil, nil, fmt.Errorf("take over worker tasks: %w", err)
+	).Scan(&over.Engines, &over.Open, &over.OwnOpen); err != nil {
+		return WorkerTakeover{}, fmt.Errorf("take over worker tasks: %w", err)
 	}
-	return engines, open, nil
+	return over, nil
 }
 
 // MarkGatewayDraining takes every worker of a gateway that shuts down out of service: engines choose

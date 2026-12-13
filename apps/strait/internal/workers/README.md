@@ -321,6 +321,10 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   ended first (`keepLateAnswer`). The executor keeps it beside its attempt when the run was canceled or timed
   out, and writes a `worker_result_ignored` event for any other run. The row of such a call goes from `failed`
   back to `result_received`, and is closed again with the answer in it.
+- An answer that is dropped gets an `error` message with `ERROR_CODE_STALE_ASSIGNMENT` (`tellStale`), and a call
+  that a registration reports as running and that is not open gets a `cancel_task` after `connected`
+  (`stopClosedCalls`). Both have one text for every reason, so a worker cannot learn whether a call of another
+  worker or project exists. A new reason to drop an answer has to use them too.
 - A drain never uses `endDelivery` or `lose` of the hand-off: those say that the worker is gone, and a cancel would then
   be finished without telling the worker.
 - The end of a stream waits for a claim pass that is under way (`endStream`). Without that, a task the pass had claimed

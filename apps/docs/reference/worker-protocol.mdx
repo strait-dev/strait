@@ -16,11 +16,13 @@ A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and s
 2. Strait answers with `ack`, whose `id` is the worker ID, then with `connected`, and then starts to send `task_assignment`.
 3. The worker sends `ack` with the run ID, runs the call, and sends `heartbeat` while the stream is open.
 4. The worker sends `task_result` with the `run_id`, `assignment_id`, `attempt` and `claim_generation` of the assignment.
-5. After a lost stream, the worker connects again and reports its calls in `in_flight_tasks`. Strait gives up a call that a gateway had sent and the worker does not report, and the run is retried as its job allows.
+5. After a lost stream, the worker connects again and reports its calls in `in_flight_tasks`. Strait gives up a call that a gateway had sent and the worker does not report, and the run is retried as its job allows. A reported call that is no longer open gets a `cancel_task` right after `connected`.
 
 To stop a worker, send the last results, close your side of the stream, and read until the stream ends. An end with the status `OK` says that Strait has stored every result you sent. With any other status, connect again and report the calls you answered in `in_flight_tasks`. A worker that exits without waiting can lose its last result, and that run is then retried.
 
 `cancel_task` carries the `assignment_id` of the call to stop. Two attempts of one run can be on a worker at the same time, so stop that call only. The `reason` is text for your log.
+
+A result for a call that is not open is dropped: Strait ended the call, gave the run to another attempt, or has an answer already. The stream stays open and the worker gets an `error` message with `ERROR_CODE_STALE_ASSIGNMENT` and the `run_id` and `assignment_id` of the result. This message and the `cancel_task` after a reconnect say the same for a call that does not exist and for one that belongs to another worker. The first late result of a run that has ended is kept for its history and gets no message.
 
 Every API key that cannot connect a worker gets the same answer, `ERROR_CODE_AUTH_FAILED`: an unknown key, a revoked or expired one, and one without the scope. The server log names the reason.
 

@@ -97,6 +97,21 @@ func (r *ConnectionRegistry) answered(projectID, workerID, taskID string) {
 	r.creditLocked(w)
 }
 
+// dropCarried gives back the slot of a call of an earlier stream that the worker is told to stop, as
+// cancel does for one of this stream.
+func (r *ConnectionRegistry) dropCarried(w *ConnectedWorker, taskID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w.carried == 0 || r.byToken[w.regToken] != w {
+		return
+	}
+	w.carried--
+	if w.carried > 0 {
+		w.canceled[taskID] = struct{}{}
+	}
+	r.creditLocked(w)
+}
+
 // releaseLocked ends a task of the stream and reports whether it was one. Caller holds r.mu.
 func (r *ConnectionRegistry) releaseLocked(w *ConnectedWorker, taskID string) bool {
 	runID, ok := w.tasks[taskID]

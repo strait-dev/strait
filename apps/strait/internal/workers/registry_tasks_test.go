@@ -162,6 +162,25 @@ func TestRegistryReconnectSettlesTasks(t *testing.T) {
 		assert.Equal(t, int32(4), freeSlots(r))
 	})
 
+	t.Run("WRK-126 the slot of a carried call that is closed comes back once", func(t *testing.T) {
+		t.Parallel()
+		r := NewConnectionRegistry()
+		s := connectTasks(t, r, 4, 2, 8)
+		r.dropCarried(s.ConnectedWorker, "closed")
+		assert.Equal(t, int32(3), freeSlots(r))
+		r.answered(taskProject, "w1", "closed")
+		assert.Equal(t, int32(3), freeSlots(r), "its late answer frees no second slot")
+		r.answered(taskProject, "w1", "earlier")
+		assert.Equal(t, int32(4), freeSlots(r))
+		r.dropCarried(s.ConnectedWorker, "unknown")
+		assert.Equal(t, int32(4), freeSlots(r))
+
+		replaced := connectTasks(t, r, 4, 2, 8)
+		_ = connectTasks(t, r, 4, 2, 8)
+		r.dropCarried(replaced.ConnectedWorker, "closed")
+		assert.Equal(t, int32(2), freeSlots(r), "a stream that was replaced changes nothing")
+	})
+
 	t.Run("WRK-124 only a task no stream has is given back after a failed claim", func(t *testing.T) {
 		t.Parallel()
 		r := NewConnectionRegistry()

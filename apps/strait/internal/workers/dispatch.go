@@ -613,6 +613,7 @@ const (
 	cancelReasonRunCanceled = "run canceled"
 	cancelReasonTimedOut    = "attempt timed out"
 	cancelReasonStopped     = "context cancelled"
+	cancelReasonClosed      = "call is not open"
 )
 
 // assignmentTimeoutSecs is how long the server waits for this attempt, in the whole seconds the
