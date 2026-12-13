@@ -41,6 +41,7 @@ scenario and round to the next. Figures are medians of the rounds.
 | `capacity.sh`, `compare.sh` | Build the refs, run, and render. |
 | `stack.go`, `runner.go`, `endpoint.go`, `client.go` | Postgres and Redis containers, the server processes, the customer endpoint, the API client. |
 | `topology.go` | Which processes a server is made of, and what an older binary calls their modes. |
+| `machine.go` | The machine the server, Postgres and Redis run on: this one, or another over ssh. |
 | `health.go`, `health-thresholds.json` | The queue health sampler, how a rise is judged, and the limits. |
 | `sequin.go` | A stub of the change data capture service that the pre-v2 baseline needs at start. It reports healthy and returns nothing, so its cost is in neither binary. |
 | `report.go`, `capacity_report.go`, `stats.go` | Results to markdown and JSON. |
@@ -84,6 +85,35 @@ with a later one. Server CPU and memory are the sum of the processes. Each proce
 database pool, and the Postgres of the harness takes 400 connections, so the processes times
 `DB_MAX_CONNS` (50 by default) has to stay under that.
 
+Server CPU is also kept for each mode (`server_cpu_pct_<mode>` in a scenario,
+`server_cpu_pct_of_one_core_by_mode` in a capacity step). `server_box_busy_pct` is how busy the whole
+box was, and `server_box_stolen_pct` how much of it the host gave to other virtual machines.
+
+**Compare shapes or settings of one binary.** Give the binary several labels. `-topology-of
+label:topology` and `-env-of label:KEY=VALUE` then apply to one label, and the labels take turns from
+round to round as binaries do:
+
+```bash
+S=.strait/bench/strait
+.strait/bench/sysbench -bin all=$S -bin split=$S -topology-of split:api=1,engine=1,gateway=1 \
+  -scenarios a-http-open-300,a-http-open-600 -rounds 3 -scale-duration 0.2 -out .strait/bench/shapes
+.strait/bench/sysbench -bin base=$S -bin tick20=$S -env-of tick20:QUEUE_PGQUE_TICK_INTERVAL=20ms \
+  -scenarios z-idle,a-http-fast-50 -rounds 3 -out .strait/bench/ticks
+```
+
+**Run the load from another machine.** By default the generator and the customer endpoint take CPU
+from the server they measure. `-server-host user@address` starts the server, Postgres and Redis on
+that machine over ssh, and the load stays here. The other machine needs:
+
+- the binaries at the same path as here, Docker for that user, and `ssh` without a password;
+- a private address that both sides reach on every port, such as a WireGuard link. Postgres, Redis
+  and the server listen on it with the fixed secrets of the harness, so never give a public address;
+- `tc` and a password-less `sudo` when `-database-delay` is set.
+
+Stage latencies compare the clock of the database with the clock of the generator. The run measures
+the difference between the two and corrects for it, so the round trip between the machines is the
+smallest latency it can tell apart. Results of such a run have `generator_apart`.
+
 **Hold one load for long.** `-loads` replaces the ladder of every rate area and `-scale-duration`
 stretches the 12 second step. This is 30 minutes at 300 triggers a second:
 
@@ -101,7 +131,8 @@ the API (run detail and run list) and the calls of running runs (heartbeat, chec
 once, and report the latency of each with its refused (`<path>_refused`) and failed calls. Use them
 for a change to a connection pool, and repeat them with a database that is not next to the server:
 `-database-delay 3ms` adds that much to every round trip to Postgres (Linux with `tc` and a
-password-less `sudo`). `SYSBENCH_FSYNC=on` makes a commit reach the disk. They run 2,000 runs and
+password-less `sudo`). `SYSBENCH_FSYNC=on` makes a commit reach the disk; check the disk first, because a shared one that
+stalls decides the p99 of every shape. They run 2,000 runs and
 analyze the tables before the measured load: on an empty table Postgres picks plans that read all of
 it, and how long those lived decided the result of a round.
 
@@ -140,7 +171,8 @@ set `SYSBENCH_PG_LOG_DIR=<dir>`: Postgres then logs every statement and the run 
 groups it into transactions by source. A notification wakes every listening backend and each
 commits, which no statement log shows, so compare the transaction total with `commits_per_sec`.
 The `a-http-fast-10`, `-50` and `-500` scenarios are the light and saturated ends of the HTTP run
-rate.
+rate. The `a-http-open-300` to `-1600` scenarios lift the limit of 500 new runs a second on a
+project, so a rate above it measures the server.
 
 ## Read a capacity cell
 
@@ -169,8 +201,10 @@ where the area has a tuned row). The offered load rises one step at a time, each
   10,000 schedules due at once and 1,500 resumed waits all measure refusals.
 - **The event area sends more than once above 1,000 waits:** one request by prefix resolves at most
   1,000 (`sends` in the raw step counts them).
-- **Invalid cell:** an endpoint circuit tripped, so the customer endpoint was the limit. It is not
-  compared.
+- **Invalid cell:** an endpoint circuit tripped, so the customer endpoint was the limit, or a step
+  broke while the host took more than 5 percent of the CPU from the box (`box_stolen_pct`), so a
+  neighbour was. It is not compared. Delete its file and run again with `-resume`, on another box if
+  the host stays busy.
 - **Verdict:** better above +10 percent maximum load, worse below -10 percent, and when the maximums
   match, by start p99 at the common load. The report compares the head column D with A, B and C, on
   the median of the rounds.

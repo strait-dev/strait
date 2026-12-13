@@ -22,12 +22,12 @@ const (
 // minute alongside; the steady schedules' lateness at each boundary
 // is the steady cron figure.
 func schedulesArea() area {
-	loads := []float64{1000, 4000, 10000, 15000, 25000}
+	loads := []float64{1000, 4000, 10000, 25000, 35000}
 	return area{
 		Name: "06-schedules", Title: "Schedules: 10,000 due at once and steady cron", Unit: "schedules due at once",
 		Kind: kindBurst, Steps: loads, Always: 10000,
 		// Creating the jobs of every step takes most of the cell.
-		Timeout: 35 * time.Minute,
+		Timeout: 20 * time.Minute,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			e := c.e
 			project, err := e.newProject(ctx)
@@ -39,8 +39,8 @@ func schedulesArea() area {
 				total += int(n)
 			}
 			// The jobs are created first, so the first boundary is far enough
-			// ahead for the creation to finish.
-			base := time.Now().UTC().Add(90*time.Second + time.Duration(total/60)*time.Second).Truncate(time.Minute).Add(time.Minute)
+			// ahead for the creation to finish: 4 vCPU create about 3,000 jobs a second.
+			base := time.Now().UTC().Add(90*time.Second + time.Duration(total/300)*time.Second).Truncate(time.Minute).Add(time.Minute)
 			specs := make([]jobSpec, 0, total)
 			for i := range steadySchedules {
 				specs = append(specs, jobSpec{Project: project, Name: fmt.Sprintf("cap-steady-%04d", i), EndpointURL: e.endpoint.url(0, "steady"), Cron: "* * * * *"})

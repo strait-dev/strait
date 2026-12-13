@@ -110,8 +110,10 @@ type cost struct {
 	ServerCPUPct   float64 `json:"server_cpu_pct_of_one_core"`
 	PeakConns      int     `json:"peak_connections"`
 	// BoxBusyPct is the share of the CPU of the server's machine that was used, by anything on it, and
-	// ServerCPUPctOf is ServerCPUPct by the mode of the process.
+	// BoxStolenPct the share its host gave to other virtual machines. ServerCPUPctOf is ServerCPUPct by
+	// the mode of the process.
 	BoxBusyPct     float64            `json:"box_busy_pct,omitempty"`
+	BoxStolenPct   float64            `json:"box_stolen_pct,omitempty"`
 	ServerCPUPctOf map[string]float64 `json:"server_cpu_pct_of_one_core_by_mode,omitempty"`
 }
 
@@ -207,6 +209,13 @@ func (s *stepOut) judge(a area) {
 	s.Held = len(why) == 0
 	s.Why = strings.Join(why, "; ")
 }
+
+// maxStolenPct is the share of the CPU a host may take from a step that breaks. Above it the step says
+// what the host had left and not what the server can do. A step that held anyway still counts.
+const maxStolenPct = 5
+
+// robbed reports whether the step broke while the host took CPU from the machine of the server.
+func (s *stepOut) robbed() bool { return !s.Held && s.Cost.BoxStolenPct > maxStolenPct }
 
 // judgeHealth judges the queue health of a step that held. A burst is a backlog on
 // purpose, whose runs wait by design: its objective is the time the whole batch
@@ -307,6 +316,7 @@ func (c *cell) window(ctx context.Context) (end func(units int) cost, err error)
 		}
 		return cost{
 			BoxBusyPct:     res.Values[boxBusyValue],
+			BoxStolenPct:   res.Values[boxStolenValue],
 			ServerCPUPctOf: byMode,
 			Units:          units,
 			Statements:     res.StatementsPerRun,
@@ -433,6 +443,8 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 		out.judgeHealth(a, sc.Health)
 		if n > 0 {
 			cr.Invalid = fmt.Sprintf("%d endpoint circuits were open after step %g", n, load)
+		} else if out.robbed() {
+			cr.Invalid = fmt.Sprintf("the host took %.0f%% of the CPU at step %g, which did not hold", out.Cost.BoxStolenPct, load)
 		}
 		cr.Steps = append(cr.Steps, out)
 		log.Printf("capacity: %s on %s (%s, round %d) step %g: held=%v %s", a.Name, bin.Label, config, round, load, out.Held, out.Why)

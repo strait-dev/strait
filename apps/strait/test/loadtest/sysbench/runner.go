@@ -246,10 +246,12 @@ func (e *env) begin(ctx context.Context) error {
 	return nil
 }
 
-// boxBusyValue is the value that says how busy the machine of the server was, and serverCPUValue with
-// a mode is the one for the processes of that mode, in percent of one core.
+// boxBusyValue is the value that says how busy the machine of the server was, boxStolenValue how much of
+// it the host gave to other machines, and serverCPUValue with a mode is the one for the processes of
+// that mode, in percent of one core.
 const (
 	boxBusyValue   = "server_box_busy_pct"
+	boxStolenValue = "server_box_stolen_pct"
 	serverCPUValue = "server_cpu_pct_"
 )
 
@@ -276,7 +278,9 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 		serverCPU += used
 		res.value(serverCPUValue+role, 100*used.Seconds()/wall.Seconds())
 	}
-	res.value(boxBusyValue, serverMachine.cpu().busyPct(e.beginBox))
+	box := serverMachine.cpu()
+	res.value(boxBusyValue, box.busyPct(e.beginBox))
+	res.value(boxStolenValue, box.stolenPct(e.beginBox))
 	pgCPU := snap.PostgresCPU - e.beginSnap.PostgresCPU
 	harnessCPU := selfCPU() - e.beginSelf
 	if e.diagSession != nil {

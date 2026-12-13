@@ -50,11 +50,36 @@ func TestCPUReading(t *testing.T) {
 	t.Parallel()
 
 	first := parseCPULine("cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1 1 1 1 1 1 1 1 1 1\n")
-	second := parseCPULine("cpu  160 0 70 810 60 0 0 0 0 0\n")
+	second := parseCPULine("cpu  150 0 70 810 60 0 0 10 0 0\n")
 
-	assert.InDelta(t, 80, second.busyPct(first), 0.001, "80 of the 100 ticks between them were neither idle nor waiting for a disk")
+	assert.InDelta(t, 70, second.busyPct(first), 0.001, "70 of the 100 ticks between them were not idle, waiting for a disk or taken by the host")
+	assert.InDelta(t, 10, second.stolenPct(first), 0.001)
 	assert.Zero(t, second.busyPct(second))
+	assert.Zero(t, second.stolenPct(second))
 	assert.Equal(t, cpuReading{}, parseCPULine(""), "a machine that cannot be read is not busy")
+}
+
+func TestRobbedStep(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		held   bool
+		stolen float64
+		robbed bool
+	}{
+		{name: "a step that broke while the host took CPU", stolen: 30, robbed: true},
+		{name: "a step that held although the host took CPU", held: true, stolen: 30},
+		{name: "a step that broke on a quiet host", stolen: 1},
+	} {
+		t.Run("LOAD-039 "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			step := stepOut{Held: tt.held, Cost: cost{BoxStolenPct: tt.stolen}}
+
+			assert.Equal(t, tt.robbed, step.robbed())
+		})
+	}
 }
 
 func TestParseProcessCounters(t *testing.T) {

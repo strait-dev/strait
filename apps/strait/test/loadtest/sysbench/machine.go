@@ -121,9 +121,10 @@ func (m machine) freePort() (int, error) {
 	return freePort()
 }
 
-// cpuReading is the time the CPUs of a machine have spent, since it started.
+// cpuReading is the time the CPUs of a machine have spent, since it started. stolen is the time the
+// host gave to other virtual machines while this one had work to do.
 type cpuReading struct {
-	busy, total float64
+	busy, stolen, total float64
 }
 
 // cpu reads how busy the machine is, with whatever runs on it.
@@ -143,7 +144,11 @@ func parseCPULine(stat string) cpuReading {
 			return cpuReading{}
 		}
 		r.total += ticks
-		if i != 3 && i != 4 {
+		switch i {
+		case 3, 4:
+		case 7:
+			r.stolen += ticks
+		default:
 			r.busy += ticks
 		}
 	}
@@ -156,6 +161,14 @@ func (r cpuReading) busyPct(since cpuReading) float64 {
 		return 0
 	}
 	return 100 * (r.busy - since.busy) / (r.total - since.total)
+}
+
+// stolenPct is the share the host took between two readings.
+func (r cpuReading) stolenPct(since cpuReading) float64 {
+	if r.total <= since.total {
+		return 0
+	}
+	return 100 * (r.stolen - since.stolen) / (r.total - since.total)
 }
 
 // clockOffset is how far the clock of the database is ahead of this machine's, from the quickest of
