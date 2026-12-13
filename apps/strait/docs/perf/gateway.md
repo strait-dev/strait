@@ -121,9 +121,39 @@ learn which workers it renewed. Postgres expected 1 row from that update and pic
 cost grew with the square of the batch: 13.8 million pairs for 3,716 workers, and 4.7 s for the longest
 write. It now groups the two lists instead of joining them, and a write of 3,068 workers takes 59 ms.
 
-**The choice of a worker, at 631d37776.** The engine reads every live worker of the queue for each batch
-of runs and counts the open tasks of each. With 10,000 workers on one queue the two statements that do
-it take 48 ms each, 12 times a second: 0.6 cores of Postgres.
+**The choice of a worker, until 537c85063.** The engine read every live worker of the queue for each batch
+of runs, and every live worker again for the queues it claims from, with a count of the open tasks of each.
+With 10,000 workers on one queue that was 0.6 to 1.0 cores of Postgres. It now keeps the fleet in memory,
+reads it once a second and confirms the workers it chose by key
+([how](../../internal/workers/README.md#the-choice-of-a-worker)). Both revisions in `split` mode with `fsync`
+on, 200 runs a second and a hold of 2 minutes, two runs each:
+
+| | 10,000 workers, before | 10,000, after | 200 workers, before | 200, after |
+|---|---:|---:|---:|---:|
+| Postgres cores of the choice | 0.87, 0.99 | 0.03, 0.05 | 0.012, 0.025 | 0.003 to 0.006 |
+| Reads of the workers, calls and mean | 954 of 109 ms, 835 of 143 ms | 119 of 23 ms, 113 of 42 ms | 1,676 of 0.8 ms, 1,543 of 2.0 ms | 581 of 0.7 ms, 580 of 0.6 ms |
+| Confirmations, calls and mean | | 11,714 of 0.09 ms, 13,904 of 0.12 ms | | below the 25 longest statements |
+| All of Postgres, cores | 1.6, 1.6 | 1.1, 1.3 | 1.0, 1.4 | 1.0, 0.9 |
+| Dispatch p99 | 134, 169 ms | 23, 56 ms | 28, 89 ms | 22, 15 ms |
+| Queued to claimed p99 | 28, 54 s | 0.4, 0.7 s | 0.3, 0.8 s | 0.2, 0.1 s |
+| Triggers refused, of 24,000 | 329, 2,670 | 0, 6 | 0, 27 | 0, 0 |
+| Verdict | fail: triggers, queue health | pass | pass | pass |
+
+The boxes differed from each other and were slower than the one of the table above: the liveness write took 180
+to 390 ms instead of 59 ms. So compare the columns of this table only, and by the sizes of the steps. In the
+first pair the choice took 0.87 and 0.03 cores.
+
+`EXPLAIN (ANALYZE, BUFFERS)` of the same statements on 10,000 workers of 8 slots and 200,000 finished tasks, with
+nothing else running:
+
+| Open tasks | Workers of a queue, before | Queues to claim from, before | The fleet, now | 60 confirmations, now |
+|---|---:|---:|---:|---:|
+| 176, nearly all idle | 11 ms | 18 ms | 2 ms | 0.3 ms |
+| 76,000, 95% of the slots | 80 ms | 127 ms | 39 ms | 1.5 ms |
+| 80,000, full | 100 ms | 126 ms | 36 ms | 1.0 ms |
+
+A reading of a full fleet uses three processes of Postgres for a part of its time. At one reading a second it
+stays below 0.1 cores for each engine.
 
 **A connect storm.** 10,000 workers that connect within 1 s are all in after 6 s, but the gateway refuses
 them 11,000 to 18,000 times first. Each connect checks its stream limit in Redis. The wait for one of the
