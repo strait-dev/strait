@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
+	"strait/internal/crypto"
 	"strait/internal/domain"
 )
 
@@ -572,4 +573,17 @@ func FuzzParseSSEToken(f *testing.F) {
 		// Should never panic.
 		srv.parseSSEToken(token)
 	})
+}
+
+// WRK-013: the tokens of the worker plane are signed with the same key. None of
+// them opens an SSE stream.
+func TestParseSSEToken_RefusesAConnectionToken(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
+	now := time.Now()
+	token, err := crypto.SignConnectionToken(srv.config.JWTSigningKey,
+		crypto.ConnectionTokenClaims{ProjectID: "proj-1", WorkerID: "worker-1", APIKeyID: "key-1"}, now, now.Add(time.Minute))
+	require.NoError(t, err)
+
+	assert.Nil(t, srv.parseSSEToken(token))
 }
