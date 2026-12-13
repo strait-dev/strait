@@ -674,7 +674,7 @@ func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, t
 	if d.queries == nil || taskID == "" {
 		return
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTaskTimeout)
 	defer cancel()
 	if err := d.queries.UpdateWorkerTaskStatus(cleanupCtx, taskID, domain.WorkerTaskStatusFailed); err != nil {
 		slog.Warn("worker dispatch: mark aborted task failed",
@@ -688,7 +688,7 @@ func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, t
 // withdrawUnsentTask closes the task of an assignment its stream will not send. It reports false when
 // the task is still open, or was closed by someone who has moved the run.
 func (d *WorkerDispatcher) withdrawUnsentTask(ctx context.Context, run *domain.JobRun, taskID string) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTaskTimeout)
 	defer cancel()
 	scope, err := store.NewProjectScope(run.ProjectID)
 	closed := false
@@ -739,9 +739,11 @@ type callWithdrawer interface {
 }
 
 func withdrawCall(ctx context.Context, queries callWithdrawer, run *domain.JobRun) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTaskTimeout)
+	defer cancel()
 	scope, err := store.NewProjectScope(run.ProjectID)
 	if err == nil {
-		err = queries.WithdrawCall(context.WithoutCancel(ctx), scope, run.ID, run.ClaimGeneration, store.CallWorker)
+		err = queries.WithdrawCall(ctx, scope, run.ID, run.ClaimGeneration, store.CallWorker)
 	}
 	if err != nil {
 		slog.Warn("worker dispatch: failed to withdraw a call that was not sent", "run_id", run.ID, fieldError, err)

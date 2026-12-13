@@ -52,10 +52,15 @@ func AuditDatabaseAway(err error) bool {
 }
 
 // AuditWriteUnanswered reports whether a write failed without the database
-// refusing it: the database is away, or the write ran out of time or was canceled.
+// refusing it: the database is away, or the write ran out of time or was canceled. The server's own
+// timeouts count too: the lock timeout ends the wait for a chain that another writer holds.
 func AuditWriteUnanswered(err error) bool {
-	return AuditDatabaseAway(err) || pgconn.Timeout(err) ||
-		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	if AuditDatabaseAway(err) || pgconn.Timeout(err) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	err = ClassifyDBError(err)
+	return errors.Is(err, ErrLockTimeout) || errors.Is(err, ErrStatementTimeout)
 }
 
 // WaitAuditRetry waits before the next try after the given number of earlier

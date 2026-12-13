@@ -126,6 +126,8 @@ func TestAuditGroup_EventsOutliveAnOutage(t *testing.T) {
 		{name: "a pool with no connection to give", away: fmt.Errorf("begin: %w", store.ErrPoolTimeout)},
 		{name: "a starting server", away: &pgconn.PgError{Code: "57P03"}},
 		{name: "a read-only server", away: &pgconn.PgError{Code: "25006"}},
+		{name: "a chain that another writer holds", away: &pgconn.PgError{Code: "55P03", Message: "canceling statement due to lock timeout"}},
+		{name: "a statement that runs too long", away: &pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"}},
 		{name: "a server that does not answer", away: fmt.Errorf("insert: %w", context.DeadlineExceeded)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
