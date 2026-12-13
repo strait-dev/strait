@@ -152,3 +152,29 @@ func TestDB039_TransactionHolderDoesNotWaitOnAnotherSetupOfItsRoute(t *testing.T
 	require.NoError(t, tx.Rollback(ctx))
 	require.NoError(t, <-outside)
 }
+
+// A process that restarted has no route set up, and its repair of a run whose ready event was never
+// sent is the first to need one. With no connection besides its own it has to set the route up
+// between two transactions.
+func TestReconcileReadyRunsOnANewRouteWithOneConnection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	httpJob := mustCreateJob(t, ctx, mustStore(t), newID())
+	onWorker := workerJob(t, ctx, mustCreateJob(t, ctx, mustStore(t), newID()))
+	for _, job := range []*domain.Job{httpJob, onWorker} {
+		require.NoError(t, queue.NewPostgresRunWriter(testDB.Pool).Enqueue(ctx, &domain.JobRun{
+			ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, ExecutionMode: job.ExecutionMode, QueueName: job.Queue,
+		}))
+	}
+	q, _ := oneConnectionQueue(t, ctx)
+
+	t.Run("DUR-060 the reconciler sets up the routes of the runs it re-sends without a second connection", func(t *testing.T) {
+		repaired, err := q.ReconcileReadyRuns(ctx, 100)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, repaired)
+		var events int
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM strait_pgque_ready_events`).Scan(&events))
+		assert.Equal(t, 2, events)
+	})
+}
