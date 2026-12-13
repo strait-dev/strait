@@ -178,7 +178,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 			"new_key_id":       newKey.ID,
 			"grace_expires_at": graceExpiresAt,
 		})
-		_ = rotateStore.AppendAuditEvents(ctx, &domain.AuditEvent{
+		if err := rotateStore.AppendAuditEvents(ctx, &domain.AuditEvent{
 			ProjectID:    oldKey.ProjectID,
 			ActorID:      "system",
 			ActorType:    "system",
@@ -186,7 +186,9 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 			ResourceType: "api_key",
 			ResourceID:   oldKey.ID,
 			Details:      details,
-		})
+		}); err != nil {
+			r.logger.Error("failed to write the audit event of an auto-rotated api key", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", err)
+		}
 	}
 }
 

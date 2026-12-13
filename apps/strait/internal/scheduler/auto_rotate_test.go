@@ -1,8 +1,11 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -676,4 +679,35 @@ func TestAutoRotateAPIKeys_MarksOldKeyOnlyAfterWebhookDelivery(t *testing.T) {
 	r.autoRotateAPIKeys(context.Background())
 	require.EqualValues(t, 1,
 		marked.Load())
+}
+
+// A rotation whose audit event is not stored has happened, so it must not pass in silence.
+func TestAutoRotateAPIKeys_LogsALostAuditEvent(t *testing.T) {
+	t.Parallel()
+
+	webhookServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer webhookServer.Close()
+	rotationDays := 30
+	logs := &bytes.Buffer{}
+	revoked := false
+	r := newSignedAutoRotateReaper(&mockAutoRotateStore{
+		listDueRotationFn: func(context.Context) ([]domain.APIKey, error) {
+			return []domain.APIKey{{
+				ID: "old-key-1", ProjectID: "proj-1", Name: "My Key", RotationIntervalDays: &rotationDays,
+				RotationWebhookURL: webhookServer.URL, RotationWebhookSecret: rotationWebhookSecretForTest(),
+			}}, nil
+		},
+		createAPIKeyFn: func(_ context.Context, key *domain.APIKey) error {
+			key.ID = "new-key-1"
+			return nil
+		},
+		revokeAPIKeyFn:     func(context.Context, string) error { revoked = true; return nil },
+		createAuditEventFn: func(context.Context, *domain.AuditEvent) error { return errors.New("the record is away") },
+	})
+	r.rotationWebhookClient = webhookServer.Client()
+	r.logger = slog.New(slog.NewJSONHandler(logs, nil))
+	r.autoRotateAPIKeys(t.Context())
+
+	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"failed to write the audit event of an auto-rotated api key","key_id":"old-key-1","new_key_id":"new-key-1","error":"the record is away"`)
+	assert.False(t, revoked, "the replacement was delivered and stays valid")
 }

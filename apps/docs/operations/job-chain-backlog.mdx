@@ -30,7 +30,7 @@ Every node reports the same backlog, so read the maximum across nodes.
 Check:
 
 - an `engine` or `all` mode process is running
-- the logs for `maintenance loop started` with `name=chain_relay`, and for `chain relay pass failed`
+- the logs for `scheduler job started` and `scheduler job failed` with `job=chain_relay`
 - `strait_scheduler_chain_relay_runs_total{outcome="retried"}` rising: starts are failing, and the log line `chain relay could not start a chain` names the error
 - database saturation, because the relay claims rows and starts chains with ordinary statements
 
