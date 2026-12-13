@@ -90,6 +90,10 @@ func (f *fakeWorkerDispatchQueries) UpdateWorkerTaskStatus(_ context.Context, ta
 	return nil
 }
 
+func (f *fakeWorkerDispatchQueries) CloseUnansweredWorkerTask(ctx context.Context, _ store.ProjectScope, taskID string) error {
+	return f.UpdateWorkerTaskStatus(ctx, taskID, domain.WorkerTaskStatusFailed)
+}
+
 func (f *fakeWorkerDispatchQueries) snapshotTasks() []*domain.WorkerTask {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1022,24 +1026,24 @@ func TestWorkerDispatch_SendCancel_NilChannel_WRK094(t *testing.T) {
 	d.sendCancel(nil, cancelMessage("run-nil", "task-nil", cancelReasonStopped)) // must not panic
 }
 
-func TestWorkerDispatch_MarkTaskFailedAfterAbort_NilQueriesSafe(t *testing.T) {
+func TestWorkerDispatch_CloseUnansweredTask_NilQueriesSafe(t *testing.T) {
 	t.Parallel()
 
 	d := &WorkerDispatcher{}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	d.markWorkerTaskFailedAfterAbort(ctx, "task-1", "run-1")
+	d.closeUnansweredTask(ctx, &domain.JobRun{ID: "run-1", ProjectID: "project-1"}, "task-1")
 }
 
-func TestWorkerDispatch_MarkTaskHelpers_EmptyTaskIDSafe(t *testing.T) {
+func TestWorkerDispatch_CloseUnansweredTask_EmptyTaskIDSafe(t *testing.T) {
 	t.Parallel()
 
 	d := &WorkerDispatcher{queries: &store.Queries{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	d.markWorkerTaskFailedAfterAbort(ctx, "", "run-1")
+	d.closeUnansweredTask(ctx, &domain.JobRun{ID: "run-1", ProjectID: "project-1"}, "")
 }
 
 func TestWorkerDispatcher_CompleteWorkerTask_NilSafeInputs(t *testing.T) {

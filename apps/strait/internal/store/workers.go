@@ -436,6 +436,24 @@ func (q *Queries) UpdateWorkerTaskStatus(ctx context.Context, taskID string, sta
 	return nil
 }
 
+// CloseUnansweredWorkerTask closes a task whose dispatch stopped waiting. A task with a stored answer is
+// left as it is, because the sweep of late answers looks for its status (specs/stoppedcalls).
+func (q *Queries) CloseUnansweredWorkerTask(ctx context.Context, scope ProjectScope, taskID string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CloseUnansweredWorkerTask")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("close unanswered worker task: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `
+		UPDATE worker_tasks SET status = 'failed', finished_at = now()
+		WHERE id = $1 AND project_id = $2 AND status IN ('assigned', 'accepted')`, taskID, projectID); err != nil {
+		return fmt.Errorf("close unanswered worker task: %w", err)
+	}
+	return nil
+}
+
 // AcknowledgeWorkerTask records that a worker took the task it was assigned for a
 // run. It is one conditional update, so a task that moved on while the
 // acknowledgement was on its way (its result arrived, or the dispatch gave up on

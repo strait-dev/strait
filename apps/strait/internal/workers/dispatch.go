@@ -61,6 +61,7 @@ type workerDispatchQueries interface {
 	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
 	WithdrawUnsentTask(ctx context.Context, scope store.ProjectScope, taskID string) (bool, error)
 	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
+	CloseUnansweredWorkerTask(ctx context.Context, scope store.ProjectScope, taskID string) error
 }
 
 // ResultChannelRegistry manages per-run result channels shared between the
@@ -372,7 +373,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		}
 		// The row may have been written before the statement failed. The run keeps its attempt, so a row
 		// that stays open would count for the next claim of it.
-		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.closeUnansweredTask(ctx, run, task.ID)
 		d.withdrawCall(ctx, run)
 		if ctx.Err() == nil {
 			err = fmt.Errorf("%w: %w", ErrCallNotSent, err)
@@ -387,7 +388,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	// worker authenticated to a different project is dropped on the floor.
 	resultCh, registered := d.resultChannels.TryRegister(run.ID, run.ProjectID, workerID, task.ID, task.Attempt)
 	if !registered {
-		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.closeUnansweredTask(ctx, run, task.ID)
 		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 		trace.Result = "result_channel_duplicate"
 		return nil, ErrResultChannelAlreadyRegistered
@@ -407,7 +408,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		return &workertask.Result{AssignmentID: task.ID, Status: workertask.StatusRefused, Error: err.Error()}, nil
 	}
 	if err != nil {
-		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.closeUnansweredTask(ctx, run, task.ID)
 		d.withdrawCall(ctx, run)
 		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 		return nil, err
@@ -422,7 +423,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	case sendCh <- msg:
 		trace.Result = "assignment_queued"
 	case <-ctx.Done():
-		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.closeUnansweredTask(ctx, run, task.ID)
 		d.withdrawCall(ctx, run)
 		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 		trace.Result = "send_cancelled"
@@ -514,7 +515,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			// as unassigned. A cancel that cannot be queued closes the stream, so
 			// the worker reconnects and reconciles instead of running a canceled
 			// run to completion.
-			d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+			d.closeUnansweredTask(ctx, run, task.ID)
 			// The worker may have connected again since it was sent the call. A stream that registers after
 			// the task is closed is told when it is settled.
 			currentCh, token := d.registry.currentStream(run.ProjectID, workerID)
@@ -680,18 +681,21 @@ func (d *WorkerDispatcher) recordTask(ctx context.Context, task *domain.WorkerTa
 	return d.queries.CreateWorkerTask(ctx, task)
 }
 
-func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, taskID, runID string) {
+// closeUnansweredTask closes the task of a dispatch that stops waiting. An answer that was stored since
+// the dispatch looked stays, for the sweep to find when nobody applies it.
+func (d *WorkerDispatcher) closeUnansweredTask(ctx context.Context, run *domain.JobRun, taskID string) {
 	if d.queries == nil || taskID == "" {
 		return
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTaskTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTaskTimeout)
 	defer cancel()
-	if err := d.queries.UpdateWorkerTaskStatus(cleanupCtx, taskID, domain.WorkerTaskStatusFailed); err != nil {
-		slog.Warn("worker dispatch: mark aborted task failed",
-			"task_id", taskID,
-			"run_id", runID,
-			fieldError, err,
-		)
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err == nil {
+		err = d.queries.CloseUnansweredWorkerTask(ctx, scope, taskID)
+	}
+	if err != nil {
+		slog.Warn("worker dispatch: the task of a call nobody waits for is not closed",
+			"task_id", taskID, "run_id", run.ID, fieldError, err)
 	}
 }
 

@@ -310,7 +310,7 @@ func TestIntegration_WorkerPlane_CancelIgnoredByWorker(t *testing.T) {
 		require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCanceled,
 			map[string]any{"finished_at": time.Now()}))
 		d := &WorkerDispatcher{queries: q}
-		d.markWorkerTaskFailedAfterAbort(ctx, taskID, runID)
+		d.closeUnansweredTask(ctx, &domain.JobRun{ID: runID, ProjectID: projectID}, taskID)
 
 		// The worker ignores the cancel, finishes, and reports success.
 		require.NoError(t, svc.handleTaskResult(ctx, workerID, projectID, &workerv1.TaskResult{
