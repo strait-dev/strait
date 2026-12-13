@@ -53,7 +53,7 @@ func sweepKillPoints(ctx context.Context, t *testing.T, s *Stack) map[string]str
 	gate := s.NewGate()
 	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "kill-sweep"}, JobOptions{EndpointURL: gate.URL()})
 	require.NoError(t, err)
-	api, victim, other := s.Process("api"), s.Process("worker-1"), s.Process("worker-2")
+	api, victim, other := s.Process("api"), s.Process("engine-1"), s.Process("engine-2")
 
 	accepted := make(map[string]string)
 	triggers := 0

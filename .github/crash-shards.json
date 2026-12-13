@@ -84,5 +84,11 @@
     "kills": "20",
     "go_test_timeout": "230m",
     "seconds": 146
+  },
+  {
+    "name": "modes",
+    "job": 4,
+    "run": "^TestMode(Smoke|Drain)$",
+    "seconds": 70
   }
 ]

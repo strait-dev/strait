@@ -28,7 +28,7 @@ func TestScheduleLeaderKilledMidBatch(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Endpoint: EndpointConfig{Dedupe: true}})
-	leader, standby := s.Process("worker-1"), s.Process("worker-2")
+	leader, standby := s.Process("engine-1"), s.Process("engine-2")
 
 	jobIDs := make([]string, jobs)
 	for i := range jobIDs {

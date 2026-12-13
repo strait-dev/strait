@@ -19,7 +19,7 @@ import (
 func TestGatewayLostWorkerKeepsKey(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(6*time.Minute))
 	defer cancel()
-	g := startGatewayStack(ctx, t, 1)
+	g := startGatewayStack(ctx, t, GatewayProcesses, 1)
 
 	lost := g.worker(ctx, t, "lost", g.addrs, func(c *WorkerClientConfig) { c.NoReconnect = true })
 	lost.Hold()

@@ -93,10 +93,10 @@ func startTwoWorkers(t *testing.T) (s *Stack, first, second *Process) {
 	t.Helper()
 	s = Start(t, Config{Processes: []ProcessSpec{
 		{Name: "api", Mode: ModeAPI},
-		{Name: "worker-1", Mode: ModeWorker},
-		{Name: "worker-2", Mode: ModeWorker},
+		{Name: "engine-1", Mode: ModeEngine},
+		{Name: "engine-2", Mode: ModeEngine},
 	}})
-	first, second = s.Process("worker-1"), s.Process("worker-2")
+	first, second = s.Process("engine-1"), s.Process("engine-2")
 	return s, first, second
 }
 

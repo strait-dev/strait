@@ -71,7 +71,7 @@ func TestScheduleMissedDuringOutage(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Endpoint: EndpointConfig{Dedupe: true}})
-	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	workers := []*Process{s.Process("engine-1"), s.Process("engine-2")}
 
 	// Create the schedule early in a minute, so the workers die before its
 	// first fire time.

@@ -20,7 +20,7 @@ import (
 func TestLostWorkerRunEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
-	g := startGatewayStack(ctx, t, 2)
+	g := startGatewayStack(ctx, t, GatewayProcesses, 2)
 
 	type ended struct {
 		state   domain.RunStateName

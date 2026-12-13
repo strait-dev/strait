@@ -19,7 +19,7 @@ import (
 // the pull request count of DUR-Q4. A phase exit sets 1,000.
 const defaultPullRequestKills = 100
 
-// mixWorkerSpec arms every kill point in the worker processes of the kill mixes
+// mixWorkerSpec arms every kill point in the engine processes of the kill mixes
 // at 1 %, and the two retry points at 10 %: only the one call in ten that
 // fails reaches them. Which points the random kills hit is chance; that each
 // one fires is proven by sweepKillPoints.
@@ -35,7 +35,7 @@ const mixWorkerSpec = "*=0.01," +
 const mixAPISpec = string(crashpoint.QueueBeforeEnqueueCommit) + "=0.01"
 
 // TestP0BarJobKills runs the P0 pass bar for job runs: hard kills of the API
-// and worker processes, once at every kill point of the run path and then at
+// and engine processes, once at every kill point of the run path and then at
 // kill points and random times, under a steady trigger load. The endpoint honors the key and fails one call
 // in ten, so the retry path is in the mix.
 func TestP0BarJobKills(t *testing.T) {
@@ -47,8 +47,8 @@ func TestP0BarJobKills(t *testing.T) {
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI, Env: map[string]string{crashpoint.EnvVar: mixAPISpec}},
-			{Name: "worker-1", Mode: ModeWorker, Env: workerArmed},
-			{Name: "worker-2", Mode: ModeWorker, Env: workerArmed},
+			{Name: "engine-1", Mode: ModeEngine, Env: workerArmed},
+			{Name: "engine-2", Mode: ModeEngine, Env: workerArmed},
 		},
 		Endpoint: EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})

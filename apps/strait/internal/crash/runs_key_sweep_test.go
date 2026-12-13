@@ -58,7 +58,7 @@ func TestJobRunsSweptWhileRetrying(t *testing.T) {
 		VALUES ($1, 1, now() - interval '8 days')`, orphan)
 	require.NoError(t, err)
 
-	require.NoError(t, KillAll(ctx, []*Process{s.Process("worker-1"), s.Process("worker-2")}))
+	require.NoError(t, KillAll(ctx, []*Process{s.Process("engine-1"), s.Process("engine-2")}))
 	require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM runs WHERE id = ANY($1::uuid[])`, []string{recent, old}))
 	require.NoError(t, sweepWaitGone(ctx, s,
 		`SELECT count(*) FROM strait_pgque_ready_events WHERE run_id = ANY($1::uuid[])`, []string{old, orphan}))

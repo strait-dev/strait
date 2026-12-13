@@ -117,7 +117,7 @@ func TestKillMidCompletionBatch(t *testing.T) {
 				s.ProjectID(), webhooks.URL).Scan(&subscriptionID))
 			jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "completion-batch"}, JobOptions{EndpointURL: gate.URL()})
 			require.NoError(t, err)
-			owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+			owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 
 			require.NoError(t, survivor.Pause())
 			gate.Hold()
@@ -130,7 +130,7 @@ func TestKillMidCompletionBatch(t *testing.T) {
 				wctx, wcancel := context.WithTimeout(ctx, time.Minute)
 				defer wcancel()
 				require.NoError(t, waitExit(wctx, owner))
-				require.True(t, owner.SelfKilled(), "worker-1 exited without its kill point")
+				require.True(t, owner.SelfKilled(), "engine-1 exited without its kill point")
 				require.Positive(t, owner.CrashpointHits()[tc.point], "kill point %s did not fire", tc.point)
 			} else {
 				release := holdRunRow(ctx, t, s, lo.Values(accepted)[0])
@@ -209,7 +209,7 @@ func TestKillMidStaleBatch(t *testing.T) {
 			gate := s.NewGate()
 			jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "stale-batch"}, JobOptions{EndpointURL: gate.URL()})
 			require.NoError(t, err)
-			holder, reaper := s.Process("worker-1"), s.Process("worker-2")
+			holder, reaper := s.Process("engine-1"), s.Process("engine-2")
 
 			require.NoError(t, s.PauseOutsideReaperCycle(ctx, reaper))
 			gate.Hold()
@@ -289,7 +289,7 @@ func TestKillMidDeadLetterTrim(t *testing.T) {
 			gate := s.NewGate()
 			jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "dead-letter-trim", MaxAttempts: 1}, JobOptions{EndpointURL: gate.URL()})
 			require.NoError(t, err)
-			holder, reaper := s.Process("worker-1"), s.Process("worker-2")
+			holder, reaper := s.Process("engine-1"), s.Process("engine-2")
 			require.NoError(t, s.PauseOutsideReaperCycle(ctx, reaper))
 
 			visible := func() (letters int) {

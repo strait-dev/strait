@@ -45,7 +45,7 @@ func TestEventPrefixSendKilledMidBatch(t *testing.T) {
 	const waits = 40
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
-	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "worker-1", Mode: ModeWorker}}})
+	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}}})
 	api := s.Process("api")
 	point := crashpoint.WorkflowAfterEventsReceived
 

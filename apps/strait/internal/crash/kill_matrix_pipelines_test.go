@@ -27,7 +27,7 @@ const failoverBound = 45 * time.Second
 const staleThreshold = 4 * time.Second
 
 // pipelineMatrix is one stack for a pipeline kill matrix row: an API process,
-// two worker processes, and a pipeline with a branch and an approval step
+// two engine processes, and a pipeline with a branch and an approval step
 // whose job steps call the stack's endpoint through a call tap.
 type pipelineMatrix struct {
 	s    *Stack
@@ -41,14 +41,14 @@ func startPipelineMatrix(ctx context.Context, t *testing.T, cfg Config) pipeline
 	t.Helper()
 	cfg.Processes = []ProcessSpec{
 		{Name: "api", Mode: ModeAPI},
-		{Name: "worker-1", Mode: ModeWorker},
-		{Name: "worker-2", Mode: ModeWorker},
+		{Name: "engine-1", Mode: ModeEngine},
+		{Name: "engine-2", Mode: ModeEngine},
 	}
 	s := Start(t, cfg)
 	tap := s.NewCallTap()
 	pipe, err := s.CreatePipeline(ctx, PipelineSpec{Name: "matrix", Approval: true, EndpointURL: tap.URL()})
 	require.NoError(t, err)
-	return pipelineMatrix{s: s, tap: tap, pipe: pipe, w1: s.Process("worker-1"), w2: s.Process("worker-2")}
+	return pipelineMatrix{s: s, tap: tap, pipe: pipe, w1: s.Process("engine-1"), w2: s.Process("engine-2")}
 }
 
 // trigger returns a queue function that triggers one pipeline run.
@@ -84,17 +84,17 @@ func (m pipelineMatrix) approval(ctx context.Context, t *testing.T, runID string
 	}
 }
 
-// pauseWorker2 pauses worker-2 so worker-1 claims whatever is queued next.
-// The returned function resumes worker-2, the surviving engine process.
-func (m pipelineMatrix) pauseWorker2(t *testing.T) func() {
+// pauseEngine2 pauses engine-2 so engine-1 claims whatever is queued next.
+// The returned function resumes engine-2, the surviving engine process.
+func (m pipelineMatrix) pauseEngine2(t *testing.T) func() {
 	t.Helper()
 	require.NoError(t, m.w2.Pause())
 	return func() { require.NoError(t, m.w2.Resume()) }
 }
 
-// armWorker1 restarts worker-1 with one kill point armed at probability 1,
+// armEngine1 restarts engine-1 with one kill point armed at probability 1,
 // for this incarnation only.
-func (m pipelineMatrix) armWorker1(ctx context.Context, t *testing.T, point crashpoint.Point) {
+func (m pipelineMatrix) armEngine1(ctx context.Context, t *testing.T, point crashpoint.Point) {
 	t.Helper()
 	m.w1.SetEnv(crashpoint.EnvVar, string(point))
 	require.NoError(t, m.w1.Restart(ctx))
@@ -182,10 +182,10 @@ func TestDUR029PipelineKillMidCall(t *testing.T) {
 	// A slow endpoint keeps each call in flight long enough to kill under it.
 	m := startPipelineMatrix(ctx, t, Config{Endpoint: EndpointConfig{Dedupe: true, MaxLatency: 3 * time.Second}})
 
-	// killMidCall queues a step with worker-1 alone, SIGKILLs worker-1 while
-	// the step's call is in flight, and lets worker-2 take the step over.
+	// killMidCall queues a step with engine-1 alone, SIGKILLs engine-1 while
+	// the step's call is in flight, and lets engine-2 take the step over.
 	killMidCall := func(ref string, queue func() string) (string, takeover) {
-		resume := m.pauseWorker2(t)
+		resume := m.pauseEngine2(t)
 		runID := queue()
 		st := m.waitStepCall(ctx, t, runID, ref)
 		midCall := m.tap.InFlight(st.JobRunID)
@@ -241,20 +241,20 @@ func TestDUR031PipelineClaimHolderKilled(t *testing.T) {
 	defer cancel()
 	m := startPipelineMatrix(ctx, t, Config{Endpoint: EndpointConfig{Dedupe: true, MaxLatency: 200 * time.Millisecond}})
 
-	// killAfterClaim queues a step while worker-1 alone runs with the
-	// after-claim kill point armed, so worker-1 dies holding the claim, and
-	// lets worker-2 take the step over.
+	// killAfterClaim queues a step while engine-1 alone runs with the
+	// after-claim kill point armed, so engine-1 dies holding the claim, and
+	// lets engine-2 take the step over.
 	killAfterClaim := func(ref string, queue func() string) (string, takeover) {
-		resume := m.pauseWorker2(t)
-		m.armWorker1(ctx, t, crashpoint.WorkerAfterClaim)
+		resume := m.pauseEngine2(t)
+		m.armEngine1(ctx, t, crashpoint.WorkerAfterClaim)
 		runID := queue()
 		select {
 		case <-m.w1.Exited():
 		case <-time.After(time.Minute):
-			t.Fatalf("worker-1 did not die at %s for step %s", crashpoint.WorkerAfterClaim, ref)
+			t.Fatalf("engine-1 did not die at %s for step %s", crashpoint.WorkerAfterClaim, ref)
 		}
 		killAt := time.Now()
-		require.True(t, m.w1.SelfKilled(), "worker-1 exited without its kill point")
+		require.True(t, m.w1.SelfKilled(), "engine-1 exited without its kill point")
 		resume()
 		k := m.observeTakeover(ctx, t, runID, ref, killAt)
 		t.Logf("pipeline run %s: %s", runID, k)
@@ -391,7 +391,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		after    PipelineRunState
 		tookOver bool
 		// inFlightAtPause is true when the step's call had no answer yet at the
-		// moment worker-1 was stopped.
+		// moment engine-1 was stopped.
 		inFlightAtPause bool
 		// callsAtResume and callsAfter count the calls through the tap for the
 		// step's job run when the paused process resumed and after it had
@@ -399,17 +399,17 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		callsAtResume int
 		callsAfter    int
 	}
-	// stallMidCall queues a step with worker-1 alone, SIGSTOPs worker-1 while
-	// the step's call is in flight, waits until worker-2 has moved the
+	// stallMidCall queues a step with engine-1 alone, SIGSTOPs engine-1 while
+	// the step's call is in flight, waits until engine-2 has moved the
 	// pipeline to a resting state (stable) and the lease has passed, and
-	// resumes worker-1.
+	// resumes engine-1.
 	stallMidCall := func(ref string, queue func() string, stable func(PipelineRunState) bool) (string, stall) {
-		resume := m.pauseWorker2(t)
+		resume := m.pauseEngine2(t)
 		m.s.Endpoint.Hold()
 		runID := queue()
 		st := m.waitStepCall(ctx, t, runID, ref)
-		// worker-2 runs again before worker-1 is paused, so a lock worker-2 holds
-		// cannot be taken for worker-1's.
+		// engine-2 runs again before engine-1 is paused, so a lock engine-2 holds
+		// cannot be taken for engine-1's.
 		resume()
 		require.NoError(t, m.s.PauseOutsideReaperCycle(ctx, m.w1))
 		pausedAt := time.Now()
@@ -423,14 +423,14 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 		got := stall{step: ref, jobRunID: st.JobRunID, before: before, tookOver: err == nil, inFlightAtPause: inFlight}
 		got.paused = time.Since(pausedAt)
 		got.callsAtResume = len(m.tap.CallsFor(st.JobRunID))
-		// Read while worker-1 is still paused: what it holds is the evidence.
+		// Read while engine-1 is still paused: what it holds is the evidence.
 		var diag string
 		if err != nil {
 			diag = m.s.DescribeDatabase(ctx, st.JobRunID)
 		}
 		require.NoError(t, m.w1.Resume())
 		if err != nil {
-			t.Errorf("DUR-033 finding: step %s was not taken over while worker-1 was paused for %s: %v\n%s", ref, got.paused, err, diag)
+			t.Errorf("DUR-033 finding: step %s was not taken over while engine-1 was paused for %s: %v\n%s", ref, got.paused, err, diag)
 			return runID, got
 		}
 		require.NoError(t, sleepCtx(ctx, settle))
@@ -462,7 +462,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 
 	t.Run("DUR-350 every pause lands while the step's call is unanswered, so the takeover calls again", func(t *testing.T) {
 		for _, st := range stalls {
-			assert.True(t, st.inFlightAtPause, "step %s: the call was answered before worker-1 stopped", st.step)
+			assert.True(t, st.inFlightAtPause, "step %s: the call was answered before engine-1 stopped", st.step)
 			assert.GreaterOrEqual(t, st.callsAtResume, 2, "step %s job run %s: no other process made the call again", st.step, st.jobRunID)
 		}
 	})
@@ -470,7 +470,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 	t.Run("DUR-033 a paused engine process's late reply changes no pipeline history and repeats no effect", func(t *testing.T) {
 		effects := m.s.Endpoint.Effects()
 		for _, st := range stalls {
-			require.True(t, st.tookOver, "step %s was not taken over while worker-1 was paused", st.step)
+			require.True(t, st.tookOver, "step %s was not taken over while engine-1 was paused", st.step)
 			assert.Greater(t, st.paused, staleThreshold, "step %s: the pause did not pass the lease", st.step)
 			assert.Empty(t, cmp.Diff(st.before, st.after), "step %s: the late reply changed the pipeline history", st.step)
 			assert.Equal(t, 1, effects[st.jobRunID], "step %s job run %s: effects at the endpoint", st.step, st.jobRunID)
@@ -483,7 +483,7 @@ func TestDUR033PipelineStalledEngineProcess(t *testing.T) {
 	})
 }
 
-// TestDUR034PipelineGracefulDrain sends SIGTERM to each worker process in
+// TestDUR034PipelineGracefulDrain sends SIGTERM to each engine process in
 // turn while a pipeline load runs, with the default 15 s drain grace, and
 // checks that every drain exits inside the grace and no pipeline work is
 // lost.
@@ -569,13 +569,13 @@ func TestDUR030PipelineKilledBeforeResultSaved(t *testing.T) {
 	defer cancel()
 	m := startPipelineMatrix(ctx, t, Config{Endpoint: EndpointConfig{Dedupe: true}})
 
-	resume := m.pauseWorker2(t)
-	m.armWorker1(ctx, t, crashpoint.WorkerAfterDispatch)
+	resume := m.pauseEngine2(t)
+	m.armEngine1(ctx, t, crashpoint.WorkerAfterDispatch)
 	runID := m.trigger(ctx, t, "dur030")()
 	wctx, wcancel := context.WithTimeout(ctx, time.Minute)
 	defer wcancel()
 	require.NoError(t, waitExit(wctx, m.w1))
-	require.True(t, m.w1.SelfKilled(), "worker-1 exited without its kill point")
+	require.True(t, m.w1.SelfKilled(), "engine-1 exited without its kill point")
 	killAt := time.Now()
 	resume()
 	k := m.observeTakeover(ctx, t, runID, StepPrepare, killAt)

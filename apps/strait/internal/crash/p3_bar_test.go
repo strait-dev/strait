@@ -40,8 +40,8 @@ var scheduledWorkerPoints = []crashpoint.Point{
 func scheduledPoints() map[string][]crashpoint.Point {
 	return map[string][]crashpoint.Point{
 		"api":      {crashpoint.QueueBeforeEnqueueCommit},
-		"worker-1": scheduledWorkerPoints,
-		"worker-2": scheduledWorkerPoints,
+		"engine-1": scheduledWorkerPoints,
+		"engine-2": scheduledWorkerPoints,
 	}
 }
 

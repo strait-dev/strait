@@ -25,10 +25,10 @@ func TestRunLosingEveryAttemptEndsDeadLetterCrash(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{
-		Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "worker-1", Mode: ModeWorker}},
+		Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}},
 		Endpoint:  EndpointConfig{Dedupe: true},
 	})
-	worker := s.Process("worker-1")
+	worker := s.Process("engine-1")
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "crash-every-attempt", MaxAttempts: maxAttempts})
 	require.NoError(t, err)
 	runID, err := s.TriggerRun(ctx, jobID, "crash-every-attempt-1")

@@ -45,7 +45,7 @@ func TestHarness(t *testing.T) {
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI},
-			{Name: "worker", Mode: ModeWorker},
+			{Name: "engine", Mode: ModeEngine},
 		},
 		Endpoint: EndpointConfig{Dedupe: true},
 	})
@@ -58,7 +58,7 @@ func TestHarness(t *testing.T) {
 		defer func() { _ = tx.Rollback(ctx) }()
 		_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('strait:activate-due-runs', 0))`)
 		require.NoError(t, err)
-		worker := s.Process("worker")
+		worker := s.Process("engine")
 
 		require.Error(t, s.PauseOutsideReaperCycle(ctx, worker), "paused while the activation lock was held")
 
@@ -164,7 +164,7 @@ func TestHarness(t *testing.T) {
 	})
 
 	t.Run("kill and restart keep the process name and port", func(t *testing.T) {
-		w := s.Process("worker")
+		w := s.Process("engine")
 		starts := w.Starts()
 		require.NoError(t, w.Kill())
 		assert.False(t, w.Running())
@@ -174,7 +174,7 @@ func TestHarness(t *testing.T) {
 	})
 
 	t.Run("terminate exits gracefully", func(t *testing.T) {
-		w := s.Process("worker")
+		w := s.Process("engine")
 		tctx, tcancel := context.WithTimeout(ctx, 30*time.Second)
 		defer tcancel()
 		require.NoError(t, w.Terminate(tctx))
@@ -191,7 +191,7 @@ func TestHarness(t *testing.T) {
 	})
 
 	t.Run("a kill point kills the worker and the loop counts it", func(t *testing.T) {
-		w := s.Process("worker")
+		w := s.Process("engine")
 		w.SetEnv(crashpoint.EnvVar, string(crashpoint.WorkerBeforeDispatch))
 		require.NoError(t, w.Restart(ctx))
 		w.UnsetEnv(crashpoint.EnvVar)

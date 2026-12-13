@@ -109,7 +109,7 @@ func TestWorkerDrainKeepsConcurrencyLimit(t *testing.T) {
 				Fields:      map[string]any{"max_concurrency": drainLimit},
 			})
 			require.NoError(t, err)
-			draining, survivor := s.Process("worker-1"), s.Process("worker-2")
+			draining, survivor := s.Process("engine-1"), s.Process("engine-2")
 			// The survivor is paused so that the draining worker holds both slots.
 			require.NoError(t, survivor.Pause())
 			gate.Hold()

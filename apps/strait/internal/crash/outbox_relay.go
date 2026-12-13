@@ -48,12 +48,12 @@ const relaySessionName = "strait-outbox-relay"
 const relayStaleFenceLog = "relay fence is stale"
 
 // RelayProcesses is one API process, which produces events and runs no relay,
-// and two worker processes whose relays elect one leader.
+// and two engine processes whose relays elect one leader.
 func RelayProcesses(relayEnv map[string]string) []ProcessSpec {
 	return []ProcessSpec{
 		{Name: "api", Mode: ModeAPI},
-		{Name: "relay-a", Mode: ModeWorker, Env: relayEnv},
-		{Name: "relay-b", Mode: ModeWorker, Env: relayEnv},
+		{Name: "relay-a", Mode: ModeEngine, Env: relayEnv},
+		{Name: "relay-b", Mode: ModeEngine, Env: relayEnv},
 	}
 }
 

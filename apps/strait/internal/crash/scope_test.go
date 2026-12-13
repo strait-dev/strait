@@ -50,7 +50,7 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI},
-			{Name: "worker", Mode: ModeWorker},
+			{Name: "engine", Mode: ModeEngine},
 		},
 		Env: map[string]string{
 			"DB_MAX_CONNS": maxConns,

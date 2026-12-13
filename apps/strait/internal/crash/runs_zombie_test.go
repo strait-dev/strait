@@ -32,7 +32,7 @@ func TestJobRunsStalledClaimHolder(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Processes: jobKillProcesses(nil)})
-	stalled, survivor := s.Process("worker-1"), s.Process("worker-2")
+	stalled, survivor := s.Process("engine-1"), s.Process("engine-2")
 
 	cases := []struct {
 		name         string

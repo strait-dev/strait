@@ -23,11 +23,25 @@ import (
 // WorkerScope is the API key scope a connected worker needs.
 const WorkerScope = "workers:connect"
 
-// GatewayProcesses returns n processes in all mode with the gRPC worker
-// plane on, and the gRPC address of each. A worker-mode run is dispatched only
-// by the executor in the process whose gRPC server holds the worker's stream,
-// so the gateway is an all process.
+// GatewayProcesses returns a split deployment with n gateways: an api process,
+// an engine, and gateway-1 to gateway-n, with the gRPC address of each gateway. A
+// worker-mode run is dispatched only by the process whose gRPC server holds the
+// worker's stream.
 func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
+	gateways, addrs, err := workerPlanes(ModeGateway, n)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append([]ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine", Mode: ModeEngine}}, gateways...), addrs, nil
+}
+
+// InProcessGateways returns n all processes, named gateway-1 to gateway-n, that
+// each dispatch to the workers connected to them, and the gRPC address of each.
+func InProcessGateways(n int) ([]ProcessSpec, []string, error) {
+	return workerPlanes(ModeAll, n)
+}
+
+func workerPlanes(mode Mode, n int) ([]ProcessSpec, []string, error) {
 	specs := make([]ProcessSpec, 0, n)
 	addrs := make([]string, 0, n)
 	for i := range n {
@@ -37,7 +51,7 @@ func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 		}
 		specs = append(specs, ProcessSpec{
 			Name: fmt.Sprintf("gateway-%d", i+1),
-			Mode: ModeAll,
+			Mode: mode,
 			Env: map[string]string{
 				"GRPC_ENABLED":         trueValue,
 				"GRPC_BIND_ADDR":       "127.0.0.1",

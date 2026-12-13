@@ -24,10 +24,10 @@ func TestKillSchedule(t *testing.T) {
 	}
 	points := map[string][]crashpoint.Point{
 		"api":      {crashpoint.QueueBeforeEnqueueCommit},
-		"worker-1": workerPoints,
-		"worker-2": workerPoints,
+		"engine-1": workerPoints,
+		"engine-2": workerPoints,
 	}
-	order := []string{"api", "worker-1", "worker-2"}
+	order := []string{"api", "engine-1", "engine-2"}
 
 	count := func(schedule []pointKill) map[crashpoint.Point]int {
 		out := map[crashpoint.Point]int{}
@@ -66,7 +66,7 @@ func TestKillSchedule(t *testing.T) {
 				targets = append(targets, k.Target)
 			}
 		}
-		assert.Equal(t, []string{"api", "worker-1", "worker-2", "api"}, targets)
+		assert.Equal(t, []string{"api", "engine-1", "engine-2", "api"}, targets)
 	})
 
 	t.Run("DUR-001 the same inputs give the same schedule", func(t *testing.T) {
@@ -77,9 +77,9 @@ func TestKillSchedule(t *testing.T) {
 
 	t.Run("DUR-001 a target with no points is left out and no points is no schedule", func(t *testing.T) {
 		assert.Nil(t, killSchedule(order, nil, 0, 10))
-		only := killSchedule(order, map[string][]crashpoint.Point{"worker-1": workerPoints}, 0, 10)
+		only := killSchedule(order, map[string][]crashpoint.Point{"engine-1": workerPoints}, 0, 10)
 		for _, k := range only {
-			assert.Equal(t, "worker-1", k.Target)
+			assert.Equal(t, "engine-1", k.Target)
 		}
 	})
 }

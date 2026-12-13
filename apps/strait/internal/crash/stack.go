@@ -112,7 +112,7 @@ func Binary(tb testing.TB) string {
 // Config describes a stack.
 type Config struct {
 	// Processes are started in order. The default is one API process and two
-	// worker processes.
+	// engine processes.
 	Processes []ProcessSpec
 	// Env is added to every process, after the harness defaults.
 	Env map[string]string
@@ -137,12 +137,12 @@ func (c Config) dependencies(ctx context.Context, migrations string) (*testutil.
 	return &testutil.TestEnv{DB: c.postgres, Redis: redis}, nil
 }
 
-// DefaultProcesses is one API process and two worker processes.
+// DefaultProcesses is one API process and two engine processes.
 func DefaultProcesses() []ProcessSpec {
 	return []ProcessSpec{
 		{Name: "api", Mode: ModeAPI},
-		{Name: "worker-1", Mode: ModeWorker},
-		{Name: "worker-2", Mode: ModeWorker},
+		{Name: "engine-1", Mode: ModeEngine},
+		{Name: "engine-2", Mode: ModeEngine},
 	}
 }
 
@@ -387,6 +387,7 @@ func (s *Stack) baseEnv() map[string]string {
 		"LOG_LEVEL":                   "info",
 		"ALLOW_PRIVATE_ENDPOINTS":     trueValue,
 		"GRPC_ENABLED":                "false",
+		"OPS_BIND_ADDR":               "127.0.0.1",
 		"RATE_LIMIT_REQUESTS":         "0",
 		"TRIGGER_RATE_LIMIT_REQUESTS": "0",
 		// Short timings so a killed process's runs are found quickly. The
