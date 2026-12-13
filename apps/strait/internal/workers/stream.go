@@ -763,5 +763,5 @@ func (s *workerService) emitWorkerAudit(ctx context.Context, action, projectID, 
 		CreatedAt:    time.Now(),
 	}
 	// The committer logs an event that is lost, whole. Any other error means that the event still waits.
-	_ = s.appendWorkerAudit(ctx, ev) //nolint:errcheck // see above
+	_ = s.appendWorkerAudit(ctx, ev)
 }
