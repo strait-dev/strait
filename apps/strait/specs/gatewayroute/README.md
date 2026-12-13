@@ -15,16 +15,18 @@ the worker may lose its stream and connect to the other gateway, and any process
    does (`ResultIsOfTheAttempt`).
 5. The engine never waits for ever, and no run stays `running` with nobody on it (`EveryAttemptEnds`).
 6. A cancel reaches the gateway it is addressed to, unless that gateway died (`CancelIsTold`).
-7. Every move of the run is in the move table (`RunMovesLegal`).
+7. A task does not stay open for ever once its run is past it, so it gives the worker's slot back
+   (`SlotIsFreed`).
+8. Every move of the run is in the move table (`RunMovesLegal`).
 
 "At most once" is for one attempt. A worker that was lost after the send may have done the work, so the
 attempt ends and the job's retry policy decides. The retry carries the same idempotency key.
 
 ## What each action stands for
 
-The engine is `internal/workers` (`Sender`), the statements are in `internal/store`. The rules the
-two sides keep are in the [workers README](../../internal/workers/README.md#sending-a-task-to-another-process).
-No gateway takes tasks from the database yet, so the gateway's actions name the statements it has to use.
+The engine is `Sender` in `internal/workers`, the gateway is `delivery` there, and the statements are in
+`internal/store`. The rules the two sides keep are in the
+[workers README](../../internal/workers/README.md#sending-a-task-to-another-process).
 
 | Action | Code |
 |---|---|
@@ -39,15 +41,16 @@ No gateway takes tasks from the database yet, so the gateway's actions name the 
 | `LetGo` | `closed` in `settle` |
 | `Cancel` | `stopTask`: `CancelWorkerTask` |
 | `KillEngine`, `Recover` | the stale run pass of the scheduler, and `RecoverStaleWorkerTasksExceptRefs`, once the attempt has no heartbeat |
+| `SweepEnded` | `RecoverStaleWorkerTasksExceptRefs` for the row of an attempt that is over |
 | `LateResult` | `RecoverLateResults`: `ClaimRecoverableWorkerTaskResults` |
-| `ClaimTask` | `ClaimGatewayTasks` |
-| `Send` | the gateway hands the claimed task to the send loop of the stream |
+| `PickTasks`, `ClaimTasks` | `ClaimGatewayTasks`: the statement reads the rows, then locks and checks each one |
+| `Send` | `deliver` of the registry, which queues the claimed task on the stream |
 | `DeclineClosed`, `DeclineFull` | `DeclineGatewayTasks` |
-| `Notice` | the disconnect cleanup of a stream, which closes what it sent only while the worker's row names its gateway |
+| `Notice` | `EndWorkerStream`, which closes the worker's tasks only while its row names the gateway |
 | `TellCancel` | `ListGatewayCancels`, the cancel message, `FinishGatewayCancels` |
 | `LeaseEnds` | `workers.stream_lease_expires_at` passes |
-| `Connect` | the registration of a stream: it names the gateway in the worker's row and reconciles the open tasks |
-| `Answer` | `MarkWorkerTaskResultReceivedByAssignment` |
+| `Connect` | the registration of a stream: `RegisterWorker` names the gateway in the worker's row, then `TakeOverWorkerTasks` settles the tasks of earlier streams. It waits for a claim of its own gateway that is under way (`claiming`) |
+| `Answer` | `MarkGatewayTaskResultReceived` |
 | `Break`, `KillGateway` | a lost connection, a killed gateway |
 
 ## Run
@@ -62,9 +65,11 @@ everystate -config GatewayRouteBrokenNoLease.cfg GatewayRoute.tla       # exit 1
 everystate -config GatewayRouteBrokenNoPoll.cfg GatewayRoute.tla        # exit 13, EveryAttemptEnds
 everystate -config GatewayRouteBrokenNoReconcile.cfg GatewayRoute.tla   # exit 13, EveryAttemptEnds
 everystate -config GatewayRouteBrokenStaleGateway.cfg GatewayRoute.tla  # exit 13, EveryAttemptEnds
+everystate -config GatewayRouteBrokenNoHandover.cfg GatewayRoute.tla    # exit 13, EveryAttemptEnds
+everystate -config GatewayRouteBrokenNoSweep.cfg GatewayRoute.tla       # exit 13, SlotIsFreed
 ```
 
-The model has 1,129,918 distinct states. Each broken configuration removes one guard:
+The model has 3,183,244 distinct states. Each broken configuration removes one guard:
 
 - `GatewayRouteBroken.cfg` sends the rows a gateway reads without claiming them. Two passes send one
   task twice.
@@ -77,6 +82,11 @@ The model has 1,129,918 distinct states. Each broken configuration removes one g
   not report it. The lease is alive again, so nobody gives the task up.
 - `GatewayRouteBrokenStaleGateway.cfg` lets a gateway claim the tasks of a worker that moved to another
   gateway. It sends them on a stream the worker has left.
+- `GatewayRouteBrokenNoHandover.cfg` leaves a row open that is addressed to the gateway a worker left and
+  that nobody has claimed yet. That gateway had read the row before the worker moved, claims it after, and
+  the worker's reconnect has already settled its tasks.
+- `GatewayRouteBrokenNoSweep.cfg` leaves the row of a dead engine whose run the reaper has moved. It
+  counts as a taken slot of the worker for ever.
 
 ## Bounds and limits
 
@@ -88,7 +98,7 @@ three times, one refusal, and one kill each of a gateway and an engine.
 - Times are left out: an engine also takes back a task that no gateway claimed for a while
   (`claimPatience`), which the model allows at any moment.
 - A process that holds the stream of the worker it picked hands the task over in memory and writes its
-  row claimed already. That is `Route` and `ClaimTask` in one step.
+  row claimed already. That is `Route` and the claim in one step.
 - How a worker is chosen, and that a worker is not given more than its slots, are left out. The
   promises hold for any choice.
 - One worker per run. Two workers would only add tasks that no rule connects.
