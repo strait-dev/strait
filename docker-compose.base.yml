@@ -31,7 +31,7 @@ x-strait-runtime-env: &strait-runtime-env
 
 services:
   postgres:
-    profiles: ["core"]
+    profiles: ["core", "split"]
     container_name: strait-postgres
     image: postgres:19.0
     restart: unless-stopped
@@ -86,7 +86,7 @@ services:
           cpus: "2.0"
 
   redis:
-    profiles: ["core"]
+    profiles: ["core", "split"]
     container_name: strait-redis
     image: redis:8.12.2-alpine
     restart: unless-stopped
@@ -118,7 +118,7 @@ services:
           cpus: "1.0"
 
   strait-migrate:
-    profiles: ["core"]
+    profiles: ["core", "split"]
     container_name: strait-migrate
     restart: "no"
     command: ["migrate", "up"]
@@ -137,26 +137,68 @@ services:
     command: ["serve", "--mode", "${MODE:-all}"]
     environment:
       <<: *strait-runtime-env
-    depends_on:
+    depends_on: &strait-depends-on
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
       strait-migrate:
         condition: service_completed_successfully
-    healthcheck:
+    healthcheck: &strait-healthcheck
       test: ["CMD", "strait", "health", "--quiet"]
       interval: 10s
       timeout: 5s
       retries: 6
       start_period: 20s
-    deploy:
+    deploy: &strait-deploy
       resources:
         reservations:
           memory: 256M
         limits:
           memory: 768M
           cpus: "1.0"
+
+  # The same server as one process per mode: profile "split" in place of "core".
+  # Each has its own pool size: the three together stay below max_connections.
+  strait-api:
+    profiles: ["split"]
+    restart: unless-stopped
+    command: ["serve", "--mode", "api"]
+    environment:
+      <<: *strait-runtime-env
+      MODE: api
+      DB_MAX_CONNS: ${API_DB_MAX_CONNS:-25}
+    # The other services know the API as strait, whichever profile runs it.
+    networks:
+      default:
+        aliases: ["strait"]
+    depends_on: *strait-depends-on
+    healthcheck: *strait-healthcheck
+    deploy: *strait-deploy
+
+  strait-engine:
+    profiles: ["split"]
+    restart: unless-stopped
+    command: ["serve", "--mode", "engine"]
+    environment:
+      <<: *strait-runtime-env
+      MODE: engine
+      DB_MAX_CONNS: ${ENGINE_DB_MAX_CONNS:-25}
+    depends_on: *strait-depends-on
+    healthcheck: *strait-healthcheck
+    deploy: *strait-deploy
+
+  strait-gateway:
+    profiles: ["split"]
+    restart: unless-stopped
+    command: ["serve", "--mode", "gateway"]
+    environment:
+      <<: *strait-runtime-env
+      MODE: gateway
+      DB_MAX_CONNS: ${GATEWAY_DB_MAX_CONNS:-15}
+    depends_on: *strait-depends-on
+    healthcheck: *strait-healthcheck
+    deploy: *strait-deploy
 
   prometheus:
     profiles: ["observability"]
@@ -182,6 +224,10 @@ services:
     depends_on:
       strait:
         condition: service_healthy
+        required: false
+      strait-api:
+        condition: service_healthy
+        required: false
 
 volumes:
   pgdata:

@@ -24,7 +24,7 @@ func newServerStartCommand() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&mode, "mode", "", "run mode: api, worker, or all (overrides MODE env)")
+	cmd.Flags().StringVar(&mode, "mode", "", modeFlagUsage)
 
 	return cmd
 }

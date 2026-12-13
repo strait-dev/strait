@@ -19,7 +19,7 @@ func TestOutboxRelayWiringWithoutOptionalSinks(t *testing.T) {
 	t.Parallel()
 
 	relay, err := newOutboxRelay(workerRuntimeDeps{
-		config: &config.Config{DatabaseURL: "postgres://localhost/strait", Mode: "worker"},
+		config: &config.Config{DatabaseURL: "postgres://localhost/strait", Mode: config.ModeEngine},
 	})
 	require.NoError(t, err)
 	require.NotNil(t, relay)

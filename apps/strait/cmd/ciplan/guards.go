@@ -29,7 +29,7 @@ var sourceGuards = []guard{
 	{dir: "cmd/ciplan"},
 	{dir: "cmd/protocompat", tests: []string{"TestCommittedPagesAreCurrent", "TestRunWritesWhatIsStale"}},
 	{dir: "cmd/strait", tests: []string{
-		"TestComposeRuntimeContract", "TestDevComposeRunsTheServerAsTheAppRole_CFG070",
+		"TestComposeRuntimeContract", "TestDevComposeRunsTheServerAsTheAppRole_CFG070", "TestWRK220_SelfhostSplitProfile",
 		"TestMigrateCreateNumbersAfterTheEmbeddedHistory",
 	}},
 	{dir: "internal/api", tests: []string{

@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
+	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -34,14 +35,17 @@ import (
 	"strait/internal/workers/protocol"
 )
 
-// splitStack is an api process and a worker process of the server, sharing one
-// Postgres and one Redis as the deployment guide describes. Both run inside the
-// test process through the same entrypoint the binary uses.
+// splitStack is one process of each split mode, sharing one Postgres and one
+// Redis as the deployment guide describes. They run inside the test process
+// through the same entrypoint the binary uses.
 type splitStack struct {
 	baseURL  string
 	grpcAddr string
 	secret   string
 	project  string
+	// start runs one more process and returns once it is ready, with the base URL
+	// of the listener that answered.
+	start func(t *testing.T, mode string) string
 }
 
 func freeTCPPort(t *testing.T) int {
@@ -54,8 +58,11 @@ func freeTCPPort(t *testing.T) int {
 
 func startSplitStack(t *testing.T) splitStack {
 	t.Helper()
-	s, start, databaseURL := startAPIProcess(t)
-	start("worker")
+	s, databaseURL := newDeployment(t)
+	// The first process migrates the empty database.
+	s.start(t, config.ModeAPI)
+	s.start(t, config.ModeEngine)
+	s.start(t, config.ModeGateway)
 
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, databaseURL)
@@ -65,9 +72,9 @@ func startSplitStack(t *testing.T) splitStack {
 	return s
 }
 
-// startAPIProcess starts the api process alone and returns how to start further
-// processes of the same deployment, and the database they share.
-func startAPIProcess(t *testing.T) (splitStack, func(mode string), string) {
+// newDeployment returns a deployment with no process yet, and the database its
+// processes will share.
+func newDeployment(t *testing.T) (splitStack, string) {
 	t.Helper()
 	ctx := context.Background()
 	env, err := testutil.SetupSharedTestEnv(ctx, "../../migrations", "cmdsplit")
@@ -83,7 +90,7 @@ func startAPIProcess(t *testing.T) (splitStack, func(mode string), string) {
 		secret:   "split-mode-internal-secret-0123456789",
 		project:  testutil.ID("project-split-" + uuid.Must(uuid.NewV7()).String()),
 	}
-	// One environment for both processes, as one deployment has.
+	// One environment for every process, as one deployment has.
 	for name, value := range map[string]string{
 		"DATABASE_URL":                databaseURL,
 		"REDIS_URL":                   fmt.Sprintf("redis://%s/%d", env.Redis.Addr, env.Redis.DB),
@@ -110,8 +117,8 @@ func startAPIProcess(t *testing.T) (splitStack, func(mode string), string) {
 
 	serveCtx, stop := context.WithCancel(ctx)
 	var processes conc.WaitGroup
-	errs := make(chan error, 2)
-	start := func(mode string) {
+	errs := make(chan error, 4)
+	run := func(mode string) {
 		processes.Go(func() {
 			// A stop by cancellation is how a signal ends the process.
 			if err := runServe(serveCtx, mode); err != nil && !errors.Is(err, context.Canceled) {
@@ -119,8 +126,6 @@ func startAPIProcess(t *testing.T) (splitStack, func(mode string), string) {
 			}
 		})
 	}
-	// The api process migrates the empty database before the worker starts.
-	start("api")
 	t.Cleanup(func() {
 		stop()
 		processes.Wait()
@@ -130,20 +135,38 @@ func startAPIProcess(t *testing.T) (splitStack, func(mode string), string) {
 		}
 	})
 
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		select {
-		case err := <-errs:
-			t.Fatalf("a process stopped during startup: %v", err)
-		default:
+	waitFor := func(t *testing.T, url string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			select {
+			case err := <-errs:
+				t.Fatalf("a process stopped during startup: %v", err)
+			default:
+			}
+			resp, err := http.Get(url)
+			if !assert.NoError(c, err) {
+				return
+			}
+			_ = resp.Body.Close()
+			assert.Equal(c, http.StatusOK, resp.StatusCode)
+		}, 60*time.Second, 100*time.Millisecond)
+	}
+	s.start = func(t *testing.T, mode string) string {
+		t.Helper()
+		if mode == config.ModeAPI {
+			run(mode)
+			waitFor(t, s.baseURL+"/health/ready")
+			return s.baseURL
 		}
-		resp, err := http.Get(s.baseURL + "/health")
-		if !assert.NoError(c, err) {
-			return
-		}
-		_ = resp.Body.Close()
-		assert.Equal(c, http.StatusOK, resp.StatusCode)
-	}, 60*time.Second, 100*time.Millisecond)
-	return s, start, databaseURL
+		port := strconv.Itoa(freeTCPPort(t))
+		t.Setenv("OPS_BIND_ADDR", "127.0.0.1")
+		t.Setenv("OPS_PORT", port)
+		run(mode)
+		ops := "http://127.0.0.1:" + port
+		waitFor(t, ops+"/readyz")
+		return ops
+	}
+	return s, databaseURL
 }
 
 // createEmptyDatabase makes a database for the server to migrate itself, as a
@@ -187,7 +210,7 @@ func (s splitStack) call(t *testing.T, method, path string, body, out any) int {
 	return resp.StatusCode
 }
 
-// serveOneWorker connects a worker to the api process's gRPC port, answers
+// serveOneWorker connects a worker to the gateway's gRPC port, answers
 // every assignment with success, and returns once the server acknowledged it.
 func (s splitStack) serveOneWorker(t *testing.T, apiKey, queueName string) {
 	t.Helper()
@@ -237,9 +260,9 @@ func (s splitStack) serveOneWorker(t *testing.T, apiKey, queueName string) {
 	})
 }
 
-// TestWRK170_SplitModeDispatchesWorkerRuns pins that a worker-mode run
-// completes when the api and worker modes run as separate processes: the
-// worker's stream is in the api process, so that process must dispatch to it.
+// TestWRK170_SplitModeDispatchesWorkerRuns pins that a worker-mode run completes
+// when api, engine and gateway run as separate processes: the worker's stream is
+// in the gateway, so that process must dispatch to it.
 func TestWRK170_SplitModeDispatchesWorkerRuns(t *testing.T) {
 	s := startSplitStack(t)
 
@@ -275,27 +298,28 @@ func TestWRK170_SplitModeDispatchesWorkerRuns(t *testing.T) {
 	}, 30*time.Second, 200*time.Millisecond)
 }
 
-// An api process runs the executor of the worker-mode runs it dispatches, so it
-// reports that executor and the backlog as a worker process does.
-func TestOBS085_APIProcessReportsItsExecutor(t *testing.T) {
-	s, _, _ := startAPIProcess(t)
+// A gateway runs the executor of the worker-mode runs it dispatches, so it
+// reports that executor and the backlog as an engine does, on its ops listener.
+func TestOBS085_GatewayReportsItsExecutor(t *testing.T) {
+	s, _ := newDeployment(t)
+	ops := s.start(t, config.ModeGateway)
 
 	get := func(path string) string {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.baseURL+path, nil)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, ops+path, nil)
 		require.NoError(t, err)
 		req.Header.Set("X-Internal-Secret", s.secret)
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		defer func() { _ = resp.Body.Close() }()
-		require.Equal(t, http.StatusOK, resp.StatusCode, path)
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", path, body)
 		return string(body)
 	}
 
-	// The executor starts after the listener answers.
+	// The executor's checks are in the next health sample.
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		ready := get("/health/ready")
+		ready := get("/readyz")
 		assert.Contains(c, ready, `"worker_pool"`)
 		assert.Contains(c, ready, `"queue_depth"`)
 

@@ -20,6 +20,7 @@ Called by Makefile targets:
 ```bash
 make selfhost              # runs selfhost-init.sh then starts the full compose stack
 make selfhost-core         # runs selfhost-init.sh then starts the API-only stack
+make selfhost-split        # runs selfhost-init.sh then starts one process per mode
 make selfhost-observability # runs selfhost-init.sh then starts the stack with Prometheus
 make selfhost-reset        # runs selfhost-init.sh --reset
 ```
@@ -31,7 +32,7 @@ make selfhost-reset        # runs selfhost-init.sh --reset
 ```
 
 Referenced by:
-- `Makefile` (`selfhost`, `selfhost-core`, `selfhost-observability`, `selfhost-reset` targets)
+- `Makefile` (`selfhost`, `selfhost-core`, `selfhost-split`, `selfhost-observability`, `selfhost-reset` targets)
 - `SELFHOST.md` (self-host guide)
 - `docker-compose.selfhost.yml` (inline required-env-var error messages -- `${VAR:?run ./packages/scripts/selfhost-init.sh}` -- shown if `.env.selfhost` hasn't been generated yet)
 

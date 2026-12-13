@@ -26,6 +26,7 @@ import (
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
+	"strait/internal/crypto"
 	"strait/internal/deadletter"
 	"strait/internal/debug"
 	"strait/internal/domain"
@@ -430,6 +431,56 @@ func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
 	)
 }
 
+// startQueueTicker runs the loop that closes batches of ready events, redelivers
+// the refused ones and maintains the event tables.
+func startQueueTicker(g *pool.ContextPool, q *queue.PgQueQueue) {
+	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
+		q.RunTicker(ctx)
+		return nil
+	})
+}
+
+// startJobDependentsListener drops the cached dependents of a job when another
+// process changes them.
+func startJobDependentsListener(g *pool.ContextPool, cfg *config.Config, dependents *workflow.StepCallback) {
+	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
+		dependents.ListenForJobDependencies(ctx, listenURL(cfg))
+		return nil
+	})
+}
+
+// newEventNotifier builds the worker that delivers webhooks.
+func newEventNotifier(p *process) *webhook.DeliveryWorker {
+	cfg := p.cfg
+	webhookBreaker := webhook.NewRedisWebhookCircuitBreaker(p.redis, true)
+	if err := p.metrics.ObserveWebhookBreakers(otel.Meter("strait"), webhookBreaker); err != nil {
+		slog.Warn("failed to register webhook breaker metrics", "error", err)
+	}
+	webhookOptions := []webhook.DeliveryWorkerOption{
+		webhook.WithCircuitBreaker(webhookBreaker),
+		webhook.WithMetrics(p.metrics),
+		webhook.WithMaxPayloadBytes(cfg.WebhookMaxPayloadBytes),
+		webhook.WithConcurrency(cfg.WebhookConcurrency),
+		webhook.WithHostConcurrency(cfg.WebhookHostConcurrency),
+		webhook.WithChExporter(p.analytics),
+		webhook.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
+		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),
+		webhook.WithBatchByURL(cfg.WebhookBatchEnabled),
+		webhook.WithMaxBatchSize(cfg.WebhookMaxBatchSize),
+	}
+	// Webhook signing secrets are stored encrypted at rest when an
+	// encryption key is configured, so the delivery worker must decrypt
+	// before computing the outbound HMAC. Without this the signature is
+	// computed over the AES-GCM ciphertext and cannot be verified by
+	// subscribers.
+	if webhookEnc, encErr := crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...); cfg.EncryptionKey != "" && encErr == nil {
+		webhookOptions = append(webhookOptions, webhook.WithSecretDecryptor(webhookEnc))
+	} else if cfg.EncryptionKey != "" && encErr != nil {
+		slog.Warn("failed to create encryptor for webhook secrets; webhook signature decryption disabled", "error", encErr)
+	}
+	return webhook.NewEventNotifier(p.paths.background.queries, slog.Default(), webhookOptions...)
+}
+
 func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
 	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
 		return eventNotifier.RunWorker(ctx, webhook.DefaultPollInterval)
@@ -472,15 +523,7 @@ func forwardWakes(ctx context.Context, wakes <-chan struct{}, wakeWorker func())
 	}
 }
 
-func notificationWorkerEnabled(mode string) bool {
-	return mode == modeWorker || mode == modeAll
-}
-
 func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
-	if cfg == nil || !notificationWorkerEnabled(cfg.Mode) {
-		return
-	}
-
 	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints)
 	httpClient := &http.Client{
 		Timeout:   15 * time.Second,
@@ -553,10 +596,6 @@ func parseLogDrainAllowlist(cfg *config.Config) (*httputil.PrivateAllowlist, err
 }
 
 func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputil.PrivateAllowlist, queries *store.Queries, metrics *telemetry.Metrics) {
-	if cfg == nil || !notificationWorkerEnabled(cfg.Mode) {
-		return
-	}
-
 	svc := logdrain.NewService(httputil.Allowing(allow)).WithRetryBackoff(logDrainRetryDelay, logDrainRetryMaxDelay)
 	w := logdrain.NewWorker(queries, svc, cfg.LogDrainWorkerInterval)
 	if metrics != nil {
@@ -661,10 +700,6 @@ func startAPIServer(deps apiServerDeps) {
 	g := deps.group
 	cfg := deps.config
 	queries := deps.queries
-
-	if cfg.Mode != modeAPI && cfg.Mode != modeAll {
-		return
-	}
 
 	costService := usage.NewCostService(usage.NewCostPGStore(deps.analyticsDB))
 	anomalyService := insights.NewService(insights.NewPgStore(deps.analyticsDB))
@@ -865,14 +900,9 @@ func profilingManagementAddr(cfg *config.Config) string {
 	return net.JoinHostPort(cfg.ProfilingManagementBindAddr, strconv.Itoa(cfg.ProfilingManagementPort))
 }
 
-// startGRPCServer starts the gRPC server for the Worker streaming API.
-// It is symmetric to startAPIServer: the server shuts down before the HTTP
-// server on SIGTERM so that connected workers can reconnect to other replicas
-// before the HTTP surface disappears.
+// startGRPCServer starts the gRPC server for the Worker streaming API. On SIGTERM
+// it tells connected workers to leave, so they reconnect to other replicas.
 func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor workers.SecretDecryptor, extra ...workers.ServerOption) (*workers.Server, error) {
-	if cfg.Mode != modeAPI && cfg.Mode != modeAll {
-		return nil, nil //nolint:nilnil // no server and no error means this mode runs no worker plane
-	}
 	if !cfg.GRPCEnabled {
 		return nil, nil //nolint:nilnil // no server and no error means the worker plane is off
 	}
@@ -980,9 +1010,13 @@ type workerRuntimeDeps struct {
 	auditDrain *logdrain.AuditSIEMDrain
 }
 
-func startCacheBus(g *pool.ContextPool, pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {
+func newCacheBus(pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {
 	registry := straitcache.NewRegistry(straitcache.RegistryConfig{})
-	bus := straitcache.NewBus(pub, straitcache.BusConfig{Origin: registry.Origin()})
+	return registry, straitcache.NewBus(pub, straitcache.BusConfig{Origin: registry.Origin()})
+}
+
+// startCacheBus applies the invalidations of other processes to registry.
+func startCacheBus(g *pool.ContextPool, registry *straitcache.Registry, bus *straitcache.Bus) {
 	g.Go(func(ctx context.Context) error {
 		return bus.Run(ctx, registry)
 	})
@@ -990,40 +1024,13 @@ func startCacheBus(g *pool.ContextPool, pub pubsub.Publisher) (*straitcache.Regi
 		"channel", bus.Channel(),
 		"origin", registry.Origin(),
 	)
-	return registry, bus
 }
 
-// startWorker starts the job executor, worker pool, and scheduler goroutines.
-func startWorker(deps workerRuntimeDeps) {
-	g := deps.group
-	cfg := deps.config
-	queries := deps.queries
-
-	if cfg.Mode != modeWorker && cfg.Mode != modeAll {
-		return
-	}
-
-	deps.sloEvaluator = newSLOEvaluator(queries)
-	startOutboxRelay(deps)
-
-	observeExecutor(deps, startExecutor(deps, false))
-
-	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
+// startScheduler starts the scheduler and every loop that has one owner.
+func startScheduler(deps workerRuntimeDeps) {
+	goPlatform(deps.group, store.PlatformScheduler, func(ctx context.Context) error {
 		return runWorkerScheduler(ctx, deps)
 	})
-}
-
-// startWorkerPlaneExecutor runs, in an api process, the executor of the runs
-// only that process can dispatch: worker-mode runs of the queues whose workers
-// hold a stream to its gRPC server. A worker process has no streams, so without
-// this a split deployment never dispatches them. It claims nothing else, and
-// reports its executor and the backlog as a worker process does.
-func startWorkerPlaneExecutor(deps workerRuntimeDeps) {
-	if deps.config.Mode != modeAPI || deps.workerPlane == nil {
-		return
-	}
-	p := startExecutor(deps, true)
-	observeExecutor(deps, p)
 }
 
 // observeExecutor registers the health checks and backlog metrics of a process
@@ -1546,7 +1553,7 @@ func registerPoolMetrics(metrics *telemetry.Metrics, p *worker.Pool) {
 	}
 }
 
-// registerWorkerMetrics records what a worker process measures about the whole
+// registerWorkerMetrics records what a process with an executor measures about the whole
 // queue and delivery backlog.
 func registerWorkerMetrics(
 	g *pool.ContextPool,
@@ -1600,14 +1607,6 @@ func recordWorkerBacklogMetrics(
 			}
 		}
 	}
-}
-
-func applyWorkerPlaneToExecutorConfig(execCfg *worker.ExecutorConfig, workerPlane *workers.Server, jwtSigningKey string) {
-	if execCfg == nil || workerPlane == nil {
-		return
-	}
-	execCfg.QueueSnapshotter = workerPlane.Registry()
-	execCfg.WorkerDispatcher = workerPlane.WorkerDispatcher(jwtSigningKey)
 }
 
 func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {

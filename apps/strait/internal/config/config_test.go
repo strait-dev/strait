@@ -276,7 +276,7 @@ func TestLoad_OverrideDefaults_CFG003(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("PORT", "9090")
 	t.Setenv("WORKER_CONCURRENCY", "20")
-	t.Setenv("MODE", "worker")
+	t.Setenv("MODE", ModeEngine)
 	t.Setenv("LOG_LEVEL", "debug")
 	t.Setenv("INDEX_MAINTENANCE_INTERVAL", "12h")
 	t.Setenv("ADAPTIVE_CONCURRENCY_MIN", "3")
@@ -298,7 +298,7 @@ func TestLoad_OverrideDefaults_CFG003(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 9090, cfg.Port)
 	require.Equal(t, 20, cfg.WorkerConcurrency)
-	require.Equal(t, "worker", cfg.
+	require.Equal(t, ModeEngine, cfg.
 		Mode)
 	require.Equal(t, "debug", cfg.
 		LogLevel)

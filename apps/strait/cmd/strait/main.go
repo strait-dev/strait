@@ -11,8 +11,6 @@ import (
 
 	"github.com/lmittmann/tint"
 	"github.com/redis/go-redis/v9"
-	concpool "github.com/sourcegraph/conc/pool"
-	"go.opentelemetry.io/otel"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
 
@@ -26,20 +24,12 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-	"strait/internal/usage"
 	"strait/internal/wake"
-	"strait/internal/webhook"
-	"strait/internal/workers"
 	"strait/internal/workflow"
 )
 
-// The process modes and the command that runs them.
-const (
-	modeAPI      = "api"
-	modeWorker   = "worker"
-	modeAll      = "all"
-	serveCommand = "serve"
-)
+// serveCommand is the command that runs the server.
+const serveCommand = "serve"
 
 var (
 	version = "dev"
@@ -63,25 +53,14 @@ func run(ctx context.Context) int {
 	return 0
 }
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // startup order, and the reverse order of its defers is the shutdown order
+// runServe builds what the components share, then runs those of the mode. The
+// reverse order of its defers is the shutdown order.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // one startup sequence, read top to bottom
 func runServe(ctx context.Context, modeOverride string) error {
-	// Load config
-	cfg, err := config.Load()
+	cfg, err := config.LoadForMode(modeOverride)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
-	}
-
-	// CLI flag overrides env
-	if modeOverride != "" {
-		cfg.Mode = modeOverride
-	}
-
-	// Validate mode
-	switch cfg.Mode {
-	case modeAPI, modeWorker, modeAll:
-		// Standard modes: fall through to normal service startup.
-	default:
-		return fmt.Errorf("invalid mode %q: must be api, worker, or all", cfg.Mode)
 	}
 
 	logDrainAllow, err := parseLogDrainAllowlist(cfg)
@@ -217,8 +196,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		slog.Info("clickhouse enabled", "database", cfg.ClickHouseDatabase)
 	}
 
-	// The DB pools must be deferred before the exporter so LIFO order ensures:
-	// exporter.Stop() (flush + goroutine drain) runs before pools.Close().
 	waker := wake.New(slog.Default())
 	pools, err := connectDatabasePools(ctx, cfg, waker.Instrument)
 	if err != nil {
@@ -248,17 +225,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 				FlushFailures:  metrics.ClickHouseFlushFailures,
 			})
 		}
-		startExporter(ctx, chExporter)
-		defer chExporter.Stop()
-		slog.Info("clickhouse exporter enabled",
-			"batch_size", cfg.ClickHouseBatchSize,
-			"flush_interval", cfg.ClickHouseFlushInterval,
-		)
-	}
-
-	poolTuners, err := newPoolTuners(pools)
-	if err != nil {
-		return err
 	}
 
 	// Run migrations
@@ -327,47 +293,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return err
 	}
 
-	g := concpool.New().WithContext(ctx).WithFailFast()
-	for _, tuner := range poolTuners {
-		g.Go(tuner.Run)
-	}
-	cacheRegistry, cacheBus := startCacheBus(g, pub)
-	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
-		paths.dispatch.queue.RunTicker(ctx)
-		return nil
-	})
-	g.Go(bp.RunRefills)
-	startUsageReconcile(g, usageRT)
-	startUsageLeases(g, usageRT)
-
-	webhookBreaker := webhook.NewRedisWebhookCircuitBreaker(rdb, true)
-	if err := metrics.ObserveWebhookBreakers(otel.Meter("strait"), webhookBreaker); err != nil {
-		slog.Warn("failed to register webhook breaker metrics", "error", err)
-	}
-	webhookOptions := []webhook.DeliveryWorkerOption{
-		webhook.WithCircuitBreaker(webhookBreaker),
-		webhook.WithMetrics(metrics),
-		webhook.WithMaxPayloadBytes(cfg.WebhookMaxPayloadBytes),
-		webhook.WithConcurrency(cfg.WebhookConcurrency),
-		webhook.WithHostConcurrency(cfg.WebhookHostConcurrency),
-		webhook.WithChExporter(chExporter),
-		webhook.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
-		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),
-		webhook.WithBatchByURL(cfg.WebhookBatchEnabled),
-		webhook.WithMaxBatchSize(cfg.WebhookMaxBatchSize),
-	}
-	// Webhook signing secrets are stored encrypted at rest when an
-	// encryption key is configured, so the delivery worker must decrypt
-	// before computing the outbound HMAC. Without this the signature is
-	// computed over the AES-GCM ciphertext and cannot be verified by
-	// subscribers.
-	if webhookEnc, encErr := crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...); cfg.EncryptionKey != "" && encErr == nil {
-		webhookOptions = append(webhookOptions, webhook.WithSecretDecryptor(webhookEnc))
-	} else if cfg.EncryptionKey != "" && encErr != nil {
-		slog.Warn("failed to create encryptor for webhook secrets; webhook signature decryption disabled", "error", encErr)
-	}
-	eventNotifier := webhook.NewEventNotifier(paths.background.queries, slog.Default(), webhookOptions...)
-
 	// Workflow progression runs on the path of whoever drives it.
 	definitions := workflow.NewDefinitionCache(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
 	newWorkflows := func(path dataPath) workflowRuntime {
@@ -390,10 +315,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 	dependents := dispatchWorkflows.callback.WithJobDependentsCache()
 	apiWorkflows.callback.ShareJobDependentsCache(dependents)
 	backgroundWorkflows.callback.ShareJobDependentsCache(dependents)
-	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
-		dependents.ListenForJobDependencies(ctx, listenURL(cfg))
-		return nil
-	})
 
 	probePool, err := connectProbeDatabase(ctx, cfg)
 	if err != nil {
@@ -423,26 +344,13 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return fmt.Errorf("migration state: %w", err)
 	}
 
-	startWebhookWorker(g, cfg, eventNotifier)
-	startNotificationWorker(g, cfg, paths.background.queries, metrics)
-	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(paths.background.queries), slog.Default()).WithEstimator(paths.background.queries))
-	startRunCostSweep(g, cfg.Mode, usage.NewRunCostRecorder(usage.NewCostPGStore(pools.background), nil, slog.Default()))
-	startLogDrainWorker(g, cfg, logDrainAllow, paths.background.queries, metrics)
 	logPostgresSettings(ctx, paths.background.queries)
-	startDBWatchdog(g, cfg, pools.background)
-	startQueueHealthSampler(g, pools.backgroundDB)
-	startDBPoolSamplers(g, pools)
 	var chAnalytics api.AnalyticsStore
 	if chClient != nil {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
-	workerPlane, err := startGRPCServer(g, cfg, paths.dispatch.queries, pub, rdb, paths.dispatch.queue, version, apiEncryptor, //nolint:contextcheck // each stream carries its own context to the interceptors
-		workers.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
-	if err != nil {
-		return fmt.Errorf("starting grpc server: %w", err)
-	}
-	startAPIServer(apiServerDeps{ //nolint:contextcheck // cache callbacks outlive the caller by design
-		group:              g,
+	cacheRegistry, cacheBus := newCacheBus(pub)
+	apiDeps := apiServerDeps{
 		config:             cfg,
 		queries:            paths.api.queries,
 		txPool:             paths.api.db,
@@ -463,9 +371,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 		clickHouseExporter: chExporter,
 		usage:              usageRT,
 		logDrainAllow:      logDrainAllow,
-	})
+	}
 	workerDeps := workerRuntimeDeps{
-		group:       g,
 		config:      cfg,
 		queries:     paths.background.queries,
 		txPool:      paths.background.db,
@@ -485,16 +392,33 @@ func runServe(ctx context.Context, modeOverride string) error {
 		workflowEngine:     backgroundWorkflows.engine,
 		healthRegistry:     healthReg,
 		clickHouseExporter: chExporter,
-		workerPlane:        workerPlane,
 		encryptor:          apiEncryptor,
 		usage:              usageRT,
 	}
-	startWorkerPlaneExecutor(workerDeps)
-	startWorker(workerDeps) //nolint:contextcheck // breaker callbacks have no caller context
-	startProfilingServer(g, cfg, rdb, metrics, version)
+	workerDeps.sloEvaluator = newSLOEvaluator(paths.background.queries)
 
-	if err := g.Wait(); err != nil {
-		return fmt.Errorf("services: %w", err)
+	server := &process{
+		cfg:            cfg,
+		pools:          pools,
+		paths:          paths,
+		publisher:      pub,
+		redis:          rdb,
+		backpressure:   bp,
+		cacheRegistry:  cacheRegistry,
+		cacheBus:       cacheBus,
+		dependents:     dependents,
+		usage:          usageRT,
+		encryptor:      apiEncryptor,
+		logDrainAllow:  logDrainAllow,
+		analytics:      chExporter,
+		metrics:        metrics,
+		metricsHandler: metricsHandler,
+		health:         healthReg,
+		httpAPI:        apiDeps,
+		runtime:        workerDeps,
+	}
+	if err := server.serve(ctx, componentsOf(cfg.Mode)); err != nil {
+		return err
 	}
 
 	slog.Info("strait stopped")

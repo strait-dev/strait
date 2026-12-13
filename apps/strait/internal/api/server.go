@@ -706,12 +706,19 @@ func (s *Server) startSamplers(deps ServerDeps) {
 	}
 
 	if deps.HealthRegistry != nil {
-		s.healthSampler = health.NewSampler(deps.HealthRegistry, health.SamplerConfig{
-			Interval: deps.Config.HealthSampleInterval,
-			Timeout:  deps.Config.HealthCheckTimeout,
-		})
-		s.healthSampler.Start()
+		s.healthSampler = startHealthSampler(deps.HealthRegistry, deps.Config)
 	}
+}
+
+// startHealthSampler starts the samples the health endpoints answer from. The
+// caller stops it.
+func startHealthSampler(registry *health.Registry, cfg *config.Config) *health.Sampler {
+	sampler := health.NewSampler(registry, health.SamplerConfig{
+		Interval: cfg.HealthSampleInterval,
+		Timeout:  cfg.HealthCheckTimeout,
+	})
+	sampler.Start()
+	return sampler
 }
 
 func (s *Server) initProjectStates(registry *straitcache.Registry) {

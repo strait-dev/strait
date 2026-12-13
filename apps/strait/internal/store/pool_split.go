@@ -82,29 +82,36 @@ func PlanPools(cfg *config.Config) PoolPlan {
 
 	plan := PoolPlan{API: PoolAPI, Dispatch: PoolDispatch, Background: PoolBackground, Analytics: PoolAnalytics}
 	// Requests are what a node holds connections for under load: a trigger keeps
-	// one from its first statement to its commit. An api node runs no scheduler
-	// and executes only the worker-mode runs of its connected workers, so its
-	// other pools serve those, the worker plane and background samplers. A node
-	// that runs every path keeps half for requests.
+	// one from its first statement to its commit. A node that runs every path keeps
+	// half for requests.
 	apiPercent, dispatchPercent, backgroundPercent, analyticsPercent := int32(50), int32(25), int32(15), int32(10) //nolint:mnd // The shares explained above.
-	if cfg.Mode == "api" {
-		apiPercent, dispatchPercent, backgroundPercent, analyticsPercent = 70, 10, 10, 10
-	}
 	api := poolShare{class: PoolAPI, percent: apiPercent, configured: cfg.DBAPIMaxConns}
 	dispatch := poolShare{class: PoolDispatch, percent: dispatchPercent, configured: cfg.DBDispatchMaxConns}
 	background := poolShare{class: PoolBackground, percent: backgroundPercent, configured: cfg.DBBackgroundMaxConns}
 	analytics := poolShare{class: PoolAnalytics, percent: analyticsPercent, configured: cfg.DBAnalyticsMaxConns}
 
 	shares := []poolShare{api, dispatch, background, analytics}
-	if cfg.Mode == "worker" {
+	switch cfg.Mode {
+	case config.ModeAPI:
+		// It executes nothing. Its background pool serves the statements of requests
+		// that span projects and the wakes of committed runs.
+		api.percent, background.percent, analytics.percent = 70, 20, 10
+		shares = []poolShare{api, background, analytics}
+		plan.Dispatch = PoolBackground
+	case config.ModeEngine:
 		dispatch.percent, background.percent = 60, 40
+		shares = []poolShare{dispatch, background}
+		plan.API, plan.Analytics = PoolBackground, PoolBackground
+	case config.ModeGateway:
+		// The rows of its streams' tasks are dispatch work.
+		dispatch.percent, background.percent = 70, 30
 		shares = []poolShare{dispatch, background}
 		plan.API, plan.Analytics = PoolBackground, PoolBackground
 	}
 
 	remaining := cfg.DBMaxConns
 	var locks int32
-	if cfg.Mode != "api" {
+	if cfg.Mode == config.ModeEngine || cfg.Mode == config.ModeAll {
 		plan.Locks = PoolLocks
 		locks = min(max(cfg.DBMaxConns/8, minLockConns), maxLockConns)
 		remaining -= locks

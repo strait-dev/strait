@@ -118,34 +118,13 @@ func TestPoolStatterFromPgxPool_NilDisablesBackpressure(t *testing.T) {
 	require.Nil(t, poolStatterFromPgxPool(nil))
 }
 
-func TestNotificationWorkerEnabled(t *testing.T) {
-	t.Parallel()
-
-	t.Helper()
-
-	tests := []struct {
-		mode string
-		want bool
-	}{
-		{mode: "api", want: false},
-		{mode: "worker", want: true},
-		{mode: "all", want: true},
-		{mode: "", want: false},
-	}
-
-	for _, tt := range tests {
-		require.Equal(t, tt.want,
-			notificationWorkerEnabled(tt.mode))
-	}
-}
-
 func TestStartGRPCServer_RequiresPubsubWhenEnabled(t *testing.T) {
 	t.Parallel()
 
 	t.Helper()
 
 	cfg := &config.Config{
-		Mode:        "api",
+		Mode:        config.ModeGateway,
 		GRPCEnabled: true,
 	}
 
@@ -193,7 +172,7 @@ func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
 	t.Helper()
 
 	cfg := &config.Config{
-		Mode:        "all",
+		Mode:        config.ModeAll,
 		GRPCEnabled: false,
 	}
 

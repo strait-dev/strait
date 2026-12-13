@@ -3,6 +3,9 @@
 # Start the full self-host stack:
 #   docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d
 #
+# One process per mode instead of one that runs everything: use --profile split
+# in place of --profile core.
+#
 # PostgreSQL and Redis publish no port: only the stack's own services reach
 # them. SELFHOST.md says how to expose one.
 
@@ -46,7 +49,7 @@ services:
   # Gives the server's and the dashboard's database roles their passwords and
   # rights, as the owner.
   strait-roles:
-    profiles: ["core"]
+    profiles: ["core", "split"]
     container_name: strait-roles
     image: postgres:19.0
     restart: "no"
@@ -70,7 +73,7 @@ services:
     container_name: strait-api
     ports:
       - "8080:8080"
-    environment:
+    environment: &selfhost-server-env
       INTERNAL_SECRET: ${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
@@ -353,6 +356,9 @@ services:
       STRAIT_PROFILING_ALLOWED_CIDRS:
       DEBUG_STATSVIZ:
       STRAIT_CONFIG_STRICT:
+      # The listener of the engine and gateway modes; the API port answers for the others.
+      OPS_BIND_ADDR:
+      OPS_PORT:
       GRPC_ENABLED:
       GRPC_PORT:
       GRPC_TLS_CERT_PATH:
@@ -368,9 +374,34 @@ services:
       BLOB_S3_ENDPOINT:
       BLOB_S3_REGION:
       BLOB_S3_KMS_KEY_ID:
-    depends_on:
+    depends_on: &selfhost-server-depends-on
       strait-roles:
         condition: service_completed_successfully
+
+  strait-api:
+    <<: *server-image
+    ports:
+      - "8080:8080"
+    environment:
+      <<: *selfhost-server-env
+      # Only the engine purges projects, so only it holds that role.
+      DATABASE_PURGE_URL: ""
+    depends_on: *selfhost-server-depends-on
+
+  strait-engine:
+    <<: *server-image
+    environment:
+      <<: *selfhost-server-env
+    depends_on: *selfhost-server-depends-on
+
+  # Customer workers connect here. Like the gRPC port of the one process stack it
+  # is published on no host port: give it TLS before you do.
+  strait-gateway:
+    <<: *server-image
+    environment:
+      <<: *selfhost-server-env
+      DATABASE_PURGE_URL: ""
+    depends_on: *selfhost-server-depends-on
 
   strait-app-migrate:
     <<: *dashboard-image
@@ -423,6 +454,10 @@ services:
     depends_on:
       strait:
         condition: service_healthy
+        required: false
+      strait-api:
+        condition: service_healthy
+        required: false
       postgres:
         condition: service_healthy
       strait-app-migrate:

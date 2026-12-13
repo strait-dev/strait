@@ -6,7 +6,7 @@ ENV_FILE=".env.selfhost"
 # --reset: wipe everything and start fresh.
 if [ "$1" = "--reset" ]; then
     echo "Resetting self-hosted deployment..."
-    docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard --profile observability down -v 2>/dev/null || true
+    docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile split --profile dashboard --profile observability down -v 2>/dev/null || true
     rm -f "$ENV_FILE"
     echo "Reset complete. Run this script again to generate new secrets."
     exit 0

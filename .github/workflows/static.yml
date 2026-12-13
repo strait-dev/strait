@@ -89,7 +89,9 @@ jobs:
               docker compose -f docker-compose.base.yml -f apps/strait/docker-compose.yml \
                 --profile core --profile debug --profile observability config >/dev/null
               docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml \
-                --profile core --profile dashboard --profile observability config >/dev/null")
+                --profile core --profile dashboard --profile observability config >/dev/null
+              docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml \
+                --profile split --profile dashboard --profile observability config >/dev/null")
           fi
           if want go; then
             checks+=(

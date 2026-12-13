@@ -33,7 +33,8 @@ COPY --from=builder /strait /usr/local/bin/strait
 # `nonroot` (UID 65532) is provided by the distroless image.
 USER nonroot:nonroot
 
-EXPOSE 8080
+# The API, the ops listener of the engine and gateway modes, and customer workers.
+EXPOSE 8080 8081 50051
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
     CMD ["strait", "health", "--quiet"]

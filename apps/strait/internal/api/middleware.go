@@ -675,6 +675,38 @@ func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.
 }
 
 func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
+	return s.requireInternalSecret(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		// Mark the request as authenticated via internal secret. This flag is
+		// checked by isInternalCaller() and requireAdmin(), and is set here,
+		// behind requireInternalSecret, so unauthenticated
+		// requests (no secret, wrong secret) never have it.
+		ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
+
+		// Optionally carry explicit project context for internal calls (e.g. RBAC management).
+		// Check X-Project-Id header first, fall back to query param for backward compat.
+		if projectID := canonicalID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
+			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+		} else if projectID := canonicalID(r.URL.Query().Get(fieldProjectID)); projectID != "" {
+			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+		}
+
+		// Internal secret is trusted: extract actor identity from headers.
+		// Only internal services (the app) can set X-Actor-Id to act on behalf of users.
+		if actorID := r.Header.Get("X-Actor-Id"); actorID != "" {
+			ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
+			ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
+
+			s.syncKnownActor(ctx, actorID, r.Header.Get("X-Actor-Email"), r.Header.Get("X-Actor-Name"))
+		}
+
+		s.serveAuthenticated(s.recordManagementRequests(next), w, r.WithContext(ctx))
+	}))
+}
+
+// requireInternalSecret refuses a request without the internal secret, and an
+// address that tried too many wrong ones.
+func (s *Server) requireInternalSecret(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
 
@@ -698,32 +730,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 
 		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret, check)
 		recordAuthDecision(r.Context(), fieldInternalSecret, fieldSuccess)
-
-		ctx := r.Context()
-		// Mark the request as authenticated via internal secret. This flag is
-		// checked by isInternalCaller() and requireAdmin(), and is set here,
-		// after the ConstantTimeCompare above passes, so unauthenticated
-		// requests (no secret, wrong secret) never have it.
-		ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
-
-		// Optionally carry explicit project context for internal calls (e.g. RBAC management).
-		// Check X-Project-Id header first, fall back to query param for backward compat.
-		if projectID := canonicalID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
-			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
-		} else if projectID := canonicalID(r.URL.Query().Get(fieldProjectID)); projectID != "" {
-			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
-		}
-
-		// Internal secret is trusted: extract actor identity from headers.
-		// Only internal services (the app) can set X-Actor-Id to act on behalf of users.
-		if actorID := r.Header.Get("X-Actor-Id"); actorID != "" {
-			ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
-			ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-
-			s.syncKnownActor(ctx, actorID, r.Header.Get("X-Actor-Email"), r.Header.Get("X-Actor-Name"))
-		}
-
-		s.serveAuthenticated(s.recordManagementRequests(next), w, r.WithContext(ctx))
+		next.ServeHTTP(w, r)
 	})
 }
 

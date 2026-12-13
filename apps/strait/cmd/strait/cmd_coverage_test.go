@@ -51,7 +51,7 @@ func TestContainsModeFlag(t *testing.T) {
 		{name: "empty args", args: nil, want: false},
 		{name: "no mode flag", args: []string{"--verbose", "--port", "8080"}, want: false},
 		{name: "standalone mode flag", args: []string{"--mode", "all"}, want: true},
-		{name: "mode flag with equals", args: []string{"--mode=worker"}, want: true},
+		{name: "mode flag with equals", args: []string{"--mode=engine"}, want: true},
 		{name: "mode flag in the middle", args: []string{"--verbose", "--mode", "api", "--port", "8080"}, want: true},
 		{name: "mode flag with equals in the middle", args: []string{"--verbose", "--mode=api"}, want: true},
 		{name: "partial match should not match", args: []string{"--modex"}, want: false},

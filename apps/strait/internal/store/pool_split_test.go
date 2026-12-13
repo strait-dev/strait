@@ -32,7 +32,7 @@ func TestPlanPools(t *testing.T) {
 
 	t.Run("DB-092 every path of a process has a pool and the sizes add up to DB_MAX_CONNS", func(t *testing.T) {
 		t.Parallel()
-		plan := store.PlanPools(splitConfig("all", 50))
+		plan := store.PlanPools(splitConfig(config.ModeAll, 50))
 		assert.Equal(t, map[store.PoolClass]int32{
 			store.PoolAPI: 23, store.PoolDispatch: 11, store.PoolBackground: 6,
 			store.PoolAnalytics: 4, store.PoolLocks: 6,
@@ -46,19 +46,31 @@ func TestPlanPools(t *testing.T) {
 
 	t.Run("DB-092 an api node runs no scheduler and opens no lock sessions", func(t *testing.T) {
 		t.Parallel()
-		plan := store.PlanPools(splitConfig("api", 50))
+		plan := store.PlanPools(splitConfig(config.ModeAPI, 50))
 		assert.Equal(t, map[store.PoolClass]int32{
-			store.PoolAPI: 35, store.PoolDispatch: 5, store.PoolBackground: 5, store.PoolAnalytics: 5,
+			store.PoolAPI: 35, store.PoolBackground: 10, store.PoolAnalytics: 5,
 		}, poolSizes(plan))
+		assert.Equal(t, store.PoolBackground, plan.Dispatch, "it executes nothing")
+		assert.Empty(t, plan.Locks)
+	})
+
+	t.Run("WRK-217 a gateway node opens the pools of its streams and no lock sessions", func(t *testing.T) {
+		t.Parallel()
+		plan := store.PlanPools(splitConfig(config.ModeGateway, 50))
+		assert.Equal(t, map[store.PoolClass]int32{
+			store.PoolDispatch: 35, store.PoolBackground: 15,
+		}, poolSizes(plan))
+		assert.Equal(t, store.PoolBackground, plan.API)
+		assert.Equal(t, store.PoolBackground, plan.Analytics)
 		assert.Empty(t, plan.Locks)
 	})
 
 	t.Run("DB-095 an api node gives most of its connections to requests", func(t *testing.T) {
 		t.Parallel()
 		for _, total := range []int32{config.DBMinConnsForPoolSplit, 30, 50, 100} {
-			sizes := poolSizes(store.PlanPools(splitConfig("api", total)))
+			sizes := poolSizes(store.PlanPools(splitConfig(config.ModeAPI, total)))
 			assert.GreaterOrEqual(t, sizes[store.PoolAPI]*100, total*70, "api pool of %d", total)
-			for _, class := range []store.PoolClass{store.PoolDispatch, store.PoolBackground, store.PoolAnalytics} {
+			for _, class := range []store.PoolClass{store.PoolBackground, store.PoolAnalytics} {
 				assert.Positive(t, sizes[class], "%s of %d", class, total)
 			}
 		}
@@ -66,16 +78,16 @@ func TestPlanPools(t *testing.T) {
 
 	t.Run("DB-095 a mixed node with 70 connections gives the API pool about half of them", func(t *testing.T) {
 		t.Parallel()
-		sizes := poolSizes(store.PlanPools(splitConfig("all", 70)))
+		sizes := poolSizes(store.PlanPools(splitConfig(config.ModeAll, 70)))
 		assert.Equal(t, map[store.PoolClass]int32{
 			store.PoolAPI: 32, store.PoolDispatch: 15, store.PoolBackground: 9,
 			store.PoolAnalytics: 6, store.PoolLocks: 8,
 		}, sizes)
 	})
 
-	t.Run("DB-092 a worker node gives the API shares to the paths it runs", func(t *testing.T) {
+	t.Run("DB-092 an engine node gives the API shares to the paths it runs", func(t *testing.T) {
 		t.Parallel()
-		plan := store.PlanPools(splitConfig("worker", 50))
+		plan := store.PlanPools(splitConfig(config.ModeEngine, 50))
 		assert.Equal(t, map[store.PoolClass]int32{
 			store.PoolDispatch: 27, store.PoolBackground: 17, store.PoolLocks: 6,
 		}, poolSizes(plan))
@@ -86,7 +98,7 @@ func TestPlanPools(t *testing.T) {
 	t.Run("DB-092 minimum connections follow the shares", func(t *testing.T) {
 		t.Parallel()
 		var total int32
-		for _, spec := range store.PlanPools(splitConfig("all", 50)).Pools {
+		for _, spec := range store.PlanPools(splitConfig(config.ModeAll, 50)).Pools {
 			assert.LessOrEqual(t, spec.MinConns, spec.MaxConns, spec.Class)
 			if spec.Class == store.PoolLocks {
 				assert.Zero(t, spec.MinConns, "lock sessions open only while a pass runs")
@@ -99,7 +111,7 @@ func TestPlanPools(t *testing.T) {
 
 	t.Run("DB-092 the smallest split total leaves every path a connection", func(t *testing.T) {
 		t.Parallel()
-		plan := store.PlanPools(splitConfig("all", config.DBMinConnsForPoolSplit))
+		plan := store.PlanPools(splitConfig(config.ModeAll, config.DBMinConnsForPoolSplit))
 		var total int32
 		for _, spec := range plan.Pools {
 			assert.Positive(t, spec.MaxConns, spec.Class)
@@ -110,7 +122,7 @@ func TestPlanPools(t *testing.T) {
 
 	t.Run("DB-093 too few connections to split are shared by every path", func(t *testing.T) {
 		t.Parallel()
-		plan := store.PlanPools(splitConfig("all", config.DBMinConnsForPoolSplit-1))
+		plan := store.PlanPools(splitConfig(config.ModeAll, config.DBMinConnsForPoolSplit-1))
 		require.Len(t, plan.Pools, 1)
 		assert.Equal(t, store.PoolSpec{
 			Class: store.PoolShared, MaxConns: config.DBMinConnsForPoolSplit - 1, MinConns: 3,
@@ -123,7 +135,7 @@ func TestPlanPools(t *testing.T) {
 
 	t.Run("DB-094 a configured size replaces that pool's share", func(t *testing.T) {
 		t.Parallel()
-		cfg := splitConfig("all", 50)
+		cfg := splitConfig(config.ModeAll, 50)
 		cfg.DBAPIMaxConns = 40
 		cfg.DBDispatchMaxConns = 30
 		cfg.DBBackgroundMaxConns = 2
@@ -144,7 +156,7 @@ func TestNewClassPoolConfig(t *testing.T) {
 
 	t.Run("DB-092 a class pool carries its size, its name and the pool timeouts", func(t *testing.T) {
 		t.Parallel()
-		cfg := splitConfig("all", 50)
+		cfg := splitConfig(config.ModeAll, 50)
 		cfg.DBStatementTimeout = 30e9
 		got, err := store.NewClassPoolConfig(cfg, store.PoolSpec{Class: store.PoolDispatch, MaxConns: 7, MinConns: 2})
 		require.NoError(t, err)
@@ -157,7 +169,7 @@ func TestNewClassPoolConfig(t *testing.T) {
 
 	t.Run("DB-092 an application name in the URL is kept", func(t *testing.T) {
 		t.Parallel()
-		cfg := splitConfig("all", 50)
+		cfg := splitConfig(config.ModeAll, 50)
 		cfg.DatabaseURL += "?application_name=mine"
 		got, err := store.NewClassPoolConfig(cfg, store.PoolSpec{Class: store.PoolAPI, MaxConns: 3})
 		require.NoError(t, err)
@@ -176,7 +188,7 @@ func TestNewClassPoolConfig(t *testing.T) {
 			{class: store.PoolBackground},
 			{class: store.PoolShared},
 		} {
-			cfg := splitConfig("all", 50)
+			cfg := splitConfig(config.ModeAll, 50)
 			cfg.DBPgBouncerMode = tc.pgBouncer
 			got, err := store.NewClassPoolConfig(cfg, store.PoolSpec{Class: tc.class, MaxConns: 3})
 			require.NoError(t, err)

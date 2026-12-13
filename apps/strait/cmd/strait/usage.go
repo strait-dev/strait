@@ -78,7 +78,6 @@ func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
 }
 
 // startUsageLeases runs this node's usage leases until ctx ends, then gives them back.
-// Every mode enqueues runs, so every mode leases.
 func startUsageLeases(g *pool.ContextPool, rt *usageRuntime) {
 	if rt == nil {
 		return
@@ -95,9 +94,9 @@ func startUsageLeases(g *pool.ContextPool, rt *usageRuntime) {
 const budgetReleaseInterval = 15 * time.Second
 
 // startBudgetRelease queues runs that cost budgets hold once the budgets have room, until
-// ctx ends. It runs on the nodes that execute runs; several may run it at once.
-func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets) {
-	if budgets == nil || (mode != modeWorker && mode != modeAll) {
+// ctx ends. Several nodes may run it at once.
+func startBudgetRelease(g *pool.ContextPool, budgets *usage.Budgets) {
+	if budgets == nil {
 		return
 	}
 	goPlatform(g, usageWork, func(ctx context.Context) error {
@@ -117,10 +116,9 @@ func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets
 const runCostSweepInterval = 30 * time.Second
 
 // startRunCostSweep records the cost of runs that finished while the process that moved them
-// died before it wrote the cost, until ctx ends. It runs on the nodes that execute runs;
-// several may run it at once.
-func startRunCostSweep(g *pool.ContextPool, mode string, recorder *usage.RunCostRecorder) {
-	if recorder == nil || (mode != modeWorker && mode != modeAll) {
+// died before it wrote the cost, until ctx ends. Several nodes may run it at once.
+func startRunCostSweep(g *pool.ContextPool, recorder *usage.RunCostRecorder) {
+	if recorder == nil {
 		return
 	}
 	g.Go(func(ctx context.Context) error {

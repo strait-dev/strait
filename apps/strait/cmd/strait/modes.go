@@ -1,0 +1,339 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/sourcegraph/conc/pool"
+
+	"strait/internal/api"
+	straitcache "strait/internal/cache"
+	"strait/internal/clickhouse"
+	"strait/internal/config"
+	"strait/internal/health"
+	"strait/internal/httputil"
+	"strait/internal/pubsub"
+	"strait/internal/queue"
+	"strait/internal/telemetry"
+	"strait/internal/usage"
+	"strait/internal/workers"
+	"strait/internal/workflow"
+)
+
+// process is what the components of one server process start from.
+type process struct {
+	group *pool.ContextPool
+	cfg   *config.Config
+
+	pools         *databasePools
+	paths         dataPaths
+	publisher     pubsub.Publisher
+	redis         *redis.Client
+	backpressure  *queue.Backpressure
+	cacheRegistry *straitcache.Registry
+	cacheBus      *straitcache.Bus
+	// dependents is the job dependents cache every path of the process shares.
+	dependents    *workflow.StepCallback
+	usage         *usageRuntime
+	encryptor     api.Encryptor
+	logDrainAllow *httputil.PrivateAllowlist
+	// analytics is nil when there is no ClickHouse to export to.
+	analytics *clickhouse.Exporter
+
+	metrics        *telemetry.Metrics
+	metricsHandler http.Handler
+	health         *health.Registry
+
+	httpAPI apiServerDeps
+	runtime workerRuntimeDeps
+
+	ops *opsServer
+	// stops end what must outlive every service, the last one started first.
+	stops []func()
+}
+
+// component is one part of the server and the modes that run it. The table below
+// is the only place a mode decides what a process starts.
+type component struct {
+	name  string
+	modes []string
+	// inAll names the component that does this one's work in a process that runs
+	// everything, for a component that all mode leaves out.
+	inAll string
+	start func(p *process) error
+}
+
+var (
+	everyMode   = config.Modes()
+	engineModes = []string{config.ModeEngine, config.ModeAll}
+)
+
+// Component names that another part of the table refers to.
+const (
+	componentHTTPAPI  = "http api"
+	componentExecutor = "executor"
+)
+
+// components lists every part of the server in start order: what a service waits
+// on comes before it. An api or gateway process runs no scheduler, no outbox
+// relay, no delivery worker and no loop that has one owner (ADR 0003). The one
+// executor outside an engine is the gateway's, which claims only the runs its
+// own streams can serve (see workers_wiring.go).
+//
+//nolint:gochecknoglobals // a constant table
+var components = []component{
+	{
+		name: "ops listener", modes: []string{config.ModeEngine, config.ModeGateway}, inAll: componentHTTPAPI,
+		start: startOps,
+	},
+	{
+		// The api mode records job metadata and the engine run analytics.
+		name: "analytics export", modes: []string{config.ModeAPI, config.ModeEngine, config.ModeAll},
+		start: func(p *process) error {
+			startAnalyticsExport(p)
+			return nil
+		},
+	},
+	{
+		name: "pool tuners", modes: everyMode,
+		start: func(p *process) error {
+			tuners, err := newPoolTuners(p.pools)
+			if err != nil {
+				return err
+			}
+			for _, tuner := range tuners {
+				p.group.Go(tuner.Run)
+			}
+			return nil
+		},
+	},
+	{
+		name: "cache bus", modes: everyMode,
+		start: func(p *process) error {
+			startCacheBus(p.group, p.cacheRegistry, p.cacheBus)
+			return nil
+		},
+	},
+	{
+		name: "queue ticker", modes: engineModes,
+		start: func(p *process) error {
+			startQueueTicker(p.group, p.paths.dispatch.queue)
+			return nil
+		},
+	},
+	{
+		// A node refills the leases of its own enqueues.
+		name: "backpressure refills", modes: everyMode,
+		start: func(p *process) error {
+			p.group.Go(p.backpressure.RunRefills)
+			return nil
+		},
+	},
+	{
+		name: "usage reconcile", modes: engineModes,
+		start: func(p *process) error {
+			startUsageReconcile(p.group, p.usage)
+			return nil
+		},
+	},
+	{
+		// Every mode enqueues runs, so every mode leases.
+		name: "usage leases", modes: everyMode,
+		start: func(p *process) error {
+			startUsageLeases(p.group, p.usage)
+			return nil
+		},
+	},
+	{
+		// Every mode ends runs, and a stale cache would leave a dependent waiting.
+		name: "job dependents listener", modes: everyMode,
+		start: func(p *process) error {
+			startJobDependentsListener(p.group, p.cfg, p.dependents)
+			return nil
+		},
+	},
+	{
+		name: "webhook delivery", modes: engineModes,
+		start: func(p *process) error {
+			startWebhookWorker(p.group, p.cfg, newEventNotifier(p))
+			return nil
+		},
+	},
+	{
+		name: "notification delivery", modes: engineModes,
+		start: func(p *process) error {
+			startNotificationWorker(p.group, p.cfg, p.paths.background.queries, p.metrics)
+			return nil
+		},
+	},
+	{
+		name: "budget release", modes: engineModes,
+		start: func(p *process) error {
+			queries := p.paths.background.queries
+			startBudgetRelease(p.group, usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).WithEstimator(queries))
+			return nil
+		},
+	},
+	{
+		name: "run cost sweep", modes: engineModes,
+		start: func(p *process) error {
+			startRunCostSweep(p.group, usage.NewRunCostRecorder(usage.NewCostPGStore(p.pools.background), nil, slog.Default()))
+			return nil
+		},
+	},
+	{
+		name: "log drain delivery", modes: engineModes,
+		start: func(p *process) error {
+			startLogDrainWorker(p.group, p.cfg, p.logDrainAllow, p.paths.background.queries, p.metrics)
+			return nil
+		},
+	},
+	{
+		name: "database watchdog", modes: engineModes,
+		start: func(p *process) error {
+			startDBWatchdog(p.group, p.cfg, p.pools.background)
+			return nil
+		},
+	},
+	{
+		name: "queue health sampler", modes: engineModes,
+		start: func(p *process) error {
+			startQueueHealthSampler(p.group, p.pools.backgroundDB)
+			return nil
+		},
+	},
+	{
+		name: "database pool samplers", modes: everyMode,
+		start: func(p *process) error {
+			startDBPoolSamplers(p.group, p.pools)
+			return nil
+		},
+	},
+	{
+		name: "grpc server", modes: []string{config.ModeGateway, config.ModeAll},
+		start: startWorkerPlane,
+	},
+	{
+		name: componentHTTPAPI, modes: []string{config.ModeAPI, config.ModeAll},
+		start: func(p *process) error {
+			startAPIServer(p.httpAPI)
+			return nil
+		},
+	},
+	{
+		name: "connected workers executor", modes: []string{config.ModeGateway}, inAll: componentExecutor,
+		start: func(p *process) error {
+			startWorkerPlaneExecutor(p.runtime)
+			return nil
+		},
+	},
+	{
+		name: "outbox relay", modes: engineModes,
+		start: func(p *process) error {
+			startOutboxRelay(p.runtime)
+			return nil
+		},
+	},
+	{
+		name: componentExecutor, modes: engineModes,
+		start: func(p *process) error {
+			observeExecutor(p.runtime, startExecutor(p.runtime, false))
+			return nil
+		},
+	},
+	{
+		name: "scheduler", modes: engineModes,
+		start: func(p *process) error {
+			startScheduler(p.runtime)
+			return nil
+		},
+	},
+	{
+		// It opens no listener unless profiling is on.
+		name: "profiling listener", modes: everyMode,
+		start: func(p *process) error {
+			startProfilingServer(p.group, p.cfg, p.redis, p.metrics, version)
+			return nil
+		},
+	},
+}
+
+// componentsOf returns the components a process in mode runs, in start order.
+func componentsOf(mode string) []component {
+	var running []component
+	for _, c := range components {
+		if slices.Contains(c.modes, mode) {
+			running = append(running, c)
+		}
+	}
+	return running
+}
+
+// serve starts run and returns once every component has stopped. They stop when
+// ctx ends, when one of them fails, or when one cannot start.
+func (p *process) serve(ctx context.Context, run []component) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	p.group = pool.New().WithContext(ctx).WithFailFast()
+	p.httpAPI.group, p.runtime.group = p.group, p.group
+	defer p.stop()
+
+	for _, c := range run {
+		if err := c.start(p); err != nil {
+			cancel()
+			// What already runs drains as it does at a shutdown.
+			if stopErr := p.group.Wait(); stopErr != nil {
+				slog.Error("a service failed while the process stopped", "error", stopErr)
+			}
+			return fmt.Errorf("start %s: %w", c.name, err)
+		}
+	}
+	if p.ops != nil {
+		p.ops.handler.SetReady()
+	}
+	if err := p.group.Wait(); err != nil {
+		return fmt.Errorf("services: %w", err)
+	}
+	return nil
+}
+
+// onStop registers what runs once every service has stopped.
+func (p *process) onStop(stop func()) { p.stops = append(p.stops, stop) }
+
+func (p *process) stop() {
+	for _, stop := range slices.Backward(p.stops) {
+		stop()
+	}
+}
+
+// startAnalyticsExport starts the exporter on a context the shutdown signal does
+// not end: runs that finish during the drain still enqueue records, and the stop
+// that follows every service sends them.
+func startAnalyticsExport(p *process) {
+	if p.analytics == nil {
+		return
+	}
+	startExporter(context.Background(), p.analytics)
+	p.onStop(p.analytics.Stop)
+	slog.Info("clickhouse exporter enabled",
+		"batch_size", p.cfg.ClickHouseBatchSize,
+		"flush_interval", p.cfg.ClickHouseFlushInterval,
+	)
+}
+
+// startWorkerPlane starts the gRPC server of customer workers and hands it to the
+// executor of the same process.
+func startWorkerPlane(p *process) error {
+	dispatch := p.paths.dispatch
+	plane, err := startGRPCServer(p.group, p.cfg, dispatch.queries, p.publisher, p.redis, dispatch.queue, version, p.encryptor, //nolint:contextcheck // each stream carries its own context to the interceptors
+		workers.WithConnectionLimit(usage.NewConnectionLimiter(p.usage.svc, p.redis)))
+	if err != nil {
+		return err
+	}
+	p.runtime.workerPlane = plane
+	return nil
+}

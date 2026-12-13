@@ -56,6 +56,8 @@ type Config struct {
 	RedisBreakerCooldown       time.Duration `env:"REDIS_BREAKER_COOLDOWN" default:"1s"`
 	Mode                       string        `env:"MODE" default:"all"`
 	Port                       int           `env:"PORT" default:"8080"`
+	OpsBindAddr                string        `env:"OPS_BIND_ADDR" default:"0.0.0.0"`
+	OpsPort                    int           `env:"OPS_PORT" default:"8081"`
 	WorkerConcurrency          int           `env:"WORKER_CONCURRENCY" default:"25"`
 	InternalSecret             string        `env:"INTERNAL_SECRET" secret:"true"`
 	JWTSigningKey              string        `env:"JWT_SIGNING_KEY" secret:"true"`
@@ -433,7 +435,11 @@ type Config struct {
 const day = 24 * time.Hour
 
 // Load reads configuration from environment variables.
-func Load() (*Config, error) {
+func Load() (*Config, error) { return LoadForMode("") }
+
+// LoadForMode is Load with MODE replaced by modeOverride, unless that is empty.
+// The checks that depend on the mode see the one the process runs in.
+func LoadForMode(modeOverride string) (*Config, error) {
 	var cfg Config
 
 	loader := aconfig.LoaderFor(&cfg, aconfig.Config{
@@ -446,6 +452,10 @@ func Load() (*Config, error) {
 
 	if err := checkLegacyEnvNames(slog.Default(), os.LookupEnv); err != nil {
 		return nil, err
+	}
+
+	if modeOverride != "" {
+		cfg.Mode = modeOverride
 	}
 
 	// Post-load: parse comma-separated lists with whitespace trimming.
@@ -497,6 +507,7 @@ func validateLoaded(cfg *Config) error {
 	validators := []func(*Config) error{
 		validateRequiredConfig,
 		validatePortConfig,
+		validateModeConfig,
 		validateProfilingConfig,
 		validateProfilingSecretRequired,
 		validateAuthConfig,

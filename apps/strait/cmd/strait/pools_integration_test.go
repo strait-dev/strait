@@ -240,7 +240,8 @@ func TestPathScopesUnderTheApplicationRole(t *testing.T) {
 		api, dispatch, background, analytics, service int
 	}{
 		{name: "a pool per path", mode: "all", maxConns: 20, dispatch: 2, background: 2},
-		{name: "a worker process", mode: "worker", maxConns: 20, api: 2, dispatch: 2, background: 2, analytics: 2, service: 2},
+		{name: "an engine process", mode: config.ModeEngine, maxConns: 20, api: 2, dispatch: 2, background: 2, analytics: 2, service: 2},
+		{name: "a gateway process", mode: config.ModeGateway, maxConns: 20, api: 2, dispatch: 2, background: 2, analytics: 2, service: 2},
 		{name: "one pool for every path", mode: "all", maxConns: 8},
 	} {
 		pools, err := connectDatabasePools(ctx,
