@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -213,7 +212,7 @@ func TestAuditGroup_ShutdownInAnOutageKeepsItsBudgetAndLogsWhatItLoses(t *testin
 	g, stop := startAuditGroup(t, appender)
 	g.shutdownBudget = 200 * time.Millisecond
 
-	var want []string
+	want := make([]string, 0, 11)
 	for i := range 10 {
 		id := fmt.Sprintf("w%d", i)
 		want = append(want, id)
@@ -255,7 +254,7 @@ func TestAuditGroup_ARefusedEventIsLoggedAndCounted(t *testing.T) {
 
 	var refused *pgconn.PgError
 	err := g.submit(context.Background(), detailedEvent("refused"))
-	require.True(t, errors.As(err, &refused), "%v", err)
+	require.ErrorAs(t, err, &refused)
 	stop()
 	assert.Equal(t, []string{"refused"}, lostInLog(t, logs))
 	assert.EqualValues(t, 1, lostWorkerAuditEvents(t, reader))

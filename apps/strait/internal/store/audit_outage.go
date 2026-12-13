@@ -102,7 +102,7 @@ func LoseAuditEvent(ctx context.Context, lost metric.Int64Counter, reason string
 		"action", ev.Action,
 		"resource_type", ev.ResourceType,
 		"resource_id", ev.ResourceID,
-		"project_id", ev.ProjectID,
+		keyProjectID, ev.ProjectID,
 		"actor_id", ev.ActorID,
 		"details", string(ev.Details),
 		"primary_error", cause.Error(),

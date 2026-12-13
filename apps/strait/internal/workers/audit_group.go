@@ -304,26 +304,32 @@ func (g *auditGroup) commit(ctx context.Context, batch []*auditRequest) {
 	slog.Warn("grpc audit group commit failed; appending by project", "events", len(batch), fieldError, err)
 	failed := 0
 	for _, group := range byProject(batch) {
-		groupErr := g.appendHeld(ctx, group)
-		if groupErr == nil {
-			for _, req := range group {
-				req.done <- nil
-			}
-			continue
-		}
-		for _, req := range group {
-			eventErr := g.appendAlone(ctx, req)
-			if eventErr != nil {
-				failed++
-				eventErr = g.lose(ctx, "write_failed", req.event, eventErr)
-			}
-			req.done <- eventErr
-		}
+		failed += g.commitProject(ctx, group)
 	}
 	recordWorkerAuditGroupCommit(ctx, len(batch), time.Since(start), err)
 	if failed > 0 {
 		span.SetAttributes(attribute.Int("audit.events_failed", failed))
 	}
+}
+
+// commitProject appends the events of one project together, or one by one when that fails, releases
+// their callers and returns how many are lost.
+func (g *auditGroup) commitProject(ctx context.Context, group []*auditRequest) (failed int) {
+	if err := g.appendHeld(ctx, group); err == nil {
+		for _, req := range group {
+			req.done <- nil
+		}
+		return 0
+	}
+	for _, req := range group {
+		err := g.appendAlone(ctx, req)
+		if err != nil {
+			failed++
+			err = g.lose(ctx, "write_failed", req.event, err)
+		}
+		req.done <- err
+	}
+	return failed
 }
 
 // appendHeld is appendBatch, again and again while the database is away. The end of ctx, which is the
