@@ -32,8 +32,8 @@ func moreAreas() []area {
 		webhooksArea(),
 		logDrainsArea(),
 		apiReadsArea(),
-		sseArea("11-sse-1000", "Live updates: 1,000 SSE streams", 1000, 2000, 4000),
-		sseArea("11-sse-10000", "Live updates: 10,000 SSE streams", 10000, 15000),
+		sseArea("11-sse-1000", "Live updates: 1,000 SSE streams", 1000, 2000, 4000, 8000),
+		sseArea("11-sse-10000", "Live updates: 10,000 SSE streams", 10000, 15000, 20000, 25000),
 	}
 }
 
@@ -79,7 +79,7 @@ const parkers = 16
 func eventWaitsArea() area {
 	return area{
 		Name: "07-event-waits", Title: "Event send that resumes N waiting runs", Unit: "waiting runs resumed by one event",
-		Kind: kindBurst, Steps: []float64{100, 300, 1000, 1500, 2000, 3000, 5000}, KeepBodies: true, Budget: 30 * time.Second,
+		Kind: kindBurst, Steps: []float64{100, 300, 1000, 1500, 2000, 3000, 5000, 8000, 12000}, KeepBodies: true, Budget: 30 * time.Second,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -232,7 +232,7 @@ func sendUntilResolved(want int, send func() (int, error)) (resolved, sends int,
 func jobChainArea() area {
 	return area{
 		Name: "08-job-chaining", Title: "Job chaining: a completed job triggers the next", Unit: "chains/s", Kind: kindRate,
-		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400, 600}, Tuned: true, Warmup: true,
+		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400, 600, 800}, Tuned: true, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -385,7 +385,7 @@ func (s *sink) count(ids []string) int {
 func webhooksArea() area {
 	return area{
 		Name: "09-webhooks", Title: "Webhook deliveries: run completed to first attempt", Unit: "triggers/s", Kind: kindRate,
-		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400}, Warmup: true,
+		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400, 600}, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -492,7 +492,7 @@ var readRoutes = []struct{ name, path string }{
 func apiReadsArea() area {
 	return area{
 		Name: "10-api-reads", Title: "API reads under load: run list, run detail, dashboard", Unit: "reads/s", Kind: kindRate,
-		Steps: []float64{100, 200, 400, 800, 1600}, Warmup: true,
+		Steps: []float64{100, 200, 400, 800, 1600, 3200}, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {

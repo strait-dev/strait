@@ -50,6 +50,8 @@ func allScenarios() []scenario {
 		{Name: "a-http-open-300", Title: "HTTP jobs at 300 triggers/s with no enqueue limit on the project", Rate: 300, Env: uncappedEnqueues, Run: runHTTPFast},
 		{Name: "a-http-open-600", Title: "Same at 600 triggers/s", Rate: 600, Env: uncappedEnqueues, Run: runHTTPFast},
 		{Name: "a-http-open-800", Title: "Same at 800 triggers/s", Rate: 800, Env: uncappedEnqueues, Run: runHTTPFast},
+		{Name: "a-http-open-1200", Title: "Same at 1,200 triggers/s", Rate: 1200, Env: uncappedEnqueues, Run: runHTTPFast},
+		{Name: "a-http-open-1600", Title: "Same at 1,600 triggers/s", Rate: 1600, Env: uncappedEnqueues, Run: runHTTPFast},
 		{Name: "a-http-fast-pool200", Title: "Scenario a with DB_MAX_CONNS=200", Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runHTTPFast},
 		{Name: "a-http-fast-300-pool200", Title: "HTTP jobs at 300 triggers/s with DB_MAX_CONNS=200", Rate: 300, Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runHTTPFast},
 		{Name: "b-tenants-300-pool200", Title: "10 projects with limits at 300 triggers/s with DB_MAX_CONNS=200", Rate: 300, Env: map[string]string{"DB_MAX_CONNS": "200"}, Run: runTenants},

@@ -22,12 +22,12 @@ const (
 // minute alongside; the steady schedules' lateness at each boundary
 // is the steady cron figure.
 func schedulesArea() area {
-	loads := []float64{1000, 4000, 10000, 15000}
+	loads := []float64{1000, 4000, 10000, 15000, 25000}
 	return area{
 		Name: "06-schedules", Title: "Schedules: 10,000 due at once and steady cron", Unit: "schedules due at once",
 		Kind: kindBurst, Steps: loads, Always: 10000,
 		// Creating the jobs of every step takes most of the cell.
-		Timeout: 25 * time.Minute,
+		Timeout: 35 * time.Minute,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			e := c.e
 			project, err := e.newProject(ctx)

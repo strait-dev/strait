@@ -109,6 +109,10 @@ type cost struct {
 	PostgresCPUPct float64 `json:"postgres_cpu_pct_of_one_core"`
 	ServerCPUPct   float64 `json:"server_cpu_pct_of_one_core"`
 	PeakConns      int     `json:"peak_connections"`
+	// BoxBusyPct is the share of the CPU of the server's machine that was used, by anything on it, and
+	// ServerCPUPctOf is ServerCPUPct by the mode of the process.
+	BoxBusyPct     float64            `json:"box_busy_pct,omitempty"`
+	ServerCPUPctOf map[string]float64 `json:"server_cpu_pct_of_one_core_by_mode,omitempty"`
 }
 
 // stepOut is one step of a cell.
@@ -297,7 +301,13 @@ func (c *cell) window(ctx context.Context) (end func(units int) cost, err error)
 			log.Printf("capacity: close the cost window: %v", err)
 		}
 		c.health = res.Health
+		byMode := map[string]float64{}
+		for _, p := range c.e.server.procs {
+			byMode[p.role] = res.Values[serverCPUValue+p.role]
+		}
 		return cost{
+			BoxBusyPct:     res.Values[boxBusyValue],
+			ServerCPUPctOf: byMode,
 			Units:          units,
 			Statements:     res.StatementsPerRun,
 			Commits:        res.CommitsPerRun,

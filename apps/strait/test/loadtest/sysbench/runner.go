@@ -246,6 +246,13 @@ func (e *env) begin(ctx context.Context) error {
 	return nil
 }
 
+// boxBusyValue is the value that says how busy the machine of the server was, and serverCPUValue with
+// a mode is the one for the processes of that mode, in percent of one core.
+const (
+	boxBusyValue   = "server_box_busy_pct"
+	serverCPUValue = "server_cpu_pct_"
+)
+
 // end closes the measured window and fills the resource figures of res.
 // runs is how many runs the window created; per-run figures divide by it.
 func (e *env) end(ctx context.Context, res *result, runs int) error {
@@ -267,9 +274,9 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 	for role, used := range e.server.cpu() {
 		used -= e.beginServer[role]
 		serverCPU += used
-		res.value("server_cpu_pct_"+role, 100*used.Seconds()/wall.Seconds())
+		res.value(serverCPUValue+role, 100*used.Seconds()/wall.Seconds())
 	}
-	res.value("server_box_busy_pct", serverMachine.cpu().busyPct(e.beginBox))
+	res.value(boxBusyValue, serverMachine.cpu().busyPct(e.beginBox))
 	pgCPU := snap.PostgresCPU - e.beginSnap.PostgresCPU
 	harnessCPU := selfCPU() - e.beginSelf
 	if e.diagSession != nil {
