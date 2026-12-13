@@ -30,6 +30,7 @@ const (
 	pipelineRepairLockID             int64 = 900_100_071
 	reaperHousekeepingLockID         int64 = 900_100_072
 	LateResultsLockID                int64 = 900_100_073
+	QueueTickerLockID                int64 = 900_100_074
 	reaperAdvisoryLockID             int64 = 0x5374726169745265
 	statsAggregatorLockID            int64 = 0x5374726169745361
 	indexMaintainerAdvisoryLockID    int64 = 0x5374726169744978
@@ -49,6 +50,7 @@ const FailoverTarget = 45 * time.Second
 const (
 	schedulerComponentName   = "scheduler"
 	outboxRelayComponentName = "outbox relay"
+	queueTickerComponentName = "queue ticker"
 )
 
 // The loops whose name is also the loop label of their duration metrics.
@@ -63,6 +65,10 @@ const (
 // LateResultsName is the job that applies the worker results whose engine died. cmd/strait
 // builds it.
 const LateResultsName = "late_worker_results"
+
+// QueueTickerName is the background of the ready-event log: its ticks, the redelivery of
+// returned events and the rotation of its tables. cmd/strait starts it.
+const QueueTickerName = "queue_ticker"
 
 // Singleton is one loop that runs on one process at a time: the holder of its
 // session advisory lock.
@@ -97,7 +103,8 @@ func Singletons() []Singleton {
 		{Name: "outbox_relay", LockID: store.OutboxRelayLockID, Bound: time.Second, Owner: "events", Component: outboxRelayComponentName},
 		{Name: "timers", LockID: store.TimerLeaderLockID, Bound: store.TimerIdleInterval, Owner: "workflow"},
 		{Name: "due_runs", LockID: store.DueRunLeaderLockID, Bound: store.TimerIdleInterval},
-		{Name: "cron_leader", LockID: cronLeaderLockID, Bound: cronIdleInterval},
+		{Name: "cron_leader", LockID: cronLeaderLockID, Bound: leaderRetryInterval},
+		{Name: QueueTickerName, LockID: QueueTickerLockID, Bound: leaderRetryInterval, Owner: "queue", Component: queueTickerComponentName},
 		{Name: "debounce_poller", LockID: debounceAdvisoryLockID, Bound: time.Second},
 		{Name: "batch_flusher", LockID: batchAdvisoryLockID, Bound: time.Second},
 		{Name: reaperName, LockID: reaperAdvisoryLockID, Bound: 5 * time.Second},

@@ -76,7 +76,9 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    holder whose session dies silently stops within a bound and a standby takes over
    ([specs/leader-failover](../../specs/leader-failover/README.md)). Lock ids are constants of
    `singletons.go`, and a new loop adds its entry to `Singletons` there. A job whose
-   pass can run for minutes sets `Job.Long`: such passes share half of the lock sessions.
+   pass can run for minutes sets `Job.Long`: such passes share half of the lock sessions that the
+   schedule leader and the queue ticker leave. A loop that leads for as long as it lives runs under
+   `RunAsLeader` and keeps its session all that time, so a new one raises `config.DBResidentLockSessions`.
 2. **Schedule leader** (`cron_leader.go`, `cron_batch.go`). The holder of `cronLeaderLockID` takes
    due rows of `schedules` in batches. One transaction per batch moves each schedule to its next
    time, claims each fire's idempotency key, admits against the project run quota, and writes the

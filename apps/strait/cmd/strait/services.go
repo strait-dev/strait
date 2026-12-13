@@ -430,15 +430,6 @@ func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
 	)
 }
 
-// startQueueTicker runs the loop that closes batches of ready events, redelivers
-// the refused ones and maintains the event tables.
-func startQueueTicker(g *pool.ContextPool, q *queue.PgQueQueue) {
-	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
-		q.RunTicker(ctx)
-		return nil
-	})
-}
-
 // startJobDependentsListener drops the cached dependents of a job when another
 // process changes them.
 func startJobDependentsListener(g *pool.ContextPool, cfg *config.Config, dependents *workflow.StepCallback) {

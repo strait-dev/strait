@@ -50,7 +50,7 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 3. Migrations run (or are checked in manual mode), the cache warmer runs, and startup safety checks
    refuse a database with missing queue triggers or a bad migration state.
 4. `modes.go` is one table of components, each with the modes that run it, in start order. `process.serve`
-   starts those of the mode; `services.go`, `usage.go` and `ops_server.go` hold their `start*` functions.
+   starts those of the mode; `services.go`, `ticker.go`, `usage.go` and `ops_server.go` hold their `start*` functions.
 5. `engine_workers.go` decides how a worker-mode run reaches a worker. An `engine` sends it through the
    database to the gateway that holds the worker's stream. An `all` process tries its own streams first. The
    file also holds the pass over late worker results. `gateway_workers.go` is the other side: it makes the gRPC
@@ -72,6 +72,7 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 - An `api` or `gateway` process runs no loop that has one owner, and `all` is the union of the split modes.
   `modes_test.go` spells out the components of each mode.
 - A split deployment needs an `engine`: the ticker, the event relay and every delivery worker run only there.
+  The ticker runs on one engine of them all, the holder of its lock (`ticker.go`).
 - Keep startup free of business rules. A new setting is read from `config.Config`, never from the
   environment here.
 - The self-host compose file is a contract: `compose_contract_test.go` fails when it ships development
@@ -80,7 +81,7 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 ## Testing
 
 Unit tests per wiring unit (`pools_test.go`, `usage_test.go`, `services_test.go`, `root_test.go`) and
-integration tests for pools, job chaining, and a split `api`, `engine` and `gateway` deployment.
+integration tests for pools, job chaining, the ticker on three engines, and a split `api`, `engine` and `gateway` deployment.
 `outbox_wiring_test.go` keeps the strong cache policies tied to outbox invalidation. The crash
 harness (`internal/crash`) runs this binary built with `-tags crash`.
 

@@ -169,11 +169,11 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `QUEUE_PGQUE_TICK_INTERVAL` | `50ms` | How often the ready-event log closes a batch while events are arriving. |
+| `QUEUE_PGQUE_TICK_INTERVAL` | `50ms` | How often the ready-event log closes a batch while events are arriving. One `engine` or `all` process ticks for the whole deployment, and another one takes over about a second after it dies. A claim forces its own tick, so neither this interval nor a takeover delays the start of a run. |
 | `QUEUE_PGQUE_TICK_IDLE_INTERVAL` | `1s` | The longest the ticker waits between ticks when nothing is arriving. The wait doubles from `QUEUE_PGQUE_TICK_INTERVAL` after each tick that made no tick and returns to it after one that did. A claim forces its own tick, so this bounds only how late an event is found when no claim comes, such as the one a replica makes. It cannot be set below `QUEUE_PGQUE_TICK_INTERVAL`. |
 | `QUEUE_WAKE_POLL_GAP` | `40ms` | The least time between two claim polls that a wake causes. A claim costs the database the same fixed statements for one run as for many, so wakes inside the gap become one poll; a run that arrives among others waits up to this long for its poll, and the first wake after a quiet spell polls at once. |
 | `QUEUE_WAKE_POLL_GAP_MAX` | `40ms` | How wide the gap may grow while polls claim many runs. At the default it equals `QUEUE_WAKE_POLL_GAP`, so the gap does not grow: a wider gap claims a backlog in fewer, larger polls, but a poll can claim no more runs than the pool has free slots, so a gap wider than slots divided by the arrival rate lets the backlog grow without bound. It halves back to `QUEUE_WAKE_POLL_GAP` as polls claim few. |
-| `QUEUE_PGQUE_MAINTENANCE_INTERVAL` | `30s` | PgQue maintenance interval. Strait runs PgQue maintenance from its ticker so ready-event tables rotate without operator-managed cron. |
+| `QUEUE_PGQUE_MAINTENANCE_INTERVAL` | `30s` | PgQue maintenance interval. Strait runs PgQue maintenance from its ticker, on one process, so ready-event tables rotate without operator-managed cron. |
 | `QUEUE_PGQUE_ROTATION_PERIOD` | `5m` | PgQue event-table rotation period for Strait queue routes. Shorter periods reclaim acknowledged ready-event rows sooner. |
 
 ## API Limits
@@ -408,7 +408,7 @@ Use these when running connected workers.
 
 | Variable | Default | Description |
 |---|---|---|
-| `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. |
+| `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. An `engine` or `all` process needs at least `3`. |
 | `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. |
 | `DB_API_MAX_CONNS` | `0` | Size of the pool for HTTP requests other than triggers and analytics. `0` takes its share of `DB_MAX_CONNS`. |
 | `DB_TRIGGER_MAX_CONNS` | `0` | Size of the pool for the requests that create runs: single, bulk, and workflow triggers, and event sends. `0` takes its share. |
@@ -416,7 +416,7 @@ Use these when running connected workers.
 | `DB_TIMER_MAX_CONNS` | `0` | Size of the pool for what is due at a time: step timers, scheduled runs, and the fires of schedules. `0` takes its share. |
 | `DB_BACKGROUND_MAX_CONNS` | `0` | Size of the pool for the other loops of the scheduler, the event relay, and the delivery workers. `0` takes its share. |
 | `DB_ANALYTICS_MAX_CONNS` | `0` | Size of the pool for analytics reads. `0` takes its share. |
-| `DB_LOCK_MAX_CONNS` | `0` | Sessions for the scheduler's leader locks. `0` takes between 4 and 8 of `DB_MAX_CONNS`. |
+| `DB_LOCK_MAX_CONNS` | `0` | Sessions for the scheduler's leader locks. `0` takes between 4 and 8 of `DB_MAX_CONNS`. The schedule leader and the queue ticker keep one each, so an `engine` or `all` process refuses to start with `1` or `2`. |
 | `DATABASE_PLATFORM_URL` | - | PostgreSQL connection of the dispatch, timer, and background pools, as a role with `app.platform_scope = 'on'`. Unset connects to `DATABASE_DIRECT_URL`, or `DATABASE_URL`, and asks for the setting at connect time. Required only when the database refuses the setting at connect time. See [the platform connection](/guides/deployment#platform-connection). |
 | `DB_MAX_CONN_LIFETIME` | `30m` | Maximum lifetime for one PostgreSQL connection. |
 | `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle time for one PostgreSQL connection. |

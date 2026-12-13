@@ -471,7 +471,7 @@ path its own `store.Queries`, queue and workflow engine.
 |---|---|
 | `api` | HTTP requests other than the ones below, and the usage meter |
 | `trigger` | the requests that create runs: single, bulk and workflow triggers, and event sends |
-| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, workflow progression, the queue ticker |
+| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, workflow progression, the queue ticker of the engine that leads it |
 | `timer` | what is due at a time: step timers, the release of scheduled runs, the fires of schedules |
 | `background` | the scheduler's other loops, the event relay, webhook, notification and log drain delivery, samplers |
 | `analytics` | `/v1/analytics`, cost and anomaly queries |
@@ -487,8 +487,9 @@ database health check runs on one further connection, outside the budget (`conne
   ([specs/lock-sessions](../../specs/lock-sessions/README.md)). A pass must not take a second
   leader lock: `store.EnterLeaderPass` refuses one asked for on the pass's context with
   `ErrNestedLeaderLock`, and panics in a test binary. Housekeeping passes, which can run for minutes
-  (`Job.Long`: retention, index and partition upkeep), take at most half of the pool, so the loops that run
-  every second find a session.
+  (`Job.Long`: retention, index and partition upkeep), take at most half of what the schedule leader and the
+  queue ticker leave, so the loops that run every second find a session. Those two keep a session for as
+  long as they lead, so an engine needs at least three (`config.DBResidentLockSessions`).
 - A lock session whose network dies silently does not hold its lock for ever. The holder pings the
   session every 5 s and stops leading, with `ErrLockSessionLost`, when a ping fails or takes 5 s;
   the session also has `idle_session_timeout` of 20 s, which the pings renew, so the server frees

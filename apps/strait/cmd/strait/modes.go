@@ -124,7 +124,7 @@ var components = []component{
 	{
 		name: "queue ticker", modes: engineModes,
 		start: func(p *process) error {
-			startQueueTicker(p.group, p.paths.dispatch.queue)
+			startQueueTicker(p.group, p.paths.dispatch.queue, p.paths.background.queries)
 			return nil
 		},
 	},

@@ -32,7 +32,7 @@ not product logic: `main.go` connects dependencies, `pools.go` opens
 | Mode | Starts |
 |---|---|
 | `api` | the HTTP API (chi and Huma, `internal/api`) |
-| `engine` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the event relay (`internal/events`), the webhook, notification and log drain workers, the queue ticker, the usage sweeps, the pass over late worker results, the database watchdog and the queue health sampler |
+| `engine` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the event relay (`internal/events`), the webhook, notification and log drain workers, the queue ticker (on one engine at a time), the usage sweeps, the pass over late worker results, the database watchdog and the queue health sampler |
 | `gateway` | the gRPC worker plane (`internal/workers`), with the loop that delivers the tasks engines address to its workers |
 | `all` | everything above, for local development and small self-host |
 

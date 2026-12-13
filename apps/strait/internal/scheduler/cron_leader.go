@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -15,7 +14,7 @@ const (
 	cronLeaderTerm = 30 * time.Second
 
 	// cronIdleInterval caps the sleep of the leader, so that a schedule armed
-	// meanwhile is seen, and is how often a follower asks for the lock.
+	// meanwhile is seen.
 	cronIdleInterval = time.Second
 
 	// cronMinWait keeps a leader whose next schedule is already due from
@@ -26,15 +25,7 @@ const (
 // Run fires schedules while this process leads, until ctx is canceled. The other
 // processes only ask for the lock.
 func (cs *CronScheduler) Run(ctx context.Context) {
-	for ctx.Err() == nil {
-		acquired, err := runWithOptionalAdvisoryLock(ctx, cs.locker, cronLeaderLockID, cs.lead)
-		if err != nil && ctx.Err() == nil {
-			slog.Warn("schedule leader stopped", "error", err)
-		}
-		if !acquired || err != nil {
-			sleepContext(ctx, cronIdleInterval)
-		}
-	}
+	RunAsLeader(ctx, cs.locker, cronLeaderLockID, "cron_leader", cs.lead)
 }
 
 // lead fires due schedules for one term, sleeping until the earliest one is due.

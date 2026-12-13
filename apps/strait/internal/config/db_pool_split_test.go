@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,36 @@ func TestDBPoolSizeValidation(t *testing.T) {
 			cfg := validConfig()
 			set(cfg, 2)
 			require.NoError(t, cfg.Validate())
+		})
+	}
+}
+
+// The schedule leader and the queue ticker keep a lock session each for as long as they lead.
+func TestLockSessionsForTheOtherLoops(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		mode         string
+		total, locks int32
+		refused      string
+	}{
+		{name: "two lock sessions leave none to the reaper", mode: ModeAll, total: 50, locks: 2, refused: "DB_LOCK_MAX_CONNS must be 0 or >= 3"},
+		{name: "three are enough", mode: ModeEngine, total: 50, locks: 3},
+		{name: "two connections in all are too few for an engine", mode: ModeEngine, total: 2, refused: "DB_MAX_CONNS must be >= 3"},
+		{name: "three connections in all are enough", mode: ModeAll, total: 3},
+		{name: "a gateway runs no singleton", mode: ModeGateway, total: 50, locks: 1},
+		{name: "an api runs no singleton", mode: ModeAPI, total: 2},
+	} {
+		t.Run("DB-162 "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := validConfig()
+			cfg.Mode, cfg.DBMaxConns, cfg.DBMinConns, cfg.DBLockMaxConns = tc.mode, tc.total, 0, tc.locks
+			err := errors.Join(capacityErrors(cfg)...)
+			if tc.refused == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.refused)
 		})
 	}
 }

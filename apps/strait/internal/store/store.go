@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 
+	"strait/internal/config"
 	"strait/internal/crypto"
 	"strait/internal/domain"
 )
@@ -768,11 +769,11 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 // SetLockSessionPool makes RunWithAdvisoryLock pin its session in pool instead
 // of in the pool the statements run on. A caller that holds its lock while it
 // queries then cannot take the last connection it is waiting for. Passes marked
-// WithLongPass take at most half of it.
+// WithLongPass take at most half of what the loops that always hold a session leave.
 func (q *Queries) SetLockSessionPool(pool *pgxpool.Pool) {
 	if pool != nil {
 		q.lockSessions = pool
-		q.longPasses = make(chan struct{}, max(pool.Config().MaxConns/2, 1))
+		q.longPasses = make(chan struct{}, max((pool.Config().MaxConns-config.DBResidentLockSessions)/2, 1))
 	}
 }
 

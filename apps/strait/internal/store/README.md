@@ -92,7 +92,7 @@ created by Strait v1 is refused.
 4. A claim of rows without `SKIP LOCKED` (webhook and notification deliveries, log drains, audit dead
    letters, worker task results) follows [rowclaim](../../specs/rowclaim/README.md): read the free rows with no
    lock, lock each in key order, check it is still free once all are held, and write the lease.
-5. Leader work (timers, the schedule leader, the reaper, the relay) runs on a lock session that is pinged and
+5. Leader work (timers, the schedule leader, the queue ticker, the reaper, the relay) runs on a lock session that is pinged and
    leased, never on a pooled connection.
 
 ## Invariants and gotchas

@@ -72,7 +72,7 @@ func lockConstants(t *testing.T, path string, file *ast.File) map[string]int64 {
 // locksTaken returns the expressions a file names a session lock with: the LockID of
 // a Job and the lock argument of the calls that take one.
 func locksTaken(file *ast.File) []ast.Expr {
-	argument := map[string]int{"runWithOptionalAdvisoryLock": 2, "RunWithAdvisoryLock": 1, "TryAdvisoryLock": 1}
+	argument := map[string]int{"RunAsLeader": 2, "runWithOptionalAdvisoryLock": 2, "RunWithAdvisoryLock": 1, "TryAdvisoryLock": 1}
 	var taken []ast.Expr
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {

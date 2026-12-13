@@ -270,6 +270,7 @@ func capacityErrors(c *Config) []error {
 		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
 	}
 	errs = append(errs, validatePoolSizes(c)...)
+	errs = append(errs, validateLockSessions(c)...)
 
 	return errs
 }
