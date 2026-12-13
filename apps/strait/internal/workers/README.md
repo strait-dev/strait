@@ -339,7 +339,8 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - A worker's result that the database does not take is tried again for up to 25 s, which holds up only
   its own stream. If that does not help, the stream closes with `Unavailable`
   (disconnect reason `result_not_stored`) and its open assignments stay open: the worker has 30 s to
-  reconnect and report the result in `in_flight_tasks`, then each waiting dispatch requeues its own.
+  reconnect and report the result in `in_flight_tasks`, then each waiting dispatch requeues its own,
+  except a call the worker came back with and still runs.
 - An answer sent to a node as it dies is lost, and the worker does not know. The sweep of any node
   gives up an open assignment whose attempt has had no heartbeat for a lease and a half, also when the
   worker is connected again: the half is the worker's time to report the result itself.
