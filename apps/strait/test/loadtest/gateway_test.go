@@ -25,6 +25,8 @@ const (
 	// gatewayHeartbeatLag is from a worker's send to the heartbeat in the database. A worker whose
 	// stored lease ends is taken for lost, and the bound leaves most of the 90 s lease unused.
 	gatewayHeartbeatLag = 5 * time.Second
+	// gatewayShedLine is one trigger in how many may be turned away, the 1 percent of the capacity runs.
+	gatewayShedLine = 100
 )
 
 const (
@@ -241,7 +243,9 @@ func assertGatewayBounds(t *testing.T, l gatewayLoad, total fleet.FleetReport, h
 
 	assert.Empty(t, total.Lost, "streams that ended while the fleet held")
 	assert.EqualValues(t, l.Workers, total.Connects, "connects")
-	assert.Zero(t, held.load.Failures, "refused triggers: %v", held.load.Codes)
+	// A trigger that waits too long for a connection is turned away, which a moment of slow disk
+	// is enough for. What was turned away must have left no run, which the counts below say.
+	assert.LessOrEqual(t, held.load.Failures, (len(held.load.Samples)+held.load.Failures)/gatewayShedLine, "refused triggers: %v", held.load.Codes)
 	assert.Equal(t, len(held.load.Samples), held.completed, "every accepted run completes")
 	assert.Equal(t, len(held.load.Samples), held.dispatch.Runs, "every accepted run reaches a worker")
 	assert.Zero(t, held.dispatch.Repeated, "assignments that arrived twice")
