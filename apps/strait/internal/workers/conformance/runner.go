@@ -52,6 +52,9 @@ type Worker func(ctx context.Context, session Session) error
 // Runner runs sessions against one server.
 type Runner struct {
 	Server Server
+	// HTTP makes the calls to the REST API. It is required: who runs the suite decides which
+	// addresses its client may reach.
+	HTTP *http.Client
 	// StepTimeout bounds the wait for each message. The default is 30 seconds.
 	StepTimeout time.Duration
 	// HandlerTimeout bounds how long a handler waits for the messages that come before
@@ -67,6 +70,8 @@ type Result struct {
 	Values map[string]any
 }
 
+var errNoHTTPClient = errors.New("the runner has no HTTP client")
+
 // Run runs one session with the worker. The error is a *DivergenceError when the session
 // left its script, and says what went wrong around the session otherwise.
 func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Result, error) {
@@ -77,7 +82,10 @@ func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Resul
 	check := newChecker(script.Steps, bindings{
 		"worker_id": name, "queue": name, "job_slug": name, "protocol_version": script.Version.String(),
 	})
-	api := restAPI{server: r.Server, client: &http.Client{}, patience: r.stepTimeout()}
+	if r.HTTP == nil {
+		return nil, errNoHTTPClient
+	}
+	api := restAPI{server: r.Server, client: r.HTTP, patience: r.stepTimeout()}
 	jobID, err := api.createJob(ctx, name, script.Job)
 	if err != nil {
 		return nil, err

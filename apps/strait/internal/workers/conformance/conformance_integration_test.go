@@ -4,6 +4,7 @@ package conformance
 
 import (
 	"io/fs"
+	"net/http"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -26,7 +27,7 @@ func TestConformance(t *testing.T) {
 	for _, script := range scripts {
 		t.Run("PROTO-046 PROTO-047 the reference client keeps to "+script.Version.String()+" "+script.Name, func(t *testing.T) {
 			t.Parallel()
-			runner := Runner{Server: server}
+			runner := Runner{Server: server, HTTP: http.DefaultClient}
 			result, err := runner.Run(t.Context(), script, ReferenceWorker)
 			require.NoError(t, err)
 			assert.Equal(t, protocol.Current().Protocol.Newest().String(), result.Values["server_version"])
@@ -85,7 +86,7 @@ func TestConformance(t *testing.T) {
 	} {
 		t.Run("PROTO-048 the suite fails a client that "+name, func(t *testing.T) {
 			t.Parallel()
-			runner := Runner{Server: server, HandlerTimeout: 2 * time.Second}
+			runner := Runner{Server: server, HTTP: http.DefaultClient, HandlerTimeout: 2 * time.Second}
 			_, err := runner.Run(t.Context(), completed, brokenWorker(broken.edit))
 			var diverged *DivergenceError
 			require.ErrorAs(t, err, &diverged)
@@ -115,7 +116,7 @@ func TestConformanceOfTwoReleases(t *testing.T) {
 	for _, script := range scripts {
 		t.Run("PROTO-047 a server of 1.1 serves "+script.Version.String()+" "+script.Name, func(t *testing.T) {
 			t.Parallel()
-			runner := Runner{Server: server}
+			runner := Runner{Server: server, HTTP: http.DefaultClient}
 			result, err := runner.Run(t.Context(), script, ReferenceWorker)
 			require.NoError(t, err)
 			assert.Equal(t, "1.1", result.Values["server_version"])

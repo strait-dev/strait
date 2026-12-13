@@ -17,7 +17,8 @@ compares it on the way. Only tests use it.
   it starts a process of the SDK with the address, the key and the names of the session.
 - `Client`: the reference worker. It keeps to one stream: it does not reconnect, and it ignores `cancel_task`
   and `drain`, because no session has them yet.
-- `Server`: the addresses, the project and the API key of the Strait under test.
+- `Server`: the addresses, the project and the API key of the Strait under test. `Runner.HTTP` is the client for
+  its REST API. The package builds none, so the caller decides which addresses it reaches.
 
 ## A session file
 

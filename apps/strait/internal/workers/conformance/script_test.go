@@ -69,3 +69,9 @@ func TestScripts(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerWithoutAnHTTPClient(t *testing.T) {
+	t.Parallel()
+	_, err := (&Runner{}).Run(t.Context(), completedScript(t), ReferenceWorker)
+	assert.ErrorIs(t, err, errNoHTTPClient)
+}
