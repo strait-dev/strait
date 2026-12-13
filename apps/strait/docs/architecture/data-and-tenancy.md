@@ -279,7 +279,10 @@ A request that creates runs (a single, bulk or workflow trigger, or an event sen
 for its own, and every other request the API pool. `markTriggers` in `internal/api` puts a
 `store.TriggerContext` on the first kind, and everything the request does then goes there, so it never
 holds a connection of one of the two pools while it waits for the other
-([specs/path-pools](../../specs/path-pools/README.md)).
+([specs/path-pools](../../specs/path-pools/README.md)). The two pools are about the same size
+(`internal/store/pool_split.go`): a run costs one trigger, and its SDK calls (heartbeats, checkpoints,
+the completion) are requests of the API pool, so a small API pool refuses them under a burst of
+triggers the trigger pool accepts.
 
 - A request runs under the caller's project. The internal secret naming no project, and an
   organization route of a caller naming none, span projects (`databaseScope` in `internal/api`). A

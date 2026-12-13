@@ -48,21 +48,21 @@ func TestPlanPools(t *testing.T) {
 		{
 			name: "DB-092 every path of a process has a pool", mode: config.ModeAll, total: 50,
 			sizes: map[store.PoolClass]int32{
-				store.PoolTrigger: 18, store.PoolAPI: 5, store.PoolDispatch: 10, store.PoolTimer: 5,
+				store.PoolTrigger: 11, store.PoolAPI: 12, store.PoolDispatch: 10, store.PoolTimer: 5,
 				store.PoolBackground: 3, store.PoolAnalytics: 3, store.PoolLocks: 6,
 			},
 		},
 		{
 			name: "DB-095 a mixed node with 70 connections gives requests about half of them", mode: config.ModeAll, total: 70,
 			sizes: map[store.PoolClass]int32{
-				store.PoolTrigger: 25, store.PoolAPI: 8, store.PoolDispatch: 14, store.PoolTimer: 7,
+				store.PoolTrigger: 16, store.PoolAPI: 17, store.PoolDispatch: 14, store.PoolTimer: 7,
 				store.PoolBackground: 4, store.PoolAnalytics: 4, store.PoolLocks: 8,
 			},
 		},
 		{
 			name: "DB-092 an api node runs no timers, no scheduler and no runs", mode: config.ModeAPI, total: 50,
 			sizes: map[store.PoolClass]int32{
-				store.PoolTrigger: 27, store.PoolAPI: 12, store.PoolBackground: 7, store.PoolAnalytics: 4,
+				store.PoolTrigger: 20, store.PoolAPI: 19, store.PoolBackground: 7, store.PoolAnalytics: 4,
 			},
 			elsewhere: map[string]store.PoolClass{"dispatch": store.PoolBackground, "timer": store.PoolBackground, "locks": ""},
 		},

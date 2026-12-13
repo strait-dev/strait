@@ -452,16 +452,16 @@ Each path of a Strait process has a connection pool of its own, so a path that h
 | Pool | Share in `all` mode | Share in `api` mode | Share in `engine` mode | Share in `gateway` mode |
 |---|---|---|---|---|
 | Leader lock sessions | `DB_MAX_CONNS / 8`, between 4 and 8 | none | `DB_MAX_CONNS / 8`, between 4 and 8 | none |
-| Trigger | 41% of the rest | 54% | uses the background pool | uses the background pool |
-| API | 12% of the rest | 24% | uses the background pool | uses the background pool |
+| Trigger | 25% of the rest | 40% | uses the background pool | uses the background pool |
+| API | 28% of the rest | 38% | uses the background pool | uses the background pool |
 | Dispatch | 22% of the rest | uses the background pool | 62% of the rest | 70% |
 | Timer | 11% of the rest | uses the background pool | 19% of the rest | uses the background pool |
 | Background | 7% of the rest | 14% | 19% of the rest | 30% |
 | Analytics | 7% of the rest | 8% | uses the background pool | uses the background pool |
 
-With `DB_MAX_CONNS=50` in `all` mode that is 6 lock sessions, 18 trigger, 5 API, 10 dispatch, 5 timer, 3 background, and 3 analytics connections.
+With `DB_MAX_CONNS=50` in `all` mode that is 6 lock sessions, 11 trigger, 12 API, 10 dispatch, 5 timer, 3 background, and 3 analytics connections.
 
-A trigger holds a trigger connection from its first statement to its commit, so the trigger pool sets how many run at once. For a node that runs every path under API load, `DB_MAX_CONNS=70` gives 25 trigger and 8 API connections. See [database admission](/operations/database-saturation) for what happens when a pool is full.
+A trigger holds a trigger connection from its first statement to its commit, so the trigger pool sets how many run at once. The API pool serves dashboard reads and the calls a run makes through the SDK (heartbeats, checkpoints, completions), so it needs room in step with the runs you start. For a node that runs every path under API load, `DB_MAX_CONNS=70` gives 16 trigger and 17 API connections. See [database admission](/operations/database-saturation) for what happens when a pool is full.
 
 - A per-pool variable replaces that pool's share, and the process then opens the sum of the pools.
 - Below 16 connections one pool serves every path, and the per-pool variables are refused at startup.

@@ -110,13 +110,15 @@ func poolsOfMode(mode string) modePools {
 	}
 }
 
-// allPools is for a process that runs every path. Near the most runs a node can start, a
-// trigger pool of 14 of 50 connections refused more triggers than one pool for all
-// requests did, one of 18 did not, and taking dispatch below 10 for more cost more.
+// allPools is for a process that runs every path. A run costs one trigger and several calls of
+// its SDK, which the API pool serves, and a few ms to the database hold each connection longer. Of
+// 50 connections with 3 ms, an API pool of 5 refused a third of the heartbeats at 300 runs a second
+// and one of 12 none, while a trigger pool below 11 refused many times more triggers. Taking
+// dispatch below 10 for either cost more.
 func allPools() modePools {
 	return modePools{locks: true, shares: []poolShare{
-		{class: PoolTrigger, percent: 41},
-		{class: PoolAPI, percent: 12},
+		{class: PoolTrigger, percent: 25},
+		{class: PoolAPI, percent: 28},
 		{class: PoolDispatch, percent: 22},
 		{class: PoolTimer, percent: 11},
 		{class: PoolBackground, percent: 7},
@@ -126,11 +128,12 @@ func allPools() modePools {
 
 // apiPools is for a process that serves requests, executes nothing and runs no
 // scheduler. Its background pool serves the statements of requests that span
-// projects, the wakes of committed runs and the samplers.
+// projects, the wakes of committed runs and the samplers. Triggers and the SDK calls of
+// the runs they start need about as many connections each, see allPools.
 func apiPools() modePools {
 	return modePools{shares: []poolShare{
-		{class: PoolTrigger, percent: 54},
-		{class: PoolAPI, percent: 24},
+		{class: PoolTrigger, percent: 40},
+		{class: PoolAPI, percent: 38},
 		{class: PoolBackground, percent: 14},
 		{class: PoolAnalytics, percent: 8},
 	}}
