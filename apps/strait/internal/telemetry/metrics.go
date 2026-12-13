@@ -98,7 +98,7 @@ type Metrics struct {
 	// JobDuration records execution wall-clock time by execution-mode tier and
 	// terminal status. Its buckets are coarser than RunDuration's.
 	//
-	// QueueLag records the time each run spent queued before execution began.
+	// QueueLag records the time each claimed run was ready before its claim.
 	JobDuration metric.Float64Histogram
 	QueueLag    metric.Float64Histogram
 
@@ -667,7 +667,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	queueLag, _ := meter.Float64Histogram(
 		"strait_queue_lag_seconds",
-		metric.WithDescription("Time each run spent queued before execution began"),
+		metric.WithDescription("Time each claimed run was ready before its claim"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
 	)

@@ -18,7 +18,6 @@ import (
 type PostgresRunWriter struct {
 	db               store.DBTX
 	statementTimeout time.Duration
-	metrics          *QueueMetrics
 	backpressure     *Backpressure
 }
 
@@ -40,8 +39,7 @@ func WithBackpressureController(bp *Backpressure) PostgresRunWriterOption {
 
 // NewPostgresRunWriter creates the Postgres run writer used by PgQue.
 func NewPostgresRunWriter(db store.DBTX, opts ...PostgresRunWriterOption) *PostgresRunWriter {
-	m, _ := Metrics()
-	q := &PostgresRunWriter{db: db, metrics: m}
+	q := &PostgresRunWriter{db: db}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(q)
@@ -355,18 +353,4 @@ func runQueueName(queueName string) string {
 		return "default"
 	}
 	return queueName
-}
-
-// recordClaimMetrics samples the observed queue lag and retry schedule lag
-// for the claimed run. Called from every successful dequeue variant.
-func (q *PostgresRunWriter) recordClaimMetrics(ctx context.Context, run *domain.JobRun) {
-	if q.metrics == nil || run == nil {
-		return
-	}
-	if !run.CreatedAt.IsZero() {
-		age := time.Since(run.CreatedAt).Seconds()
-		if age >= 0 {
-			q.metrics.OldestQueuedAge.Record(ctx, age)
-		}
-	}
 }

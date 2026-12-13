@@ -85,7 +85,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 
 	oldestAge, err := meter.Float64Histogram(
 		"strait_queue_oldest_queued_age_seconds",
-		metric.WithDescription("Age in seconds of the oldest queued run observed at dequeue time"),
+		metric.WithDescription("Time the longest waiting run has been ready for a claim, sampled; runs held by a retry delay or a job limit are left out"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 5, 10, 30, 60, 300, 900, 3600),
 	)

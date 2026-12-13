@@ -13,7 +13,7 @@ func TestCompletedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 	t.Parallel()
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	startedAt := createdAt.Add(250 * time.Millisecond)
+	startedAt := createdAt.Add(time.Hour)
 	trace := &domain.ExecutionTrace{DispatchMs: 42}
 	run := &domain.JobRun{
 		ProjectID: testProjectID,
@@ -23,6 +23,7 @@ func TestCompletedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 		Attempt:   2,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
+		QueueWait: 250 * time.Millisecond,
 	}
 	job := &domain.Job{ID: "job-1"}
 	transition := successfulRunTransition{
@@ -72,7 +73,7 @@ func TestTerminalRunEvent_UsesTerminalStatusAndRunState(t *testing.T) {
 	t.Parallel()
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	startedAt := createdAt.Add(300 * time.Millisecond)
+	startedAt := createdAt.Add(time.Hour)
 	trace := &domain.ExecutionTrace{DispatchMs: 24}
 	run := &domain.JobRun{
 		ProjectID: testProjectID,
@@ -82,6 +83,7 @@ func TestTerminalRunEvent_UsesTerminalStatusAndRunState(t *testing.T) {
 		Attempt:   3,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
+		QueueWait: 300 * time.Millisecond,
 	}
 	job := &domain.Job{ID: "job-1"}
 
@@ -152,7 +154,7 @@ func TestRetriedRunEvent_UsesNextAttemptAndRunState(t *testing.T) {
 	t.Parallel()
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	startedAt := createdAt.Add(400 * time.Millisecond)
+	startedAt := createdAt.Add(time.Hour)
 	trace := &domain.ExecutionTrace{DispatchMs: 12}
 	run := &domain.JobRun{
 		ProjectID: testProjectID,
@@ -162,6 +164,7 @@ func TestRetriedRunEvent_UsesNextAttemptAndRunState(t *testing.T) {
 		Attempt:   2,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
+		QueueWait: 400 * time.Millisecond,
 	}
 	job := &domain.Job{ID: "job-1"}
 
@@ -204,7 +207,7 @@ func TestSystemFailedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 	t.Parallel()
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	startedAt := createdAt.Add(500 * time.Millisecond)
+	startedAt := createdAt.Add(time.Hour)
 	run := &domain.JobRun{
 		ProjectID: testProjectID,
 		ID:        "run-1",
@@ -213,6 +216,7 @@ func TestSystemFailedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 		Attempt:   5,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
+		QueueWait: 500 * time.Millisecond,
 	}
 	transition := systemFailureTransition{
 		from: domain.RunStateQueued,

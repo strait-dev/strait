@@ -20,14 +20,12 @@ func TestRunTimingHelpers(t *testing.T) {
 		StartedAt: &startedAt,
 	}
 	require.Equal(t, 400*time.Millisecond, runQueueWaitUntil(run, createdAt.Add(400*time.Millisecond)))
-	require.Equal(t, 250*time.Millisecond, runStartedQueueWait(run))
 	require.Equal(t, 175*time.Millisecond, runDequeueDurationUntil(run, createdAt.Add(425*time.Millisecond)))
 }
 
 func TestRunTimingHelpersHandleMissingTimes(t *testing.T) {
 	t.Parallel()
 	require.EqualValues(t, 0, runQueueWaitUntil(nil, time.Now()))
-	require.EqualValues(t, 0, runStartedQueueWait(&domain.JobRun{}))
 	require.EqualValues(t, 0, runDequeueDurationUntil(&domain.JobRun{}, time.Now()))
 
 	startedAt := time.Now()
@@ -47,6 +45,5 @@ func TestRunTimingHelpersClampClockSkew(t *testing.T) {
 		StartedAt: &startedAt,
 	}
 	require.EqualValues(t, 0, runQueueWaitUntil(run, createdAt.Add(-time.Millisecond)))
-	require.EqualValues(t, 0, runStartedQueueWait(run))
 	require.EqualValues(t, 0, runDequeueDurationUntil(run, startedAt.Add(-time.Millisecond)))
 }

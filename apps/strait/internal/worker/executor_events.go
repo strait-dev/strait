@@ -19,7 +19,7 @@ func newCompletedRunEvent(
 		ExecTrace:  execTrace,
 		ExecDur:    transition.execDur,
 		Attempt:    run.Attempt,
-		QueueWait:  runStartedQueueWait(run),
+		QueueWait:  run.QueueWait,
 	}
 }
 
@@ -38,7 +38,7 @@ func newTerminalRunEvent(
 		ToStatus:   to,
 		ExecTrace:  execTrace,
 		Attempt:    run.Attempt,
-		QueueWait:  runStartedQueueWait(run),
+		QueueWait:  run.QueueWait,
 	}
 }
 
@@ -51,7 +51,7 @@ func newRetriedRunEvent(run *domain.JobRun, job *domain.Job, execTrace *domain.E
 		ToStatus:   domain.RunStateQueued,
 		ExecTrace:  execTrace,
 		Attempt:    run.Attempt + 1,
-		QueueWait:  runStartedQueueWait(run),
+		QueueWait:  run.QueueWait,
 	}
 }
 
@@ -62,6 +62,6 @@ func newSystemFailedRunEvent(run *domain.JobRun, transition systemFailureTransit
 		FromStatus: transition.from,
 		ToStatus:   transition.to,
 		Attempt:    run.Attempt,
-		QueueWait:  runStartedQueueWait(run),
+		QueueWait:  run.QueueWait,
 	}
 }

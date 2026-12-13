@@ -7,7 +7,7 @@ icon: "list-tree"
 Use this runbook when runs are delayed, queue depth is rising, or one of these alerts fires:
 
 - `StraitQueueDepthHigh`: more than 10,000 runs are queued.
-- `StraitQueueAgeHigh`: more than 100 runs are queued, and the oldest were created more than a minute ago. The age counts from when a run was created, so runs that wait on purpose count too, such as those of a job at its limit.
+- `StraitQueueAgeHigh`: more than 100 runs are queued, and one has been ready for more than a minute without being claimed. Runs that wait on purpose do not count, such as a retry before its delay ends or a run of a job at its limit.
 - `StraitPgQueConsumerLagHigh`: the engines are behind on the queue's own log. Check that an engine runs, then the database.
 
 Backlog usually means work is arriving faster than it is completing. Scaling workers helps only when downstream systems can handle the extra load.

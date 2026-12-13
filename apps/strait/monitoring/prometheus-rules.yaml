@@ -333,10 +333,9 @@ groups:
           summary: Queued runs are old
           runbook_url: https://docs.strait.dev/operations/queue-backlog
           description: |
-            The oldest queued runs were created more than a minute ago, and more
-            than 100 runs are queued, for 10 minutes. The age counts from when a
-            run is created, so runs that wait on purpose count too: a delayed
-            run that is now due, a retry, or a run of a job at its limit.
+            A run has been ready for more than a minute without a claim, and more
+            than 100 runs are queued, for 10 minutes. Runs that wait on purpose,
+            for a retry delay or for room at their job's limit, do not count.
 
       - alert: StraitPgQueConsumerLagHigh
         expr: strait:pgque_consumer_lag_ticks > 30

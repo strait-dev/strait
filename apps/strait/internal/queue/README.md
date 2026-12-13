@@ -277,9 +277,9 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 - A database that stops answering opens the `DBCircuit` the executor wraps its claim in, so a poll skips
   until a half-open probe succeeds. The wait between probes doubles from 2 s to at most 15 s, which bounds how
   long a poller stays idle after the database is back.
-- `strait_queue_oldest_queued_age_seconds` counts from when a run was created, so a delayed run that is now
-  due, a retry or a parked run is old from the start. `strait_queue_depth_by_status` keeps the last count of
-  a state that has no runs left; read `strait_queue_depth` instead.
+- `strait_queue_oldest_queued_age_seconds` and `strait_queue_lag_seconds` count from when a run became ready:
+  queued, due after its delay, or given room at its job's limit. The first is the longest wait now, sampled;
+  the second is the wait of each claimed run. Runs that wait on purpose are in neither.
 - Metrics to watch: `strait_queue_runs_parked_total` and `strait_queue_parked_runs` by `reason`,
   `strait_queue_parked_swept_total` (a steady rate means releases are being missed),
   `strait_queue_pgque_returned_events_total` by `reason` (`not_claimable`, `invalid`; any `invalid` is a

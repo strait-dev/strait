@@ -510,6 +510,10 @@ type JobRun struct {
 	// its project, organization or job, so admitting it against budgets has nothing to read.
 	// False says nothing: the run may not have come from a claim.
 	NoCostBudget bool `json:"-"`
+	// QueueWait is how long the run was ready before the claim that handed it over took it, on the
+	// database's clock: since it was queued, became due or got room at its limit, whichever was
+	// last. Zero for a run that was not read by a claim.
+	QueueWait time.Duration `json:"-"`
 }
 
 // AttemptBudget is the number of attempts the run may make. Every stored run carries its own, so

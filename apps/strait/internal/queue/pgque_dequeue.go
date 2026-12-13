@@ -221,9 +221,6 @@ func (q *PgQueQueue) claimReservation(
 		// batch can be acked and later events read.
 		q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(withoutEarly(waiting)), pgQueReturnNotClaimable)
 	}
-	for i := range result.Claimed {
-		q.runWriter.recordClaimMetrics(ctx, &result.Claimed[i])
-	}
 	step := pgQueFillStep{
 		claimed: result.Claimed,
 		failure: pgQueFillStopped,
