@@ -23,7 +23,7 @@ CONSTANTS
     Guards          \* the protections of the code that are switched on
 
 ASSUME Guards \subseteq {"claim", "owner", "lease", "poll", "reconcile", "currentAttempt",
-                    "handover", "sweepEnded", "keepAttempt"}
+                    "handover", "sweepEnded", "keepAttempt", "registration"}
 
 NoGateway == "none"
 
@@ -36,6 +36,8 @@ VARIABLES
     tasks,      \* the worker_tasks rows of the run, in the order written
     up,         \* the gateway process runs
     believes,   \* the gateway has the worker's stream in its registry
+    ending,     \* the registration whose end the gateway has still to write:
+                \* "none", "newest" while the worker's row names it, or "older"
     picked,     \* tasks a gateway's claim has read and not locked yet
     held,       \* tasks a gateway claimed and has not sent yet
     wake,       \* a notification that reached the gateway
@@ -48,12 +50,12 @@ VARIABLES
     oldApplied, \* history: a result of an earlier attempt ended the run
     connects, gatewayKills, engineKills, refusals
 
-vars == <<run, attempt, owned, cur, routes, tasks, up, believes, picked, held, wake,
+vars == <<run, attempt, owned, cur, routes, tasks, up, believes, ending, picked, held, wake,
           stream, row, lease, sends, working, applied, oldApplied, connects,
           gatewayKills, engineKills, refusals>>
 
 runVars == <<run, attempt, owned, cur, routes>>
-gatewayVars == <<up, believes, picked, held, wake>>
+gatewayVars == <<up, believes, ending, picked, held, wake>>
 workerVars == <<stream, row, lease, sends, working>>
 history == <<applied, oldApplied>>
 faults == <<connects, gatewayKills, engineKills, refusals>>
@@ -75,6 +77,7 @@ Init ==
         /\ stream = g /\ row = g
         /\ believes = [h \in Gateways |-> h = g]
     /\ up = [g \in Gateways |-> TRUE]
+    /\ ending = [g \in Gateways |-> "none"]
     /\ picked = [g \in Gateways |-> {}]
     /\ held = [g \in Gateways |-> {}]
     /\ wake = [g \in Gateways |-> FALSE]
@@ -105,7 +108,7 @@ Route ==
             wake' = [wake EXCEPT ![g] = (@ \/ (arrives /\ up[g]))]
     /\ cur' = Len(tasks) + 1
     /\ routes' = routes + 1
-    /\ UNCHANGED <<run, attempt, owned, up, believes, picked, held, workerVars, history, faults>>
+    /\ UNCHANGED <<run, attempt, owned, up, believes, ending, picked, held, workerVars, history, faults>>
 
 \* No live worker: the run goes back to the queue and no attempt is spent. The
 \* count of routes stays, which bounds the model.
@@ -244,7 +247,7 @@ PickTasks(g) ==
     /\ \E t \in Ids : Claimable(g, t)
     /\ picked' = [picked EXCEPT ![g] = {t \in Ids : Claimable(g, t)}]
     /\ wake' = [wake EXCEPT ![g] = FALSE]
-    /\ UNCHANGED <<runVars, tasks, up, believes, held, workerVars, history, faults>>
+    /\ UNCHANGED <<runVars, tasks, up, believes, ending, held, workerVars, history, faults>>
 
 \* Then it locks each of them, looks at it again and marks it delivered. It does
 \* not look at the worker's row again. Without "claim" nothing is marked.
@@ -256,7 +259,7 @@ ClaimTasks(g) ==
                     THEN [t \in Ids |-> IF t \in mine THEN [tasks[t] EXCEPT !.delivered = TRUE] ELSE tasks[t]]
                     ELSE tasks
     /\ picked' = [picked EXCEPT ![g] = {}]
-    /\ UNCHANGED <<runVars, up, believes, wake, workerVars, history, faults>>
+    /\ UNCHANGED <<runVars, up, believes, ending, wake, workerVars, history, faults>>
 
 \* A send on a stream the worker has left goes nowhere.
 Send(g, t) ==
@@ -266,7 +269,7 @@ Send(g, t) ==
     /\ IF stream = g
        THEN sends' = [sends EXCEPT ![t] = @ + 1] /\ working' = working \cup {t}
        ELSE UNCHANGED <<sends, working>>
-    /\ UNCHANGED <<runVars, up, believes, picked, wake, stream, row, lease, history, faults>>
+    /\ UNCHANGED <<runVars, up, believes, ending, picked, wake, stream, row, lease, history, faults>>
 
 DeclineRow(t) ==
     tasks' = IF Open(t) THEN [tasks EXCEPT ![t].st = "declined"] ELSE tasks
@@ -276,7 +279,7 @@ DeclineClosed(g, t) ==
     /\ up[g] /\ t \in held[g] /\ ~believes[g]
     /\ held' = [held EXCEPT ![g] = @ \ {t}]
     /\ DeclineRow(t)
-    /\ UNCHANGED <<runVars, up, believes, picked, wake, workerVars, history, faults>>
+    /\ UNCHANGED <<runVars, up, believes, ending, picked, wake, workerVars, history, faults>>
 
 \* The worker has no free slot.
 DeclineFull(g, t) ==
@@ -284,33 +287,44 @@ DeclineFull(g, t) ==
     /\ held' = [held EXCEPT ![g] = @ \ {t}]
     /\ DeclineRow(t)
     /\ refusals' = refusals + 1
-    /\ UNCHANGED <<runVars, up, believes, picked, wake, workerVars, history,
+    /\ UNCHANGED <<runVars, up, believes, ending, picked, wake, workerVars, history,
                    connects, gatewayKills, engineKills>>
 
-\* The gateway sees that its stream ended. It still owns the worker unless the
-\* worker's row names another gateway, and then it closes what it sent.
+\* The gateway sees that its stream ended, and gives the worker up. What that
+\* means is written later, because a flush under way has to finish first, and
+\* the worker may have connected again by then.
 Notice(g) ==
-    /\ up[g] /\ believes[g] /\ stream # g
+    /\ up[g] /\ believes[g] /\ stream # g /\ ending[g] = "none"
     /\ believes' = [believes EXCEPT ![g] = FALSE]
-    /\ IF row = g
+    /\ ending' = [ending EXCEPT ![g] = IF row = g THEN "newest" ELSE "older"]
+    /\ UNCHANGED <<runVars, tasks, up, picked, held, wake, workerVars, history, faults>>
+
+\* The end speaks for its own registration. With a newer one it writes nothing:
+\* that one has settled the tasks. Without "registration" it goes by the name of
+\* the gateway in the row, which is the same for both.
+WriteEnd(g) ==
+    /\ up[g] /\ ending[g] # "none"
+    /\ ending' = [ending EXCEPT ![g] = "none"]
+    /\ IF row = g /\ ("registration" \in Guards => ending[g] = "newest")
        THEN /\ lease' = FALSE
             /\ tasks' = [t \in Ids |->
                  IF Open(t) /\ tasks[t].delivered /\ t \notin held[g]
                  THEN [tasks[t] EXCEPT !.st = "lost"] ELSE tasks[t]]
        ELSE UNCHANGED <<lease, tasks>>
-    /\ UNCHANGED <<runVars, up, picked, held, wake, stream, row, sends, working, history, faults>>
+    /\ UNCHANGED <<runVars, up, believes, picked, held, wake, stream, row, sends, working, history, faults>>
 
 TellCancel(g, t) ==
     /\ up[g] /\ tasks[t].cancel /\ tasks[t].gw = g
     /\ tasks' = [tasks EXCEPT ![t].cancel = FALSE]
     /\ held' = [held EXCEPT ![g] = @ \ {t}]
     /\ working' = IF stream = g THEN working \ {t} ELSE working
-    /\ UNCHANGED <<runVars, up, believes, picked, wake, stream, row, lease, sends, history, faults>>
+    /\ UNCHANGED <<runVars, up, believes, ending, picked, wake, stream, row, lease, sends, history, faults>>
 
 KillGateway(g) ==
     /\ up[g] /\ gatewayKills < MaxGatewayKills
     /\ up' = [up EXCEPT ![g] = FALSE]
     /\ believes' = [believes EXCEPT ![g] = FALSE]
+    /\ ending' = [ending EXCEPT ![g] = "none"]
     /\ picked' = [picked EXCEPT ![g] = {}]
     /\ held' = [held EXCEPT ![g] = {}]
     /\ wake' = [wake EXCEPT ![g] = FALSE]
@@ -344,6 +358,7 @@ Connect(g) ==
     /\ up[g] /\ picked[g] = {} /\ stream # g /\ connects < MaxConnects
     /\ stream' = g /\ row' = g /\ lease' = TRUE
     /\ believes' = [believes EXCEPT ![g] = TRUE]
+    /\ ending' = [h \in Gateways |-> IF ending[h] = "newest" THEN "older" ELSE ending[h]]
     /\ held' = [held EXCEPT ![g] = {}]
     /\ tasks' = [t \in Ids |->
          IF ~Open(t) THEN tasks[t]
@@ -372,7 +387,7 @@ Next ==
     \/ \E t \in Ids : LateResult(t) \/ Answer(t)
     \/ \E g \in Gateways, t \in Ids :
         Send(g, t) \/ DeclineClosed(g, t) \/ DeclineFull(g, t) \/ TellCancel(g, t)
-    \/ \E g \in Gateways : PickTasks(g) \/ ClaimTasks(g) \/ Notice(g) \/ KillGateway(g) \/ Connect(g)
+    \/ \E g \in Gateways : PickTasks(g) \/ ClaimTasks(g) \/ Notice(g) \/ WriteEnd(g) \/ KillGateway(g) \/ Connect(g)
     \/ LeaseEnds \/ Break
 
 \* A process that lives goes on, and a lease nobody renews ends. Nothing makes a
@@ -384,7 +399,7 @@ Fairness ==
     /\ WF_vars(LeaseEnds) /\ WF_vars(\E t \in Ids : Answer(t))
     /\ \A g \in Gateways :
         /\ WF_vars(PickTasks(g)) /\ WF_vars(ClaimTasks(g)) /\ WF_vars(\E t \in Ids : Send(g, t))
-        /\ WF_vars(\E t \in Ids : DeclineClosed(g, t)) /\ WF_vars(Notice(g))
+        /\ WF_vars(\E t \in Ids : DeclineClosed(g, t)) /\ WF_vars(Notice(g)) /\ WF_vars(WriteEnd(g))
         /\ WF_vars(\E t \in Ids : TellCancel(g, t))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
@@ -396,9 +411,13 @@ TypeOK ==
     /\ \A t \in Ids : tasks[t].st \in TaskStates /\ tasks[t].gw \in Gateways
     /\ stream \in Gateways \cup {NoGateway} /\ row \in Gateways /\ lease \in BOOLEAN
     /\ working \subseteq Ids
+    /\ \A g \in Gateways : ending[g] \in {"none", "newest", "older"}
 
 \* An attempt never has two open tasks, and neither has the run.
 OneOpenTask == Cardinality({t \in Ids : Open(t)}) <= 1
+
+\* Nothing that is left of an older stream takes a connected worker out of service.
+ConnectedIsInService == (stream # NoGateway /\ row = stream) => lease
 
 \* A worker gets a task at most once, and at most one task of an attempt.
 SentOnce ==

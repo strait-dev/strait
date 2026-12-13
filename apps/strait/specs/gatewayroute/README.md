@@ -19,6 +19,8 @@ the worker may lose its stream and connect to the other gateway, and any process
    (`SlotIsFreed`).
 8. An engine spends an attempt only once a worker may have got its call (`OnlyASentCallIsSpent`).
 9. Every move of the run is in the move table (`RunMovesLegal`).
+10. A connected worker is in service: nothing that is left of an older stream of it takes it out
+    (`ConnectedIsInService`).
 
 "At most once" is for one attempt. A worker that was lost after the send may have done the work, so the
 attempt ends and the job's retry policy decides. The retry carries the same idempotency key.
@@ -47,7 +49,8 @@ The engine is `Sender` in `internal/workers`, the gateway is `delivery` there, a
 | `PickTasks`, `ClaimTasks` | `ClaimGatewayTasks`: the statement reads the rows, then locks and checks each one |
 | `Send` | `deliver` of the registry, which queues the claimed task on the stream |
 | `DeclineClosed`, `DeclineFull` | `DeclineGatewayTasks` |
-| `Notice` | `EndWorkerStream`, which closes the worker's tasks only while its row names the gateway |
+| `Notice` | `beginEnd`: the stream is over, and the write of its end waits for a liveness flush under way |
+| `WriteEnd` | `EndWorkerStream`, which closes the worker's tasks only while its row names the gateway and the registration of the stream |
 | `TellCancel` | `ListGatewayCancels`, the cancel message, `FinishGatewayCancels` |
 | `LeaseEnds` | `workers.stream_lease_expires_at` passes |
 | `Connect` | the registration of a stream: `RegisterWorker` names the gateway in the worker's row, then `TakeOverWorkerTasks` settles the tasks of earlier streams. It waits for a claim of its own gateway that is under way (`claiming`) |
@@ -69,9 +72,10 @@ everystate -config GatewayRouteBrokenStaleGateway.cfg GatewayRoute.tla  # exit 1
 everystate -config GatewayRouteBrokenNoHandover.cfg GatewayRoute.tla    # exit 13, EveryAttemptEnds
 everystate -config GatewayRouteBrokenNoSweep.cfg GatewayRoute.tla       # exit 13, SlotIsFreed
 everystate -config GatewayRouteBrokenSpendsUnsent.cfg GatewayRoute.tla  # exit 13, OnlyASentCallIsSpent
+everystate -config GatewayRouteBrokenStaleEnd.cfg GatewayRoute.tla      # exit 12, ConnectedIsInService
 ```
 
-The model has 2,333,049 distinct states. Each broken configuration removes one guard:
+The model has 5,093,174 distinct states. Each broken configuration removes one guard:
 
 - `GatewayRouteBroken.cfg` sends the rows a gateway reads without claiming them. Two passes send one
   task twice.
@@ -91,6 +95,8 @@ The model has 2,333,049 distinct states. Each broken configuration removes one g
   counts as a taken slot of the worker for ever.
 - `GatewayRouteBrokenSpendsUnsent.cfg` ends the attempt of a call that every worker it was offered to refused.
   Workers that are only busy then use up the attempts of a run within milliseconds.
+- `GatewayRouteBrokenStaleEnd.cfg` ends a stream by the name of its gateway alone. The worker has connected to the
+  same gateway again by then, and is taken out of service with the calls of its new stream.
 
 ## Bounds and limits
 
