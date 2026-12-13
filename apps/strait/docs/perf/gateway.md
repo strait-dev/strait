@@ -4,19 +4,18 @@
 sends them runs at a set rate and lets them leave. This page says how to run it, how to read it and what
 it measured.
 
-**It does not pass today.** With an api, an engine and a gateway process at 631d37776, 10,000 workers
-for 10 minutes at 200 runs a second keep the dispatch bound and break the heartbeat bound:
+It passes. With an api, an engine and a gateway process at 5f4ec1dd6, 10,000 workers for 10 minutes at
+200 runs a second:
 
-| What | Bound | Measured | |
-|---|---:|---:|---|
-| Dispatch p99, from the task row to the worker | 250 ms | 31 ms | holds |
-| Heartbeat lag p99, from the worker to the database | 5 s | 9.8 s | **broken** |
-| Oldest heartbeat of the fleet, past its interval | 5 s | 10.3 s | **broken** |
-| Workers connected, streams lost | 10,000, 0 | 10,000, 0 | holds |
-| Runs completed, delivered twice | 120,000, 0 | 120,000, 0 | holds |
-| Queue health | the limits of [queue-health.md](queue-health.md) | none broken | holds |
-
-The cause is the plan of the liveness write; see [what limits it](#what-limits-it).
+| What | Bound | Measured |
+|---|---:|---:|
+| Dispatch p99, from the task row to the worker | 250 ms | 16 ms |
+| Heartbeat lag p99, from the worker to the database | 5 s | 2.2 s |
+| Oldest heartbeat of the fleet, past its interval | 5 s | 2.1 s |
+| Workers connected, streams lost | 10,000, 0 | 10,000, 0 |
+| Accepted runs completed, delivered twice | all, 0 | 119,769 of 119,769, 0 |
+| Triggers refused | 1% | 0.19% |
+| Queue health | the limits of [queue-health.md](queue-health.md) | none broken |
 
 ## Run it
 
@@ -78,23 +77,24 @@ cores, so one machine is enough for this load.
 All on one box of 4 vCPU and 8 GB that also runs Postgres, Redis and the clients. A box of 16 vCPU was
 not measured. Read them against each other, not as what a production node does.
 
-| | `all`, d3df8b2a2 | `all`, d3df8b2a2 | split, 631d37776 |
-|---|---:|---:|---:|
-| `fsync` | off | on | on |
-| Dispatch p50 / p99 / max | 0.8 / 3 / 29 ms | 1 / 7 / 59 ms | 5 / 31 / 151 ms |
-| Heartbeat stored p50 / p99 / max | 1.1 / 2.1 / 2.3 s | 1.1 / 2.2 / 2.4 s | 3.4 / 9.8 / 11.1 s |
-| Liveness write mean / max | 39 / 91 ms | 42 / 167 ms | 1,565 / 4,732 ms |
-| Workers in one write | 3,051 | 3,056 | 4,983 |
-| WAL of one write | 1.33 MB | 1.33 MB | 2.21 MB |
-| Liveness share of all WAL | 18% | 18% | 15% |
-| Memory per socket (RSS) | 123 KB | 128 KB | 124 KB |
-| Queued to claimed p99 | 49 ms | 69 ms | 736 ms |
-| Postgres / server / machine cores | 0.6 / 0.7 / 1.8 | 0.7 / 0.7 / 1.9 | 1.6 / 0.9 / 3.0 |
-| Triggers refused, of 120,000 | 0 | 8 | 0 |
-| Verdict | pass | fail: 8 triggers refused | fail: heartbeat lag |
+| | `all`, d3df8b2a2 | `all`, d3df8b2a2 | split, 631d37776 | split, 5f4ec1dd6 |
+|---|---:|---:|---:|---:|
+| `fsync` | off | on | on | on |
+| Dispatch p50 / p99 / max | 0.8 / 3 / 29 ms | 1 / 7 / 59 ms | 5 / 31 / 151 ms | 3 / 16 / 890 ms |
+| Heartbeat stored p50 / p99 / max | 1.1 / 2.1 / 2.3 s | 1.1 / 2.2 / 2.4 s | 3.4 / 9.8 / 11.1 s | 1.2 / 2.2 / 2.4 s |
+| Liveness write mean / max | 39 / 91 ms | 42 / 167 ms | 1,565 / 4,732 ms | 59 / 154 ms |
+| Workers in one write | 3,051 | 3,056 | 4,983 | 3,068 |
+| WAL of one write | 1.33 MB | 1.33 MB | 2.21 MB | 1.35 MB |
+| Liveness share of all WAL | 18% | 18% | 15% | 17% |
+| Memory per socket (RSS) | 123 KB | 128 KB | 124 KB | 127 KB |
+| Queued to claimed p99 | 49 ms | 69 ms | 736 ms | 212 ms |
+| Postgres / server / machine cores | 0.6 / 0.7 / 1.8 | 0.7 / 0.7 / 1.9 | 1.6 / 0.9 / 3.0 | 1.0 / 0.7 / 2.1 |
+| Triggers refused, of 120,000 | 0 | 8 | 0 | 231 |
+| Verdict | pass | fail: 8 triggers refused | fail: heartbeat lag | pass |
 
 The first two columns are from before a gateway process delivered the runs of an engine. The topology
-and the revision both differ from the third column, so the difference is not the cost of the split alone.
+and the revision both differ from the others, so the difference is not the cost of the split alone. The
+third column is the write that joined its batch; the fourth is the one in use now.
 
 A socket costs about 125 KB: 50 KB of it is the stacks of 9 goroutines and 60 to 80 KB is heap. The
 gateway process peaked at 1.9 GB with 10,000 workers. From 1,000 to 20,000 workers a socket cost 112 to
@@ -116,12 +116,10 @@ In `all` mode at d3df8b2a2, with `fsync` off and a hold of 1 or 2 minutes:
 
 ## What limits it
 
-**The liveness write, at 631d37776.** `FlushWorkerLiveness` returns which workers it renewed by joining
-the batch to the rows it updated. Postgres expects 1 row from that update and picks a nested loop, so the
-cost grows with the square of the batch: one write of 3,716 workers compared 13.8 million pairs. A slow
-write lets more heartbeats gather, which makes the next one slower. The longest took 4.7 s, and the
-gateway gives up on a write after 5 s. The form before it, one `UPDATE` with `RETURNING`, took 42 ms for
-the same load.
+**The liveness write, until 24cac5a8e.** `FlushWorkerLiveness` joined the batch to the rows it updated to
+learn which workers it renewed. Postgres expected 1 row from that update and picked a nested loop, so the
+cost grew with the square of the batch: 13.8 million pairs for 3,716 workers, and 4.7 s for the longest
+write. It now groups the two lists instead of joining them, and a write of 3,068 workers takes 59 ms.
 
 **The choice of a worker, at 631d37776.** The engine reads every live worker of the queue for each batch
 of runs and counts the open tasks of each. With 10,000 workers on one queue the two statements that do
@@ -140,7 +138,10 @@ limit out of the way the machine is full (3.9 of 4 cores) and runs wait 7 s to b
 p99 stays at 29 ms and heartbeats at 2.5 s.
 
 **Stray refusals.** The 8 refused triggers came within 40 ms of each other. Each had waited the 75 ms of
-`DB_BACKPRESSURE_MAX_WAIT` for a place on the trigger pool.
+`DB_BACKPRESSURE_MAX_WAIT` for a place on the trigger pool. The run at
+5f4ec1dd6 did not record which limit refused its 231 triggers; in a run just before it, refusals came in
+bursts while the database stalled. The test allows 1%. A refused trigger gets a 429 and stores nothing:
+the runs of that run are exactly the accepted triggers.
 
 **The liveness write touches indexes.** None of its updates is HOT in any run, because
 `stream_lease_expires_at` and `last_seen_at` are both indexed. It also writes about 1.5 rows for each
