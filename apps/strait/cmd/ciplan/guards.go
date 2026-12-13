@@ -80,9 +80,9 @@ var sourceGuards = []guard{
 		"TestGrafanaDashboards_MetricRefsRegistered", "TestGrafanaDashboards_PromQLShape",
 		"TestGrafanaProvisioningFiles", "TestGrafanaSmokeScriptSyntax", "TestMetricIDLabels",
 		"TestMetricsPolicy_HistogramSuffixes", "TestMetricsPolicy_NamingConvention_OBS021",
-		"TestPrometheusRules_MetricsExist_OBS044", "TestPrometheusRules_Promtool",
-		"TestPrometheusRules_RecordingRulesPresent", "TestPrometheusRules_Shape", "TestQueueDepthQueries",
-		"TestSecuritySpanAttributes",
+		"TestPrometheusRules_MetricsExist_OBS044", "TestPrometheusRules_PoolSheddingComparesRefusalsWithRequests",
+		"TestPrometheusRules_Promtool", "TestPrometheusRules_RecordingRulesPresent", "TestPrometheusRules_Shape",
+		"TestQueueDepthQueries", "TestSecuritySpanAttributes",
 	}},
 	{dir: "internal/webhook", tests: []string{"TestSecurityConstantTimeCompare", "TestSecurityOutboundSignature"}},
 }
