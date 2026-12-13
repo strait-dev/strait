@@ -380,10 +380,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 		txPool:      paths.background.db,
 		db:          paths.background.db,
 		analyticsDB: pools.analyticsDB,
-		dispatch: dispatchRuntime{
+		dispatch: pathRuntime{
 			dataPath: paths.dispatch, engine: dispatchWorkflows.engine, stepCallback: dispatchWorkflows.callback,
 		},
-		timer: timerRuntime{
+		timer: pathRuntime{
 			dataPath: paths.timer, engine: timerWorkflows.engine, stepCallback: timerWorkflows.callback,
 		},
 		queue:              paths.background.queue,

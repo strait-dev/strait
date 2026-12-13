@@ -47,7 +47,7 @@ func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
 		db:           paths.background.db,
 		queue:        paths.background.queue,
 		stepCallback: backgroundCallback,
-		dispatch:     dispatchRuntime{dataPath: paths.dispatch, stepCallback: dispatchCallback},
+		dispatch:     pathRuntime{dataPath: paths.dispatch, stepCallback: dispatchCallback},
 	}, nil, nil, nil, nil)
 
 	t.Run("DB-095 the store, transactions and queue are the dispatch path's", func(t *testing.T) {

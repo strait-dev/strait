@@ -987,8 +987,8 @@ type workerRuntimeDeps struct {
 	txPool             store.TxBeginner
 	db                 *store.ScopedPool
 	analyticsDB        *store.ScopedPool
-	dispatch           dispatchRuntime
-	timer              timerRuntime
+	dispatch           pathRuntime
+	timer              pathRuntime
 	queue              scheduler.CronQueue
 	backpressure       *queue.Backpressure
 	publisher          pubsub.Publisher

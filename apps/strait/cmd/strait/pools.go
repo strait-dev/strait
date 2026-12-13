@@ -174,17 +174,8 @@ type workflowRuntime struct {
 	callback *workflow.StepCallback
 }
 
-// dispatchRuntime is what the executor claims, heartbeats and completes with.
-type dispatchRuntime struct {
-	dataPath
-
-	engine       *workflow.WorkflowEngine
-	stepCallback *workflow.StepCallback
-}
-
-// timerRuntime is what the timer leader, the release of scheduled runs and the schedule
-// leader run on.
-type timerRuntime struct {
+// pathRuntime is one path with the workflow engine and step callback that run on it.
+type pathRuntime struct {
 	dataPath
 
 	engine       *workflow.WorkflowEngine
