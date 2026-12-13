@@ -76,6 +76,29 @@ func TestWorkerDispatchLostStream(t *testing.T) {
 		assert.Equal(t, "run-1", <-call.ready.enqueued)
 	})
 
+	t.Run("WRK-264 a call its worker came back with and still runs stays with it", func(t *testing.T) {
+		t.Parallel()
+		call := startSupersedeDispatch(t, func(d *WorkerDispatcher) { d.lostStreamGrace = 100 * time.Millisecond })
+		require.True(t, call.handoff.claim(call.message))
+		call.handoff.lose()
+		back := &ConnectedWorker{
+			WorkerID: "w1", ProjectID: "proj-a", APIKeyID: "key-1", Queues: []string{"q"}, SlotsTotal: 1,
+			SendCh:   make(chan *workerv1.ServerMessage, 1),
+			reported: map[string]struct{}{call.assignment.GetAssignmentId(): {}},
+		}
+		require.NoError(t, call.registry.Register(back))
+
+		select {
+		case got := <-call.outcome:
+			require.Fail(t, "the call was taken from the worker that runs it", "error: %v", got.err)
+		case <-time.After(400 * time.Millisecond):
+		}
+		assert.Empty(t, call.queries.requeued)
+
+		require.True(t, call.registry.Deregister(back.WorkerID, back.regToken))
+		require.ErrorIs(t, outcome(t, call).err, ErrWorkerTaskRequeued, "the worker went away again")
+	})
+
 	t.Run("WRK-198 an unsent assignment goes back at once", func(t *testing.T) {
 		t.Parallel()
 		call := startSupersedeDispatch(t)

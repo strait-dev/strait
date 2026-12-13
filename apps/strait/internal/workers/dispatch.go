@@ -472,6 +472,11 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			if len(resultCh) > 0 {
 				continue
 			}
+			// The worker is back and still runs the call. Its stream may end again, so this is asked again.
+			if d.registry.runsCall(run.ProjectID, workerID, task.ID) {
+				giveBack.Reset(grace)
+				continue
+			}
 			if !d.requeueSupersededTask(ctx, run, workerID, task.ID, lostTaskReason) {
 				giveBack.Reset(grace)
 				continue

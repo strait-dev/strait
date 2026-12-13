@@ -158,6 +158,18 @@ func (r *ConnectionRegistry) currentStream(projectID, workerID string) (sendCh c
 	return w.SendCh, w.regToken
 }
 
+// runsCall reports whether the worker connected again and named the call as one it still runs.
+func (r *ConnectionRegistry) runsCall(projectID, workerID, taskID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
+	if !ok || w.endingLocked() {
+		return false
+	}
+	_, named := w.reported[taskID]
+	return named
+}
+
 // dropCarried gives back the slot of a call of an earlier stream that the worker is told to stop, as
 // cancel does for one of this stream.
 func (r *ConnectionRegistry) dropCarried(w *ConnectedWorker, taskID string) {
