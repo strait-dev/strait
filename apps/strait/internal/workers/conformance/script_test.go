@@ -60,6 +60,10 @@ func TestScripts(t *testing.T) {
 			session: `{"steps": [{"server": {"task_assignment": {}}}, {"worker": {"close": {}}}, {"server": {"drain": {}}}]}`,
 			err:     errNoAssignment.Error(),
 		},
+		"two reconnects": {
+			session: `{"steps": [{"server": {"task_assignment": {}}}, {"worker": {"reconnect": {}}}, {"worker": {"reconnect": {}}}, {"worker": {"close": {}}}]}`,
+			err:     errRepeatedStep.Error(),
+		},
 	} {
 		t.Run("PROTO-046 a session with "+name+" is refused", func(t *testing.T) {
 			t.Parallel()

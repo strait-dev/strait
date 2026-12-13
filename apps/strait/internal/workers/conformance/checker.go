@@ -35,7 +35,10 @@ type checker struct {
 	mu    sync.Mutex
 	steps []Step
 	// at is the index of the step that comes next.
-	at       int
+	at int
+	// stream is the number of the newest stream, counted from 1. What an older one still carries is not
+	// part of the session.
+	stream   int
 	vars     bindings
 	seen     []string
 	diverged *DivergenceError
@@ -47,30 +50,45 @@ func newChecker(steps []Step, vars bindings) *checker {
 	return &checker{steps: steps, vars: vars, changed: make(chan struct{})}
 }
 
-// message takes one message of the stream. It is called before the message is passed on,
+// opened takes the start of a stream and returns its number. Every stream after the first is a step.
+func (c *checker) opened() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stream++
+	if c.stream > 1 {
+		c.take(Step{From: SideWorker, Kind: kindReconnect}, nil)
+	}
+	return c.stream
+}
+
+// message takes one message of a stream. It is called before the message is passed on,
 // so nothing the message causes is seen before it.
-func (c *checker) message(from Side, msg proto.Message) {
+func (c *checker) message(stream int, from Side, msg proto.Message) {
 	kind, fields, err := fieldsOf(msg)
 	if err == nil && from == SideWorker {
 		err = unknownField("", msg.ProtoReflect())
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.take(Step{From: from, Kind: kind, Fields: fields}, err)
+	if stream == c.stream {
+		c.take(Step{From: from, Kind: kind, Fields: fields}, err)
+	}
 }
 
-// closed takes the end of the worker's side of the stream.
-func (c *checker) closed() {
+// closed takes the end of the worker's side of a stream.
+func (c *checker) closed(stream int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.take(Step{From: SideWorker, Kind: kindClose}, nil)
+	if stream == c.stream {
+		c.take(Step{From: SideWorker, Kind: kindClose}, nil)
+	}
 }
 
-// ended takes the end of the whole stream, which no script expects before its last step.
-func (c *checker) ended(by string, err error) {
+// ended takes the end of a whole stream, which no script expects before its last step.
+func (c *checker) ended(stream int, by string, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.at < len(c.steps) {
+	if stream == c.stream && c.at < len(c.steps) {
 		c.diverge(fmt.Sprintf("the end of the stream from the %s: %s", by, status.Code(err)))
 	}
 }

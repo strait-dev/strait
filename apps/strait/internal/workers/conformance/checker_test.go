@@ -30,7 +30,7 @@ func completedScript(t *testing.T) *Script {
 func TestChecker(t *testing.T) {
 	t.Parallel()
 	names := Session{WorkerID: "w", Queue: "q", JobSlug: "j", ProtocolVersion: "1.0"}
-	registration := NewClient(names).registration()
+	registration := NewClient(names).registration(nil)
 	task := &workerv1.TaskAssignment{
 		RunId: "run", JobSlug: "j", Queue: "q", PayloadJson: []byte(`{"answers":[{"output":{"ok":true}}]}`),
 		RunTokenJwt: "token", AssignmentId: "task", Attempt: 1, IdempotencyKey: "key", ClaimGeneration: 7,
@@ -46,17 +46,18 @@ func TestChecker(t *testing.T) {
 		c := newChecker(completedScript(t).Steps, bindings{
 			"worker_id": names.WorkerID, "queue": names.Queue, "job_slug": names.JobSlug, "protocol_version": names.ProtocolVersion,
 		})
-		c.message(SideWorker, registration)
-		c.message(SideServer, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Ack{Ack: &workerv1.Acknowledged{Id: "w"}}})
-		c.message(SideWorker, heartbeat()) // Before connected, and not at its step.
+		c.opened()
+		c.message(1, SideWorker, registration)
+		c.message(1, SideServer, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Ack{Ack: &workerv1.Acknowledged{Id: "w"}}})
+		c.message(1, SideWorker, heartbeat()) // Before connected, and not at its step.
 		connected := &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Connected{Connected: &workerv1.Connected{
 			ProtocolVersion: "1.0",
 			ConnectionToken: &workerv1.ConnectionToken{Token: "t", ExpiresAt: heartbeat().GetHeartbeat().GetSentAt(), RefreshAfterMs: 1},
 		}}}
 		// A field of a newer server, which a worker ignores and the suite with it.
 		connected.GetConnected().ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 88, protowire.VarintType), 1))
-		c.message(SideServer, connected)
-		c.message(SideServer, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: task}})
+		c.message(1, SideServer, connected)
+		c.message(1, SideServer, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: task}})
 		require.NoError(t, c.wait(t.Context(), 4, time.Second))
 		return c
 	}
@@ -64,12 +65,12 @@ func TestChecker(t *testing.T) {
 	t.Run("PROTO-046 a session in order passes, with its heartbeats anywhere", func(t *testing.T) {
 		t.Parallel()
 		c := connect(t)
-		c.message(SideWorker, heartbeat())
-		c.message(SideWorker, acknowledge(task))
-		c.message(SideWorker, heartbeat())
-		c.message(SideWorker, heartbeat())
-		c.message(SideWorker, result(7))
-		c.closed()
+		c.message(1, SideWorker, heartbeat())
+		c.message(1, SideWorker, acknowledge(task))
+		c.message(1, SideWorker, heartbeat())
+		c.message(1, SideWorker, heartbeat())
+		c.message(1, SideWorker, result(7))
+		c.closed(1)
 		require.NoError(t, c.wait(t.Context(), 8, time.Second))
 		assert.Equal(t, "run", c.bound()["run_id"])
 	})
@@ -80,28 +81,28 @@ func TestChecker(t *testing.T) {
 	}{
 		"a result without the claim of its assignment": {
 			send: func(c *checker) {
-				c.message(SideWorker, acknowledge(task))
-				c.message(SideWorker, heartbeat())
-				c.message(SideWorker, result(0))
+				c.message(1, SideWorker, acknowledge(task))
+				c.message(1, SideWorker, heartbeat())
+				c.message(1, SideWorker, result(0))
 			},
 			want: "step 7: want worker task_result, got worker task_result where task_result.claim_generation is missing",
 		},
 		"a result sent twice": {
 			send: func(c *checker) {
-				c.message(SideWorker, acknowledge(task))
-				c.message(SideWorker, heartbeat())
-				c.message(SideWorker, result(7))
-				c.message(SideWorker, result(7))
+				c.message(1, SideWorker, acknowledge(task))
+				c.message(1, SideWorker, heartbeat())
+				c.message(1, SideWorker, result(7))
+				c.message(1, SideWorker, result(7))
 			},
 			want: "step 8: want worker close, got worker task_result",
 		},
 		"a message after the close": {
 			send: func(c *checker) {
-				c.message(SideWorker, acknowledge(task))
-				c.message(SideWorker, heartbeat())
-				c.message(SideWorker, result(7))
-				c.closed()
-				c.message(SideServer, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: task}})
+				c.message(1, SideWorker, acknowledge(task))
+				c.message(1, SideWorker, heartbeat())
+				c.message(1, SideWorker, result(7))
+				c.closed(1)
+				c.message(1, SideServer, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: task}})
 			},
 			want: "step 9: want nothing more, got server task_assignment",
 		},
@@ -109,18 +110,18 @@ func TestChecker(t *testing.T) {
 			send: func(c *checker) {
 				msg := &workerv1.WorkerMessage{}
 				msg.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 77, protowire.BytesType), nil))
-				c.message(SideWorker, msg)
+				c.message(1, SideWorker, msg)
 			},
 			want: "step 5: want worker ack, got worker message of an unknown kind",
 		},
 		"a dropped stream": {
-			send: func(c *checker) { c.ended("worker", t.Context().Err()) },
+			send: func(c *checker) { c.ended(1, "worker", t.Context().Err()) },
 			want: "step 5: want worker ack, got the end of the stream from the worker: OK",
 		},
 		"only the first of two divergences": {
 			send: func(c *checker) {
-				c.closed()
-				c.message(SideWorker, result(7))
+				c.closed(1)
+				c.message(1, SideWorker, result(7))
 			},
 			want: "step 5: want worker ack, got worker close",
 		},
@@ -141,5 +142,29 @@ func TestChecker(t *testing.T) {
 		c := connect(t)
 		err := c.wait(t.Context(), 5, 10*time.Millisecond)
 		assert.ErrorContains(t, err, "step 5: want worker ack, got nothing within 10ms")
+	})
+
+	t.Run("PROTO-055 what an older stream still carries is not part of the session", func(t *testing.T) {
+		t.Parallel()
+		c := newChecker([]Step{
+			{From: SideWorker, Kind: "ack"}, {From: SideWorker, Kind: kindReconnect}, {From: SideWorker, Kind: "ack"},
+		}, bindings{})
+		plain := &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Ack{Ack: &workerv1.Acknowledged{}}}
+		first := c.opened()
+		c.message(first, SideWorker, plain)
+		second := c.opened()
+		c.message(first, SideServer, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Drain{Drain: &workerv1.DrainNotice{}}})
+		c.ended(first, "server", nil)
+		c.closed(first)
+		c.message(second, SideWorker, plain)
+		require.NoError(t, c.wait(t.Context(), 3, time.Second))
+		assert.Equal(t, []string{"worker ack", "worker reconnect", "worker ack"}, c.messages())
+	})
+
+	t.Run("PROTO-055 a stream the session does not ask for is a divergence", func(t *testing.T) {
+		t.Parallel()
+		c := connect(t)
+		c.opened()
+		assert.ErrorContains(t, c.wait(t.Context(), 5, time.Second), "step 5: want worker ack, got worker reconnect")
 	})
 }

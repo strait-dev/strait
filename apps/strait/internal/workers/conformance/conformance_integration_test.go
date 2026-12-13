@@ -3,6 +3,7 @@
 package conformance
 
 import (
+	"cmp"
 	"io/fs"
 	"net/http"
 	"slices"
@@ -39,11 +40,25 @@ func TestConformance(t *testing.T) {
 		}
 	}
 
-	completed := scripts[slices.IndexFunc(scripts, func(s *Script) bool { return s.Name == "completed" })]
+	named := func(name string) *Script {
+		return scripts[slices.IndexFunc(scripts, func(s *Script) bool { return s.Name == name })]
+	}
+	completed, reconnected := named("completed"), named("reconnected")
 	for name, broken := range map[string]struct {
-		edit func(*workerv1.WorkerMessage) *workerv1.WorkerMessage
-		want DivergenceError
+		script *Script
+		edit   func(*workerv1.WorkerMessage) *workerv1.WorkerMessage
+		want   DivergenceError
 	}{
+		"does not report the call it runs": {
+			script: reconnected,
+			edit: func(m *workerv1.WorkerMessage) *workerv1.WorkerMessage {
+				if r := m.GetRegistration(); r != nil {
+					r.InFlightTasks = nil
+				}
+				return m
+			},
+			want: DivergenceError{Step: 7, Want: "worker registration", Got: "worker registration where registration.in_flight_tasks is missing"},
+		},
 		"skips the ack": {
 			edit: without(func(m *workerv1.WorkerMessage) bool { return m.GetAck() != nil }),
 			want: DivergenceError{Step: 5, Want: "worker ack", Got: "worker task_result"},
@@ -92,7 +107,7 @@ func TestConformance(t *testing.T) {
 		t.Run("PROTO-048 the suite fails a client that "+name, func(t *testing.T) {
 			t.Parallel()
 			runner := Runner{Server: server, HTTP: http.DefaultClient, HandlerTimeout: 2 * time.Second}
-			_, err := runner.Run(t.Context(), completed, brokenWorker(broken.edit))
+			_, err := runner.Run(t.Context(), cmp.Or(broken.script, completed), brokenWorker(broken.edit))
 			var diverged *DivergenceError
 			require.ErrorAs(t, err, &diverged)
 			assert.Equal(t, broken.want, DivergenceError{Step: diverged.Step, Want: diverged.Want, Got: diverged.Got})

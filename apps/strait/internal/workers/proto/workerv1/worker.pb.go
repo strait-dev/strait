@@ -1113,13 +1113,15 @@ func (x *DrainNotice) GetGraceMs() int64 {
 }
 
 type InFlightTask struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	RunId        string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	Status       string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"` // completed | failed | abandoned
-	ErrorMessage string                 `protobuf:"bytes,3,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	OutputJson   []byte                 `protobuf:"bytes,4,opt,name=output_json,json=outputJson,proto3" json:"output_json,omitempty"`
-	AssignmentId string                 `protobuf:"bytes,5,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
-	Attempt      int32                  `protobuf:"varint,6,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	RunId string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// running | completed | failed | abandoned. A call that is running goes on if it is still open, and its
+	// answer follows as a task_result. A call that is not open any more gets a cancel_task.
+	Status       string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	ErrorMessage string `protobuf:"bytes,3,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	OutputJson   []byte `protobuf:"bytes,4,opt,name=output_json,json=outputJson,proto3" json:"output_json,omitempty"`
+	AssignmentId string `protobuf:"bytes,5,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
+	Attempt      int32  `protobuf:"varint,6,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	// The fields below mean what they mean in TaskResult.
 	FailureReason   FailureReason `protobuf:"varint,7,opt,name=failure_reason,json=failureReason,proto3,enum=strait.worker.v1.FailureReason" json:"failure_reason,omitempty"`
 	OutputRef       *ValueRef     `protobuf:"bytes,8,opt,name=output_ref,json=outputRef,proto3" json:"output_ref,omitempty"`

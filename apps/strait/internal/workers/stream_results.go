@@ -445,13 +445,15 @@ func failUnstorableTask(t *workerv1.InFlightTask) {
 // reconcileInFlightTask makes one try at settling a task the worker reports. An
 // error means its result is not stored and another try may store it.
 func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.ProjectScope, workerID, projectID string, t *workerv1.InFlightTask) error {
-	result, known := inFlightTaskResult(t)
-	if !known {
-		slog.Warn("grpc reconcile: unknown in-flight task status",
-			fieldWorkerID, workerID,
-			"run_id", t.GetRunId(),
-			"status", t.GetStatus(),
-		)
+	result, ended := inFlightTaskResult(t)
+	if !ended {
+		if t.GetStatus() != statusRunning {
+			slog.Warn("grpc reconcile: unknown in-flight task status",
+				fieldWorkerID, workerID,
+				"run_id", t.GetRunId(),
+				"status", t.GetStatus(),
+			)
+		}
 		return nil
 	}
 	if s.delivery != nil {
@@ -485,8 +487,12 @@ func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.P
 	return s.settleUnawaitedResult(ctx, taskRow, result)
 }
 
+// statusRunning is the status of an in-flight task whose worker still works on it. Every status that
+// names no outcome is treated the same.
+const statusRunning = "running"
+
 // inFlightTaskResult returns the result an in-flight task reports. It is false
-// for a status no worker reports.
+// for a task that has none yet.
 func inFlightTaskResult(t *workerv1.InFlightTask) (*workerv1.TaskResult, bool) {
 	result := &workerv1.TaskResult{
 		RunId: t.GetRunId(), AssignmentId: t.GetAssignmentId(), Attempt: t.GetAttempt(), ClaimGeneration: t.GetClaimGeneration(),

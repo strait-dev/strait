@@ -93,6 +93,21 @@ A server that is older than this message sends no new call either, but it does n
 | `drain_confirmed` | The answer to the worker's `drain`. No assignment follows on this stream. |
 | `error` | Something was refused and the stream stays open. |
 
+## Reconnecting with Calls
+
+A registration names every call the worker still has in `in_flight_tasks`. Each entry has the `run_id`, `assignment_id`, `attempt` and `claim_generation` of the assignment, and a `status`:
+
+| `status` | Meaning | What Strait does |
+|---|---|---|
+| `running` | The worker still works on the call. | The call goes on if it is still open. Send its `task_result` on the new stream. |
+| `completed` | The call succeeded. `output_json` holds its output. | Stores the result. |
+| `failed` | The call failed. `error_message` and `failure_reason` say why. | Stores the result. |
+| `abandoned` | The worker lost the call and has no answer. | Ends the attempt, and the run is retried as its job allows. |
+
+Any other word counts as `running`, and the server logs a warning. Older servers log it for `running` too.
+
+A call is still open when the server did not see the old stream end, such as after a break in the network or the crash of a gateway. Register on the new stream without closing the old one first: a server that sees a stream end gives its unanswered calls up. Count the calls that still run as taken in `slots_available`.
+
 ## Messages Not in Use Yet
 
 Version 1.0 defines these messages and fields, but this server does not act on them yet:

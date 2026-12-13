@@ -35,13 +35,19 @@ const (
 	SideServer Side = "server"
 )
 
-// kindClose is the step in which the worker ends its side of the stream.
-const kindClose = "close"
+const (
+	// kindClose is the step in which the worker ends its side of the stream.
+	kindClose = "close"
+	// kindReconnect is the step in which the worker opens another stream. Every later step is on that one.
+	kindReconnect = "reconnect"
+	// kindDrain is the step in which the worker says that it shuts down.
+	kindDrain = "drain"
+)
 
 // Step is one message of a session.
 type Step struct {
 	From Side
-	// Kind is the name of the message in the protocol, such as task_result, or close.
+	// Kind is the name of the message in the protocol, such as task_result, or close or reconnect.
 	Kind string
 	// Fields are the fields of the message. See README.md for the placeholders.
 	Fields map[string]any
@@ -84,6 +90,7 @@ type Answer struct {
 var (
 	errNoSessions   = errors.New("a supported protocol version has no sessions")
 	errBadStep      = errors.New("a step is one message of the worker or of the server")
+	errRepeatedStep = errors.New("a session has this step once at most")
 	errNoAssignment = errors.New("a session needs a task_assignment and has to end with the worker's close")
 )
 
@@ -144,6 +151,11 @@ func parseScript(raw []byte) (*Script, error) {
 		}
 		for kind, fields := range s.Server {
 			script.Steps = append(script.Steps, Step{From: SideServer, Kind: kind, Fields: fields, Repeats: s.Repeats})
+		}
+	}
+	for _, kind := range []string{kindReconnect, kindDrain} {
+		if first := script.next(0, SideWorker, kind); first >= 0 && script.next(first+1, SideWorker, kind) >= 0 {
+			return nil, fmt.Errorf("%w: %s", errRepeatedStep, kind)
 		}
 	}
 	if script.next(0, SideServer, "task_assignment") < 0 || len(script.Steps)-1 != script.next(0, SideWorker, kindClose) {

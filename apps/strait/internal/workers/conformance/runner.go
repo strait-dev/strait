@@ -35,15 +35,15 @@ type Server struct {
 }
 
 // Session is what a worker under test is given. A worker connects to Addr, serves Queue,
-// answers every call with Handle, asks for a drain once Drain is closed, and ends its side of the
-// stream once Stop is closed.
+// answers every call with Handle, opens another stream and reports its calls there once Reconnect is
+// closed, asks for a drain once Drain is closed, and ends its side of the stream once Stop is closed.
 type Session struct {
 	Addr, APIKey             string
 	WorkerID, Queue, JobSlug string
 	ProtocolVersion          string
 	HeartbeatEvery           time.Duration
 	Handle                   func(ctx context.Context, attempt int, payload json.RawMessage) (Answer, error)
-	Drain, Stop              <-chan struct{}
+	Reconnect, Drain, Stop   <-chan struct{}
 }
 
 // Worker runs a worker for one session, for example by starting the process of an SDK. It
@@ -97,7 +97,9 @@ func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Resul
 	}
 	defer gateway.stop()
 
-	signals, ended := signals{drain: make(chan struct{}), stop: make(chan struct{})}, make(chan error, 1)
+	signals, ended := signals{
+		kindReconnect: make(chan struct{}), kindDrain: make(chan struct{}), kindClose: make(chan struct{}),
+	}, make(chan error, 1)
 	session := r.session(name, gateway.addr, script, check, signals)
 	var running conc.WaitGroup
 	defer running.Wait()
@@ -130,16 +132,18 @@ func (r *Runner) session(name, addr string, script *Script, check *checker, sign
 		ProtocolVersion: script.Version.String(),
 		HeartbeatEvery:  defaultHeartbeatEvery,
 		Handle:          r.handler(script, check),
-		Drain:           signals.drain,
-		Stop:            signals.stop,
+		Reconnect:       signals[kindReconnect],
+		Drain:           signals[kindDrain],
+		Stop:            signals[kindClose],
 	}
 }
 
-// signals are what the runner closes to have the worker do something it does not do by itself.
-type signals struct{ drain, stop chan struct{} }
+// signals are what the runner closes to have the worker do something it does not do by itself, under the
+// kind of the step.
+type signals map[string]chan struct{}
 
-// play does the runner's part of the script: it triggers the run once the worker is
-// connected, and shuts the worker down when its drain is next and stops it when its close is.
+// play does the runner's part of the script: it triggers the run once the worker is connected, and has
+// the worker reconnect, drain and close when that is the next step.
 func (r *Runner) play(
 	ctx context.Context, script *Script, check *checker, api restAPI, jobID string, signals signals,
 ) (runID string, err error) {
@@ -149,16 +153,16 @@ func (r *Runner) play(
 	if runID, err = api.trigger(ctx, jobID, script.Answers); err != nil {
 		return "", err
 	}
-	if drain := script.next(0, SideWorker, "drain"); drain >= 0 {
-		if err := check.wait(ctx, drain, r.stepTimeout()); err != nil {
+	for at, step := range script.Steps {
+		signal, ok := signals[step.Kind]
+		if !ok || step.From != SideWorker {
+			continue
+		}
+		if err := check.wait(ctx, at, r.stepTimeout()); err != nil {
 			return "", err
 		}
-		close(signals.drain)
+		close(signal)
 	}
-	if err := check.wait(ctx, script.next(0, SideWorker, kindClose), r.stepTimeout()); err != nil {
-		return "", err
-	}
-	close(signals.stop)
 	return runID, check.wait(ctx, len(script.Steps), r.stepTimeout())
 }
 

@@ -56,6 +56,7 @@ func startTap(ctx context.Context, gatewayAddr string, check *checker) (*tap, er
 
 // StreamTasks joins one stream of the worker with one of its own to the gateway.
 func (t *tap) StreamTasks(worker workerv1.WorkerService_StreamTasksServer) error {
+	number := t.check.opened()
 	ctx, cancel := context.WithCancel(worker.Context())
 	defer cancel()
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
@@ -63,16 +64,16 @@ func (t *tap) StreamTasks(worker workerv1.WorkerService_StreamTasksServer) error
 	}
 	gateway, err := workerv1.NewWorkerServiceClient(t.gateway).StreamTasks(ctx)
 	if err != nil {
-		t.check.ended("server", err)
+		t.check.ended(number, "server", err)
 		return err
 	}
 	t.loops.Go(func() {
-		if err := t.fromWorker(worker, gateway); !errors.Is(err, io.EOF) {
-			t.check.ended("worker", err)
+		if err := t.fromWorker(number, worker, gateway); !errors.Is(err, io.EOF) {
+			t.check.ended(number, "worker", err)
 			cancel()
 		}
 	})
-	return t.fromServer(worker, gateway)
+	return t.fromServer(number, worker, gateway)
 }
 
 func (t *tap) stop() {
@@ -84,17 +85,17 @@ func (t *tap) stop() {
 // fromWorker passes the worker's messages on until the stream ends. The error is io.EOF
 // after the worker's close, and when the gateway has ended the stream, which fromServer
 // reports. Any other is how the worker dropped the stream.
-func (t *tap) fromWorker(worker workerv1.WorkerService_StreamTasksServer, gateway workerv1.WorkerService_StreamTasksClient) error {
+func (t *tap) fromWorker(number int, worker workerv1.WorkerService_StreamTasksServer, gateway workerv1.WorkerService_StreamTasksClient) error {
 	for {
 		msg, err := worker.Recv()
 		if errors.Is(err, io.EOF) {
-			t.check.closed()
+			t.check.closed(number)
 			return errors.Join(err, gateway.CloseSend())
 		}
 		if err != nil {
 			return err
 		}
-		t.check.message(SideWorker, msg)
+		t.check.message(number, SideWorker, msg)
 		if err := gateway.Send(msg); err != nil {
 			return err
 		}
@@ -103,20 +104,20 @@ func (t *tap) fromWorker(worker workerv1.WorkerService_StreamTasksServer, gatewa
 
 // fromServer passes the gateway's messages on until the gateway ends the stream, and
 // returns the status it ended with.
-func (t *tap) fromServer(worker workerv1.WorkerService_StreamTasksServer, gateway workerv1.WorkerService_StreamTasksClient) error {
+func (t *tap) fromServer(number int, worker workerv1.WorkerService_StreamTasksServer, gateway workerv1.WorkerService_StreamTasksClient) error {
 	for {
 		msg, err := gateway.Recv()
 		if errors.Is(err, io.EOF) {
-			t.check.ended("server", nil)
+			t.check.ended(number, "server", nil)
 			return nil
 		}
 		if err != nil {
 			if worker.Context().Err() == nil {
-				t.check.ended("server", err)
+				t.check.ended(number, "server", err)
 			}
 			return status.Convert(err).Err()
 		}
-		t.check.message(SideServer, msg)
+		t.check.message(number, SideServer, msg)
 		if err := worker.Send(msg); err != nil {
 			return err
 		}

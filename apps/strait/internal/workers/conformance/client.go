@@ -18,16 +18,17 @@ import (
 	"strait/internal/workers/protocol"
 )
 
-// The words of a result's status.
+// The words of a result's status, and the one of a call that has no result yet.
 const (
 	statusSuccess = "success"
 	statusFailed  = "failed"
+	statusRunning = "running"
 )
 
 // Client is the reference worker: the smallest client that keeps every rule of the
-// worker protocol for one stream. It sends nothing before its registration, beats from
-// connected on, acknowledges a call before it runs it, and answers with the identity and
-// claim of the assignment.
+// worker protocol that the sessions need. It sends nothing before its registration, beats from
+// connected on, acknowledges a call before it runs it, answers with the identity and
+// claim of the assignment, and reports the calls that run when it connects again.
 type Client struct {
 	session Session
 	// edit changes a message before it is sent, or drops it by returning nil. It is how
@@ -55,34 +56,35 @@ func (c *Client) Run(ctx context.Context) error {
 	var loops conc.WaitGroup
 	defer loops.Wait()
 	defer cancel()
-	stream, err := workerv1.NewWorkerServiceClient(conn).StreamTasks(
-		metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+c.session.APIKey)))
-	if err != nil {
-		return fmt.Errorf("open stream: %w", err)
-	}
-	inbound, ended := make(chan *workerv1.ServerMessage), make(chan error, 1)
-	loops.Go(func() {
-		for {
-			msg, err := stream.Recv()
-			if err != nil {
-				ended <- err
-				return
-			}
-			select {
-			case inbound <- msg:
-			case <-ctx.Done():
-				return
-			}
-		}
+	return c.serve(ctx, &serving{
+		worker: workerv1.NewWorkerServiceClient(conn), loops: &loops,
+		answers: make(chan *workerv1.WorkerMessage), running: make(map[string]*workerv1.TaskAssignment), stop: c.session.Stop,
 	})
-	return c.serve(ctx, &loops, stream, inbound, ended)
+}
+
+// connection is one stream and what its reader hands on.
+type connection struct {
+	stream  workerv1.WorkerService_StreamTasksClient
+	inbound chan *workerv1.ServerMessage
+	ended   chan error
+	// leave drops the stream without a close.
+	leave context.CancelFunc
 }
 
 // serving is what the sending goroutine knows of its stream.
 type serving struct {
-	stream  workerv1.WorkerService_StreamTasksClient
-	calls   *conc.WaitGroup
+	connection
+
+	worker workerv1.WorkerServiceClient
+	loops  *conc.WaitGroup
+
+	// former is the stream before this one until the server has answered on this one.
+	former *connection
+
+	// answers are the results of the calls, and running are those that have not sent one yet. Both outlive a
+	// stream.
 	answers chan *workerv1.WorkerMessage
+	running map[string]*workerv1.TaskAssignment
 	tokens  protocol.TokenKeeper
 	// connected turns true with the server's answer, and closed with the worker's close.
 	connected, closed bool
@@ -91,47 +93,94 @@ type serving struct {
 	stop <-chan struct{}
 }
 
+// connect opens a stream and registers on it with the calls that run. A stream before it stays open until
+// the server has answered: a server that sees it end first gives those calls up.
+func (c *Client) connect(ctx context.Context, s *serving) error {
+	ctx, leave := context.WithCancel(ctx)
+	stream, err := s.worker.StreamTasks(
+		metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+c.session.APIKey)))
+	if err != nil {
+		leave()
+		return fmt.Errorf("open stream: %w", err)
+	}
+	if s.stream != nil {
+		former := s.connection
+		s.former = &former
+	}
+	s.connection = connection{stream: stream, inbound: make(chan *workerv1.ServerMessage), ended: make(chan error, 1), leave: leave}
+	s.connected, s.tokens = false, protocol.TokenKeeper{}
+	opened := s.connection
+	s.loops.Go(func() {
+		for {
+			msg, err := opened.stream.Recv()
+			if err != nil {
+				opened.ended <- err
+				return
+			}
+			select {
+			case opened.inbound <- msg:
+			case <-ctx.Done():
+				return
+			}
+		}
+	})
+	return c.send(stream, c.registration(s.running))
+}
+
 // serve is the one goroutine that sends on the stream.
-func (c *Client) serve(
-	ctx context.Context, calls *conc.WaitGroup, stream workerv1.WorkerService_StreamTasksClient,
-	inbound <-chan *workerv1.ServerMessage, ended <-chan error,
-) error {
-	if err := c.send(stream, c.registration()); err != nil {
+func (c *Client) serve(ctx context.Context, s *serving) error {
+	if err := c.connect(ctx, s); err != nil {
 		return err
 	}
-	s := &serving{stream: stream, calls: calls, answers: make(chan *workerv1.WorkerMessage), stop: c.session.Stop}
 	beat := time.NewTicker(c.session.HeartbeatEvery)
 	defer beat.Stop()
-	drain := c.session.Drain
+	reconnect, drain := c.session.Reconnect, c.session.Drain
 	for {
 		var err error
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-ended:
+		case err := <-s.ended:
 			return s.end(err)
+		case <-reconnect:
+			reconnect = nil
+			err = c.connect(ctx, s)
 		case <-drain:
 			drain, s.stop = nil, nil
-			err = c.send(stream, &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Drain{
+			err = c.send(s.stream, &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Drain{
 				Drain: &workerv1.DrainRequest{Reason: "the session is over"},
 			}})
 		case <-s.stop:
 			// The end of the stream says that the server has stored every result sent before.
 			s.stop, s.closed = nil, true
-			err = stream.CloseSend()
+			err = s.stream.CloseSend()
 		case <-beat.C:
 			err = c.beat(s)
-		case answer := <-s.answers:
-			if !s.closed {
-				err = c.send(stream, answer)
-			}
-		case msg := <-inbound:
+		case answer := <-s.ready():
+			err = c.answer(s, answer)
+		case msg := <-s.inbound:
 			err = c.receive(ctx, s, msg)
 		}
 		if err != nil {
 			return err
 		}
 	}
+}
+
+// ready are the answers that can be sent: none before the server knows the worker on this stream.
+func (s *serving) ready() <-chan *workerv1.WorkerMessage {
+	if !s.connected {
+		return nil
+	}
+	return s.answers
+}
+
+func (c *Client) answer(s *serving, answer *workerv1.WorkerMessage) error {
+	if s.closed {
+		return nil
+	}
+	delete(s.running, answer.GetTaskResult().GetAssignmentId())
+	return c.send(s.stream, answer)
 }
 
 // end is what Run returns for a stream that ended with err. A server that has stored every result sent
@@ -159,7 +208,13 @@ func (c *Client) beat(s *serving) error {
 // receive takes one message of the server. It acknowledges a call before it starts it.
 func (c *Client) receive(ctx context.Context, s *serving, msg *workerv1.ServerMessage) error {
 	s.tokens.Receive(msg, time.Now())
-	s.connected = s.connected || msg.GetConnected() != nil
+	if msg.GetConnected() != nil {
+		s.connected = true
+		if s.former != nil {
+			s.former.leave()
+			s.former = nil
+		}
+	}
 	if msg.GetDrainConfirmed() != nil {
 		s.stop = c.session.Stop
 	}
@@ -170,7 +225,8 @@ func (c *Client) receive(ctx context.Context, s *serving, msg *workerv1.ServerMe
 	if err := c.send(s.stream, acknowledge(task)); err != nil {
 		return err
 	}
-	s.calls.Go(func() {
+	s.running[task.GetAssignmentId()] = task
+	s.loops.Go(func() {
 		select {
 		case s.answers <- c.call(ctx, task):
 		case <-ctx.Done():
@@ -193,7 +249,17 @@ func (c *Client) send(stream workerv1.WorkerService_StreamTasksClient, msg *work
 	return nil
 }
 
-func (c *Client) registration() *workerv1.WorkerMessage {
+func (c *Client) registration(running map[string]*workerv1.TaskAssignment) *workerv1.WorkerMessage {
+	inFlight := make([]*workerv1.InFlightTask, 0, len(running))
+	for _, task := range running {
+		inFlight = append(inFlight, &workerv1.InFlightTask{
+			RunId:           task.GetRunId(),
+			AssignmentId:    task.GetAssignmentId(),
+			Attempt:         task.GetAttempt(),
+			ClaimGeneration: task.GetClaimGeneration(),
+			Status:          statusRunning,
+		})
+	}
 	return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: &workerv1.WorkerRegistration{
 		WorkerId:        c.session.WorkerID,
 		Name:            "conformance",
@@ -203,8 +269,9 @@ func (c *Client) registration() *workerv1.WorkerMessage {
 		SdkLanguage:     "go",
 		Hostname:        "conformance",
 		SlotsTotal:      1,
-		SlotsAvailable:  1,
+		SlotsAvailable:  int32(1 - min(len(running), 1)),
 		ProtocolVersion: c.session.ProtocolVersion,
+		InFlightTasks:   inFlight,
 	}}}
 }
 

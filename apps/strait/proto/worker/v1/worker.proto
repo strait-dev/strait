@@ -125,7 +125,9 @@ message DrainNotice {
 
 message InFlightTask {
   string run_id = 1;
-  string status = 2; // completed | failed | abandoned
+  // running | completed | failed | abandoned. A call that is running goes on if it is still open, and its
+  // answer follows as a task_result. A call that is not open any more gets a cancel_task.
+  string status = 2;
   string error_message = 3;
   bytes output_json = 4;
   string assignment_id = 5;
