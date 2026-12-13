@@ -28,8 +28,9 @@ func outputOfSize(size int) []byte {
 type plane struct {
 	*routing
 
-	worker *fakeWorker
-	send   func(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error)
+	gateway *liveGateway
+	worker  *fakeWorker
+	send    func(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error)
 }
 
 // planes are the two ways a run reaches a worker: its engine holds the stream, or a gateway does.
@@ -39,15 +40,16 @@ var planes = map[string]func(t *testing.T) *plane{
 		r := newDeliveryRouting(t)
 		g := r.liveGateway("")
 		return &plane{
-			routing: r, worker: g.connect("w1", workerOptions{slots: 2, work: neverAnswers}),
+			routing: r, gateway: g, worker: g.connect("w1", workerOptions{slots: 2, work: neverAnswers}),
 			send: g.server.WorkerDispatcher(testTokenSigningKey).WorkerDispatch,
 		}
 	},
 	"through a gateway": func(t *testing.T) *plane {
 		t.Helper()
 		r := newDeliveryRouting(t)
-		w := r.liveGateway("g1").connect("w1", workerOptions{slots: 2, work: neverAnswers})
-		return &plane{routing: r, worker: w, send: r.engine(r.q, r.q).WorkerDispatch}
+		g := r.liveGateway("g1")
+		w := g.connect("w1", workerOptions{slots: 2, work: neverAnswers})
+		return &plane{routing: r, gateway: g, worker: w, send: r.engine(r.q, r.q).WorkerDispatch}
 	},
 }
 

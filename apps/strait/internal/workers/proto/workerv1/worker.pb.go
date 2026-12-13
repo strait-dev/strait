@@ -85,14 +85,15 @@ func (RunKind) EnumDescriptor() ([]byte, []int) {
 }
 
 // FailureReason is a reason a worker may give. The other reasons a run can fail for are decided by
-// the server, so they have no value here.
+// the server, so they have no value here. It is read of a failed call only, and a value the server does
+// not know counts as none.
 type FailureReason int32
 
 const (
 	FailureReason_FAILURE_REASON_UNSPECIFIED FailureReason = 0
 	// The handler failed. The run follows its retry policy.
 	FailureReason_FAILURE_REASON_JOB_ERROR FailureReason = 1
-	// The handler said that another attempt cannot succeed.
+	// The handler said that another attempt cannot succeed. The run ends without one.
 	FailureReason_FAILURE_REASON_NON_RETRYABLE FailureReason = 2
 )
 

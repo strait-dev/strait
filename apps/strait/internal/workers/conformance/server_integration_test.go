@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -62,9 +63,16 @@ func buildServer(t *testing.T, releases string) string {
 	return binary
 }
 
-// startServer runs the binary as one process with every service, on a database of its own, and
-// returns it with a project and an API key. Everything a session does with it goes over the network.
-func startServer(t *testing.T, binary string) Server {
+// deployments are the processes a worker may meet behind one address, the one that migrates the
+// database first.
+var deployments = map[string][]string{
+	"one process":                     {"all"},
+	"an api, an engine and a gateway": {"api", "engine", "gateway"},
+}
+
+// startServer runs the binary once for each mode, on a database of its own, and returns the server
+// they make with a project and an API key. Everything a session does with it goes over the network.
+func startServer(t *testing.T, binary string, modes ...string) Server {
 	t.Helper()
 	ctx := context.Background()
 	env, err := testutil.SetupSharedTestEnv(ctx, "../../../migrations", "conformance")
@@ -72,10 +80,7 @@ func startServer(t *testing.T, binary string) Server {
 	t.Cleanup(func() { env.Cleanup(context.Background()) })
 
 	httpPort, grpcPort := testutil.FreePort(t), testutil.FreePort(t)
-	var log bytes.Buffer
-	process := exec.Command(binary, "--mode", "all") //nolint:noctx // SIGTERM ends it, so that it drains
-	process.Stdout, process.Stderr = &log, &log
-	process.Env = os.Environ()
+	environment := os.Environ()
 	for name, value := range map[string]string{
 		"DATABASE_URL":                emptyDatabase(t, env.DB),
 		"REDIS_URL":                   fmt.Sprintf("redis://%s/%d", env.Redis.Addr, env.Redis.DB),
@@ -97,8 +102,31 @@ func startServer(t *testing.T, binary string) Server {
 		"RATE_LIMIT_REQUESTS":         "0",
 		"TRIGGER_RATE_LIMIT_REQUESTS": "0",
 	} {
-		process.Env = append(process.Env, name+"="+value)
+		environment = append(environment, name+"="+value)
 	}
+	baseURL := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(httpPort))
+	for _, mode := range modes {
+		opsPort, ready := strconv.Itoa(testutil.FreePort(t)), baseURL+"/health/ready"
+		if mode == "engine" || mode == "gateway" {
+			ready = "http://" + net.JoinHostPort("127.0.0.1", opsPort) + "/readyz"
+		}
+		startProcess(t, binary, mode, append(slices.Clone(environment), "OPS_BIND_ADDR=127.0.0.1", "OPS_PORT="+opsPort), ready)
+	}
+	server := Server{
+		GRPCAddr:  net.JoinHostPort("127.0.0.1", strconv.Itoa(grpcPort)),
+		BaseURL:   baseURL,
+		ProjectID: uuid.Must(uuid.NewV7()).String(),
+	}
+	server.APIKey = createAPIKey(t, server)
+	return server
+}
+
+// startProcess runs the binary until the test ends, and returns once ready answers.
+func startProcess(t *testing.T, binary, mode string, environment []string, ready string) {
+	t.Helper()
+	var log bytes.Buffer
+	process := exec.Command(binary, "--mode", mode) //nolint:noctx // SIGTERM ends it, so that it drains
+	process.Stdout, process.Stderr, process.Env = &log, &log, environment
 	require.NoError(t, process.Start())
 	ended := make(chan struct{})
 	var waiter conc.WaitGroup
@@ -112,30 +140,23 @@ func startServer(t *testing.T, binary string) Server {
 		case <-ended:
 		case <-time.After(serverStopTimeout):
 			_ = process.Process.Kill()
-			assert.Fail(t, "the server did not stop")
+			assert.Fail(t, "the server did not stop", mode)
 		}
 		waiter.Wait()
 		if t.Failed() {
-			t.Logf("server log:\n%s", log.String())
+			t.Logf("%s log:\n%s", mode, log.String())
 		}
 	})
 
-	server := Server{
-		GRPCAddr:  net.JoinHostPort("127.0.0.1", strconv.Itoa(grpcPort)),
-		BaseURL:   "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(httpPort)),
-		ProjectID: uuid.Must(uuid.NewV7()).String(),
-	}
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.BaseURL+"/health/ready", http.NoBody)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ready, http.NoBody)
 		require.NoError(c, err)
 		resp, err := http.DefaultClient.Do(req)
 		if assert.NoError(c, err) {
 			_ = resp.Body.Close()
 			assert.Equal(c, http.StatusOK, resp.StatusCode)
 		}
-	}, serverStartTimeout, 100*time.Millisecond, "the server did not become ready")
-	server.APIKey = createAPIKey(t, server)
-	return server
+	}, serverStartTimeout, 100*time.Millisecond, "the %s process did not become ready", mode)
 }
 
 // emptyDatabase makes a database for the server to migrate itself, as a deployment does.

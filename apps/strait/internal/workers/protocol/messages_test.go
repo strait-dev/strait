@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"strait/internal/domain"
@@ -39,11 +38,7 @@ func TestCheckCredits(t *testing.T) {
 func TestResultFailureReason(t *testing.T) {
 	t.Parallel()
 
-	result := func(status string, reason workerv1.FailureReason) *workerv1.TaskResult {
-		return &workerv1.TaskResult{Status: status, FailureReason: reason}
-	}
-
-	t.Run("PROTO-018 a worker may send job_error and non_retryable", func(t *testing.T) {
+	t.Run("PROTO-018 a worker may say that the job failed or that a retry cannot help", func(t *testing.T) {
 		t.Parallel()
 		for reason, want := range map[workerv1.FailureReason]domain.FailureReason{
 			workerv1.FailureReason_FAILURE_REASON_JOB_ERROR:     domain.FailureReasonJobError,
@@ -51,56 +46,26 @@ func TestResultFailureReason(t *testing.T) {
 			// What a worker older than version 1.0 sends.
 			workerv1.FailureReason_FAILURE_REASON_UNSPECIFIED: domain.FailureReasonJobError,
 		} {
-			got, err := ResultFailureReason(result(ResultFailed, reason))
-			require.NoError(t, err)
-			assert.Equal(t, want, got)
+			assert.Equal(t, want, ResultFailureReason(ResultFailed, reason), reason)
 		}
-		got, err := ResultFailureReason(result(ResultSuccess, workerv1.FailureReason_FAILURE_REASON_UNSPECIFIED))
-		require.NoError(t, err)
-		assert.Equal(t, domain.FailureReasonNone, got)
-	})
-
-	t.Run("PROTO-018 a reason that only the server gives is refused", func(t *testing.T) {
-		t.Parallel()
-		// The enum has no value for system_error, so a worker can send only a bare number or a name
-		// the JSON form refuses.
-		_, err := ResultFailureReason(result(ResultFailed, 3))
-		assert.Equal(t, "task_result.failure_reason", fieldOf(t, err))
-		require.Error(t, protojson.Unmarshal([]byte(`{"failureReason":"FAILURE_REASON_SYSTEM_ERROR"}`), &workerv1.TaskResult{}))
 		assert.Len(t, workerv1.FailureReason_name, 3, "a new reason needs a decision about who may send it")
+	})
 
-		_, err = ResultFailureReason(result(ResultSuccess, workerv1.FailureReason_FAILURE_REASON_JOB_ERROR))
-		assert.Equal(t, "task_result.failure_reason", fieldOf(t, err))
-		for _, unknown := range []string{"", "SUCCESS", "abandoned"} {
-			_, err = ResultFailureReason(result(unknown, workerv1.FailureReason_FAILURE_REASON_UNSPECIFIED))
-			assert.Equal(t, "task_result.status", fieldOf(t, err))
+	t.Run("PROTO-018 a value the server does not know counts as no reason", func(t *testing.T) {
+		t.Parallel()
+		for _, unknown := range []workerv1.FailureReason{-1, 3, math.MaxInt32} {
+			assert.Equal(t, domain.FailureReasonJobError, ResultFailureReason(ResultFailed, unknown), unknown)
 		}
 	})
-}
 
-func FuzzResultFailureReason(f *testing.F) {
-	for _, seed := range []*workerv1.TaskResult{
-		{Status: ResultSuccess, OutputJson: []byte(`{}`)},
-		{Status: ResultFailed, FailureReason: workerv1.FailureReason_FAILURE_REASON_NON_RETRYABLE, ClaimGeneration: 1},
-		{Status: ResultFailed, FailureReason: -1, OutputRef: &workerv1.ValueRef{Uri: "u", SizeBytes: -1}},
-	} {
-		raw, err := proto.Marshal(seed)
-		require.NoError(f, err)
-		f.Add(raw)
-	}
-	f.Fuzz(func(t *testing.T, raw []byte) {
-		var result workerv1.TaskResult
-		if proto.Unmarshal(raw, &result) != nil {
-			return
+	t.Run("PROTO-018 only a failed result has a reason", func(t *testing.T) {
+		t.Parallel()
+		for reason := range workerv1.FailureReason_name {
+			assert.Equal(t, domain.FailureReasonNone, ResultFailureReason(ResultSuccess, workerv1.FailureReason(reason)))
+			for _, other := range []string{"", "SUCCESS", "completed", "abandoned"} {
+				assert.Equal(t, domain.FailureReasonNone, ResultFailureReason(other, workerv1.FailureReason(reason)), other)
+			}
 		}
-		reason, err := ResultFailureReason(&result)
-		if err != nil {
-			return
-		}
-		assert.Contains(t, []domain.FailureReason{
-			domain.FailureReasonNone, domain.FailureReasonJobError, domain.FailureReasonNonRetryable,
-		}, reason)
-		assert.Equal(t, result.GetStatus() == ResultSuccess, reason == domain.FailureReasonNone)
 	})
 }
 

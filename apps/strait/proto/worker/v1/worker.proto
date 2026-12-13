@@ -209,12 +209,13 @@ message TaskResult {
 }
 
 // FailureReason is a reason a worker may give. The other reasons a run can fail for are decided by
-// the server, so they have no value here.
+// the server, so they have no value here. It is read of a failed call only, and a value the server does
+// not know counts as none.
 enum FailureReason {
   FAILURE_REASON_UNSPECIFIED = 0;
   // The handler failed. The run follows its retry policy.
   FAILURE_REASON_JOB_ERROR = 1;
-  // The handler said that another attempt cannot succeed.
+  // The handler said that another attempt cannot succeed. The run ends without one.
   FAILURE_REASON_NON_RETRYABLE = 2;
 }
 

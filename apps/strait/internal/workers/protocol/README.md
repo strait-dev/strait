@@ -10,8 +10,10 @@ the `TokenKeeper` of a worker it holds no state, and it does no input or output.
   `Releases.Support(version)` says what a server answers to a worker of that version: it accepts the
   current release and the one before it.
 - `ParseVersion`: reads `major.minor`. `ErrMalformedVersion` for anything else.
-- `CheckCredits`, `ResultFailureReason`, `CheckSavedResults`, `CheckToolCatalog`: the rules of one message.
+- `CheckCredits`, `CheckSavedResults`, `CheckToolCatalog`: the rules of one message.
   Each returns a `FieldError`, which names the field and never its value.
+- `ResultFailureReason`: what the status and the reason of an answer mean for the run. It refuses nothing: a
+  reason it does not know is a job error.
 - `TokenKeeper`: the worker's side of the connection token, for the workers written in Go in this repository.
   It says when to send `token_refresh`.
 - `Errors()`: every error code with its gRPC status and what the worker does. `Status(detail)` is the status
@@ -20,8 +22,8 @@ the `TokenKeeper` of a worker it holds no state, and it does no input or output.
 
 ## Invariants and gotchas
 
-- The worker plane uses the message sizes, the output limit, `MaxCredits`, the release list and the error codes.
-  It does not check credits, saved results, failure reasons or tools yet.
+- The worker plane uses the message sizes, the output limit, `MaxCredits`, the release list, the failure reasons
+  and the error codes. It does not check credits, saved results or tools yet.
 - Only a `task_result` and a `registration` may be as large as `MaxReceivedMessageBytes`, because they carry
   outputs. The gateway holds every other message to `MaxWorkerMessageBytes`.
 - A tool's input schema comes from a customer, so compiling it never follows a reference out of the schema: no

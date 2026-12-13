@@ -75,6 +75,8 @@ type Script struct {
 type Answer struct {
 	// Error fails the attempt when it is set.
 	Error string `json:"error,omitempty"`
+	// NonRetryable says of an attempt with an error that another one cannot help.
+	NonRetryable bool `json:"non_retryable,omitempty"`
 	// Output is the result of an attempt without an error.
 	Output json.RawMessage `json:"output,omitempty"`
 }

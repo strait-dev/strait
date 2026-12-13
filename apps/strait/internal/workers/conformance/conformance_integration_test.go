@@ -20,18 +20,23 @@ import (
 
 func TestConformance(t *testing.T) {
 	t.Parallel()
-	server := startServer(t, buildServer(t, ""))
+	binary := buildServer(t, "")
 	scripts, err := Scripts(Sessions(), protocol.Current().Protocol)
 	require.NoError(t, err)
 
-	for _, script := range scripts {
-		t.Run("PROTO-046 PROTO-047 the reference client keeps to "+script.Version.String()+" "+script.Name, func(t *testing.T) {
-			t.Parallel()
-			runner := Runner{Server: server, HTTP: http.DefaultClient}
-			result, err := runner.Run(t.Context(), script, ReferenceWorker)
-			require.NoError(t, err)
-			assert.Equal(t, protocol.Current().Protocol.Newest().String(), result.Values["server_version"])
-		})
+	var server Server
+	for deployment, modes := range deployments {
+		deployed := startServer(t, binary, modes...)
+		server = deployed
+		for _, script := range scripts {
+			t.Run("PROTO-046 PROTO-047 the reference client keeps to "+script.Version.String()+" "+script.Name+" with "+deployment, func(t *testing.T) {
+				t.Parallel()
+				runner := Runner{Server: deployed, HTTP: http.DefaultClient}
+				result, err := runner.Run(t.Context(), script, ReferenceWorker)
+				require.NoError(t, err)
+				assert.Equal(t, protocol.Current().Protocol.Newest().String(), result.Values["server_version"])
+			})
+		}
 	}
 
 	completed := scripts[slices.IndexFunc(scripts, func(s *Script) bool { return s.Name == "completed" })]
@@ -112,7 +117,7 @@ func TestConformanceOfTwoReleases(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, scripts, 3)
 
-	server := startServer(t, buildServer(t, released))
+	server := startServer(t, buildServer(t, released), "all")
 	for _, script := range scripts {
 		t.Run("PROTO-047 a server of 1.1 serves "+script.Version.String()+" "+script.Name, func(t *testing.T) {
 			t.Parallel()

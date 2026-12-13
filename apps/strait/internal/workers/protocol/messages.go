@@ -30,26 +30,17 @@ func CheckCredits(credits *workerv1.Credits) error {
 	return nil
 }
 
-// ResultFailureReason returns why a result failed, or none for a success. A worker may say only that
-// the job failed or that a retry cannot help; every other reason is the server's to give.
-func ResultFailureReason(result *workerv1.TaskResult) (domain.FailureReason, error) {
-	reason := result.GetFailureReason()
-	if result.GetStatus() == ResultSuccess {
-		if reason != workerv1.FailureReason_FAILURE_REASON_UNSPECIFIED {
-			return domain.FailureReasonNone, &FieldError{Field: "task_result.failure_reason", Reason: "is set on a success"}
-		}
-		return domain.FailureReasonNone, nil
-	}
-	if result.GetStatus() != ResultFailed {
-		return domain.FailureReasonNone, &FieldError{Field: "task_result.status", Reason: "is not success or failed"}
-	}
-	switch reason {
-	case workerv1.FailureReason_FAILURE_REASON_UNSPECIFIED, workerv1.FailureReason_FAILURE_REASON_JOB_ERROR:
-		return domain.FailureReasonJobError, nil
-	case workerv1.FailureReason_FAILURE_REASON_NON_RETRYABLE:
-		return domain.FailureReasonNonRetryable, nil
+// ResultFailureReason returns why a call with this status failed, or none when it did not fail. A
+// worker may say only that the job failed or that a retry cannot help; every other reason is the
+// server's to give. A value this server does not know counts as no reason, which is a job error.
+func ResultFailureReason(status string, reason workerv1.FailureReason) domain.FailureReason {
+	switch {
+	case status != ResultFailed:
+		return domain.FailureReasonNone
+	case reason == workerv1.FailureReason_FAILURE_REASON_NON_RETRYABLE:
+		return domain.FailureReasonNonRetryable
 	default:
-		return domain.FailureReasonNone, &FieldError{Field: "task_result.failure_reason", Reason: "is not one a worker may send"}
+		return domain.FailureReasonJobError
 	}
 }
 

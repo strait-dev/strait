@@ -282,6 +282,10 @@ anew.
   status `workertask.StatusRefused`, which ends the run without a retry, and the worker gets an `error` message.
   The receive limit is twice the output limit, so that such a result arrives instead of closing the stream.
   Every message without an output keeps its own limit of 1 MiB.
+- A worker that gives `FAILURE_REASON_NON_RETRYABLE` with a failed call gets the same status
+  (`failure_reason.go`), in a result and in its registration. The row keeps the status, so an engine and the
+  sweep end the run as `non_retryable` without reading the protocol. An unknown reason is none, and a reason on a
+  success has no effect.
 - An assignment over the send limit is refused the same way before it is queued, because sending it would end
   the stream on every attempt. The send limit fits the largest payload a trigger accepts, as `jsonb` writes it.
 - A worker that closes its side gets the status `OK` once its results are stored, and `Unavailable` when the
@@ -294,7 +298,7 @@ anew.
   gives up an open assignment whose attempt has had no heartbeat for a lease and a half, also when the
   worker is connected again: the half is the worker's time to report the result itself.
 - A result PostgreSQL cannot store (a NUL character, text that is not UTF-8) fails the attempt at once, as
-  an output that is not JSON does. The stored error is a fixed text.
+  an output that is not JSON does. The stored error is a fixed text, and a permanent failure stays one.
 - A result no dispatch waits for is stored with its assignment before the finalizer runs, so the
   sweep takes it over when the finalizer fails.
 - A drain never uses `endDelivery` or `lose` of the hand-off: those say that the worker is gone, and a cancel would then

@@ -218,21 +218,12 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	cancelDrain()
 	// Cap error message so a worker can't bloat DB rows or page logs.
 	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
-	refusal := refuseResultOutput(tr)
-	if taskResultOutputInvalid(tr.GetStatus(), tr.GetOutputJson()) {
-		slog.Warn("grpc task result: invalid output_json for success result - treating as failure",
-			fieldWorkerID, workerID,
-			"run_id", tr.GetRunId(),
-		)
-		tr.Status = wordFailed
-		tr.ErrorMessage = invalidWorkerOutputError
-		tr.OutputJson = nil
-	}
+	refusal := judgeResult(workerID, tr)
 
 	err := storeResultOrFail(ctx, s.resultRetryUntil(), workerID, tr.GetRunId(), func(ctx context.Context) error {
 		return s.storeTaskResult(ctx, workerID, projectID, tr)
 	}, func() {
-		tr.Status, tr.ErrorMessage, tr.OutputJson = wordFailed, unstorableWorkerResultError, nil
+		tr.Status, tr.ErrorMessage, tr.OutputJson = unstorableStatus(tr.GetStatus()), unstorableWorkerResultError, nil
 	})
 	if err == nil {
 		s.tellRefusal(projectID, workerID, refusal)
@@ -248,6 +239,21 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		return nil
 	}
 	return errTaskResultNotStored
+}
+
+// judgeResult gives a result the status it is stored with, and returns what the worker has to be told of
+// its output, or nil.
+func judgeResult(workerID string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
+	tr.Status = endedStatus(tr.GetStatus(), tr.GetFailureReason())
+	refusal := refuseResultOutput(tr)
+	if taskResultOutputInvalid(tr.GetStatus(), tr.GetOutputJson()) {
+		slog.Warn("grpc task result: invalid output_json for success result - treating as failure",
+			fieldWorkerID, workerID,
+			"run_id", tr.GetRunId(),
+		)
+		tr.Status, tr.ErrorMessage, tr.OutputJson = wordFailed, invalidWorkerOutputError, nil
+	}
+	return refusal
 }
 
 // storeTaskResult makes one try at storing a result. An error means the result
@@ -421,6 +427,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			continue
 		}
 		t.ErrorMessage = truncateWithMarker(t.GetErrorMessage(), maxErrorMsgBytes)
+		t.Status = endedStatus(t.GetStatus(), t.GetFailureReason())
 		refusal := refuseReportedOutput(t)
 		if taskResultOutputInvalid(t.GetStatus(), t.GetOutputJson()) {
 			slog.Warn("grpc reconcile: invalid output_json for completed task - treating as failure",
@@ -453,12 +460,8 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 }
 
 // failUnstorableTask makes the report of t a failure whose text the database takes.
-// An abandoned attempt stays one: it counts differently from a failure.
 func failUnstorableTask(t *workerv1.InFlightTask) {
-	if t.GetStatus() != workertask.StatusAbandoned {
-		t.Status = wordFailed
-	}
-	t.ErrorMessage, t.OutputJson = unstorableWorkerResultError, nil
+	t.Status, t.ErrorMessage, t.OutputJson = unstorableStatus(t.GetStatus()), unstorableWorkerResultError, nil
 }
 
 // reconcileInFlightTask makes one try at settling a task the worker reports. An

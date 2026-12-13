@@ -14,10 +14,11 @@ func TestResult(t *testing.T) {
 		succeeded bool
 		message   string
 	}{
-		"success":                         {in: Result{Status: StatusSuccess}, succeeded: true},
-		"explicit error wins":             {in: Result{Status: "failed", Error: "boom"}, message: "boom"},
-		"empty status is malformed":       {message: "worker returned malformed or empty result"},
-		"a status with no error is named": {in: Result{Status: "cancelled"}, message: `worker reported terminal status "cancelled" without error message`},
+		"success":                           {in: Result{Status: StatusSuccess}, succeeded: true},
+		"explicit error wins":               {in: Result{Status: "failed", Error: "boom"}, message: "boom"},
+		"empty status is malformed":         {message: "worker returned malformed or empty result"},
+		"a permanent failure needs no text": {in: Result{Status: StatusRefused}, message: "the worker said that a retry cannot help, without an error message"},
+		"a status with no error is named":   {in: Result{Status: "cancelled"}, message: `worker reported terminal status "cancelled" without error message`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

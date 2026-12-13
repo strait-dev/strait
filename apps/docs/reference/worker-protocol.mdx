@@ -80,7 +80,6 @@ A revoked key closes its streams at once. The token covers the case where that s
 Version 1.0 defines these messages and fields, but this server does not act on them yet:
 
 - It accepts and ignores `credits` and `tool_catalog`. They never close a stream.
-- It does not read `failure_reason`.
 - It does not set `run_kind`, `saved_results` or `payload_ref` in an assignment.
 - It refuses `output_ref`. See [Outputs](#outputs).
 - It does not apply the limits for saved results, credits and tools below.
@@ -94,7 +93,7 @@ A worker sends these two messages, `drain` and `token_refresh` only after it rec
 - **Unknown fields and messages** must be ignored. A new server can send them.
 - **`idempotency_key`** is the same on every attempt of a run. Use it to make a handler safe to run twice.
 - **`claim_generation`** in a result is the value from the assignment. Strait refuses a result with another one. A run can be paused and started again on the same attempt, and only this number tells the two calls apart.
-- **`failure_reason`** is `FAILURE_REASON_JOB_ERROR` or `FAILURE_REASON_NON_RETRYABLE`. Strait decides every other reason a run can fail for.
+- **`failure_reason`** says why a call with the status `failed` failed, in `task_result` and in `in_flight_tasks`. `FAILURE_REASON_JOB_ERROR` lets the run follow its retry policy. `FAILURE_REASON_NON_RETRYABLE` ends the run without another attempt, with the reason `non_retryable` and your `error_message`. No reason, or a value Strait does not know, counts as a job error. On any other status the field has no effect. Strait decides every other reason a run can fail for.
 - **Hidden fields** of a tool are JSON Pointers into its input, such as `/card/number`. `*` stands for every item of a list, as in `/items/*/ssn`. Each must exist in the input schema.
 
 ## Outputs

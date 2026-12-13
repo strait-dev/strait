@@ -16,8 +16,9 @@ const StatusSuccess = "success"
 // as it reports on reconnect for work it lost. The attempt failed by a crash.
 const StatusAbandoned = "abandoned"
 
-// StatusRefused is the status of a task that can never succeed as it is: the server does not take the
-// output of it, or the assignment is too large to be sent. The run fails without another attempt.
+// StatusRefused is the status of a task that can never succeed as it is: its worker said that a retry
+// cannot help, the server does not take the output of it, or the assignment is too large to be sent.
+// The run fails without another attempt.
 const StatusRefused = "refused"
 
 // Result is what a worker answered for one assignment.
@@ -42,6 +43,8 @@ func (r Result) FailureMessage() string {
 		return r.Error
 	case r.Status == "":
 		return "worker returned malformed or empty result"
+	case r.Status == StatusRefused:
+		return "the worker said that a retry cannot help, without an error message"
 	default:
 		return fmt.Sprintf("worker reported terminal status %q without error message", r.Status)
 	}

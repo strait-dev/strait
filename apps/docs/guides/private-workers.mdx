@@ -101,6 +101,8 @@ When a gateway shuts down, it sends your worker a drain notice with the time tha
 
 If the connection of a worker ends while it processes a run, that attempt is over and the run follows the job's retry policy.
 
+A handler that fails is tried again as the job's retry policy says. When another attempt cannot help, such as for an input that is wrong, the worker sends the result with `FAILURE_REASON_NON_RETRYABLE`, and the run ends at once with the reason `non_retryable`.
+
 If a `gateway` process dies, your worker can keep its calls: it connects to another gateway with the same worker ID and reports them. It has until three times `WORKER_HEARTBEAT_TIMEOUT` after its last heartbeat, 90 seconds by default. Calls it does not report are tried again.
 
 A run that was not sent to a worker yet goes to another one and spends no attempt.

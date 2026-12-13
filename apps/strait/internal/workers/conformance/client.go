@@ -220,15 +220,17 @@ func (c *Client) call(ctx context.Context, task *workerv1.TaskAssignment) *worke
 		ClaimGeneration: task.GetClaimGeneration(),
 		DurationMs:      time.Since(started).Milliseconds(),
 	}
-	switch {
-	case err != nil:
-		result.Status, result.ErrorMessage = statusFailed, err.Error()
-	case answer.Error != "":
-		result.Status, result.ErrorMessage = statusFailed, answer.Error
-	default:
-		result.Status, result.OutputJson = statusSuccess, answer.Output
+	if err != nil {
+		answer = Answer{Error: err.Error()}
 	}
-	if result.GetStatus() == statusFailed {
+	switch {
+	case answer.Error == "":
+		result.Status, result.OutputJson = statusSuccess, answer.Output
+	case answer.NonRetryable:
+		result.Status, result.ErrorMessage = statusFailed, answer.Error
+		result.FailureReason = workerv1.FailureReason_FAILURE_REASON_NON_RETRYABLE
+	default:
+		result.Status, result.ErrorMessage = statusFailed, answer.Error
 		result.FailureReason = workerv1.FailureReason_FAILURE_REASON_JOB_ERROR
 	}
 	return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: result}}

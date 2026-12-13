@@ -42,7 +42,8 @@ the `worker` or of the `server`, under its name in `worker.proto`, or the worker
 Serve `Queue` as `WorkerID` with the protocol version of the session, beat every `HeartbeatEvery`, and end its
 side of the stream when `Stop` closes, then read until the stream has ended: that says the server has stored its
 last result. The payload of the run is `{"answers": [...]}`: attempt n returns the
-nth one, its `output` or its `error`. `Handle` does that, and holds the result back until the heartbeat of the
+nth one, its `output` or its `error`, and an error with `non_retryable` is sent as
+`FAILURE_REASON_NON_RETRYABLE`. `Handle` does that, and holds the result back until the heartbeat of the
 script has arrived; an SDK in another process calls it over whatever connects the two.
 
 ## Invariants and gotchas
@@ -59,5 +60,6 @@ script has arrived; an SDK in another process calls it over whatever connects th
 ## Testing
 
 `go test ./internal/workers/conformance/` covers the scripts and the comparison without a server. With
-`-tags integration` the sessions run against the binary, and the self test runs clients that break one rule
+`-tags integration` the sessions run against the binary, as one process and as an `api`, an `engine` and a
+`gateway`, and the self test runs clients that break one rule
 each. The scenario IDs are `PROTO-046` to `PROTO-048`.
