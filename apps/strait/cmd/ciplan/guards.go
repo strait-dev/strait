@@ -74,7 +74,7 @@ var sourceGuards = []guard{
 		"TestUsageDailyShardMatchesTheConstraint",
 	}},
 	{dir: "internal/telemetry", tests: []string{
-		"TestAuditAlerts_PromQLParses", "TestAuditAlerts_RequiredAlertsPresent", "TestAuditDashboardDrift",
+		"TestAlertRules", "TestAuditAlerts_PromQLParses", "TestAuditAlerts_RequiredAlertsPresent", "TestAuditDashboardDrift",
 		"TestAuditDashboard_JSONValid_OBS045", "TestExportedMetricNames",
 		"TestGrafanaDashboards_DatasourceAndIntervalVariables", "TestGrafanaDashboards_JSONValidAndRegisteredMetrics",
 		"TestGrafanaDashboards_MetricRefsRegistered", "TestGrafanaDashboards_PromQLShape",

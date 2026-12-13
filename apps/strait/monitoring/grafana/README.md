@@ -33,6 +33,10 @@ Two Prometheus rule files back these dashboards:
   (`AuditSIEMForwardFailing`), and audit hash-chain verification failures
   (`AuditChainVerificationFailed`).
 
+An alert with steps to follow carries a `runbook_url` that opens a page of
+`apps/docs`. The page names the alert, and a test in `internal/telemetry` checks
+both directions, so a new runbook and its alert change together.
+
 Prometheus loads both files through its `rule_files:` configuration directive;
 neither is picked up automatically, so a Prometheus deployment must list both
 paths explicitly.

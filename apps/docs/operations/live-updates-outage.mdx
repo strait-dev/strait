@@ -4,7 +4,7 @@ description: "Diagnose Redis and event relay failures that affect live updates, 
 icon: "radio-receiver"
 ---
 
-Use this runbook when live updates stop, SSE streams fail, subscription webhooks arrive late, worker signalling degrades, or readiness reports Redis as down.
+Use this runbook when live updates stop, SSE streams fail, subscription webhooks arrive late, worker signalling degrades, or readiness reports Redis as down. Two alerts lead here: `StraitEventOutboxStalled` (go to step 3) and `StraitEventOutboxFailed` (go to step 4).
 
 PostgreSQL remains the source of truth. Changes are written to an event outbox in PostgreSQL, and the event relay publishes them after the commit: live updates through Redis, and webhook and notification deliveries as rows the delivery workers pick up. The relay runs in `engine` and `all` mode processes, and one of them leads at a time.
 
@@ -61,7 +61,7 @@ Then check:
 - the logs for `outbox relay is the leader`, `outbox relay session ended`, and `outbox event delivery failed`
 - `DATABASE_DIRECT_URL` connects to PostgreSQL directly, not through a transaction-mode pooler
 
-Another process takes over when the leading one exits. If the leading process stops running but keeps its connection, for example on a frozen host, PostgreSQL ends its session after 30 seconds and another process takes over.
+Another process takes over when the leading one exits. If the leading process stops running but keeps its connection, for example on a frozen host, PostgreSQL ends its session after 20 seconds and another process takes over. If none does, see [Leader Gap](/operations/leader-gap).
 
 Expected result: the oldest unpublished age returns to near zero. The backlog is published in order, so nothing needs to be replayed.
 

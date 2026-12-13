@@ -52,7 +52,7 @@ func registeredMetricTypes(t *testing.T) map[string]string {
 	t.Helper()
 
 	root := filepath.Join(repoRoot(t), "apps", "strait", "internal")
-	constructorRE := regexp.MustCompile(`(?s)(Int64Counter|Int64Histogram|Float64Histogram|Int64Gauge|Float64Gauge|Int64ObservableGauge|Int64ObservableCounter|Int64UpDownCounter)\(\s*"([^"]+)"`)
+	constructorRE := regexp.MustCompile(`(?s)(Int64Counter|Int64Histogram|Float64Histogram|Int64Gauge|Float64Gauge|(?:Int64|Float64)Observable(?:Gauge|Counter|UpDownCounter)|Int64UpDownCounter)\(\s*"([^"]+)"`)
 	types := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {

@@ -4,7 +4,11 @@ description: "Scale private workers safely while preserving idempotency and down
 icon: "server-cog"
 ---
 
-Use this runbook when worker-mode jobs need more throughput or when queue depth rises for private queues.
+Use this runbook when worker-mode jobs need more throughput, when queue depth rises for private queues, or when one of these alerts fires:
+
+- `StraitWorkerConnectionsDropped`: the gateways hold less than half of the worker streams they held 15 minutes ago. Check the workers and the gateways first, with [Private Worker Disconnected](/guides/troubleshooting-private-worker). After a planned scale-down it clears by itself.
+- `StraitGRPCWorkerStreamDisconnects`: worker streams ended without a graceful shutdown.
+- `StraitWorkerPoolSaturated`: more than 90 percent of the executor slots of the Strait processes are busy. Add `engine` or `gateway` processes, or raise `WORKER_CONCURRENCY`.
 
 Scaling workers increases pressure on the systems those workers call. Confirm downstream capacity before raising concurrency.
 

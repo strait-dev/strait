@@ -1,0 +1,133 @@
+---
+title: "Leader Gap"
+description: "Find out why a background loop such as schedules, timers or the event relay has no process running it, and bring it back."
+icon: "crown"
+---
+
+Use this runbook when `StraitSingletonWithoutLeader`, `StraitSlowSingletonWithoutLeader` or `StraitNoEngineReporting` fires, or when schedules, delayed runs, retries, step timers or live events all stop at once while the API still answers.
+
+Some loops run on one process at a time: the schedules, the timers, the release of delayed runs, the event relay, the reaper, and the upkeep jobs. The process that runs one holds its lock in PostgreSQL. Every `engine` and `all` process asks for every lock, so another one takes over when the holder dies, within seconds for the loops that matter to runs and within 45 seconds at most. When the holder's network goes silent instead, PostgreSQL first ends its session, which adds up to 20 seconds. You never choose a leader, and nothing has to be reset by hand.
+
+A gap that lasts longer means that no process can take the lock: none is running, none reaches the database, or none finds a free connection for it.
+
+## Prerequisites
+
+- Metrics and logs of every `engine` and `all` process
+- Read access to the database
+
+## 1. Find What Has No Holder
+
+Read the gap of the deployment, which is the smallest over its processes:
+
+```promql
+min by (singleton) (strait_scheduler_singleton_gap_seconds)
+```
+
+| Metric | Meaning |
+|---|---|
+| `strait_scheduler_singleton_gap_seconds` | Time since this process last saw a holder, by `singleton`. One process only knows what it was told when it last asked. |
+| `strait_scheduler_singleton_bound_seconds` | How long the loop may go without a holder. The alerts fire above this plus 20 seconds. |
+| `strait_scheduler_singleton_holder_changes_total` | Times this process became the holder. |
+
+What stops with each one:
+
+| Singleton | What is late |
+|---|---|
+| `cron_leader` | Schedules |
+| `timers` | Step timers, sleeps and wait timeouts |
+| `due_runs` | Delayed runs, retries and snoozes. The other engines still release them, a few seconds late. |
+| `outbox_relay` | Live updates, webhooks, notifications and log drains. See [Live Updates Outage](/operations/live-updates-outage). |
+| `reaper` | Recovery of runs whose engine or worker died |
+| `chain_relay`, `dependency_release` | Chained jobs and jobs that wait for another job |
+| `debounce_poller`, `batch_flusher` | Debounced and batched triggers |
+| `retention_*`, `sweep_*`, `purge_*`, `partition_*` and the other slow ones | Upkeep. Runs are not affected. |
+
+Expected result: you know whether one loop has no holder, or all of them.
+
+## 2. If All of Them Have No Holder
+
+Check that at least one `engine` or `all` process runs and is ready. An `api` or `gateway` process never runs these loops.
+
+```bash
+curl -sS http://localhost:8081/readyz -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
+```
+
+An `all` process answers `/health/ready` on the API port instead.
+
+- **No process runs.** Start one. Read the log of the last one for the reason it stopped.
+- **It runs and is not ready.** It cannot reach PostgreSQL. Follow [Database Failover](/operations/database-failover) if the primary changed, and [Database Saturation](/operations/database-saturation) if the server refuses connections.
+- **It is ready and `StraitNoEngineReporting` fires.** Prometheus does not scrape it. Check the target, port `8081`, and the secret. See [Observability](/operations/observability#prometheus-metrics).
+
+Expected result: an `engine` or `all` process is ready, and its gaps fall within a few seconds.
+
+## 3. If Some of Them Have No Holder
+
+Look at the sessions that hold the locks:
+
+```sql
+SELECT (l.classid::bigint << 32) | l.objid::bigint AS lock_id,
+       a.application_name, a.client_addr, a.pid, a.state, a.state_change
+FROM pg_locks l
+JOIN pg_stat_activity a ON a.pid = l.pid
+WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+ORDER BY a.application_name, lock_id;
+```
+
+| `application_name` | Holds |
+|---|---|
+| `strait-outbox-relay` | `outbox_relay` |
+| `strait-timers` | `timers` |
+| `strait-due-runs` | `due_runs` |
+| `strait-locks` | Every other singleton. Most passes hold their lock for a few milliseconds, so an empty list here is normal. |
+
+With `DB_MAX_CONNS` below 16 the last group uses the one pool the process has, under another name.
+
+Then read the engine logs:
+
+| Log line | Meaning |
+|---|---|
+| `timer leadership failed`, `due run leadership failed`, `outbox relay session ended, reconnecting` | The process cannot open or keep its own session. Check `DATABASE_DIRECT_URL` and `max_connections`. |
+| `schedule leader stopped` | The schedule leader lost its session or a pass failed. The line has the error. |
+| `scheduler job failed` with `job` | A pass of that loop failed. The process still held the lock, so this alone does not raise the gap. |
+
+Check the `locks` pool, which most of the loops take their session from:
+
+```promql
+strait_db_pool_acquired_conns{pool="locks"} / strait_db_pool_max_conns{pool="locks"}
+```
+
+A pool that stays full means passes do not end. Raise `DB_LOCK_MAX_CONNS`, and look for slow statements of those passes in [Database Saturation](/operations/database-saturation).
+
+Expected result: you know which session is missing and why.
+
+## 4. Bring the Loops Back
+
+Fix the cause from step 2 or 3. If one process is stuck and you cannot tell why, restart the `engine` processes one at a time. A restarted process asks for every lock when it starts.
+
+Do not release a lock by hand and do not run a loop's SQL yourself. Two holders for a moment do no harm, because each loop checks the row it changes, but a hand-written release has no such check.
+
+Expected result: every gap is below its bound plus 20 seconds.
+
+## 5. Validate Recovery
+
+- `StraitSingletonWithoutLeader` has cleared.
+- `strait_events_outbox_oldest_unpublished_seconds` returns to near zero.
+- Runs in the `scheduled` state whose time has passed go to `queued`.
+
+Work that came due during the gap is not lost. Timers and delayed runs fire late, and events are published in order. A schedule that missed several times starts [one run for the latest of them](/concepts/scheduling#missed-times).
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| The gap rises on one process and not on the others | That process cannot reach the database or find a connection. The deployment has a holder, so nothing is late. Fix or restart that process. |
+| `strait_scheduler_singleton_holder_changes_total` keeps rising | Expected for `cron_leader` and for loops that release their lock after each pass. For `timers`, `due_runs` or `outbox_relay`, sessions keep ending: check the network and any idle timeout between Strait and PostgreSQL. |
+| The process refuses to start and names a pooler | An `engine`, `gateway` or `all` process needs a direct connection. See [Database Connections](/guides/deployment#database-connections). |
+| Only slow singletons alert | Upkeep is late and runs are not. Fix it before the tables grow. |
+
+## Next
+
+- [Database Failover](/operations/database-failover)
+- [Live Updates Outage](/operations/live-updates-outage)
+- [Deployment process modes](/guides/deployment#process-modes)

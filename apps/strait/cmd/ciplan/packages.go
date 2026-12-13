@@ -169,6 +169,8 @@ var readers = []struct {
 	{isComposeInput, []string{straitPkg, configPkg, "strait/internal/events"}},
 	{func(p string) bool { return oneOf(p, ".env.example") }, []string{configPkg, straitPkg}},
 	{under("apps/docs/examples/"), []string{apiPkg}},
+	// The runbooks the alert rules link to.
+	{under("apps/docs/operations/", "apps/docs/guides/"), []string{"strait/internal/telemetry"}},
 	{func(p string) bool { return oneOf(p, "apps/docs/concepts/webhooks.mdx") }, []string{"strait/internal/webhook"}},
 	{
 		func(p string) bool { return oneOf(p, "apps/docs/configuration/environment-variables.mdx") },

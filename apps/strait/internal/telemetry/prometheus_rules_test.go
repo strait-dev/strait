@@ -124,9 +124,6 @@ func TestPrometheusRules_Shape(t *testing.T) {
 				if strings.TrimSpace(rule.Annotations["description"]) == "" {
 					assert.Failf(t, "alert is missing description annotation", "%s", rule.Alert)
 				}
-				if _, ok := rule.Annotations["runbook_url"]; ok {
-					assert.Failf(t, "alert has runbook_url annotation; runbooks are intentionally deferred", "%s", rule.Alert)
-				}
 			case rule.Record != "":
 				if _, exists := records[rule.Record]; exists {
 					assert.Failf(t, "duplicate recording rule name", "%q", rule.Record)
