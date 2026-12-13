@@ -12,7 +12,7 @@ waits come in.
 |---|---|
 | `Arrive` | `dbAdmissionGate.acquire`, with nobody in the line and `inflight < limit` |
 | `Enqueue` | `dbAdmissionGate.acquire`, appending a `dbAdmissionWaiter` to the lane's queue |
-| `ShedEarly` | `dbAdmissionGate.acquire`, when the wait is zero or `drainLocked` is over the wait |
+| `ShedEarly` | `dbAdmissionGate.acquire`, when the wait is zero, when `drainLocked` is over the wait, or when the line holds `maxQueuePerSlot` requests for each slot |
 | `Pump` | `dbAdmissionGate.pump`, from a release and from the 2 ms recheck timer |
 | `EndWait` | the timer or the context of a waiting `acquire`, which removes its waiter from the queue under the lane lock, or finds `admitted` set and keeps the slot |
 | `Release` | `dbAdmissionTicket.Release`, once, when the response starts or the handler returns |
@@ -36,4 +36,7 @@ everystate -config DbAdmissionBroken.cfg DbAdmission.tla      # exit 12, SlotsCo
   queue and `admitted`.
 - The pool occupancy check (`stats.AcquiredConns`) only delays a grant and is left out: it can
   keep a slot from being granted, never grant one more.
+- When a line turns a request away is a matter of time and length, so the model allows it at any moment with
+  somebody ahead. It holds for every wait and line bound, those of the analytics pool (2 s, 32 in line for each
+  slot) included.
 - The model has one class. A read and a write lane share nothing but the pool.

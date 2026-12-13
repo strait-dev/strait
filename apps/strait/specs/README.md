@@ -58,6 +58,9 @@ which function or statement each action stands for.
 | [gatewayroute](gatewayroute/README.md) | an engine that sends a run to a worker of another process through one row: re-routes, reconnects, cancels, lost notifications and kills |
 | [gatewaydrain](gatewaydrain/README.md) | a gateway that stops for a deploy while an engine sends and a worker answers: what it gives back, the grace, the reconnect, and the order of the steps; and a worker that shuts down on its own |
 | [workerresult](workerresult/README.md) | the answer of a worker against a requeue of its run, a reconnect to another gateway, the sweep of late answers and kills |
+| [stoppedcalls](stoppedcalls/README.md) | the end of a wait for a worker's answer against an answer that comes at the same moment, and what a worker that comes back is told about its calls |
+| [workerslots](workerslots/README.md) | the slots of a worker over reconnects, in a process that dispatches to its workers itself |
+| [gatewayslots](gatewayslots/README.md) | the slots of a worker over reconnects between gateways, with the count in its row that engines choose by |
 | [connlease](connlease/README.md) | a worker stream renewing the connection slot it holds while Redis comes and goes |
 | [streamquota](streamquota/README.md) | worker streams counted against the limit of their project and of their API key at once, across gateways and a Redis outage |
 | [project-state](project-state/README.md) | the cached project state gate on several nodes: a suspension against reads in flight and lost invalidations |
@@ -78,7 +81,8 @@ which function or statement each action stands for.
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of workflow runs and the run limit locks they hold until they commit |
 | [subscription-cap](subscription-cap/README.md) | concurrent subscribes to the event sources of a project against the `subscriptions_per_source` limit |
 | [auditedchange](auditedchange/README.md) | a workflow approval and an automatic API key rotation against the audit event of each: a crash, an outage or a lost answer between the steps, and rotation passes that overlap |
-| [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, events held through an outage, shutdown and crashes |
+| [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, events held through an outage and a chain another writer holds, shutdown and crashes |
+| [groupcommit](groupcommit/README.md) | calls that share one statement: one batch for each item, the turn passed on after a panic, and an answer for every caller |
 | [common](common/README.md) | not a model: the run, workflow run, step run and journal step state machines and the failure-reason rule, every one taken from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
 | [steptransition](steptransition/README.md) | one workflow run: step transitions, timers, kills between transactions, retries and the dead letter |

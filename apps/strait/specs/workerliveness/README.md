@@ -22,6 +22,7 @@ everystate -config specs/workerliveness/WorkerLiveness.cfg specs/workerliveness/
 | `WorkerLiveness.cfg` | the code | holds, 3,484 distinct states |
 | `WorkerLivenessBroken.cfg` | the lease counts from the flush, not from the heartbeat | breaks promise 2 |
 | `WorkerLivenessBrokenFlushAfterOffline.cfg` | the cleanup does not wait for a flush that already read the stream | breaks promise 3: the flush marks the closed worker active again |
+| `WorkerLivenessBrokenOneStatement.cfg` | every flush fails, as when the database refuses a value in the row of another worker and the rows of all are one statement | breaks promise 1 for a worker that did nothing wrong |
 | `WorkerLivenessBrokenSlowFlush.cfg` | the flush interval is as long as the lease | breaks promise 1 |
 
 Bounds: a lease of 3 ticks, a heartbeat every tick, one failed flush, 8 ticks. The code's values
@@ -34,7 +35,7 @@ is what promise 1 needs.
 | Action | Code, `internal/workers` unless said |
 |---|---|
 | `Heartbeat` | `handleHeartbeat`, which only records the time |
-| `FlushRead`, `FlushWrite`, `FlushFail` | `workerLiveness.flush`; `store.FlushWorkerLiveness` |
+| `FlushRead`, `FlushWrite`, `FlushFail` | `workerLiveness.flush`; `store.FlushWorkerLiveness`. A statement the database refuses for one value is split by `workerLiveness.writeRows` until only the row with the value fails, so a worker meets `FlushFail` for an outage only |
 | `Disconnect`, `Cleanup` | `cleanupRegistration`, `finalizeDisconnect` |
 | `Sweep` | `sweepOnce`: `RecoverStaleWorkerTasksExceptRefs`, `EvictStaleWorkersExceptRefs` |
 
