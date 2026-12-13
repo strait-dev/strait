@@ -1,6 +1,7 @@
 package store
 
 import (
+	"log/slog"
 	"testing"
 	"time"
 
@@ -90,6 +91,22 @@ func TestEvaluatePoolRecommendations_HealthyPools(t *testing.T) {
 			Acquired: 4, Total: 4, WaitCount: 1, WaitDuration: time.Millisecond,
 		}, 4, 0, state))
 	})
+}
+
+// The advice names the variable an operator changes, so each name must be one the server reads.
+func TestPoolTunerNamesTheSettingOfItsPool(t *testing.T) {
+	t.Parallel()
+	for class, want := range map[PoolClass]string{
+		PoolShared: "DB_MAX_CONNS", PoolAPI: "DB_API_MAX_CONNS", PoolTrigger: "DB_TRIGGER_MAX_CONNS",
+		PoolDispatch: "DB_DISPATCH_MAX_CONNS", PoolTimer: "DB_TIMER_MAX_CONNS", PoolBackground: "DB_BACKGROUND_MAX_CONNS",
+		PoolAnalytics: "DB_ANALYTICS_MAX_CONNS", PoolLocks: "DB_LOCK_MAX_CONNS",
+	} {
+		require.Equal(t, want, newTestPoolTuner().Named(class).setting)
+	}
+}
+
+func newTestPoolTuner() *PoolTuner {
+	return &PoolTuner{logger: slog.New(slog.DiscardHandler), setting: "DB_MAX_CONNS"}
 }
 
 func TestEvaluatePoolRecommendations_ResetsStreaks(t *testing.T) {

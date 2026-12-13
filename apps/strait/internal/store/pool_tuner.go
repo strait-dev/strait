@@ -123,7 +123,13 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 func (t *PoolTuner) Named(class PoolClass) *PoolTuner {
 	t.attributes = []metric.RecordOption{metric.WithAttributes(attribute.String("pool", string(class)))}
 	t.logger = t.logger.With("pool", class)
-	t.setting = "DB_" + strings.ToUpper(string(class)) + "_MAX_CONNS"
+	switch class {
+	case PoolShared:
+	case PoolLocks:
+		t.setting = "DB_LOCK_MAX_CONNS"
+	default:
+		t.setting = "DB_" + strings.ToUpper(string(class)) + "_MAX_CONNS"
+	}
 	return t
 }
 
