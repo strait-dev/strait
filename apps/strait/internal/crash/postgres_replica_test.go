@@ -97,7 +97,7 @@ func TestPostgresProxyRepoint(t *testing.T) {
 		client, server := net.Pipe()
 		defer client.Close()
 		defer server.Close()
-		assert.False(t, proxy.track(dialing, client, server))
+		assert.False(t, proxy.track(dialing, &postgresLink{client: client, server: server}))
 	})
 
 	t.Run("DUR-435 a repoint without a cut drops the open connections", func(t *testing.T) {

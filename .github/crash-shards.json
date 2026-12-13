@@ -90,5 +90,23 @@
     "job": 4,
     "run": "^TestMode(Smoke|Drain)$",
     "seconds": 70
+  },
+  {
+    "name": "singletons",
+    "job": 5,
+    "run": "^TestDUR056_HolderOfEachSingletonKilled$",
+    "seconds": 120
+  },
+  {
+    "name": "schedule-failover",
+    "job": 3,
+    "run": "^TestDUR057_ScheduleFiresOnceAcrossAFailover$",
+    "seconds": 175
+  },
+  {
+    "name": "three-engines",
+    "job": 4,
+    "run": "^(TestDUR051_OneOfThreeEnginesKilled|TestDUR053_RollingReplaceOfEveryEngine|TestDUR055_EngineAddedUnderLoad|TestTRIG035_TwoScheduleLeadersMakeOneRun)$",
+    "seconds": 130
   }
 ]

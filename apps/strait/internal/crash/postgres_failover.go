@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sourcegraph/conc"
@@ -37,12 +39,27 @@ type PostgresProxy struct {
 	// route counts the targets so far. A connection dialed on an older route is
 	// dropped, so a slow dial cannot reach a server the proxy has left.
 	route     int
-	conns     map[net.Conn]struct{}
+	links     map[*postgresLink]struct{}
 	cut       bool
 	downUntil time.Time
 	closed    bool
 	failovers int
 	refused   int
+}
+
+// postgresLink is one client connection and the server session behind it.
+type postgresLink struct {
+	client, server net.Conn
+	// backend is the process id of the server session, 0 until the server has
+	// told it.
+	backend atomic.Int32
+	// silent drops every byte both ways (Silence).
+	silent atomic.Bool
+}
+
+func (l *postgresLink) close() {
+	_ = l.server.Close()
+	_ = l.client.Close()
 }
 
 // newPostgresProxy listens on a loopback port and forwards to target, a
@@ -53,7 +70,7 @@ func newPostgresProxy(ctx context.Context, target string) (*PostgresProxy, error
 	if err != nil {
 		return nil, fmt.Errorf("listen for postgres proxy: %w", err)
 	}
-	p := &PostgresProxy{listener: l, target: target, conns: make(map[net.Conn]struct{})}
+	p := &PostgresProxy{listener: l, target: target, links: make(map[*postgresLink]struct{})}
 	p.wg.Go(p.acceptLoop)
 	return p, nil
 }
@@ -62,6 +79,16 @@ func newPostgresProxy(ctx context.Context, target string) (*PostgresProxy, error
 // PostgresProxy and restarts each process so it reconnects through it. Call
 // it before load starts. The proxy closes on test cleanup.
 func (s *Stack) ProxyPostgres(ctx context.Context) (*PostgresProxy, error) {
+	return s.proxyPostgres(ctx, s.procs...)
+}
+
+// ProxyPostgresOf is ProxyPostgres for one process, so that the proxy tells which
+// server sessions are that process's.
+func (s *Stack) ProxyPostgresOf(ctx context.Context, proc *Process) (*PostgresProxy, error) {
+	return s.proxyPostgres(ctx, proc)
+}
+
+func (s *Stack) proxyPostgres(ctx context.Context, procs ...*Process) (*PostgresProxy, error) {
 	u, err := url.Parse(s.appURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse stack database url: %w", err)
@@ -74,13 +101,41 @@ func (s *Stack) ProxyPostgres(ctx context.Context) (*PostgresProxy, error) {
 
 	proxied := *u
 	proxied.Host = p.Addr()
-	for _, proc := range s.procs {
+	for _, proc := range procs {
 		proc.SetEnv("DATABASE_URL", proxied.String())
 		if err := proc.Restart(ctx); err != nil {
 			return nil, fmt.Errorf("restart %s through the postgres proxy: %w", proc.Name(), err)
 		}
 	}
 	return p, nil
+}
+
+// Owns reports whether the server session with this process id was opened through
+// the proxy and is still open there.
+func (p *PostgresProxy) Owns(backend int32) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for l := range p.links {
+		if l.backend.Load() == backend {
+			return true
+		}
+	}
+	return false
+}
+
+// Silence drops every byte of one server session both ways from now on, as a
+// network that loses its packets does. The client learns nothing, not even that the
+// server ends the session. It reports whether the session is the proxy's.
+func (p *PostgresProxy) Silence(backend int32) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for l := range p.links {
+		if l.backend.Load() == backend {
+			l.silent.Store(true)
+			return true
+		}
+	}
+	return false
 }
 
 // Addr is the host:port clients connect to. It never changes.
@@ -135,10 +190,10 @@ func (p *PostgresProxy) Close() {
 func (p *PostgresProxy) change(fn func()) {
 	p.mu.Lock()
 	fn()
-	conns := slices.Collect(maps.Keys(p.conns))
+	links := slices.Collect(maps.Keys(p.links))
 	p.mu.Unlock()
-	for _, c := range conns {
-		_ = c.Close()
+	for _, l := range links {
+		l.close()
 	}
 }
 
@@ -188,44 +243,103 @@ func (p *PostgresProxy) serve(client net.Conn, target string, route int) {
 		_ = client.Close()
 		return
 	}
-	if !p.track(route, client, server) {
-		_ = client.Close()
-		_ = server.Close()
+	l := &postgresLink{client: client, server: server}
+	if !p.track(route, l) {
+		l.close()
 		return
 	}
-	defer p.untrack(client, server)
+	defer p.untrack(l)
 	var pipes conc.WaitGroup
 	pipes.Go(func() {
-		_, _ = io.Copy(server, client)
-		_ = server.Close()
-		_ = client.Close()
+		l.forward(server, client, nil)
+		l.close()
 	})
 	pipes.Go(func() {
-		_, _ = io.Copy(client, server)
-		_ = server.Close()
-		_ = client.Close()
+		l.forward(client, server, l.noteBackend())
+		// A silent network does not tell the client that the server is gone.
+		if !l.silent.Load() {
+			l.close()
+		}
 	})
 	pipes.Wait()
 }
 
-// track takes on the connections of one client, unless the proxy has begun to
-// refuse or moved to another target since the client was accepted on route.
-func (p *PostgresProxy) track(route int, conns ...net.Conn) bool {
+// proxyBuffer is how much the proxy reads at a time.
+const proxyBuffer = 32 << 10
+
+// forward copies from one side to the other until either ends, shows every chunk to
+// see, and drops what it reads once the link is silent.
+func (l *postgresLink) forward(to io.Writer, from io.Reader, see func([]byte)) {
+	buf := make([]byte, proxyBuffer)
+	for {
+		n, readErr := from.Read(buf)
+		if n > 0 && !l.silent.Load() {
+			if see != nil {
+				see(buf[:n])
+			}
+			if _, err := to.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+		if readErr != nil {
+			return
+		}
+	}
+}
+
+// A server message is a type byte, a length that counts itself, and a body. The
+// BackendKeyData message of a startup begins its body with the session's process id.
+const (
+	messageBackendKey  = 'K'
+	messageHeaderBytes = 5
+	processIDBytes     = 4
+	// maxStartupBytes is past the end of any startup: what is longer is not one, as
+	// behind a RedisProxy.
+	maxStartupBytes = 8 << 10
+)
+
+// noteBackend returns what reads the server's side of a startup for the process id it
+// gives the session. The stack's connections use no TLS, so it is in plain text.
+func (l *postgresLink) noteBackend() func([]byte) {
+	var startup []byte
+	done := false
+	return func(chunk []byte) {
+		if done {
+			return
+		}
+		startup = append(startup, chunk...)
+		for len(startup) >= messageHeaderBytes {
+			end := 1 + int(binary.BigEndian.Uint32(startup[1:messageHeaderBytes]))
+			if startup[0] == messageBackendKey && len(startup) >= messageHeaderBytes+processIDBytes {
+				l.backend.Store(int32(binary.BigEndian.Uint32(startup[messageHeaderBytes:]))) //nolint:gosec // a process id fits
+				done, startup = true, nil
+				return
+			}
+			if end > len(startup) {
+				break
+			}
+			startup = startup[max(end, messageHeaderBytes):]
+		}
+		if len(startup) > maxStartupBytes {
+			done, startup = true, nil
+		}
+	}
+}
+
+// track takes on a link, unless the proxy has begun to refuse or moved to another
+// target since the client was accepted on route.
+func (p *PostgresProxy) track(route int, l *postgresLink) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.refusing() || route != p.route {
 		return false
 	}
-	for _, c := range conns {
-		p.conns[c] = struct{}{}
-	}
+	p.links[l] = struct{}{}
 	return true
 }
 
-func (p *PostgresProxy) untrack(conns ...net.Conn) {
+func (p *PostgresProxy) untrack(l *postgresLink) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, c := range conns {
-		delete(p.conns, c)
-	}
+	delete(p.links, l)
 }

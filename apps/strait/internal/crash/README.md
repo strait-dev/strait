@@ -138,6 +138,15 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   fake worker over gRPC with `Hold`, `Release`, `DropAfterNextResult`, `DropConnection`, `Kill`,
   `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`.
 
+**Singletons** (`singletons.go`)
+
+- `ThreeEngines()` is one `api` and three `engine` processes; set `DB_MAX_CONNS` to 16 with it, or the
+  shared Postgres runs out of connections.
+- `ProxyEach(ctx, procs...) (*SessionOwners, error)` restarts each process behind a proxy of its own,
+  which is how `WaitHolder(ctx, lockID, accept)` knows the process and the session that hold a lock.
+  `SilenceSession(ctx, holder)` ends that session on the server without telling the process, so two
+  processes lead until its ping times out. `Stack.Metric(ctx, p, name)` sums a metric of one process.
+
 **Event outbox and relay** (`outbox_relay.go`): drives the processes that publish `event_outbox`.
 
 - `RelayProcesses(env)` (`api`, `relay-a`, `relay-b`), `Stack.RelayLeader`, `RelayFence`,
@@ -302,7 +311,12 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   kill (DISP-120). The job crash bars set `barStartWindow` for this reason.
 - `kill_matrix_jobs_test.go`, `runners_test.go`, `signing_test.go`: the job kill matrix, the
   all-process kill (DUR-052), schedules missed during an outage (DUR-058), and the dispatch
-  signature through the job cache.
+  signature through the job cache. On three engines: one killed for good (DUR-051), each replaced in
+  turn under load (DUR-053), and one added to two that are full (DUR-055).
+- `singleton_failover_test.go`: three engines, and the holder of each singleton of
+  `scheduler.Singletons` killed in turn with the shipped intervals, with the time to a new holder in
+  the log (DUR-056); the schedule leader killed around a fire time (DUR-057, TRIG-034); and two
+  schedule leaders across a fire time (TRIG-035).
 - `run_batch_test.go`: kills before, during, and after the statements that move many runs: a
   batch of completions and the reaper's stale-run pass (DUR-018, RUNS-268).
 - `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
