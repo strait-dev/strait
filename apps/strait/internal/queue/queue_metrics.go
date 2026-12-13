@@ -47,6 +47,7 @@ type QueueMetrics struct {
 	ParkedRuns                    metric.Int64Gauge
 	GateReleasedTotal             metric.Int64Counter
 	PgQueConsumerLag              metric.Int64Gauge
+	PgQueTickLag                  metric.Float64Gauge
 	ExecutorDrainWakeRequested    metric.Int64Counter
 	ExecutorDrainWakeDelivered    metric.Int64Counter
 	ExecutorDrainWakeCoalesced    metric.Int64Counter
@@ -299,6 +300,14 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pgque consumer lag gauge: %w", err)
 	}
+	pgqueTickLag, err := meter.Float64Gauge(
+		"strait_queue_pgque_tick_lag_seconds",
+		metric.WithDescription("Time since the last tick of the queue that waits longest for one; the ticker leader ticks an idle queue once a minute"),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("pgque tick lag gauge: %w", err)
+	}
 	executorDrainWakeRequested, err := meter.Int64Counter(
 		"strait_worker_drain_wake_requested_total",
 		metric.WithDescription("Number of internal executor drain wakes requested after a full dequeue batch"),
@@ -360,6 +369,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		ParkedRuns:                  parkedRuns,
 		GateReleasedTotal:           gateReleasedTotal,
 		PgQueConsumerLag:            pgqueConsumerLag,
+		PgQueTickLag:                pgqueTickLag,
 		ExecutorDrainWakeRequested:  executorDrainWakeRequested,
 		ExecutorDrainWakeDelivered:  executorDrainWakeDelivered,
 		ExecutorDrainWakeCoalesced:  executorDrainWakeCoalesced,

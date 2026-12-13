@@ -83,6 +83,7 @@ func (h *HealthSampler) SampleOnce(ctx context.Context) {
 	h.sampleOldestQueued(ctx)
 	h.sampleQueueDepthByStatus(ctx)
 	h.sampleParkedRuns(ctx)
+	h.sampleTickLag(ctx)
 	h.sampleIndexHealth(ctx)
 }
 
@@ -96,6 +97,26 @@ func (h *HealthSampler) sampleParkedRuns(ctx context.Context) {
 	}
 	h.metrics.ParkedRuns.Record(ctx, limit, metric.WithAttributes(attribute.String("reason", parkedByLimit)))
 	h.metrics.ParkedRuns.Record(ctx, gate, metric.WithAttributes(attribute.String("reason", parkedByGate)))
+}
+
+// sampleTickLag records how long the queue that waits longest has been without a tick. The
+// ticker leader ticks an idle queue once a minute (ticker_idle_period), so more than that says
+// that nobody runs the background of the ready-event log: returned events are not redelivered
+// and the event tables do not rotate. Claims go on, because each forces its own tick.
+func (h *HealthSampler) sampleTickLag(ctx context.Context) {
+	var lag float64
+	if err := h.db.QueryRow(ctx, `
+		SELECT COALESCE(max(EXTRACT(EPOCH FROM now() - last.tick_time)), 0)
+		FROM pgque.queue q
+		CROSS JOIN LATERAL (
+			SELECT t.tick_time FROM pgque.tick t
+			WHERE t.tick_queue = q.queue_id ORDER BY t.tick_id DESC LIMIT 1
+		) last
+		WHERE NOT q.queue_ticker_paused`).Scan(&lag); err != nil {
+		h.logger.Debug("queue health sample: tick lag failed", "error", err)
+		return
+	}
+	h.metrics.PgQueTickLag.Record(ctx, max(lag, 0))
 }
 
 func (h *HealthSampler) samplePartitions(ctx context.Context) {

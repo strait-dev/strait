@@ -75,14 +75,16 @@ vendored SQL installed by migration `000001_extensions_pgque`; Strait's own func
 1. **Enqueue.** The insert creates the run and sends one `run.ready` event naming the run and its ready
    generation to the queue of its route (HTTP, or one per worker queue). For an HTTP run one statement
    inserts, sends the event, marks it and counts the run (`store.RunWrite`).
-2. **Tick.** A tick turns the events committed since the last tick into one batch. `RunTicker` ticks
+2. **Tick.** A tick turns the events committed since the last tick into one batch. `RunTicker` runs on
+   one engine at a time, the holder of the `queue_ticker` lock (`cmd/strait/ticker.go`), and ticks
    every `QUEUE_PGQUE_TICK_INTERVAL` (50 ms) while its runs make ticks and backs off to
    `QUEUE_PGQUE_TICK_IDLE_INTERVAL` (1 s) when they do not. The ticker sends no notification
    (the vendored PgQue baseline, `000001`): nothing listens on `pgque_<queue>`, and a notification wakes every
    listening backend of the database. A claim also forces a tick so that what committed is
    visible: at most one per `ForcedTickGap` (10 ms) for a route, and a claim that comes sooner waits out
    the rest of the gap instead of skipping the tick. It forces none when ticks are still unread, when
-   another claim's tick began after it did, or when it already holds runs.
+   another claim's tick began after it did, or when it already holds runs. So no claim waits for the
+   ticker, and a gap between two leaders hides no committed event ([specs/tickerleader](../../specs/tickerleader/README.md)).
 3. **Wake and poll gap.** A claim pays the same fixed statements for one run as for a hundred, so the
    executor polls on a wake at most once per `QUEUE_WAKE_POLL_GAP` (40 ms; the first wake after a quiet
    spell polls at once), and the wakes between polls become one poll. The gap doubles up to
@@ -230,6 +232,10 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 - **Receive with `queue_receive`**, never `pgque.receive`. Every process receives under one consumer name,
   and PgQue's own locking raises `does not see tick <NULL>` when another process moves the cursor meanwhile
   (`specs/sharedconsumer`).
+- **A claim never relies on the ticker.** It runs on one engine, so nobody ticks for about a second after that
+  engine dies, and for up to 21 s when its network goes silent. Returned events wait that long for their
+  redelivery. `HealthSampler` reports the time since the last tick as `strait_queue_pgque_tick_lag_seconds`:
+  an idle queue is ticked once a minute, and `StraitQueueTickLagHigh` fires past two minutes.
 - **A forced tick is one statement.** `queue_force_tick` (migration 000061) runs PgQue's forced tick
   and the ticker together with its caller's rights, so the application role needs no new grant.
 - **The lag read after a full batch is throttled.** It feeds only a gauge, so it runs at most once a
@@ -284,7 +290,7 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 
 | Variable | Default | Effect |
 |---|---|---|
-| `QUEUE_PGQUE_TICK_INTERVAL` | 50 ms | How often the ready-event log closes a batch while events arrive. |
+| `QUEUE_PGQUE_TICK_INTERVAL` | 50 ms | How often the one ticker of a deployment closes a batch while events arrive. |
 | `QUEUE_PGQUE_TICK_IDLE_INTERVAL` | 1 s | Longest wait between ticker runs when they make no tick; it doubles from the tick interval and resets after a tick. |
 | `QUEUE_WAKE_POLL_GAP` | 40 ms | Least time between two polls a wake causes. |
 | `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | How wide the gap may grow while polls claim many runs. |
@@ -308,8 +314,8 @@ Unit tests drive the dequeue through a mock `store.DBTX`; `-tags integration` ru
 processes around claims (`TestStepHandoffLatency`, with a poll of 20 s, holds the forced tick wait).
 Models: `specs/claim` (claim, acknowledgement, retry release), `specs/returnbatch` (parking, release and
 returning the rest of a batch, with a lost return and a crash), `specs/queueroute`, `specs/route-setup`,
-`specs/parkorder`, `specs/gatepark`, `specs/sharedconsumer`, `specs/projectturns`, `specs/rowclaim`,
-`specs/wake`. `TestP0NoisyNeighbor` in `test/loadtest` measures what a project's backlog costs the others.
+`specs/parkorder`, `specs/gatepark`, `specs/sharedconsumer`, `specs/tickerleader`, `specs/projectturns`,
+`specs/rowclaim`, `specs/wake`. `TestP0NoisyNeighbor` in `test/loadtest` measures what a project's backlog costs the others.
 Benchmarks:
 `BenchmarkDecodePgQueReadyEvent`, `BenchmarkLimitBoundCycle` and `BenchmarkTriggerOneProject`.
 Scenario ID prefix: `RUNS`.

@@ -20,6 +20,9 @@ groups:
       - record: strait:pgque_consumer_lag_ticks
         expr: max(strait_queue_pgque_consumer_lag_ticks)
 
+      - record: strait:pgque_tick_lag_seconds
+        expr: max(strait_queue_pgque_tick_lag_seconds)
+
       - record: strait:queue_oldest_queued_p95_seconds5m
         expr: histogram_quantile(0.95, sum(rate(strait_queue_oldest_queued_age_seconds_bucket[5m])) by (le))
 
@@ -350,6 +353,24 @@ groups:
             latest queue tick for 5 minutes. Queue depth can remain below
             the generic depth alert while workers are stuck catching up
             through historical batches.
+
+      - alert: StraitQueueTickLagHigh
+        # The ticker leader ticks an idle queue once a minute, and a failover
+        # takes seconds, so two minutes without a tick means no engine leads.
+        expr: strait:pgque_tick_lag_seconds > 120
+        for: 2m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: No engine runs the Strait queue ticker
+          description: |
+            A queue has had no tick for more than 2 minutes. Runs still
+            start, because each claim forces its own tick, but returned
+            ready events are not redelivered and the event tables do not
+            rotate. Check that an engine or all process runs, and
+            strait_scheduler_singleton_gap_seconds{singleton="queue_ticker"}.
 
       - alert: StraitDLQGrowing
         # strait_dlq_depth is a gauge, so rate() is ill-defined. Use
