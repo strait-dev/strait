@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -126,8 +125,8 @@ func newDeployment(t *testing.T) (splitStack, string) {
 	errs := make(chan error, 4)
 	run := func(mode string) {
 		processes.Go(func() {
-			// A stop by cancellation is how a signal ends the process.
-			if err := runServe(serveCtx, mode); err != nil && !errors.Is(err, context.Canceled) {
+			// A stop by cancellation is how a signal ends the process, and it is no failure.
+			if err := runServe(serveCtx, mode); err != nil {
 				errs <- fmt.Errorf("%s process: %w", mode, err)
 			}
 		})

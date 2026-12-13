@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -209,4 +211,76 @@ func opsGet(t require.TestingT, url string) (status int, body string) {
 	read, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	return resp.StatusCode, string(read)
+}
+
+// WRK-219: a signal is a clean stop in every mode, and a service manager reads the exit code. A
+// component may end with the error of its canceled context, and may not hide one that fails.
+func TestWRK219_ExitOfAStoppedProcess(t *testing.T) {
+	t.Parallel()
+	ends := func(with error) component {
+		return component{name: "component", start: func(p *process) error {
+			p.group.Go(func(ctx context.Context) error {
+				<-ctx.Done()
+				return with
+			})
+			return nil
+		}}
+	}
+	canceled := ends(fmt.Errorf("stop the loop: %w", context.Canceled))
+	lost := errors.New("the last write failed")
+	// later ends after every other component has, so its error is not the first one.
+	later := component{name: "later", start: func(p *process) error {
+		p.group.Go(func(ctx context.Context) error {
+			<-ctx.Done()
+			time.Sleep(20 * time.Millisecond)
+			return lost
+		})
+		return nil
+	}}
+	fails := func(with error) component {
+		return component{name: "fails", start: func(p *process) error {
+			p.group.Go(func(context.Context) error { return with })
+			return nil
+		}}
+	}
+	tests := []struct {
+		name    string
+		signal  bool
+		run     []component
+		wantErr []error
+		notIn   error
+	}{
+		{name: "a signal", signal: true, run: []component{ends(nil), canceled}},
+		{name: "a signal and several canceled components", signal: true, run: []component{canceled, canceled, canceled}},
+		{name: "a failure after a canceled component", signal: true, run: []component{canceled, later}, wantErr: []error{lost}, notIn: context.Canceled},
+		{name: "a failure joined with a cancellation", signal: true, run: []component{ends(errors.Join(context.Canceled, lost))}, wantErr: []error{lost}},
+		{name: "a component that fails by itself", run: []component{canceled, fails(lost)}, wantErr: []error{lost}, notIn: context.Canceled},
+		{name: "a component that ends as if it was stopped", run: []component{ends(nil), fails(context.Canceled)}, wantErr: []error{context.Canceled}},
+		{name: "a deadline is no cancellation", signal: true, run: []component{ends(context.DeadlineExceeded)}, wantErr: []error{context.DeadlineExceeded}},
+	}
+	for _, tt := range tests {
+		t.Run("WRK-219 "+tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			p := &process{cfg: &config.Config{}}
+			run := append(slices.Clone(tt.run), component{name: "signal", start: func(*process) error {
+				if tt.signal {
+					stop()
+				}
+				return nil
+			}})
+			err := p.serve(ctx, run)
+			if len(tt.wantErr) == 0 {
+				require.NoError(t, err)
+				return
+			}
+			for _, want := range tt.wantErr {
+				require.ErrorIs(t, err, want)
+			}
+			if tt.notIn != nil {
+				require.NotErrorIs(t, err, tt.notIn)
+			}
+		})
+	}
 }

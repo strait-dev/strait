@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
 
 	"strait/internal/api"
@@ -278,11 +280,13 @@ func componentsOf(mode string) []component {
 }
 
 // serve starts run and returns once every component has stopped. They stop when
-// ctx ends, when one of them fails, or when one cannot start.
-func (p *process) serve(ctx context.Context, run []component) error {
-	ctx, cancel := context.WithCancel(ctx)
+// ctx ends, when one of them fails, or when one cannot start. It returns no error
+// for a stop that ctx asked for and that nothing failed in.
+func (p *process) serve(signal context.Context, run []component) error {
+	ctx, cancel := context.WithCancel(signal)
 	defer cancel()
-	p.group = pool.New().WithContext(ctx).WithFailFast()
+	// Every error is kept, so a component that ends with its context cannot hide one that fails later.
+	p.group = pool.New().WithContext(ctx).WithCancelOnError()
 	p.httpAPI.group, p.runtime.group = p.group, p.group
 	defer p.stop()
 
@@ -290,7 +294,7 @@ func (p *process) serve(ctx context.Context, run []component) error {
 		if err := c.start(p); err != nil {
 			cancel()
 			// What already runs drains as it does at a shutdown.
-			if stopErr := p.group.Wait(); stopErr != nil {
+			if stopErr := failuresOf(p.group.Wait(), true); stopErr != nil {
 				slog.Error("a service failed while the process stopped", "error", stopErr)
 			}
 			return fmt.Errorf("start %s: %w", c.name, err)
@@ -299,10 +303,41 @@ func (p *process) serve(ctx context.Context, run []component) error {
 	if p.ops != nil {
 		p.ops.handler.SetReady()
 	}
-	if err := p.group.Wait(); err != nil {
+	if err := failuresOf(p.group.Wait(), signal.Err() != nil); err != nil {
 		return fmt.Errorf("services: %w", err)
 	}
 	return nil
+}
+
+// failuresOf leaves out of what the components returned the ones that only say that their context
+// ended. Those mean nothing when the process was told to stop, or when another component failed and
+// stopped them. With neither, a component has ended that should be running, and that is a failure.
+func failuresOf(err error, stopped bool) error {
+	if err == nil {
+		return nil
+	}
+	errs := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // the pool joins them itself
+		errs = joined.Unwrap()
+	}
+	failed := lo.Reject(errs, func(err error, _ int) bool { return onlyCanceled(err) })
+	if len(failed) == 0 && !stopped {
+		return err
+	}
+	return errors.Join(failed...)
+}
+
+// onlyCanceled reports whether err says nothing but that a context was canceled. One that also wraps
+// another error does not.
+func onlyCanceled(err error) bool {
+	switch e := err.(type) { //nolint:errorlint // it walks the tree itself
+	case interface{ Unwrap() []error }:
+		return lo.EveryBy(e.Unwrap(), onlyCanceled)
+	case interface{ Unwrap() error }:
+		return onlyCanceled(e.Unwrap())
+	default:
+		return errors.Is(err, context.Canceled)
+	}
 }
 
 // onStop registers what runs once every service has stopped.
