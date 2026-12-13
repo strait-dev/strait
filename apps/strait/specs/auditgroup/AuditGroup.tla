@@ -7,7 +7,9 @@
 (* 1 and even streams to project 2, so a batch can hold several projects. *)
 (* While the database is away the committer keeps its batch and tries it   *)
 (* again, the events behind it wait in a bounded queue, and the streams    *)
-(* are told to go on without waiting.                                      *)
+(* are told to go on without waiting. A chain that another writer holds    *)
+(* looks the same to the event that waits for it: its append ends with the *)
+(* lock timeout of the server.                                             *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -16,9 +18,11 @@ CONSTANTS
     MaxBatch,   \* most events one commit carries
     MaxQueue,   \* most events the queue holds
     Outages,    \* how often the database goes away
+    Holds,      \* how often another writer takes the head of a chain
     Guards      \* the protections of the code that are switched on
 
-ASSUME Guards \subseteq {"ackAfterCommit", "fifo", "lonelyCommit", "hold", "releaseInOutage", "eventIds"}
+ASSUME Guards \subseteq {"ackAfterCommit", "fifo", "lonelyCommit", "hold", "releaseInOutage", "eventIds",
+                   "keepOnTimeout"}
 
 Streams == 1..N
 Projects == {1, 2}
@@ -39,9 +43,13 @@ VARIABLES
     db,         \* "up" or "away"
     outages,    \* outages so far
     known,      \* the committer has seen that the database is away
-    logged      \* streams whose event was given up: logged whole and counted as lost
+    logged,     \* streams whose event was given up: logged whole and counted as lost
+    heads,      \* projects whose chain head another writer holds
+    holds,      \* holds so far
+    split       \* the append of the whole batch failed, so its parts are appended on their own
 
-dbVars == <<db, outages, known, logged>>
+chainVars == <<heads, holds, split>>
+dbVars == <<db, outages, known, logged, chainVars>>
 vars == <<phase, queue, batch, committed, chain, arrivals, before, node, shutting, closed, dbVars>>
 
 Range(seq) == {seq[i] : i \in 1..Len(seq)}
@@ -55,6 +63,7 @@ Init ==
     /\ before = [s \in Streams |-> {}]
     /\ node = "up" /\ shutting = FALSE /\ closed = FALSE
     /\ db = "up" /\ outages = 0 /\ known = FALSE /\ logged = {}
+    /\ heads = {} /\ holds = 0 /\ split = FALSE
 
 Acked == {s \in Streams : phase[s] = "acked"}
 
@@ -77,7 +86,7 @@ SubmitFull(s) ==
     /\ node = "up" /\ ~closed /\ phase[s] = "new" /\ Len(queue) >= MaxQueue /\ known
     /\ phase' = [phase EXCEPT ![s] = "held"]
     /\ logged' = logged \cup {s}
-    /\ UNCHANGED <<queue, batch, committed, chain, arrivals, before, node, shutting, closed, db, outages, known>>
+    /\ UNCHANGED <<queue, batch, committed, chain, arrivals, before, node, shutting, closed, db, outages, known, chainVars>>
 
 \* auditGroup.submit while the database is away: the caller goes on, its event stays in the queue.
 Hold(s) ==
@@ -88,11 +97,12 @@ Hold(s) ==
 \* auditGroup.submit after the committer stopped: the event appends on its own.
 Direct(s) ==
     /\ node = "up" /\ closed /\ phase[s] = "new"
-    /\ phase' = [phase EXCEPT ![s] = IF db = "up" THEN "acked" ELSE "held"]
-    /\ chain' = IF db = "up" THEN AppendAll(chain, <<s>>) ELSE chain
-    /\ logged' = IF db = "up" THEN logged ELSE logged \cup {s}
+    /\ LET stored == db = "up" /\ ProjectOf(s) \notin heads
+       IN /\ phase' = [phase EXCEPT ![s] = IF stored THEN "acked" ELSE "held"]
+          /\ chain' = IF stored THEN AppendAll(chain, <<s>>) ELSE chain
+          /\ logged' = IF stored THEN logged ELSE logged \cup {s}
     /\ before' = [before EXCEPT ![s] = Acked]
-    /\ UNCHANGED <<queue, batch, committed, arrivals, node, shutting, closed, db, outages, known>>
+    /\ UNCHANGED <<queue, batch, committed, arrivals, node, shutting, closed, db, outages, known, chainVars>>
 
 \* auditGroup.run: take what is queued, up to the batch size.
 Take ==
@@ -113,29 +123,77 @@ Take ==
 
 InChain(s) == s \in Range(chain[ProjectOf(s)])
 
-\* What an append of the batch adds. An event keeps its id over every try, so an entry that is there
+\* What an append of seq adds. An event keeps its id over every try, so an entry that is there
 \* already is not added again.
-ToAppend == IF "eventIds" \in Guards THEN SelectSeq(batch, LAMBDA s: ~InChain(s)) ELSE batch
+ToAppend(seq) == IF "eventIds" \in Guards THEN SelectSeq(seq, LAMBDA s: ~InChain(s)) ELSE seq
+
+\* What is appended in one transaction: the batch, and once that failed the events of the project that
+\* comes first in it, together or one by one.
+Parts ==
+    IF ~split THEN {batch}
+    ELSE {SelectSeq(batch, LAMBDA s: ProjectOf(s) = ProjectOf(batch[1])), <<batch[1]>>}
+
+Blocked(seq) == \E s \in Range(seq) : ProjectOf(s) \in heads
 
 \* store.AppendAuditEvents: every entry of the batch in one transaction.
 Commit ==
-    /\ node = "up" /\ db = "up" /\ batch # <<>> /\ ~committed
-    /\ chain' = AppendAll(chain, ToAppend)
+    /\ node = "up" /\ db = "up" /\ batch # <<>> /\ ~committed /\ ~split /\ ~Blocked(batch)
+    /\ chain' = AppendAll(chain, ToAppend(batch))
     /\ committed' = TRUE /\ known' = FALSE
-    /\ UNCHANGED <<phase, queue, batch, arrivals, before, node, shutting, closed, db, outages, logged>>
+    /\ UNCHANGED <<phase, queue, batch, arrivals, before, node, shutting, closed, db, outages, logged, chainVars>>
+
+\* auditGroup.commitProject: the callers of a part are released with its commit.
+CommitPart(part) ==
+    /\ node = "up" /\ db = "up" /\ split /\ ~Blocked(part)
+    /\ chain' = AppendAll(chain, ToAppend(part))
+    /\ phase' = [s \in Streams |-> IF s \in Range(part) /\ phase[s] = "queued" THEN "acked" ELSE phase[s]]
+    /\ batch' = SelectSeq(batch, LAMBDA s: s \notin Range(part))
+    /\ split' = (batch' # <<>>) /\ known' = FALSE
+    /\ UNCHANGED <<queue, committed, arrivals, before, node, shutting, closed, db, outages, logged, heads, holds>>
+
+\* Another writer takes the head of a chain, and gives it back.
+HoldHead(p) ==
+    /\ node = "up" /\ p \notin heads /\ holds < Holds
+    /\ heads' = heads \cup {p} /\ holds' = holds + 1
+    /\ UNCHANGED <<phase, queue, batch, committed, chain, arrivals, before, node, shutting, closed,
+                   db, outages, known, logged, split>>
+
+FreeHead(p) ==
+    /\ p \in heads /\ heads' = heads \ {p}
+    /\ UNCHANGED <<phase, queue, batch, committed, chain, arrivals, before, node, shutting, closed,
+                   db, outages, known, logged, holds, split>>
+
+\* The append of the whole batch ends with the lock timeout. Its events are tried in parts.
+TimeOut ==
+    /\ node = "up" /\ db = "up" /\ batch # <<>> /\ ~committed /\ ~split /\ Blocked(batch)
+    /\ split' = TRUE
+    /\ UNCHANGED <<phase, queue, batch, committed, chain, arrivals, before, node, shutting, closed,
+                   db, outages, known, logged, heads, holds>>
+
+\* auditGroup.appendAlone: so does the append of a single event. It is kept and tried again, and nobody
+\* waits for it. Without keepOnTimeout the timeout counts as a refusal, and the event is given up.
+TimeOutAlone ==
+    /\ node = "up" /\ db = "up" /\ split /\ ProjectOf(batch[1]) \in heads
+    /\ IF "keepOnTimeout" \in Guards
+         THEN ~known /\ known' = TRUE /\ UNCHANGED <<batch, phase, logged, split>>
+         ELSE /\ logged' = logged \cup {batch[1]}
+              /\ phase' = [phase EXCEPT ![batch[1]] = IF @ = "queued" THEN "held" ELSE @]
+              /\ batch' = Tail(batch) /\ split' = (batch' # <<>>) /\ UNCHANGED known
+    /\ UNCHANGED <<queue, committed, chain, arrivals, before, node, shutting, closed, db, outages, heads, holds>>
 
 \* The database goes away. A commit under way may have been stored without its answer.
-GoAway(stored) ==
+GoAway ==
     /\ node = "up" /\ db = "up" /\ outages < Outages
-    /\ stored => batch # <<>> /\ ~committed
     /\ db' = "away" /\ outages' = outages + 1
-    /\ chain' = IF stored THEN AppendAll(chain, ToAppend) ELSE chain
-    /\ UNCHANGED <<phase, queue, batch, committed, arrivals, before, node, shutting, closed, known, logged>>
+    /\ \/ UNCHANGED chain
+       \/ /\ batch # <<>> /\ ~committed
+          /\ \E part \in Parts : ~Blocked(part) /\ chain' = AppendAll(chain, ToAppend(part))
+    /\ UNCHANGED <<phase, queue, batch, committed, arrivals, before, node, shutting, closed, known, logged, chainVars>>
 
 ComeBack ==
     /\ db = "away"
     /\ db' = "up"
-    /\ UNCHANGED <<phase, queue, batch, committed, chain, arrivals, before, node, shutting, closed, outages, known, logged>>
+    /\ UNCHANGED <<phase, queue, batch, committed, chain, arrivals, before, node, shutting, closed, outages, known, logged, chainVars>>
 
 \* store.HoldForAuditDatabase: an append finds the database away. The committer keeps the batch.
 \* Without hold it gives the batch up.
@@ -143,20 +201,20 @@ FindAway ==
     /\ node = "up" /\ db = "away" /\ batch # <<>> /\ ~committed
     /\ IF "hold" \in Guards
          THEN /\ ~known /\ known' = TRUE
-              /\ UNCHANGED <<batch, phase, logged>>
-         ELSE /\ batch' = <<>> /\ logged' = logged \cup Range(batch)
+              /\ UNCHANGED <<batch, phase, logged, split>>
+         ELSE /\ batch' = <<>> /\ split' = FALSE /\ logged' = logged \cup Range(batch)
               /\ phase' = [s \in Streams |->
                               IF s \in Range(batch) /\ phase[s] = "queued" THEN "held" ELSE phase[s]]
               /\ UNCHANGED known
-    /\ UNCHANGED <<queue, committed, chain, arrivals, before, node, shutting, closed, db, outages>>
+    /\ UNCHANGED <<queue, committed, chain, arrivals, before, node, shutting, closed, db, outages, heads, holds>>
 
 \* The shutdown budget ran out: what is left is logged whole and counted.
 BudgetOver ==
-    /\ node = "up" /\ shutting /\ ~closed /\ db = "away" /\ ~committed
+    /\ node = "up" /\ shutting /\ ~closed /\ (db = "away" \/ heads # {}) /\ ~committed
     /\ logged' = logged \cup Range(batch) \cup Range(queue)
     /\ phase' = [s \in Streams |-> IF phase[s] = "queued" THEN "held" ELSE phase[s]]
-    /\ batch' = <<>> /\ queue' = <<>> /\ closed' = TRUE
-    /\ UNCHANGED <<committed, chain, arrivals, before, node, shutting, db, outages, known>>
+    /\ batch' = <<>> /\ queue' = <<>> /\ closed' = TRUE /\ split' = FALSE
+    /\ UNCHANGED <<committed, chain, arrivals, before, node, shutting, db, outages, known, heads, holds>>
 
 \* auditGroup.run: the waiters of the committed batch are released.
 Release ==
@@ -188,19 +246,21 @@ Close ==
 Crash ==
     /\ node = "up"
     /\ node' = "dead"
-    /\ queue' = <<>> /\ batch' = <<>> /\ committed' = FALSE
+    /\ queue' = <<>> /\ batch' = <<>> /\ committed' = FALSE /\ split' = FALSE
     /\ phase' = [s \in Streams |-> IF phase[s] = "queued" THEN "lost" ELSE phase[s]]
-    /\ UNCHANGED <<chain, arrivals, before, shutting, closed, dbVars>>
+    /\ UNCHANGED <<chain, arrivals, before, shutting, closed, db, outages, known, logged, heads, holds>>
 
 Next ==
     \/ \E s \in Streams : Submit(s) \/ SubmitFull(s) \/ Hold(s) \/ Direct(s) \/ Cancel(s)
-    \/ \E stored \in BOOLEAN : GoAway(stored)
-    \/ Take \/ Commit \/ FindAway \/ ComeBack \/ Release \/ Shutdown \/ BudgetOver \/ Close \/ Crash
+    \/ \E p \in Projects : HoldHead(p) \/ FreeHead(p)
+    \/ split /\ \E part \in Parts : CommitPart(part)
+    \/ Take \/ Commit \/ TimeOut \/ TimeOutAlone \/ GoAway \/ FindAway \/ ComeBack \/ Release \/ Shutdown \/ BudgetOver \/ Close \/ Crash
 
-\* The database owes nobody its return: ComeBack has no fairness.
+\* The database owes nobody its return, and another writer no head: ComeBack and FreeHead have no fairness.
 Spec ==
     /\ Init /\ [][Next]_vars
     /\ WF_vars(Take) /\ WF_vars(Commit) /\ WF_vars(FindAway) /\ WF_vars(Release)
+    /\ WF_vars(TimeOut) /\ WF_vars(TimeOutAlone) /\ WF_vars(split /\ \E part \in Parts : CommitPart(part))
     /\ WF_vars(BudgetOver) /\ WF_vars(Close)
     /\ \A s \in Streams : WF_vars(Hold(s))
 
@@ -209,6 +269,7 @@ TypeOK ==
     /\ queue \in Seq(Streams) /\ batch \in Seq(Streams)
     /\ chain \in [Projects -> Seq(Streams)]
     /\ db \in {"up", "away"} /\ known \in BOOLEAN /\ logged \subseteq Streams
+    /\ heads \subseteq Projects /\ split \in BOOLEAN
 
 \* A stream counts its event as stored only after the entry is in the chain, crash or not.
 AckedAreCommitted ==
@@ -220,7 +281,8 @@ NothingVanishes ==
         \A s \in Streams : phase[s] # "new" =>
             s \in Range(queue) \cup Range(batch) \cup logged \/ InChain(s)
 
-\* An outage alone loses no event: one is given up only when the node stops or its queue is full.
+\* Neither an outage nor a chain that another writer holds loses an event: one is given up only when the
+\* node stops or its queue is full.
 OutageLosesNothing ==
     \A s \in logged : shutting \/ Len(arrivals) >= MaxQueue
 
@@ -251,9 +313,10 @@ QueueOrder ==
 Progress ==
     \A s \in Streams : phase[s] = "queued" ~> phase[s] \in {"acked", "held", "gone", "lost"}
 
-\* What waits in memory is stored once the database is back, unless the node stops first.
+\* What waits in memory is stored once the database is back and no writer holds a chain, unless the node
+\* stops first.
 HeldAreStored ==
     \A s \in Streams :
-        (s \in Range(queue) \cup Range(batch) /\ db = "up")
-            ~> (InChain(s) \/ s \in logged \/ db = "away" \/ node = "dead")
+        (s \in Range(queue) \cup Range(batch) /\ db = "up" /\ heads = {})
+            ~> (InChain(s) \/ s \in logged \/ db = "away" \/ heads # {} \/ node = "dead")
 =============================================================================
