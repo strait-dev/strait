@@ -201,7 +201,7 @@ func workerArea(name, title string, count int) area {
 	return area{
 		Name: name, Title: title, Unit: "triggers/s", Kind: kindRate, Warmup: true,
 		Steps: []float64{50, 100, 150, 200, 300, 400, 600, 800},
-		Env:   map[string]string{"GRPC_ENABLED": "true", "GRPC_ALLOW_PLAINTEXT": "true", "GRPC_BIND_ADDR": "127.0.0.1"},
+		Env:   map[string]string{"GRPC_ENABLED": "true", "GRPC_ALLOW_PLAINTEXT": "true", "GRPC_BIND_ADDR": serverMachine.Addr},
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			projects := (count + streamsPerProject - 1) / streamsPerProject
 			targets := make([]target, 0, projects)

@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,19 +255,13 @@ func delayDatabase(ctx context.Context, delay time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("find the link of the database: %w", err)
 	}
-	links, err := net.Interfaces()
+	file, err := serverMachine.output(ctx, "sh", "-c", fmt.Sprintf("grep -lx %d /sys/class/net/*/ifindex", index))
 	if err != nil {
-		return fmt.Errorf("list the links: %w", err)
+		return fmt.Errorf("no link with index %d leads to the database: %w", index, err)
 	}
-	for _, candidate := range links {
-		if candidate.Index != index {
-			continue
-		}
-		args := []string{"-n", "tc", "qdisc", "replace", "dev", candidate.Name, "root", "netem", "delay", delay.String(), "limit", "100000"}
-		if out, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput(); err != nil {
-			return fmt.Errorf("delay the database: %w: %s", err, bytes.TrimSpace(out))
-		}
-		return nil
+	name := filepath.Base(filepath.Dir(strings.TrimSpace(file)))
+	if _, err := serverMachine.output(ctx, "sudo", "-n", "tc", "qdisc", "replace", "dev", name, "root", "netem", "delay", delay.String(), "limit", "100000"); err != nil {
+		return fmt.Errorf("delay the database: %w", err)
 	}
-	return fmt.Errorf("no link with index %d leads to the database", index)
+	return nil
 }

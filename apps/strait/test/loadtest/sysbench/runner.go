@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -28,7 +26,10 @@ type result struct {
 	Scenario string `json:"scenario"`
 	Binary   string `json:"binary"`
 	Round    int    `json:"round"`
-	VCPU     int    `json:"vcpu"`
+	// VCPU is the CPUs of the machine the server ran on, and GeneratorApart says the load came from
+	// another one.
+	VCPU           int  `json:"vcpu"`
+	GeneratorApart bool `json:"generator_apart,omitempty"`
 	// Topology is the processes the server was made of, such as api=1,engine=3,gateway=1.
 	Topology string `json:"topology,omitempty"`
 
@@ -100,15 +101,18 @@ type env struct {
 
 	runsTable string
 	// warmed is how many runs finished before the load that is measured. counts leaves them out.
-	warmed      int
+	warmed int
+	// clockAhead is how far the clock of the database is ahead of the generator's.
+	clockAhead  time.Duration
 	stateColumn string
 	runsConn    *pgx.Conn
 	runsMu      sync.Mutex
 
 	beginSnap   dbSnap
 	beginAt     time.Time
-	beginServer time.Duration
+	beginServer map[string]time.Duration
 	beginSelf   time.Duration
+	beginBox    cpuReading
 	sampler     *connSampler
 	health      *healthSampler
 
@@ -129,6 +133,10 @@ type scale struct {
 	Env map[string]string
 	// Topology is the processes each server is made of; empty means one.
 	Topology topology
+	// TopologyOf and EnvOf are the topology and the settings of one binary, by its label. They win
+	// over Topology and Env, and compare two shapes or two settings of one build in turn.
+	TopologyOf map[string]topology
+	EnvOf      map[string]map[string]string
 	// Health is how far each queue health number may rise over a load.
 	Health healthLimits
 	// Loads replaces the ladder of every rate area of the capacity matrix, when it is not empty.
@@ -142,6 +150,15 @@ func (s scale) topology() topology {
 		return singleProcess
 	}
 	return s.Topology
+}
+
+// of is the scale with what the flags say for one binary.
+func (s scale) of(label string) scale {
+	if shape, ok := s.TopologyOf[label]; ok {
+		s.Topology = shape
+	}
+	s.Env = mergeSettings(s.Env, s.EnvOf[label])
+	return s
 }
 
 func (s scale) dur(d time.Duration) time.Duration {
@@ -216,7 +233,8 @@ func (e *env) begin(ctx context.Context) error {
 	e.beginSnap = snap
 	e.beginAt = time.Now()
 	e.beginServer = e.server.cpu()
-	e.beginSelf = processCPU(selfPID())
+	e.beginSelf = selfCPU()
+	e.beginBox = serverMachine.cpu()
 	e.sampler = e.startSampler(ctx)
 	if e.diagOn {
 		session, err := e.diagEnv.Start(ctx, adminDSN(e.database), adminDSN("postgres"), e.server.URL)
@@ -245,9 +263,15 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 	if err != nil {
 		return err
 	}
-	serverCPU := e.server.cpu() - e.beginServer
+	var serverCPU time.Duration
+	for role, used := range e.server.cpu() {
+		used -= e.beginServer[role]
+		serverCPU += used
+		res.value("server_cpu_pct_"+role, 100*used.Seconds()/wall.Seconds())
+	}
+	res.value("server_box_busy_pct", serverMachine.cpu().busyPct(e.beginBox))
 	pgCPU := snap.PostgresCPU - e.beginSnap.PostgresCPU
-	selfCPU := processCPU(selfPID()) - e.beginSelf
+	harnessCPU := selfCPU() - e.beginSelf
 	if e.diagSession != nil {
 		report, err := e.diagSession.Stop(ctx, runs)
 		e.diagSession = nil
@@ -265,7 +289,7 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 	res.Duplicates = e.endpoint.duplicates.Load()
 	res.ServerCPUPct = 100 * serverCPU.Seconds() / wall.Seconds()
 	res.PostgresCPUPct = 100 * pgCPU.Seconds() / wall.Seconds()
-	res.HarnessCPUPct = 100 * selfCPU.Seconds() / wall.Seconds()
+	res.HarnessCPUPct = 100 * harnessCPU.Seconds() / wall.Seconds()
 	// Per second figures stand beside the per run ones, so a window with no
 	// runs (an idle server) still reports what it cost.
 	res.value("window_secs", wall.Seconds())
@@ -294,7 +318,7 @@ func (e *env) writeStatementLog(ctx context.Context, res *result) {
 		return
 	}
 	// Postgres writes its log to stderr, so both streams are the log.
-	logs, err := exec.CommandContext(ctx, "docker", "logs", "--since", e.beginAt.Format(time.RFC3339Nano), postgresName).CombinedOutput()
+	logs, err := serverMachine.command(ctx, "docker", "logs", "--since", e.beginAt.Format(time.RFC3339Nano), postgresName).CombinedOutput()
 	if err != nil {
 		res.notef("statement log not read: %v", err)
 		return
@@ -329,10 +353,6 @@ func (e *env) outboxDelivery(ctx context.Context, res *result) {
 		res.value("outbox_delivery_p50_ms", *p50)
 		res.value("outbox_delivery_p99_ms", *p99)
 	}
-}
-
-func selfPID() int {
-	return os.Getpid()
 }
 
 // target is one job a load triggers.
@@ -496,6 +516,12 @@ func (e *env) counts(ctx context.Context) (runCounts, error) {
 			_ = conn.Close(ctx)
 			return runCounts{}, fmt.Errorf("find the runs table: %w", err)
 		}
+		if serverMachine.remote() {
+			if e.clockAhead, err = clockOffset(ctx, conn); err != nil {
+				_ = conn.Close(ctx)
+				return runCounts{}, err
+			}
+		}
 		e.runsConn = conn
 	}
 	var c runCounts
@@ -566,8 +592,8 @@ func (e *env) triggerToStart(samples []sample) (delays []time.Duration, unstarte
 // startStages splits trigger_to_start at the points the database stamps: the run's insert
 // (queued_at) and its claim (started_at). The first stage is the trigger request, the second
 // the wait for a claim, the third the dispatch to the endpoint. It returns nothing when the
-// runs table has no such columns, and every stage from the same host clock, so the stages add up
-// to trigger_to_start.
+// runs table has no such columns. The database's stamps are moved to this machine's clock, so the
+// stages add up to trigger_to_start.
 func (e *env) startStages(ctx context.Context, samples []sample) map[string][]time.Duration {
 	if e.runsConn == nil || e.runsTable != "runs" || len(samples) == 0 {
 		return nil
@@ -597,9 +623,9 @@ func (e *env) startStages(ctx context.Context, samples []sample) map[string][]ti
 		if !ok {
 			continue
 		}
-		stages["stage_trigger_to_queued"] = append(stages["stage_trigger_to_queued"], queued.Sub(sent[id]))
+		stages["stage_trigger_to_queued"] = append(stages["stage_trigger_to_queued"], queued.Sub(sent[id])-e.clockAhead)
 		stages["stage_queued_to_claimed"] = append(stages["stage_queued_to_claimed"], started.Sub(queued))
-		stages["stage_claimed_to_endpoint"] = append(stages["stage_claimed_to_endpoint"], call.Arrived.Sub(started))
+		stages["stage_claimed_to_endpoint"] = append(stages["stage_claimed_to_endpoint"], call.Arrived.Sub(started)+e.clockAhead)
 	}
 	return stages
 }
@@ -634,8 +660,8 @@ func (e *env) workerStages(ctx context.Context, samples []sample, obs seen) map[
 		}
 		stages["stage_queued_to_claimed"] = append(stages["stage_queued_to_claimed"], claimed.Sub(queued))
 		stages["stage_claimed_to_task_row"] = append(stages["stage_claimed_to_task_row"], written.Sub(claimed))
-		stages["stage_task_row_to_stream"] = append(stages["stage_task_row_to_stream"], received.Sub(written))
-		stages["stage_claimed_to_stream"] = append(stages["stage_claimed_to_stream"], received.Sub(claimed))
+		stages["stage_task_row_to_stream"] = append(stages["stage_task_row_to_stream"], received.Sub(written)+e.clockAhead)
+		stages["stage_claimed_to_stream"] = append(stages["stage_claimed_to_stream"], received.Sub(claimed)+e.clockAhead)
 	}
 	return stages
 }
@@ -655,10 +681,6 @@ func (e *env) stop(ctx context.Context) {
 
 // errScenarioFailed marks a scenario that could not produce a result.
 var errScenarioFailed = errors.New("scenario failed")
-
-func vcpu() int {
-	return runtime.NumCPU()
-}
 
 // newProject registers a project row, which the workflow engine requires to
 // find the project runnable before it starts a run. Both binaries accept the

@@ -336,7 +336,7 @@ type sink struct {
 }
 
 func startSink() (*sink, error) {
-	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(serverMachine.Self, "0"))
 	if err != nil {
 		return nil, fmt.Errorf("listen for the webhook sink: %w", err)
 	}

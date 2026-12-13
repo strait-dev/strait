@@ -50,7 +50,7 @@ type endpoint struct {
 const callbackTag = "calls"
 
 func startEndpoint(keepBodies bool) (*endpoint, error) {
-	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(serverMachine.Self, "0"))
 	if err != nil {
 		return nil, fmt.Errorf("listen for the endpoint: %w", err)
 	}

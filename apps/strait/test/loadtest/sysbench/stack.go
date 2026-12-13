@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,21 +50,17 @@ type infra struct {
 }
 
 func adminDSN(db string) string {
-	return fmt.Sprintf("postgres://bench:bench@127.0.0.1:%d/%s?sslmode=disable", postgresPort, db)
+	return fmt.Sprintf("postgres://bench:bench@%s/%s?sslmode=disable", hostPort(serverMachine.Addr, postgresPort), db)
 }
 
 func redisURL() string {
-	return fmt.Sprintf("redis://127.0.0.1:%d/0", redisPort)
+	return fmt.Sprintf("redis://%s/0", hostPort(serverMachine.Addr, redisPort))
 }
 
+func hostPort(host string, port int) string { return net.JoinHostPort(host, strconv.Itoa(port)) }
+
 func docker(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("docker %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errOut.String()))
-	}
-	return out.String(), nil
+	return serverMachine.output(ctx, "docker", args...)
 }
 
 // databaseFsync is whether Postgres flushes a commit to disk. The scenarios measure the engine, not
@@ -99,7 +95,7 @@ func startInfra(ctx context.Context) (*infra, error) {
 	_, _ = docker(ctx, "rm", "-f", "-v", postgresName, redisName)
 	args := []string{
 		"run", "-d", "--name", postgresName,
-		"-p", fmt.Sprintf("127.0.0.1:%d:5432", postgresPort),
+		"-p", hostPort(serverMachine.Addr, postgresPort) + ":5432",
 		"-e", "POSTGRES_USER=bench", "-e", "POSTGRES_PASSWORD=bench", "-e", "POSTGRES_DB=postgres",
 		postgresImage, "postgres",
 		"-c", "fsync=" + databaseFsync(),
@@ -120,7 +116,7 @@ func startInfra(ctx context.Context) (*infra, error) {
 		return nil, err
 	}
 	if _, err := docker(ctx, "run", "-d", "--name", redisName,
-		"-p", fmt.Sprintf("127.0.0.1:%d:6379", redisPort), redisImage); err != nil {
+		"-p", hostPort(serverMachine.Addr, redisPort)+":6379", redisImage); err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(healthTimeout)
@@ -264,8 +260,10 @@ func (s *server) grpcAddr() string {
 // process is one running process of a server.
 type process struct {
 	// role is the mode the topology asked for, and mode the name its binary knows it by.
-	role     string
-	mode     string
+	role string
+	mode string
+	// pid is the process on its own machine; cmd is the ssh that runs it when that is another one.
+	pid      int
 	url      string
 	opsURL   string
 	grpcAddr string
@@ -330,7 +328,7 @@ func startMode(ctx context.Context, bin, mode, logPath, database string, extra m
 func startProcess(ctx context.Context, bin, mode, logPath, database string, extra map[string]string) (*process, error) {
 	ports := make([]int, 3)
 	for i := range ports {
-		port, err := freePort()
+		port, err := serverMachine.freePort()
 		if err != nil {
 			return nil, err
 		}
@@ -352,21 +350,21 @@ func startProcess(ctx context.Context, bin, mode, logPath, database string, extr
 		"ALLOW_PRIVATE_ENDPOINTS":     "true",
 		"RATE_LIMIT_REQUESTS":         "10000000",
 		"TRIGGER_RATE_LIMIT_REQUESTS": "10000000",
-		"TRUSTED_PROXIES":             "127.0.0.1/32",
+		"TRUSTED_PROXIES":             serverMachine.Self + "/32",
 		"WORKER_DRAIN_TIMEOUT":        "5s",
 		"MIGRATION_MODE":              "auto",
 	}
 	maps.Copy(settings, extra)
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
-	for k, v := range settings {
-		env = append(env, k+"="+v)
+	for _, k := range slices.Sorted(maps.Keys(settings)) {
+		env = append(env, k+"="+settings[k])
 	}
 	logFile, err := os.Create(logPath)
 	if err != nil {
 		return nil, fmt.Errorf("create server log: %w", err)
 	}
-	cmd := exec.CommandContext(context.Background(), bin)
-	cmd.Env = env
+	pidFile := fmt.Sprintf("/tmp/sysbench-%d.pid", ports[0])
+	cmd := serverCommand(bin, env, pidFile)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
@@ -374,8 +372,8 @@ func startProcess(ctx context.Context, bin, mode, logPath, database string, extr
 	}
 	p := &process{
 		mode: mode, cmd: cmd, exited: make(chan struct{}), logPath: logPath,
-		url: fmt.Sprintf("http://127.0.0.1:%d", ports[0]), opsURL: fmt.Sprintf("http://127.0.0.1:%d", ports[1]),
-		grpcAddr: fmt.Sprintf("127.0.0.1:%d", ports[2]),
+		url: "http://" + hostPort(serverMachine.Addr, ports[0]), opsURL: "http://" + hostPort(serverMachine.Addr, ports[1]),
+		grpcAddr: hostPort(serverMachine.Addr, ports[2]), pid: cmd.Process.Pid,
 	}
 	go func() {
 		_ = cmd.Wait()
@@ -386,7 +384,24 @@ func startProcess(ctx context.Context, bin, mode, logPath, database string, extr
 		p.stop()
 		return nil, err
 	}
+	if serverMachine.remote() {
+		if p.pid, err = strconv.Atoi(strings.TrimSpace(serverMachine.readFile(pidFile))); err != nil {
+			return nil, fmt.Errorf("read the process id of %s on %s: %w", mode, serverMachine.SSH, err)
+		}
+	}
 	return p, nil
+}
+
+// serverCommand runs the binary with exactly the environment given. On another machine the shell
+// writes its process id to pidFile and then becomes the binary, so the id is the server's.
+func serverCommand(bin string, env []string, pidFile string) *exec.Cmd {
+	if !serverMachine.remote() {
+		cmd := exec.CommandContext(context.Background(), bin)
+		cmd.Env = env
+		return cmd
+	}
+	script := `pid=$1; shift; echo $$ > "$pid"; exec env -i "$@"`
+	return serverMachine.command(context.Background(), "sh", append([]string{"-c", script, "sh", pidFile}, append(env, bin)...)...)
 }
 
 // waitHealthy waits until the process answers a health check, on its API or on its ops listener. A
@@ -448,39 +463,47 @@ func (s *server) stop() {
 }
 
 func (p *process) stop() {
-	_ = p.cmd.Process.Signal(syscall.SIGTERM)
+	p.signal(syscall.SIGTERM)
 	select {
 	case <-p.exited:
 	case <-time.After(stopTimeout):
+		p.signal(syscall.SIGKILL)
 		_ = p.cmd.Process.Kill()
 		<-p.exited
 	}
 }
 
-// cpu is the CPU time the processes of the server have used.
-func (s *server) cpu() time.Duration {
-	var total time.Duration
-	for _, p := range s.procs {
-		total += processCPU(p.cmd.Process.Pid)
+func (p *process) signal(sig syscall.Signal) {
+	if !serverMachine.remote() {
+		_ = p.cmd.Process.Signal(sig)
+		return
 	}
-	return total
+	ctx, cancel := context.WithTimeout(context.Background(), remoteReadTimeout)
+	defer cancel()
+	_, _ = serverMachine.output(ctx, "kill", fmt.Sprintf("-%d", sig), strconv.Itoa(p.pid))
+}
+
+// cpu is the CPU time the processes of the server have used, by the mode the topology gave them.
+func (s *server) cpu() map[string]time.Duration {
+	used := map[string]time.Duration{}
+	for _, p := range s.procs {
+		used[p.role] += parseProcessCPU(serverMachine.readFile(fmt.Sprintf("/proc/%d/stat", p.pid)))
+	}
+	return used
 }
 
 // rssKB is the resident memory of the processes of the server.
 func (s *server) rssKB() int64 {
 	var total int64
 	for _, p := range s.procs {
-		total += processRSSKB(p.cmd.Process.Pid)
+		total += parseRSSKB(serverMachine.readFile(fmt.Sprintf("/proc/%d/status", p.pid)))
 	}
 	return total
 }
 
-func processRSSKB(pid int) int64 {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	if err != nil {
-		return 0
-	}
-	for line := range strings.SplitSeq(string(data), "\n") {
+// parseRSSKB reads the resident memory from /proc/<pid>/status.
+func parseRSSKB(status string) int64 {
+	for line := range strings.SplitSeq(status, "\n") {
 		if rest, ok := strings.CutPrefix(line, "VmRSS:"); ok {
 			fields := strings.Fields(rest)
 			if len(fields) > 0 {
@@ -492,14 +515,18 @@ func processRSSKB(pid int) int64 {
 	return 0
 }
 
-// processCPU is user plus system time of a process, read from /proc.
-func processCPU(pid int) time.Duration {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+// selfCPU is the CPU time this process, the load generator, has used.
+func selfCPU() time.Duration {
+	data, err := os.ReadFile("/proc/self/stat")
 	if err != nil {
 		return 0
 	}
+	return parseProcessCPU(string(data))
+}
+
+// parseProcessCPU reads user plus system time from /proc/<pid>/stat.
+func parseProcessCPU(text string) time.Duration {
 	// The command name may hold spaces; the fields that follow it do not.
-	text := string(data)
 	_, after, ok := strings.CutLast(text, ")")
 	if !ok {
 		return 0

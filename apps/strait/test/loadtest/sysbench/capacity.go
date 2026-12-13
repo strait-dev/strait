@@ -231,7 +231,10 @@ type cellResult struct {
 	Config string `json:"config"`
 	// Round numbers the repeat of this cell: every round is a fresh database and server.
 	Round int `json:"round"`
-	VCPU  int `json:"vcpu"`
+	// VCPU is the CPUs of the machine the server ran on, and GeneratorApart says the load came from
+	// another one.
+	VCPU           int  `json:"vcpu"`
+	GeneratorApart bool `json:"generator_apart,omitempty"`
 	// Topology is the processes the server was made of, such as api=1,engine=3,gateway=1.
 	Topology string `json:"topology,omitempty"`
 	// StatementTrack is what pg_stat_statements counted: "top" is the statements a client
@@ -312,7 +315,7 @@ func (c *cell) window(ctx context.Context) (end func(units int) cost, err error)
 func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config string, round int, logDir string, sc scale) *cellResult {
 	cr := &cellResult{
 		Area: a.Name, Title: a.Title, Unit: a.Unit, Kind: string(a.Kind),
-		Binary: bin.Label, Config: config, Round: round, VCPU: vcpu(), Topology: sc.topology().String(), StatementTrack: statementTrack(),
+		Binary: bin.Label, Config: config, Round: round, VCPU: serverMachine.Cores, GeneratorApart: serverMachine.remote(), Topology: sc.topology().String(), StatementTrack: statementTrack(),
 	}
 	if a.Needs != nil {
 		if why := a.Needs(bin.Label); why != "" {
@@ -530,7 +533,7 @@ func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir st
 						failures = append(failures, done.healthFailures()...)
 						continue
 					}
-					cr := runCell(ctx, in, *a, bin, config, round, logDir, sc)
+					cr := runCell(ctx, in, *a, bin, config, round, logDir, sc.of(bin.Label))
 					failures = append(failures, cr.healthFailures()...)
 					if err := writeCell(outDir, cr); err != nil {
 						return err
