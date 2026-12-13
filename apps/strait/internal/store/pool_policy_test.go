@@ -25,7 +25,7 @@ func defaultServerConfig(t *testing.T) *config.Config {
 	t.Setenv("STRAIT_ENV", "development")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
-	cfg, err := config.Load()
+	cfg, err := config.LoadForMode("")
 	require.NoError(t, err)
 	return cfg
 }

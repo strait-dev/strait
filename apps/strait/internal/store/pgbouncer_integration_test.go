@@ -89,7 +89,7 @@ func pgbouncerServerConfig(t *testing.T, databaseURL string, prepared bool) *con
 	t.Setenv("DB_PGBOUNCER_PREPARED_STATEMENTS", strconv.FormatBool(prepared))
 	t.Setenv("DB_MAX_CONNS", "20")
 	t.Setenv("DB_MIN_CONNS", "0")
-	cfg, err := config.Load()
+	cfg, err := config.LoadForMode("")
 	require.NoError(t, err)
 	return cfg
 }

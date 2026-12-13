@@ -85,7 +85,7 @@ func loadConfig() (*config.Config, error) {
 			return nil, fmt.Errorf("set %s: %w", name, err)
 		}
 	}
-	return config.Load()
+	return config.LoadForMode("")
 }
 
 func (h *harness) openPool(ctx context.Context, plan store.PoolPlan, class store.PoolClass) (*pgxpool.Pool, error) {

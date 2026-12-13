@@ -29,7 +29,7 @@ const (
 
 // Config invariants.
 //
-// Load() previously accepted any value from env parsing and let downstream
+// The load previously accepted any value from env parsing and let downstream
 // code handle garbage. A `Validate()` call at the end of Load catches
 // whole classes of misconfiguration at startup instead of at runtime:
 //

@@ -83,7 +83,7 @@ func TestDBPoolSizeEnv(t *testing.T) {
 	t.Setenv("DB_TRIGGER_MAX_CONNS", "16")
 	t.Setenv("DB_TIMER_MAX_CONNS", "17")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err, "DB-094 every pool size is read from the environment")
 	assert.Equal(t, []int32{11, 12, 13, 14, 15, 16, 17}, []int32{
 		cfg.DBAPIMaxConns, cfg.DBDispatchMaxConns, cfg.DBBackgroundMaxConns,

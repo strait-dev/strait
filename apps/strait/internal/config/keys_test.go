@@ -33,7 +33,7 @@ func TestPROJ063KeyProviderSettings(t *testing.T) {
 				t.Setenv(key, value)
 			}
 
-			_, err := Load()
+			_, err := LoadForMode("")
 
 			var configErr *domain.ConfigError
 			require.ErrorAs(t, err, &configErr)
@@ -44,7 +44,7 @@ func TestPROJ063KeyProviderSettings(t *testing.T) {
 	t.Run("PROJ-063 starts on the local key when KMS is not required", func(t *testing.T) {
 		setRequiredEnv(t)
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 
 		require.NoError(t, err)
 		assert.Equal(t, crypto.LocalKeyProviderName, cfg.KeyProvider)
@@ -57,7 +57,7 @@ func TestPROJ063KeyProviderSettings(t *testing.T) {
 		t.Setenv("KEY_PROVIDER", "aws-kms")
 		t.Setenv("KMS_KEY_ID", "alias/strait")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 
 		require.NoError(t, err)
 		assert.Equal(t, crypto.KMSKeyProviderName, cfg.KeyProvider)

@@ -29,7 +29,7 @@ func TestCORSBlankOriginsAreDropped(t *testing.T) {
 	t.Run("CFG-047 a lone comma is an empty list", func(t *testing.T) {
 		setMinimalLoadEnv(t)
 		t.Setenv("CORS_ALLOWED_ORIGINS", ",")
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		assert.Empty(t, cfg.CORSAllowedOrigins)
 	})
@@ -37,7 +37,7 @@ func TestCORSBlankOriginsAreDropped(t *testing.T) {
 	t.Run("CFG-047 blanks and spaces around origins are dropped", func(t *testing.T) {
 		setMinimalLoadEnv(t)
 		t.Setenv("CORS_ALLOWED_ORIGINS", " https://a.example , ,https://b.example,")
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"https://a.example", "https://b.example"}, cfg.CORSAllowedOrigins)
 	})
@@ -67,7 +67,7 @@ func TestRouteRateLimitMultiplierZeroIsRefused(t *testing.T) {
 
 	t.Run("CFG-048 an unset variable loads with the default of one", func(t *testing.T) {
 		setMinimalLoadEnv(t)
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		assert.Equal(t, 1, cfg.RouteRateLimitMultiplier)
 	})
@@ -75,7 +75,7 @@ func TestRouteRateLimitMultiplierZeroIsRefused(t *testing.T) {
 	t.Run("CFG-048 an explicit zero from the environment is refused", func(t *testing.T) {
 		setMinimalLoadEnv(t)
 		t.Setenv("ROUTE_RATE_LIMIT_MULTIPLIER", "0")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Equal(t, "ROUTE_RATE_LIMIT_MULTIPLIER", loadErrorField(t, err))
 	})

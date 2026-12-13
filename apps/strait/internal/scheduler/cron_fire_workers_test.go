@@ -56,7 +56,7 @@ func TestCronFireWorkersDefaultFitsTheDefaultPool(t *testing.T) {
 	// The modes that run the scheduler.
 	for _, mode := range []string{config.ModeAll, config.ModeEngine} {
 		t.Setenv("MODE", mode)
-		cfg, err := config.Load()
+		cfg, err := config.LoadForMode("")
 		require.NoError(t, err)
 
 		workers, limit := clampCronFireWorkers(cfg, cfg.CronFireWorkers)

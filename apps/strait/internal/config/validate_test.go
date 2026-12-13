@@ -192,7 +192,7 @@ func TestLoad_WorkerDBSyncIntervalInvariant(t *testing.T) {
 	t.Setenv("STALE_THRESHOLD", "60s")
 	t.Setenv("WORKER_DB_SYNC_INTERVAL", "10s")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 	assert.Contains(
@@ -205,7 +205,7 @@ func TestLoad_RunsAggregateValidateInvariants(t *testing.T) {
 	t.Setenv("DB_MIN_CONNS", "100")
 	t.Setenv("DB_MAX_CONNS", "50")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 	assert.Contains(
@@ -358,7 +358,7 @@ func TestValidate_AuditRetentionNegative_CFG032(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", "-1")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -367,7 +367,7 @@ func TestValidate_AuditRetentionTooLarge(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", "36501")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 	require.Contains(t,
@@ -381,7 +381,7 @@ func TestValidate_AuditRetentionBelowFloor(t *testing.T) {
 			setRequiredAuditEnv(t)
 			t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", days)
 
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "AUDIT_RETENTION_DEFAULT_DAYS")
 		})
@@ -392,7 +392,7 @@ func TestValidate_AuditBufferTooSmall(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_ASYNC_BUFFER_SIZE", "100")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -402,7 +402,7 @@ func TestValidate_AuditSIEMEndpointWithoutToken(t *testing.T) {
 	t.Setenv("AUDIT_SIEM_ENDPOINT", "https://siem.example.com/audit")
 	t.Setenv("AUDIT_SIEM_AUTH_TOKEN", "")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -412,7 +412,7 @@ func TestValidate_AuditSIEMEndpointWithToken(t *testing.T) {
 	t.Setenv("AUDIT_SIEM_ENDPOINT", "https://siem.example.com/audit")
 	t.Setenv("AUDIT_SIEM_AUTH_TOKEN", "secret-bearer-token")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t, err)
 }
@@ -422,7 +422,7 @@ func TestValidate_AuditSIEMEndpointWithUserinfo(t *testing.T) {
 	t.Setenv("AUDIT_SIEM_ENDPOINT", "https://u:p@siem.example.com/audit")
 	t.Setenv("AUDIT_SIEM_AUTH_TOKEN", "secret-bearer-token")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -432,7 +432,7 @@ func TestValidate_AuditSIEMEndpointUnparseable(t *testing.T) {
 	t.Setenv("AUDIT_SIEM_ENDPOINT", "://not-a-valid-url")
 	t.Setenv("AUDIT_SIEM_AUTH_TOKEN", "secret-bearer-token")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -441,7 +441,7 @@ func TestValidate_AuditSIEMEndpointUnparseable(t *testing.T) {
 func TestValidate_AuditDefaultsValid(t *testing.T) {
 	setRequiredAuditEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(
 		t, err)
 	assert.Equal(t,
@@ -456,7 +456,7 @@ func TestValidate_AuditDLQReclaimBatchZero(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_DLQ_RECLAIM_BATCH", "0")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -465,7 +465,7 @@ func TestValidate_AuditDLQReclaimBatchOne(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_DLQ_RECLAIM_BATCH", "1")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t, err)
 }
@@ -474,7 +474,7 @@ func TestValidate_AuditBufferExactly256(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_ASYNC_BUFFER_SIZE", "256")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t, err)
 }
@@ -483,7 +483,7 @@ func TestValidate_AuditBuffer255(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_ASYNC_BUFFER_SIZE", "255")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -492,7 +492,7 @@ func TestValidate_AuditDLQMaxAgeDaysZero(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_DLQ_MAX_AGE_DAYS", "0")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t, err)
 }
@@ -501,7 +501,7 @@ func TestValidate_AuditDLQMaxAgeDaysTooLarge(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_DLQ_MAX_AGE_DAYS", "36501")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -510,7 +510,7 @@ func TestValidate_AuditDLQMaxReclaimAttemptsZero(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS", "0")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t, err)
 }
@@ -519,7 +519,7 @@ func TestValidate_AuditRetentionZero(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", "0")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t, err)
 }
@@ -528,7 +528,7 @@ func TestValidate_JWTSigningKeyExactly32Chars(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("JWT_SIGNING_KEY", "exactly-32-characters-key-value!")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t, err)
 }
@@ -537,7 +537,7 @@ func TestValidate_JWTSigningKey31Chars(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("JWT_SIGNING_KEY", "exactly-31-characters-key-valu")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -546,7 +546,7 @@ func TestValidate_AuditDLQMaxAgeDaysNegative(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_DLQ_MAX_AGE_DAYS", "-1")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -555,7 +555,7 @@ func TestValidate_AuditDLQMaxReclaimAttemptsNegative(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS", "-1")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -564,7 +564,7 @@ func TestValidate_AuditDLQReclaimBatchNegative(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_DLQ_RECLAIM_BATCH", "-1")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }

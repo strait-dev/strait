@@ -11,7 +11,7 @@ import (
 func TestCFG030ClickHouseSettings(t *testing.T) {
 	t.Run("CFG-030 unset is accepted: ClickHouse is optional", func(t *testing.T) {
 		setRequiredEnv(t)
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		assert.Empty(t, cfg.ClickHouseURL)
 		assert.False(t, cfg.ClickHouseEnabled)
@@ -21,14 +21,14 @@ func TestCFG030ClickHouseSettings(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv("CLICKHOUSE_URL", u)
 			t.Setenv("CLICKHOUSE_ENABLED", "true")
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.NoError(t, err)
 		})
 	}
 	t.Run("CFG-030 enabled without a URL is rejected", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("CLICKHOUSE_ENABLED", "true")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Equal(t, "CLICKHOUSE_URL", loadErrorField(t, err))
 	})
@@ -42,7 +42,7 @@ func TestCFG030ClickHouseSettings(t *testing.T) {
 		t.Run("CFG-030 rejects "+name+" even while disabled, without echoing credentials", func(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv("CLICKHOUSE_URL", u)
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			assert.Equal(t, "CLICKHOUSE_URL", loadErrorField(t, err))
 			assert.NotContains(t, err.Error(), "chpw-secret")

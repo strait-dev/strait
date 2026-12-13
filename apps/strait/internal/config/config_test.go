@@ -31,7 +31,7 @@ func setRequiredEnv(t *testing.T) {
 func TestLoad_Defaults_CFG001(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -151,7 +151,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 func TestLoad_WorkerConcurrencyStartsAtTheAdaptiveMaximum(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 
 	assert.Equal(t, cfg.AdaptiveConcurrencyMax, cfg.WorkerConcurrency)
@@ -162,7 +162,7 @@ func TestLoad_RESTRateLimitDefaults(t *testing.T) {
 	t.Run("REST-107 no per-key or per-project limit is on until an operator sets one", func(t *testing.T) {
 		setRequiredEnv(t)
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 
 		assert.Zero(t, cfg.DefaultAPIKeyRateLimit, "the per-key limit has no built-in value")
@@ -171,7 +171,7 @@ func TestLoad_RESTRateLimitDefaults(t *testing.T) {
 	t.Run("REST-105 the per-IP flood guard for unauthenticated requests stays on by default", func(t *testing.T) {
 		setRequiredEnv(t)
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 
 		assert.Equal(t, 100, cfg.RateLimitRequests)
@@ -182,7 +182,7 @@ func TestLoad_RESTRateLimitDefaults(t *testing.T) {
 		t.Setenv("RATE_LIMIT_REQUESTS", "250")
 		t.Setenv("DEFAULT_API_KEY_RATE_LIMIT", "500")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 
 		assert.Equal(t, 250, cfg.RateLimitRequests)
@@ -194,7 +194,7 @@ func TestLoad_RESTRateLimitDefaults(t *testing.T) {
 func TestLoad_DefaultBooleans_CFG002(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 
 	falseFields := []struct {
@@ -278,7 +278,7 @@ func TestLoad_RequiredFields_CFG008(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.setEnv(t)
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tt.errorSub)
 		})
@@ -307,7 +307,7 @@ func TestLoad_OverrideDefaults_CFG003(t *testing.T) {
 	t.Setenv("ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL", "5s")
 	t.Setenv("ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL", "7s")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	require.Equal(t, 9090, cfg.Port)
 	require.Equal(t, 20, cfg.WorkerConcurrency)
@@ -340,7 +340,7 @@ func TestLoad_BackpressureDisabledAllowsZeroBucket_CFG017(t *testing.T) {
 	t.Setenv("BACKPRESSURE_DEFAULT_MAX_TOKENS", "0")
 	t.Setenv("BACKPRESSURE_DEFAULT_REFILL_PER_SEC", "0")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	require.False(t, cfg.BackpressureEnabled)
 	require.Zero(t, cfg.BackpressureDefaultMaxTokens)
@@ -439,7 +439,7 @@ func TestLoad_BackpressureValidation(t *testing.T) {
 				t.Setenv(key, value)
 			}
 
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tt.errorSub)
 		})
@@ -451,7 +451,7 @@ func TestLoad_EncryptionKeyRotationConfig_CFG020(t *testing.T) {
 	t.Setenv("ENCRYPTION_KEY", "primary-key")
 	t.Setenv("ENCRYPTION_KEY_OLD", "old-key-1, old-key-2 , ,old-key-3")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	require.Equal(t, "primary-key",
 		cfg.EncryptionKey,
@@ -473,7 +473,7 @@ func TestLoad_EncryptionKeyMirroring(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("ENCRYPTION_KEY", "my-key")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Equal(t, "my-key", cfg.
 			SecretEncryptionKey,
@@ -485,7 +485,7 @@ func TestLoad_EncryptionKeyMirroring(t *testing.T) {
 		t.Setenv("ENCRYPTION_KEY", "")
 		t.Setenv("SECRET_ENCRYPTION_KEY", "my-secret-key")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Equal(t, "my-secret-key",
 			cfg.EncryptionKey,
@@ -497,7 +497,7 @@ func TestLoad_EncryptionKeyMirroring(t *testing.T) {
 		t.Setenv("ENCRYPTION_KEY", "enc-key")
 		t.Setenv("SECRET_ENCRYPTION_KEY", "secret-key")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Equal(t, "enc-key",
 			cfg.EncryptionKey,
@@ -512,7 +512,7 @@ func TestLoad_ValidConfig(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	require.Equal(t, "redis://localhost:6379",
 
@@ -524,19 +524,19 @@ func TestLoad_ValidConfig(t *testing.T) {
 func TestLoad_WebhookConcurrencyDefault_CFG004(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	assert.Equal(t, 50, cfg.WebhookConcurrency)
 }
 
 func TestEVT131_LoadWebhookHostConcurrency(t *testing.T) {
 	setRequiredEnv(t)
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	assert.Equal(t, 10, cfg.WebhookHostConcurrency)
 
 	t.Setenv("WEBHOOK_HOST_CONCURRENCY", "3")
-	cfg, err = Load()
+	cfg, err = LoadForMode("")
 	require.NoError(t, err)
 	assert.Equal(t, 3, cfg.WebhookHostConcurrency)
 }
@@ -545,7 +545,7 @@ func TestLoad_WebhookConcurrencyFromEnv(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("WEBHOOK_CONCURRENCY", "100")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	assert.Equal(t, 100, cfg.WebhookConcurrency)
 }
@@ -554,7 +554,7 @@ func TestLoad_WebhookConcurrencyFromEnv(t *testing.T) {
 func TestLoad_MaxBulkTriggerItemsDefault(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	assert.Equal(t, 500, cfg.MaxBulkTriggerItems)
 }
@@ -573,7 +573,7 @@ func TestLoad_DurationOverrides_CFG005(t *testing.T) {
 	t.Setenv("WORKFLOW_RETENTION", "2160h")
 	t.Setenv("SSE_KEEPALIVE_INTERVAL", "30s")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -609,7 +609,7 @@ func TestLoad_Int32AndInt64Overrides(t *testing.T) {
 	t.Setenv("WEBHOOK_MAX_PAYLOAD_BYTES", "5242880")
 	t.Setenv("MAX_RESULT_SIZE", "4194304")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	require.Equal(t, int32(100), cfg.DBMaxConns)
 	require.Equal(t, int32(20), cfg.DBMinConns)
@@ -639,7 +639,7 @@ func TestLoad_BoolOverrides(t *testing.T) {
 	t.Setenv("STRAIT_PROFILING_BLOCK_RATE", "250000")
 	t.Setenv("STRAIT_PROFILING_SECRET", "pprof-secret-value")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	require.True(t, cfg.DBPgBouncerMode)
 	require.True(t, cfg.DBPgBouncerPrepared)
@@ -672,7 +672,7 @@ func TestLoad_Float64Override(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("MEMORY_PRESSURE_THRESHOLD_PCT", "85.5")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	require.InDelta(t, 85.5, cfg.MemoryPressureThresholdPct, 1e-9)
 }
@@ -682,7 +682,7 @@ func TestLoad_SliceFields(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("CORS_ALLOWED_ORIGINS", "https://app.example.com,https://admin.example.com")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Len(t, cfg.CORSAllowedOrigins,
 
@@ -696,7 +696,7 @@ func TestLoad_SliceFields(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("REDIS_SENTINEL_ADDRS", "host1:26379,host2:26379,host3:26379")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Len(t, cfg.RedisSentinelAddrs,
 
@@ -707,7 +707,7 @@ func TestLoad_SliceFields(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("WORKER_PARTITIONS", "critical,default,bulk")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Len(t, cfg.WorkerPartitions,
 			3)
@@ -719,7 +719,7 @@ func TestLoad_SliceFields(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("STRAIT_PROFILING_ALLOWED_CIDRS", "127.0.0.1/32,10.0.0.0/8")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Len(t, cfg.ProfilingAllowedCIDRs,
 
@@ -734,7 +734,7 @@ func TestLoad_ProfilingSecurityValidation(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("STRAIT_PROFILING_SECRET", "short")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "STRAIT_PROFILING_SECRET")
 	})
@@ -743,7 +743,7 @@ func TestLoad_ProfilingSecurityValidation(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("STRAIT_PROFILING_ALLOWED_CIDRS", "127.0.0.1/32,not-a-cidr")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "STRAIT_PROFILING_ALLOWED_CIDRS")
 	})
@@ -754,7 +754,7 @@ func TestLoad_ProfilingSecurityValidation(t *testing.T) {
 		t.Setenv("STRAIT_PROFILING_API_ENABLED", "false")
 		t.Setenv("STRAIT_PROFILING_MANAGEMENT_ENABLED", "false")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "STRAIT_PROFILING_ENABLED")
 	})
@@ -764,7 +764,7 @@ func TestLoad_ProfilingSecurityValidation(t *testing.T) {
 		t.Setenv("STRAIT_PROFILING_MANAGEMENT_ENABLED", "true")
 		t.Setenv("STRAIT_PROFILING_MANAGEMENT_PORT", "70000")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "STRAIT_PROFILING_MANAGEMENT_PORT")
 	})
@@ -773,7 +773,7 @@ func TestLoad_ProfilingSecurityValidation(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("STRAIT_PROFILING_MUTEX_FRACTION", "-1")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "STRAIT_PROFILING_MUTEX_FRACTION")
 	})
@@ -782,7 +782,7 @@ func TestLoad_ProfilingSecurityValidation(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("STRAIT_PROFILING_BLOCK_RATE", "-1")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "STRAIT_PROFILING_BLOCK_RATE")
 	})
@@ -793,7 +793,7 @@ func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("EVENT_TRIGGER_RETENTION_DAYS", "14")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 
 		want := 14 * 24 * time.Hour
@@ -805,7 +805,7 @@ func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 		t.Setenv("EVENT_TRIGGER_RETENTION", "168h")
 		t.Setenv("EVENT_TRIGGER_RETENTION_DAYS", "14")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "EVENT_TRIGGER_RETENTION")
 	})
@@ -815,7 +815,7 @@ func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 		t.Setenv("EVENT_TRIGGER_RETENTION", "336h")
 		t.Setenv("EVENT_TRIGGER_RETENTION_DAYS", "14")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Equal(t, 336*time.Hour, cfg.EventTriggerRetention)
 	})
@@ -867,7 +867,7 @@ func TestLoad_OIDCValidation_CFG028(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			setRequiredEnv(t)
 			tt.setEnv(t)
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tt.errorSub)
 		})
@@ -876,7 +876,7 @@ func TestLoad_OIDCValidation_CFG028(t *testing.T) {
 	t.Run("OIDC disabled skips validation", func(t *testing.T) {
 		setRequiredEnv(t)
 		// OIDC_ENABLED defaults to false, so no OIDC fields needed.
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.NoError(t, err)
 	})
 
@@ -887,7 +887,7 @@ func TestLoad_OIDCValidation_CFG028(t *testing.T) {
 		t.Setenv("OIDC_AUDIENCE", "my-audience")
 		t.Setenv("OIDC_PUBLIC_KEY_PEM", "my-key-pem")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.True(t, cfg.OIDCEnabled)
 	})
@@ -900,7 +900,7 @@ func TestLoad_MigrationModeValidation_CFG029(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv("MIGRATION_MODE", mode)
 
-			cfg, err := Load()
+			cfg, err := LoadForMode("")
 			require.NoError(t, err)
 			require.Equal(t, mode, cfg.MigrationMode)
 		})
@@ -910,7 +910,7 @@ func TestLoad_MigrationModeValidation_CFG029(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("MIGRATION_MODE", "invalid")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "MIGRATION_MODE")
 	})
@@ -921,7 +921,7 @@ func TestLoad_ClickHouseValidation(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("CLICKHOUSE_ENABLED", "true")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "CLICKHOUSE_URL")
 	})
@@ -931,7 +931,7 @@ func TestLoad_ClickHouseValidation(t *testing.T) {
 		t.Setenv("CLICKHOUSE_ENABLED", "true")
 		t.Setenv("CLICKHOUSE_URL", "clickhouse://localhost:9000")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		require.True(t, cfg.ClickHouseEnabled)
 		require.Equal(t, "clickhouse://localhost:9000",
@@ -947,7 +947,7 @@ func TestLoad_RequiredRuntimeDependencies(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("REDIS_URL", "")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "REDIS_URL")
 	})
@@ -971,7 +971,7 @@ func TestLoad_StringOverrides(t *testing.T) {
 	t.Setenv("GRPC_BIND_ADDR", "0.0.0.0")
 	t.Setenv("WORKER_PARTITION_WEIGHTS", "critical:3,default:1")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	require.Equal(t, "https://sentry.io/123",
 
@@ -1022,7 +1022,7 @@ func TestLoad_CFG_Q7_RemovedVariablesWarnOnceAndNeverFailStartup(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(t, err)
 
 	out := logs.String()
@@ -1079,7 +1079,7 @@ func TestLoad_InvalidRedisURL(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("REDIS_URL", "redis://loc%zz")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "REDIS_URL")
 }
@@ -1142,12 +1142,12 @@ func TestEnvExample_ListsAllAuditVars(t *testing.T) {
 func TestLoad_DebugStatsvizOffByDefaultAndSetByFlag(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	assert.False(t, cfg.DebugStatsviz)
 
 	t.Setenv("DEBUG_STATSVIZ", "true")
-	cfg, err = Load()
+	cfg, err = LoadForMode("")
 	require.NoError(t, err)
 	assert.True(t, cfg.DebugStatsviz)
 }
@@ -1165,7 +1165,7 @@ func TestDISP072_RunTokenKeyIsRequiredAtStart(t *testing.T) {
 			t.Setenv("INTERNAL_SECRET", "test-secret-value")
 			t.Setenv("JWT_SIGNING_KEY", key)
 
-			_, err := Load()
+			_, err := LoadForMode("")
 
 			require.Error(t, err)
 			var cfgErr *domain.ConfigError
@@ -1177,7 +1177,7 @@ func TestDISP072_RunTokenKeyIsRequiredAtStart(t *testing.T) {
 	t.Run("DISP-072 a 32 character key starts", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("JWT_SIGNING_KEY", strings.Repeat("k", 32))
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.NoError(t, err)
 	})
 }
@@ -1189,7 +1189,7 @@ func TestLoad_EncryptionKeyIsRequired(t *testing.T) {
 		t.Setenv("ENCRYPTION_KEY", "")
 		t.Setenv("SECRET_ENCRYPTION_KEY", "")
 
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Equal(t, "ENCRYPTION_KEY", loadErrorField(t, err))
 		assert.Contains(t, err.Error(), "openssl rand -base64 32")

@@ -35,7 +35,7 @@ func TestWRK217_ParseMode(t *testing.T) {
 func TestWRK217_LoadForMode(t *testing.T) {
 	t.Run("the default is all", func(t *testing.T) {
 		setRequiredEnv(t)
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		assert.Equal(t, ModeAll, cfg.Mode)
 		assert.Equal(t, "0.0.0.0:8081", OpsAddr(cfg))
@@ -52,7 +52,7 @@ func TestWRK217_LoadForMode(t *testing.T) {
 		_, err := LoadForMode("worker")
 		require.ErrorContains(t, err, `renamed to "engine"`)
 		t.Setenv("MODE", "worker")
-		_, err = Load()
+		_, err = LoadForMode("")
 		require.ErrorContains(t, err, `renamed to "engine"`)
 	})
 

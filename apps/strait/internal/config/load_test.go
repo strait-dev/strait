@@ -29,11 +29,11 @@ func TestCFG009RequiredVariableSetButEmptyIsMissing(t *testing.T) {
 		t.Run("CFG-009 "+name+" set to empty equals unset", func(t *testing.T) {
 			setRequiredEnv(t)
 			require.NoError(t, os.Unsetenv(name))
-			_, unsetErr := Load()
+			_, unsetErr := LoadForMode("")
 			require.Error(t, unsetErr)
 
 			t.Setenv(name, "")
-			_, emptyErr := Load()
+			_, emptyErr := LoadForMode("")
 			require.Error(t, emptyErr)
 
 			assert.Equal(t, unsetErr.Error(), emptyErr.Error(), "an empty value must read as missing")
@@ -49,7 +49,7 @@ func TestCFG010PortRange(t *testing.T) {
 		t.Run("CFG-010 PORT="+port+" is rejected", func(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv("PORT", port)
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			assert.Equal(t, "PORT", loadErrorField(t, err))
 		})
@@ -57,21 +57,21 @@ func TestCFG010PortRange(t *testing.T) {
 	t.Run("CFG-010 PORT=abc is a parse error", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("PORT", "abc")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 	})
 	for _, port := range []string{"1", "65535"} {
 		t.Run("CFG-010 PORT="+port+" is accepted at the boundary", func(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv("PORT", port)
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.NoError(t, err)
 		})
 	}
 	t.Run("CFG-010 GRPC_PORT out of range is rejected while gRPC is on", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("GRPC_PORT", "70000")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Equal(t, "GRPC_PORT", loadErrorField(t, err))
 	})
@@ -91,7 +91,7 @@ func TestCFG011DatabaseURLShape(t *testing.T) {
 		t.Run("CFG-011 "+name+" is rejected without echoing the password", func(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv("DATABASE_URL", raw)
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			assert.Equal(t, "DATABASE_URL", loadErrorField(t, err))
 			assert.NotContains(t, err.Error(), password)
@@ -106,7 +106,7 @@ func TestCFG011DatabaseURLShape(t *testing.T) {
 		t.Run("CFG-011 accepts "+strings.SplitN(raw, ":", 2)[0], func(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv("DATABASE_URL", raw)
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.NoError(t, err)
 		})
 	}
@@ -214,11 +214,11 @@ func TestCFG044UnknownStraitVariables(t *testing.T) {
 	t.Run("CFG-044 Load honors STRAIT_CONFIG_STRICT", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("STRAIT_TYPO_FOR_TEST", "1")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.NoError(t, err, "unknown names do not stop start by default")
 
 		t.Setenv("STRAIT_CONFIG_STRICT", "true")
-		_, err = Load()
+		_, err = LoadForMode("")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "STRAIT_TYPO_FOR_TEST")
 	})

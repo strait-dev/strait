@@ -21,7 +21,7 @@ func TestCORS_WildcardWithCredentials_Rejected_CFG025(t *testing.T) {
 	t.Setenv("CORS_ALLOWED_ORIGINS", "*")
 	t.Setenv("CORS_ALLOW_CREDENTIALS", "true")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err,
 	)
@@ -42,7 +42,7 @@ func TestCORS_WildcardWithoutCredentials_Allowed(t *testing.T) {
 	t.Setenv("CORS_ALLOW_CREDENTIALS", "false")
 	t.Setenv("STRAIT_ENV", "development")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(
 		t,
 
@@ -58,7 +58,7 @@ func TestCORS_EmptyOrigins_Allowed(t *testing.T) {
 	setRequiredRuntimeEnv(t)
 	t.Setenv("CORS_ALLOWED_ORIGINS", "")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(
 		t,
 
@@ -73,7 +73,7 @@ func TestInternalSecret_TooShort_Rejected_CFG019(t *testing.T) {
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
 	setRequiredRuntimeEnv(t)
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err,
 	)
@@ -91,7 +91,7 @@ func TestInternalSecret_MinLength_Accepted(t *testing.T) {
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
 	setRequiredRuntimeEnv(t)
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t,
 
@@ -104,7 +104,7 @@ func TestInternalSecret_Long_Accepted(t *testing.T) {
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
 	setRequiredRuntimeEnv(t)
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t,
 
@@ -119,7 +119,7 @@ func TestCORS_Wildcard_RejectedInProduction(t *testing.T) {
 	t.Setenv("CORS_ALLOWED_ORIGINS", "*")
 	t.Setenv("STRAIT_ENV", "production")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err,
 	)
@@ -138,7 +138,7 @@ func TestSSLMode_Disable_RejectedInProduction_CFG026(t *testing.T) {
 	setRequiredRuntimeEnv(t)
 	t.Setenv("STRAIT_ENV", "production")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err,
 	)
@@ -157,7 +157,7 @@ func TestSSLMode_Unset_RejectedInProduction(t *testing.T) {
 	setRequiredRuntimeEnv(t)
 	t.Setenv("STRAIT_ENV", "production")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t, err)
 
 	want := "config DATABASE_URL: sslmode must be set to require, verify-ca, or verify-full in non-development environments (an unset sslmode defaults to 'prefer' and can use an unencrypted connection)"
@@ -184,12 +184,12 @@ func TestSSLMode_PurgeURL_FollowsTheDatabaseURLRule(t *testing.T) {
 	setRequiredRuntimeEnv(t)
 	t.Setenv("STRAIT_ENV", "production")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t, err)
 	assert.Equal(t, "DATABASE_PURGE_URL", loadErrorField(t, err))
 
 	t.Setenv("DATABASE_PURGE_URL", "postgres://strait_purge@localhost:5432/test?sslmode=verify-full")
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	assert.Equal(t, "postgres://strait_purge@localhost:5432/test?sslmode=verify-full", cfg.DatabasePurgeURL)
 }
@@ -274,12 +274,12 @@ func TestSSLMode_EveryDatabaseURLFollowsTheRule(t *testing.T) {
 			t.Setenv("DATABASE_ALLOW_INSECURE_LOCAL", "true")
 			t.Setenv(field, "postgres://u@db.example.com:5432/test?sslmode=disable")
 
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			assert.Equal(t, field, loadErrorField(t, err))
 
 			t.Setenv(field, "postgres://u@postgres:5432/test?sslmode=disable")
-			_, err = Load()
+			_, err = LoadForMode("")
 			require.NoError(t, err)
 		})
 	}
@@ -304,7 +304,7 @@ func TestOperatorAlertWebhookURL(t *testing.T) {
 	} {
 		t.Run("refused "+name, func(t *testing.T) {
 			setEnv(t, value, "production")
-			_, err := Load()
+			_, err := LoadForMode("")
 			require.Error(t, err)
 			assert.Equal(t, "OPERATOR_ALERT_WEBHOOK_URL", loadErrorField(t, err))
 			assert.NotContains(t, err.Error(), "token")
@@ -312,12 +312,12 @@ func TestOperatorAlertWebhookURL(t *testing.T) {
 	}
 	t.Run("accepted https", func(t *testing.T) {
 		setEnv(t, "https://hooks.example.com/services/token", "production")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.NoError(t, err)
 	})
 	t.Run("accepted http in development", func(t *testing.T) {
 		setEnv(t, "http://localhost:9000/hook", "development")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.NoError(t, err)
 	})
 }
@@ -335,24 +335,24 @@ func TestResendFromEmailRequiredWithAPIKey(t *testing.T) {
 	}
 	t.Run("key without a from address is refused", func(t *testing.T) {
 		setEnv(t, "re_example_key", "")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Equal(t, "RESEND_FROM_EMAIL", loadErrorField(t, err))
 	})
 	t.Run("blank from address is refused", func(t *testing.T) {
 		setEnv(t, "re_example_key", "   ")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.Error(t, err)
 		assert.Equal(t, "RESEND_FROM_EMAIL", loadErrorField(t, err))
 	})
 	t.Run("key with a from address is accepted", func(t *testing.T) {
 		setEnv(t, "re_example_key", "noreply@mail.example.com")
-		_, err := Load()
+		_, err := LoadForMode("")
 		require.NoError(t, err)
 	})
 	t.Run("no key needs no from address", func(t *testing.T) {
 		setEnv(t, "", "")
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 		assert.Empty(t, cfg.ResendFromEmail)
 	})
@@ -365,7 +365,7 @@ func TestSSLMode_Disable_AllowedInDev(t *testing.T) {
 	setRequiredRuntimeEnv(t)
 	t.Setenv("STRAIT_ENV", "development")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(
 		t,
 
@@ -380,7 +380,7 @@ func TestCORS_ExplicitOrigins_Allowed(t *testing.T) {
 	t.Setenv("CORS_ALLOWED_ORIGINS", "https://app.strait.dev,https://dashboard.strait.dev")
 	t.Setenv("CORS_ALLOW_CREDENTIALS", "true")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(
 		t,
 

@@ -29,7 +29,7 @@ func TestConfig_IntOverflowPort(t *testing.T) {
 	t.Setenv("JWT_SIGNING_KEY", "this-is-a-very-long-key-for-jwt-signing-1234")
 	setAdversarialRuntimeEnv(t)
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	// An overflow value for int on most platforms should cause a parse error.
 	// If it somehow succeeds, verify the port is not silently truncated.
 	if err == nil {
@@ -49,7 +49,7 @@ func TestConfig_EmptyDatabaseURL(t *testing.T) {
 	t.Setenv("INTERNAL_SECRET", "test-secret-value")
 	t.Setenv("JWT_SIGNING_KEY", "this-is-a-very-long-key-for-jwt-signing-1234")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 
@@ -72,7 +72,7 @@ func TestConfig_ExtremeWorkerConcurrency(t *testing.T) {
 	t.Setenv("JWT_SIGNING_KEY", "this-is-a-very-long-key-for-jwt-signing-1234")
 	setAdversarialRuntimeEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(t, err)
 	assert.Equal(t,
 		math.MaxInt32,
@@ -104,7 +104,7 @@ func FuzzConfigParsing(f *testing.F) {
 		t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
 
 		// We only care that Load does not panic.
-		_, _ = Load()
+		_, _ = LoadForMode("")
 	})
 }
 

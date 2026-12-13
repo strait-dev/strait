@@ -1,17 +1,17 @@
 # config
 
-The one place the process environment becomes typed, validated settings. `Load` reads every
+The one place the process environment becomes typed, validated settings. `LoadForMode` reads every
 variable into a `Config` through `aconfig`, rejects a start that cannot work, and hands the struct
 to `cmd/strait`, which passes the fields each module needs. No other package reads the environment
 (a test enforces it). Every module with a setting calls it indirectly, through its constructor.
 
 ## Interface
 
-- `Load() (*Config, error)`: loads from the environment only (no files, no flags), applies the
+- `LoadForMode(mode) (*Config, error)`: loads from the environment only (no files, no flags), applies the
   legacy and removed-variable rules, validates, and logs one summary line. A failure is a
   `*domain.ConfigError` naming the variable, or an `errors.Join` of every violated invariant from
   `Config.Validate`.
-- `LoadForMode(mode)`: `Load` with the mode of the `--mode` flag, which wins over `MODE`.
+  `mode` is that of the `--mode` flag, which wins over `MODE`; empty leaves `MODE` as it is.
 - `mode.go`: the mode names (`ModeAPI`, `ModeEngine`, `ModeGateway`, `ModeAll`), `ParseMode`, which refuses
   the old name `worker`, `OpsAddr`, and `LocalReadinessURL`, the endpoint a container's health check asks.
 - `Config`: one field per variable, with `env`, `default` and `secret:"true"` tags. A field tagged
