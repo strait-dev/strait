@@ -24,7 +24,7 @@ func allAreas() []area {
 			[]float64{1, 2, 3, 4, 6, 8, 12, 16, 24}, fanShape(998), 1002),
 		diamond,
 		workflowArea("05-dag-5level", "Workflow DAG: 5 levels with fan-in", "runs/s", kindRate,
-			[]float64{2, 5, 10, 20, 40, 80, 120}, fiveLevelShape, 0),
+			[]float64{2, 5, 10, 20, 40, 80, 120, 160, 240}, fiveLevelShape, 0),
 		schedulesArea(),
 	)
 	areas = append(areas, moreAreas()...)
