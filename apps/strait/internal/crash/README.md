@@ -140,8 +140,10 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   how long it takes for a task. `Drain(ctx)` shuts it down as an SDK does and connects it again. `Notices()`
   are the messages of servers that drain, and `StreamLog()` says when each stream began and ended, and with
   which code the server ended it.
-- `NewPartition` and `PartitionPostgres` stop traffic without closing connections; `PostgresProxy` closes
-  them. `Roll` replaces processes as a deploy does.
+- `NewPartition(ctx, target)` is a TCP proxy that carries nothing after `Stop(direction)` and closes no
+  socket, until `Heal(direction)` delivers what waited. `PartitionPostgres(ctx, p)` restarts a process with
+  one between it and Postgres. `Open()` counts the connections that nobody closed.
+- `PostgresProxy` stops traffic by closing connections. `Roll` replaces processes as a deploy does.
 
 **Singletons** (`singletons.go`)
 
@@ -270,6 +272,11 @@ database.
   closes the connection instead of signalling a process. Worker-mode runs make no endpoint call,
   so `Report.Problems()` counts them as completed without an effect; check the fake worker's
   ledger instead.
+- The stream of a killed gateway keeps its place in the worker limits for up to 20 s, and
+  one API key may have 100. A test that kills gateways many times takes `roomyGateways`, or its
+  workers are refused after enough kills and reconnect in a loop.
+- An engine picks workers from a view up to 200 ms old. A test that has to know which gateway gets a
+  run waits `routeView` after a worker connected or left.
 - `DeliverySinks` is one receiver for webhook, notification, and log drain requests, keyed by the
   delivery id (or the drain's `Idempotency-Key`), so `TestDeliveryKills` can compare what reached
   the customer with the delivery rows after kills at the six delivery kill points, and
@@ -358,6 +365,16 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `gateway_drain_test.go`: both gateways replaced twice under a steady load, and the same with two `all`
   processes (DUR-048, WRK-112); workers that shut down and start again under load (WRK-113); and calls that
   outlast the grace (WRK-110, WRK-119).
+- `gateway_test.go`: one kill each at the steps of a task's way to its worker (WRK-076, WRK-124, WRK-128).
+- `gateway_kills_test.go`: a run through three processes (E2E-003), and the gateway killed in rounds while
+  its workers work (RUNS-273, WRK-115, WRK-116), before it takes a task (DUR-044) and after it stored an
+  answer (DUR-442). `gateway_engine_kills_test.go`: the engine killed with the gateway, in both start orders
+  (DUR-049), and alone (DUR-443). `gateway_partition_test.go`: a gateway cut off from its worker and the
+  database while the worker connects to another (WRK-117). `gateway_worker_limit_test.go`: a gateway killed
+  with more than half of the workers its API key may connect (WRK-115). `gateway_failover_test.go`: the primary killed
+  under worker runs on two gateways (DUR-444). What they check of every run is `checkWorkerRuns` in
+  `gateway_rounds_test.go`: the ledgers of the fake workers against the rows.
+- `partition_test.go`: the partition itself, and a gateway behind one (DUR-440).
 - `drain_test.go`: a worker stopped with SIGTERM while it holds every slot of a job with
   `max_concurrency`, with the drain outlasting its calls and ending before them (RUNS-197).
 

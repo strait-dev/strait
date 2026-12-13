@@ -7,13 +7,13 @@
   },
   {
     "name": "jobs-slow",
-    "job": 1,
+    "job": 6,
     "run": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills|RunsAndReadyEventsUnderRandomKills)$",
     "seconds": 644
   },
   {
     "name": "jobs-waits",
-    "job": 4,
+    "job": 6,
     "run": "^(TestJob.*|TestRunDeadlinesAcrossCrash|TestRunsLongRetryDelay|TestRunsScheduledSurviveEngineRestart|TestWakeLatency|TestEventWaitTimeoutAcrossCrash|TestApprovalAndEventWaitSurviveACrash|TestWorkflowStatusSurvivesACrash)$",
     "skip": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills|RunsAndReadyEventsUnderRandomKills)$",
     "seconds": 494
@@ -32,13 +32,13 @@
   },
   {
     "name": "clocks",
-    "job": 5,
+    "job": 3,
     "run": "^(TestEngineProcessClocks|TestEngineClockDayAhead|TestScheduleMissedDuringOutage)$",
     "seconds": 581
   },
   {
     "name": "outbox",
-    "job": 5,
+    "job": 4,
     "run": "^TestOutbox",
     "kills": "100",
     "seconds": 429
@@ -64,7 +64,7 @@
   },
   {
     "name": "log-drain",
-    "job": 3,
+    "job": 5,
     "run": "^TestLogDrainKills$",
     "kills": "8",
     "seconds": 532
@@ -72,8 +72,32 @@
   {
     "name": "replica-failover",
     "job": 5,
-    "run": "^(TestReplicaFailoverUnderLoad|TestReplicaFailoverUnderLoadAsync|TestPostgresProxyRepoint)$",
-    "seconds": 120
+    "run": "^(TestReplicaFailoverUnderLoad|TestReplicaFailoverUnderLoadAsync|TestPostgresProxyRepoint|TestGatewayReplicaFailover)$",
+    "seconds": 168
+  },
+  {
+    "name": "gateway-kills",
+    "job": 2,
+    "run": "^TestGatewayKills$",
+    "seconds": 75
+  },
+  {
+    "name": "gateway-partition",
+    "job": 1,
+    "run": "^(TestGatewayPartition|TestGatewayKilledNearTheWorkerLimit)$",
+    "seconds": 115
+  },
+  {
+    "name": "gateway-and-engine",
+    "job": 4,
+    "run": "^TestGatewayAndEngineKills$",
+    "seconds": 105
+  },
+  {
+    "name": "gateway-outlives-engine",
+    "job": 1,
+    "run": "^TestGatewayOutlivesItsEngine$",
+    "seconds": 75
   },
   {
     "name": "production-lease",
@@ -87,25 +111,25 @@
   },
   {
     "name": "modes",
-    "job": 4,
+    "job": 5,
     "run": "^(TestMode(Smoke|Drain)|TestPartition(OfAGateway)?|TestRollingDeploy|TestWRK118_APIDeployLeavesStreamsOpen|TestDUR048_RollingDeployOfEveryGateway|TestWRK113_WorkersThatShutDown|TestWRK119_RetryAfterADrainKeepsTheKey)$",
     "seconds": 175
   },
   {
     "name": "singletons",
-    "job": 5,
+    "job": 1,
     "run": "^TestDUR056_HolderOfEachSingletonKilled$",
     "seconds": 120
   },
   {
     "name": "schedule-failover",
-    "job": 3,
+    "job": 1,
     "run": "^TestDUR057_ScheduleFiresOnceAcrossAFailover$",
     "seconds": 175
   },
   {
     "name": "three-engines",
-    "job": 2,
+    "job": 1,
     "run": "^(TestDUR051_OneOfThreeEnginesKilled|TestDUR053_RollingReplaceOfEveryEngine|TestDUR055_EngineAddedUnderLoad|TestTRIG035_TwoScheduleLeadersMakeOneRun|TestTickerLeaderKill)$",
     "seconds": 185
   }
