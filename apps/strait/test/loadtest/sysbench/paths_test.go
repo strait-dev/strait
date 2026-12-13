@@ -66,7 +66,7 @@ func TestRunCallbacks(t *testing.T) {
 		}))
 		defer api.Close()
 		customer := &endpoint{calls: map[string]*call{}}
-		customer.callbacks.Store(&runCallbacks{client: newClient(api.URL, 1)})
+		customer.callbacks.Store(&runCallbacks{client: newClient([]string{api.URL}, 1)})
 
 		for _, path := range []string{"/delay/0/" + callbackTag, "/delay/0/fast"} {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, http.NoBody)

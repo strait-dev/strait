@@ -30,6 +30,11 @@ type client struct {
 	seq    atomic.Uint64
 }
 
+// nextAPI returns the API processes in turn.
+func (c *client) nextAPI() string {
+	return c.apis[(c.next.Add(1)-1)%uint64(len(c.apis))]
+}
+
 func newClient(apis []string, conns int) *client {
 	c := &client{
 		apis: apis,
@@ -74,7 +79,7 @@ func (c *client) do(ctx context.Context, method, path, project string, body, out
 		}
 		reader = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.apis[(c.next.Add(1)-1)%uint64(len(c.apis))]+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, c.nextAPI()+path, reader)
 	if err != nil {
 		return 0, fmt.Errorf("build %s %s: %w", method, path, err)
 	}

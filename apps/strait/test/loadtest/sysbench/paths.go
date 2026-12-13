@@ -97,7 +97,7 @@ func (c *runCallbacks) run(ctx context.Context, runID, token string) {
 
 // post returns the status of the answer, zero when there was none.
 func (c *runCallbacks) post(ctx context.Context, path, token, body string) int {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.client.base+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.client.nextAPI()+path, strings.NewReader(body))
 	if err != nil {
 		return 0
 	}
@@ -223,14 +223,15 @@ func (e *env) warmPaths(ctx context.Context, project string, targets []target, r
 // attackReads asks for run details and run lists in turn at a constant rate.
 func (e *env) attackReads(project string, recent *recentIDs, duration time.Duration, detail, list *pathCalls) {
 	header := http.Header{"X-Internal-Secret": []string{internalSecret}, "X-Project-Id": []string{project}}
-	listURL := e.server.URL + "/v1/runs?project_id=" + project + "&limit=20"
+	listPath := "/v1/runs?project_id=" + project + "&limit=20"
 	var seq atomic.Int64
 	targeter := func(tgt *vegeta.Target) error {
 		n := int(seq.Add(1))
 		tgt.Method, tgt.Header, tgt.Body = http.MethodGet, header, nil
-		tgt.URL = listURL
+		api := e.server.apiURL(n / 2)
+		tgt.URL = api + listPath
 		if n%2 == 0 {
-			tgt.URL = e.server.URL + "/v1/runs/" + recent.at(n/2)
+			tgt.URL = api + "/v1/runs/" + recent.at(n/2)
 		}
 		return nil
 	}
@@ -238,7 +239,7 @@ func (e *env) attackReads(project string, recent *recentIDs, duration time.Durat
 	pacer := vegeta.ConstantPacer{Freq: pathsReadsPerSec, Per: time.Second}
 	for r := range attacker.Attack(targeter, pacer, duration, "reads") {
 		calls := detail
-		if r.URL == listURL {
+		if strings.HasSuffix(r.URL, listPath) {
 			calls = list
 		}
 		calls.add(int(r.Code), r.Latency)
