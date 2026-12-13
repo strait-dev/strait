@@ -151,11 +151,33 @@ func canonicalPathID(r *http.Request, name, value string) (string, bool) {
 		value = decoded
 	}
 	if name == pathParamRunID {
-		if id, err := domain.ParseID(domain.IDPrefixRun, value); err == nil {
-			return id.String(), true
-		}
+		value = runUUID(value)
 	}
 	return canonicalUUID(value)
+}
+
+// runUUID reads a run's public id as the UUID it stands for. Any other text is
+// left for the check that follows.
+func runUUID(value string) string {
+	id, err := domain.ParseID(domain.IDPrefixRun, value)
+	if err != nil {
+		return value
+	}
+	return id.String()
+}
+
+// readRunIDList is checkIDList for a list of runs, each of which may be named by
+// its public id as it may be in a path. It leaves sent as it is, so that an answer
+// about a run can name it as the caller did.
+func (s *Server) readRunIDList(sent []string) ([]string, error) {
+	ids := make([]string, len(sent))
+	for i, id := range sent {
+		ids[i] = runUUID(id)
+	}
+	if err := s.checkIDList(ids); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // idCheckedRouter registers every endpoint behind check, ahead of the

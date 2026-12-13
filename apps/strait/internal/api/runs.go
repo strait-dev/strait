@@ -424,7 +424,7 @@ func (s *Server) handleReplayDeadLetterRun(ctx context.Context, input *ReplayDea
 
 // BulkReplayDeadLetterRunsRequest is the request body for bulk replaying dead letter runs.
 type BulkReplayDeadLetterRunsRequest struct {
-	RunIDs    []string `json:"run_ids"`
+	RunIDs    []string `json:"run_ids" doc:"Runs to replay, at most 500, in place of project_id. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q."`
 	ProjectID string   `json:"project_id"`
 	Limit     int      `json:"limit"`
 }
@@ -466,6 +466,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 	}
 
 	// Enforce tenant isolation: if run_ids are supplied, verify each belongs to the caller's project.
+	var named []string
 	if hasRunIDs {
 		if len(req.RunIDs) > maxBulkRuns {
 			return nil, &typedAPIError{
@@ -476,10 +477,11 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 				},
 			}
 		}
-		if err := s.checkIDList(req.RunIDs); err != nil {
+		var err error
+		if named, err = s.readRunIDList(req.RunIDs); err != nil {
 			return nil, err
 		}
-		for _, runID := range req.RunIDs {
+		for _, runID := range named {
 			if _, err := s.ownedRun(ctx, runID); err != nil {
 				return nil, err
 			}
@@ -499,13 +501,14 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		}
 	}
 
-	runIDs := req.RunIDs
+	runIDs, sent := named, req.RunIDs
 	if !hasRunIDs {
 		var err error
 		runIDs, err = s.deadLetterRunIDs(ctx, req.ProjectID, req.Limit)
 		if err != nil {
 			return nil, internalError("failed to bulk replay dead letter runs", err)
 		}
+		sent = runIDs
 	}
 
 	if err := s.lockDeadLetterRuns(ctx, runIDs); err != nil {
@@ -529,7 +532,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 			runs = append(runs, *replays[i])
 			continue
 		}
-		skipped = append(skipped, runIDs[i])
+		skipped = append(skipped, sent[i])
 		if firstErr == nil && !errors.Is(failure.err, errRunNotReplayable) {
 			firstErr = failure.err
 		}
@@ -547,7 +550,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayedDeadletter, "run", "", map[string]any{
 		fieldCount:     len(runs),
 		fieldProjectID: projectIDFromContext(ctx),
-		fieldRunIDs:    req.RunIDs,
+		fieldRunIDs:    named,
 	})
 
 	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{fieldReplayed: runs, fieldCount: len(runs), wordSkipped: skipped}}, nil
@@ -835,7 +838,7 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 
 // BulkReplayRunsRequest is the request body for bulk replaying runs.
 type BulkReplayRunsRequest struct {
-	RunIDs []string `json:"run_ids" validate:"required,min=1,max=100"`
+	RunIDs []string `json:"run_ids" validate:"required,min=1,max=100" doc:"Runs to replay, at most 100. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q."`
 }
 
 // BulkReplayRunsInput is the typed input for bulk replaying runs.
@@ -850,7 +853,8 @@ type BulkReplayRunsOutput struct {
 
 func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRunsInput) (*BulkReplayRunsOutput, error) {
 	req := input.Body
-	if err := s.checkIDList(req.RunIDs); err != nil {
+	runIDs, err := s.readRunIDList(req.RunIDs)
+	if err != nil {
 		return nil, err
 	}
 
@@ -864,7 +868,8 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 	results := make([]replayResult, 0, len(req.RunIDs))
 	replayed := 0
 
-	for _, runID := range req.RunIDs {
+	for i, runID := range runIDs {
+		sent := req.RunIDs[i]
 		var replayRun *domain.JobRun
 		failure := s.runItem(ctx, "bulk replay run", func(itemCtx context.Context) error {
 			var err error
@@ -873,21 +878,21 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 		}, fieldRunID, runID)
 		switch {
 		case failure == nil:
-			results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: fieldReplayed}) //nolint:nilaway // a nil failure means bulkReplayRun returned a run
+			results = append(results, replayResult{OriginalRunID: sent, NewRunID: replayRun.ID, Status: fieldReplayed}) //nolint:nilaway // a nil failure means bulkReplayRun returned a run
 			replayed++
 		case errors.Is(failure.err, errRunNotReplayable):
-			results = append(results, replayResult{OriginalRunID: runID, Status: wordSkipped, Error: failure.message})
+			results = append(results, replayResult{OriginalRunID: sent, Status: wordSkipped, Error: failure.message})
 		case errors.Is(failure.err, errReplayJobMissing), errors.Is(failure.err, errReplayJobDisabled):
-			results = append(results, replayResult{OriginalRunID: runID, Status: wordFailed, Error: "job not found or disabled"})
+			results = append(results, replayResult{OriginalRunID: sent, Status: wordFailed, Error: "job not found or disabled"})
 		default:
-			results = append(results, replayResult{OriginalRunID: runID, Status: wordFailed, Error: failure.message})
+			results = append(results, replayResult{OriginalRunID: sent, Status: wordFailed, Error: failure.message})
 		}
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayed, "run", "", map[string]any{
 		fieldCount:  replayed,
 		fieldTotal:  len(req.RunIDs),
-		fieldRunIDs: req.RunIDs,
+		fieldRunIDs: runIDs,
 	})
 
 	return &BulkReplayRunsOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(req.RunIDs), fieldReplayed: replayed}}, nil

@@ -32,6 +32,10 @@ curl -sS "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/events" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
+## Run IDs
+
+A run has one ID in two forms: the UUID in the `id` of an API answer, and the public ID a worker gets, such as `run_01m9qqrmjgf0kbh3n1vwrszxad`. The run routes accept both in the path, and `POST /v1/runs/bulk-cancel`, `POST /v1/runs/bulk-replay`, and `POST /v1/runs/bulk-dlq-replay` accept both in `run_ids`, mixed if you like. These three name each run in their answer by the ID you sent: a public ID stays a public ID. A list that holds anything else answers `400`, and nothing in it runs.
+
 ## Replay a Run
 
 ```bash
