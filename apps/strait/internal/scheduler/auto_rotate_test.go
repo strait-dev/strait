@@ -24,7 +24,6 @@ type mockAutoRotateStore struct {
 
 	listDueRotationFn  func(ctx context.Context) ([]domain.APIKey, error)
 	createAPIKeyFn     func(ctx context.Context, key *domain.APIKey) error
-	createRotatedFn    func(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
 	getProjectQuotaFn  func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
 	markRotatedFn      func(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
 	revokeAPIKeyFn     func(ctx context.Context, id string) error
@@ -41,21 +40,11 @@ func (m *mockAutoRotateStore) ListAPIKeysDueRotation(ctx context.Context) ([]dom
 	return nil, nil
 }
 
-func (m *mockAutoRotateStore) CreateAPIKey(ctx context.Context, key *domain.APIKey) error {
+func (m *mockAutoRotateStore) StartAPIKeyRotation(ctx context.Context, _ store.ProjectScope, _ string, key *domain.APIKey) error {
 	if m.createAPIKeyFn != nil {
 		return m.createAPIKeyFn(ctx, key)
 	}
 	return nil
-}
-
-func (m *mockAutoRotateStore) CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error {
-	if m.createRotatedFn != nil {
-		return m.createRotatedFn(ctx, oldKeyID, newKey, graceExpiresAt)
-	}
-	if err := m.CreateAPIKey(ctx, newKey); err != nil {
-		return err
-	}
-	return m.MarkAPIKeyRotated(ctx, oldKeyID, newKey.ID, graceExpiresAt)
 }
 
 func (m *mockAutoRotateStore) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
@@ -66,14 +55,20 @@ func (m *mockAutoRotateStore) GetProjectQuota(ctx context.Context, scope store.P
 	return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 90}, nil
 }
 
-func (m *mockAutoRotateStore) MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error {
+// FinishAPIKeyRotation writes the mark and the event, or reports the first that fails.
+func (m *mockAutoRotateStore) FinishAPIKeyRotation(ctx context.Context, _ store.ProjectScope, oldKeyID, newKeyID string, graceExpiresAt time.Time, entry domain.AuditEvent) error {
 	if m.markRotatedFn != nil {
-		return m.markRotatedFn(ctx, oldKeyID, newKeyID, graceExpiresAt)
+		if err := m.markRotatedFn(ctx, oldKeyID, newKeyID, graceExpiresAt); err != nil {
+			return err
+		}
+	}
+	if m.createAuditEventFn != nil {
+		return m.createAuditEventFn(ctx, &entry)
 	}
 	return nil
 }
 
-func (m *mockAutoRotateStore) RevokeAPIKey(ctx context.Context, _ store.ProjectScope, id string) error {
+func (m *mockAutoRotateStore) AbandonAPIKeyRotation(ctx context.Context, _ store.ProjectScope, _, id string) error {
 	if m.revokeAPIKeyFn != nil {
 		return m.revokeAPIKeyFn(ctx, id)
 	}
@@ -83,18 +78,6 @@ func (m *mockAutoRotateStore) RevokeAPIKey(ctx context.Context, _ store.ProjectS
 func (m *mockAutoRotateStore) DisableAPIKeyAutoRotation(ctx context.Context, id string) error {
 	if m.disableRotationFn != nil {
 		return m.disableRotationFn(ctx, id)
-	}
-	return nil
-}
-
-func (m *mockAutoRotateStore) AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error {
-	for _, ev := range events {
-		if m.createAuditEventFn == nil {
-			continue
-		}
-		if err := m.createAuditEventFn(ctx, ev); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -681,33 +664,33 @@ func TestAutoRotateAPIKeys_MarksOldKeyOnlyAfterWebhookDelivery(t *testing.T) {
 		marked.Load())
 }
 
-// A rotation whose audit event is not stored has happened, so it must not pass in silence.
+// SEC-101: the mark and its event are one write, so a rotation the Record does not take has not
+// happened, and the replacement it delivered does not stay valid.
 func TestAutoRotateAPIKeys_LogsALostAuditEvent(t *testing.T) {
 	t.Parallel()
 
-	webhookServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-	defer webhookServer.Close()
 	rotationDays := 30
 	logs := &bytes.Buffer{}
-	revoked := false
+	var revoked []string
 	r := newSignedAutoRotateReaper(&mockAutoRotateStore{
 		listDueRotationFn: func(context.Context) ([]domain.APIKey, error) {
 			return []domain.APIKey{{
 				ID: "old-key-1", ProjectID: "proj-1", Name: "My Key", RotationIntervalDays: &rotationDays,
-				RotationWebhookURL: webhookServer.URL, RotationWebhookSecret: rotationWebhookSecretForTest(),
+				RotationWebhookURL: rotationWebhookURLForTest(t), RotationWebhookSecret: rotationWebhookSecretForTest(),
 			}}, nil
 		},
 		createAPIKeyFn: func(_ context.Context, key *domain.APIKey) error {
 			key.ID = "new-key-1"
 			return nil
 		},
-		revokeAPIKeyFn:     func(context.Context, string) error { revoked = true; return nil },
+		revokeAPIKeyFn:     func(_ context.Context, id string) error { revoked = append(revoked, id); return nil },
 		createAuditEventFn: func(context.Context, *domain.AuditEvent) error { return errors.New("the record is away") },
 	})
-	r.rotationWebhookClient = webhookServer.Client()
+	r.rotationWebhookClient = successfulRotationWebhookClient()
 	r.logger = slog.New(slog.NewJSONHandler(logs, nil))
 	r.autoRotateAPIKeys(t.Context())
 
-	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"failed to write the audit event of an auto-rotated api key","key_id":"old-key-1","new_key_id":"new-key-1","error":"the record is away"`)
-	assert.False(t, revoked, "the replacement was delivered and stays valid")
+	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"failed to mark old api key rotated; revoking delivered replacement","key_id":"old-key-1","new_key_id":"new-key-1","error":"the record is away"`)
+	assert.NotContains(t, logs.String(), `"auto-rotated api key"`)
+	assert.Equal(t, []string{"new-key-1"}, revoked)
 }

@@ -658,19 +658,15 @@ func (*mockSchedulerStore) ListAPIKeysDueRotation(context.Context) ([]domain.API
 	return nil, nil
 }
 
-func (*mockSchedulerStore) CreateAPIKey(context.Context, *domain.APIKey) error {
+func (*mockSchedulerStore) StartAPIKeyRotation(context.Context, store.ProjectScope, string, *domain.APIKey) error {
 	return nil
 }
 
-func (*mockSchedulerStore) CreateRotatedAPIKey(context.Context, string, *domain.APIKey, time.Time) error {
+func (*mockSchedulerStore) FinishAPIKeyRotation(context.Context, store.ProjectScope, string, string, time.Time, domain.AuditEvent) error {
 	return nil
 }
 
-func (*mockSchedulerStore) MarkAPIKeyRotated(context.Context, string, string, time.Time) error {
-	return nil
-}
-
-func (*mockSchedulerStore) RevokeAPIKey(context.Context, store.ProjectScope, string) error {
+func (*mockSchedulerStore) AbandonAPIKeyRotation(context.Context, store.ProjectScope, string, string) error {
 	return nil
 }
 

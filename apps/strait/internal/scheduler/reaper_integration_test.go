@@ -202,19 +202,15 @@ func (baseReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*st
 	return nil, nil
 }
 
-func (baseReaperStore) CreateAPIKey(context.Context, *domain.APIKey) error {
+func (baseReaperStore) StartAPIKeyRotation(context.Context, store.ProjectScope, string, *domain.APIKey) error {
 	return nil
 }
 
-func (baseReaperStore) CreateRotatedAPIKey(context.Context, string, *domain.APIKey, time.Time) error {
+func (baseReaperStore) FinishAPIKeyRotation(context.Context, store.ProjectScope, string, string, time.Time, domain.AuditEvent) error {
 	return nil
 }
 
-func (baseReaperStore) MarkAPIKeyRotated(context.Context, string, string, time.Time) error {
-	return nil
-}
-
-func (baseReaperStore) RevokeAPIKey(context.Context, store.ProjectScope, string) error {
+func (baseReaperStore) AbandonAPIKeyRotation(context.Context, store.ProjectScope, string, string) error {
 	return nil
 }
 
