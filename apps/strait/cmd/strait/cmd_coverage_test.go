@@ -197,7 +197,7 @@ func TestParsePositiveInt(t *testing.T) {
 func TestValidateMigrationDatabaseURLRejectsDisableSSLInProduction_DB067(t *testing.T) {
 	t.Parallel()
 
-	err := validateMigrationDatabaseURL("postgres://localhost/strait?sslmode=disable", "production", false)
+	err := validateMigrationDatabaseURL("DATABASE_URL", "postgres://localhost/strait?sslmode=disable", "production", false)
 	require.Error(
 		t, err,
 	)
@@ -209,11 +209,11 @@ func TestValidateMigrationDatabaseURLRejectsDisableSSLInProduction_DB067(t *test
 func TestValidateMigrationDatabaseURLAllowsDisableSSLInDevelopment(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait?sslmode=disable",
+		"DATABASE_URL", "postgres://localhost/strait?sslmode=disable",
 
 		"development", false))
 	require.Error(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait?sslmode=disable",
+		"DATABASE_URL", "postgres://localhost/strait?sslmode=disable",
 
 		"", false))
 }
@@ -224,19 +224,19 @@ func TestValidateMigrationDatabaseURLAllowsDisableSSLInDevelopment(t *testing.T)
 func TestValidateMigrationDatabaseURLSharesConfigRules(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait?sslmode=disable", "dev", false))
+		"DATABASE_URL", "postgres://localhost/strait?sslmode=disable", "dev", false))
 	require.Error(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait", "production", false))
+		"DATABASE_URL", "postgres://localhost/strait", "production", false))
 	require.NoError(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait?sslmode=require", "production", false))
+		"DATABASE_URL", "postgres://localhost/strait?sslmode=require", "production", false))
 }
 
 func TestValidateMigrationDatabaseURLHonoursTheLocalOptOut(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, validateMigrationDatabaseURL(
-		"postgres://strait@postgres:5432/strait?sslmode=disable", "production", true))
+		"DATABASE_URL", "postgres://strait@postgres:5432/strait?sslmode=disable", "production", true))
 	require.Error(t, validateMigrationDatabaseURL(
-		"postgres://strait@db.example.com:5432/strait?sslmode=disable", "production", true))
+		"DATABASE_URL", "postgres://strait@db.example.com:5432/strait?sslmode=disable", "production", true))
 }
 
 // migrate.go: sanitizeMigrationName

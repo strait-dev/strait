@@ -63,13 +63,17 @@ func startSplitStack(t *testing.T) splitStack {
 	s.start(t, config.ModeAPI)
 	s.start(t, config.ModeEngine)
 	s.start(t, config.ModeGateway)
+	s.createProject(t, databaseURL)
+	return s
+}
 
+func (s splitStack) createProject(t *testing.T, databaseURL string) {
+	t.Helper()
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, databaseURL)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	require.NoError(t, store.New(pool).CreateProject(ctx, &domain.Project{ID: s.project, OrgID: "org-split", Name: "split"}))
-	return s
 }
 
 // newDeployment returns a deployment with no process yet, and the database its
@@ -264,8 +268,13 @@ func (s splitStack) serveOneWorker(t *testing.T, apiKey, queueName string) {
 // when api, engine and gateway run as separate processes: the worker's stream is
 // in the gateway, so that process must dispatch to it.
 func TestWRK170_SplitModeDispatchesWorkerRuns(t *testing.T) {
-	s := startSplitStack(t)
+	startSplitStack(t).completesAWorkerRun(t)
+}
 
+// completesAWorkerRun creates a key and a job, connects a worker, triggers the job
+// and waits until its run is completed.
+func (s splitStack) completesAWorkerRun(t *testing.T) {
+	t.Helper()
 	var key struct {
 		Key string `json:"key"`
 	}

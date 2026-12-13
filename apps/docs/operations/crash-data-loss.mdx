@@ -44,6 +44,10 @@ A crash of PostgreSQL or of its host can lose what was committed without waiting
 
 A restart of Strait alone loses neither, because the database has them.
 
+## A promoted standby
+
+When a standby takes over from a failed primary, everything the standby had not received is lost, including runs whose trigger was answered. [Synchronous replication](/guides/deployment#run-a-standby) prevents it.
+
 ## A lost or restored database
 
 If the disk of PostgreSQL is lost, you lose everything since the last backup or replica. Strait cannot rebuild it from anywhere else. See [Backup and Restore](/guides/self-host-backup-restore).

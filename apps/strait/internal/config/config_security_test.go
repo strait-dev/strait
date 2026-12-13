@@ -167,7 +167,7 @@ func TestSSLMode_Unset_RejectedInProduction(t *testing.T) {
 func TestValidateDatabaseSSLMode_UnsetRejectedOutsideDevelopment(t *testing.T) {
 	t.Parallel()
 
-	err := ValidateDatabaseSSLMode("postgres://localhost:5432/test", "production", false)
+	err := ValidateDatabaseSSLMode("DATABASE_URL", "postgres://localhost:5432/test", "production", false)
 	require.Error(t, err)
 
 	want := "config DATABASE_URL: sslmode must be set to require, verify-ca, or verify-full in non-development environments (an unset sslmode defaults to 'prefer' and can use an unencrypted connection)"
@@ -214,8 +214,8 @@ func TestDatabaseAllowInsecureLocal_Hosts(t *testing.T) {
 	for name, databaseURL := range allowed {
 		t.Run("allowed "+name, func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, ValidateDatabaseSSLMode(databaseURL, "production", true))
-			require.Error(t, ValidateDatabaseSSLMode(databaseURL, "production", false), "off by default")
+			require.NoError(t, ValidateDatabaseSSLMode("DATABASE_URL", databaseURL, "production", true))
+			require.Error(t, ValidateDatabaseSSLMode("DATABASE_URL", databaseURL, "production", false), "off by default")
 		})
 	}
 
@@ -238,7 +238,7 @@ func TestDatabaseAllowInsecureLocal_Hosts(t *testing.T) {
 	for name, databaseURL := range refused {
 		t.Run("refused "+name, func(t *testing.T) {
 			t.Parallel()
-			require.Error(t, ValidateDatabaseSSLMode(databaseURL, "production", true))
+			require.Error(t, ValidateDatabaseSSLMode("DATABASE_URL", databaseURL, "production", true))
 		})
 	}
 }
@@ -256,8 +256,8 @@ func TestSSLMode_KeywordFormsTheDriverReadsAsPlaintext(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.Error(t, ValidateDatabaseSSLMode(databaseURL, "production", false))
-			require.Error(t, ValidateDatabaseSSLMode(databaseURL, "production", true))
+			require.Error(t, ValidateDatabaseSSLMode("DATABASE_URL", databaseURL, "production", false))
+			require.Error(t, ValidateDatabaseSSLMode("DATABASE_URL", databaseURL, "production", true))
 		})
 	}
 }

@@ -18,14 +18,14 @@ import (
 func validateDatabaseURLShape(cfg *Config) error {
 	raw := strings.TrimSpace(cfg.DatabaseURL)
 	bad := func(msg string) error {
-		return &domain.ConfigError{Field: "DATABASE_URL", Message: msg}
+		return &domain.ConfigError{Field: databaseURLVar, Message: msg}
 	}
 	if strings.Contains(raw, "://") {
 		u, err := url.Parse(raw)
 		if err != nil {
 			return bad("is not a valid postgres:// or postgresql:// URL")
 		}
-		if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+		if !isPostgresURL(u) {
 			return bad("must use the postgres:// or postgresql:// scheme")
 		}
 		return nil

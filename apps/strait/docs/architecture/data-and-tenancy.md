@@ -257,8 +257,10 @@ on a transaction that other code opens, and `EnterPlatformScope` lifts one trans
 project.
 
 The dispatch, timer and background pools connect with `app.platform_scope=on` as a startup parameter, to
-`DATABASE_DIRECT_URL` when it is set. A transaction-mode pooler does not carry startup parameters,
-so behind one with no direct URL, `DATABASE_PLATFORM_URL` names a role that has the setting. Below
+`DATABASE_DIRECT_URL` when it is set. `DATABASE_PLATFORM_URL` names a role that has the setting, for a
+database that refuses the parameter. Only an `api` process may reach PostgreSQL through a
+transaction-mode pooler, which carries no startup parameters and no session state, and it needs
+`DATABASE_DIRECT_URL` (`internal/config` refuses the rest). Below
 16 `DB_MAX_CONNS` one pool serves every path without the parameter, and platform work names the
 scope statement by statement. The server refuses to start unless each pool's sessions reach every
 project exactly when its class says so (`CheckPoolScope`).

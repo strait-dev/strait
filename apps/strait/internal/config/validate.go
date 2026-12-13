@@ -3,10 +3,15 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/samber/lo"
 
 	"strait/internal/deadletter"
 )
@@ -75,11 +80,97 @@ func connectionErrors(c *Config) []error {
 			errs = append(errs, errors.New("REDIS_URL must be a valid redis:// or rediss:// URL"))
 		}
 	}
-	if c.DBPgBouncerMode && c.DatabaseDirectURL == "" {
-		errs = append(errs, errors.New("DATABASE_DIRECT_URL is required when DB_PGBOUNCER_MODE is true: the outbox relay and the timer leader need sessions that do not go through the pooler"))
+	return append(errs, directConnectionErrors(c)...)
+}
+
+// poolerPorts are the ports connection poolers listen on by convention: 6432 is
+// the PgBouncer default and 6543 the Supabase transaction pooler.
+var poolerPorts = []string{"6432", "6543"}
+
+// IsPoolerPort reports whether a connection pooler listens on port by convention.
+func IsPoolerPort(port uint16) bool {
+	return slices.Contains(poolerPorts, strconv.Itoa(int(port)))
+}
+
+// directConnectionErrors checks that only an api process goes through a
+// transaction-mode pooler. Such a pooler keeps no session, and the leader locks,
+// the sessions that listen for wakes and the startup settings of the other modes
+// live in one: behind a pooler two processes could lead at once. A pooler shows by
+// DB_PGBOUNCER_MODE or by its port; one on another port without the setting cannot
+// be told from a server here.
+func directConnectionErrors(c *Config) []error {
+	var errs []error
+	refuse := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	direct := c.Mode != ModeAPI
+	if direct && c.DBPgBouncerMode {
+		refuse("DB_PGBOUNCER_MODE is for api mode only: %s mode needs direct PostgreSQL connections for every pool, so unset it and point DATABASE_URL at the server", modeName(c))
+	}
+	if c.DBPgBouncerMode && !direct && c.DatabaseDirectURL == "" {
+		refuse("DATABASE_DIRECT_URL is required when DB_PGBOUNCER_MODE is true: migrations and the sessions that listen for wakes cannot go through the pooler")
+	}
+	if port := poolerPort(c.DatabaseDirectURL); port != "" {
+		refuse("DATABASE_DIRECT_URL is on connection pooler port %s: it must reach PostgreSQL directly", port)
 	}
 
+	for _, database := range []struct{ field, url string }{
+		{field: databaseURLVar, url: c.DatabaseURL},
+		{field: "DATABASE_PLATFORM_URL", url: c.DatabasePlatformURL},
+		{field: "DATABASE_PURGE_URL", url: c.DatabasePurgeURL},
+	} {
+		port := poolerPort(database.url)
+		switch {
+		case port == "":
+		case direct:
+			refuse("%s is on connection pooler port %s: %s mode needs direct PostgreSQL connections for every pool; only api mode may use a pooler", database.field, port, modeName(c))
+		case !c.DBPgBouncerMode:
+			refuse("%s is on connection pooler port %s: set DB_PGBOUNCER_MODE to true, and DATABASE_DIRECT_URL to a direct connection", database.field, port)
+		}
+	}
 	return errs
+}
+
+// modeName is the mode for a message: a Config built without one runs all of them.
+func modeName(c *Config) string {
+	if c.Mode == "" {
+		return ModeAll
+	}
+	return c.Mode
+}
+
+// keywordPort matches the port of a keyword/value connection string.
+var keywordPort = regexp.MustCompile(`(?:^|\s)port\s*=\s*'?([\d,]+)`)
+
+// poolerPort returns the first port of databaseURL that belongs to a connection
+// pooler, empty when none does.
+func poolerPort(databaseURL string) string {
+	port, _ := lo.Find(databasePorts(databaseURL), func(port string) bool { return slices.Contains(poolerPorts, port) })
+	return port
+}
+
+// databasePorts reads the ports of databaseURL as the driver does: a port
+// parameter replaces the ones in the host list, and each host of the list is tried.
+// A string the driver cannot parse has none, and fails when the pool opens.
+func databasePorts(databaseURL string) []string {
+	u, err := url.Parse(databaseURL)
+	if err != nil || !isPostgresURL(u) {
+		matches := keywordPort.FindAllStringSubmatch(databaseURL, -1)
+		if len(matches) == 0 {
+			return nil
+		}
+		// The last one wins.
+		return strings.Split(matches[len(matches)-1][1], ",")
+	}
+	if override := u.Query()["port"]; len(override) > 0 {
+		return strings.Split(override[0], ",")
+	}
+	var ports []string
+	for hostport := range strings.SplitSeq(u.Host, ",") {
+		if _, port, err := net.SplitHostPort(hostport); err == nil {
+			ports = append(ports, port)
+		}
+	}
+	return ports
 }
 
 // durationErrors checks each duration on its own.

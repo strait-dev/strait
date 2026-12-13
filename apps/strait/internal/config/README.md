@@ -67,8 +67,10 @@ None.
   local provider are an error, not silently unused.
 - Outside development, `sslmode=disable` is refused unless `DATABASE_ALLOW_INSECURE_LOCAL` is set
   and the host is local.
-- `DATABASE_DIRECT_URL` is required with `DB_PGBOUNCER_MODE`: the outbox relay, executors and timer
-  leader listen for wakes on sessions that cannot go through a transaction pooler.
+- Only `api` mode may connect through a transaction pooler (`DB_PGBOUNCER_MODE`, with
+  `DATABASE_DIRECT_URL`). `engine`, `gateway` and `all` hold session locks and listen on their
+  connections, so `directConnectionErrors` refuses the setting there, and a pooler port
+  (`IsPoolerPort`) in any of their URLs. A pooler on another port cannot be told from a server.
 - `DATABASE_PLATFORM_URL` and `DATABASE_PURGE_URL` select the roles that may span projects and
   delete a purged project's Record. Empty means the server uses the application role and keeps the
   Record. Do not widen what these roles do here; the grants live in migrations.

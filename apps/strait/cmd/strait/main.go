@@ -228,7 +228,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 
 	// Run migrations
-	if err := runMigrations(cfg.DatabaseURL, cfg.MigrationMode, cfg.MigrationLockTimeout); err != nil { //nolint:contextcheck // migrations are bounded by their own lock timeout
+	if err := runMigrations(sessionURL(cfg), cfg.MigrationMode, cfg.MigrationLockTimeout); err != nil { //nolint:contextcheck // migrations are bounded by their own lock timeout
 		return fmt.Errorf("run migrations: %w", err)
 	}
 

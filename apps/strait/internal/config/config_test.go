@@ -607,6 +607,7 @@ func TestLoad_Int32AndInt64Overrides(t *testing.T) {
 
 func TestLoad_BoolOverrides(t *testing.T) {
 	setRequiredEnv(t)
+	t.Setenv("MODE", ModeAPI)
 	t.Setenv("DB_PGBOUNCER_MODE", "true")
 	t.Setenv("DATABASE_DIRECT_URL", "postgres://direct.example/test?sslmode=require")
 	t.Setenv("DB_PGBOUNCER_PREPARED_STATEMENTS", "true")
@@ -1179,17 +1180,5 @@ func TestLoad_EncryptionKeyIsRequired(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, "ENCRYPTION_KEY", loadErrorField(t, err))
 		assert.Contains(t, err.Error(), "openssl rand -base64 32")
-	})
-	t.Run("a transaction pooler needs a direct database URL for the outbox relay", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("DB_PGBOUNCER_MODE", "true")
-
-		_, err := Load()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "DATABASE_DIRECT_URL")
-
-		t.Setenv("DATABASE_DIRECT_URL", "postgres://direct.example/test?sslmode=require")
-		_, err = Load()
-		require.NoError(t, err)
 	})
 }

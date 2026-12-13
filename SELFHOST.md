@@ -94,7 +94,7 @@ make selfhost-down    # stop containers, keep data
 make selfhost-reset   # stop and wipe data and secrets
 ```
 
-Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. If Strait reaches PostgreSQL through a transaction-mode pooler, also set `DATABASE_DIRECT_URL` to a direct connection for the event relay.
+Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. Connect Strait to PostgreSQL directly: only an `api` process may use a transaction-mode pooler.
 
 ## Reaching PostgreSQL and Redis
 

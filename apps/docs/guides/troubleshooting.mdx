@@ -63,7 +63,7 @@ Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on
 
 - Verify `REDIS_URL` and that Redis is reachable.
 - Verify at least one `engine` or `all` mode process is running: it runs the event relay that publishes updates. See [Real-time updates](/concepts/real-time).
-- If `DB_PGBOUNCER_MODE=true`, verify `DATABASE_DIRECT_URL` connects to PostgreSQL directly.
+- Verify that `engine` and `gateway` processes connect to PostgreSQL directly, and that `DATABASE_DIRECT_URL` does on an `api` process behind a pooler. See [Database Connections](/guides/deployment#database-connections).
 
 ## Runs are stuck or not progressing
 

@@ -28,9 +28,9 @@ type Config struct {
 
 	DatabaseURL string `env:"DATABASE_URL" secret:"true"`
 	// DatabaseDirectURL reaches PostgreSQL without a transaction-mode pooler, for
-	// the sessions that listen for wakes: the outbox relay's, the executors', the
-	// timer leader's, and the one each process listens on for new job
-	// dependencies. Empty means DatabaseURL is direct.
+	// migrations and the sessions that listen for wakes: the outbox relay's, the
+	// executors', the timer leader's, and the one each process listens on for new
+	// job dependencies. Empty means DatabaseURL is direct.
 	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
 	// DatabasePlatformURL connects as a role whose sessions have
 	// app.platform_scope on, for work that spans projects. Empty means the server
@@ -541,7 +541,7 @@ func validateLoaded(cfg *Config) error {
 
 func validateRequiredConfig(cfg *Config) error {
 	if cfg.DatabaseURL == "" {
-		return &domain.ConfigError{Field: "DATABASE_URL", Message: "is required"}
+		return &domain.ConfigError{Field: databaseURLVar, Message: "is required"}
 	}
 	if cfg.InternalSecret == "" {
 		return &domain.ConfigError{Field: "INTERNAL_SECRET", Message: "is required"}
@@ -582,19 +582,16 @@ func validateMigrationConfig(cfg *Config) error {
 }
 
 func validateDatabaseConfig(cfg *Config) error {
-	if err := ValidateDatabaseSSLMode(cfg.DatabaseURL, cfg.DeploymentEnvironment, cfg.DatabaseAllowInsecureLocal); err != nil {
-		return err
-	}
-	optional := []struct{ field, url string }{
+	for _, database := range []struct{ field, url string }{
+		{field: databaseURLVar, url: cfg.DatabaseURL},
 		{field: "DATABASE_DIRECT_URL", url: cfg.DatabaseDirectURL},
 		{field: "DATABASE_PLATFORM_URL", url: cfg.DatabasePlatformURL},
 		{field: "DATABASE_PURGE_URL", url: cfg.DatabasePurgeURL},
-	}
-	for _, database := range optional {
-		if database.url == "" {
+	} {
+		if database.url == "" && database.field != databaseURLVar {
 			continue
 		}
-		err := validateSSLMode(database.field, database.url, cfg.DeploymentEnvironment, cfg.DatabaseAllowInsecureLocal)
+		err := ValidateDatabaseSSLMode(database.field, database.url, cfg.DeploymentEnvironment, cfg.DatabaseAllowInsecureLocal)
 		if err != nil {
 			return err
 		}
@@ -631,18 +628,20 @@ func databaseSSLMode(databaseURL string) string {
 	return mode
 }
 
-// ValidateDatabaseSSLMode rejects database URLs that would permit an
-// unencrypted connection outside development. An unset sslmode is rejected as
-// well: libpq treats it as "prefer", which silently uses a plaintext
-// connection when the server does not advertise TLS. allowInsecureLocal permits
-// sslmode=disable, and nothing else, in a URL whose every host is local.
-func ValidateDatabaseSSLMode(databaseURL, environment string, allowInsecureLocal bool) error {
-	return validateSSLMode("DATABASE_URL", databaseURL, environment, allowInsecureLocal)
+// databaseURLVar names the server's main connection string.
+const databaseURLVar = "DATABASE_URL"
+
+// isPostgresURL reports whether u has a scheme the driver reads as a URL.
+func isPostgresURL(u *url.URL) bool {
+	return u.Scheme == "postgres" || u.Scheme == "postgresql"
 }
 
-// validateSSLMode applies the TLS rule to the connection string of the variable
-// named field.
-func validateSSLMode(field, databaseURL, environment string, allowInsecureLocal bool) error {
+// ValidateDatabaseSSLMode rejects a database URL, the value of the variable named
+// field, that would permit an unencrypted connection outside development. An unset
+// sslmode is rejected as well: libpq treats it as "prefer", which silently uses a
+// plaintext connection when the server does not advertise TLS. allowInsecureLocal
+// permits sslmode=disable, and nothing else, in a URL whose every host is local.
+func ValidateDatabaseSSLMode(field, databaseURL, environment string, allowInsecureLocal bool) error {
 	sslMode := databaseSSLMode(databaseURL)
 	if IsRelaxedDeploymentEnvironment(environment) {
 		if sslMode == "disable" {
@@ -671,7 +670,7 @@ func validateLocalDatabaseHosts(field, databaseURL string) error {
 		return &domain.ConfigError{Field: field, Message: "DATABASE_ALLOW_INSECURE_LOCAL allows sslmode=disable only " + why}
 	}
 	u, err := url.Parse(databaseURL)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+	if err != nil || !isPostgresURL(u) {
 		return refuse("in a postgres:// URL")
 	}
 	hosts := u.Host

@@ -173,12 +173,12 @@ func newMigrateStatusCommand() *cobra.Command {
 }
 
 func openMigratorFromEnv(ctx context.Context) (*migrate.Migrate, error) {
-	databaseURL := os.Getenv("DATABASE_URL")
+	field, databaseURL := migrationURLFromEnv()
 	if databaseURL == "" {
 		return nil, errors.New("DATABASE_URL is required")
 	}
 	allowInsecureLocal, _ := strconv.ParseBool(os.Getenv("DATABASE_ALLOW_INSECURE_LOCAL"))
-	if err := validateMigrationDatabaseURL(databaseURL, os.Getenv("STRAIT_ENV"), allowInsecureLocal); err != nil {
+	if err := validateMigrationDatabaseURL(field, databaseURL, os.Getenv("STRAIT_ENV"), allowInsecureLocal); err != nil {
 		return nil, err
 	}
 	if err := store.CheckMigrationDatabaseURL(databaseURL); err != nil {
@@ -218,6 +218,15 @@ func openMigratorFromEnv(ctx context.Context) (*migrate.Migrate, error) {
 	return m, nil
 }
 
+// migrationURLFromEnv returns the connection migrations run on, as the server picks
+// it (see sessionURL), and the variable it came from.
+func migrationURLFromEnv() (field, databaseURL string) {
+	if direct := os.Getenv("DATABASE_DIRECT_URL"); direct != "" {
+		return "DATABASE_DIRECT_URL", direct
+	}
+	return "DATABASE_URL", os.Getenv("DATABASE_URL")
+}
+
 func closeMigrator(m *migrate.Migrate) {
 	if m == nil {
 		return
@@ -241,8 +250,8 @@ func parsePositiveInt(raw string) (int, error) {
 // rejects sslmode=disable (and other modes that allow plaintext, including an
 // unset sslmode that defaults to "prefer") outside development, and accepts the
 // same set of development aliases (development, dev, test).
-func validateMigrationDatabaseURL(databaseURL, environment string, allowInsecureLocal bool) error {
-	return config.ValidateDatabaseSSLMode(databaseURL, environment, allowInsecureLocal)
+func validateMigrationDatabaseURL(field, databaseURL, environment string, allowInsecureLocal bool) error {
+	return config.ValidateDatabaseSSLMode(field, databaseURL, environment, allowInsecureLocal)
 }
 
 func nextMigrationVersion(dir string) (int, error) {

@@ -14,8 +14,8 @@ the modules to each other and to the process.
   internal secret, `/metrics`. The `api` and `all` modes answer on the API port instead: `/health`,
   `/health/ready` and `/metrics`.
 - `strait migrate create <name>`, `up [n]`, `down <n>`, `status`: the embedded SQL migrations
-  (`apps/strait/migrations`). The server also applies them at start unless `MIGRATION_MODE=manual`; run
-  `migrate up` against the direct database port when the service connects through a transaction pooler.
+  (`apps/strait/migrations`). The server also applies them at start unless `MIGRATION_MODE=manual`. Both
+  connect to `DATABASE_DIRECT_URL` when it is set, because migrations cannot go through a transaction pooler.
 - `strait health [--mode] [--url] [--quiet]`: a readiness probe for container health checks. It asks the
   listener of the mode in its environment. `strait version [--short]`.
 - Other binaries in `cmd/`: [coveragecheck](../coveragecheck/README.md),

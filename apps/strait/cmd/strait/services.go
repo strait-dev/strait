@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -341,7 +342,7 @@ func retrySleep(ctx context.Context, attempt int) error {
 // left nil: a typed nil in an interface would read as configured.
 func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	cfg := deps.config
-	directURL := listenURL(cfg)
+	directURL := sessionURL(cfg)
 	relayCfg := events.Config{
 		Store: events.NewStore(deps.queries),
 		Dial: func(ctx context.Context) (events.Listener, error) {
@@ -398,15 +399,13 @@ func barrierTTLs(cfg *config.Config) map[string]time.Duration {
 	}
 }
 
-// listenURL is where the sessions that listen for wakes connect: the relay's, the
-// executors' and the timer leader's. LISTEN, like a leader lock, belongs to one server
-// session, which a transaction-mode pooler does not keep, so the direct URL wins
-// when one is set.
-func listenURL(cfg *config.Config) string {
-	if cfg.DatabaseDirectURL != "" {
-		return cfg.DatabaseDirectURL
-	}
-	return cfg.DatabaseURL
+// sessionURL is where everything that needs a server session of its own connects:
+// migrations, and the sessions that listen for wakes, which are the relay's, the
+// executors' and the timer leader's. LISTEN, like an advisory lock, belongs to one
+// server session, which a transaction-mode pooler does not keep, so the direct URL
+// wins when one is set.
+func sessionURL(cfg *config.Config) string {
+	return cmp.Or(cfg.DatabaseDirectURL, cfg.DatabaseURL)
 }
 
 func startOutboxRelay(deps workerRuntimeDeps) {
@@ -444,7 +443,7 @@ func startQueueTicker(g *pool.ContextPool, q *queue.PgQueQueue) {
 // process changes them.
 func startJobDependentsListener(g *pool.ContextPool, cfg *config.Config, dependents *workflow.StepCallback) {
 	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
-		dependents.ListenForJobDependencies(ctx, listenURL(cfg))
+		dependents.ListenForJobDependencies(ctx, sessionURL(cfg))
 		return nil
 	})
 }
@@ -488,7 +487,7 @@ func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *
 
 	// A committed delivery wakes this node's worker at once. The poll covers a
 	// lost wake and the deliveries that fall due later.
-	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.WebhookQueue)
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.WebhookQueue)
 	g.Go(func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
@@ -545,7 +544,7 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 
 	// A committed notification wakes this node's worker at once. The poll covers
 	// a lost wake and the retries.
-	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.NotificationQueue)
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.NotificationQueue)
 	g.Go(func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
@@ -609,7 +608,7 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputi
 
 	// A committed feed wakes this node's worker at once. The poll covers a lost
 	// wake and the drains that are waiting to try again.
-	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.LogDrainQueue)
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.LogDrainQueue)
 	g.Go(func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
@@ -1077,7 +1076,7 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 	)
 
 	p := worker.NewPool(poolConcurrency, poolOpts...)
-	notifier := queue.NewQueueNotifier(listenURL(cfg), slog.Default())
+	notifier := queue.NewQueueNotifier(sessionURL(cfg), slog.Default())
 	wakeCh := notifier.Wake()
 	g.Go(func(ctx context.Context) error {
 		notifier.Run(ctx)
@@ -1165,7 +1164,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	defer closePurger()
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
-		scheduler.WithTimers(workflow.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, listenURL(cfg), slog.Default())),
+		scheduler.WithTimers(workflow.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default())),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, WorkflowTrigger: deps.timer.engine,
 			WorkflowCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback),

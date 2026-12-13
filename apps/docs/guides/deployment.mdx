@@ -13,7 +13,7 @@ Strait runs as a single Go binary. You can run everything in one process or spli
 | PostgreSQL | Stores projects, jobs, runs, workflows, and queued work. |
 | Redis | Powers the worker transport plane, rate limiting, and pub/sub notifications. |
 
-Use managed PostgreSQL and Redis if you want the lowest operational overhead. Strait fails fast when PostgreSQL or Redis is missing or unreachable. If `DB_PGBOUNCER_MODE=true`, also set `DATABASE_DIRECT_URL` to a direct PostgreSQL connection for the event relay, the timer leader, and the listener every process keeps for new job dependencies. If you give the relay its own database role, that role needs `UPDATE` on `event_outbox_relay`.
+Use managed PostgreSQL and Redis if you want the lowest operational overhead. Strait fails fast when PostgreSQL or Redis is missing or unreachable. Read [Database Connections](#database-connections) before you put a connection pooler or a standby in front of PostgreSQL. If you give the relay its own database role, that role needs `UPDATE` on `event_outbox_relay`.
 
 ### When Redis stops answering
 
@@ -63,13 +63,61 @@ Then point `DATABASE_URL` at `strait_app`, keep the owner for `strait migrate`, 
 
 - `strait_grant_app_role` is safe to run again. Run it after upgrading.
 - Set no default for `app.current_project_id` or `app.platform_scope` on this role. If you ran an earlier version of these steps, run `ALTER ROLE strait_app RESET app.current_project_id;`. See [tenant isolation](/guides/security#tenant-isolation-in-the-database).
-- With `DB_PGBOUNCER_MODE=true`, also set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role.
+- Behind a [pooler](#connect-the-api-through-a-pooler), also set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role.
+
+## Database Connections
+
+An engine or a gateway holds locks and listens for wake-ups on its database sessions, and a transaction-mode pooler such as PgBouncer keeps neither. Only `api` instances may connect through one.
+
+| Mode | `DATABASE_URL` | `DATABASE_DIRECT_URL` |
+|---|---|---|
+| `api` | Direct, or through a transaction-mode pooler with `DB_PGBOUNCER_MODE=true` | Required with a pooler |
+| `engine`, `gateway`, `all` | Direct | Optional |
+
+`DATABASE_PLATFORM_URL` and `DATABASE_PURGE_URL` follow the rule for `DATABASE_URL`, and `DATABASE_DIRECT_URL` is never a pooler. Strait refuses to start when a URL breaks these rules by its port: `6432` and `6543` are taken for a pooler. It cannot recognize a pooler on another port, so check the address your provider gives you.
+
+`strait migrate`, and the migrations a server applies at start, use `DATABASE_DIRECT_URL` when it is set and `DATABASE_URL` otherwise. When you run `strait migrate` where both are set, give the owner's login in `DATABASE_DIRECT_URL`.
+
+### Connect the API through a pooler
+
+1. Run the pooler in transaction mode, and let it connect as `strait_app`.
+2. Set the timeouts on the role, because a pooler does not pass on the ones Strait sends when it connects:
+
+   ```sql
+   ALTER ROLE strait_app SET statement_timeout = '30s';
+   ALTER ROLE strait_app SET lock_timeout = '5s';
+   ALTER ROLE strait_app SET idle_in_transaction_session_timeout = '30s';
+   ```
+
+3. Set these on the `api` instances only:
+
+   ```bash
+   DATABASE_URL="postgres://strait_app:<password>@pooler.example.com:6432/strait?sslmode=require"
+   DATABASE_DIRECT_URL="postgres://strait_app:<password>@db.example.com:5432/strait?sslmode=require"
+   DB_PGBOUNCER_MODE=true
+   MIGRATION_MODE=validate
+   ```
+
+With PgBouncer 1.21 or newer and `max_prepared_statements` above `0`, also set `DB_PGBOUNCER_PREPARED_STATEMENTS=true`, so PostgreSQL does not parse each statement again. An `api` instance still opens some direct connections, for the [platform connection](#platform-connection) and to listen for wake-ups, so leave room for them in `max_connections`.
+
+### Run a standby
+
+Use synchronous replication if you promote a standby when the primary fails. With asynchronous replication, the runs that the standby had not received yet are lost, even though Strait had already accepted them. In a test that killed the primary under load and promoted the standby, synchronous replication lost no accepted run. Asynchronous replication lost 52 to 65 of about 2,057.
+
+```text
+synchronous_standby_names = 'ANY 1 (standby_a, standby_b)'
+synchronous_commit = on
+```
+
+- Name two standbys, and promote the one that has received the most. With only one, every write waits while that standby is down.
+- Point the database URLs at an address that follows the primary. Strait reconnects by itself.
+- On a managed database, check that its failover keeps every committed transaction.
 
 ## Platform Connection
 
 The [dispatch, timer, and background pools](/configuration/environment-variables#connection-pools) serve work that spans projects, such as claiming runs and scheduling. Their connections ask for that reach with the startup parameter `app.platform_scope=on`. No other pool has it.
 
-They connect to `DATABASE_DIRECT_URL` when it is set, and to `DATABASE_URL` otherwise. Nothing more is needed unless a transaction-mode pooler such as PgBouncer is the only way to your database: it does not pass startup parameters through. In that case give those pools their own role that carries the setting, and point `DATABASE_PLATFORM_URL` at it:
+They connect to `DATABASE_DIRECT_URL` when it is set, and to `DATABASE_URL` otherwise. Nothing more is needed unless your database refuses that startup parameter. In that case give those pools their own role that carries the setting, and point `DATABASE_PLATFORM_URL` at it:
 
 ```sql
 CREATE ROLE strait_platform LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;
@@ -115,7 +163,6 @@ DATABASE_PURGE_URL="postgres://strait_purge:<password>@db.example.com:5432/strai
 - If the database server has no `strait_purge` role, because the migration user may not create roles or because you restored a backup onto a new server, run `CREATE ROLE strait_purge NOLOGIN;` and then, as the migration user, `SELECT record_grant_purge_role('strait_purge');`.
 - An `api` or `gateway` instance does not use the variable. Run the modes apart and set it on the engine only, so the process that serves requests never holds the credential.
 - Do not grant `strait_purge` to the role in `DATABASE_URL`. The separation holds only when that role is [neither a superuser nor the owner](#database-roles) of the tables, either of which can delete anything.
-- With `DB_PGBOUNCER_MODE=true`, set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role with `ALTER ROLE strait_purge SET`.
 
 ## Operator Alerts
 
@@ -135,9 +182,10 @@ To stop an erase you did not expect, revive the project by creating it again wit
 |---|---|
 | `all` | You are running a small deployment or local environment. |
 | `api` | You want separate capacity for API traffic. |
-| `worker` | You want separate capacity for job execution. |
+| `engine` | You want separate capacity for job execution. |
+| `gateway` | Workers connect to Strait, and you want separate capacity for their connections. |
 
-Most teams start with `all`, then split into `api` and `worker` when queue volume grows.
+Most teams start with `all`, then split into `api` and `engine` when queue volume grows. See [Process modes](#process-modes) for what each one runs.
 
 ## Docker
 
@@ -341,6 +389,8 @@ Use a process manager or container platform that sends `SIGTERM` and gives the p
 ## Production Checklist
 
 - Use managed PostgreSQL backups or your own backup policy.
+- Give `engine` and `gateway` instances a [direct database connection](#database-connections).
+- If you run a standby, use [synchronous replication](#run-a-standby).
 - Store secrets in a secret manager.
 - Set `LOG_LEVEL=info` or `warn`.
 - Configure tracing, metrics, or Sentry if your team uses them.
