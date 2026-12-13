@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -49,8 +48,7 @@ func isRetryableDatabaseAdmissionError(err error) bool {
 // commitOutcomeUnknown reports a commit that was sent and whose answer did not come, so the work
 // may be stored. An error of the server, or one from before the commit was sent, says it is not.
 func commitOutcomeUnknown(err error) bool {
-	if _, answered := errors.AsType[*pgconn.PgError](err); answered || pgconn.SafeToRetry(err) ||
-		errors.Is(err, pgx.ErrTxClosed) || errors.Is(err, pgx.ErrTxCommitRollback) {
+	if _, answered := errors.AsType[*pgconn.PgError](err); answered || pgconn.SafeToRetry(err) {
 		return false
 	}
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
