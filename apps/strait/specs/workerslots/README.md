@@ -22,7 +22,7 @@ processes.
 | `Reserve` | `reserveStream`, which takes the slot |
 | `Queue` | `WorkerDispatch`: the row, then the send channel of the stream the slot is from |
 | `NotSent` | `WorkerDispatch` returns before the call is queued, or takes it back in a drain: `giveBack` |
-| `Superseded`, `GraceEnds` | the stream is over and did not send the call, or sent it and nobody answered in `lostStreamGrace`: `requeueSupersededTask`. No slot comes back, it went with the stream |
+| `Superseded`, `GraceEnds` | the stream is over and did not send the call, or sent it and in `lostStreamGrace` the worker neither answered nor came back with it (`runsCall`): `requeueSupersededTask`. No slot comes back, it went with the stream |
 | `TakeAnswer` | an answer in the result channel: `giveBack` |
 | `StopWaiting`, `CloseTask`, `SendCancel`, `EndDispatch` | the end of the context: `DeregisterAssignment`, `closeUnansweredTask`, `sendCancel` to `currentStream`, `giveBack` |
 | `Deliver` | the send loop of the stream, with `claim` of `streamHandoff` |
@@ -32,7 +32,7 @@ processes.
 | `StreamLost` | `releaseLostStream`, which leaves the rows open |
 | `Connect` | `Register`, with the calls the worker names as running in `reported` and its taken slots in `carried` |
 | `Reconcile` | `reconcileInFlightTasks`: the answers the registration reports |
-| `Settle`, `Drop` | `settleEarlierTasks`, then `stopClosedCalls` with `dropCarried` for each call that is closed |
+| `Settle`, `Drop` | `settleEarlierTasks`, then `stopClosedCalls` with `dropCarried` for each call that is closed. When the statement fails the stream goes on and no call is stopped (`SettleFails`) |
 | `StartLoops` | `runWorkerStreamLoops` |
 | `Finish`, `Break` | the worker, and its connection |
 
@@ -43,11 +43,12 @@ processes.
 
 | Configuration | What it is | Result |
 |---|---|---|
-| `WorkerSlots.cfg` | two slots, one reconnect | holds, 1,693,346 distinct states |
-| `WorkerSlotsReconnects.cfg` | one slot, two reconnects | holds, 1,872,464 distinct states |
+| `WorkerSlots.cfg` | two slots, one reconnect | holds, 959,329 distinct states |
+| `WorkerSlotsReconnects.cfg` | one slot, two reconnects | holds, 851,004 distinct states |
+| `WorkerSlotsUnsettled.cfg` | two slots, one reconnect whose settlement may fail. Without promise 3, see the limits | holds, 1,121,923 distinct states |
 | `WorkerSlotsBroken.cfg` | a dispatch gives its slot to whatever stream the worker has, and a closed call to the first that asks | breaks `SlotsConserved`: the slot of an old stream is added to the new one, which a call of the new one holds |
 | `WorkerSlotsBrokenUnsent.cfg` | a dispatch does not ask whether its call was ever sent | breaks `SlotsConserved` in the same way, for a call the worker never had |
-| `WorkerSlotsBrokenNeverBack.cfg` | an answer that no dispatch waits for gives no slot back | breaks `AllSlotsComeBack`: the grace ended the dispatch, the worker answers on its new stream, and the slot stays taken until it connects again |
+| `WorkerSlotsBrokenNeverBack.cfg` | an answer that no dispatch waits for gives no slot back | breaks `AllSlotsComeBack`: the call was closed while the worker was away and the settlement failed, so it answers on its new stream, and the slot stays taken until it connects again |
 | `WorkerSlotsBrokenSurplus.cfg` | a call that is closed frees a carried slot also when the worker names more calls than it has slots taken | breaks `NoCallWhileFull`, below |
 | `WorkerSlotsBrokenUnnamed.cfg` | the worker counts the slot of a call it is still stopping and does not name the call | breaks `NoCallWhileFull`: the slot comes back with the dispatch of that call. The [protocol](../../../docs/reference/worker-protocol.mdx) has a registration name every call the worker still has |
 
@@ -59,7 +60,10 @@ taken. A is closed. Its slot is the one that B has by now, so the end of A frees
 
 Three calls of one worker, with one or two slots.
 
-- Three reconnects with one slot (3,905,365 states) and two with two slots (7,488,558 states) were
+- Promise 3 does not hold for a registration whose settlement fails. The cancel of a call was lost with the stream,
+  its dispatch gives the slot back on the new one, and nobody tells the worker again, so it gets one call too many
+  until that one ends.
+- Three reconnects with one slot (1,332,091 states) and two with two slots (2,980,845 states) were
   checked once by hand, without a call that stops slowly.
 - The worker counts right: it says that the calls it has take their slots, at most all of them.
 - Rows that fail to be written and the order of several statements of one settlement are left out. Whether a

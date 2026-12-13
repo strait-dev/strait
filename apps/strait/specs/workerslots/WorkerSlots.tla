@@ -22,17 +22,17 @@ CONSTANTS
     AsksIfSent,     \* a call that was never sent holds no slot of a newer stream
     SlowStop,       \* a call runs on for a while after the worker was told to stop it
     NamesStopped,   \* a registration names such a call. If not, it only counts its slot
+    SettleFails,    \* the settlement of a registration may fail, and the stream goes on
     Surplus         \* a worker that names more calls than it has slots taken gets no slot
                     \* back for the first of them to end
 
-ASSUME {ByStream, LateAnswers, AsksIfSent, SlowStop, NamesStopped, Surplus} \subseteq BOOLEAN
+ASSUME {ByStream, LateAnswers, AsksIfSent, SlowStop, NamesStopped, SettleFails, Surplus} \subseteq BOOLEAN
 
 VARIABLES
     disp,       \* per call, where WorkerDispatch is, see DispStates
     row,        \* worker_tasks.status: "none", "open" or "closed", with an answer or without
     sent,       \* calls the send loop of some stream claimed (streamHandoff.claimed)
     on,         \* calls that hold a slot of the stream that is registered now
-    lost,       \* calls whose stream was given up with their tasks left open
     entry,      \* the registered stream: avail, carried, reported, canceled
     live,       \* "none", or how far the registration of the stream is
     settling,   \* calls the worker named as running, until they are settled
@@ -44,7 +44,7 @@ VARIABLES
     late,       \* answers stored or dropped, whose slot is not given back yet
     connects
 
-vars == <<disp, row, sent, on, lost, entry, live, settling, queue, up, work,
+vars == <<disp, row, sent, on, entry, live, settling, queue, up, work,
           counted, answers, late, connects>>
 
 \* "closing": no answer is handed over any more. "closed": its row is closed too.
@@ -56,7 +56,7 @@ NoEntry == [avail |-> 0, carried |-> 0, reported |-> {}, canceled |-> {}]
 
 Init ==
     /\ disp = [c \in Calls |-> "none"] /\ row = [c \in Calls |-> "none"]
-    /\ sent = {} /\ on = {} /\ lost = {}
+    /\ sent = {} /\ on = {}
     /\ entry = [NoEntry EXCEPT !.avail = Slots] /\ live = "live" /\ settling = {}
     /\ queue = <<>> /\ up = TRUE
     /\ work = [c \in Calls |-> "none"] /\ counted = {}
@@ -88,7 +88,7 @@ DropCarried(e, c) ==
 
 \* giveBack, and IncrementProjectSlots before it
 GiveBack(c, answered) ==
-    /\ on' = on \ {c} /\ sent' = sent \ {c} /\ lost' = lost \ {c}
+    /\ on' = on \ {c} /\ sent' = sent \ {c}
     /\ entry' =
         IF live = "none" THEN entry
         ELSE IF ~ByStream THEN Credit(entry)
@@ -106,14 +106,14 @@ Reserve(c) ==
     /\ disp[c] = "none" /\ live # "none" /\ entry.avail > 0
     /\ disp' = [disp EXCEPT ![c] = "reserved"]
     /\ entry' = [entry EXCEPT !.avail = @ - 1] /\ on' = on \cup {c}
-    /\ UNCHANGED <<row, sent, lost, live, settling, queue, up, work, counted, answers, late, connects>>
+    /\ UNCHANGED <<row, sent, live, settling, queue, up, work, counted, answers, late, connects>>
 
 \* The row, then the send channel of the stream the slot was taken from.
 Queue(c) ==
     /\ disp[c] = "reserved"
     /\ disp' = [disp EXCEPT ![c] = "waiting"] /\ row' = [row EXCEPT ![c] = "open"]
     /\ queue' = IF c \in on THEN Append(queue, <<"call", c>>) ELSE queue
-    /\ UNCHANGED <<sent, on, lost, entry, live, settling, up, work, counted, answers, late, connects>>
+    /\ UNCHANGED <<sent, on, entry, live, settling, up, work, counted, answers, late, connects>>
 
 \* The row was not written, the assignment could not be built, or the stream drains.
 NotSent(c) ==
@@ -126,14 +126,16 @@ NotSent(c) ==
 Superseded(c) ==
     /\ disp[c] = "waiting" /\ c \notin on /\ c \notin sent
     /\ disp' = [disp EXCEPT ![c] = "done"] /\ row' = [row EXCEPT ![c] = "closed"]
-    /\ sent' = sent \ {c} /\ lost' = lost \ {c}
+    /\ sent' = sent \ {c}
     /\ UNCHANGED <<on, entry, live, settling, queue, up, work, counted, answers, late, connects>>
 
-\* No answer within the grace after the stream was lost.
+\* No answer within the grace after the stream was replaced or lost, and the worker is not back with the
+\* call: runsCall.
 GraceEnds(c) ==
-    /\ disp[c] = "waiting" /\ c \in lost /\ c \in sent
+    /\ disp[c] = "waiting" /\ c \notin on /\ c \in sent
+    /\ ~(live # "none" /\ c \in entry.reported)
     /\ disp' = [disp EXCEPT ![c] = "done"] /\ row' = [row EXCEPT ![c] = "closed"]
-    /\ sent' = sent \ {c} /\ lost' = lost \ {c}
+    /\ sent' = sent \ {c}
     /\ UNCHANGED <<on, entry, live, settling, queue, up, work, counted, answers, late, connects>>
 
 TakeAnswer(c) ==
@@ -146,19 +148,19 @@ TakeAnswer(c) ==
 StopWaiting(c) ==
     /\ disp[c] = "waiting"
     /\ disp' = [disp EXCEPT ![c] = "closing"]
-    /\ UNCHANGED <<row, sent, on, lost, entry, live, settling, queue, up, work, counted, answers, late, connects>>
+    /\ UNCHANGED <<row, sent, on, entry, live, settling, queue, up, work, counted, answers, late, connects>>
 
 CloseTask(c) ==
     /\ disp[c] = "closing"
     /\ disp' = [disp EXCEPT ![c] = "closed"]
     /\ row' = [row EXCEPT ![c] = IF @ = "open" THEN "closed" ELSE @]
-    /\ UNCHANGED <<sent, on, lost, entry, live, settling, queue, up, work, counted, answers, late, connects>>
+    /\ UNCHANGED <<sent, on, entry, live, settling, queue, up, work, counted, answers, late, connects>>
 
 SendCancel(c) ==
     /\ disp[c] = "closed"
     /\ disp' = [disp EXCEPT ![c] = "told"]
     /\ queue' = IF live = "none" THEN queue ELSE Append(queue, <<"cancel", c>>)
-    /\ UNCHANGED <<row, sent, on, lost, entry, live, settling, up, work, counted, answers, late, connects>>
+    /\ UNCHANGED <<row, sent, on, entry, live, settling, up, work, counted, answers, late, connects>>
 
 EndDispatch(c) ==
     /\ disp[c] = "told"
@@ -188,7 +190,7 @@ Deliver ==
                /\ IF up THEN /\ \E s \in ToldToStop(c) : work' = [work EXCEPT ![c] = s]
                              /\ counted' = counted \ {c}
                   ELSE UNCHANGED <<work, counted>>
-    /\ UNCHANGED <<disp, row, on, lost, entry, live, settling, up, answers, late, connects>>
+    /\ UNCHANGED <<disp, row, on, entry, live, settling, up, answers, late, connects>>
 
 \* A call ends with an answer. One that was stopped may end without.
 Finish(c) ==
@@ -197,7 +199,7 @@ Finish(c) ==
           /\ answers' = IF up THEN answers \cup {c} ELSE answers
        \/ /\ work[c] = "stopping" /\ c \notin counted
           /\ work' = [work EXCEPT ![c] = "gone"] /\ UNCHANGED answers
-    /\ UNCHANGED <<disp, row, sent, on, lost, entry, live, settling, queue, up, counted, late, connects>>
+    /\ UNCHANGED <<disp, row, sent, on, entry, live, settling, queue, up, counted, late, connects>>
 
 \* SendAfterHandoff gives the answer to the dispatch that waits. Any other is
 \* stored or dropped by settleUnawaitedResult.
@@ -207,19 +209,19 @@ StoreAnswer(c) ==
     /\ IF disp[c] = "waiting" /\ row[c] = "open"
        THEN disp' = [disp EXCEPT ![c] = "got"] /\ UNCHANGED late
        ELSE late' = late \cup {c} /\ UNCHANGED disp
-    /\ UNCHANGED <<sent, on, lost, entry, live, settling, queue, up, work, counted, connects>>
+    /\ UNCHANGED <<sent, on, entry, live, settling, queue, up, work, counted, connects>>
 
 \* answered: by the name of the worker, so on the stream it has by now.
 CreditLate(c) ==
     /\ c \in late /\ late' = late \ {c}
     /\ entry' = IF live = "none" \/ ~LateAnswers THEN entry ELSE Answered(entry, c)
-    /\ UNCHANGED <<disp, row, sent, on, lost, live, settling, queue, up, work, counted, answers, connects>>
+    /\ UNCHANGED <<disp, row, sent, on, live, settling, queue, up, work, counted, answers, connects>>
 
 \* The worker loses the stream and the server has not seen it yet.
 Break ==
     /\ up /\ connects < MaxConnects
     /\ up' = FALSE
-    /\ UNCHANGED <<disp, row, sent, on, lost, entry, live, settling, queue, work, counted, answers, late, connects>>
+    /\ UNCHANGED <<disp, row, sent, on, entry, live, settling, queue, work, counted, answers, late, connects>>
 
 \* cleanupRegistration: the open calls go back to the queue and their dispatches return.
 StreamEnds ==
@@ -227,14 +229,14 @@ StreamEnds ==
     /\ live' = "none" /\ entry' = NoEntry /\ on' = {} /\ queue' = <<>>
     /\ row' = [c \in Calls |-> IF row[c] = "open" THEN "closed" ELSE row[c]]
     /\ disp' = [c \in Calls |-> IF disp[c] = "waiting" THEN "done" ELSE disp[c]]
-    /\ sent' = {c \in sent : disp[c] # "waiting"} /\ lost' = {c \in lost : disp[c] # "waiting"}
+    /\ sent' = {c \in sent : disp[c] # "waiting"}
     /\ UNCHANGED <<settling, up, work, counted, answers, late, connects>>
 
 \* releaseLostStream: an answer could not be stored, so the calls stay open.
 StreamLost ==
     /\ live # "none"
     /\ live' = "none" /\ entry' = NoEntry /\ queue' = <<>> /\ up' = FALSE /\ settling' = {}
-    /\ lost' = lost \cup on /\ on' = {}
+    /\ on' = {}
     /\ connects < MaxConnects
     /\ UNCHANGED <<disp, row, sent, work, counted, answers, late, connects>>
 
@@ -249,7 +251,7 @@ Connect ==
        IN /\ counted' = has /\ settling' = named
           /\ entry' = [avail |-> Slots - taken, carried |-> taken, reported |-> named, canceled |-> {}]
     /\ live' = "registered" /\ on' = {} /\ queue' = <<>>
-    /\ UNCHANGED <<disp, row, sent, lost, work, answers, late>>
+    /\ UNCHANGED <<disp, row, sent, work, answers, late>>
 
 \* reconcileInFlightTasks: the answers the registration reports. They hold no slot.
 Reconcile ==
@@ -257,13 +259,14 @@ Reconcile ==
     /\ LET reports == {c \in Calls : work[c] = "finished" /\ row[c] = "open"}
        IN /\ row' = [c \in Calls |-> IF c \in reports THEN "closed" ELSE row[c]]
           /\ disp' = [c \in Calls |-> IF c \in reports /\ disp[c] = "waiting" THEN "got" ELSE disp[c]]
-    /\ UNCHANGED <<sent, on, lost, entry, settling, queue, up, work, counted, answers, late, connects>>
+    /\ UNCHANGED <<sent, on, entry, settling, queue, up, work, counted, answers, late, connects>>
 
-\* settleEarlierTasks: the named calls that are not open any more.
+\* settleEarlierTasks: the named calls that are not open any more. When it fails the stream goes on, and
+\* nobody stops them.
 Settle ==
     /\ live = "reconciled" /\ live' = "settled"
-    /\ settling' = {c \in settling : row[c] # "open"}
-    /\ UNCHANGED <<disp, row, sent, on, lost, entry, queue, up, work, counted, answers, late, connects>>
+    /\ settling' \in {{c \in settling : row[c] # "open"}} \cup (IF SettleFails THEN {{}} ELSE {})
+    /\ UNCHANGED <<disp, row, sent, on, entry, queue, up, work, counted, answers, late, connects>>
 
 \* stopClosedCalls: each slot comes back and the worker is told, before the send loop starts.
 Drop(c) ==
@@ -273,11 +276,11 @@ Drop(c) ==
     /\ IF up THEN /\ \E s \in ToldToStop(c) : work' = [work EXCEPT ![c] = s]
                   /\ counted' = counted \ {c}
        ELSE UNCHANGED <<work, counted>>
-    /\ UNCHANGED <<disp, row, sent, on, lost, live, queue, up, answers, late, connects>>
+    /\ UNCHANGED <<disp, row, sent, on, live, queue, up, answers, late, connects>>
 
 StartLoops ==
     /\ live = "settled" /\ settling = {} /\ live' = "live"
-    /\ UNCHANGED <<disp, row, sent, on, lost, entry, settling, queue, up, work, counted, answers, late, connects>>
+    /\ UNCHANGED <<disp, row, sent, on, entry, settling, queue, up, work, counted, answers, late, connects>>
 
 -------------------------------------------------------------------------------
 Next ==
@@ -293,7 +296,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ disp \in [Calls -> DispStates] /\ work \in [Calls -> WorkStates]
     /\ row \in [Calls -> {"none", "open", "closed"}]
-    /\ {sent, on, lost, settling, counted, answers, late} \subseteq SUBSET Calls
+    /\ {sent, on, settling, counted, answers, late} \subseteq SUBSET Calls
     /\ entry.reported \subseteq Calls /\ entry.canceled \subseteq Calls
     /\ live \in {"none", "registered", "reconciled", "settled", "live"}
 
