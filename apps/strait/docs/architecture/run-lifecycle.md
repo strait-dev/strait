@@ -168,7 +168,7 @@ before and what it writes now.
 
 | Table | Before | Now | What was dropped and why |
 |---|---|---|---|
-| `runs` | a claim non-HOT, an entry in every index of the table that holds the run | HOT, page filled to 50 percent | Nothing was dropped. The eight indexes that named `state` name `index_state`, which a claim does not change. A completion still writes its entries. |
+| `runs` | a claim non-HOT, an entry in every index of the table that holds the run | HOT, page filled to 50 percent | Nothing was dropped. The eight indexes that named `state` name `index_state`, which a claim does not change. A completion still writes its entries. A plain run writes about 5 fewer index entries and 400 fewer bytes of WAL. |
 | `run_attempts` | close of an attempt non-HOT, an entry in each of its 2 live indexes | HOT | `idx_run_attempts_open` had no reader (every reader reaches an open attempt through the unique key on run and attempt number) and its predicate named `outcome`. |
 | `record_entries` | an entry in 7 indexes | 6 | `record_entries_project_kind_seq`: no query filters the Record by kind. |
 | `project_rate_limits` | a take from a bucket non-HOT | HOT, page filled to 50 percent | `idx_project_rate_limits_updated_at_desc`: its one reader is the gauge sampler, which reads a table of one row per project every 15 seconds and now sorts them. |
