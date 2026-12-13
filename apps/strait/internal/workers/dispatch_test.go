@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -922,6 +923,44 @@ func TestWorkerDispatch_BuildAssignmentErrorMarksTaskFailed_WRK158(t *testing.T)
 
 // TestWorkerDispatch_ContextCancelWhileWaiting verifies cancellation while waiting for TaskResult
 // sends a CancelTask and restores the slot.
+func TestWorkerDispatch_TakesTheAnswerThatIsStoredWhenItEnds(t *testing.T) {
+	t.Parallel()
+	registry := NewConnectionRegistry()
+	sendCh := make(chan *workerv1.ServerMessage, 2)
+	registerDispatchTestWorker(t, registry, sendCh)
+	queries := newFakeWorkerDispatchQueries()
+	d := &WorkerDispatcher{
+		jwtSigningKey: "test-jwt-key", registry: registry, queries: queries, resultChannels: NewResultChannelRegistry(),
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	var answered conc.WaitGroup
+	defer answered.Wait()
+	answered.Go(func() {
+		task := (<-sendCh).GetTaskAssignment()
+		_, err := d.resultChannels.SendAfterHandoff("run-1", "proj-a", "w1", &workerv1.TaskResult{
+			RunId: "run-1", AssignmentId: task.GetAssignmentId(), Attempt: task.GetAttempt(), Status: "success", OutputJson: []byte(`{"ok":true}`),
+		}, func() (bool, error) {
+			// The engine stops while the answer is on its way into the database.
+			stop()
+			time.Sleep(50 * time.Millisecond)
+			return true, nil
+		})
+		assert.NoError(t, err)
+	})
+
+	result, err := d.WorkerDispatch(ctx,
+		&domain.JobRun{ID: "run-1", ProjectID: "proj-a", JobID: "job-1", Attempt: 1},
+		&domain.Job{ID: "job-1", Queue: "q", Slug: "my-job"},
+	)
+
+	require.NoError(t, err, "WRK-254: the work is done, so its answer is the result")
+	assert.JSONEq(t, `{"ok":true}`, string(result.Output))
+	assert.Empty(t, queries.snapshotStatusUpdates(), "the task is not closed as failed")
+	assert.Empty(t, sendCh, "the worker is not told to stop")
+	assert.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
+}
+
 func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
 	t.Parallel()
 	registry := NewConnectionRegistry()

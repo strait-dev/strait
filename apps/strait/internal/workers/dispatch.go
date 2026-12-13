@@ -436,7 +436,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 
 	// Wait for the TaskResult, a replaced stream, or context cancellation.
 	defer handoff.forget(task.ID)
-	replaced, draining := handoff.replacedCh(), handoff.drainingCh()
+	replaced, draining, ended := handoff.replacedCh(), handoff.drainingCh(), ctx.Done()
 	grace := d.lostStreamGrace
 	if grace <= 0 {
 		grace = defaultLostStreamGrace
@@ -507,7 +507,14 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			trace.Result = "result_received"
 			return taskResult(task.ID, result), nil
 
-		case <-ctx.Done():
+		case <-ended:
+			// No answer can be handed over after this, and one that is being stored is waited for. The work
+			// of an answer that is there is done, and dropping it would have it done again.
+			d.resultChannels.DeregisterAssignment(run.ID, task.ID)
+			if len(resultCh) > 0 {
+				ended = nil
+				continue
+			}
 			// The task closes first so a result the worker still sends is rejected
 			// as unassigned. A cancel that cannot be queued closes the stream, so
 			// the worker reconnects and reconciles instead of running a canceled
