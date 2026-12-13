@@ -577,18 +577,25 @@ type GatewayCancel struct {
 	ProjectID string
 }
 
-// ListGatewayCancels returns the cancels a gateway has not passed on, oldest first.
-func (q *Queries) ListGatewayCancels(ctx context.Context, system SystemScope, gatewayID string, limit int) ([]GatewayCancel, error) {
+// ListGatewayCancels returns the cancels a gateway has not passed on, oldest first, without those of the
+// workers in full, which cannot be told now.
+func (q *Queries) ListGatewayCancels(ctx context.Context, system SystemScope, gatewayID string, full []ActiveWorkerRef, limit int) ([]GatewayCancel, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListGatewayCancels")
 	defer span.End()
 
 	if err := bindSystemScope(system); err != nil {
 		return nil, fmt.Errorf("list gateway cancels: %w", err)
 	}
+	workerIDs, projectIDs := make([]string, len(full)), make([]string, len(full))
+	for i, w := range full {
+		workerIDs[i], projectIDs[i] = w.WorkerID, w.ProjectID
+	}
 	rows, err := q.db.Query(ctx, `
-		SELECT id::text, worker_id, run_id::text, project_id::text FROM worker_tasks
-		WHERE gateway_id = $1 AND engine_id IS NOT NULL AND cancel_requested_at IS NOT NULL
-		ORDER BY cancel_requested_at LIMIT $2`, gatewayID, limit)
+		SELECT t.id::text, t.worker_id, t.run_id::text, t.project_id::text FROM worker_tasks t
+		WHERE t.gateway_id = $1 AND t.engine_id IS NOT NULL AND t.cancel_requested_at IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS busy(worker_id, project_id)
+		                  WHERE busy.worker_id = t.worker_id AND busy.project_id = t.project_id)
+		ORDER BY t.cancel_requested_at LIMIT $2`, gatewayID, limit, workerIDs, projectIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list gateway cancels: %w", err)
 	}

@@ -227,7 +227,7 @@ func (g *gateway) pass(ctx context.Context) {
 			g.answer(ctx, task)
 		}
 	}
-	cancels, err := q.ListGatewayCancels(ctx, taskRoutingScope, g.id, 10)
+	cancels, err := q.ListGatewayCancels(ctx, taskRoutingScope, g.id, nil, 10)
 	if err != nil {
 		return
 	}
@@ -721,10 +721,24 @@ func TestGatewaySweepsLeaveRoutedTasks(t *testing.T) {
 		assert.Equal(t, int64(2), lost.Tasks)
 		assert.Empty(t, lost.RequeuedRunIDs, "the reaper has moved the runs")
 		assert.Zero(t, open())
-		cancels, err := r.q.ListGatewayCancels(ctx, taskRoutingScope, "g1", 10)
+		cancels, err := r.q.ListGatewayCancels(ctx, taskRoutingScope, "g1", nil, 10)
 		require.NoError(t, err)
 		require.Len(t, cancels, 1, "a worker that may still run the task is told to stop, and one that never got it is not")
 		assert.Equal(t, sent.ID, cancels[0].RunID)
+
+		ref := store.ActiveWorkerRef{WorkerID: cancels[0].WorkerID, ProjectID: r.projectID}
+		for name, c := range map[string]struct {
+			full []store.ActiveWorkerRef
+			want int
+		}{
+			"the worker itself":             {full: []store.ActiveWorkerRef{{WorkerID: "x", ProjectID: r.projectID}, ref}, want: 0},
+			"its name in another project":   {full: []store.ActiveWorkerRef{{WorkerID: ref.WorkerID, ProjectID: uuid.NewString()}}, want: 1},
+			"another worker of the project": {full: []store.ActiveWorkerRef{{WorkerID: "x", ProjectID: r.projectID}}, want: 1},
+		} {
+			cancels, err := r.q.ListGatewayCancels(ctx, taskRoutingScope, "g1", c.full, 10)
+			require.NoError(t, err)
+			assert.Len(t, cancels, c.want, "WRK-255: without %s", name)
+		}
 	})
 
 	t.Run("WRK-067 the lost task of an earlier attempt is closed and leaves the run alone", func(t *testing.T) {

@@ -3,6 +3,8 @@ package workers
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -73,9 +75,16 @@ func (s *scriptedDeliveries) ListClaimedGatewayTasks(context.Context, store.Syst
 	return s.claimed, nil
 }
 
-func (s *scriptedDeliveries) ListGatewayCancels(context.Context, store.SystemScope, string, int) ([]store.GatewayCancel, error) {
+func (s *scriptedDeliveries) ListGatewayCancels(_ context.Context, _ store.SystemScope, _ string, full []store.ActiveWorkerRef, limit int) ([]store.GatewayCancel, error) {
 	s.lists++
-	return s.cancels, nil
+	var cancels []store.GatewayCancel
+	for _, c := range s.cancels {
+		if len(cancels) < limit && !slices.Contains(s.finished, c.TaskID) &&
+			!slices.Contains(full, store.ActiveWorkerRef{WorkerID: c.WorkerID, ProjectID: c.ProjectID}) {
+			cancels = append(cancels, c)
+		}
+	}
+	return cancels, nil
 }
 
 func (s *scriptedDeliveries) FinishGatewayCancels(_ context.Context, _ store.SystemScope, _ string, ids []string) error {
@@ -184,6 +193,35 @@ func TestDeliveryFailures(t *testing.T) {
 		s.cancels = s.cancels[:1]
 		d.pass(t.Context(), true)
 		assert.Equal(t, []string{"left", "full"}, s.finished)
+	})
+
+	t.Run("WRK-255 the cancels of a worker whose queue is full do not hold up those of others", func(t *testing.T) {
+		t.Parallel()
+		s := &scriptedDeliveries{}
+		for i := range 3 * deliveryBatch {
+			s.cancels = append(s.cancels, store.GatewayCancel{TaskID: fmt.Sprint("full", i), RunID: "r", WorkerID: "w1", ProjectID: taskProject})
+		}
+		s.cancels = append(s.cancels, store.GatewayCancel{TaskID: "other", RunID: "r", WorkerID: "gone", ProjectID: taskProject})
+		d, stream, _ := newScriptedDelivery(t, s, 1, 1)
+		d.registry.workers[workerRegistryKey(taskProject, "w1")].SendCh <- &workerv1.ServerMessage{}
+		d.pass(t.Context(), true)
+		assert.Equal(t, []string{"other"}, s.finished)
+		assert.Equal(t, 2, s.lists)
+		<-stream.sent
+		d.pass(t.Context(), true)
+		assert.Equal(t, []string{"other", "full0"}, s.finished, "the one the queue has room for")
+	})
+
+	t.Run("WRK-255 a pass that cannot finish its cancels ends", func(t *testing.T) {
+		t.Parallel()
+		s := &scriptedDeliveries{finishErr: errors.New("timeout")}
+		for i := range 2 * deliveryBatch {
+			s.cancels = append(s.cancels, store.GatewayCancel{TaskID: fmt.Sprint("c", i), RunID: "r", WorkerID: "w1", ProjectID: taskProject})
+		}
+		d, stream, _ := newScriptedDelivery(t, s, 1, 1)
+		d.pass(t.Context(), true)
+		assert.Equal(t, 1, s.lists)
+		assert.Len(t, stream.sent, 1)
 	})
 
 	t.Run("WRK-124 a wake that found tasks leaves the cancels to the poll", func(t *testing.T) {

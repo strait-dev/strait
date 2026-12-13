@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,7 +40,7 @@ type deliveryStore interface {
 	DeclineUnclaimedGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string) ([]string, error)
 	MarkGatewayDraining(ctx context.Context, system store.SystemScope, gatewayID string) error
 	ListClaimedGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string) ([]store.ClaimedTask, error)
-	ListGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, limit int) ([]store.GatewayCancel, error)
+	ListGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, full []store.ActiveWorkerRef, limit int) ([]store.GatewayCancel, error)
 	FinishGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, taskIDs []string) error
 	RecordWorkerAnswer(ctx context.Context, answer store.WorkerAnswer) (store.WorkerTaskReceipt, error)
 }
@@ -235,40 +237,68 @@ func (d *delivery) refuse(ctx context.Context, task *store.GatewayTask, cause er
 }
 
 // passOnCancels tells workers which tasks to stop. A worker whose queue is full is told at a later
-// pass, and one that is not connected needs no telling.
+// pass, and one that is not connected needs no telling. The cancels that have to wait would fill every
+// page of the oldest ones, so the pass reads on without the workers it could not tell.
 func (d *delivery) passOnCancels(ctx context.Context) {
+	var full []store.ActiveWorkerRef
+	for {
+		blocked, more := d.passOnCancelPage(ctx, full)
+		if len(blocked) == 0 || !more {
+			return
+		}
+		full = append(full, blocked...)
+	}
+}
+
+// passOnCancelPage passes on the oldest cancels of the workers that are not in full. It returns the
+// workers it could not tell, and whether there may be more cancels.
+func (d *delivery) passOnCancelPage(ctx context.Context, full []store.ActiveWorkerRef) (blocked []store.ActiveWorkerRef, more bool) {
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
-	cancels, err := d.store.ListGatewayCancels(ctx, taskRoutingScope, d.gatewayID, deliveryBatch)
+	cancels, err := d.store.ListGatewayCancels(ctx, taskRoutingScope, d.gatewayID, full, deliveryBatch)
 	if err != nil {
 		d.failed(ctx, "list cancels", err)
-		return
+		return nil, false
 	}
 	if len(cancels) == 0 {
-		clear(d.told)
-		return
+		if len(full) == 0 {
+			clear(d.told)
+		}
+		return nil, false
 	}
 	var finished []string
+	waiting := map[store.ActiveWorkerRef]struct{}{}
 	for _, c := range cancels {
 		if _, told := d.told[c.TaskID]; !told {
 			err := d.registry.cancel(c.ProjectID, c.WorkerID, c.TaskID, cancelMessage(c.RunID, c.TaskID, cancelReasonStopped))
 			if errors.Is(err, errSendQueueFull) {
+				waiting[store.ActiveWorkerRef{WorkerID: c.WorkerID, ProjectID: c.ProjectID}] = struct{}{}
 				continue
 			}
 			d.told[c.TaskID] = struct{}{}
 		}
 		finished = append(finished, c.TaskID)
 	}
-	if len(finished) == 0 {
-		return
+	if !d.finishCancels(ctx, finished) {
+		return nil, false
 	}
-	if err := d.store.FinishGatewayCancels(ctx, taskRoutingScope, d.gatewayID, finished); err != nil {
+	return slices.Collect(maps.Keys(waiting)), len(cancels) == deliveryBatch
+}
+
+// finishCancels records that the workers of these tasks were told. It reports false when that failed,
+// and then a later pass finds the rows again.
+func (d *delivery) finishCancels(ctx context.Context, taskIDs []string) bool {
+	if len(taskIDs) == 0 {
+		return true
+	}
+	if err := d.store.FinishGatewayCancels(ctx, taskRoutingScope, d.gatewayID, taskIDs); err != nil {
 		d.failed(ctx, "finish cancels", err)
-		return
+		return false
 	}
-	for _, id := range finished {
+	for _, id := range taskIDs {
 		delete(d.told, id)
 	}
+	return true
 }
 
 // declineOrphans gives back the tasks of a claim whose answer was lost, and those whose decline
