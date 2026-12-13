@@ -254,8 +254,8 @@ A stored due time after which the engine wakes a run: a scheduled run's `schedul
 failed attempt's retry. Timers are rows, not in-memory state, so they survive restarts.
 _Avoid_: Cron (that is a schedule), sleep (for the stored row)
 _In code today_: scheduled runs and due retries are released by the delayed poller
-(`scheduler.DelayedPoller`, every worker runs one) against the database's `NOW()`; a retry is
-`runs.next_retry_at`, which the failing engine process stamps from its own clock. Waits and
+(`scheduler.DelayedPoller`, one leader among the engine processes) against the database's `NOW()`; a retry is
+`runs.next_retry_at`, the database's `NOW()` plus the delay. Waits and
 timeouts (sleep, event wait, approval, run timeout, pipeline timeout) are rows of the `timers`
 table, fired by one leader (`workflow.TimerDriver`).
 

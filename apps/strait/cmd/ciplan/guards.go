@@ -37,6 +37,7 @@ var sourceGuards = []guard{
 		"TestEveryAuditActionConstHasCallSite_REC011", "TestSecurityCIGates", "TestSecurityFindingRegistry",
 		"TestSecurityPentestMapping",
 	}},
+	{dir: "internal/worker", tests: []string{"TestDUR095_DueTimesDoNotComeFromTheProcessClock"}},
 	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent_PROTO043", "TestProtocolMessages"}},
 	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures"}},
 	{dir: "internal/config", tests: []string{
