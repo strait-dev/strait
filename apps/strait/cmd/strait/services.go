@@ -318,6 +318,7 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 			PatientCallTimeout: cfg.RedisReadTimeout,
 			Failures:           cfg.RedisBreakerFailures,
 			Cooldown:           cfg.RedisBreakerCooldown,
+			Connections:        rdb.Options().PoolSize,
 		}))
 		pub := pubsub.NewRedisPublisher(rdb)
 		return pub, rdb, nil

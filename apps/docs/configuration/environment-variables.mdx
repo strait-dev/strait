@@ -432,7 +432,7 @@ Use these when running connected workers.
 | `DB_WATCHDOG_ENABLED` | `true` | Enable database guardrail monitoring. |
 | `DB_PGBOUNCER_MODE` | `false` | Connect `DATABASE_URL` through a transaction-mode PgBouncer. For `api` mode only: every other mode refuses it, and refuses a pooler port (`6432` or `6543`) in any database URL. Needs `DATABASE_DIRECT_URL`. See [Database Connections](/guides/deployment#database-connections). The pool sends no timeouts in the startup message and issues no session `SET`, because the pooler drops the first and shares each server connection between clients. Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the database role with `ALTER ROLE ... SET`; startup logs a warning when a pooled connection does not carry the configured values. Without `DB_PGBOUNCER_PREPARED_STATEMENTS`, PostgreSQL parses each statement every time. |
 | `DB_PGBOUNCER_PREPARED_STATEMENTS` | `false` | Keep pgx prepared statement caching on when PgBouncer 1.21 or newer has `max_prepared_statements` configured. Use this with `DB_PGBOUNCER_MODE=true`. |
-| `REDIS_POOL_SIZE` | `30` | Maximum Redis connections per Strait process. |
+| `REDIS_POOL_SIZE` | `30` | Maximum Redis connections per Strait process. One of them is kept for the limits of worker streams. A command that finds no free connection waits for one, for as long as its own deadline at most, and the deadline begins once it has one. |
 | `REDIS_MIN_IDLE_CONNS` | `5` | Minimum warm Redis connections per Strait process. |
 | `REDIS_READ_TIMEOUT` | `3s` | Redis read timeout. Also the deadline of the failed-authentication lockout, cache invalidation, and revocation signals. |
 | `REDIS_WRITE_TIMEOUT` | `3s` | Redis write timeout. |

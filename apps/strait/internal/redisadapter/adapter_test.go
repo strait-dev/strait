@@ -8,6 +8,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -369,4 +370,140 @@ func TestEVT353_BackgroundPublishHasItsOwnBreaker(t *testing.T) {
 	assert.Equal(t, redisadapter.StateOpen, f.adapter.State(redisadapter.BackgroundPublish))
 	assert.Equal(t, redisadapter.StateClosed, f.adapter.State(redisadapter.SensitiveRateLimit))
 	assert.Equal(t, redisadapter.StateClosed, f.adapter.State(redisadapter.AuthLockout))
+}
+
+// poolFixture is a client with a small pool whose calls the test holds at the point where they go to
+// Redis. The adapter knows the size of the pool.
+type poolFixture struct {
+	*fixture
+
+	entered chan struct{}
+	leave   chan struct{}
+}
+
+type holdKey struct{}
+
+func (f *poolFixture) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (f *poolFixture) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if ctx.Value(holdKey{}) != nil {
+			// The handshake of a new connection comes through here too, after the call left.
+			select {
+			case f.entered <- struct{}{}:
+				<-f.leave
+			case <-f.leave:
+			}
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (f *poolFixture) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+const pooled = 3
+
+func newPoolFixture(t *testing.T, cfg redisadapter.Config) *poolFixture {
+	t.Helper()
+	cfg.Connections = pooled
+	f := &poolFixture{fixture: newFixtureWith(t, cfg), entered: make(chan struct{}), leave: make(chan struct{})}
+	f.client.AddHook(f)
+	return f
+}
+
+// fill takes every connection that is not kept and returns what gives them back.
+func (f *poolFixture) fill(t *testing.T) (free func()) {
+	t.Helper()
+	var held conc.WaitGroup
+	for range pooled - 1 {
+		held.Go(func() { _, _ = f.get(context.WithValue(t.Context(), holdKey{}, true), redisadapter.CacheInvalidate) })
+		<-f.entered
+	}
+	return func() {
+		close(f.leave)
+		held.Wait()
+	}
+}
+
+func TestREST490_AWaitForAConnectionIsNoFailureOfRedis(t *testing.T) {
+	t.Parallel()
+
+	t.Run("REST-490 calls that find no free connection in time are not sent and leave the breaker closed", func(t *testing.T) {
+		t.Parallel()
+		f := newPoolFixture(t, redisadapter.Config{
+			CallTimeout: callTimeout, GuardedCallTimeout: unhurried, PatientCallTimeout: unhurried, Failures: failures, Cooldown: time.Hour,
+		})
+		free := f.fill(t)
+		before := f.sent.count.Load()
+
+		for range 2 * failures {
+			_, err := f.get(t.Context(), redisadapter.RateLimit)
+			require.ErrorIs(t, err, redisadapter.ErrBusy)
+		}
+		_, err := f.client.Pipelined(redisadapter.With(t.Context(), redisadapter.RateLimit), func(p redis.Pipeliner) error {
+			p.Get(t.Context(), "k")
+			return nil
+		})
+		require.ErrorIs(t, err, redisadapter.ErrBusy)
+
+		assert.Equal(t, before, f.sent.count.Load(), "a call without a connection was sent")
+		assert.Equal(t, redisadapter.StateClosed, f.adapter.State(redisadapter.RateLimit))
+		free()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			_, err := f.get(t.Context(), redisadapter.RateLimit)
+			assert.NoError(c, err)
+		}, 2*time.Second, time.Millisecond)
+	})
+
+	t.Run("REST-490 the deadline of a call begins once it has a connection", func(t *testing.T) {
+		t.Parallel()
+		const deadline = 2 * time.Second
+		f := newPoolFixture(t, redisadapter.Config{
+			CallTimeout: unhurried, GuardedCallTimeout: deadline, PatientCallTimeout: unhurried, Failures: failures, Cooldown: time.Hour,
+		})
+		free := f.fill(t)
+		var waiting conc.WaitGroup
+		waiting.Go(func() {
+			_, err := f.get(t.Context(), redisadapter.SensitiveRateLimit)
+			assert.NoError(t, err)
+		})
+		time.Sleep(deadline / 4)
+		free()
+		waiting.Wait()
+		assert.Greater(t, f.sent.timeLeft(), deadline*4/5, "the wait was taken off the deadline")
+	})
+
+	t.Run("REST-490 a caller that gives up while it waits is told so", func(t *testing.T) {
+		t.Parallel()
+		f := newPoolFixture(t, redisadapter.Config{
+			CallTimeout: unhurried, GuardedCallTimeout: unhurried, PatientCallTimeout: unhurried, Failures: failures, Cooldown: time.Hour,
+		})
+		free := f.fill(t)
+		defer free()
+		ctx, cancel := context.WithTimeout(t.Context(), callTimeout)
+		defer cancel()
+		_, err := f.get(ctx, redisadapter.RateLimit)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, redisadapter.ErrBusy)
+	})
+}
+
+// TestREST491_WorkerStreamsHaveAConnectionKept covers a process whose other calls use every
+// connection: a worker that connects must not be refused for that.
+func TestREST491_WorkerStreamsHaveAConnectionKept(t *testing.T) {
+	t.Parallel()
+	f := newPoolFixture(t, redisadapter.Config{
+		CallTimeout: callTimeout, GuardedCallTimeout: guardedTimeout, PatientCallTimeout: unhurried, Failures: failures, Cooldown: time.Hour,
+	})
+	free := f.fill(t)
+	defer free()
+
+	for range 2 * pooled {
+		_, err := f.get(t.Context(), redisadapter.ConnectionLimit)
+		require.NoError(t, err)
+	}
+	_, err := f.get(t.Context(), redisadapter.SensitiveRateLimit)
+	require.ErrorIs(t, err, redisadapter.ErrBusy)
 }

@@ -13,6 +13,7 @@ import (
 const (
 	reasonRejected = "rejected"
 	reasonFailed   = "failed"
+	reasonBusy     = "busy"
 )
 
 var (
@@ -47,6 +48,7 @@ func recordBreakerState(c class, state string) {
 type unansweredLabels struct {
 	rejected metric.AddOption
 	failed   metric.AddOption
+	busy     metric.AddOption
 }
 
 func labelled(use Use) Use {
@@ -57,15 +59,18 @@ func labelled(use Use) Use {
 			attribute.String("reason", reason),
 		))
 	}
-	use.labels = &unansweredLabels{rejected: label(reasonRejected), failed: label(reasonFailed)}
+	use.labels = &unansweredLabels{rejected: label(reasonRejected), failed: label(reasonFailed), busy: label(reasonBusy)}
 	return use
 }
 
 func recordUnavailable(ctx context.Context, use Use, reason string) {
 	initMetrics()
 	label := use.labels.failed
-	if reason == reasonRejected {
+	switch reason {
+	case reasonRejected:
 		label = use.labels.rejected
+	case reasonBusy:
+		label = use.labels.busy
 	}
 	unavailable.Add(ctx, 1, label) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }
