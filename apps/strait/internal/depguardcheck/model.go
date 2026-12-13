@@ -141,7 +141,6 @@ func Units() []Unit {
 	return units
 }
 
-//nolint:gocognit // builds the rules from one table and its exceptions
 func moduleUnits() []Unit {
 	table := Table()
 	var units []Unit
