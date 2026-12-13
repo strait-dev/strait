@@ -114,11 +114,17 @@ jobs:
               # leads to: the go-changed job would miss them.
               "guards=cd apps/strait && go run ./cmd/ciplan guards"
               "buf=cd apps/strait && go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint"
-              # The committed protocol code is what the .proto files generate.
+              # PROTO-043: the committed protocol code is what the .proto files generate.
               "buf-generate=cd apps/strait
                 out=\"\$(mktemp -d)\"
                 go run github.com/bufbuild/buf/cmd/buf@v1.76.0 generate -o \"\$out\" &&
                   diff -r -x README.md -x .gitkeep \"\$out/internal/workers/proto\" internal/workers/proto"
+              # The .proto files keep the released protocol, and buf refuses each
+              # kind of change that would break it. The tests skip without buf.
+              "buf-breaking=cd apps/strait
+                GOBIN=$RUNNER_TEMP/buf go install github.com/bufbuild/buf/cmd/buf@v1.76.0
+                \"$RUNNER_TEMP/buf/buf\" breaking --against testdata/protocol/baseline.binpb
+                PATH=$RUNNER_TEMP/buf:\$PATH go test -count=1 -run '^TestProtocolBreakingChanges\$' ./internal/workers/protocol/"
               # The load framework's own tests build only with the tag. Those
               # skipped here drive a running server.
               "load-framework=cd apps/strait && go test -count=1 -timeout=10m -tags=loadtest -skip '^(TestQuickValidation|TestThroughputCeiling|TestConcurrencyCeiling|TestProductionSimulation|TestBreakingPoint|TestEndurance|TestEnduranceWeekend|TestErrorScenarios|TestChaosScenarios|TestChaosAll|TestProductionValidation)\$' ./internal/loadtest/..."

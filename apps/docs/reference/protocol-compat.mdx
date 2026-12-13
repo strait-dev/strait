@@ -1,0 +1,46 @@
+---
+title: "Protocol Compatibility"
+description: "Which worker protocol versions Strait accepts, and which SDK releases speak them."
+icon: "git-compare"
+---
+
+The worker protocol has its own version, written as `major.minor`. A worker states it once, in the `protocol_version` field of its registration.
+
+## The Support Rule
+
+Strait supports two versions: the current one and the release before it.
+
+| Worker's version | Answer |
+|---|---|
+| Current | Accepted. |
+| The release before it | Accepted, with a notice to upgrade. |
+| Anything older | Refused with `ERROR_CODE_UPGRADE_REQUIRED`. |
+| Newer than the server | Refused with `ERROR_CODE_SERVER_OLDER`. |
+| Missing, or not `major.minor` | Refused with `ERROR_CODE_VERSION_INVALID`. |
+
+This server does not apply the rule yet. Until it does, it accepts every worker, with or without a version.
+
+A new optional field, a new message or a new enum value does not change the version. Removing or changing one does.
+
+## Versions
+
+{/* generated:versions, do not edit: run make proto-release in apps/strait */}
+
+| Protocol version | What a current server does |
+|---|---|
+| `1.0` | Accepts it |
+
+{/* end generated:versions */}
+
+## SDK Releases
+
+{/* generated:sdks, do not edit: run make proto-release in apps/strait */}
+
+No SDK release states a protocol version yet.
+
+{/* end generated:sdks */}
+
+## Related
+
+- [Worker Protocol](/reference/worker-protocol)
+- [SDK Overview](/sdks/overview)

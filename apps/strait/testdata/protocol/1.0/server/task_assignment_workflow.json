@@ -1,0 +1,45 @@
+{
+  "taskAssignment": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "jobSlug": "send-receipt",
+    "queue": "default",
+    "payloadJson": "eyJvcmRlcl9pZCI6Im9yZF8xMjMifQ==",
+    "timeoutMs": "300000",
+    "runTokenJwt": "example-run-token",
+    "hmacSignature": "v1=00",
+    "hmacTimestamp": "1797163200",
+    "metadata": {
+      "source": "api"
+    },
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "attempt": 2,
+    "idempotencyKey": "example-idempotency-key",
+    "claimGeneration": "3",
+    "runKind": "RUN_KIND_WORKFLOW",
+    "savedResults": [
+      {
+        "stepName": "charge",
+        "stepType": "run",
+        "status": "completed",
+        "outputJson": "eyJjaGFyZ2VfaWQiOiJjaF8xIn0="
+      },
+      {
+        "stepName": "notify",
+        "stepType": "run",
+        "status": "failed",
+        "errorMessage": "mailbox full"
+      },
+      {
+        "stepName": "notify",
+        "counter": 1,
+        "stepType": "run",
+        "status": "completed",
+        "outputRef": {
+          "uri": "strait-value://01h455vb4pex5vsknk084sn02q",
+          "sizeBytes": "300000",
+          "sha256": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+        }
+      }
+    ]
+  }
+}

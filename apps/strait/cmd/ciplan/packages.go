@@ -178,6 +178,9 @@ var readers = []struct {
 		func(p string) bool { return oneOf(p, "apps/docs/api-reference/openapi.json") },
 		[]string{"strait/scripts/dump-openapi"},
 	},
+	// The worker protocol: its generated docs tables, its fixtures and the released baseline.
+	{under("apps/docs/reference/"), []string{"strait/cmd/protocompat"}},
+	{under(moduleRoot + "/testdata/protocol/"), []string{"strait/cmd/protocompat", "strait/internal/workers/protocol"}},
 	// The dashboard server's environment is checked against the compose files.
 	{under("apps/app/"), []string{straitPkg}},
 	{under("apps/app/", "packages/"), repositoryScans},

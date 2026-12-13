@@ -171,7 +171,7 @@ itself; check there first.
 | `testutil/` | Test database, factories, assertion helpers |
 
 Outside `internal/`: `cmd/strait/` (entrypoint, wiring, migration runner), `migrations/`
-(embedded SQL), `proto/` (worker-plane protobuf, linted by buf), `schemas/strait.json` (the
+(embedded SQL), `proto/` (the worker protocol, linted by buf), `cmd/protocompat` (the generated parts of its reference pages), `schemas/strait.json` (the
 SDK config schema served at `/schemas/v1/strait.json`), and `monitoring/` (Prometheus rules and
 Grafana dashboards).
 

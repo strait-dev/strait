@@ -5,7 +5,7 @@
 .PHONY: loadtest-concurrency loadtest-endurance loadtest-chaos loadtest-errors
 .PHONY: loadtest-all loadtest-report loadtest-unit loadtest-flush
 .PHONY: loadtest-chaos-stack-up loadtest-chaos-stack-down
-.PHONY: proto
+.PHONY: proto proto-release
 .PHONY: specs
 .PHONY: freshness
 
@@ -13,6 +13,10 @@ DEV_COMPOSE = docker compose -f ../../docker-compose.base.yml -f docker-compose.
 
 proto: ## Regenerate gRPC Go code from .proto sources (requires buf)
 	buf generate
+
+proto-release: proto ## Record the protocol as released: the buf breaking baseline, the fixtures, the docs tables
+	buf build --exclude-source-info -o testdata/protocol/baseline.binpb
+	go run ./cmd/protocompat
 
 build:
 	go build ./...

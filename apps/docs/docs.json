@@ -197,7 +197,13 @@
               },
               {
                 "group": "Reference",
-                "pages": ["architecture", "glossary", "faq"]
+                "pages": [
+                  "architecture",
+                  "reference/worker-protocol",
+                  "reference/protocol-compat",
+                  "glossary",
+                  "faq"
+                ]
               },
               {
                 "group": "Development",

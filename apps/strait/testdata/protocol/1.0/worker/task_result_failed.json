@@ -1,0 +1,12 @@
+{
+  "taskResult": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "status": "failed",
+    "errorMessage": "card declined",
+    "durationMs": "90",
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "attempt": 1,
+    "failureReason": "FAILURE_REASON_NON_RETRYABLE",
+    "claimGeneration": "3"
+  }
+}

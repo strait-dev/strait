@@ -11,8 +11,8 @@ import (
 )
 
 // The committed protocol code is what buf generates from the .proto files. CI
-// runs the same comparison in the static job, where buf is not on the path.
-func TestGeneratedProtocolCodeIsCurrent(t *testing.T) {
+// runs the same comparison in the static job.
+func TestGeneratedProtocolCodeIsCurrent_PROTO043(t *testing.T) {
 	t.Parallel()
 
 	bufPath, err := exec.LookPath("buf")

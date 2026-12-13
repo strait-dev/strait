@@ -85,6 +85,8 @@ func TestEveryReaderNamesATestedPackage(t *testing.T) {
 		"apps/app/Dockerfile":                               append([]string{"strait/cmd/strait"}, scans...),
 		"apps/docs/configuration/environment-variables.mdx": {"strait/internal/config"},
 		"apps/docs/api-reference/openapi.json":              {"strait/scripts/dump-openapi"},
+		"apps/docs/reference/worker-protocol.mdx":           {"strait/cmd/protocompat"},
+		"apps/strait/testdata/protocol/baseline.binpb":      {"strait/cmd/protocompat", "strait/internal/workers/protocol"},
 		"packages/billing/src/a.ts":                         scans,
 		"scripts/sbom-diff.sh":                              scans,
 	} {

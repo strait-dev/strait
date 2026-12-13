@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "ERROR_CODE_UPGRADE_REQUIRED",
+    "message": "this worker is too old",
+    "minimumVersion": "1.0",
+    "maximumVersion": "1.0"
+  }
+}

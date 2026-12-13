@@ -27,6 +27,7 @@ type guard struct {
 // fails while one is not here.
 var sourceGuards = []guard{
 	{dir: "cmd/ciplan"},
+	{dir: "cmd/protocompat", tests: []string{"TestCommittedPagesAreCurrent", "TestRunWritesWhatIsStale"}},
 	{dir: "cmd/strait", tests: []string{
 		"TestComposeRuntimeContract", "TestDevComposeRunsTheServerAsTheAppRole_CFG070",
 		"TestMigrateCreateNumbersAfterTheEmbeddedHistory",
@@ -36,7 +37,8 @@ var sourceGuards = []guard{
 		"TestEveryAuditActionConstHasCallSite_REC011", "TestSecurityCIGates", "TestSecurityFindingRegistry",
 		"TestSecurityPentestMapping",
 	}},
-	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent", "TestProtocolMessages"}},
+	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent_PROTO043", "TestProtocolMessages"}},
+	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures"}},
 	{dir: "internal/config", tests: []string{
 		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable",
 		"TestEnvExample_ListsAllAuditVars",
