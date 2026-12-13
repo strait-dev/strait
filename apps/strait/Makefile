@@ -127,6 +127,7 @@ dev-clean:
 LOADTEST_PORT ?= 7676
 
 LOADTEST_ENV = \
+	STRAIT_ENV=development \
 	DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable" \
 	REDIS_URL="redis://localhost:16379" \
 	INTERNAL_SECRET="loadtest-secret-that-is-long-enough" \
@@ -239,4 +240,4 @@ loadtest-report:
 	go run -tags=loadtest ./internal/loadtest/cmd/report -input internal/loadtest/loadtest-results/ -html loadtest-results/report.html -json loadtest-results/report.json
 
 loadtest-unit:
-	go test -tags=loadtest -run "TestReport|TestMetrics|TestLatency|TestChaosVerdict|TestSummarizeOutcomes|TestClockSkewVerdict|TestDUR|TestTrafficSpike|TestTriggerJobRun" -timeout 60s -v ./internal/loadtest/...
+	go test -tags=loadtest -run "TestReport|TestMetrics|TestLatency|TestChaosVerdict|TestSummarizeOutcomes|TestClockSkewVerdict|TestDUR|TestTrafficSpike|TestTriggerJobRun|TestWorkerFleet" -timeout 120s -v ./internal/loadtest/...
