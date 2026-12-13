@@ -94,7 +94,7 @@ curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   }'
 ```
 
-Use delayed runs for reminders, follow-ups, billing checks, and other one-time work that should happen later.
+Use delayed runs for reminders, follow-ups, billing checks, and other one-time work that should happen later. If Strait is down at `scheduled_at`, the run is queued as soon as it is back, and its [start deadline](/concepts/runs#timeouts) counts from then.
 
 ## Execution Windows
 

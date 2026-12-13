@@ -231,14 +231,14 @@ func TestReaper_StaleRunsAreMovedAsOneBatch(t *testing.T) {
 func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 	t.Parallel()
 
-	t.Run("RUNS-058 RUNS-059 expired runs move in one statement and a lost race is skipped", func(t *testing.T) {
+	t.Run("RUNS-058 expired runs move in one statement and a lost race is skipped", func(t *testing.T) {
 		t.Parallel()
 		s := staleStore()
 		s.listExpiredRunsFn = func(context.Context) ([]domain.JobRun, error) {
 			return []domain.JobRun{
 				{ID: "queued", Status: domain.RunStateQueued},
 				{ID: "claimed", Status: domain.RunStateQueued},
-				{ID: "scheduled", Status: domain.RunStateScheduled},
+				{ID: "last", Status: domain.RunStateQueued},
 			}, nil
 		}
 		s.refused = map[string]error{"claimed": store.ErrRunConflict}
@@ -247,10 +247,10 @@ func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 		NewReaper(s, time.Second, 30*time.Second, 0, 0, false, callbacks).reapExpired(context.Background())
 
 		require.Len(t, s.statements, 1)
-		assert.Equal(t, []string{"queued>expired", "claimed>expired", "scheduled>expired"}, movedIDs(s.statements[0]))
-		assert.Equal(t, domain.RunStateScheduled, s.statements[0][2].From)
+		assert.Equal(t, []string{"queued>expired", "claimed>expired", "last>expired"}, movedIDs(s.statements[0]))
+		assert.Equal(t, domain.RunStateQueued, s.statements[0][2].From)
 		assert.Equal(t, "run expired", s.statements[0][2].Fields["error"])
-		assert.Equal(t, []string{"queued:expired", "scheduled:expired"}, callbacks.ended)
+		assert.Equal(t, []string{"queued:expired", "last:expired"}, callbacks.ended)
 	})
 
 	t.Run("a pass with nothing to do writes nothing", func(t *testing.T) {

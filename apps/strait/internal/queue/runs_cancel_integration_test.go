@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -115,6 +116,72 @@ func TestRunsExpireAfterClaim(t *testing.T) {
 		got, err := set.st.GetRun(set.ctx, runID)
 		require.NoError(t, err)
 		assert.NotEqual(t, domain.RunStateExpired, got.Status)
+	})
+}
+
+func TestDueScheduledRunsAreReleasedAsABatch(t *testing.T) {
+	// due stores count runs that were due a minute ago, each with the default start window of 30 s.
+	due := func(t *testing.T, set *limitedRunSet, count int) []string {
+		t.Helper()
+		ids := make([]string, count)
+		for i := range ids {
+			run := &domain.JobRun{
+				ID: newID(), JobID: set.job.ID, ProjectID: set.job.ProjectID, Attempt: 1, TriggeredBy: domain.TriggerManual,
+				Status: domain.RunStateScheduled, ScheduledAt: new(time.Now().Add(time.Hour)), ExpiresAt: new(time.Now().Add(time.Hour + 30*time.Second)),
+			}
+			require.NoError(t, set.st.CreateRun(set.ctx, run))
+			ids[i] = run.ID
+		}
+		_, err := testDB.Pool.Exec(set.ctx, `
+			UPDATE runs SET created_at = created_at - interval '61 minutes', scheduled_at = scheduled_at - interval '61 minutes',
+			                expires_at = expires_at - interval '61 minutes' WHERE id = ANY($1::uuid[])`, ids)
+		require.NoError(t, err)
+		return ids
+	}
+
+	t.Run("TRIG-121 a batch queues its runs with one ready event each and leaves out a canceled run", func(t *testing.T) {
+		set := newLimitedRunSet(t, testutil.ID("project-due-batch"))
+		ids := due(t, set, 25)
+		canceled, kept := ids[7], lo.Without(ids, ids[7])
+		require.NoError(t, set.st.UpdateRunStatus(set.ctx, canceled, domain.RunStateScheduled, domain.RunStateCanceled,
+			map[string]any{"finished_at": time.Now(), "error": "canceled by user"}))
+
+		released, err := set.q.ActivateDueRuns(set.ctx, 100)
+		require.NoError(t, err)
+		assert.EqualValues(t, len(kept), released)
+
+		events := map[string]int{}
+		rows, err := testDB.Pool.Query(set.ctx, `
+			SELECT r.id::text, count(e.run_id) FROM runs r
+			LEFT JOIN strait_pgque_ready_events e ON e.run_id = r.id AND e.ready_generation = r.ready_generation
+			WHERE r.id = ANY($1::uuid[]) GROUP BY r.id`, ids)
+		require.NoError(t, err)
+		for rows.Next() {
+			var id string
+			var count int
+			require.NoError(t, rows.Scan(&id, &count))
+			events[id] = count
+		}
+		require.NoError(t, rows.Err())
+		want := map[string]int{canceled: 0}
+		for _, id := range kept {
+			want[id] = 1
+		}
+		assert.Equal(t, want, events)
+
+		claimed := lo.Map(set.claim(t, 100), func(run domain.JobRun, _ int) string { return run.ID })
+		assert.ElementsMatch(t, kept, claimed, "each run is announced and claimed once")
+	})
+
+	t.Run("RUNS-059 a run released a minute late is claimed, though its window counted from its due time is over", func(t *testing.T) {
+		set := newLimitedRunSet(t, testutil.ID("project-due-late"))
+		ids := due(t, set, 1)
+		_, err := set.q.ActivateDueRuns(set.ctx, 10)
+		require.NoError(t, err)
+
+		claimed := set.claim(t, 1)
+		require.Len(t, claimed, 1)
+		assert.Equal(t, ids[0], claimed[0].ID)
 	})
 }
 

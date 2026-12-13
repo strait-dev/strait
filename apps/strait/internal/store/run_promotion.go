@@ -12,12 +12,20 @@ import (
 // Moves that make runs ready to claim. Each returns the runs it released with their ready
 // generation, so the caller can send their ready events in the same transaction.
 
-// ActivateScheduledRuns queues at most limit scheduled runs whose time has come, oldest first.
+// runWindowFrom is the expires_at of runs alias r with its start window moved to begin at from.
+// The window of a stored run begins at the later of its scheduled time and its creation, so a
+// statement that also writes scheduled_at reads the old one here.
+func runWindowFrom(from string) string {
+	return from + " + (r.expires_at - GREATEST(r.scheduled_at, r.created_at))"
+}
+
+// ActivateScheduledRuns queues at most limit scheduled runs whose time has come, oldest first. The
+// start window of a run begins when it is queued, so a release that is late takes none of it.
 func ActivateScheduledRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
 	query := quietMoveRunsSQL(
 		`SELECT id FROM runs WHERE state = 'scheduled' AND index_state = 'scheduled' AND scheduled_at <= now()
 		 ORDER BY scheduled_at, id LIMIT $1 FOR UPDATE`,
-		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now()`,
+		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(), expires_at = `+runWindowFrom("now()"),
 		releasedRunsSelect(),
 	)
 	runs, err := queryReleasedRuns(ctx, db, query, limit)
