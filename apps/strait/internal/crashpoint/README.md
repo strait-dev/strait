@@ -24,6 +24,7 @@ kill a process there.
 | `WorkersAfterTaskRow` | `workers.after_task_row` | the row of a worker task committed, neither the worker's stream nor its gateway told |
 | `WorkersAfterDeliveryClaim` | `workers.after_delivery_claim` | a gateway claimed tasks, none of them queued on a stream |
 | `WorkersAfterSend` | `workers.after_send` | an assignment written to a worker's stream, its answer not read |
+| `WorkersAfterResultRow` | `workers.after_result_row` | a gateway stored a worker's answer in the task row, the engine that waits for it not told |
 | `WorkerAfterDispatch` | `worker.after_dispatch` | endpoint replied, result not saved |
 | `WorkerBeforeComplete` | `worker.before_complete` | before the terminal completion write, for every outcome (completed, failed, timed out), so it also fires when the write then fails and is retried |
 | `WorkerAfterComplete` | `worker.after_complete` | only after the terminal completion write succeeded, for every outcome |
@@ -66,7 +67,7 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 ## Edges
 
 Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
-`internal/workers` (the task row of a run sent to a worker), `internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
+`internal/workers` (the task row of a run sent to a worker, and its answer), `internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
 fire transaction), `internal/workflow` (step transition and timer batch), and `internal/webhook`,
 `internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery). Read by
 `internal/crash` for the names and the hit marker.

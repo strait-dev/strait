@@ -56,6 +56,9 @@ const (
 	WorkersAfterDeliveryClaim Point = "workers.after_delivery_claim"
 	// WorkersAfterSend fires after an assignment was written to a worker's stream.
 	WorkersAfterSend Point = "workers.after_send"
+	// WorkersAfterResultRow fires after a gateway stored a worker's answer in the task row and before
+	// it tells the engine that waits for it.
+	WorkersAfterResultRow Point = "workers.after_result_row"
 )
 
 // Kill points around the statements that move many runs.
@@ -154,6 +157,7 @@ func Names() []Point {
 		WorkersAfterTaskRow,
 		WorkersAfterDeliveryClaim,
 		WorkersAfterSend,
+		WorkersAfterResultRow,
 		WorkerAfterDispatch,
 		WorkerBeforeComplete,
 		WorkerAfterComplete,

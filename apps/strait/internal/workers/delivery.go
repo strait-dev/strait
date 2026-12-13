@@ -372,6 +372,7 @@ func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projec
 			fieldWorkerID, workerID, "run_id", tr.GetRunId())
 		return nil
 	}
+	crashpoint.Hit(crashpoint.WorkersAfterResultRow)
 	wakeEngines(s.notifyEngine, []string{receipt.EngineID})
 	return nil
 }
