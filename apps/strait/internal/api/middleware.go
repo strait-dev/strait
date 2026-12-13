@@ -1151,14 +1151,21 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			bw.FlushTo(w)
 			return
 		}
-		admissionCtx, admissionCancel = context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
-		err = tx.Commit(admissionCtx)
-		admissionCancel()
+		// The database may finish a commit that nobody waits for, so the commit does not end
+		// with the request or with the short bound of the statements before it.
+		commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(ctx), requestCommitTimeout)
+		err = tx.Commit(commitCtx)
+		commitCancel()
 		// Every commit error is a failure, a canceled one included: the work did
 		// not commit or its outcome is unknown, so the buffered success response
 		// is dropped.
 		if err != nil {
 			hooks.runRollback(context.Background())
+			if commitOutcomeUnknown(err) {
+				slog.WarnContext(ctx, "request commit outcome unknown", fieldProjectID, projectID, fieldError, err)
+				respondCommitOutcomeUnknown(w, r)
+				return
+			}
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
 				slog.Info("retryable RLS tx commit failure", fieldProjectID, projectID, fieldError, err)
 				respondDatabaseAdmission429(w, r)
@@ -1248,6 +1255,9 @@ func (s *Server) refuseFailedRead(w http.ResponseWriter, r *http.Request, projec
 const (
 	maxRLSBufferedResponseBytes       = 16 << 20
 	databaseAdmissionOperationTimeout = 250 * time.Millisecond
+	// requestCommitTimeout is how long a request waits for its commit. A disk or a standby that
+	// stalls for a moment makes commits late, not lost.
+	requestCommitTimeout = 10 * time.Second
 )
 
 // txRollbackTimeout bounds a rollback that runs after the request context may

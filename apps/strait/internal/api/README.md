@@ -100,7 +100,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.
 6. **Commit and reply**: the middleware commits a response below 400; a failure to commit is a 500,
-   never a 2xx. A response of 400 or more rolls the transaction back, so a refused request keeps none
+   never a 2xx. The commit is waited for up to 10 s, past the end of the request. One that was sent and
+   got no answer is a 503 saying that the work may be stored, not the 429 of a request turned away. A response of 400 or more rolls the transaction back, so a refused request keeps none
    of its writes (a 5xx from a handler that called `commitRequestTxOnServerError` is the one
    exception). An audit entry about a refused request is written outside that transaction by
    `emitAuditEventAsync`. The response buffered under the transaction is released only after the

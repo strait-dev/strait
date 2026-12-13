@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -43,6 +44,27 @@ func isRetryableDatabaseAdmissionError(err error) bool {
 	default:
 		return len(pgErr.Code) >= 2 && pgErr.Code[:2] == "08"
 	}
+}
+
+// commitOutcomeUnknown reports a commit that was sent and whose answer did not come, so the work
+// may be stored. An error of the server, or one from before the commit was sent, says it is not.
+func commitOutcomeUnknown(err error) bool {
+	if _, answered := errors.AsType[*pgconn.PgError](err); answered || pgconn.SafeToRetry(err) ||
+		errors.Is(err, pgx.ErrTxClosed) || errors.Is(err, pgx.ErrTxCommitRollback) {
+		return false
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		pgconn.Timeout(err) || isRetryableDatabaseAdmissionMessage(err)
+}
+
+const commitOutcomeUnknownMessage = "the database did not confirm the request, so it may or may not have been stored; " +
+	"send it again with the same Idempotency-Key, or check before you repeat it"
+
+// respondCommitOutcomeUnknown answers a request that may be stored. It is not the 429 of a request
+// that was turned away: a caller repeats that one freely, and would do this one twice.
+func respondCommitOutcomeUnknown(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(headerRetryAfter, strconv.Itoa(databaseAdmissionRetryAfterSeconds))
+	respondError(w, r, http.StatusServiceUnavailable, commitOutcomeUnknownMessage)
 }
 
 func isRetryableDatabaseAdmissionMessage(err error) bool {

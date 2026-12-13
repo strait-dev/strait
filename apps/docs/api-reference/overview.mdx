@@ -181,7 +181,7 @@ Every error response follows the same shape:
 |`enqueue_throttled`|429|The project is over its enqueue rate. Every request that starts runs answers it alike: a job or workflow trigger, a retry, a replay, or an event send. Nothing was written. Wait for `Retry-After` and send it again.|
 |`limit_exceeded`|429, 409|A per-project limit refused the call. The body names the limit. `409` is a full event source (`subscriptions_per_source`). See [Usage API](/api-reference/usage).|
 |`internal_error`|500|Unexpected server-side failure. Quote `request_id` when reporting.|
-|`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff.|
+|`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff. When the message says that the request may or may not have been stored, the database did not confirm it in time: send it again with the same [idempotency key](/guides/idempotency), or check first.|
 |`gateway_timeout`|504|The request ran past `REQUEST_TIMEOUT` and was ended. The work was interrupted. Retry with backoff.|
 |`service_degraded`|503|The usage store could not answer, so a limit could not be checked. Nothing was written. Retry with backoff.|
 
