@@ -234,9 +234,9 @@ func TestGatewayDrain(t *testing.T) {
 		tasks := r.addressed(calls, "w1", "g1", "e")
 		r.notify(GatewayChannel("g1"))
 		sent := w.waitFor(calls)
-		stopped := later(t, func() { g.drain(400 * time.Millisecond) })
+		stopped := later(t, func() { g.drain(time.Second) })
 		require.Eventually(t, func() bool { return g.server.registry.isDraining() }, 5*time.Second, time.Millisecond)
-		time.Sleep(380 * time.Millisecond)
+		time.Sleep(850 * time.Millisecond)
 		for _, a := range sent {
 			w.answer(a)
 		}

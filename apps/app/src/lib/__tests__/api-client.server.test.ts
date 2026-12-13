@@ -178,7 +178,7 @@ describe("apiRequest path validation", () => {
     );
   });
 
-  it("REST-491 carries the Retry-After of a busy API in the message", async () => {
+  it("REST-496 carries the Retry-After of a busy API in the message", async () => {
     vi.stubEnv("INTERNAL_SECRET", "test-secret");
     vi.stubGlobal(
       "fetch",

@@ -246,7 +246,7 @@ describe("retrying a failed query", () => {
     expect(queryRetryDelay(2, failure)).toBe(4000);
   });
 
-  it("REST-491 asks a busy API again twice, after the wait it named", () => {
+  it("REST-496 asks a busy API again twice, after the wait it named", () => {
     const busy = new Error(
       apiFailureMessage("GET", "/v1/analytics/costs/top", 429, "busy", "2")
     );
@@ -261,7 +261,7 @@ describe("retrying a failed query", () => {
     ["names no wait", null],
     ["names a date", "Wed, 21 Oct 2026 07:28:00 GMT"],
     ["asks for a longer wait than a page is worth", "30"],
-  ])("REST-491 does not repeat a 429 that %s", (_, retryAfter) => {
+  ])("REST-496 does not repeat a 429 that %s", (_, retryAfter) => {
     const refused = new Error(
       apiFailureMessage("GET", "/v1/runs", 429, "over quota", retryAfter)
     );
@@ -270,7 +270,7 @@ describe("retrying a failed query", () => {
     expect(shouldRetryQuery(0, refused)).toBe(false);
   });
 
-  it("REST-491 reads the wait only from what the client wrote", () => {
+  it("REST-496 reads the wait only from what the client wrote", () => {
     const quoted = new Error(
       "API GET /v1/x failed (429): API GET /v1/y failed (429, retry after 1 s): "
     );

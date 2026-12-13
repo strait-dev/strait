@@ -226,9 +226,13 @@ func TestTriggerRoundTrips(t *testing.T) {
 		h.trigger()
 	}
 
-	h.trigger()
-
-	steps := strings.Join(h.tracer.steps, "\n")
+	// The audit writer commits the events of the triggers before on the same pool, and the tracer follows
+	// the first transaction it sees.
+	var steps string
+	for tries := 0; tries < 20 && !strings.Contains(steps, "run_slots"); tries++ {
+		h.trigger()
+		steps = strings.Join(h.tracer.steps, "\n")
+	}
 	t.Run("RUNS-292 a trigger with both run quotas counts the project's runs in one statement", func(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(steps, "SELECT unfinished.runs - running.runs, running.runs FROM"), steps)
 		assert.Equal(t, 1, strings.Count(steps, "JOIN run_slots"), steps)
