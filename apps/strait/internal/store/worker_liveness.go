@@ -22,6 +22,31 @@ type WorkerLiveness struct {
 	Seen bool
 }
 
+// The rows that were written and the rows that exist are grouped, not joined: PostgreSQL expects one
+// row of an UPDATE in a WITH, so it joined the two in a nested loop, and a flush of 5,000 workers
+// compared 25 million pairs and took seconds.
+const flushWorkerLivenessSQL = `
+		WITH live AS MATERIALIZED (
+			SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[])
+				AS u(id, project_id, status, lease_expires_at, seen)
+		),
+		written AS (
+			UPDATE workers w SET
+				stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, u.lease_expires_at),
+				last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
+				status = u.status
+			FROM live u
+			WHERE w.project_id = u.project_id AND w.id = u.id AND w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '')
+			RETURNING w.id, w.project_id
+		)
+		SELECT known.id, known.project_id::text, bool_or(known.renewed)
+		FROM (
+			SELECT id, project_id, true AS renewed FROM written
+			UNION ALL
+			SELECT w.id, w.project_id, false FROM live u JOIN workers w ON w.project_id = u.project_id AND w.id = u.id
+		) known
+		GROUP BY known.project_id, known.id`
+
 // FlushWorkerLiveness records the liveness of many worker streams in one
 // statement. written are the workers whose row was renewed. moved are those whose
 // row names another gateway than gatewayID, which is empty for a process that
@@ -47,26 +72,7 @@ func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, wor
 		leases[i], seen[i] = w.LeaseExpiresAt, w.Seen
 	}
 
-	rows, err := q.db.Query(ctx, `
-		WITH live AS MATERIALIZED (
-			SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[])
-				AS u(id, project_id, status, lease_expires_at, seen)
-		),
-		written AS (
-			UPDATE workers w SET
-				stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, u.lease_expires_at),
-				last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
-				status = u.status
-			FROM live u
-			WHERE w.project_id = u.project_id AND w.id = u.id AND w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '')
-			RETURNING w.id, w.project_id
-		)
-		SELECT u.id, u.project_id::text, n.id IS NOT NULL
-		FROM live u
-		JOIN workers w ON w.project_id = u.project_id AND w.id = u.id
-		LEFT JOIN written n ON n.project_id = u.project_id AND n.id = u.id`,
-		ids, projectIDs, statuses, leases, seen, gatewayID,
-	)
+	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("flush worker liveness: %w", err)
 	}
