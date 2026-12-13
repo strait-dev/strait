@@ -168,7 +168,7 @@ func recoverResultHandoff(ctx context.Context, q ResultRecoveryStore, runFinaliz
 		}
 		return
 	}
-	taskStatus, err := runFinalizer.FinalizeWorkerRunResult(ctx, task.RunID, task.Result.Status, task.Result.Error, task.Result.Output)
+	taskStatus, err := runFinalizer.FinalizeWorkerRunResult(ctx, task, *storedTaskResult(task.ID, task.Result))
 	if err != nil {
 		slog.Warn("late worker results: finalize recoverable worker result failed",
 			"task_id", task.ID,

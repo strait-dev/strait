@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -308,12 +309,12 @@ type fakeWorkerRunResultFinalizer struct {
 	finalized []finalizedRun
 }
 
-func (f *fakeWorkerRunResultFinalizer) FinalizeWorkerRunResult(_ context.Context, runID, status, errorMessage string, output json.RawMessage) (domain.WorkerTaskStatus, error) {
+func (f *fakeWorkerRunResultFinalizer) FinalizeWorkerRunResult(_ context.Context, task domain.WorkerTask, result workertask.Result) (domain.WorkerTaskStatus, error) {
 	f.finalized = append(f.finalized, finalizedRun{
-		runID:        runID,
-		status:       status,
-		errorMessage: errorMessage,
-		output:       append(json.RawMessage(nil), output...),
+		runID:        task.RunID,
+		status:       result.Status,
+		errorMessage: result.Error,
+		output:       append(json.RawMessage(nil), result.Output...),
 	})
 	if f.err != nil {
 		return "", f.err
@@ -382,6 +383,6 @@ func TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline(t *testing.T) {
 
 type nopFinalizer struct{}
 
-func (nopFinalizer) FinalizeWorkerRunResult(context.Context, string, string, string, json.RawMessage) (domain.WorkerTaskStatus, error) {
+func (nopFinalizer) FinalizeWorkerRunResult(context.Context, domain.WorkerTask, workertask.Result) (domain.WorkerTaskStatus, error) {
 	return domain.WorkerTaskStatusFinalizing, nil
 }

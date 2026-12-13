@@ -155,8 +155,10 @@ expiry. Model: `specs/drain`.
   policy's own delay and the policy's maximum caps it.
 - **Worker-mode requeue is not a failure.** A disconnect that already requeued the run
   (`ErrWorkerTaskRequeued`) burns no attempt.
-- **A result for an ended run changes nothing.** `settleLateWorkerResult` counts it, and records it on the
-  attempt of a canceled or timed-out run without moving the run.
+- **A worker's result moves only the run its claim still holds.** `settleUnappliedResult` takes any other: it
+  is counted when the run had ended, kept beside the attempt it answers when the run was canceled or timed
+  out, and is otherwise ignored, with a `worker_result_ignored` event on the run
+  ([specs/workerresult](../../specs/workerresult/README.md)).
 - **Lifecycle events are best effort.** `emit` is non-blocking and drops with a warning when its buffer
   (`WORKER_EVENT_CHANNEL_SIZE`, 1024) is full. The state of record is the database and the relay; do not
   build a guarantee on the subscriber.

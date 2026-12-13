@@ -41,7 +41,7 @@ func TestAssignmentIdempotencyKey(t *testing.T) {
 		t.Parallel()
 		d := &WorkerDispatcher{}
 
-		assignment, err := d.buildAssignment(
+		assignment, err := buildAssignmentFor(d,
 			&domain.JobRun{ID: "run-1", ProjectID: "proj-1"},
 			&domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30},
 			"task-1",

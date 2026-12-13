@@ -70,7 +70,7 @@ func TestExecuteWorkerMode_AppliesResultSchema_WRK180(t *testing.T) {
 		}
 		exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
-		taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "success", "", json.RawMessage(`[1]`))
+		taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), workertask.Result{Status: "success", Output: json.RawMessage(`[1]`)})
 		require.NoError(t, err)
 
 		assert.Equal(t, domain.WorkerTaskStatusFailed, taskStatus)

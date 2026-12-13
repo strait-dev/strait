@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -105,20 +106,21 @@ type storeRunFinalizer struct {
 	called atomic.Int64
 }
 
-func (f *storeRunFinalizer) FinalizeWorkerRunResult(ctx context.Context, runID, status, errorMessage string, output json.RawMessage) (domain.WorkerTaskStatus, error) {
+func (f *storeRunFinalizer) FinalizeWorkerRunResult(ctx context.Context, task domain.WorkerTask, result workertask.Result) (domain.WorkerTaskStatus, error) {
 	f.called.Add(1)
+	runID := task.RunID
 	fields := map[string]any{"finished_at": time.Now()}
-	if status == "success" {
-		if len(output) > 0 {
-			fields["result"] = output
+	if result.Succeeded() {
+		if len(result.Output) > 0 {
+			fields["result"] = result.Output
 		}
 		if err := f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, fields); err != nil {
 			return "", err
 		}
 		return domain.WorkerTaskStatusCompleted, nil
 	}
-	if errorMessage != "" {
-		fields["error"] = errorMessage
+	if result.Error != "" {
+		fields["error"] = result.Error
 	}
 	fields["failure_reason"] = domain.FailureReasonJobError
 	if err := f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateFailed, fields); err != nil {
@@ -148,6 +150,7 @@ func withFinalizer(svc *workerService, finalizer WorkerRunResultFinalizer) *work
 }
 
 type finalizerCall struct {
+	task         domain.WorkerTask
 	runID        string
 	status       string
 	errorMessage string
@@ -160,15 +163,16 @@ type recordingRunFinalizer struct {
 	err        error
 }
 
-func (f *recordingRunFinalizer) FinalizeWorkerRunResult(_ context.Context, runID, status, errorMessage string, output json.RawMessage) (domain.WorkerTaskStatus, error) {
+func (f *recordingRunFinalizer) FinalizeWorkerRunResult(_ context.Context, task domain.WorkerTask, result workertask.Result) (domain.WorkerTaskStatus, error) {
 	copied := json.RawMessage(nil)
-	if len(output) > 0 {
-		copied = append(json.RawMessage(nil), output...)
+	if len(result.Output) > 0 {
+		copied = append(json.RawMessage(nil), result.Output...)
 	}
 	f.calls = append(f.calls, finalizerCall{
-		runID:        runID,
-		status:       status,
-		errorMessage: errorMessage,
+		task:         task,
+		runID:        task.RunID,
+		status:       result.Status,
+		errorMessage: result.Error,
 		output:       copied,
 	})
 	if f.err != nil {
@@ -177,7 +181,7 @@ func (f *recordingRunFinalizer) FinalizeWorkerRunResult(_ context.Context, runID
 	if f.taskStatus != "" {
 		return f.taskStatus, nil
 	}
-	if status == "success" {
+	if result.Succeeded() {
 		return domain.WorkerTaskStatusCompleted, nil
 	}
 	return domain.WorkerTaskStatusFailed, nil

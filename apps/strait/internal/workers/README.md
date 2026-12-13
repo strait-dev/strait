@@ -27,9 +27,10 @@ A `gateway` has no executor: engines own the runs and send through it.
 - `LiveWorkers`: the workers of every gateway, read from the database. It is the `Selector` of a
   `Sender` and tells the executor which queues to claim from.
 - `WorkerRunResultFinalizer`: owns the run's move for a result that arrives with no dispatcher
-  waiting for it. Wire it with `SetRunResultFinalizer`: the worker plane has no run state
+  waiting for it. It gets the task, whose claim and attempt say which claim of the run the worker answered. Wire it with `SetRunResultFinalizer`: the worker plane has no run state
   machine of its own, so until then `RecoverLateResults` finalizes the stored result.
-- `RecoverLateResults`: one pass that finalizes the stored results nobody applied to their run.
+- `RecoverLateResults`: one pass that finalizes the stored results nobody applied to their run. It closes
+  every one, also when the run has moved on, has ended or is gone.
 - `ConnectionLimit`: the connect-time gate on streams, by project and by API key, and the message limit of
   each stream. A nil value admits every worker, and a connected stream is never evicted to make room.
 - `ReadyRunEnqueuer`: emits the ready event for a run that recovery put back in `queued`.
@@ -100,7 +101,7 @@ writes it when it registers a worker, and clears it on a disconnect only while i
 |---|---|---|
 | `gateway_id` | engine | the gateway the row is addressed to |
 | `engine_id` | engine | the engine that waits; null when the engine held the stream itself |
-| `call` | engine | `domain.WorkerCall`: what the assignment needs and the run and job rows do not say. It holds no secret and no token |
+| `call` | engine | `domain.WorkerCall`: what the assignment needs and the run and job rows do not say, and the claim of the run the task was given for. It holds no secret and no token. Null only in rows an older server wrote |
 | `delivered_at` | gateway | the gateway claimed the row and will send it or decline it. In no index, so that claims can stay HOT |
 | `declined_at` | gateway | the row was claimed and not sent |
 | `cancel_requested_at` | engine | the worker has to be told to stop; the gateway clears it |
@@ -124,7 +125,7 @@ a gateway every 500 ms (`deliveryPollInterval`).
    through `DeclineGatewayTasks`, and the engines it returns are notified. Never decline a task that may have
    reached the worker: the engine gives it to another one. A claim whose answer was lost is found with
    `ListClaimedGatewayTasks` and declined the same way.
-5. **Answer.** The gateway stores the result with `MarkGatewayTaskResultReceived`, gives the slot back,
+5. **Answer.** The gateway stores the result with `RecordWorkerAnswer`, gives the slot back,
    notifies the engine and moves no run. A result for a closed row, or from a worker that is at another
    gateway now, is refused and dropped.
 6. **Cancel.** An engine that stops waiting closes the row. If the row was claimed it sets
@@ -249,6 +250,10 @@ anew.
   connection of the dispatch pool for each stream and 4 more. Everything else a worker sends for a run
   waits for that run's result, and the stream's cleanup waits for all of them. A result waits for the
   queued log lines of its own run only.
+- A result moves the run only while the claim of its task holds it. The attempt does not say that: a run that
+  was paused and resumed is on the same attempt under a new claim. A worker that sends `claim_generation` back
+  is checked when the result is stored, and every move checks the claim of the row
+  ([specs/workerresult](../../specs/workerresult/README.md)).
 - A worker's result that the database does not take is tried again for up to 25 s, which holds up only
   its own stream. If that does not help, the stream closes with `Unavailable`
   (disconnect reason `result_not_stored`) and its open assignments stay open: the worker has 30 s to

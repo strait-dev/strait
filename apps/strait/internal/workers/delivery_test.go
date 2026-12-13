@@ -85,10 +85,8 @@ func (s *scriptedDeliveries) FinishGatewayCancels(_ context.Context, _ store.Sys
 	return s.finishErr
 }
 
-func (s *scriptedDeliveries) MarkGatewayTaskResultReceived(
-	_ context.Context, _, taskID, _, _, _ string, _ int, status, message string, _ []byte, _ int64,
-) (store.WorkerTaskReceipt, error) {
-	s.refused = append(s.refused, taskID+" "+status+" "+message)
+func (s *scriptedDeliveries) RecordWorkerAnswer(_ context.Context, answer store.WorkerAnswer) (store.WorkerTaskReceipt, error) {
+	s.refused = append(s.refused, answer.TaskID+" "+answer.Status+" "+answer.Error)
 	return store.WorkerTaskReceipt{Stored: true, EngineID: "engine"}, nil
 }
 

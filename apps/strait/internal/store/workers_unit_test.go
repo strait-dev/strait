@@ -49,11 +49,12 @@ func workerTaskScanFn(now time.Time, withResult bool) func(dest ...any) error {
 		errText := "none"
 		duration := int64(42)
 		receivedAt := now.Add(-10 * time.Second)
-		*mustBe[**string](dest[9]) = &status
-		*mustBe[*[]byte](dest[10]) = []byte(`{"ok":true}`)
-		*mustBe[**string](dest[11]) = &errText
-		*mustBe[**int64](dest[12]) = &duration
-		*mustBe[**time.Time](dest[13]) = &receivedAt
+		*mustBe[**domain.WorkerCall](dest[9]) = &domain.WorkerCall{Claim: 4}
+		*mustBe[**string](dest[10]) = &status
+		*mustBe[*[]byte](dest[11]) = []byte(`{"ok":true}`)
+		*mustBe[**string](dest[12]) = &errText
+		*mustBe[**int64](dest[13]) = &duration
+		*mustBe[**time.Time](dest[14]) = &receivedAt
 		return nil
 	}
 }
@@ -299,11 +300,17 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 			},
 		}
 		q := New(db)
-		marked, err := q.MarkWorkerTaskResultReceivedByAssignment(context.Background(), "task-1", "worker-1", "project-1", "run-1", 0, "success", "", []byte(`{"ignored":true}`), 7)
+		marked, err := q.RecordWorkerAnswer(context.Background(), WorkerAnswer{
+			TaskID: "task-1", WorkerID: "worker-1", ProjectID: "project-1", RunID: "run-1", Attempt: 0,
+			Status: "success", Output: []byte(`{"ignored":true}`), DurationMS: 7,
+		})
 		require.NoError(t, err)
 		require.False(t, marked.Stored)
 
-		marked, err = q.MarkWorkerTaskResultReceivedByAssignment(context.Background(), "task-1", "worker-1", "project-1", "run-1", 2, "success", "", []byte(`{"ok":true}`), 7)
+		marked, err = q.RecordWorkerAnswer(context.Background(), WorkerAnswer{
+			TaskID: "task-1", WorkerID: "worker-1", ProjectID: "project-1", RunID: "run-1", Attempt: 2,
+			Status: "success", Output: []byte(`{"ok":true}`), DurationMS: 7,
+		})
 		require.NoError(t, err)
 		require.True(t, marked.Stored)
 		require.Equal(t, "engine-1", marked.EngineID)
@@ -391,6 +398,7 @@ func TestWorkerTaskLookupAndRecoveryUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "task-1", task.ID)
 		require.NotNil(t, task.Result)
+		require.EqualValues(t, 4, task.Claim())
 
 		task, err = q.GetOpenWorkerTaskByAssignment(context.Background(), "task-1", "worker-1", "project-1", "run-1", 2)
 		require.NoError(t, err)

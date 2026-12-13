@@ -339,7 +339,7 @@ func TestAssignmentSigner(t *testing.T) {
 	task := func(change func(*store.GatewayTask)) store.GatewayTask {
 		gt := store.GatewayTask{
 			ID: "t", RunID: "r", ProjectID: "p", Attempt: 3, Payload: []byte(`{}`),
-			Call: domain.WorkerCall{JobSlug: "job", Queue: "q", Deadline: now.Add(1500 * time.Millisecond), TokenExpiresAt: now.Add(time.Minute), IdempotencyKey: "k"},
+			Call: domain.WorkerCall{JobSlug: "job", Queue: "q", Deadline: now.Add(1500 * time.Millisecond), TokenExpiresAt: now.Add(time.Minute), IdempotencyKey: "k", Claim: 9},
 		}
 		change(&gt)
 		return gt
@@ -350,6 +350,8 @@ func TestAssignmentSigner(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, plain.GetHmacSignature())
 	assert.EqualValues(t, 2, plain.GetTimeoutSecs())
+	assert.EqualValues(t, 1500, plain.GetTimeoutMs(), "PROTO-036 the exact time, which wins over the whole seconds")
+	assert.EqualValues(t, 9, plain.GetClaimGeneration())
 	assert.EqualValues(t, 3, plain.GetAttempt())
 	assert.Equal(t, "k", plain.GetIdempotencyKey())
 
@@ -365,4 +367,5 @@ func TestAssignmentSigner(t *testing.T) {
 	late, err := signer.assignment(task(func(gt *store.GatewayTask) { gt.Call.Deadline = now.Add(-time.Second) }), now)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, late.GetTimeoutSecs(), "zero would mean no timeout")
+	assert.EqualValues(t, 1, late.GetTimeoutMs())
 }

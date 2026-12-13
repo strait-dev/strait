@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -20,18 +21,10 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK07
 
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
-	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(
-		ctx,
-		taskID,
-		workerID,
-		projectID,
-		runID,
-		1,
-		"success",
-		"",
-		[]byte(`{"recovered":true}`),
-		25,
-	)
+	marked, err := q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+		TaskID: taskID, WorkerID: workerID, ProjectID: projectID, RunID: runID, Attempt: 1,
+		Status: "success", Output: []byte(`{"recovered":true}`), DurationMS: 25,
+	})
 	require.NoError(t,
 
 		err)
@@ -84,10 +77,13 @@ func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure
 
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
-	if marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, taskID, workerID, projectID, runID, 1, "failed", "boom", nil, 10); err != nil {
+	if marked, err := q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+		TaskID: taskID, WorkerID: workerID, ProjectID: projectID, RunID: runID, Attempt: 1,
+		Status: "failed", Error: "boom", DurationMS: 10,
+	}); err != nil {
 		require.Failf(t, "test failure",
 
-			"MarkWorkerTaskResultReceivedByAssignment: %v", err)
+			"RecordWorkerAnswer: %v", err)
 	} else if !marked.Stored {
 		require.Fail(t,
 
@@ -117,7 +113,7 @@ func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure
 
 type failingFinalizer struct{}
 
-func (failingFinalizer) FinalizeWorkerRunResult(context.Context, string, string, string, json.RawMessage) (domain.WorkerTaskStatus, error) {
+func (failingFinalizer) FinalizeWorkerRunResult(context.Context, domain.WorkerTask, workertask.Result) (domain.WorkerTaskStatus, error) {
 	return "", context.DeadlineExceeded
 }
 

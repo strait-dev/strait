@@ -2,13 +2,13 @@ package workers
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 )
 
@@ -36,7 +36,7 @@ func (*fakeServerReadyRunEnqueuer) EnqueueExisting(_ context.Context, _ *domain.
 
 type fakeServerRunFinalizer struct{}
 
-func (*fakeServerRunFinalizer) FinalizeWorkerRunResult(_ context.Context, _, _, _ string, _ json.RawMessage) (domain.WorkerTaskStatus, error) {
+func (*fakeServerRunFinalizer) FinalizeWorkerRunResult(context.Context, domain.WorkerTask, workertask.Result) (domain.WorkerTaskStatus, error) {
 	return domain.WorkerTaskStatusCompleted, nil
 }
 

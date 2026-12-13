@@ -136,7 +136,7 @@ func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T)
 	}
 	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
-	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "success", "", json.RawMessage(`{"ok":true}`))
+	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), workertask.Result{Status: "success", Output: json.RawMessage(`{"ok":true}`)})
 	require.NoError(
 		t, err)
 	require.Equal(t,
@@ -175,7 +175,7 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 	}
 	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
-	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "failed", "boom", nil)
+	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), workertask.Result{Status: "failed", Error: "boom"})
 	require.NoError(
 		t, err)
 	require.Equal(t,
@@ -203,7 +203,7 @@ func TestFinalizeWorkerRunResult_AbandonedTask(t *testing.T) {
 		}
 		exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
-		taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, workertask.StatusAbandoned, "stream lost", nil)
+		taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), workertask.Result{Status: workertask.StatusAbandoned, Error: "stream lost"})
 
 		require.NoError(t, err)
 		assert.Equal(t, domain.WorkerTaskStatusFailed, taskStatus)
@@ -459,6 +459,7 @@ func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *t
 			}
 			return nil
 		},
+		getRunFn: func(context.Context, string) (*domain.JobRun, error) { return testRun(1), nil },
 	}
 	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 

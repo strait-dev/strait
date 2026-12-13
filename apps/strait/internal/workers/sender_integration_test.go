@@ -231,8 +231,10 @@ func (g *gateway) pass(ctx context.Context) {
 
 // answer stores a success, and reports whether the row took it.
 func (g *gateway) answer(ctx context.Context, task store.GatewayTask) bool {
-	stored, err := g.r.q.MarkWorkerTaskResultReceivedByAssignment(ctx, task.ID, task.WorkerID, task.ProjectID, task.RunID, task.Attempt,
-		workertask.StatusSuccess, "", []byte(`{"by":"`+task.WorkerID+`"}`), 3)
+	stored, err := g.r.q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+		TaskID: task.ID, WorkerID: task.WorkerID, ProjectID: task.ProjectID, RunID: task.RunID, Attempt: task.Attempt,
+		Status: workertask.StatusSuccess, Output: []byte(`{"by":"` + task.WorkerID + `"}`), DurationMS: 3,
+	})
 	assert.NoError(g.r.t, err)
 	g.r.notify(EngineChannel(task.EngineID))
 	return stored.Stored
@@ -622,27 +624,27 @@ func TestGatewaySweepsLeaveRoutedTasks(t *testing.T) {
 		assert.Equal(t, int64(1), lost.Tasks, "the engine is dead once nobody beats for the attempt")
 	})
 
-	t.Run("WRK-124 the late result of an earlier attempt is not applied to the current one", func(t *testing.T) {
+	// Which answers still move a run is for the finalizer, which needs the claim the task was given for.
+	t.Run("WRK-124 the answer of an earlier attempt is claimed with its own attempt and claim, so that it can be closed", func(t *testing.T) {
 		r := newRouting(t)
 		ctx := within(t)
 		r.worker("w1", "g1", 4)
 		run := r.run()
 		task := &domain.WorkerTask{
 			ID: uuid.NewString(), WorkerID: "w1", RunID: run.ID, ProjectID: r.projectID, Attempt: run.Attempt + 1,
-			Status: domain.WorkerTaskStatusAssigned,
+			Status: domain.WorkerTaskStatusAssigned, Call: &domain.WorkerCall{Claim: 7},
 		}
 		require.NoError(t, r.q.CreateWorkerTask(ctx, task))
-		stored, err := r.q.MarkWorkerTaskResultReceivedByAssignment(ctx, task.ID, "w1", r.projectID, run.ID, task.Attempt, "success", "", nil, 1)
+		stored, err := r.q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+			TaskID: task.ID, WorkerID: "w1", ProjectID: r.projectID, RunID: run.ID, Attempt: task.Attempt, Status: "success",
+		})
 		require.NoError(t, err)
 		require.True(t, stored.Stored)
 		late, err := r.q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(time.Minute), 10)
 		require.NoError(t, err)
-		assert.Empty(t, late)
-		_, err = r.env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET attempt = $1 WHERE id = $2`, run.Attempt, task.ID)
-		require.NoError(t, err)
-		late, err = r.q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(time.Minute), 10)
-		require.NoError(t, err)
-		assert.Len(t, late, 1)
+		require.Len(t, late, 1)
+		assert.Equal(t, run.Attempt+1, late[0].Attempt)
+		assert.EqualValues(t, 7, late[0].Claim())
 	})
 	// A run that its engine left behind is moved by the reaper, which knows nothing of task rows. The
 	// row counts as a taken slot of its worker until something closes it.

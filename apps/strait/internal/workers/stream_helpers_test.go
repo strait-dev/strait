@@ -74,8 +74,8 @@ type fakeWorkerAckQueries struct {
 	acked [][]string
 }
 
-func (f *fakeWorkerAckQueries) AcknowledgeWorkerTask(_ context.Context, scope store.ProjectScope, workerID, runID string) error {
-	f.acked = append(f.acked, []string{workerID, scope.ProjectID(), runID})
+func (f *fakeWorkerAckQueries) AcknowledgeWorkerTask(_ context.Context, scope store.ProjectScope, workerID, runID, taskID string) error {
+	f.acked = append(f.acked, []string{workerID, scope.ProjectID(), runID, taskID})
 	return f.err
 }
 
@@ -106,7 +106,8 @@ func TestHandleWorkerAck_WRK065(t *testing.T) {
 
 		queries := &fakeWorkerAckQueries{}
 		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1"}))
-		require.Equal(t, [][]string{{"worker-1", "proj-1", "run-1"}}, queries.acked)
+		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1", AssignmentId: "task-1"}))
+		require.Equal(t, [][]string{{"worker-1", "proj-1", "run-1", ""}, {"worker-1", "proj-1", "run-1", "task-1"}}, queries.acked)
 	})
 
 	t.Run("a store error propagates", func(t *testing.T) {

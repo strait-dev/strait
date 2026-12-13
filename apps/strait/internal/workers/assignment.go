@@ -47,9 +47,12 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 		Queue:          call.Queue,
 		PayloadJson:    task.Payload,
 		TimeoutSecs:    wholeSeconds(call.Deadline.Sub(now)),
+		TimeoutMs:      wholeMillis(call.Deadline.Sub(now)),
 		AssignmentId:   task.ID,
 		Attempt:        int32(task.Attempt), //nolint:gosec // an attempt number is small
 		IdempotencyKey: call.IdempotencyKey,
+
+		ClaimGeneration: call.Claim,
 	}
 
 	// The worker's SDK authenticates its calls about the run with this token. A task is never
@@ -84,6 +87,11 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 	a.HmacTimestamp = ts
 	a.HmacSignature = straitcrypto.SignRequest([]byte(secret), ts, a.GetRunId(), task.Payload)
 	return a, nil
+}
+
+// wholeMillis is d in milliseconds, rounded up and never zero, which would mean that it is not set.
+func wholeMillis(d time.Duration) int64 {
+	return max(int64(math.Ceil(float64(d)/float64(time.Millisecond))), 1)
 }
 
 // wholeSeconds is d in the whole seconds the protocol carries, rounded up and never zero.

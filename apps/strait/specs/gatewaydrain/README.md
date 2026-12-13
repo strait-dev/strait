@@ -71,7 +71,7 @@ The drain is `drain` in `internal/workers/drain.go`. It calls `takeOutOfService`
 | `DeclineHeld` | `takeUnsent`, then `DeclineGatewayTasks` for the claimed ids |
 | `DeclineRows` | `giveBack`: `DeclineUnclaimedGatewayTasks`, once at the mark, in each pass after it, and once more when every handler has returned |
 | `TellCancel` | `ListGatewayCancels`, the cancel message, `FinishGatewayCancels` |
-| `Store` | the result handler of the stream: `MarkWorkerTaskResultReceivedByAssignment` |
+| `Store` | the result handler of the stream: `RecordWorkerAnswer` |
 | `StartWrite`, `EndWrite` | the liveness `flush`, and `writeRow` around the registration's write of the worker's row |
 | `StartDrain` | `startDrain` of `ConnectionRegistry`, called when the process gets SIGTERM |
 | `Mark` | `markDraining`: `MarkGatewayDraining`, after `awaitRegistrations` and the flush under way. It is tried again until it is written or the grace ends |

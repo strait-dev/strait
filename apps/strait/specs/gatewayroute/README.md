@@ -42,7 +42,7 @@ The engine is `Sender` in `internal/workers`, the gateway is `delivery` there, a
 | `Cancel` | `stopTask`: `CancelWorkerTask` |
 | `KillEngine`, `Recover` | the stale run pass of the scheduler, and `RecoverStaleWorkerTasksExceptRefs`, once the attempt has no heartbeat |
 | `SweepEnded` | `RecoverStaleWorkerTasksExceptRefs` for the row of an attempt that is over |
-| `LateResult` | `RecoverLateResults`: `ClaimRecoverableWorkerTaskResults` |
+| `LateResult` | `RecoverLateResults`: `ClaimRecoverableWorkerTaskResults`, then `FinalizeWorkerRunResult`, whose move checks the claim of the task |
 | `PickTasks`, `ClaimTasks` | `ClaimGatewayTasks`: the statement reads the rows, then locks and checks each one |
 | `Send` | `deliver` of the registry, which queues the claimed task on the stream |
 | `DeclineClosed`, `DeclineFull` | `DeclineGatewayTasks` |
@@ -50,7 +50,7 @@ The engine is `Sender` in `internal/workers`, the gateway is `delivery` there, a
 | `TellCancel` | `ListGatewayCancels`, the cancel message, `FinishGatewayCancels` |
 | `LeaseEnds` | `workers.stream_lease_expires_at` passes |
 | `Connect` | the registration of a stream: `RegisterWorker` names the gateway in the worker's row, then `TakeOverWorkerTasks` settles the tasks of earlier streams. It waits for a claim of its own gateway that is under way (`claiming`) |
-| `Answer` | `MarkGatewayTaskResultReceived` |
+| `Answer` | `RecordWorkerAnswer` |
 | `Break`, `KillGateway` | a lost connection, a killed gateway |
 
 ## Run

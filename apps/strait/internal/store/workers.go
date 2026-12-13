@@ -459,7 +459,7 @@ func (q *Queries) UpdateWorkerTaskStatus(ctx context.Context, taskID string, sta
 // run. It is one conditional update, so a task that moved on while the
 // acknowledgement was on its way (its result arrived, or the dispatch gave up on
 // it) is left as it is.
-func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope, workerID, runID string) error {
+func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope, workerID, runID, taskID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AcknowledgeWorkerTask")
 	defer span.End()
 
@@ -472,10 +472,11 @@ func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope,
 		 WHERE id = (SELECT id FROM worker_tasks
 		             WHERE worker_id = $1 AND project_id = $2 AND run_id = $3
 		               AND status IN ('assigned', 'accepted')
+		               AND ($4::text = '' OR id::text = $4::text)
 		             ORDER BY assigned_at DESC
 		             LIMIT 1)
 		   AND status = 'assigned'`,
-		workerID, projectID, runID,
+		workerID, projectID, runID, taskID,
 	)
 	if err != nil {
 		return fmt.Errorf("acknowledge worker task: %w", err)
@@ -491,53 +492,41 @@ type WorkerTaskReceipt struct {
 	EngineID string
 }
 
-// MarkWorkerTaskResultReceivedByAssignment durably records a worker result for
-// one exact assignment before the in-memory dispatch waiter is notified. It
-// closes the assignment to disconnect requeue; the executor moves the row to
-// completed or failed only after the run holds the result.
-func (q *Queries) MarkWorkerTaskResultReceivedByAssignment(
-	ctx context.Context,
-	taskID string,
-	workerID string,
-	projectID string,
-	runID string,
-	attempt int,
-	status string,
-	errorMessage string,
-	output []byte,
-	durationMS int64,
-) (WorkerTaskReceipt, error) {
-	return q.MarkGatewayTaskResultReceived(ctx, "", taskID, workerID, projectID, runID, attempt, status, errorMessage, output, durationMS)
+// WorkerAnswer is what a worker answered for one assignment, and who it has to be to answer it.
+type WorkerAnswer struct {
+	TaskID    string
+	WorkerID  string
+	ProjectID string
+	RunID     string
+	Attempt   int
+	// Claim is the claim generation the worker sent back, 0 from a worker that sends none. One that
+	// is not the task's is refused.
+	Claim int64
+	// GatewayID is the gateway the answer reached, "" for the process that also holds the dispatch.
+	// Nothing is stored once the worker's row names another gateway: the worker has connected there,
+	// and reports on that stream what it still has to answer.
+	GatewayID string
+
+	Status     string
+	Error      string
+	Output     json.RawMessage
+	DurationMS int64
 }
 
-// MarkGatewayTaskResultReceived is MarkWorkerTaskResultReceivedByAssignment for a result that
-// reached the gateway called gatewayID. It stores nothing once the worker's row names another
-// gateway: the worker has connected there, and reports on that stream what it still has to answer.
-func (q *Queries) MarkGatewayTaskResultReceived(
-	ctx context.Context,
-	gatewayID string,
-	taskID string,
-	workerID string,
-	projectID string,
-	runID string,
-	attempt int,
-	status string,
-	errorMessage string,
-	output []byte,
-	durationMS int64,
-) (WorkerTaskReceipt, error) {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkWorkerTaskResultReceived")
+// RecordWorkerAnswer durably records a worker's answer for one exact assignment, before whoever waits
+// for it is told. It closes the assignment to disconnect requeue; the executor moves the row to
+// completed or failed only after the run holds the result.
+func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (WorkerTaskReceipt, error) {
+	q = q.boundTo(answer.ProjectID)
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordWorkerAnswer")
 	defer span.End()
 
-	if attempt <= 0 {
+	if answer.Attempt <= 0 {
 		return WorkerTaskReceipt{}, nil
 	}
-	var outputJSON any
-	if len(output) > 0 {
-		if json.Valid(output) {
-			outputJSON = json.RawMessage(output)
-		}
+	var output any
+	if len(answer.Output) > 0 && json.Valid(answer.Output) {
+		output = answer.Output
 	}
 
 	receipt := WorkerTaskReceipt{Stored: true}
@@ -557,24 +546,26 @@ func (q *Queries) MarkGatewayTaskResultReceived(
 		   AND status IN ('assigned', 'accepted')
 		   AND ($11::text = '' OR EXISTS (
 		       SELECT 1 FROM workers w WHERE w.id = $7 AND w.project_id = $8 AND w.gateway_id = $11::text))
+		   AND ($12::bigint = 0 OR COALESCE((call->>'claim')::bigint, $12::bigint) = $12::bigint)
 		 RETURNING COALESCE(engine_id, '')`,
 		string(domain.WorkerTaskStatusResultReceived),
-		status,
-		errorMessage,
-		outputJSON,
-		durationMS,
-		taskID,
-		workerID,
-		projectID,
-		runID,
-		attempt,
-		gatewayID,
+		answer.Status,
+		answer.Error,
+		output,
+		answer.DurationMS,
+		answer.TaskID,
+		answer.WorkerID,
+		answer.ProjectID,
+		answer.RunID,
+		answer.Attempt,
+		answer.GatewayID,
+		answer.Claim,
 	).Scan(&receipt.EngineID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkerTaskReceipt{}, nil
 	}
 	if err != nil {
-		return WorkerTaskReceipt{}, fmt.Errorf("mark worker task result received: %w", err)
+		return WorkerTaskReceipt{}, fmt.Errorf("record worker answer: %w", err)
 	}
 	return receipt, nil
 }
@@ -594,8 +585,10 @@ var workerTaskFinalizingLease = 5 * time.Minute
 // and its lease starts over. A claimant that outlives its lease finalizes a task another node
 // also claimed; finalizing a run twice is a move from a state the run has left, which is refused.
 //
-// Only a result of the run's current attempt is claimed. An earlier attempt was given up, and its
-// answer must not end the one that replaced it (specs/gatewayroute).
+// It claims every answer, whatever became of the run: one whose run has moved on, has ended or is
+// gone has to be closed too, or it keeps the row of its worker for ever. Whether an answer still moves
+// the run is for the finalizer to say, which knows the claim the task was given for
+// (specs/workerresult).
 //
 // Sweeps on several nodes may pick the same tasks without a lock. Each locks
 // its picks in id order, checks them again once the lock is held, and moves
@@ -615,12 +608,9 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		`WITH picked AS MATERIALIZED (
 			SELECT wt.id
 			FROM worker_tasks wt
-			JOIN runs jr ON jr.id = wt.run_id
 			WHERE wt.result_status IS NOT NULL
 			  AND wt.result_received_at IS NOT NULL
 			  AND wt.result_received_at < $2
-			  AND jr.state = 'running'
-			  AND jr.attempt = wt.attempt
 			  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < $5))
 			ORDER BY wt.result_received_at ASC
 			LIMIT $3
@@ -644,7 +634,7 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		FROM target
 		WHERE wt.id = target.id
 		RETURNING wt.id, wt.worker_id, wt.run_id, wt.project_id, wt.attempt, wt.status,
-		          wt.assigned_at, wt.accepted_at, wt.finished_at,
+		          wt.assigned_at, wt.accepted_at, wt.finished_at, wt.call,
 		          wt.result_status, wt.result_output, wt.result_error, wt.result_duration_ms, wt.result_received_at`,
 		string(domain.WorkerTaskStatusResultReceived),
 		cutoff,
@@ -667,7 +657,7 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		var resultReceivedAt *time.Time
 		if err := rows.Scan(
 			&task.ID, &task.WorkerID, &task.RunID, &task.ProjectID, &task.Attempt, &status,
-			&task.AssignedAt, &task.AcceptedAt, &task.FinishedAt,
+			&task.AssignedAt, &task.AcceptedAt, &task.FinishedAt, &task.Call,
 			&resultStatus, &resultOutput, &resultError, &resultDurationMS, &resultReceivedAt,
 		); err != nil {
 			return nil, fmt.Errorf("claim recoverable worker task results scan: %w", err)
@@ -745,12 +735,12 @@ func (q *Queries) GetWorkerTask(ctx context.Context, taskID string) (*domain.Wor
 	var resultDurationMS *int64
 	var resultReceivedAt *time.Time
 	err := q.db.QueryRow(ctx,
-		`SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at,
+		`SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at, call,
 		        result_status, result_output, result_error, result_duration_ms, result_received_at
 		 FROM worker_tasks WHERE id = $1`,
 		taskID,
 	).Scan(
-		&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt,
+		&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt, &t.Call,
 		&resultStatus, &resultOutput, &resultError, &resultDurationMS, &resultReceivedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -776,7 +766,7 @@ func (q *Queries) GetOpenWorkerTaskByAssignment(ctx context.Context, taskID, wor
 	var t domain.WorkerTask
 	var status string
 	err := q.db.QueryRow(ctx,
-		`SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at
+		`SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at, call
 		 FROM worker_tasks
 		 WHERE id = $1
 		   AND worker_id = $2
@@ -786,7 +776,7 @@ func (q *Queries) GetOpenWorkerTaskByAssignment(ctx context.Context, taskID, wor
 		   AND status IN ('assigned', 'accepted')
 		 LIMIT 1`,
 		taskID, workerID, projectID, runID, attempt,
-	).Scan(&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt)
+	).Scan(&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt, &t.Call)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil //nolint:nilnil // nil task is the store contract for "no active assignment"

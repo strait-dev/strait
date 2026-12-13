@@ -52,6 +52,7 @@ type ExecutorStore interface {
 	RecordCallSent(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) (bool, error)
 	RecordCallsSent(ctx context.Context, system store.SystemScope, calls []store.SentCall) ([]bool, error)
 	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
+	SettleIgnoredWorkerAnswer(ctx context.Context, scope store.ProjectScope, answer store.AnsweredClaim) (held bool, err error)
 }
 
 type existingRunEnqueuer interface {

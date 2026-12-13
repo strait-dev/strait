@@ -266,6 +266,15 @@ func (m *mockExecutorStore) GetRun(ctx context.Context, id string) (*domain.JobR
 	return m.getRunFn(ctx, id)
 }
 
+// SettleIgnoredWorkerAnswer judges an answer by the state and the attempt of the run alone.
+func (m *mockExecutorStore) SettleIgnoredWorkerAnswer(ctx context.Context, _ orcstore.ProjectScope, answer orcstore.AnsweredClaim) (bool, error) {
+	run, err := m.GetRun(ctx, answer.RunID)
+	if err != nil || run == nil {
+		return false, err
+	}
+	return run.Status == domain.RunStateRunning && run.Attempt == answer.Attempt, nil
+}
+
 func (m *mockExecutorStore) InsertEvent(ctx context.Context, event *domain.RunEvent) error {
 	if m.insertEventFn == nil {
 		return nil

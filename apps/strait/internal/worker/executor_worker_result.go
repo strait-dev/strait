@@ -20,10 +20,20 @@ func (e *Executor) handleWorkerDispatchResult(
 	result workertask.Result,
 ) workerDispatchOutcome {
 	checked := checkedAgainst(result, job.ResultSchema)
-	if taskStatus, transitioned := e.applyWorkerRunResult(ctx, run, job, policy, checked); transitioned {
+	task := domain.WorkerTask{
+		ID: result.AssignmentID, RunID: run.ID, ProjectID: run.ProjectID, Attempt: run.Attempt,
+		Call: &domain.WorkerCall{Claim: run.ClaimGeneration},
+	}
+	taskStatus, settled := e.applyWorkerRunResult(ctx, run, job, policy, checked)
+	if !settled {
+		held, err := e.settleUnappliedResult(ctx, task, checked)
+		if err != nil {
+			e.logger.Warn("executeWorkerMode: a refused result is left for the sweep", "run_id", run.ID, "error", err)
+		}
+		settled = err == nil && !held
+	}
+	if settled {
 		e.completeWorkerTask(ctx, result, taskStatus)
-	} else if ended, ok := e.endedRun(ctx, run.ID); ok {
-		e.completeWorkerTask(ctx, result, e.settleLateWorkerResult(ctx, ended, checked))
 	}
 	if !checked.Succeeded() {
 		recordWorkerRetry(ctx, workerRetryReasonWorkerFailure)
@@ -32,68 +42,89 @@ func (e *Executor) handleWorkerDispatchResult(
 	return workerDispatchOutcomeSuccess
 }
 
-// FinalizeWorkerRunResult applies worker-mode completion semantics for a result
-// received outside the normal WorkerDispatch wait path, such as a late fallback
-// TaskResult or reconnect-reported in-flight task.
-func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, errorMessage string, output json.RawMessage) (domain.WorkerTaskStatus, error) {
-	run, err := e.store.GetRun(ctx, runID)
+// FinalizeWorkerRunResult applies a result no engine waits for: one that came after its dispatch gave
+// up, or that the sweep found. The task says which claim of the run the worker answered. The run may
+// have been taken from that claim since, on the same attempt too, so the move carries the claim.
+func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, task domain.WorkerTask, result workertask.Result) (domain.WorkerTaskStatus, error) {
+	closed := workerTaskStatusFor(result)
+	scope, err := store.NewProjectScope(task.ProjectID)
+	if err != nil {
+		return "", fmt.Errorf("finalize worker result: %w", err)
+	}
+	run, err := e.store.GetRun(ctx, task.RunID)
+	if errors.Is(err, store.ErrRunNotFound) {
+		// Retention deletes a run and leaves its tasks.
+		return closed, nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("load run for worker finalization: %w", err)
-	}
-	scope, err := store.NewProjectScope(run.ProjectID)
-	if err != nil {
-		return "", fmt.Errorf("load job for worker finalization: %w", err)
 	}
 	job, err := e.store.GetJobScoped(ctx, scope, run.JobID)
 	if err != nil {
 		return "", fmt.Errorf("load job for worker finalization: %w", err)
 	}
+	result = checkedAgainst(result, job.ResultSchema)
+	closed = workerTaskStatusFor(result)
 
-	policy := defaultExecutionPolicy(job).forRun(run)
-	runResult := checkedAgainst(workertask.Result{Status: status, Error: errorMessage, Output: output}, job.ResultSchema)
-	if run.Status.IsTerminal() {
-		return e.settleLateWorkerResult(ctx, run, runResult), nil
+	// Before the move as well as after it: applying an answer also counts for the job's health.
+	if held, err := e.settleUnappliedResult(ctx, task, result); err != nil || !held {
+		return closed, err
 	}
-	taskStatus, transitioned := e.applyWorkerRunResult(ctx, run, job, policy, runResult)
-	if !transitioned {
-		if !runResult.Succeeded() {
-			return "", errors.New("worker failure finalization did not transition run")
-		}
-		return "", errors.New("worker success finalization did not transition run")
+	ctx = store.WithRunClaim(ctx, task.RunID, task.Claim())
+	if _, transitioned := e.applyWorkerRunResult(ctx, run, job, defaultExecutionPolicy(job).forRun(run), result); transitioned {
+		return closed, nil
 	}
-
-	return taskStatus, nil
-}
-
-// endedRun reads the run again and reports whether it has ended. A read that
-// fails reports false, which leaves the worker task for the sweep.
-func (e *Executor) endedRun(ctx context.Context, runID string) (*domain.JobRun, bool) {
-	run, err := e.store.GetRun(ctx, runID)
+	held, err := e.settleUnappliedResult(ctx, task, result)
 	if err != nil {
-		e.logger.Warn("executeWorkerMode: read the run after a refused result failed", "run_id", runID, "error", err)
-		return nil, false
+		return "", err
 	}
-	return run, run != nil && run.Status.IsTerminal()
+	if held {
+		return "", errors.New("worker result did not move the run it holds")
+	}
+	return closed, nil
 }
 
-// settleLateWorkerResult takes a worker's answer for a run that had already
-// ended. The run does not change: a canceled or timed out run keeps the answer
-// beside its attempt, and any other drops it. It returns the status that closes
-// the worker task.
-func (e *Executor) settleLateWorkerResult(ctx context.Context, run *domain.JobRun, result workertask.Result) domain.WorkerTaskStatus {
-	late := lateResult{Status: string(domain.RunStateCompleted), Result: result.Output}
-	taskStatus := domain.WorkerTaskStatusCompleted
-	if !result.Succeeded() {
-		late = lateResult{Status: string(domain.RunStateFailed), Error: result.FailureMessage()}
-		taskStatus = domain.WorkerTaskStatusFailed
+// settleUnappliedResult reports whether the claim of task still holds its run, so that its answer may
+// move it. If not, the answer is settled here: it is kept beside the attempt it answers when the run was
+// canceled or timed out, and is otherwise ignored, which the run's timeline tells.
+func (e *Executor) settleUnappliedResult(ctx context.Context, task domain.WorkerTask, result workertask.Result) (held bool, err error) {
+	run, err := e.store.GetRun(ctx, task.RunID)
+	if err != nil {
+		return false, fmt.Errorf("read the run of a worker result: %w", err)
 	}
-	recordLateWorkerResult(ctx, run.Status)
-	e.logger.Info("worker result arrived after its run ended and was ignored",
-		"run_id", run.ID, "run_state", run.Status, "attempt", run.Attempt)
+	if run.Status.IsTerminal() {
+		recordLateWorkerResult(ctx, run.Status)
+		e.logger.Info("worker result arrived after its run ended and was ignored",
+			"run_id", run.ID, "run_state", run.Status, "attempt", task.Attempt)
+	}
 	if run.Status == domain.RunStateCanceled || run.Status == domain.RunStateTimedOut {
+		late := lateResult{Status: string(domain.RunStateCompleted), Result: result.Output}
+		if !result.Succeeded() {
+			late = lateResult{Status: string(domain.RunStateFailed), Error: result.FailureMessage()}
+		}
+		run.Attempt = task.Attempt
 		e.storeLateResult(ctx, run, late)
+		return false, nil
 	}
-	return taskStatus
+	scope, err := store.NewProjectScope(task.ProjectID)
+	if err != nil {
+		return false, fmt.Errorf("settle a worker result: %w", err)
+	}
+	answer := store.AnsweredClaim{
+		RunID: task.RunID, TaskID: task.ID, Attempt: task.Attempt, Claim: task.Claim(), Succeeded: result.Succeeded(),
+	}
+	if !result.Succeeded() {
+		answer.Error = result.FailureMessage()
+	}
+	return e.store.SettleIgnoredWorkerAnswer(context.WithoutCancel(ctx), scope, answer)
+}
+
+// workerTaskStatusFor is the status that closes the task of a result.
+func workerTaskStatusFor(result workertask.Result) domain.WorkerTaskStatus {
+	if result.Succeeded() {
+		return domain.WorkerTaskStatusCompleted
+	}
+	return domain.WorkerTaskStatusFailed
 }
 
 // applyWorkerRunResult moves the run by what the worker answered. Only a success

@@ -41,7 +41,7 @@
           "assignment_id": "{{assignment_id}}",
           "attempt": 1,
           "idempotency_key": "{{idempotency_key}}",
-          "claim_generation": "{{claim_generation?}}"
+          "claim_generation": "{{claim_generation}}"
         }
       }
     },
@@ -56,7 +56,7 @@
           "duration_ms": "{{_?}}",
           "assignment_id": "{{assignment_id}}",
           "attempt": 1,
-          "claim_generation": "{{claim_generation?}}"
+          "claim_generation": "{{claim_generation}}"
         }
       }
     },

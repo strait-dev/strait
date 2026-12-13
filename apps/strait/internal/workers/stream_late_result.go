@@ -32,7 +32,9 @@ func (s *workerService) keepAnswerToAbortedTask(ctx context.Context, run *domain
 	if !found {
 		return false
 	}
-	if _, err := finalizer.FinalizeWorkerRunResult(ctx, run.ID, tr.GetStatus(), tr.GetErrorMessage(), copyJSONBytes(tr.GetOutputJson())); err != nil {
+	if _, err := finalizer.FinalizeWorkerRunResult(ctx, domain.WorkerTask{
+		ID: tr.GetAssignmentId(), RunID: run.ID, ProjectID: run.ProjectID, Attempt: int(tr.GetAttempt()),
+	}, *taskResult(tr.GetAssignmentId(), tr)); err != nil {
 		slog.Warn("grpc late task result: not recorded", fieldWorkerID, workerID, "run_id", run.ID, fieldError, err)
 	}
 	return true

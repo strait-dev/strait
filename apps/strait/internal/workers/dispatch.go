@@ -324,6 +324,11 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		trace.finish(err)
 	}()
 
+	key, err := assignmentIdempotencyKey(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+
 	// Atomic pick + slot reservation under the registry write lock. Without
 	// this, N concurrent dispatchers can all see SlotsAvailable=1 on the
 	// same worker, all decrement, and oversubscribe a single-slot worker.
@@ -343,6 +348,8 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		return nil, ErrNoWorkerAvailable
 	}
 
+	// The row says which claim of the run the worker answers, for whoever applies a late answer.
+	call := callOf(run, job, key, time.Now())
 	// Insert worker_tasks record so the reaper can pick it up if the
 	// worker disconnects without reporting a result.
 	attempt := run.Attempt
@@ -358,6 +365,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		Status:    domain.WorkerTaskStatusAssigned,
 		// The stream ends in this process, so the row is written claimed and no gateway looks at it.
 		Delivered: true,
+		Call:      &call,
 	}
 	if err := d.recordTask(ctx, task); err != nil {
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
@@ -385,10 +393,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	defer reserved.runs.remove(run.ID, task.ID)
 
 	// Build and send the TaskAssignment.
-	assignment, err := d.buildAssignment(run, job, task.ID)
-	if err == nil {
-		assignment.IdempotencyKey, err = assignmentIdempotencyKey(ctx, run)
-	}
+	assignment, err := d.buildAssignment(run, job, task)
 	if err != nil {
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
 		d.withdrawCall(ctx, run)
@@ -719,13 +724,12 @@ func withdrawCall(ctx context.Context, queries callWithdrawer, run *domain.JobRu
 }
 
 // buildAssignment is the message that gives a run to a worker of this process.
-func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, assignmentID string) (*workerv1.TaskAssignment, error) {
-	now := time.Now()
+func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, task *domain.WorkerTask) (*workerv1.TaskAssignment, error) {
 	signer := assignmentSigner{jwtSigningKey: d.jwtSigningKey, decryptor: d.secretDecryptor}
 	return signer.assignment(store.GatewayTask{
-		ID: assignmentID, RunID: run.ID, ProjectID: run.ProjectID, Attempt: max(run.Attempt, 1),
-		Call: callOf(run, job, "", now), Payload: run.Payload, SigningSecret: job.EndpointSigningSecret,
-	}, now)
+		ID: task.ID, RunID: run.ID, ProjectID: run.ProjectID, Attempt: task.Attempt,
+		Call: *task.Call, Payload: run.Payload, SigningSecret: job.EndpointSigningSecret,
+	}, time.Now())
 }
 
 func isTerminalWorkerTaskCompletionStatus(status domain.WorkerTaskStatus) bool {

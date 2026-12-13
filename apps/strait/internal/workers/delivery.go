@@ -39,10 +39,7 @@ type deliveryStore interface {
 	ListClaimedGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string) ([]store.ClaimedTask, error)
 	ListGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, limit int) ([]store.GatewayCancel, error)
 	FinishGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, taskIDs []string) error
-	MarkGatewayTaskResultReceived(
-		ctx context.Context, gatewayID, taskID, workerID, projectID, runID string, attempt int,
-		status, errorMessage string, output []byte, durationMS int64,
-	) (store.WorkerTaskReceipt, error)
+	RecordWorkerAnswer(ctx context.Context, answer store.WorkerAnswer) (store.WorkerTaskReceipt, error)
 }
 
 var _ deliveryStore = (*store.Queries)(nil)
@@ -221,8 +218,10 @@ func (d *delivery) refuse(ctx context.Context, task *store.GatewayTask, cause er
 	recordGatewayDelivery(ctx, cause)
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
-	receipt, err := d.store.MarkGatewayTaskResultReceived(ctx, d.gatewayID, task.ID, task.WorkerID, task.ProjectID,
-		task.RunID, task.Attempt, wordFailed, unbuildableAssignmentError, nil, 0)
+	receipt, err := d.store.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+		TaskID: task.ID, WorkerID: task.WorkerID, ProjectID: task.ProjectID, RunID: task.RunID, Attempt: task.Attempt,
+		Claim: task.Call.Claim, GatewayID: d.gatewayID, Status: wordFailed, Error: unbuildableAssignmentError,
+	})
 	if err != nil {
 		d.failed(ctx, "refuse", err)
 		return
@@ -361,8 +360,7 @@ func (s *workerService) takeGatewayAnswer(ctx context.Context, workerID, project
 // waits for it moves the run. It gives no slot back: a task the worker reports as finished when it
 // registers takes none of the new stream's.
 func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
-	receipt, err := s.queries.MarkGatewayTaskResultReceived(ctx, s.gatewayID(), tr.GetAssignmentId(), workerID, projectID,
-		tr.GetRunId(), int(tr.GetAttempt()), tr.GetStatus(), tr.GetErrorMessage(), copyJSONBytes(tr.GetOutputJson()), tr.GetDurationMs())
+	receipt, err := s.queries.RecordWorkerAnswer(ctx, answerOf(tr, workerID, projectID, s.gatewayID()))
 	if err != nil {
 		return err
 	}

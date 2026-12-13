@@ -442,7 +442,7 @@ func TestBuildAssignment_RunTokenIncludesAttemptAndAssignment(t *testing.T) {
 	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Attempt: 3, ClaimGeneration: 5}
 	job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30}
 
-	assignment, err := dispatcher.buildAssignment(run, job, "task-1")
+	assignment, err := buildAssignmentFor(dispatcher, run, job, "task-1")
 	require.NoError(t, err)
 	require.NotEmpty(t, assignment.GetRunTokenJwt())
 	require.Equal(
@@ -478,7 +478,7 @@ func TestBuildAssignment_RunTokenOutlivesAPassedStartDeadline(t *testing.T) {
 	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Attempt: 2, ClaimGeneration: 3, ExpiresAt: &passed}
 	job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30}
 
-	assignment, err := dispatcher.buildAssignment(run, job, "task-1")
+	assignment, err := buildAssignmentFor(dispatcher, run, job, "task-1")
 	require.NoError(t, err)
 
 	claims, err := straitcrypto.ParseRunToken("test-jwt-key", assignment.GetRunTokenJwt(), time.Now)
@@ -494,7 +494,7 @@ func TestBuildAssignment_DecryptsEndpointSigningSecret_WRK095(t *testing.T) {
 	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Payload: []byte(`{"ok":true}`)}
 	job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30, EndpointSigningSecret: encrypted}
 
-	assignment, err := dispatcher.buildAssignment(run, job, "task-1")
+	assignment, err := buildAssignmentFor(dispatcher, run, job, "task-1")
 	require.NoError(t, err)
 	require.NotEmpty(t, assignment.GetHmacSignature())
 	require.Equal(
@@ -536,7 +536,7 @@ func TestBuildAssignment_CarriesTheAttemptTimeout(t *testing.T) {
 			job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30}
 			dispatcher := &WorkerDispatcher{jwtSigningKey: "test-jwt-key"}
 
-			assignment, err := dispatcher.buildAssignment(run, job, "task-1")
+			assignment, err := buildAssignmentFor(dispatcher, run, job, "task-1")
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantSecs, assignment.GetTimeoutSecs())
@@ -1058,7 +1058,7 @@ func TestBuildAssignmentRunTokenExpiry(t *testing.T) {
 			run.ID, run.ProjectID, run.Attempt, run.ClaimGeneration = "run-1", "proj-1", 1, 1
 			job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: int(jobTimeout / time.Second)}
 
-			assignment, err := dispatcher.buildAssignment(&run, job, "task-1")
+			assignment, err := buildAssignmentFor(dispatcher, &run, job, "task-1")
 			require.NoError(t, err)
 
 			claims, err := straitcrypto.ParseRunToken("test-jwt-key", assignment.GetRunTokenJwt(), time.Now)
@@ -1066,4 +1066,10 @@ func TestBuildAssignmentRunTokenExpiry(t *testing.T) {
 			assert.WithinDuration(t, time.Now().Add(tc.want), claims.ExpiresAt.Time, 2*time.Second)
 		})
 	}
+}
+
+// buildAssignmentFor builds the assignment of a task as WorkerDispatch does.
+func buildAssignmentFor(d *WorkerDispatcher, run *domain.JobRun, job *domain.Job, taskID string) (*workerv1.TaskAssignment, error) {
+	call := callOf(run, job, "", time.Now())
+	return d.buildAssignment(run, job, &domain.WorkerTask{ID: taskID, Attempt: max(run.Attempt, 1), Call: &call})
 }

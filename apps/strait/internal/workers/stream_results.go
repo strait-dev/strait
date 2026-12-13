@@ -83,7 +83,7 @@ func runIDOf(msg *workerv1.WorkerMessage) string {
 }
 
 type workerAckQueries interface {
-	AcknowledgeWorkerTask(ctx context.Context, scope store.ProjectScope, workerID, runID string) error
+	AcknowledgeWorkerTask(ctx context.Context, scope store.ProjectScope, workerID, runID, taskID string) error
 }
 
 const (
@@ -169,7 +169,7 @@ func handleWorkerAck(ctx context.Context, q workerAckQueries, workerID, projectI
 	if err != nil {
 		return fmt.Errorf("acknowledge worker task: %w", err)
 	}
-	return q.AcknowledgeWorkerTask(ctx, scope, workerID, ack.GetId())
+	return q.AcknowledgeWorkerTask(ctx, scope, workerID, ack.GetId(), ack.GetAssignmentId())
 }
 
 // handleHeartbeat only notes the time. The liveness flush renews the stream
@@ -306,7 +306,16 @@ func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID
 	}
 	// No slot is credited here: a dispatch that held this run gave the slot back
 	// when its wait ended, and one that never ran on this replica took none.
-	return s.settleUnawaitedResult(ctx, taskRow, tr.GetStatus(), tr.GetErrorMessage(), copyJSONBytes(tr.GetOutputJson()), tr.GetDurationMs())
+	return s.settleUnawaitedResult(ctx, taskRow, tr)
+}
+
+// answerOf is the row a result is stored as. gatewayID is empty for a stream of this process only.
+func answerOf(tr *workerv1.TaskResult, workerID, projectID, gatewayID string) store.WorkerAnswer {
+	return store.WorkerAnswer{
+		TaskID: tr.GetAssignmentId(), WorkerID: workerID, ProjectID: projectID, RunID: tr.GetRunId(),
+		Attempt: int(tr.GetAttempt()), Claim: tr.GetClaimGeneration(), GatewayID: gatewayID,
+		Status: tr.GetStatus(), Error: tr.GetErrorMessage(), Output: copyJSONBytes(tr.GetOutputJson()), DurationMS: tr.GetDurationMs(),
+	}
 }
 
 // handOffResult stores a result with its assignment and gives it to the dispatch
@@ -316,18 +325,7 @@ func (s *workerService) handOffResult(ctx context.Context, workerID, projectID s
 		return false, nil
 	}
 	sent, err := s.resultChannels.SendAfterHandoff(tr.GetRunId(), projectID, workerID, tr, func() (bool, error) {
-		receipt, err := s.queries.MarkWorkerTaskResultReceivedByAssignment(
-			ctx,
-			tr.GetAssignmentId(),
-			workerID,
-			projectID,
-			tr.GetRunId(),
-			int(tr.GetAttempt()),
-			tr.GetStatus(),
-			tr.GetErrorMessage(),
-			copyJSONBytes(tr.GetOutputJson()),
-			tr.GetDurationMs(),
-		)
+		receipt, err := s.queries.RecordWorkerAnswer(ctx, answerOf(tr, workerID, projectID, ""))
 		return receipt.Stored, err
 	})
 	if err != nil {
@@ -344,21 +342,14 @@ func (s *workerService) handOffResult(ctx context.Context, workerID, projectID s
 // move, finalize it. The sweep finalizes a stored result when the executor fails
 // or is not wired yet, which is a moment at startup. So an error means only that
 // the result is not stored, and a finalizer is never called twice for one.
-func (s *workerService) settleUnawaitedResult(
-	ctx context.Context,
-	task *domain.WorkerTask,
-	resultStatus, errorMessage string,
-	output json.RawMessage,
-	durationMS int64,
-) error {
-	receipt, err := s.queries.MarkWorkerTaskResultReceivedByAssignment(ctx,
-		task.ID, task.WorkerID, task.ProjectID, task.RunID, task.Attempt, resultStatus, errorMessage, output, durationMS)
+func (s *workerService) settleUnawaitedResult(ctx context.Context, task *domain.WorkerTask, tr *workerv1.TaskResult) error {
+	receipt, err := s.queries.RecordWorkerAnswer(ctx, answerOf(tr, task.WorkerID, task.ProjectID, ""))
 	if err != nil {
 		return err
 	}
 	s.registry.runsOf(task.ProjectID, task.WorkerID).closed(task.RunID)
 	if !receipt.Stored {
-		slog.Warn("grpc task result: its assignment closed before it was stored", "task_id", task.ID, "run_id", task.RunID)
+		slog.Warn("grpc task result: its assignment closed before it was stored, or had another claim", "task_id", task.ID, "run_id", task.RunID)
 		return nil
 	}
 	if receipt.EngineID != "" {
@@ -371,7 +362,7 @@ func (s *workerService) settleUnawaitedResult(
 		return nil
 	}
 
-	taskStatus, err := finalizer.FinalizeWorkerRunResult(ctx, task.RunID, resultStatus, errorMessage, output)
+	taskStatus, err := finalizer.FinalizeWorkerRunResult(ctx, *task, *taskResult(task.ID, tr))
 	if err != nil {
 		slog.Warn("grpc task result: finalizer failed; the sweep takes the stored result",
 			"task_id", task.ID, "run_id", task.RunID, fieldError, err)
@@ -513,13 +504,15 @@ func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.P
 	if sent, err := s.handOffResult(ctx, workerID, projectID, result); err != nil || sent {
 		return err
 	}
-	return s.settleUnawaitedResult(ctx, taskRow, result.GetStatus(), result.GetErrorMessage(), copyJSONBytes(result.GetOutputJson()), 0)
+	return s.settleUnawaitedResult(ctx, taskRow, result)
 }
 
 // inFlightTaskResult returns the result an in-flight task reports. It is false
 // for a status no worker reports.
 func inFlightTaskResult(t *workerv1.InFlightTask) (*workerv1.TaskResult, bool) {
-	result := &workerv1.TaskResult{RunId: t.GetRunId(), AssignmentId: t.GetAssignmentId(), Attempt: t.GetAttempt()}
+	result := &workerv1.TaskResult{
+		RunId: t.GetRunId(), AssignmentId: t.GetAssignmentId(), Attempt: t.GetAttempt(), ClaimGeneration: t.GetClaimGeneration(),
+	}
 	switch t.GetStatus() {
 	case "completed":
 		result.Status, result.OutputJson = workertask.StatusSuccess, t.GetOutputJson()

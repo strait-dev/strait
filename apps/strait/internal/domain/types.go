@@ -1679,6 +1679,14 @@ type WorkerTask struct {
 	Delivered bool `json:"-"`
 }
 
+// Claim is the claim generation of the run the task was given for, 0 for a task that does not say.
+func (t *WorkerTask) Claim() int64 {
+	if t.Call == nil {
+		return 0
+	}
+	return t.Call.Claim
+}
+
 // WorkerCall is what an engine knows of a call and a gateway cannot read from the run or its job.
 // It is stored with the task, so it holds no secret and no token: the gateway signs both itself.
 type WorkerCall struct {

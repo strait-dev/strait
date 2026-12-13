@@ -168,7 +168,10 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	readyQueue := &recordingReadyRunQueue{}
-	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, taskID, workerID, projectID, runID, 1, "success", "", nil, 0)
+	marked, err := q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+		TaskID: taskID, WorkerID: workerID, ProjectID: projectID, RunID: runID, Attempt: 1,
+		Status: "success",
+	})
 	require.NoError(t, err)
 	require.True(t, marked.Stored)
 

@@ -17,13 +17,13 @@ engine that waits for it, the gateway when no engine does, and the sweep when bo
 
 ## What the code does not do yet
 
-The model holds the rules an answer has to keep. Two parts of the code do not keep them:
+The code keeps every rule of the model for an answer that was recorded. Two cases are not the model's:
 
-- `FinalizeWorkerRunResult` gets neither the claim nor the attempt of the task. Its move does not check the
-  claim, which is `WorkerResultBroken.cfg`, and it keeps a late answer beside the last attempt of the run,
-  which is `WorkerResultBrokenLate.cfg`. The engine that waits for the answer does check its claim.
-- `ClaimRecoverableWorkerTaskResults` takes only answers of a running run on the same attempt, so any other
-  recorded answer stays `result_received`. That is `WorkerResultBrokenSweep.cfg`.
+- A task row that an older server wrote holds no claim. Its answer is checked against the attempt of the run
+  alone, which is `WorkerResultBrokenAttempt.cfg`, until the last such row is closed.
+- An answer to a task that was closed first is not recorded. A process that also holds the dispatch keeps the
+  one that came after a cancel or a time limit (`keepAnswerToAbortedTask`). A `gateway` drops it, because it
+  has no finalizer.
 
 Change this section with the code.
 
@@ -40,11 +40,11 @@ One claim of the run makes one worker task here, so both have the same number.
 | `StopWaiting` | the engine's `Send` returns because its call was ended |
 | `Finish` | the worker sends `TaskResult` |
 | `Break`, `Connect` | a new stream, whose registration reports the answers: `reconcileInFlightTasks` |
-| `Record` | `MarkWorkerTaskResultReceivedByAssignment`, which takes an answer only while its task is open. An answer to a closed task goes to `keepAnswerToAbortedTask` |
-| `SweepTask` | `RecoverLateResults` |
-| `Read` | `FinalizeWorkerRunResult` loads the run |
-| `Move` | the move `handleSuccess` or `handleFailure` makes, with the claim check of `moveRun` |
-| `Refused` | the move found no row: `settleLateWorkerResult` |
+| `Record` | `RecordWorkerAnswer`, which takes an answer only while its task is open, and refuses one that names another claim. An answer to a closed task goes to `keepAnswerToAbortedTask` |
+| `SweepTask` | `RecoverLateResults`, over `ClaimRecoverableWorkerTaskResults` |
+| `Read` | `FinalizeWorkerRunResult` loads the run and asks `SettleIgnoredWorkerAnswer` whether the claim still holds it |
+| `Move` | the move `handleSuccess` or `handleFailure` makes, with the claim of the task in `WithRunClaim` |
+| `Refused` | the claim does not hold the run, before the move or in it: `settleUnappliedResult` keeps a late answer beside the attempt of the task, and writes an event for any other |
 | `KillEngine`, `KillGateway` | a killed process. Another one takes its place |
 
 ## Run
