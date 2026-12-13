@@ -22,6 +22,10 @@ CPU" for one binary or for several side by side. The in-process load tests in `t
   tagged and left out.
 - **Unfinished work:** runs the load accepted that never finished. Completed runs are read from the
   database, never from the endpoint's count.
+- **Queue health:** every 5 seconds, the dead rows, size and vacuums of each table on the path of a
+  run, the oldest snapshot, the ticks the queue's consumer has not read, the size of a batch, and the
+  p99 wait for a claim. A number that rises past its limit fails the run. What each one says, and how
+  it is judged, is in [queue-health.md](../../../docs/perf/queue-health.md).
 
 Every run uses a fresh database and a fresh server, and the binaries alternate order from one
 scenario and round to the next. Figures are medians of the rounds.
@@ -34,7 +38,9 @@ scenario and round to the next. Figures are medians of the rounds.
 | `scenarios.go`, `workflows.go` | The scenarios of the comparison run (`a-http-fast`, `b-tenants`, `c-chain`, `c-fanout`, `d-schedules`, `e-slow`, `f-api`, and their pool and rate variants). |
 | `capacity*.go` | The capacity areas, one file per family, and the step ladder in `capacity.go`. |
 | `capacity.sh`, `compare.sh` | Build the refs, run, and render. |
-| `stack.go`, `runner.go`, `endpoint.go`, `client.go` | Postgres and Redis containers, the server process, the customer endpoint, the API client. |
+| `stack.go`, `runner.go`, `endpoint.go`, `client.go` | Postgres and Redis containers, the server processes, the customer endpoint, the API client. |
+| `topology.go` | Which processes a server is made of, and what an older binary calls their modes. |
+| `health.go`, `health-thresholds.json` | The queue health sampler, how a rise is judged, and the limits. |
 | `sequin.go` | A stub of the change data capture service that the pre-v2 baseline needs at start. It reports healthy and returns nothing, so its cost is in neither binary. |
 | `report.go`, `capacity_report.go`, `stats.go` | Results to markdown and JSON. |
 | `ledger/` | Recorded runs and what to trust in each: [ledger/README.md](ledger/README.md). |
@@ -68,6 +74,27 @@ go build -o .strait/bench/sysbench ./test/loadtest/sysbench
 `DB_MAX_CONNS=100`). The report flags each figure where a binary is more than 10 percent worse than
 the baseline. A full scenario set takes about 40 minutes a round on 4 vCPU.
 
+**Run a server as several processes.** `-topology api=1,engine=3,gateway=1` starts five processes of
+the one binary, each on its own ports, against the one database. Triggers and reads are spread over
+the `api` processes and worker streams go to the first `gateway`. The modes are `api`, `engine`,
+`gateway` and `all`; the default is `all=1`. A binary that predates `engine` and `gateway` refuses
+them, and the harness then starts `worker` and `api` in their place, so one command still compares it
+with a later one. Server CPU and memory are the sum of the processes. Each process has its own
+database pool, and the Postgres of the harness takes 400 connections, so the processes times
+`DB_MAX_CONNS` (50 by default) has to stay under that.
+
+**Hold one load for long.** `-loads` replaces the ladder of every rate area and `-scale-duration`
+stretches the 12 second step. This is 30 minutes at 300 triggers a second:
+
+```bash
+.strait/bench/sysbench -capacity -bin v2-final=.strait/bench/strait-v2 -areas 01-http-runs -configs default \
+  -loads 300 -scale-duration 150 -topology api=1,engine=3,gateway=1 -out .strait/bench/soak
+```
+
+The command ends with status 3 when every result is written and a queue health limit broke.
+`-health-gate` names the binaries that count, and `-health-thresholds` reads the limits from another
+file.
+
 **Run the capacity matrix.** `capacity.sh` builds four refs (`master`, `v2-before`, `v2-evening`,
 `v2-final`), runs every area as a step load on each, and writes `docs/perf/capacity.md` and
 `capacity.json`:
@@ -85,7 +112,9 @@ before round two starts, so a run that stops early still holds a complete round,
 binaries rotates from round to round. The report gives the median of the rounds with the lowest to
 the highest, and marks a column noisy when its rounds disagree by more than 2x. Postgres counts with
 `pg_stat_statements.track=top` (`SYSBENCH_STATEMENT_TRACK`), so a statement is a client round trip.
-One round of every area takes about an hour on 4 vCPU and 8 GB, so nothing else should run on the box.
+One round of every area takes over an hour on 4 vCPU and 8 GB, so nothing else should run on the box.
+`SYSBENCH_TOPOLOGY` sets `-topology` for every server. The script writes the report first and then
+fails when a queue health limit broke on `v2-final`.
 A partial run (`-a`, `-c`) replaces only the cells it measures. `LOADDIAG_DIR=<dir>` makes a cell
 record Postgres statistics, profiles and the outbox state.
 
@@ -116,6 +145,15 @@ where the area has a tuned row). The offered load rises one step at a time, each
   compared there, because every binary held it.
 - **Last row, "First step that broke":** the load and the objective that failed (`shed 2.0%`, `start
   p99 1593 ms`, `N of M units unfinished`).
+- **Queue health:** the table after the summary has the numbers of the highest load D held, first
+  third to last third, and `capacity.json` has them for every step. A 12 second step is too short to
+  judge a rise, so the matrix checks only the limits that have a maximum.
+- **Every area raises one limit:** a project starts at most 500 runs a second by default, and most
+  areas have one project, so they raise `BACKPRESSURE_DEFAULT_MAX_TOKENS` and
+  `BACKPRESSURE_DEFAULT_REFILL_PER_SEC`. Without that, 650 triggers/s, 12 chains of 50 a second,
+  10,000 schedules due at once and 1,500 resumed waits all measure refusals.
+- **The event area sends more than once above 1,000 waits:** one request by prefix resolves at most
+  1,000 (`sends` in the raw step counts them).
 - **Invalid cell:** an endpoint circuit tripped, so the customer endpoint was the limit. It is not
   compared.
 - **Verdict:** better above +10 percent maximum load, worse below -10 percent, and when the maximums

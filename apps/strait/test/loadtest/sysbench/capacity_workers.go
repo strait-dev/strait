@@ -188,7 +188,7 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 // workerArea is area 2: worker-mode jobs served by count gRPC streams.
 func workerArea(name, title string, count int) area {
 	return area{
-		Name: name, Title: title, Unit: "triggers/s", Kind: kindRate, GRPC: true, Warmup: true,
+		Name: name, Title: title, Unit: "triggers/s", Kind: kindRate, Warmup: true,
 		Steps: []float64{50, 100, 150, 200, 300, 400, 600, 800},
 		Env:   map[string]string{"GRPC_ENABLED": "true", "GRPC_ALLOW_PLAINTEXT": "true", "GRPC_BIND_ADDR": "127.0.0.1"},
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
@@ -217,7 +217,7 @@ func workerArea(name, title string, count int) area {
 				}
 			}
 			began := time.Now()
-			workers, err := startWorkers(ctx, c.grpcAddr, keys, count)
+			workers, err := startWorkers(ctx, c.e.server.grpcAddr(), keys, count)
 			if err != nil {
 				return nil, fmt.Errorf("connect %d streams: %w", count, err)
 			}

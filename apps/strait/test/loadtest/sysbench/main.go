@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -58,6 +59,10 @@ func main() {
 	capReport := flag.String("capacity-report", "", "render the capacity cells of -out into this directory as capacity.md and capacity.json")
 	singleRound := flag.String("single-round-areas", "", "capacity areas measured in one round whatever -rounds says, comma separated")
 	resume := flag.Bool("resume", false, "capacity run: skip the cells whose result file already exists")
+	shape := flag.String("topology", singleProcess.String(), "processes each server is made of, all from its one binary, as mode=count with the modes api, engine, gateway and all, such as api=1,engine=3,gateway=1")
+	healthPath := flag.String("health-thresholds", "", "file of queue health thresholds to judge each load with, in place of the built-in ones")
+	healthBins := flag.String("health-gate", "", "labels of the binaries whose broken health thresholds fail the run, comma separated; empty means every binary")
+	loads := flag.String("loads", "", "capacity loads to step through in place of the ladder of every rate area, comma separated, such as 300 for one long load with -scale-duration")
 	memoryGB := flag.Int("memory-gb", 8, "memory of the box, written into the capacity report")
 	var commits binaryFlag
 	flag.Var(&commits, "commit", "label=commit of a binary, written into the capacity report, repeatable")
@@ -88,18 +93,43 @@ func main() {
 	if len(bins) == 0 {
 		log.Fatal("give at least one -bin label=path")
 	}
+	processes, err := parseTopology(*shape)
+	if err != nil {
+		log.Fatalf("-topology: %v", err)
+	}
+	limits, err := loadHealthLimits(*healthPath)
+	if err != nil {
+		log.Fatalf("-health-thresholds: %v", err)
+	}
+	steps, err := parseLoads(*loads)
+	if err != nil {
+		log.Fatalf("-loads: %v", err)
+	}
+	gated := parseSet(*healthBins)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale, Env: overrides}
+	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale, Env: overrides, Topology: processes, Health: limits, Loads: steps}
 	if *capacity {
-		if err := runCapacity(ctx, bins, *areasFlag, *configs, *out, sc, capacityPlan{Rounds: *rounds, Single: parseSet(*singleRound), Resume: *resume}); err != nil {
-			log.Fatal(err) //nolint:gocritic // the process is exiting; nothing is left for stop to release
+		if err := runCapacity(ctx, bins, *areasFlag, *configs, *out, sc, capacityPlan{Rounds: *rounds, Single: parseSet(*singleRound), Resume: *resume, HealthGate: gated}); err != nil {
+			fail(err)
 		}
 		return
 	}
-	if err := runAll(ctx, bins, *only, *rounds, *out, sc); err != nil {
-		log.Fatal(err)
+	if err := runAll(ctx, bins, *only, *rounds, *out, sc, gated); err != nil {
+		fail(err)
 	}
+}
+
+// healthExit is the exit status of a run whose results are complete and whose queue health broke a
+// limit, so a script can render the report before it fails.
+const healthExit = 3
+
+func fail(err error) {
+	log.Print(err)
+	if errors.Is(err, errHealth) {
+		os.Exit(healthExit)
+	}
+	os.Exit(1)
 }
 
 func selectScenarios(only string) ([]scenario, error) {
@@ -121,6 +151,22 @@ func selectScenarios(only string) ([]scenario, error) {
 		}
 	}
 	return picked, nil
+}
+
+// parseLoads reads a comma separated list of loads.
+func parseLoads(list string) ([]float64, error) {
+	if list == "" {
+		return nil, nil
+	}
+	var loads []float64
+	for text := range strings.SplitSeq(list, ",") {
+		load, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		if err != nil || load <= 0 {
+			return nil, fmt.Errorf("%q is not a positive number", text)
+		}
+		loads = append(loads, load)
+	}
+	return loads, nil
 }
 
 // envFlag collects KEY=VALUE server settings.
@@ -159,7 +205,7 @@ func order(bins []namedBinary, round, scenarioIdx int) []namedBinary {
 	return out
 }
 
-func runAll(ctx context.Context, rawBins []string, only string, rounds int, outDir string, sc scale) error {
+func runAll(ctx context.Context, rawBins []string, only string, rounds int, outDir string, sc scale, gated map[string]bool) error {
 	scenarios, err := selectScenarios(only)
 	if err != nil {
 		return err
@@ -178,6 +224,7 @@ func runAll(ctx context.Context, rawBins []string, only string, rounds int, outD
 	}
 	defer in.close(context.WithoutCancel(ctx))
 
+	var failures []healthFailure
 	for round := 1; round <= rounds; round++ {
 		for idx, s := range scenarios {
 			for _, bin := range order(bins, round, idx) {
@@ -190,6 +237,12 @@ func runAll(ctx context.Context, rawBins []string, only string, rounds int, outD
 					log.Printf("round %d: %s on %s failed: %v", round, s.Name, bin.Label, err)
 					res.notef("failed: %v", err)
 				}
+				if res.Health != nil {
+					res.Health.judge(sc.Health)
+					if res.Health.Verdict == healthFail {
+						failures = append(failures, healthFailure{Binary: res.Binary, Load: fmt.Sprintf("%s (round %d)", res.Scenario, round), Why: res.Health.Failures})
+					}
+				}
 				if err := writeResult(outDir, res); err != nil {
 					return err
 				}
@@ -197,7 +250,7 @@ func runAll(ctx context.Context, rawBins []string, only string, rounds int, outD
 			}
 		}
 	}
-	return nil
+	return healthGate(failures, gated)
 }
 
 func oneLine(r *result) string {
@@ -221,7 +274,7 @@ func writeResult(dir string, r *result) error {
 // runOne runs one scenario on one binary, on a fresh database. A failed run
 // still returns its partial result.
 func runOne(ctx context.Context, in *infra, s scenario, bin namedBinary, round int, logDir string, sc scale) (*result, error) {
-	res := &result{Scenario: s.Name, Binary: bin.Label, Round: round, VCPU: vcpu()}
+	res := &result{Scenario: s.Name, Binary: bin.Label, Round: round, VCPU: vcpu(), Topology: sc.topology().String()}
 	database := fmt.Sprintf("bench_%s_%s_r%d", strings.ReplaceAll(s.Name, "-", "_"), bin.Label, round)
 	if err := in.freshDatabase(ctx, database); err != nil {
 		return res, err
@@ -239,12 +292,12 @@ func runOne(ctx context.Context, in *infra, s scenario, bin namedBinary, round i
 		return res, err
 	}
 	defer sequin.close()
-	srv, err := startServer(ctx, bin.Path, bin.Label, database, logDir, mergeSettings(sequin.settings(), s.Env, e.diagEnv.ServerSettings(), sc.Env))
+	srv, err := startServer(ctx, bin.Path, bin.Label, database, logDir, sc.topology(), mergeSettings(sequin.settings(), s.Env, e.diagEnv.ServerSettings(), sc.Env))
 	if err != nil {
 		return res, err
 	}
 	e.server = srv
-	e.client = newClient(srv.URL, 512)
+	e.client = newClient(srv.apis, 512)
 	runCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 	defer cancel()
 	if err := s.Run(runCtx, e, res); err != nil {

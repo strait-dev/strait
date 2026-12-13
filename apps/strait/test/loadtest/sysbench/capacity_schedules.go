@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -16,15 +17,17 @@ const (
 	burstStall = 30 * time.Second
 )
 
-// schedulesArea is area 6. The burst steps are 1,000, 4,000 and 10,000 schedules
-// due at one minute boundary, each on its own boundary, with 300 schedules that
-// fire every minute alongside; the steady schedules' lateness at each boundary
+// schedulesArea is area 6. A burst step is its load in schedules due at one
+// minute boundary, each on its own boundary, with 300 schedules that fire every
+// minute alongside; the steady schedules' lateness at each boundary
 // is the steady cron figure.
 func schedulesArea() area {
-	loads := []float64{1000, 4000, 10000}
+	loads := []float64{1000, 4000, 10000, 15000}
 	return area{
 		Name: "06-schedules", Title: "Schedules: 10,000 due at once and steady cron", Unit: "schedules due at once",
-		Kind: kindBurst, Steps: loads, AlwaysLast: true,
+		Kind: kindBurst, Steps: loads, Always: 10000,
+		// Creating the jobs of every step takes most of the cell.
+		Timeout: 25 * time.Minute,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			e := c.e
 			project, err := e.newProject(ctx)
@@ -57,14 +60,17 @@ func schedulesArea() area {
 				return nil, fmt.Errorf("creating %d jobs ran past the first due minute", total)
 			}
 			e.client.spreadAddresses(false)
-			k := 0
 			return func(ctx context.Context, load float64, _ time.Duration) (stepOut, error) {
-				due := dues[k]
-				tag := fmt.Sprintf("burst%d", k)
-				k++
 				var s stepOut
+				// A step that broke skips the ones after it, so the boundary is found by the load
+				// and not by counting the steps.
+				k := slices.Index(loads, load)
+				if k < 0 {
+					return s, fmt.Errorf("no schedules were created for a step of %g", load)
+				}
+				due, tag := dues[k], fmt.Sprintf("burst%d", k)
 				if time.Until(due) < 5*time.Second {
-					return s, fmt.Errorf("the boundary of step %d had passed before the step could start", k-1)
+					return s, fmt.Errorf("the boundary of step %d had passed before the step could start", k)
 				}
 				time.Sleep(max(time.Until(due)-10*time.Second, 0))
 				base, err := e.counts(ctx)

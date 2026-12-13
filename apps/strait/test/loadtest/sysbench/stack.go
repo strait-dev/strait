@@ -196,13 +196,13 @@ func (i *infra) walBytes(ctx context.Context, from, to string) (int64, error) {
 	return n, nil
 }
 
-// connections counts the sessions on a database.
+// connections counts the sessions on a database, but for the health sampler's own.
 func (i *infra) connections(ctx context.Context, db string) (int, error) {
 	var n int
 	i.adminMu.Lock()
 	defer i.adminMu.Unlock()
 	if err := i.admin.QueryRow(ctx, statementMarker+`
-		SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, db).Scan(&n); err != nil {
+		SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND application_name <> $2`, db, healthSessionName).Scan(&n); err != nil {
 		return 0, fmt.Errorf("connections: %w", err)
 	}
 	return n, nil
@@ -228,13 +228,41 @@ func containerCPU(ctx context.Context, name string) (time.Duration, error) {
 	return 0, errors.New("cpu.stat has no usage_usec")
 }
 
-// server is one running Strait binary.
+// server is one Strait binary under test: the processes of its topology, on one database.
 type server struct {
-	URL     string
-	Label   string
-	cmd     *exec.Cmd
-	exited  chan struct{}
-	logPath string
+	// URL is the first process that serves the API.
+	URL   string
+	Label string
+	// apis are the URLs of every process that serves the API.
+	apis  []string
+	procs []*process
+}
+
+// apiURL spreads callers over the processes that serve the API.
+func (s *server) apiURL(caller int) string { return s.apis[caller%len(s.apis)] }
+
+// grpcAddr is where worker streams connect: the first gateway, or the first process when there is
+// none.
+func (s *server) grpcAddr() string {
+	for _, p := range s.procs {
+		if p.role == modeGateway {
+			return p.grpcAddr
+		}
+	}
+	return s.procs[0].grpcAddr
+}
+
+// process is one running process of a server.
+type process struct {
+	// role is the mode the topology asked for, and mode the name its binary knows it by.
+	role     string
+	mode     string
+	url      string
+	opsURL   string
+	grpcAddr string
+	cmd      *exec.Cmd
+	exited   chan struct{}
+	logPath  string
 }
 
 func freePort() (int, error) {
@@ -246,16 +274,64 @@ func freePort() (int, error) {
 	return port, listener.Close()
 }
 
-// startServer runs the binary in all mode on a fresh database and waits until
-// it is healthy. extra overrides the common settings.
-func startServer(ctx context.Context, bin, label, database, logDir string, extra map[string]string) (*server, error) {
-	port, err := freePort()
+// legacyWorkerSettle is how long a process that answers no health check has to stay up to count as
+// started: a worker that predates the ops listener serves no HTTP at all.
+const legacyWorkerSettle = 3 * time.Second
+
+// errModeRefused is the error of a process that does not know its mode.
+var errModeRefused = errors.New("the binary refused the mode")
+
+// startServer runs the processes of a topology on a fresh database and waits until each of them is
+// healthy. extra overrides the common settings.
+func startServer(ctx context.Context, bin, label, database, logDir string, shape topology, extra map[string]string) (*server, error) {
+	s := &server{Label: label}
+	for i, mode := range shape.modes() {
+		name := fmt.Sprintf("%s-%s", label, database)
+		if i > 0 {
+			name = fmt.Sprintf("%s-%s-%d", name, mode, i)
+		}
+		p, err := startMode(ctx, bin, mode, filepath.Join(logDir, name+".log"), database, extra)
+		if err != nil {
+			s.stop()
+			return nil, fmt.Errorf("start %s as %s: %w", label, mode, err)
+		}
+		p.role = mode
+		s.procs = append(s.procs, p)
+		if mode == modeAll || mode == modeAPI {
+			s.apis = append(s.apis, p.url)
+		}
+	}
+	s.URL = s.apis[0]
+	return s, nil
+}
+
+// startMode runs the binary in a mode of the topology, or in the one it had before that mode existed.
+func startMode(ctx context.Context, bin, mode, logPath, database string, extra map[string]string) (*process, error) {
+	p, err := startProcess(ctx, bin, mode, logPath, database, extra)
+	if older := processModes[mode]; errors.Is(err, errModeRefused) && older != "" {
+		return startProcess(ctx, bin, older, logPath, database, extra)
+	}
 	if err != nil {
 		return nil, err
 	}
+	return p, nil
+}
+
+// startProcess runs the binary in one mode and waits until it is healthy.
+func startProcess(ctx context.Context, bin, mode, logPath, database string, extra map[string]string) (*process, error) {
+	ports := make([]int, 3)
+	for i := range ports {
+		port, err := freePort()
+		if err != nil {
+			return nil, err
+		}
+		ports[i] = port
+	}
 	settings := map[string]string{
-		"MODE":                        "all",
-		"PORT":                        strconv.Itoa(port),
+		"MODE":                        mode,
+		"PORT":                        strconv.Itoa(ports[0]),
+		"OPS_PORT":                    strconv.Itoa(ports[1]),
+		"GRPC_PORT":                   strconv.Itoa(ports[2]),
 		"STRAIT_ENV":                  "development",
 		"LOG_LEVEL":                   "warn",
 		"DATABASE_URL":                adminDSN(database),
@@ -276,7 +352,6 @@ func startServer(ctx context.Context, bin, label, database, logDir string, extra
 	for k, v := range settings {
 		env = append(env, k+"="+v)
 	}
-	logPath := filepath.Join(logDir, fmt.Sprintf("%s-%s.log", label, database))
 	logFile, err := os.Create(logPath)
 	if err != nil {
 		return nil, fmt.Errorf("create server log: %w", err)
@@ -288,63 +363,111 @@ func startServer(ctx context.Context, bin, label, database, logDir string, extra
 		_ = logFile.Close()
 		return nil, fmt.Errorf("start %s: %w", bin, err)
 	}
-	s := &server{URL: fmt.Sprintf("http://127.0.0.1:%d", port), Label: label, cmd: cmd, exited: make(chan struct{}), logPath: logPath}
+	p := &process{
+		mode: mode, cmd: cmd, exited: make(chan struct{}), logPath: logPath,
+		url: fmt.Sprintf("http://127.0.0.1:%d", ports[0]), opsURL: fmt.Sprintf("http://127.0.0.1:%d", ports[1]),
+		grpcAddr: fmt.Sprintf("127.0.0.1:%d", ports[2]),
+	}
 	go func() {
 		_ = cmd.Wait()
 		_ = logFile.Close()
-		close(s.exited)
+		close(p.exited)
 	}()
+	if err := p.waitHealthy(ctx); err != nil {
+		p.stop()
+		return nil, err
+	}
+	return p, nil
+}
 
-	deadline := time.Now().Add(healthTimeout)
+// waitHealthy waits until the process answers a health check, on its API or on its ops listener. A
+// process in the old worker mode has neither, and counts as healthy when it stays up.
+func (p *process) waitHealthy(ctx context.Context) error {
+	started := time.Now()
 	client := &http.Client{Timeout: 2 * time.Second}
 	for {
 		select {
-		case <-s.exited:
-			return nil, fmt.Errorf("%s exited before it was healthy:\n%s", label, tail(logPath, 30))
+		case <-p.exited:
+			out := tail(p.logPath, 30)
+			if strings.Contains(out, "invalid mode") {
+				return fmt.Errorf("%w %s:\n%s", errModeRefused, p.mode, out)
+			}
+			return fmt.Errorf("exited before it was healthy:\n%s", out)
 		case <-ctx.Done():
-			s.stop()
-			return nil, fmt.Errorf("wait for %s: %w", label, ctx.Err())
+			return fmt.Errorf("wait for it to be healthy: %w", ctx.Err())
 		default:
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL+"/health", http.NoBody)
-		if err != nil {
-			s.stop()
-			return nil, fmt.Errorf("build the health request for %s: %w", label, err)
-		}
-		resp, err := client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return s, nil
+		for _, url := range []string{p.url + "/health", p.opsURL + "/readyz"} {
+			ok, err := answersOK(ctx, client, url)
+			if err != nil {
+				return err
+			}
+			if ok {
+				return nil
 			}
 		}
-		if time.Now().After(deadline) {
-			s.stop()
-			return nil, fmt.Errorf("%s not healthy after %s:\n%s", label, healthTimeout, tail(logPath, 30))
+		if p.mode == processModes[modeEngine] && time.Since(started) > legacyWorkerSettle {
+			return nil
+		}
+		if time.Since(started) > healthTimeout {
+			return fmt.Errorf("not healthy after %s:\n%s", healthTimeout, tail(p.logPath, 30))
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 }
 
-// stop asks the server to shut down and kills it if it does not.
+func answersOK(ctx context.Context, client *http.Client, url string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return false, fmt.Errorf("build the health request: %w", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, nil //nolint:nilerr // a process that does not listen yet is not healthy yet
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK, nil
+}
+
+// stop asks every process to shut down at once and kills those that do not.
 func (s *server) stop() {
-	_ = s.cmd.Process.Signal(syscall.SIGTERM)
+	var wg sync.WaitGroup
+	for _, p := range s.procs {
+		wg.Go(p.stop)
+	}
+	wg.Wait()
+}
+
+func (p *process) stop() {
+	_ = p.cmd.Process.Signal(syscall.SIGTERM)
 	select {
-	case <-s.exited:
+	case <-p.exited:
 	case <-time.After(stopTimeout):
-		_ = s.cmd.Process.Kill()
-		<-s.exited
+		_ = p.cmd.Process.Kill()
+		<-p.exited
 	}
 }
 
-// cpu is the CPU time the server process has used.
+// cpu is the CPU time the processes of the server have used.
 func (s *server) cpu() time.Duration {
-	return processCPU(s.cmd.Process.Pid)
+	var total time.Duration
+	for _, p := range s.procs {
+		total += processCPU(p.cmd.Process.Pid)
+	}
+	return total
 }
 
-// rssKB is the resident memory of the server process.
+// rssKB is the resident memory of the processes of the server.
 func (s *server) rssKB() int64 {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", s.cmd.Process.Pid))
+	var total int64
+	for _, p := range s.procs {
+		total += processRSSKB(p.cmd.Process.Pid)
+	}
+	return total
+}
+
+func processRSSKB(pid int) int64 {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
 	if err != nil {
 		return 0
 	}

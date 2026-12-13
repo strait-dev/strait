@@ -29,6 +29,8 @@ type result struct {
 	Binary   string `json:"binary"`
 	Round    int    `json:"round"`
 	VCPU     int    `json:"vcpu"`
+	// Topology is the processes the server was made of, such as api=1,engine=3,gateway=1.
+	Topology string `json:"topology,omitempty"`
 
 	DurationSecs float64 `json:"duration_secs"`
 	Accepted     int     `json:"accepted"`
@@ -62,6 +64,8 @@ type result struct {
 	ServerRSSMB       float64  `json:"server_rss_mb"`
 	Duplicates        int64    `json:"duplicate_calls"`
 	Notes             []string `json:"notes,omitempty"`
+	// Health is the tables and the queue over the measured window.
+	Health *healthReport `json:"health,omitempty"`
 }
 
 func (r *result) notef(format string, args ...any) {
@@ -104,6 +108,7 @@ type env struct {
 	beginServer time.Duration
 	beginSelf   time.Duration
 	sampler     *connSampler
+	health      *healthSampler
 
 	// diagEnv is the diagnostics a run asked for with LOADDIAG_DIR; diagOn is
 	// false when it asked for none.
@@ -120,6 +125,19 @@ type scale struct {
 	Size     float64
 	// Env overrides server settings for every run, after the scenario's own.
 	Env map[string]string
+	// Topology is the processes each server is made of; empty means one.
+	Topology topology
+	// Health is how far each queue health number may rise over a load.
+	Health healthLimits
+	// Loads replaces the ladder of every rate area of the capacity matrix, when it is not empty.
+	Loads []float64
+}
+
+func (s scale) topology() topology {
+	if len(s.Topology) == 0 {
+		return singleProcess
+	}
+	return s.Topology
 }
 
 func (s scale) dur(d time.Duration) time.Duration {
@@ -188,6 +206,9 @@ func (e *env) begin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if e.health, err = startHealthSampler(ctx, adminDSN(e.database), healthEvery); err != nil {
+		return err
+	}
 	e.beginSnap = snap
 	e.beginAt = time.Now()
 	e.beginServer = e.server.cpu()
@@ -212,6 +233,10 @@ func (e *env) end(ctx context.Context, res *result, runs int) error {
 	}
 	wall := time.Since(e.beginAt)
 	peak, avg := e.sampler.stop()
+	health, healthCommits := e.health.stop(ctx)
+	// The counters of the window are the server's work, without what the sampler added to them.
+	snap.Commits -= healthCommits
+	res.Health = health
 	wal, err := e.infra.walBytes(ctx, e.beginSnap.LSN, snap.LSN)
 	if err != nil {
 		return err
@@ -337,20 +362,27 @@ func (e *env) attack(targets []target, perSecond int, duration time.Duration, na
 	var next atomic.Uint64
 	bodies := make([][]byte, len(targets))
 	headers := make([]http.Header, len(targets))
-	urls := make([]string, len(targets))
+	// One entry per target and API process, so every target reaches each of them.
+	apis := len(e.server.apis)
+	urls := make([]string, 0, len(targets)*apis)
 	for i, t := range targets {
 		bodies[i] = []byte(`{"payload":{"bench":true}}`)
-		urls[i] = e.server.URL + "/v1/jobs/" + t.JobID + "/trigger"
 		headers[i] = http.Header{
 			"Content-Type":      []string{"application/json"},
 			"X-Internal-Secret": []string{internalSecret},
 			"X-Project-Id":      []string{t.Project},
 		}
 	}
+	for api := range apis {
+		for _, t := range targets {
+			urls = append(urls, e.server.apiURL(api)+"/v1/jobs/"+t.JobID+"/trigger")
+		}
+	}
 	targeter := func(tgt *vegeta.Target) error {
-		i := int((next.Add(1) - 1) % uint64(len(targets)))
+		at := int((next.Add(1) - 1) % uint64(len(urls)))
+		i := at % len(targets)
 		tgt.Method = http.MethodPost
-		tgt.URL = urls[i]
+		tgt.URL = urls[at]
 		tgt.Body = bodies[i]
 		tgt.Header = headers[i]
 		return nil
@@ -568,6 +600,9 @@ func (e *env) startStages(ctx context.Context, samples []sample) map[string][]ti
 }
 
 func (e *env) stop(ctx context.Context) {
+	if e.health != nil {
+		e.health.cancel()
+	}
 	e.closeConns(ctx)
 	if e.server != nil {
 		e.server.stop()

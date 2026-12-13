@@ -126,17 +126,25 @@ func loadCells(dir string) ([]*cellResult, error) {
 	sort.Strings(files)
 	var cells []*cellResult
 	for _, f := range files {
-		data, err := os.ReadFile(f)
+		cr, err := loadCell(f)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", f, err)
+			return nil, err
 		}
-		var cr cellResult
-		if err := json.Unmarshal(data, &cr); err != nil {
-			return nil, fmt.Errorf("decode %s: %w", f, err)
-		}
-		cells = append(cells, &cr)
+		cells = append(cells, cr)
 	}
 	return cells, nil
+}
+
+func loadCell(path string) (*cellResult, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	var cr cellResult
+	if err := json.Unmarshal(data, &cr); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+	return &cr, nil
 }
 
 // buildCapacity groups the cells by area, configuration and column, reduces the
@@ -220,8 +228,9 @@ func buildCapacity(cells []*cellResult, commits map[string]string, memoryGB int)
 var reportLatencies = []string{"start", "handoff", "delivery", "read", "stream", "resume"}
 
 // trim swaps the cell of each column for a copy small enough to keep in the
-// repository: no repeat of the first step, no answer codes, and only the latencies
-// the objective reads. The recorded cells keep everything.
+// repository: no repeat of the first step, no answer codes, only the latencies the
+// objective reads, and the queue health without its readings. The recorded cells keep
+// everything.
 func (cfg *configReport) trim() {
 	for role, c := range cfg.Cells {
 		small := *c
@@ -232,6 +241,11 @@ func (cfg *configReport) trim() {
 			step.Codes = nil
 			step.Latencies = maps.Clone(step.Latencies)
 			maps.DeleteFunc(step.Latencies, func(name string, _ latency) bool { return !slices.Contains(reportLatencies, name) })
+			if step.Health != nil {
+				health := *step.Health
+				health.Samples = nil
+				step.Health = &health
+			}
 			small.Steps[i] = step
 		}
 		cfg.Cells[role] = &small
@@ -843,6 +857,8 @@ func renderCapacityMarkdown(rep *capacityReport, w io.Writer) error {
 	}
 	b.WriteString("\n")
 
+	renderHealth(rep, &b)
+
 	for _, ar := range rep.Areas {
 		fmt.Fprintf(&b, "## %s\n\nLoad unit: %s. Kind: %s.\n\n", ar.Title, ar.Unit, ar.Kind)
 		for _, name := range []string{"default", "pool200"} {
@@ -877,6 +893,59 @@ func renderCapacityMarkdown(rep *capacityReport, w io.Writer) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// healthColumns are the queue health numbers of the report's table. capacity.json has all of them.
+var healthColumns = []struct{ title, metric string }{
+	{"Run rows dead", "runs.dead_ratio"},
+	{"Slot rows dead", "run_slots.dead"},
+	{"Oldest snapshot (s)", "xmin.age_secs"},
+	{"Unread ticks", "pgque.tick_lag"},
+	{"Events in a batch", "pgque.batch_events"},
+	{"Wait for a claim p99 (ms)", "queue.wait_p99_ms"},
+}
+
+// renderHealth writes how the tables and the queue of D moved over the highest load it held: the
+// median of the first third of the readings, then of the last.
+func renderHealth(rep *capacityReport, b *strings.Builder) {
+	var rows []string
+	for _, ar := range rep.Areas {
+		cfg := ar.Configs["default"]
+		if cfg == nil || cfg.Cells[headRole] == nil {
+			continue
+		}
+		var held *stepOut
+		for i := range cfg.Cells[headRole].Steps {
+			if s := &cfg.Cells[headRole].Steps[i]; s.Held && s.Health != nil {
+				held = s
+			}
+		}
+		if held == nil {
+			continue
+		}
+		var row strings.Builder
+		fmt.Fprintf(&row, "| %s | %s |", ar.Title, fnum(held.Load))
+		for _, c := range healthColumns {
+			if trend, ok := held.Health.Metrics[c.metric]; ok {
+				fmt.Fprintf(&row, " %s to %s |", fnum(trend.First), fnum(trend.Last))
+			} else {
+				row.WriteString(" n/a |")
+			}
+		}
+		verdict := held.Health.Verdict
+		if len(held.Health.Failures) > 0 {
+			verdict += ": " + strings.Join(held.Health.Failures, "; ")
+		}
+		rows = append(rows, row.String()+" "+verdict+" |\n")
+	}
+	if len(rows) == 0 {
+		return
+	}
+	b.WriteString("## Queue health\n\nHow the tables and the queue of D moved over the highest load each area held. [queue-health.md](queue-health.md) says how to read the numbers, and capacity.json has the rest of them.\n\n| Area | Load |")
+	for _, c := range healthColumns {
+		b.WriteString(" " + c.title + " |")
+	}
+	b.WriteString(" Verdict |\n|---|---:|" + strings.Repeat("---:|", len(healthColumns)) + "---|\n" + strings.Join(rows, "") + "\n")
 }
 
 func verdictText(c *comparison) string {

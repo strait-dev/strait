@@ -25,6 +25,13 @@
 # Postgres counts statements with pg_stat_statements.track=top unless
 # SYSBENCH_STATEMENT_TRACK=all is set, so a statement is a client round trip.
 #
+# Every cell records the health of the tables and the queue (docs/perf/queue-health.md).
+# The report is written whatever they say, and then a rise past its limit on v2-final
+# fails this script.
+#
+# SYSBENCH_TOPOLOGY, such as api=1,engine=3,gateway=1, runs every server as those
+# processes of its binary instead of one.
+#
 # Run it from anywhere in the repository with Docker running. All areas on all
 # four binaries take about an hour a round on 4 vCPU and 8 GB, so nothing else
 # should run on the box while it does. Numbers from a box of another size are
@@ -38,6 +45,7 @@ single=""
 out=".strait/bench"
 docs=""
 render_only=0
+status=0
 prebuilt=0
 resume=0
 
@@ -109,10 +117,13 @@ if [ "$render_only" = 0 ]; then
   resume_args=()
   if [ "$resume" = 1 ]; then resume_args=(-resume); fi
   export SYSBENCH_STATEMENT_TRACK="${SYSBENCH_STATEMENT_TRACK:-top}"
-  "$out/sysbench" -capacity "${bin_args[@]}" -areas "$areas" -configs "$configs" -rounds "$rounds" \
-    -single-round-areas "$single" "${resume_args[@]}" -out "$out/capacity"
+  "$out/sysbench" -capacity "${bin_args[@]}" -topology "${SYSBENCH_TOPOLOGY:-all=1}" -health-gate v2-final -areas "$areas" -configs "$configs" -rounds "$rounds" \
+    -single-round-areas "$single" "${resume_args[@]}" -out "$out/capacity" || status=$?
+  # 3 says that every result is written and a queue health limit broke.
+  if [ "$status" != 0 ] && [ "$status" != 3 ]; then exit "$status"; fi
 fi
 
 mkdir -p "$docs"
 "$out/sysbench" -capacity-report "$docs" "${commit_args[@]}" -out "$out/capacity" -memory-gb 8
 echo "report: $docs/capacity.md and $docs/capacity.json"
+exit "$status"
