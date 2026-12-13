@@ -120,8 +120,10 @@ type fakeWorker struct {
 	cancels []*workerv1.CancelTask
 	notices []*workerv1.DrainNotice
 	errors  []*workerv1.ErrorDetail
-	open    int
-	maxOpen int
+	// confirmed holds how many assignments had come when the gateway confirmed that the worker leaves.
+	confirmed []int
+	open      int
+	maxOpen   int
 }
 
 type workerOptions struct {
@@ -188,6 +190,10 @@ func (w *fakeWorker) read(connected chan<- struct{}, work time.Duration) {
 		case msg.GetDrain() != nil:
 			w.mu.Lock()
 			w.notices = append(w.notices, msg.GetDrain())
+			w.mu.Unlock()
+		case msg.GetDrainConfirmed() != nil:
+			w.mu.Lock()
+			w.confirmed = append(w.confirmed, len(w.got))
 			w.mu.Unlock()
 		case msg.GetError() != nil:
 			w.mu.Lock()

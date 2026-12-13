@@ -446,6 +446,7 @@ type ServerMessage struct {
 	//	*ServerMessage_ConnectionToken
 	//	*ServerMessage_Drain
 	//	*ServerMessage_Error
+	//	*ServerMessage_DrainConfirmed
 	Payload       isServerMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -551,6 +552,15 @@ func (x *ServerMessage) GetError() *ErrorDetail {
 	return nil
 }
 
+func (x *ServerMessage) GetDrainConfirmed() *DrainConfirmed {
+	if x != nil {
+		if x, ok := x.Payload.(*ServerMessage_DrainConfirmed); ok {
+			return x.DrainConfirmed
+		}
+	}
+	return nil
+}
+
 type isServerMessage_Payload interface {
 	isServerMessage_Payload()
 }
@@ -585,6 +595,11 @@ type ServerMessage_Error struct {
 	Error *ErrorDetail `protobuf:"bytes,7,opt,name=error,proto3,oneof"`
 }
 
+type ServerMessage_DrainConfirmed struct {
+	// The answer to a worker's drain.
+	DrainConfirmed *DrainConfirmed `protobuf:"bytes,8,opt,name=drain_confirmed,json=drainConfirmed,proto3,oneof"`
+}
+
 func (*ServerMessage_TaskAssignment) isServerMessage_Payload() {}
 
 func (*ServerMessage_CancelTask) isServerMessage_Payload() {}
@@ -598,6 +613,8 @@ func (*ServerMessage_ConnectionToken) isServerMessage_Payload() {}
 func (*ServerMessage_Drain) isServerMessage_Payload() {}
 
 func (*ServerMessage_Error) isServerMessage_Payload() {}
+
+func (*ServerMessage_DrainConfirmed) isServerMessage_Payload() {}
 
 type WorkerRegistration struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -954,7 +971,8 @@ func (x *Credits) GetTotal() int32 {
 }
 
 // DrainRequest says the worker is shutting down: the gateway sends it no new calls, and the calls it
-// runs finish on this stream.
+// runs finish on this stream. The gateway answers with drain_confirmed. One that is older does not, so
+// a worker waits a few seconds for it at most.
 type DrainRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
@@ -999,6 +1017,44 @@ func (x *DrainRequest) GetReason() string {
 	return ""
 }
 
+// DrainConfirmed says that no assignment follows on this stream. Every one the gateway sent came
+// before it, so the worker closes the stream once it has answered those.
+type DrainConfirmed struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrainConfirmed) Reset() {
+	*x = DrainConfirmed{}
+	mi := &file_worker_v1_worker_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrainConfirmed) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrainConfirmed) ProtoMessage() {}
+
+func (x *DrainConfirmed) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrainConfirmed.ProtoReflect.Descriptor instead.
+func (*DrainConfirmed) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{8}
+}
+
 // DrainNotice says the gateway is shutting down: no new calls arrive on this stream. The worker
 // finishes its calls and then connects again, which reaches another gateway.
 type DrainNotice struct {
@@ -1012,7 +1068,7 @@ type DrainNotice struct {
 
 func (x *DrainNotice) Reset() {
 	*x = DrainNotice{}
-	mi := &file_worker_v1_worker_proto_msgTypes[8]
+	mi := &file_worker_v1_worker_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1024,7 +1080,7 @@ func (x *DrainNotice) String() string {
 func (*DrainNotice) ProtoMessage() {}
 
 func (x *DrainNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[8]
+	mi := &file_worker_v1_worker_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1037,7 +1093,7 @@ func (x *DrainNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainNotice.ProtoReflect.Descriptor instead.
 func (*DrainNotice) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{8}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DrainNotice) GetReason() string {
@@ -1073,7 +1129,7 @@ type InFlightTask struct {
 
 func (x *InFlightTask) Reset() {
 	*x = InFlightTask{}
-	mi := &file_worker_v1_worker_proto_msgTypes[9]
+	mi := &file_worker_v1_worker_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1085,7 +1141,7 @@ func (x *InFlightTask) String() string {
 func (*InFlightTask) ProtoMessage() {}
 
 func (x *InFlightTask) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[9]
+	mi := &file_worker_v1_worker_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1098,7 +1154,7 @@ func (x *InFlightTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InFlightTask.ProtoReflect.Descriptor instead.
 func (*InFlightTask) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{9}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *InFlightTask) GetRunId() string {
@@ -1207,7 +1263,7 @@ type TaskAssignment struct {
 
 func (x *TaskAssignment) Reset() {
 	*x = TaskAssignment{}
-	mi := &file_worker_v1_worker_proto_msgTypes[10]
+	mi := &file_worker_v1_worker_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1219,7 +1275,7 @@ func (x *TaskAssignment) String() string {
 func (*TaskAssignment) ProtoMessage() {}
 
 func (x *TaskAssignment) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[10]
+	mi := &file_worker_v1_worker_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1232,7 +1288,7 @@ func (x *TaskAssignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskAssignment.ProtoReflect.Descriptor instead.
 func (*TaskAssignment) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{10}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *TaskAssignment) GetRunId() string {
@@ -1374,7 +1430,7 @@ type SavedResult struct {
 
 func (x *SavedResult) Reset() {
 	*x = SavedResult{}
-	mi := &file_worker_v1_worker_proto_msgTypes[11]
+	mi := &file_worker_v1_worker_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1386,7 +1442,7 @@ func (x *SavedResult) String() string {
 func (*SavedResult) ProtoMessage() {}
 
 func (x *SavedResult) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[11]
+	mi := &file_worker_v1_worker_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1399,7 +1455,7 @@ func (x *SavedResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SavedResult.ProtoReflect.Descriptor instead.
 func (*SavedResult) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{11}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SavedResult) GetStepName() string {
@@ -1466,7 +1522,7 @@ type ValueRef struct {
 
 func (x *ValueRef) Reset() {
 	*x = ValueRef{}
-	mi := &file_worker_v1_worker_proto_msgTypes[12]
+	mi := &file_worker_v1_worker_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1478,7 +1534,7 @@ func (x *ValueRef) String() string {
 func (*ValueRef) ProtoMessage() {}
 
 func (x *ValueRef) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[12]
+	mi := &file_worker_v1_worker_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1491,7 +1547,7 @@ func (x *ValueRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueRef.ProtoReflect.Descriptor instead.
 func (*ValueRef) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{12}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ValueRef) GetUri() string {
@@ -1536,7 +1592,7 @@ type TaskResult struct {
 
 func (x *TaskResult) Reset() {
 	*x = TaskResult{}
-	mi := &file_worker_v1_worker_proto_msgTypes[13]
+	mi := &file_worker_v1_worker_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1548,7 +1604,7 @@ func (x *TaskResult) String() string {
 func (*TaskResult) ProtoMessage() {}
 
 func (x *TaskResult) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[13]
+	mi := &file_worker_v1_worker_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1561,7 +1617,7 @@ func (x *TaskResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskResult.ProtoReflect.Descriptor instead.
 func (*TaskResult) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{13}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TaskResult) GetRunId() string {
@@ -1646,7 +1702,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_worker_v1_worker_proto_msgTypes[14]
+	mi := &file_worker_v1_worker_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1658,7 +1714,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[14]
+	mi := &file_worker_v1_worker_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1671,7 +1727,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{14}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Heartbeat) GetSlotsAvailable() int32 {
@@ -1709,7 +1765,7 @@ type LogLine struct {
 
 func (x *LogLine) Reset() {
 	*x = LogLine{}
-	mi := &file_worker_v1_worker_proto_msgTypes[15]
+	mi := &file_worker_v1_worker_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1721,7 +1777,7 @@ func (x *LogLine) String() string {
 func (*LogLine) ProtoMessage() {}
 
 func (x *LogLine) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[15]
+	mi := &file_worker_v1_worker_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1734,7 +1790,7 @@ func (x *LogLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogLine.ProtoReflect.Descriptor instead.
 func (*LogLine) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{15}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *LogLine) GetRunId() string {
@@ -1784,7 +1840,7 @@ type CancelTask struct {
 
 func (x *CancelTask) Reset() {
 	*x = CancelTask{}
-	mi := &file_worker_v1_worker_proto_msgTypes[16]
+	mi := &file_worker_v1_worker_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1796,7 +1852,7 @@ func (x *CancelTask) String() string {
 func (*CancelTask) ProtoMessage() {}
 
 func (x *CancelTask) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[16]
+	mi := &file_worker_v1_worker_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1809,7 +1865,7 @@ func (x *CancelTask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTask.ProtoReflect.Descriptor instead.
 func (*CancelTask) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{16}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CancelTask) GetRunId() string {
@@ -1846,7 +1902,7 @@ type Acknowledged struct {
 
 func (x *Acknowledged) Reset() {
 	*x = Acknowledged{}
-	mi := &file_worker_v1_worker_proto_msgTypes[17]
+	mi := &file_worker_v1_worker_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1858,7 +1914,7 @@ func (x *Acknowledged) String() string {
 func (*Acknowledged) ProtoMessage() {}
 
 func (x *Acknowledged) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[17]
+	mi := &file_worker_v1_worker_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1871,7 +1927,7 @@ func (x *Acknowledged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Acknowledged.ProtoReflect.Descriptor instead.
 func (*Acknowledged) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{17}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Acknowledged) GetId() string {
@@ -1898,7 +1954,7 @@ type ToolCatalog struct {
 
 func (x *ToolCatalog) Reset() {
 	*x = ToolCatalog{}
-	mi := &file_worker_v1_worker_proto_msgTypes[18]
+	mi := &file_worker_v1_worker_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1910,7 +1966,7 @@ func (x *ToolCatalog) String() string {
 func (*ToolCatalog) ProtoMessage() {}
 
 func (x *ToolCatalog) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[18]
+	mi := &file_worker_v1_worker_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1923,7 +1979,7 @@ func (x *ToolCatalog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCatalog.ProtoReflect.Descriptor instead.
 func (*ToolCatalog) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{18}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ToolCatalog) GetTools() []*ToolDefinition {
@@ -1951,7 +2007,7 @@ type ToolDefinition struct {
 
 func (x *ToolDefinition) Reset() {
 	*x = ToolDefinition{}
-	mi := &file_worker_v1_worker_proto_msgTypes[19]
+	mi := &file_worker_v1_worker_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1963,7 +2019,7 @@ func (x *ToolDefinition) String() string {
 func (*ToolDefinition) ProtoMessage() {}
 
 func (x *ToolDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[19]
+	mi := &file_worker_v1_worker_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1976,7 +2032,7 @@ func (x *ToolDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolDefinition.ProtoReflect.Descriptor instead.
 func (*ToolDefinition) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{19}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ToolDefinition) GetName() string {
@@ -2037,7 +2093,7 @@ type ErrorDetail struct {
 
 func (x *ErrorDetail) Reset() {
 	*x = ErrorDetail{}
-	mi := &file_worker_v1_worker_proto_msgTypes[20]
+	mi := &file_worker_v1_worker_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2049,7 +2105,7 @@ func (x *ErrorDetail) String() string {
 func (*ErrorDetail) ProtoMessage() {}
 
 func (x *ErrorDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_worker_v1_worker_proto_msgTypes[20]
+	mi := &file_worker_v1_worker_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2062,7 +2118,7 @@ func (x *ErrorDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorDetail.ProtoReflect.Descriptor instead.
 func (*ErrorDetail) Descriptor() ([]byte, []int) {
-	return file_worker_v1_worker_proto_rawDescGZIP(), []int{20}
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ErrorDetail) GetCode() ErrorCode {
@@ -2137,7 +2193,7 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\rtoken_refresh\x18\a \x01(\v2\x1e.strait.worker.v1.TokenRefreshH\x00R\ftokenRefresh\x126\n" +
 	"\x05drain\x18\b \x01(\v2\x1e.strait.worker.v1.DrainRequestH\x00R\x05drain\x12B\n" +
 	"\ftool_catalog\x18\t \x01(\v2\x1d.strait.worker.v1.ToolCatalogH\x00R\vtoolCatalogB\t\n" +
-	"\apayload\"\xd7\x03\n" +
+	"\apayload\"\xa4\x04\n" +
 	"\rServerMessage\x12K\n" +
 	"\x0ftask_assignment\x18\x01 \x01(\v2 .strait.worker.v1.TaskAssignmentH\x00R\x0etaskAssignment\x12?\n" +
 	"\vcancel_task\x18\x02 \x01(\v2\x1c.strait.worker.v1.CancelTaskH\x00R\n" +
@@ -2146,7 +2202,8 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\tconnected\x18\x04 \x01(\v2\x1b.strait.worker.v1.ConnectedH\x00R\tconnected\x12N\n" +
 	"\x10connection_token\x18\x05 \x01(\v2!.strait.worker.v1.ConnectionTokenH\x00R\x0fconnectionToken\x125\n" +
 	"\x05drain\x18\x06 \x01(\v2\x1d.strait.worker.v1.DrainNoticeH\x00R\x05drain\x125\n" +
-	"\x05error\x18\a \x01(\v2\x1d.strait.worker.v1.ErrorDetailH\x00R\x05errorB\t\n" +
+	"\x05error\x18\a \x01(\v2\x1d.strait.worker.v1.ErrorDetailH\x00R\x05error\x12K\n" +
+	"\x0fdrain_confirmed\x18\b \x01(\v2 .strait.worker.v1.DrainConfirmedH\x00R\x0edrainConfirmedB\t\n" +
 	"\apayload\"\xa4\x04\n" +
 	"\x12WorkerRegistration\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x12\n" +
@@ -2181,7 +2238,8 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\aCredits\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x05R\x05total\"&\n" +
 	"\fDrainRequest\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"@\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x10\n" +
+	"\x0eDrainConfirmed\"@\n" +
 	"\vDrainNotice\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x19\n" +
 	"\bgrace_ms\x18\x02 \x01(\x03R\agraceMs\"\x91\x03\n" +
@@ -2332,7 +2390,7 @@ func file_worker_v1_worker_proto_rawDescGZIP() []byte {
 }
 
 var file_worker_v1_worker_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_worker_v1_worker_proto_goTypes = []any{
 	(RunKind)(0),                  // 0: strait.worker.v1.RunKind
 	(FailureReason)(0),            // 1: strait.worker.v1.FailureReason
@@ -2345,64 +2403,66 @@ var file_worker_v1_worker_proto_goTypes = []any{
 	(*TokenRefresh)(nil),          // 8: strait.worker.v1.TokenRefresh
 	(*Credits)(nil),               // 9: strait.worker.v1.Credits
 	(*DrainRequest)(nil),          // 10: strait.worker.v1.DrainRequest
-	(*DrainNotice)(nil),           // 11: strait.worker.v1.DrainNotice
-	(*InFlightTask)(nil),          // 12: strait.worker.v1.InFlightTask
-	(*TaskAssignment)(nil),        // 13: strait.worker.v1.TaskAssignment
-	(*SavedResult)(nil),           // 14: strait.worker.v1.SavedResult
-	(*ValueRef)(nil),              // 15: strait.worker.v1.ValueRef
-	(*TaskResult)(nil),            // 16: strait.worker.v1.TaskResult
-	(*Heartbeat)(nil),             // 17: strait.worker.v1.Heartbeat
-	(*LogLine)(nil),               // 18: strait.worker.v1.LogLine
-	(*CancelTask)(nil),            // 19: strait.worker.v1.CancelTask
-	(*Acknowledged)(nil),          // 20: strait.worker.v1.Acknowledged
-	(*ToolCatalog)(nil),           // 21: strait.worker.v1.ToolCatalog
-	(*ToolDefinition)(nil),        // 22: strait.worker.v1.ToolDefinition
-	(*ErrorDetail)(nil),           // 23: strait.worker.v1.ErrorDetail
-	nil,                           // 24: strait.worker.v1.WorkerRegistration.MetadataEntry
-	nil,                           // 25: strait.worker.v1.TaskAssignment.MetadataEntry
-	(*timestamppb.Timestamp)(nil), // 26: google.protobuf.Timestamp
+	(*DrainConfirmed)(nil),        // 11: strait.worker.v1.DrainConfirmed
+	(*DrainNotice)(nil),           // 12: strait.worker.v1.DrainNotice
+	(*InFlightTask)(nil),          // 13: strait.worker.v1.InFlightTask
+	(*TaskAssignment)(nil),        // 14: strait.worker.v1.TaskAssignment
+	(*SavedResult)(nil),           // 15: strait.worker.v1.SavedResult
+	(*ValueRef)(nil),              // 16: strait.worker.v1.ValueRef
+	(*TaskResult)(nil),            // 17: strait.worker.v1.TaskResult
+	(*Heartbeat)(nil),             // 18: strait.worker.v1.Heartbeat
+	(*LogLine)(nil),               // 19: strait.worker.v1.LogLine
+	(*CancelTask)(nil),            // 20: strait.worker.v1.CancelTask
+	(*Acknowledged)(nil),          // 21: strait.worker.v1.Acknowledged
+	(*ToolCatalog)(nil),           // 22: strait.worker.v1.ToolCatalog
+	(*ToolDefinition)(nil),        // 23: strait.worker.v1.ToolDefinition
+	(*ErrorDetail)(nil),           // 24: strait.worker.v1.ErrorDetail
+	nil,                           // 25: strait.worker.v1.WorkerRegistration.MetadataEntry
+	nil,                           // 26: strait.worker.v1.TaskAssignment.MetadataEntry
+	(*timestamppb.Timestamp)(nil), // 27: google.protobuf.Timestamp
 }
 var file_worker_v1_worker_proto_depIdxs = []int32{
 	5,  // 0: strait.worker.v1.WorkerMessage.registration:type_name -> strait.worker.v1.WorkerRegistration
-	17, // 1: strait.worker.v1.WorkerMessage.heartbeat:type_name -> strait.worker.v1.Heartbeat
-	16, // 2: strait.worker.v1.WorkerMessage.task_result:type_name -> strait.worker.v1.TaskResult
-	18, // 3: strait.worker.v1.WorkerMessage.log_line:type_name -> strait.worker.v1.LogLine
-	20, // 4: strait.worker.v1.WorkerMessage.ack:type_name -> strait.worker.v1.Acknowledged
+	18, // 1: strait.worker.v1.WorkerMessage.heartbeat:type_name -> strait.worker.v1.Heartbeat
+	17, // 2: strait.worker.v1.WorkerMessage.task_result:type_name -> strait.worker.v1.TaskResult
+	19, // 3: strait.worker.v1.WorkerMessage.log_line:type_name -> strait.worker.v1.LogLine
+	21, // 4: strait.worker.v1.WorkerMessage.ack:type_name -> strait.worker.v1.Acknowledged
 	9,  // 5: strait.worker.v1.WorkerMessage.credits:type_name -> strait.worker.v1.Credits
 	8,  // 6: strait.worker.v1.WorkerMessage.token_refresh:type_name -> strait.worker.v1.TokenRefresh
 	10, // 7: strait.worker.v1.WorkerMessage.drain:type_name -> strait.worker.v1.DrainRequest
-	21, // 8: strait.worker.v1.WorkerMessage.tool_catalog:type_name -> strait.worker.v1.ToolCatalog
-	13, // 9: strait.worker.v1.ServerMessage.task_assignment:type_name -> strait.worker.v1.TaskAssignment
-	19, // 10: strait.worker.v1.ServerMessage.cancel_task:type_name -> strait.worker.v1.CancelTask
-	20, // 11: strait.worker.v1.ServerMessage.ack:type_name -> strait.worker.v1.Acknowledged
+	22, // 8: strait.worker.v1.WorkerMessage.tool_catalog:type_name -> strait.worker.v1.ToolCatalog
+	14, // 9: strait.worker.v1.ServerMessage.task_assignment:type_name -> strait.worker.v1.TaskAssignment
+	20, // 10: strait.worker.v1.ServerMessage.cancel_task:type_name -> strait.worker.v1.CancelTask
+	21, // 11: strait.worker.v1.ServerMessage.ack:type_name -> strait.worker.v1.Acknowledged
 	6,  // 12: strait.worker.v1.ServerMessage.connected:type_name -> strait.worker.v1.Connected
 	7,  // 13: strait.worker.v1.ServerMessage.connection_token:type_name -> strait.worker.v1.ConnectionToken
-	11, // 14: strait.worker.v1.ServerMessage.drain:type_name -> strait.worker.v1.DrainNotice
-	23, // 15: strait.worker.v1.ServerMessage.error:type_name -> strait.worker.v1.ErrorDetail
-	12, // 16: strait.worker.v1.WorkerRegistration.in_flight_tasks:type_name -> strait.worker.v1.InFlightTask
-	24, // 17: strait.worker.v1.WorkerRegistration.metadata:type_name -> strait.worker.v1.WorkerRegistration.MetadataEntry
-	7,  // 18: strait.worker.v1.Connected.connection_token:type_name -> strait.worker.v1.ConnectionToken
-	26, // 19: strait.worker.v1.ConnectionToken.expires_at:type_name -> google.protobuf.Timestamp
-	1,  // 20: strait.worker.v1.InFlightTask.failure_reason:type_name -> strait.worker.v1.FailureReason
-	15, // 21: strait.worker.v1.InFlightTask.output_ref:type_name -> strait.worker.v1.ValueRef
-	25, // 22: strait.worker.v1.TaskAssignment.metadata:type_name -> strait.worker.v1.TaskAssignment.MetadataEntry
-	0,  // 23: strait.worker.v1.TaskAssignment.run_kind:type_name -> strait.worker.v1.RunKind
-	14, // 24: strait.worker.v1.TaskAssignment.saved_results:type_name -> strait.worker.v1.SavedResult
-	15, // 25: strait.worker.v1.TaskAssignment.payload_ref:type_name -> strait.worker.v1.ValueRef
-	15, // 26: strait.worker.v1.SavedResult.output_ref:type_name -> strait.worker.v1.ValueRef
-	1,  // 27: strait.worker.v1.TaskResult.failure_reason:type_name -> strait.worker.v1.FailureReason
-	15, // 28: strait.worker.v1.TaskResult.output_ref:type_name -> strait.worker.v1.ValueRef
-	26, // 29: strait.worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	26, // 30: strait.worker.v1.LogLine.logged_at:type_name -> google.protobuf.Timestamp
-	22, // 31: strait.worker.v1.ToolCatalog.tools:type_name -> strait.worker.v1.ToolDefinition
-	2,  // 32: strait.worker.v1.ErrorDetail.code:type_name -> strait.worker.v1.ErrorCode
-	3,  // 33: strait.worker.v1.WorkerService.StreamTasks:input_type -> strait.worker.v1.WorkerMessage
-	4,  // 34: strait.worker.v1.WorkerService.StreamTasks:output_type -> strait.worker.v1.ServerMessage
-	34, // [34:35] is the sub-list for method output_type
-	33, // [33:34] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	12, // 14: strait.worker.v1.ServerMessage.drain:type_name -> strait.worker.v1.DrainNotice
+	24, // 15: strait.worker.v1.ServerMessage.error:type_name -> strait.worker.v1.ErrorDetail
+	11, // 16: strait.worker.v1.ServerMessage.drain_confirmed:type_name -> strait.worker.v1.DrainConfirmed
+	13, // 17: strait.worker.v1.WorkerRegistration.in_flight_tasks:type_name -> strait.worker.v1.InFlightTask
+	25, // 18: strait.worker.v1.WorkerRegistration.metadata:type_name -> strait.worker.v1.WorkerRegistration.MetadataEntry
+	7,  // 19: strait.worker.v1.Connected.connection_token:type_name -> strait.worker.v1.ConnectionToken
+	27, // 20: strait.worker.v1.ConnectionToken.expires_at:type_name -> google.protobuf.Timestamp
+	1,  // 21: strait.worker.v1.InFlightTask.failure_reason:type_name -> strait.worker.v1.FailureReason
+	16, // 22: strait.worker.v1.InFlightTask.output_ref:type_name -> strait.worker.v1.ValueRef
+	26, // 23: strait.worker.v1.TaskAssignment.metadata:type_name -> strait.worker.v1.TaskAssignment.MetadataEntry
+	0,  // 24: strait.worker.v1.TaskAssignment.run_kind:type_name -> strait.worker.v1.RunKind
+	15, // 25: strait.worker.v1.TaskAssignment.saved_results:type_name -> strait.worker.v1.SavedResult
+	16, // 26: strait.worker.v1.TaskAssignment.payload_ref:type_name -> strait.worker.v1.ValueRef
+	16, // 27: strait.worker.v1.SavedResult.output_ref:type_name -> strait.worker.v1.ValueRef
+	1,  // 28: strait.worker.v1.TaskResult.failure_reason:type_name -> strait.worker.v1.FailureReason
+	16, // 29: strait.worker.v1.TaskResult.output_ref:type_name -> strait.worker.v1.ValueRef
+	27, // 30: strait.worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	27, // 31: strait.worker.v1.LogLine.logged_at:type_name -> google.protobuf.Timestamp
+	23, // 32: strait.worker.v1.ToolCatalog.tools:type_name -> strait.worker.v1.ToolDefinition
+	2,  // 33: strait.worker.v1.ErrorDetail.code:type_name -> strait.worker.v1.ErrorCode
+	3,  // 34: strait.worker.v1.WorkerService.StreamTasks:input_type -> strait.worker.v1.WorkerMessage
+	4,  // 35: strait.worker.v1.WorkerService.StreamTasks:output_type -> strait.worker.v1.ServerMessage
+	35, // [35:36] is the sub-list for method output_type
+	34, // [34:35] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_worker_v1_worker_proto_init() }
@@ -2429,6 +2489,7 @@ func file_worker_v1_worker_proto_init() {
 		(*ServerMessage_ConnectionToken)(nil),
 		(*ServerMessage_Drain)(nil),
 		(*ServerMessage_Error)(nil),
+		(*ServerMessage_DrainConfirmed)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2436,7 +2497,7 @@ func file_worker_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_worker_v1_worker_proto_rawDesc), len(file_worker_v1_worker_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   23,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -16,7 +16,7 @@ compares it on the way. Only tests use it.
 - `Worker`: starts a worker for one `Session`. `ReferenceWorker` is the client of this package. For an SDK,
   it starts a process of the SDK with the address, the key and the names of the session.
 - `Client`: the reference worker. It keeps to one stream: it does not reconnect, and it ignores `cancel_task`
-  and `drain`, because no session has them yet.
+  and the server's `drain`, because no session has them yet.
 - `Server`: the addresses, the project and the API key of the Strait under test. `Runner.HTTP` is the client for
   its REST API. The package builds none, so the caller decides which addresses it reaches.
 
@@ -41,7 +41,8 @@ the `worker` or of the `server`, under its name in `worker.proto`, or the worker
 
 Serve `Queue` as `WorkerID` with the protocol version of the session, beat every `HeartbeatEvery`, and end its
 side of the stream when `Stop` closes, then read until the stream has ended: that says the server has stored its
-last result. The payload of the run is `{"answers": [...]}`: attempt n returns the
+last result. When `Drain` closes, the worker sends `drain` and goes on with the call it has. It does not end its
+side before `drain_confirmed` has come. The payload of the run is `{"answers": [...]}`: attempt n returns the
 nth one, its `output` or its `error`, and an error with `non_retryable` is sent as
 `FAILURE_REASON_NON_RETRYABLE`. `Handle` does that, and holds the result back until the heartbeat of the
 script has arrived; an SDK in another process calls it over whatever connects the two.

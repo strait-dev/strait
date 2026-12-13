@@ -137,7 +137,8 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   processes that dispatch to their own streams), `CreateAPIKey`, and `StartWorkerClient(ctx, WorkerClientConfig)`: a
   fake worker over gRPC with `Hold`, `Release`, `DropAfterNextResult`, `DropConnection`, `Kill`,
   `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`. `WorkerClientConfig.Work` is
-  how long it takes for a task. `Drain(ctx)` shuts it down as an SDK does and connects it again. `Notices()`
+  how long it takes for a task. `Drain(ctx)` shuts it down as an SDK does, which waits for the gateway's
+  confirmation, and connects it again. `Notices()`
   are the messages of servers that drain, and `StreamLog()` says when each stream began and ended, and with
   which code the server ended it.
 - `NewPartition(ctx, target)` is a TCP proxy that carries nothing after `Stop(direction)` and closes no

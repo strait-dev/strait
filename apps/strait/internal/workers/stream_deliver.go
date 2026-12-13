@@ -26,6 +26,7 @@ type sendLoopConfig struct {
 	abortErr     func() error
 	handoff      *streamHandoff
 	finish       <-chan struct{}
+	confirm      <-chan struct{}
 }
 
 // withSendHandoff records each assignment before it is sent, and drops the ones
@@ -48,6 +49,13 @@ func withSendFinish(finish <-chan struct{}) sendLoopOption {
 	return func(c *sendLoopConfig) { c.finish = finish }
 }
 
+// withSendConfirm has the send loop answer each value of confirm with a DrainConfirmed. The loop is the
+// only one that sends on the stream, and it asks the hand-off for each assignment, so none is sent
+// after the confirmation.
+func withSendConfirm(confirm <-chan struct{}) sendLoopOption {
+	return func(c *sendLoopConfig) { c.confirm = confirm }
+}
+
 // withSendStallTimeout overrides how long a worker may stop reading while its
 // send buffer is full before the stream is closed.
 func withSendStallTimeout(d time.Duration) sendLoopOption {
@@ -59,7 +67,7 @@ func withSendStallTimeout(d time.Duration) sendLoopOption {
 // timeout with the send buffer full, the stream is closed so a stuck worker
 // cannot hold dispatchers and credits forever.
 //
-//nolint:gocognit // The ways a send loop ends stay together.
+//nolint:gocognit,gocyclo,cyclop // What a send loop writes and the ways it ends stay together.
 func startWorkerSendLoop(
 	ctx context.Context,
 	wg *conc.WaitGroup,
@@ -88,10 +96,14 @@ func startWorkerSendLoop(
 				streamErr <- cfg.abortErr()
 				return
 			case <-cfg.finish:
-				if sender.flush(sendCh) {
+				if sender.flush(sendCh) && sender.confirm(cfg.confirm) {
 					streamErr <- errGatewayDraining
 				}
 				return
+			case <-cfg.confirm:
+				if !sender.send(drainConfirmed()) {
+					return
+				}
 			case msg, open := <-sendCh:
 				if !open {
 					streamErr <- nil
@@ -140,6 +152,21 @@ func (s *messageSender) flush(queued <-chan *workerv1.ServerMessage) bool {
 		}
 	}
 	return true
+}
+
+// confirm writes the confirmation the worker still waits for, if it does. It reports whether the stream
+// can go on.
+func (s *messageSender) confirm(waiting <-chan struct{}) bool {
+	select {
+	case <-waiting:
+		return s.send(drainConfirmed())
+	default:
+		return true
+	}
+}
+
+func drainConfirmed() *workerv1.ServerMessage {
+	return &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_DrainConfirmed{DrainConfirmed: &workerv1.DrainConfirmed{}}}
 }
 
 // sendStallWatch reports errWorkerSendStalled when one Send stays blocked for

@@ -165,6 +165,82 @@ func TestDrainStopsNewCalls(t *testing.T) {
 	})
 }
 
+// confirmed reports whether the stream owes its worker a confirmation.
+func confirmed(w *ConnectedWorker) bool {
+	select {
+	case <-w.confirm:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestDrainIsConfirmed(t *testing.T) {
+	t.Parallel()
+	service := func(t *testing.T) (*workerService, taskStream) {
+		t.Helper()
+		srv, stream := drainingServer(t, &scriptedDeliveries{})
+		return srv.newWorkerService(), stream
+	}
+
+	t.Run("WRK-113 a full queue does not hold up the confirmation, and what it holds is not sent", func(t *testing.T) {
+		t.Parallel()
+		r := NewConnectionRegistry()
+		worker := connectTasks(t, r, 4, 4, 4)
+		for _, id := range []string{"a", "b", "c", "d"} {
+			require.NoError(t, deliverTask(r, id))
+		}
+		require.Equal(t, "a", worker.send(t))
+		require.True(t, r.drainStream(worker.ConnectedWorker))
+		worker.confirmDrain()
+		worker.confirmDrain()
+
+		stream := newUnitWorkerStream(t.Context())
+		stream.sentCh = make(chan *workerv1.ServerMessage, 8)
+		streamErr := make(chan error, 1)
+		var wg conc.WaitGroup
+		startWorkerSendLoop(t.Context(), &wg, streamErr, worker.sent, stream, withSendHandoff(worker.handoff),
+			withSendFinish(worker.ending.finished()), withSendConfirm(worker.confirm))
+		assert.NotNil(t, (<-stream.sentCh).GetDrainConfirmed())
+		worker.ending.finish()
+		require.ErrorIs(t, requireLoopErr(t, streamErr), errGatewayDraining)
+		wg.Wait()
+		assert.Empty(t, stream.sentCh, "no assignment, and one confirmation for two requests that came together")
+	})
+
+	t.Run("WRK-113 the confirmation is due only once the stream sends no new call", func(t *testing.T) {
+		t.Parallel()
+		svc, stream := service(t)
+		var wg conc.WaitGroup
+		svc.registry.mu.Lock() // A call is being handed to the stream.
+		wg.Go(func() { svc.drainStream(t.Context(), stream.ConnectedWorker, "deploy") })
+		time.Sleep(50 * time.Millisecond)
+		early := confirmed(stream.ConnectedWorker)
+		svc.registry.mu.Unlock()
+		assert.False(t, early)
+		require.Eventually(t, func() bool { return confirmed(stream.ConnectedWorker) }, 5*time.Second, time.Millisecond)
+		assert.False(t, stream.handoff.claim(&workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: &workerv1.TaskAssignment{AssignmentId: "a"}}}))
+		wg.Wait()
+	})
+
+	t.Run("WRK-113 a worker that asks in the drain of its server is confirmed", func(t *testing.T) {
+		t.Parallel()
+		svc, stream := service(t)
+		svc.registry.startDrain()
+		svc.drainStream(t.Context(), stream.ConnectedWorker, "deploy")
+		assert.True(t, confirmed(stream.ConnectedWorker))
+	})
+
+	t.Run("WRK-113 a worker that asks on a stream it has left is confirmed there", func(t *testing.T) {
+		t.Parallel()
+		svc, old := service(t)
+		next := connectTasks(t, svc.registry, 2, 2, 4)
+		svc.drainStream(t.Context(), old.ConnectedWorker, "deploy")
+		assert.True(t, confirmed(old.ConnectedWorker), "a replaced stream sends no call")
+		assert.False(t, confirmed(next.ConnectedWorker))
+	})
+}
+
 func TestDrainFinishesStreams(t *testing.T) {
 	t.Parallel()
 
@@ -236,6 +312,24 @@ func TestDrainFinishesStreams(t *testing.T) {
 		require.Len(t, stream.sentCh, 2)
 		assert.NotNil(t, (<-stream.sentCh).GetCancelTask())
 		assert.NotNil(t, (<-stream.sentCh).GetDrain())
+	})
+
+	t.Run("WRK-113 a confirmation that is due when the stream is ended is still sent", func(t *testing.T) {
+		t.Parallel()
+		stream := newUnitWorkerStream(t.Context())
+		stream.sentCh = make(chan *workerv1.ServerMessage, 4)
+		sendCh := make(chan *workerv1.ServerMessage, 4)
+		confirm := make(chan struct{}, 1)
+		ending := newStreamFinish()
+		sendCh <- cancelMessage("r", "a", cancelReasonStopped)
+		confirm <- struct{}{}
+		ending.finish()
+		streamErr := make(chan error, 1)
+		var wg conc.WaitGroup
+		startWorkerSendLoop(t.Context(), &wg, streamErr, sendCh, stream, withSendFinish(ending.finished()), withSendConfirm(confirm))
+		require.ErrorIs(t, requireLoopErr(t, streamErr), errGatewayDraining)
+		wg.Wait()
+		require.Len(t, stream.sentCh, 2)
 	})
 
 	t.Run("WRK-110 a worker that does not read cannot hold up the end of its stream", func(t *testing.T) {

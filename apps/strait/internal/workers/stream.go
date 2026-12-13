@@ -210,6 +210,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		withSendAbort(cw.abortCh, cw.abortReason),
 		withSendHandoff(cw.handoff),
 		withSendFinish(cw.ending.finished()),
+		withSendConfirm(cw.confirm),
 	)
 	s.startWorkerRecvLoop(
 		cfg.ctx,
@@ -682,12 +683,12 @@ func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 
 // recordDisconnect takes the worker out of service and announces that its stream ended.
 func (s *workerService) recordDisconnect(projectID, workerID string, grace time.Duration) {
-	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), 5*time.Second)
-	defer cancel()
-	if err := s.endStream(ctx, projectID, workerID, grace); err != nil {
+	if err := s.endStream(projectID, workerID, grace); err != nil {
 		slog.Warn("grpc worker disconnect: failed to mark offline",
 			fieldWorkerID, workerID, fieldError, err)
 	}
+	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), 5*time.Second)
+	defer cancel()
 	ackChannel := workerDisconnectAckChannel(projectID, workerID)
 	if err := s.pub.Publish(ctx, ackChannel, []byte(workerID)); err != nil {
 		slog.Warn("grpc worker disconnect: failed to publish ack",

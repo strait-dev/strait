@@ -216,9 +216,12 @@ connections. Give the platform's kill timeout that room.
 An `all` process does the same with its own streams while its executor drains. A run whose assignment was not sent
 looks for a worker of a `gateway`, or goes back to the queue, and spends no attempt.
 
-**A worker that shuts down** sends a `DrainRequest`. It gets no new call, its row says `draining` at once, and the
-calls it has go on. It ends the stream itself when they are done. It becomes active again when it registers
-anew.
+**A worker that shuts down** sends a `DrainRequest`. First the hand-off of its stream takes no assignment any more,
+for a dispatch of this process and for a task an engine addressed to the gateway alike. Then the send loop answers
+with `DrainConfirmed`, and after that the worker's row says `draining` and its queued tasks are given back. The send
+loop is the only one that writes to the stream, so every assignment it sent is before the confirmation. Each request
+is answered, also on a stream that drains already or was replaced; two that come together get one answer. The calls
+the worker has go on, and it ends the stream itself when they are done. It becomes active again when it registers anew.
 
 ## Invariants and gotchas
 
@@ -308,6 +311,8 @@ anew.
   back to `result_received`, and is closed again with the answer in it.
 - A drain never uses `endDelivery` or `lose` of the hand-off: those say that the worker is gone, and a cancel would then
   be finished without telling the worker.
+- The end of a stream waits for a claim pass that is under way (`endStream`). Without that, a task the pass had claimed
+  and not yet declined was closed as one the worker lost, and the run paid an attempt for a call nobody got.
 - A worker that closes its connection right after it sends an answer may lose the answer. It should wait for the
   gateway to end the stream, or for the stream's end after its own `CloseSend`.
 - A panic in a goroutine of a stream closes that stream with `Internal` (disconnect reason

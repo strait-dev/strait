@@ -95,6 +95,8 @@ type ConnectedWorker struct {
 	toldDraining bool
 	// ending ends the stream of a server that shuts down.
 	ending *streamFinish
+	// confirm has a value while the worker waits for the confirmation that it gets no new call.
+	confirm chan struct{}
 }
 
 // ConnectionRegistry is an in-memory store of all active worker streams on
@@ -219,6 +221,9 @@ func (w *ConnectedWorker) fillDefaults() {
 	}
 	if w.ending == nil {
 		w.ending = newStreamFinish()
+	}
+	if w.confirm == nil {
+		w.confirm = make(chan struct{}, 1)
 	}
 }
 

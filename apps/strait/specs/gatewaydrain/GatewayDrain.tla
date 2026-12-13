@@ -5,6 +5,10 @@
 (* has not sent, lets the running tasks finish for a while, closes the     *)
 (* stream and exits. The worker connects to another gateway.               *)
 (*                                                                         *)
+(* A worker that shuts down asks for the same on its own stream. The       *)
+(* gateway confirms that no new task follows, and the worker leaves once   *)
+(* it has the confirmation and has answered what it got.                   *)
+(*                                                                         *)
 (* gatewayroute is the model of the delivery itself: lost notifications,   *)
 (* the two steps of a claim, a worker that loses its stream, and an engine *)
 (* that dies. The names here mean what they mean there.                    *)
@@ -18,10 +22,12 @@ CONSTANTS
     MaxAttempts,
     MaxRoutes,      \* tasks one attempt may write: the first and the re-routes
     MayCancel,
+    MayLeave,       \* the worker may shut down, once
     Guards          \* the protections of the drain that are switched on
 
 ASSUME Guards \subseteq {"gate", "decline", "markFirst", "settle", "refuse", "atOnce",
-                    "storeFirst", "cancel"}
+                    "storeFirst", "cancel", "leaveGate", "confirmLast", "claimFirst"}
+ASSUME MayLeave \in BOOLEAN
 \* One gateway is always left, or a run could wait for a worker for ever.
 ASSUME MaxDrains + MaxKills < Cardinality(Gateways)
 
@@ -43,6 +49,7 @@ VARIABLES
     writing,    \* a write of the worker's row is under way that says "active"
     stream,     \* the gateway that holds the worker's stream
     noticed,    \* the worker was told on this stream that its gateway stops
+    leave,      \* how far the worker's own shutdown is, see LeavePhases
     row,        \* workers.gateway_id
     status,     \* workers.status
     lease,      \* workers.stream_lease_expires_at: TRUE while it lasts
@@ -53,17 +60,22 @@ VARIABLES
     kills
 
 vars == <<run, attempt, cur, routes, seen, tasks, up, drain, held, inbox, believes, writing,
-          stream, noticed, row, status, lease, sends, working, wasted, dropped, kills>>
+          stream, noticed, leave, row, status, lease, sends, working, wasted, dropped, kills>>
 
 runVars == <<run, attempt, cur, routes, seen>>
 gatewayVars == <<up, drain, held, inbox, believes, writing>>
 rowVars == <<row, status, lease>>
-workerVars == <<stream, noticed, sends, working>>
+workerVars == <<stream, noticed, leave, sends, working>>
 history == <<wasted, dropped>>
 
 \* "flag": the process takes no new task. "marked": the rows of its workers say
 \* so. "told": the workers know. The process then ends, which is up = FALSE.
 Phases == {"no", "flag", "marked", "told"}
+
+\* "asked": the worker sent its request. "stopped": the gateway hands this stream
+\* no new task. "confirmed": the worker knows. "early" is a confirmation that came
+\* before the stop. "over": the stream that was asked about has ended.
+LeavePhases == {"no", "asked", "stopped", "early", "confirmed", "over"}
 
 \* As in gatewayroute: "open" is assigned or accepted, the rest is how the row
 \* was closed.
@@ -73,6 +85,9 @@ Ids == 1..Len(tasks)
 Open(t) == tasks[t].st = "open"
 Draining(g) == drain[g] # "no"
 Drains == Cardinality({g \in Gateways : Draining(g)})
+Leaving == leave \in {"stopped", "confirmed"}
+Confirmed == leave \in {"early", "confirmed"}
+LeaveEnds == leave' = IF leave = "no" THEN "no" ELSE "over"
 Close(t, how) == [tasks EXCEPT ![t].st = how]
 
 Init ==
@@ -87,7 +102,7 @@ Init ==
     /\ held = [g \in Gateways |-> {}]
     /\ inbox = [g \in Gateways |-> {}]
     /\ writing = [g \in Gateways |-> FALSE]
-    /\ noticed = FALSE
+    /\ noticed = FALSE /\ leave = "no"
     /\ status = "active" /\ lease = TRUE
     /\ sends = [t \in 1..(MaxAttempts * MaxRoutes) |-> 0]
     /\ working = {}
@@ -198,7 +213,9 @@ Cancel ==
 \* claim that began before the drain may commit after the flag is set, and no
 \* later than that with "atOnce".
 Claim(g) ==
-    /\ up[g] /\ row = g
+    \* The end of a stream takes the gateway out of the worker's row, which is
+    \* lease = FALSE here.
+    /\ up[g] /\ row = g /\ lease
     /\ "atOnce" \in Guards => drain[g] \in {"no", "flag"}
     /\ LET mine == {t \in Ids : tasks[t].gw = g /\ Open(t) /\ ~tasks[t].delivered} IN
         /\ mine # {}
@@ -211,18 +228,21 @@ Claim(g) ==
 Send(g, t) ==
     /\ up[g] /\ t \in held[g] /\ believes[g] /\ stream = g
     /\ "gate" \in Guards => ~Draining(g)
+    /\ "leaveGate" \in Guards => ~Leaving
     /\ held' = [held EXCEPT ![g] = @ \ {t}]
     /\ sends' = [sends EXCEPT ![t] = @ + 1]
     /\ working' = working \cup {t}
-    /\ UNCHANGED <<runVars, tasks, up, drain, inbox, believes, writing, rowVars, stream, noticed, history, kills>>
+    /\ UNCHANGED <<runVars, tasks, up, drain, inbox, believes, writing, rowVars, stream, noticed, leave, history, kills>>
 
 MayDecline(g) ==
     /\ up[g] /\ Draining(g) /\ "decline" \in Guards
     /\ "markFirst" \in Guards => drain[g] # "flag"
 
-\* Gives back a task that was claimed and is still queued for the stream.
+\* Gives back a task that was claimed and is still queued for the stream, or that
+\* was claimed for a worker that shuts down or has left.
 DeclineHeld(g, t) ==
-    /\ MayDecline(g) /\ t \in held[g]
+    /\ MayDecline(g) \/ (up[g] /\ ~Draining(g) /\ (stream # g \/ Leaving))
+    /\ t \in held[g]
     /\ held' = [held EXCEPT ![g] = @ \ {t}]
     /\ tasks' = IF Open(t) THEN Close(t, "declined") ELSE tasks
     /\ UNCHANGED <<runVars, up, drain, inbox, believes, writing, rowVars, workerVars, history, kills>>
@@ -243,7 +263,7 @@ TellCancel(g, t) ==
     /\ tasks' = [tasks EXCEPT ![t].cancel = FALSE]
     /\ held' = [held EXCEPT ![g] = @ \ {t}]
     /\ working' = IF stream = g /\ ("cancel" \in Guards \/ ~Draining(g)) THEN working \ {t} ELSE working
-    /\ UNCHANGED <<runVars, up, drain, inbox, believes, writing, rowVars, stream, noticed, sends, history, kills>>
+    /\ UNCHANGED <<runVars, up, drain, inbox, believes, writing, rowVars, stream, noticed, leave, sends, history, kills>>
 
 \* Stores an answer the gateway has read from the stream.
 Store(g, t) ==
@@ -263,10 +283,12 @@ StartWrite(g) ==
     /\ writing' = [writing EXCEPT ![g] = TRUE]
     /\ UNCHANGED <<runVars, tasks, up, drain, held, inbox, believes, rowVars, workerVars, history, kills>>
 
+\* The registry says "draining" of the stream of a worker that shuts down, for as
+\* long as it has that stream.
 EndWrite(g) ==
     /\ up[g] /\ writing[g]
     /\ writing' = [writing EXCEPT ![g] = FALSE]
-    /\ status' = IF row = g /\ believes[g] THEN "active" ELSE status
+    /\ status' = IF row = g /\ believes[g] /\ ~Leaving /\ (leave = "over" => stream = g) THEN "active" ELSE status
     /\ UNCHANGED <<runVars, tasks, up, drain, held, inbox, believes, row, lease, workerVars, history, kills>>
 
 LeaseEnds ==
@@ -295,7 +317,7 @@ Tell(g) ==
     /\ up[g] /\ drain[g] = "marked"
     /\ drain' = [drain EXCEPT ![g] = "told"]
     /\ noticed' = (noticed \/ stream = g)
-    /\ UNCHANGED <<runVars, tasks, up, held, inbox, believes, writing, rowVars, stream, sends, working, history, kills>>
+    /\ UNCHANGED <<runVars, tasks, up, held, inbox, believes, writing, rowVars, stream, leave, sends, working, history, kills>>
 
 \* A stream ends only with nothing queued for it and no answer half stored.
 MayEnd(g) ==
@@ -304,7 +326,7 @@ MayEnd(g) ==
     /\ "storeFirst" \in Guards => inbox[g] = {}
 
 EndStream ==
-    /\ stream' = NoGateway /\ noticed' = FALSE
+    /\ stream' = NoGateway /\ noticed' = FALSE /\ LeaveEnds
     /\ UNCHANGED <<runVars, tasks, gatewayVars, rowVars, sends, working, history, kills>>
 
 \* The worker has finished its tasks, so it need not wait for the end of the grace.
@@ -315,9 +337,11 @@ EndIdle(g) == MayEnd(g) /\ noticed /\ working = {} /\ EndStream
 GraceEnds(g) == MayEnd(g) /\ EndStream
 
 \* The handler of a stream that ended. It still owns the worker unless the
-\* worker's row names another gateway, and then it closes what it sent.
+\* worker's row names another gateway, and then it closes what it sent. A claim
+\* that is under way has queued or declined what it took before that.
 Notice(g) ==
     /\ up[g] /\ believes[g] /\ stream # g
+    /\ "claimFirst" \in Guards => held[g] = {}
     /\ believes' = [believes EXCEPT ![g] = FALSE]
     /\ IF row = g
        THEN /\ lease' = FALSE
@@ -342,6 +366,7 @@ Kill(g) ==
     /\ writing' = [writing EXCEPT ![g] = FALSE]
     /\ stream' = IF stream = g THEN NoGateway ELSE stream
     /\ noticed' = IF stream = g THEN FALSE ELSE noticed
+    /\ IF stream = g THEN LeaveEnds ELSE leave' = leave
     /\ UNCHANGED <<runVars, tasks, drain, rowVars, sends, working, history>>
 
 -------------------------------------------------------------------------------
@@ -349,9 +374,12 @@ Kill(g) ==
 
 \* A new stream, and what its gateway does before it answers: the worker's row
 \* names the gateway, and the tasks of earlier streams are settled as in
-\* gatewayroute. Tasks the worker still runs stay open.
+\* gatewayroute. Tasks the worker still runs stay open. A worker that shut down
+\* is a new process when it comes back, which takes longer than the claim that was
+\* under way when it left. One that only lost its stream is in gatewayroute.
 Connect(g) ==
     /\ stream = NoGateway /\ up[g] /\ ~believes[g]
+    /\ leave = "over" => \A h \in Gateways : held[h] = {}
     /\ "refuse" \in Guards => ~Draining(g)
     /\ stream' = g /\ noticed' = FALSE
     /\ row' = g /\ status' = "active" /\ lease' = TRUE
@@ -362,7 +390,7 @@ Connect(g) ==
               THEN IF tasks[t].gw # g THEN [tasks[t] EXCEPT !.st = "declined"] ELSE tasks[t]
          ELSE IF t \notin working THEN [tasks[t] EXCEPT !.st = "lost"]
               ELSE tasks[t]]
-    /\ UNCHANGED <<runVars, up, drain, held, inbox, writing, sends, working, history, kills>>
+    /\ UNCHANGED <<runVars, up, drain, held, inbox, writing, leave, sends, working, history, kills>>
 
 \* The worker sends its answer on the stream it has. A row that was closed by then
 \* refuses it, whatever the gateway does.
@@ -370,12 +398,44 @@ Answer(t) ==
     /\ t \in working /\ stream # NoGateway
     /\ working' = working \ {t}
     /\ inbox' = IF Open(t) THEN [inbox EXCEPT ![stream] = @ \cup {t}] ELSE inbox
-    /\ UNCHANGED <<runVars, tasks, up, drain, held, believes, writing, rowVars, stream, noticed, sends, history, kills>>
+    /\ UNCHANGED <<runVars, tasks, up, drain, held, believes, writing, rowVars, stream, noticed, leave, sends, history, kills>>
+
+-------------------------------------------------------------------------------
+(* A worker that shuts down *)
+
+AskToLeave ==
+    /\ MayLeave /\ stream # NoGateway /\ leave = "no"
+    /\ leave' = "asked"
+    /\ UNCHANGED <<runVars, tasks, gatewayVars, rowVars, stream, noticed, sends, working, history, kills>>
+
+\* The flag of one stream, under the lock the hand-over of a task takes, and the
+\* worker's row, so that engines choose others.
+StopFor(g) ==
+    /\ up[g] /\ stream = g /\ leave \in {"asked", "early"}
+    /\ leave' = IF leave = "early" THEN "confirmed" ELSE "stopped"
+    /\ status' = IF row = g THEN "draining" ELSE status
+    /\ UNCHANGED <<runVars, tasks, gatewayVars, row, lease, stream, noticed, sends, working, history, kills>>
+
+\* The stream is in order, so what was sent before the confirmation arrives before
+\* it.
+Confirm(g) ==
+    /\ up[g] /\ stream = g
+    /\ \/ leave = "stopped" /\ leave' = "confirmed"
+       \/ leave = "asked" /\ "confirmLast" \notin Guards /\ leave' = "early"
+    /\ UNCHANGED <<runVars, tasks, gatewayVars, rowVars, stream, noticed, sends, working, history, kills>>
+
+\* The worker ends its side of the stream, and the gateway ends the other one when
+\* it has stored what it read and has nothing queued.
+Leave ==
+    /\ Confirmed /\ working = {}
+    /\ stream # NoGateway /\ inbox[stream] = {} /\ held[stream] = {}
+    /\ EndStream
 
 -------------------------------------------------------------------------------
 Next ==
     \/ ClaimRun \/ ReadWorkers \/ ReadExpires \/ Route \/ NoWorker \/ Unreachable
     \/ Apply \/ Reroute \/ EndLost \/ Withdraw \/ GiveUp \/ Cancel \/ LeaseEnds
+    \/ AskToLeave \/ Leave \/ \E g \in Gateways : StopFor(g) \/ Confirm(g)
     \/ \E t \in Ids : Answer(t)
     \/ \E g \in Gateways, t \in Ids : Send(g, t) \/ DeclineHeld(g, t) \/ TellCancel(g, t) \/ Store(g, t)
     \/ \E g \in Gateways :
@@ -394,7 +454,8 @@ Fairness ==
         /\ WF_vars(\E t \in Ids : DeclineHeld(g, t)) /\ WF_vars(\E t \in Ids : TellCancel(g, t))
         /\ WF_vars(\E t \in Ids : Store(g, t)) /\ WF_vars(EndWrite(g))
         /\ WF_vars(Mark(g)) /\ WF_vars(Tell(g)) /\ WF_vars(GraceEnds(g)) /\ WF_vars(Notice(g))
-        /\ WF_vars(Exit(g))
+        /\ WF_vars(Exit(g)) /\ WF_vars(StopFor(g)) /\ WF_vars(Confirm(g))
+    /\ WF_vars(Leave)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -405,7 +466,7 @@ TypeOK ==
     /\ seen \in Gateways \cup {NoGateway, Unread}
     /\ \A t \in Ids : tasks[t].st \in TaskStates /\ tasks[t].gw \in Gateways
     /\ \A g \in Gateways : drain[g] \in Phases /\ held[g] \subseteq Ids /\ inbox[g] \subseteq Ids
-    /\ stream \in Gateways \cup {NoGateway} /\ row \in Gateways
+    /\ stream \in Gateways \cup {NoGateway} /\ row \in Gateways /\ leave \in LeavePhases
     /\ status \in {"active", "draining"} /\ lease \in BOOLEAN /\ working \subseteq Ids
 
 OneOpenTask == Cardinality({t \in Ids : Open(t)}) <= 1
@@ -421,6 +482,15 @@ TakenBackIsNeverSent ==
 \* A gateway that drains sends its worker no new task.
 NothingNewInADrain ==
     [][\A g \in Gateways : Draining(g) /\ stream = g => sends' = sends]_vars
+
+\* The worker gets no new task once its shutdown is confirmed.
+NothingAfterTheConfirmation == [][Confirmed => sends' = sends]_vars
+
+\* A worker that asks is answered, or its stream ends.
+AskIsConfirmed == leave = "asked" ~> leave \in {"confirmed", "over"}
+
+\* A worker that asked leaves, and loses no answer by it.
+WorkerLeaves == leave = "asked" ~> leave = "over"
 
 \* An attempt is spent only on a task the worker got. A killed gateway may take a
 \* claimed task with it.

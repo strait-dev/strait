@@ -86,6 +86,9 @@ type serving struct {
 	tokens  protocol.TokenKeeper
 	// connected turns true with the server's answer, and closed with the worker's close.
 	connected, closed bool
+	// stop tells the worker to close. It is nil while the server has still to confirm a drain, because a
+	// call may be on its way that this stream has to answer.
+	stop <-chan struct{}
 }
 
 // serve is the one goroutine that sends on the stream.
@@ -96,10 +99,10 @@ func (c *Client) serve(
 	if err := c.send(stream, c.registration()); err != nil {
 		return err
 	}
-	s := &serving{stream: stream, calls: calls, answers: make(chan *workerv1.WorkerMessage)}
+	s := &serving{stream: stream, calls: calls, answers: make(chan *workerv1.WorkerMessage), stop: c.session.Stop}
 	beat := time.NewTicker(c.session.HeartbeatEvery)
 	defer beat.Stop()
-	stop := c.session.Stop
+	drain := c.session.Drain
 	for {
 		var err error
 		select {
@@ -107,9 +110,14 @@ func (c *Client) serve(
 			return ctx.Err()
 		case err := <-ended:
 			return s.end(err)
-		case <-stop:
+		case <-drain:
+			drain, s.stop = nil, nil
+			err = c.send(stream, &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Drain{
+				Drain: &workerv1.DrainRequest{Reason: "the session is over"},
+			}})
+		case <-s.stop:
 			// The end of the stream says that the server has stored every result sent before.
-			stop, s.closed = nil, true
+			s.stop, s.closed = nil, true
 			err = stream.CloseSend()
 		case <-beat.C:
 			err = c.beat(s)
@@ -152,6 +160,9 @@ func (c *Client) beat(s *serving) error {
 func (c *Client) receive(ctx context.Context, s *serving, msg *workerv1.ServerMessage) error {
 	s.tokens.Receive(msg, time.Now())
 	s.connected = s.connected || msg.GetConnected() != nil
+	if msg.GetDrainConfirmed() != nil {
+		s.stop = c.session.Stop
+	}
 	task := msg.GetTaskAssignment()
 	if task == nil || s.closed {
 		return nil

@@ -19,7 +19,10 @@ what they mean there.
 6. An answer that reached a draining gateway counts (`AnswerInADrainCounts`).
 7. A cancel that a draining gateway passes on reaches its worker (`CancelReachesTheWorker`,
    `CancelIsTold`).
-8. Every drain ends with the process (`DrainEnds`), and every move of the run is in the move table
+8. A worker that shuts down gets no task after the gateway confirmed its request
+   (`NothingAfterTheConfirmation`). Every request is confirmed (`AskIsConfirmed`), and the worker gets to leave
+   (`WorkerLeaves`).
+9. Every drain ends with the process (`DrainEnds`), and every move of the run is in the move table
    (`RunMovesLegal`).
 
 The retry carries the key of the first attempt. That is not a property here: the key is a column of the
@@ -53,6 +56,20 @@ Each step names the configuration that fails without it.
    connections first.
 8. **Exit.** Once every handler returned: the loops, then the ops listener, then the pools.
 
+## A worker that shuts down
+
+The worker asks for steps 2 to 4 on its own stream.
+
+1. **Stop sending.** The hand-off of this stream takes no task any more
+   (`GatewayDrainBrokenSendsAfterConfirmation`).
+2. **Confirm.** Only then send `DrainConfirmed` (`GatewayDrainBrokenEarlyConfirmation`). The stream is in order,
+   so every task that was sent arrives before it.
+3. **Mark and give back.** The worker's row says `draining`, and the tasks queued for the stream are declined. The
+   gateway goes on claiming for its other workers, so a row that an engine writes late for this one is claimed
+   and declined.
+4. **Leave.** The worker ends the stream when it has answered what it got. The cleanup waits for a claim pass that
+   is under way, which declines what it took (`GatewayDrainBrokenEndsInAClaim`).
+
 ## What each action stands for
 
 The drain is `drain` in `internal/workers/drain.go`. It calls `takeOutOfService` for steps 2 to 4,
@@ -68,7 +85,7 @@ The drain is `drain` in `internal/workers/drain.go`. It calls `takeOutOfService`
 | `Cancel` | `stopTask`: `CancelWorkerTask` |
 | `Claim` | `ClaimGatewayTasks` in `deliver`, the pass of the gateway's delivery loop. From the flag on the pass is `passInDrain`, which claims nothing |
 | `Send` | `claim` of the stream's hand-off, which the send loop asks for each task. It refuses one once `drain` was called, under the same lock |
-| `DeclineHeld` | `takeUnsent`, then `DeclineGatewayTasks` for the claimed ids |
+| `DeclineHeld` | `takeUnsent`, then `DeclineGatewayTasks` for the claimed ids. For a worker that leaves: `takeUnsentOf`, or the pass itself when `deliver` finds no stream that takes the task |
 | `DeclineRows` | `giveBack`: `DeclineUnclaimedGatewayTasks`, once at the mark, in each pass after it, and once more when every handler has returned |
 | `TellCancel` | `ListGatewayCancels`, the cancel message, `FinishGatewayCancels` |
 | `Store` | the result handler of the stream: `RecordWorkerAnswer` |
@@ -78,7 +95,11 @@ The drain is `drain` in `internal/workers/drain.go`. It calls `takeOutOfService`
 | `Tell` | `tellDraining`: `DrainNotice` on every stream |
 | `EndIdle` | `finishStreams` for each stream that `streamIdle` picks, every 50 ms |
 | `GraceEnds` | `finishStreams` for the streams that are left after `WORKER_DRAIN_TIMEOUT` |
-| `Notice` | the disconnect cleanup of a stream |
+| `Notice` | the disconnect cleanup of a stream: `endStream`, which waits for `claiming` |
+| `AskToLeave` | the worker's `DrainRequest` |
+| `StopFor` | `drainStream` of `ConnectionRegistry`, and `MarkWorkerDraining` |
+| `Confirm` | `confirmDrain`, then the send loop, which writes `DrainConfirmed` |
+| `Leave` | the worker ends its side, and the gateway the other one after `endDelivery` gave back what was queued |
 | `Exit` | the end of `drain`. It stops the gRPC server by force only after `awaitHandlers` |
 | `Connect` | the registration of a stream. `Register` refuses it at the flag, and one that passed the flag before it checks again after its row write and then calls `releaseLostStream` |
 | `Answer` | the worker's `TaskResult` |
@@ -93,6 +114,7 @@ cd apps/strait/specs/gatewaydrain
 everystate GatewayDrain.tla                                             # exit 0
 everystate -config GatewayDrainRolling.cfg GatewayDrain.tla             # exit 0
 everystate -config GatewayDrainKill.cfg GatewayDrain.tla                # exit 0
+everystate -config GatewayDrainWorkerLeaves.cfg GatewayDrain.tla        # exit 0
 everystate -config GatewayDrainBroken.cfg GatewayDrain.tla              # exit 12, NoAttemptSpentUnsent
 everystate -config GatewayDrainBrokenStillSends.cfg GatewayDrain.tla    # exit 13, NothingNewInADrain
 everystate -config GatewayDrainBrokenDeclineFirst.cfg GatewayDrain.tla  # exit 12, NoAttemptSpentUnsent
@@ -101,11 +123,15 @@ everystate -config GatewayDrainBrokenLateConnect.cfg GatewayDrain.tla   # exit 1
 everystate -config GatewayDrainBrokenClaims.cfg GatewayDrain.tla        # exit 12, NoAttemptSpentUnsent
 everystate -config GatewayDrainBrokenCutsAnswer.cfg GatewayDrain.tla    # exit 12, AnswerInADrainCounts
 everystate -config GatewayDrainBrokenDropsCancel.cfg GatewayDrain.tla   # exit 13, CancelReachesTheWorker
+everystate -config GatewayDrainBrokenEarlyConfirmation.cfg GatewayDrain.tla       # exit 13, NothingAfterTheConfirmation
+everystate -config GatewayDrainBrokenSendsAfterConfirmation.cfg GatewayDrain.tla  # exit 13, NothingAfterTheConfirmation
+everystate -config GatewayDrainBrokenEndsInAClaim.cfg GatewayDrain.tla  # exit 12, NoAttemptSpentUnsent
 ```
 
 The main configuration has two gateways and drains one of them: 1,605 distinct states. The rolling one
 has three gateways and drains two of them, with three attempts: 85,556. The third drains one of three
-and kills one, which may be the one that drains: 61,044.
+and kills one, which may be the one that drains: 61,044. In `GatewayDrainWorkerLeaves.cfg` the worker shuts down once
+and comes back, while one of two gateways may drain: 31,805.
 
 Each broken configuration removes one guard:
 
@@ -120,6 +146,10 @@ Each broken configuration removes one guard:
   that connects elsewhere between the two steps has the task closed as lost.
 - `GatewayDrainBrokenCutsAnswer.cfg` ends a stream with an answer read and not stored.
 - `GatewayDrainBrokenDropsCancel.cfg` closes a cancel in a drain without telling the worker.
+- `GatewayDrainBrokenEarlyConfirmation.cfg` confirms before the stream stops sending.
+- `GatewayDrainBrokenSendsAfterConfirmation.cfg` confirms, and the stream goes on sending queued tasks.
+- `GatewayDrainBrokenEndsInAClaim.cfg` ends the stream of a worker while a claim pass has a task for it. The cleanup
+  calls the task lost, and the run pays an attempt for work nobody got.
 
 ## Bounds and limits
 
@@ -130,9 +160,10 @@ One run, one worker, at most three attempts and three tasks for each attempt.
   read of the workers at any moment.
 - Lost notifications, the two steps of a claim, a worker that loses its stream and an engine that dies
   are in gatewayroute. A network that stops without closing a connection is in neither.
-- A drain that the worker asks for is left out. It is steps 2 to 4 for one stream (`drainStream`). The gateway
-  goes on claiming for its other workers, so a row that an engine writes late for this one is claimed
-  and declined, as for a worker with no free slot.
+- A worker that shuts down comes back as a new process, after the claim pass that was under way when it left. One that
+  has only lost its stream may come back sooner, at another gateway. That is in gatewayroute.
+- A gateway writes the confirmation before the worker's row. An engine may choose the worker until the row says
+  `draining`. Its task is declined, and it looks for another worker.
 - An `all` process drains its streams in the same order, without steps 3 and 4: it has no rows that engines
   address to it. Each of its dispatches sees the flag and puts a run it has not sent back in the queue.
 - A database that does not answer for the whole grace leaves the workers' rows unmarked. The gateway then

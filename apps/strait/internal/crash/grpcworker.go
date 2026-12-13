@@ -181,8 +181,8 @@ type WorkerClient struct {
 	// the same way.
 	gate hold
 
-	// leaving hands a Drain to the stream that is open.
-	leaving chan struct{}
+	// leaving hands a Drain to the stream that is open, which answers with its index in streams.
+	leaving chan chan int
 
 	mu       sync.Mutex
 	tasks    []Task
@@ -201,7 +201,7 @@ func StartWorkerClient(ctx context.Context, cfg WorkerClientConfig) *WorkerClien
 		cfg.Slots = 1
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	w := &WorkerClient{cfg: cfg, cancel: cancel, leaving: make(chan struct{})}
+	w := &WorkerClient{cfg: cfg, cancel: cancel, leaving: make(chan chan int)}
 	w.loop.Go(func() { w.run(ctx) })
 	return w
 }
@@ -233,19 +233,20 @@ func (w *WorkerClient) DropConnection() {
 	}
 }
 
-// Drain shuts the worker down as an SDK does when its process is told to stop: it says so, finishes
-// the tasks it has, ends its side of the stream and waits until the server ends the other one. The
-// worker then connects again, as a new process does, unless NoReconnect is set.
+// Drain shuts the worker down as an SDK does when its process is told to stop: it says so, waits for
+// the confirmation that no task follows, finishes the tasks it has, ends its side of the stream and
+// waits until the server ends the other one. The worker then connects again, as a new process does,
+// unless NoReconnect is set.
 func (w *WorkerClient) Drain(ctx context.Context) error {
+	taken := make(chan int, 1)
 	select {
-	case w.leaving <- struct{}{}:
+	case w.leaving <- taken:
 	case <-ctx.Done():
 		return fmt.Errorf("worker %s: no open stream to drain: %w", w.cfg.WorkerID, ctx.Err())
 	}
-	// The stream that took the request is the last one, and it stays open for drainSettle.
-	last := w.Streams() - 1
+	mine := <-taken
 	_, err := w.waitFor(ctx, "the end of its drained stream", func() bool {
-		return !w.streams[last].Ended.IsZero()
+		return !w.streams[mine].Ended.IsZero()
 	})
 	return err
 }
@@ -409,8 +410,12 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 		w.progress.broadcast()
 	}()
 	inbound := make(chan *workerv1.TaskAssignment)
+	// connected has the index of the stream once the server takes a drain on it. confirmed has a value once
+	// every task that comes on the stream has gone through inbound.
+	connected, confirmed := make(chan int, 1), make(chan struct{}, 1)
 	results := make(chan int, 64)
 	tasks.Go(func() {
+		mine := 0
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
@@ -424,9 +429,16 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			if msg.GetAck() != nil {
 				acked = true
 				w.mu.Lock()
+				mine = len(w.streams)
 				w.streams = append(w.streams, WorkerStream{Gateway: addr, Connected: time.Now()})
 				w.progress.broadcast()
 				w.mu.Unlock()
+			}
+			if msg.GetConnected() != nil {
+				connected <- mine
+			}
+			if msg.GetDrainConfirmed() != nil {
+				confirmed <- struct{}{}
 			}
 			if n := msg.GetDrain(); n != nil {
 				w.mu.Lock()
@@ -449,11 +461,10 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	running := int32(0)
 	beat := time.NewTicker(time.Second)
 	defer beat.Stop()
-	// leave fires when the last task that was on its way as the worker said it leaves has arrived.
-	var leave <-chan time.Time
-	settled := false
+	var leaving <-chan chan int
+	mine, last := 0, false
 	for {
-		if settled && running == 0 {
+		if last && running == 0 {
 			// Closing the connection instead could lose an answer the server has not read.
 			if err := stream.CloseSend(); err == nil {
 				<-sctx.Done()
@@ -463,15 +474,19 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 		select {
 		case <-sctx.Done():
 			return
-		case <-w.leaving:
+		case mine = <-connected:
+			leaving = w.leaving
+		case taken := <-leaving:
+			// Asked once, so confirmed has room for the answer.
+			leaving = nil
+			taken <- mine
 			if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Drain{
 				Drain: &workerv1.DrainRequest{Reason: "deploy of the worker"},
 			}}); err != nil {
 				return
 			}
-			leave = time.After(drainSettle)
-		case <-leave:
-			settled = true
+		case <-confirmed:
+			last = true
 		case <-beat.C:
 			if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{Heartbeat: &workerv1.Heartbeat{
 				SlotsAvailable: w.cfg.Slots - running, TimestampUnix: time.Now().Unix(),

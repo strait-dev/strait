@@ -52,7 +52,8 @@ func subscribeRequiredWorkerControlChannel(ctx context.Context, pub pubsub.Publi
 //  5. Client sends LogLine for in-flight run logs.
 //  6. Client sends TokenRefresh before its connection token ends, which re-reads the API key.
 //  7. Server sends DrainNotice when it shuts down, and ends the stream once the worker has no
-//     call left or the grace period is over. Client sends DrainRequest when it shuts down itself.
+//     call left or the grace period is over. Client sends DrainRequest when it shuts down itself,
+//     and Server answers DrainConfirmed, after which it sends no TaskAssignment on the stream.
 //  8. On disconnect: server deregisters the worker and emits an audit event.
 //
 //nolint:gocognit,gocyclo,maintidx,cyclop // Authentication, registration and cleanup of a worker stream stay in order.

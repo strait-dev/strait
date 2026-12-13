@@ -48,6 +48,8 @@ message ServerMessage {
     DrainNotice drain = 6;
     // A refusal that leaves the stream open. One that closes it is a detail of the gRPC status.
     ErrorDetail error = 7;
+    // The answer to a worker's drain.
+    DrainConfirmed drain_confirmed = 8;
   }
 }
 
@@ -101,10 +103,15 @@ message Credits {
 }
 
 // DrainRequest says the worker is shutting down: the gateway sends it no new calls, and the calls it
-// runs finish on this stream.
+// runs finish on this stream. The gateway answers with drain_confirmed. One that is older does not, so
+// a worker waits a few seconds for it at most.
 message DrainRequest {
   string reason = 1;
 }
+
+// DrainConfirmed says that no assignment follows on this stream. Every one the gateway sent came
+// before it, so the worker closes the stream once it has answered those.
+message DrainConfirmed {}
 
 // DrainNotice says the gateway is shutting down: no new calls arrive on this stream. The worker
 // finishes its calls and then connects again, which reaches another gateway.

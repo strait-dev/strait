@@ -151,6 +151,15 @@ func (r *ConnectionRegistry) drainStream(w *ConnectedWorker) bool {
 	return true
 }
 
+// confirmDrain has the stream tell its worker that no assignment follows. The caller has stopped them
+// before. A worker that asks again before the first answer is sent gets one answer.
+func (w *ConnectedWorker) confirmDrain() {
+	select {
+	case w.confirm <- struct{}{}:
+	default:
+	}
+}
+
 // writeRow runs a registration from its entry in the registry to the write of the worker's row. A
 // drain waits for those that began before it.
 func (r *ConnectionRegistry) writeRow(register func() error) error {
@@ -362,9 +371,16 @@ func (s *Server) awaitHandlers(ctx context.Context) {
 }
 
 // drainStream takes a worker that shuts down out of service. The calls it has go on, and it ends the
-// stream itself.
+// stream itself. The worker is told as soon as its stream sends no new call: that does not depend on
+// the database, which only says so to engines.
 func (s *workerService) drainStream(ctx context.Context, w *ConnectedWorker, reason string) {
-	if w == nil || !s.registry.drainStream(w) {
+	if w == nil {
+		return
+	}
+	// A stream that another one replaced, or that drained before, sends no new call either.
+	stopped := s.registry.drainStream(w)
+	w.confirmDrain()
+	if !stopped {
 		return
 	}
 	slog.InfoContext(ctx, "grpc worker is shutting down; it gets no new calls",

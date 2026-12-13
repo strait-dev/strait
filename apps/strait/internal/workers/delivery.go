@@ -59,9 +59,9 @@ type delivery struct {
 	notify func(channel string)
 	poll   time.Duration
 
-	// claiming is held from a claim until its tasks are queued or declined, and read locked by a
-	// connecting worker while it settles the tasks of its earlier streams. So that worker never
-	// sees a task that is claimed and that no stream has yet.
+	// claiming is held from a claim until its tasks are queued or declined. A worker that connects read
+	// locks it while it settles the tasks of its earlier streams, and the end of a stream while it
+	// closes those of the worker. So neither sees a task that is claimed and that no stream has yet.
 	claiming sync.RWMutex
 
 	// orphansUntil is the unix-nanosecond time at which the loop stops looking for claimed tasks
@@ -378,8 +378,16 @@ func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projec
 	return nil
 }
 
-// endStream takes the worker out of service once its stream is over.
-func (s *workerService) endStream(ctx context.Context, projectID, workerID string, grace time.Duration) error {
+// endStream takes the worker out of service once its stream is over. It closes the tasks the worker got
+// and did not answer. One of a claim that is under way has not been sent, and that pass declines it
+// once it finds no stream, so the end of the stream waits for the pass.
+func (s *workerService) endStream(projectID, workerID string, grace time.Duration) error {
+	if s.delivery != nil {
+		s.delivery.claiming.RLock()
+		defer s.delivery.claiming.RUnlock()
+	}
+	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), deliveryStatementTimeout)
+	defer cancel()
 	engines, err := s.queries.EndWorkerStream(ctx, store.WorkerStreamEnd{
 		WorkerID: workerID, ProjectID: projectID, GatewayID: s.gatewayID(), Grace: grace,
 	})

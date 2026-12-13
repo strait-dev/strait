@@ -35,14 +35,15 @@ type Server struct {
 }
 
 // Session is what a worker under test is given. A worker connects to Addr, serves Queue,
-// answers every call with Handle and ends its side of the stream once Stop is closed.
+// answers every call with Handle, asks for a drain once Drain is closed, and ends its side of the
+// stream once Stop is closed.
 type Session struct {
 	Addr, APIKey             string
 	WorkerID, Queue, JobSlug string
 	ProtocolVersion          string
 	HeartbeatEvery           time.Duration
 	Handle                   func(ctx context.Context, attempt int, payload json.RawMessage) (Answer, error)
-	Stop                     <-chan struct{}
+	Drain, Stop              <-chan struct{}
 }
 
 // Worker runs a worker for one session, for example by starting the process of an SDK. It
@@ -96,21 +97,14 @@ func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Resul
 	}
 	defer gateway.stop()
 
-	stop, ended := make(chan struct{}), make(chan error, 1)
-	session := Session{
-		Addr: gateway.addr, APIKey: r.Server.APIKey,
-		WorkerID: name, Queue: name, JobSlug: name,
-		ProtocolVersion: script.Version.String(),
-		HeartbeatEvery:  defaultHeartbeatEvery,
-		Handle:          r.handler(script, check),
-		Stop:            stop,
-	}
+	signals, ended := signals{drain: make(chan struct{}), stop: make(chan struct{})}, make(chan error, 1)
+	session := r.session(name, gateway.addr, script, check, signals)
 	var running conc.WaitGroup
 	defer running.Wait()
 	defer cancel()
 	running.Go(func() { ended <- worker(ctx, session) })
 
-	runID, err := r.play(ctx, script, check, api, jobID, stop)
+	runID, err := r.play(ctx, script, check, api, jobID, signals)
 	if err != nil {
 		return nil, err
 	}
@@ -129,10 +123,25 @@ func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Resul
 	return &Result{Messages: check.messages(), Values: check.bound()}, nil
 }
 
+func (r *Runner) session(name, addr string, script *Script, check *checker, signals signals) Session {
+	return Session{
+		Addr: addr, APIKey: r.Server.APIKey,
+		WorkerID: name, Queue: name, JobSlug: name,
+		ProtocolVersion: script.Version.String(),
+		HeartbeatEvery:  defaultHeartbeatEvery,
+		Handle:          r.handler(script, check),
+		Drain:           signals.drain,
+		Stop:            signals.stop,
+	}
+}
+
+// signals are what the runner closes to have the worker do something it does not do by itself.
+type signals struct{ drain, stop chan struct{} }
+
 // play does the runner's part of the script: it triggers the run once the worker is
-// connected, and stops the worker when its close is next.
+// connected, and shuts the worker down when its drain is next and stops it when its close is.
 func (r *Runner) play(
-	ctx context.Context, script *Script, check *checker, api restAPI, jobID string, stop chan<- struct{},
+	ctx context.Context, script *Script, check *checker, api restAPI, jobID string, signals signals,
 ) (runID string, err error) {
 	if err := check.wait(ctx, script.next(0, SideServer, "task_assignment"), r.stepTimeout()); err != nil {
 		return "", err
@@ -140,10 +149,16 @@ func (r *Runner) play(
 	if runID, err = api.trigger(ctx, jobID, script.Answers); err != nil {
 		return "", err
 	}
+	if drain := script.next(0, SideWorker, "drain"); drain >= 0 {
+		if err := check.wait(ctx, drain, r.stepTimeout()); err != nil {
+			return "", err
+		}
+		close(signals.drain)
+	}
 	if err := check.wait(ctx, script.next(0, SideWorker, kindClose), r.stepTimeout()); err != nil {
 		return "", err
 	}
-	close(stop)
+	close(signals.stop)
 	return runID, check.wait(ctx, len(script.Steps), r.stepTimeout())
 }
 

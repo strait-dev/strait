@@ -87,9 +87,10 @@ Keep workers close to the systems they call. If a job reads from a private datab
 
 When your worker shuts down:
 
-1. Send a drain request. Strait sends the worker no new calls.
-2. Finish the calls you have and send their results.
-3. Close your side of the stream and wait for it to end. Closing the connection right after an answer can lose that answer.
+1. Send a drain request.
+2. Wait for the confirmation. After it, Strait sends this connection no new calls. An older server does not confirm, so wait 5 seconds at most.
+3. Finish the calls you have and send their results.
+4. Close your side of the stream and wait for it to end. Closing the connection right after an answer can lose that answer.
 
 Give the process longer to stop than its longest call takes.
 
