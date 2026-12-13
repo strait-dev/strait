@@ -21,6 +21,8 @@ the worker may lose its stream and connect to the other gateway, and any process
 9. Every move of the run is in the move table (`RunMovesLegal`).
 10. A connected worker is in service: nothing that is left of an older stream of it takes it out
     (`ConnectedIsInService`).
+11. A connected worker that still has a canceled call is told to stop it, on the stream it has now
+    (`CanceledCallIsStopped`).
 
 "At most once" is for one attempt. A worker that was lost after the send may have done the work, so the
 attempt ends and the job's retry policy decides. The retry carries the same idempotency key.
@@ -50,10 +52,11 @@ The engine is `Sender` in `internal/workers`, the gateway is `delivery` there, a
 | `Send` | `deliver` of the registry, which queues the claimed task on the stream |
 | `DeclineClosed`, `DeclineFull` | `DeclineGatewayTasks` |
 | `Notice` | `beginEnd`: the stream is over, and the write of its end waits for a liveness flush under way |
+| `GiveUpStream` | `releaseLostStream`: `declineUnsent` takes what is queued on the stream and declines it, which excludes a registration of the worker and comes before the end is written |
 | `WriteEnd` | `EndWorkerStream`, which closes the worker's tasks only while its row names the gateway and the registration of the stream |
-| `TellCancel` | `ListGatewayCancels`, the cancel message, `FinishGatewayCancels` |
+| `TellCancel` | `ListGatewayCancels`, the cancel message, `FinishGatewayCancels`. In a process that holds its own streams it is the canceled call of `WorkerDispatch`, which asks `currentStream` |
 | `LeaseEnds` | `workers.stream_lease_expires_at` passes |
-| `Connect` | the registration of a stream: `RegisterWorker` names the gateway in the worker's row, then `TakeOverWorkerTasks` settles the tasks of earlier streams. It waits for a claim of its own gateway that is under way (`claiming`) |
+| `Connect` | the registration of a stream: `RegisterWorker` names the gateway in the worker's row, then `TakeOverWorkerTasks` settles the tasks of earlier streams and the worker is told to stop the calls that are closed. It waits for a claim of its own gateway that is under way (`claiming`) |
 | `Answer` | `RecordWorkerAnswer` |
 | `Break`, `KillGateway` | a lost connection, a killed gateway |
 
@@ -73,9 +76,11 @@ everystate -config GatewayRouteBrokenNoHandover.cfg GatewayRoute.tla    # exit 1
 everystate -config GatewayRouteBrokenNoSweep.cfg GatewayRoute.tla       # exit 13, SlotIsFreed
 everystate -config GatewayRouteBrokenSpendsUnsent.cfg GatewayRoute.tla  # exit 13, OnlyASentCallIsSpent
 everystate -config GatewayRouteBrokenStaleEnd.cfg GatewayRoute.tla      # exit 12, ConnectedIsInService
+everystate -config GatewayRouteBrokenForgetsUnsent.cfg GatewayRoute.tla # exit 13, OnlyASentCallIsSpent
+everystate -config GatewayRouteBrokenOldStream.cfg GatewayRoute.tla     # exit 12, CanceledCallIsStopped
 ```
 
-The model has 5,093,174 distinct states. Each broken configuration removes one guard:
+The model has 5,311,910 distinct states. Each broken configuration removes one guard:
 
 - `GatewayRouteBroken.cfg` sends the rows a gateway reads without claiming them. Two passes send one
   task twice.
@@ -97,6 +102,10 @@ The model has 5,093,174 distinct states. Each broken configuration removes one g
   Workers that are only busy then use up the attempts of a run within milliseconds.
 - `GatewayRouteBrokenStaleEnd.cfg` ends a stream by the name of its gateway alone. The worker has connected to the
   same gateway again by then, and is taken out of service with the calls of its new stream.
+- `GatewayRouteBrokenForgetsUnsent.cfg` gives a stream up without declining the tasks that are queued on it. They
+  are closed as lost, and an attempt is spent on a call no worker got.
+- `GatewayRouteBrokenOldStream.cfg` tells a worker to stop a call on the stream the call was sent on. The worker
+  has connected again, and runs the canceled call to its end.
 
 ## Bounds and limits
 
@@ -111,4 +120,8 @@ three times, one refusal, and one kill each of a gateway and an engine.
   row claimed already. That is `Route` and the claim in one step.
 - How a worker is chosen, and that a worker is not given more than its slots, are left out. The
   promises hold for any choice.
+- A gateway that takes a worker over cannot tell a task another gateway still holds unsent from a sent one, and
+  closes it as lost. `OnlyASentCallIsSpent` holds for a worker that stays at its gateway.
+- The ids a worker reports are taken as rows of its project. An id that cannot be one is dropped before any step
+  here, so its order does not matter.
 - One worker per run. Two workers would only add tasks that no rule connects.
