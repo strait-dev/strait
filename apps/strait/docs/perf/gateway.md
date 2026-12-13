@@ -155,12 +155,27 @@ nothing else running:
 A reading of a full fleet uses three processes of Postgres for a part of its time. At one reading a second it
 stays below 0.1 cores for each engine.
 
-**A connect storm.** 10,000 workers that connect within 1 s are all in after 6 s, but the gateway refuses
-them 11,000 to 18,000 times first. Each connect checks its stream limit in Redis. The wait for one of the
-30 Redis connections of the process counts against the 500 ms of the call, so the circuit breaker opens
-while Redis uses 0.08 cores, and it refuses the rest. `REDIS_POOL_SIZE=200` alone, or
-`REDIS_GUARDED_CALL_TIMEOUT=10s` alone, removes every refusal. The connects still take 6 s, on a machine
-that is nearly full.
+**A connect storm, until f423e84f5.** 10,000 workers that connected within 1 s were refused about 30,000
+times before all were in. Each connect checked its stream limit with a Redis call of its own, the wait for
+one of the 30 Redis connections of the process counted against the 500 ms of the call, and the circuit
+breaker opened while Redis used 0.08 cores. The connects that wait now share one Redis call, the breaker
+counts only what Redis did, and the registration writes its row and its lease in one statement. With
+default settings, `LOADTEST_GATEWAY_RAMP=1s` and a hold of 25 s, `fsync` on:
+
+| Workers | Topology | Revision | Refusals | All connected after | Connect p50 / p99 |
+|---:|---|---|---:|---:|---:|
+| 10,000 | split | 38d99c35a | 29,936 | 8 s | 2.5 / 2.9 s |
+| 10,000 | split | f423e84f5 | 0 | 4 s | 3.0 / 3.4 s |
+| 10,000 | split, again | f423e84f5 | 0 | 4 s | 2.4 / 2.9 s |
+| 10,000 | `all` | 38d99c35a | 33,637 | 12 s | 5.1 / 5.8 s |
+| 10,000 | `all` | f423e84f5 | 0 | 5 s | 3.8 / 4.3 s |
+| 20,000 | split | f423e84f5 | 0 | 12 s | 8.9 / 10.2 s |
+
+The connect time is that of the attempt that got in, so it leaves out what a worker at 38d99c35a spent on
+refused attempts. What takes the time now is the machine, 3.2 to 3.4 of 4 cores, and the database pool of
+the gateway: each connect still writes its row, settles earlier tasks and writes an audit event. A
+registration write that waits 5 s for the pool refuses its stream, so a larger storm or a smaller machine
+can still see refusals.
 
 **More runs.** 800 runs a second from one project go over its enqueue limit
 (`BACKPRESSURE_DEFAULT_REFILL_PER_SEC`, 500). More database connections do not change that. With the
