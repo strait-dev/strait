@@ -26,7 +26,6 @@ bound the socket and a hung Redis holds the command for the read timeout.
 | `RateLimit` | local fallback | call | gated |
 | `SensitiveRateLimit` | fail closed | guarded | gated |
 | `AuthLockout` | fail open | patient | gated |
-| `ConcurrencyLimit` | fail open | call | gated |
 | `ConnectionLimit` | fail closed | guarded | gated, one connection kept |
 | `Cache` | fail open | call | gated |
 | `CacheInvalidate` | fail open | patient | never skipped |

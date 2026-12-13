@@ -71,8 +71,6 @@ var (
 	// AuthLockout counts failed authentications. It fails open, so a shorter
 	// deadline would stop enforcing it on a Redis that is only slow.
 	AuthLockout = labelled(Use{name: "auth_lockout", policy: FailOpen, class: classPatient})
-	// ConcurrencyLimit holds advisory concurrency slots.
-	ConcurrencyLimit = labelled(Use{name: "concurrency_limit", policy: FailOpen, class: classFast})
 	// ConnectionLimit leases worker and stream connections.
 	ConnectionLimit = labelled(Use{name: "connection_limit", policy: FailClosed, class: classGuarded, kept: true})
 	// Cache reads and fills the L2 cache and its read models.

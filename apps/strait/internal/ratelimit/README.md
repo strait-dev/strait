@@ -1,6 +1,6 @@
 # ratelimit
 
-Counts requests, concurrency slots and failed authentications in Redis for the HTTP API and the
+Counts requests and failed authentications in Redis for the HTTP API and the
 gRPC worker plane.
 
 ## Interface
@@ -15,7 +15,6 @@ gRPC worker plane.
   - `TakeToken` is a token bucket with a rate and a burst, for limits per second. It returns what is left, or
     how long until the next token. Every call is one script in Redis. While Redis does not answer, or
     without one, the bucket is this process's own.
-- `RedisConcurrencyLimiter`: numbered slots with a TTL. Admits when Redis does not answer.
 - `AuthLimiter`: failed-authentication counts and lockouts per address and scope. When Redis does
   not answer it counts and locks out in this process with the same thresholds (bounded, and a lockout
   is never evicted for a new address), so an outage does not switch the lockout off. The limit is
