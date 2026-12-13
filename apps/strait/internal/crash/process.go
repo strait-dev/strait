@@ -37,8 +37,12 @@ const (
 )
 
 // executorReadyLog is the log message a process writes once its executor polls
-// the queue. Every mode but api runs an executor.
+// the queue. Only engine and all processes run an executor.
 const executorReadyLog = "executor started"
+
+// gatewayReadyLog is the log message of a gateway process, which has no executor, once workers can
+// connect to it.
+const gatewayReadyLog = "grpc server listening"
 
 const logTailLines = 200
 
@@ -199,8 +203,8 @@ func (p *Process) SelfKilled() bool {
 }
 
 // Start launches the process and waits until it is ready: an API process
-// answers /health, an engine process logged that its executor started. It
-// fails if the process is already running.
+// answers /health, an engine process logged that its executor started, and a
+// gateway that it listens. It fails if the process is already running.
 //
 //nolint:maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (p *Process) Start(ctx context.Context) error {
@@ -421,6 +425,13 @@ func (p *Process) writeLogFile(line string) {
 	_, _ = p.logFile.WriteString(line + "\n")
 }
 
+func (p *Process) readyLog() string {
+	if p.spec.Mode == ModeGateway {
+		return gatewayReadyLog
+	}
+	return executorReadyLog
+}
+
 func (p *Process) scanLogs(r io.Reader, markReady func()) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -440,7 +451,7 @@ func (p *Process) scanLogs(r io.Reader, markReady func()) {
 			p.selfKilled = true
 		}
 		p.mu.Unlock()
-		if strings.Contains(line, executorReadyLog) {
+		if strings.Contains(line, p.readyLog()) {
 			markReady()
 		}
 	}

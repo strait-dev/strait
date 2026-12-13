@@ -52,8 +52,8 @@
   {
     "name": "dispatch-batches-keys",
     "job": 2,
-    "run": "^(TestDispatchKilledBeforeResultSaved|TestGatewayLostWorkerKeepsKey|TestWorkerTaskRowKilled|TestLostWorkerRunEnds|TestRunLosingEveryAttemptEndsDeadLetterCrash|TestRunsHeldByAnOpenCircuitAndTheirStartWindow|TestWorkerDrainKeepsConcurrencyLimit|TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets|TestEventPrefixSendKilledMidBatch|TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush|TestRunCostKilledAfterResult)$",
-    "seconds": 629
+    "run": "^(TestDispatchKilledBeforeResultSaved|TestGatewayLostWorkerKeepsKey|TestWorkerTaskRowKilled|TestGatewayKilledInDelivery|TestLostWorkerRunEnds|TestRunLosingEveryAttemptEndsDeadLetterCrash|TestRunsHeldByAnOpenCircuitAndTheirStartWindow|TestWorkerDrainKeepsConcurrencyLimit|TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets|TestEventPrefixSendKilledMidBatch|TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush|TestRunCostKilledAfterResult)$",
+    "seconds": 634
   },
   {
     "name": "delivery",

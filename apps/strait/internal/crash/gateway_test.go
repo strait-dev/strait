@@ -47,51 +47,115 @@ func TestGatewayLostWorkerKeepsKey(t *testing.T) {
 	})
 }
 
-// TestWorkerTaskRowKilled kills the process that runs a worker-mode run after it wrote the task row
-// and before any worker got the task. The run may not wait for a task nobody will send.
+// TestWorkerTaskRowKilled kills the engine after it wrote the task row of a run and before it told the
+// gateway. The run may not wait for a process that is gone.
 func TestWorkerTaskRowKilled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(6*time.Minute))
 	defer cancel()
 	g := startGatewayStack(ctx, t, GatewayProcesses, 1)
 
-	// Whichever of the two claims worker-mode runs is the one that dies.
-	owners := []*Process{g.Process("engine"), g.Process("gateway-1")}
-	for _, p := range owners {
-		require.NoError(t, p.Kill())
-		startArmed(ctx, t, p, crashpoint.WorkersAfterTaskRow)
-	}
+	engine := g.Process("engine")
+	require.NoError(t, engine.Kill())
+	startArmed(ctx, t, engine, crashpoint.WorkersAfterTaskRow)
 	w := g.worker(ctx, t, "survivor", g.addrs, nil)
 	runID, err := g.TriggerRun(ctx, g.jobID, "task-row-1")
 	require.NoError(t, err)
+	requireKilledAtPoint(ctx, t, engine)
+	require.NoError(t, engine.Restart(ctx))
 
-	var owner *Process
+	t.Run("WRK-124 a run whose engine dies after the task row is completed and leaves no open task", func(t *testing.T) {
+		// The gateway's poll may find the row after its engine died, so the call can be made twice. Both
+		// carry the key of the run.
+		requireRunCompleted(ctx, t, g, runID)
+		tasks := tasksFor(runID, w)
+		require.NotEmpty(t, tasks)
+		for _, task := range tasks {
+			assert.Equal(t, tasks[0].IdempotencyKey, task.IdempotencyKey)
+			assert.NotEmpty(t, task.IdempotencyKey)
+		}
+		requireNoOpenTask(ctx, t, g, runID)
+	})
+}
+
+// TestGatewayKilledInDelivery kills the gateway at each step between its claim of a task and the
+// worker's answer.
+func TestGatewayKilledInDelivery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(10*time.Minute))
+	defer cancel()
+	g := startGatewayStack(ctx, t, GatewayProcesses, 2)
+	first := g.Process("gateway-1")
+
+	t.Run("WRK-128 a task claimed by a gateway that dies before the send is run by a worker of another one", func(t *testing.T) {
+		require.NoError(t, first.Kill())
+		startArmed(ctx, t, first, crashpoint.WorkersAfterDeliveryClaim)
+		w := g.worker(ctx, t, "claimed", g.addrs, nil)
+		runID, err := g.TriggerRun(ctx, g.jobID, "after-claim-1")
+		require.NoError(t, err)
+		requireKilledAtPoint(ctx, t, first)
+
+		requireRunCompleted(ctx, t, g, runID)
+		tasks := tasksFor(runID, w)
+		require.Len(t, tasks, 1, "the worker never saw the task the dead gateway had claimed")
+		assert.Equal(t, g.addrs[1], tasks[0].Gateway)
+		requireNoOpenTask(ctx, t, g, runID)
+		w.Stop()
+	})
+
+	t.Run("WRK-128 a task a worker got from a gateway that dies then is run again with the same key", func(t *testing.T) {
+		if first.Running() {
+			require.NoError(t, first.Kill())
+		}
+		startArmed(ctx, t, first, crashpoint.WorkersAfterSend)
+		w := g.worker(ctx, t, "sent", g.addrs, nil)
+		w.Hold()
+		runID, err := g.TriggerRun(ctx, g.jobID, "after-send-1")
+		require.NoError(t, err)
+		requireKilledAtPoint(ctx, t, first)
+		w.Release()
+
+		requireRunCompleted(ctx, t, g, runID)
+		tasks := tasksFor(runID, w)
+		// The bytes of the assignment may have died with the process.
+		require.NotEmpty(t, tasks)
+		require.LessOrEqual(t, len(tasks), 2)
+		attempts := map[int32]int{}
+		for _, task := range tasks {
+			attempts[task.Attempt]++
+			assert.Equal(t, tasks[0].IdempotencyKey, task.IdempotencyKey)
+		}
+		for attempt, n := range attempts {
+			assert.Equal(t, 1, n, "attempt %d has two owners", attempt)
+		}
+		requireNoOpenTask(ctx, t, g, runID)
+	})
+}
+
+func requireKilledAtPoint(ctx context.Context, t *testing.T, p *Process) {
+	t.Helper()
 	select {
-	case <-owners[0].Exited():
-		owner = owners[0]
-	case <-owners[1].Exited():
-		owner = owners[1]
+	case <-p.Exited():
 	case <-ctx.Done():
 		require.Fail(t, "no process reached its kill point")
 	}
-	require.True(t, owner.SelfKilled(), "%s exited without its kill point", owner.Name())
-	require.Empty(t, w.Tasks(), "the kill point comes before the worker is told")
-	for _, p := range owners {
-		require.NoError(t, p.Restart(ctx))
-	}
+	require.True(t, p.SelfKilled(), "%s exited without its kill point", p.Name())
+}
 
-	t.Run("WRK-124 a run whose owner dies after the task row and before the send is run once by a worker", func(t *testing.T) {
-		rctx, rcancel := context.WithTimeout(ctx, recoveryBound)
-		defer rcancel()
-		status, err := g.WaitRunStatus(rctx, runID, isTerminal)
-		require.NoError(t, err)
-		assert.Equal(t, domain.RunStateCompleted, status)
-		tasks := tasksFor(runID, w)
-		require.Len(t, tasks, 1)
-		assert.NotEmpty(t, tasks[0].IdempotencyKey)
+func requireRunCompleted(ctx context.Context, t *testing.T, g gatewayStack, runID string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, recoveryBound)
+	defer cancel()
+	status, err := g.WaitRunStatus(ctx, runID, isTerminal)
+	require.NoError(t, err)
+	require.Equal(t, domain.RunStateCompleted, status)
+}
 
+// requireNoOpenTask waits for the sweep that closes the task of a process that died.
+func requireNoOpenTask(ctx context.Context, t *testing.T, g gatewayStack, runID string) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		var open int
-		require.NoError(t, g.DB.QueryRow(ctx,
+		assert.NoError(c, g.DB.QueryRow(ctx,
 			`SELECT count(*) FROM worker_tasks WHERE run_id = $1 AND status IN ('assigned', 'accepted')`, runID).Scan(&open))
-		assert.Zero(t, open, "the task of the killed process stays open")
-	})
+		assert.Zero(c, open)
+	}, recoveryBound, 100*time.Millisecond)
 }

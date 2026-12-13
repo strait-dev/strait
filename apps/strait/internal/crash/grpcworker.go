@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
+	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
 	"strait/internal/workers/protocol"
 )
@@ -24,9 +25,9 @@ import (
 const WorkerScope = "workers:connect"
 
 // GatewayProcesses returns a split deployment with n gateways: an api process,
-// an engine, and gateway-1 to gateway-n, with the gRPC address of each gateway. A
-// worker-mode run is dispatched only by the process whose gRPC server holds the
-// worker's stream.
+// an engine, and gateway-1 to gateway-n, with the gRPC address of each gateway. The
+// engine owns every worker-mode run, and the gateway that holds the worker's stream
+// delivers it.
 func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 	gateways, addrs, err := workerPlanes(ModeGateway, n)
 	if err != nil {
@@ -117,7 +118,10 @@ type WorkerClientConfig struct {
 
 // Task is one assignment a fake worker received.
 type Task struct {
+	// RunID is the id the HTTP API uses, and sentRunID the prefixed form of it that the
+	// assignment carried.
 	RunID        string
+	sentRunID    string
 	AssignmentID string
 	// IdempotencyKey is the dedupe key the assignment carried.
 	IdempotencyKey string
@@ -131,6 +135,15 @@ type Task struct {
 	// Abandoned is true when the worker reported the task as abandoned in
 	// the registration of a later stream, as an SDK does for work it lost.
 	Abandoned bool
+}
+
+// rawRunID is the UUID behind a prefixed run id, or the text itself when it is none.
+func rawRunID(public string) string {
+	id, err := domain.ParseID(domain.IDPrefixRun, public)
+	if err != nil {
+		return public
+	}
+	return id.String()
 }
 
 // WorkerClient is a fake customer worker on the gRPC worker plane, running in
@@ -293,7 +306,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	for i, t := range w.tasks {
 		if !t.Answered && !t.Abandoned {
 			inFlight = append(inFlight, &workerv1.InFlightTask{
-				RunId: t.RunID, Status: "abandoned", ErrorMessage: "stream lost", AssignmentId: t.AssignmentID, Attempt: t.Attempt,
+				RunId: t.sentRunID, Status: "abandoned", ErrorMessage: "stream lost", AssignmentId: t.AssignmentID, Attempt: t.Attempt,
 			})
 			reported = append(reported, i)
 		}
@@ -376,7 +389,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			w.mu.Lock()
 			idx := len(w.tasks)
 			w.tasks = append(w.tasks, Task{
-				RunID: a.GetRunId(), AssignmentID: a.GetAssignmentId(), IdempotencyKey: a.GetIdempotencyKey(),
+				RunID: rawRunID(a.GetRunId()), sentRunID: a.GetRunId(), AssignmentID: a.GetAssignmentId(), IdempotencyKey: a.GetIdempotencyKey(),
 				Attempt: a.GetAttempt(), Gateway: addr, At: time.Now(),
 			})
 			w.progress.broadcast()
@@ -397,7 +410,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			t := w.tasks[idx]
 			w.mu.Unlock()
 			err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
-				RunId: t.RunID, Status: "success", OutputJson: []byte(`{"ok":true}`), AssignmentId: t.AssignmentID, Attempt: t.Attempt,
+				RunId: t.sentRunID, Status: "success", OutputJson: []byte(`{"ok":true}`), AssignmentId: t.AssignmentID, Attempt: t.Attempt,
 			}}})
 			if err != nil {
 				return
