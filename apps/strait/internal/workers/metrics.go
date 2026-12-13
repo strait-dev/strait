@@ -74,16 +74,6 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		metric.WithDescription("Worker rows sent in liveness writes"),
 		metric.WithUnit("1"),
 	)
-	logLines, _ := meter.Int64Counter(
-		"strait_grpc_worker_log_lines_total",
-		metric.WithDescription("Worker log lines by result: published, dropped (queue full), or failed"),
-		metric.WithUnit("1"),
-	)
-	messagesDelayed, _ := meter.Int64Counter(
-		"strait_grpc_worker_messages_delayed_total",
-		metric.WithDescription("Log lines and tool messages that waited because their stream was over its message limit"),
-		metric.WithUnit("1"),
-	)
 	m := workerPlaneMetrics{
 		streamsOpen:       streamsOpen,
 		streamDisconnects: streamDisconnects,
@@ -93,12 +83,25 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		renewalFailures:   renewalFailures,
 		livenessFlushes:   livenessFlushes,
 		livenessRows:      livenessRows,
-		logLines:          logLines,
-		messagesDelayed:   messagesDelayed,
 	}
+	m.registerMessageInstruments(meter)
 	m.registerGatewayInstruments(meter)
 	m.registerAuditInstruments(meter)
 	return m
+}
+
+// registerMessageInstruments adds the instruments of what workers send besides results.
+func (m *workerPlaneMetrics) registerMessageInstruments(meter metric.Meter) {
+	m.logLines, _ = meter.Int64Counter(
+		"strait_grpc_worker_log_lines_total",
+		metric.WithDescription("Worker log lines by result: published, dropped (queue full), or failed"),
+		metric.WithUnit("1"),
+	)
+	m.messagesDelayed, _ = meter.Int64Counter(
+		"strait_grpc_worker_messages_delayed_total",
+		metric.WithDescription("Log lines and tool messages that waited because their stream was over its message limit"),
+		metric.WithUnit("1"),
+	)
 }
 
 // registerGatewayInstruments adds the instruments of a gateway's delivery loop.

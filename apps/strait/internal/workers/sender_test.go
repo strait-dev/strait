@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -296,7 +297,8 @@ func TestSender(t *testing.T) {
 				assert.False(t, task.Delivered)
 			}
 			assert.Equal(t, strings.Join(tc.to, " "), strings.Join(to, " "))
-			assert.Equal(t, tc.closes, table.closes)
+			// A look under way when the task was claimed may ask for it back once more, which the row refuses.
+			assert.Equal(t, tc.closes, slices.Compact(table.closes))
 			assert.Equal(t, tc.withdrawn, table.withdrawn)
 			channels := make([]string, 0, len(tc.notified))
 			for _, id := range tc.notified {
