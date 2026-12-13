@@ -1,8 +1,11 @@
 --------------------------- MODULE WorkerLiveness ---------------------------
 (***************************************************************************)
-(* One worker stream on a gateway node, the batched write of its stream    *)
-(* lease, the cleanup of a closed stream, and another node's sweep of      *)
-(* lost workers. Time is counted in ticks.                                 *)
+(* One worker on a gateway node, the batched write of its stream lease,    *)
+(* the cleanup of its closed stream, and another node's sweep of lost      *)
+(* workers. The worker may connect again before the node saw its stream    *)
+(* end. Each stream has a registration, the row names one of them, and the *)
+(* write of a new one may fail, lose its answer or come late. Time is      *)
+(* counted in ticks.                                                       *)
 (***************************************************************************)
 EXTENDS Naturals
 
@@ -12,9 +15,10 @@ CONSTANTS
     FlushEvery,     \* longest gap between flush attempts of a live node
     MaxFailures,    \* flushes that may fail
     MaxTime,
+    MaxReconnects,
     Guards          \* the protections of the code that are switched on
 
-ASSUME Guards \subseteq {"leaseFromHeartbeat", "flushBeforeOffline"}
+ASSUME Guards \subseteq {"leaseFromHeartbeat", "flushBeforeOffline", "namesTheChain"}
 
 VARIABLES
     clock,
@@ -27,12 +31,18 @@ VARIABLES
     rowStatus,  \* workers.status
     task,       \* the open worker task: "open" or "requeued"
     failures,
-    sweptLive   \* history: the sweep took the task of a live stream
+    sweptLive,  \* history: the sweep took the task of a live stream
+    own,        \* the registration of the newest stream, counted from 1
+    known,      \* the newest one whose write was answered, or 0
+    rowNames,   \* workers.registration_id
+    writes      \* registrations whose row write may still land
 
+chain == <<own, known, rowNames, writes>>
 vars == <<clock, node, stream, heartbeat, flushedAt, snapshot, rowLease,
-          rowStatus, task, failures, sweptLive>>
+          rowStatus, task, failures, sweptLive, chain>>
 
-NoSnapshot == [taken |-> FALSE, lease |-> 0]
+Registrations == 1..MaxReconnects + 1
+NoSnapshot == [taken |-> FALSE, lease |-> 0, own |-> 0, names |-> {}]
 
 Init ==
     /\ clock = 0 /\ node = "up" /\ stream = "connected"
@@ -40,6 +50,8 @@ Init ==
     \* Registration writes the row and its first lease at once.
     /\ rowLease = Lease /\ rowStatus = "active" /\ task = "open"
     /\ failures = 0 /\ sweptLive = FALSE
+    \* The answer of that write may be lost.
+    /\ own = 1 /\ known \in {0, 1} /\ rowNames = 1 /\ writes = {}
 
 Live == node = "up" /\ stream = "connected"
 
@@ -48,59 +60,92 @@ Heartbeat ==
     /\ Live /\ heartbeat < clock
     /\ heartbeat' = clock
     /\ UNCHANGED <<clock, node, stream, flushedAt, snapshot, rowLease,
-                   rowStatus, task, failures, sweptLive>>
+                   rowStatus, task, failures, sweptLive, chain>>
+
+\* The registrations a flush takes for its worker's: all of them while it does not
+\* know that the row names one of its streams.
+Names ==
+    IF known = 0 THEN Registrations
+    ELSE IF "namesTheChain" \in Guards THEN 1..own ELSE {known}
 
 \* workerLiveness.flush reads the registry under the flush lock.
 FlushRead ==
     /\ Live /\ ~snapshot.taken
     /\ snapshot' = [taken |-> TRUE,
                     lease |-> IF "leaseFromHeartbeat" \in Guards
-                              THEN heartbeat + Lease ELSE clock + Lease]
+                              THEN heartbeat + Lease ELSE clock + Lease,
+                    own |-> IF known = 0 THEN 0 ELSE own, names |-> Names]
     /\ flushedAt' = clock
     /\ UNCHANGED <<clock, node, stream, heartbeat, rowLease, rowStatus, task,
-                   failures, sweptLive>>
+                   failures, sweptLive, chain>>
 
-\* store.FlushWorkerLiveness: one UPDATE that never moves a lease back.
+\* store.FlushWorkerLiveness: one UPDATE that never moves a lease back. A row of
+\* another registration is left as it is.
 FlushWrite ==
     /\ node = "up" /\ snapshot.taken
-    /\ rowLease' = IF snapshot.lease > rowLease THEN snapshot.lease ELSE rowLease
-    /\ rowStatus' = "active"
+    /\ IF rowNames \in snapshot.names
+       THEN /\ rowLease' = IF snapshot.lease > rowLease THEN snapshot.lease ELSE rowLease
+            /\ rowStatus' = "active"
+            /\ rowNames' = IF snapshot.own > 0 /\ "namesTheChain" \in Guards
+                           THEN snapshot.own ELSE rowNames
+       ELSE UNCHANGED <<rowLease, rowStatus, rowNames>>
     /\ snapshot' = NoSnapshot
     /\ UNCHANGED <<clock, node, stream, heartbeat, flushedAt, task, failures,
-                   sweptLive>>
+                   sweptLive, own, known, writes>>
 
 FlushFail ==
     /\ node = "up" /\ snapshot.taken /\ failures < MaxFailures
     /\ snapshot' = NoSnapshot
     /\ failures' = failures + 1
     /\ UNCHANGED <<clock, node, stream, heartbeat, flushedAt, rowLease,
-                   rowStatus, task, sweptLive>>
+                   rowStatus, task, sweptLive, chain>>
+
+\* The worker connects again here before the node saw its stream end.
+Reconnect ==
+    /\ Live /\ own <= MaxReconnects
+    /\ own' = own + 1 /\ heartbeat' = clock
+    /\ writes' = writes \cup {[reg |-> own + 1, lease |-> clock + Lease]}
+    /\ UNCHANGED <<clock, node, stream, flushedAt, snapshot, rowLease, rowStatus,
+                   task, failures, sweptLive, known, rowNames>>
+
+\* store.RegisterWorker. Its answer may be lost, also when a newer stream is there by now.
+RowWrite(w) ==
+    /\ writes' = writes \ {w}
+    /\ rowNames' = w.reg /\ rowLease' = w.lease /\ rowStatus' = "active"
+    /\ known' \in {known} \cup (IF w.reg = own THEN {own} ELSE {})
+    /\ UNCHANGED <<clock, node, stream, heartbeat, flushedAt, snapshot, task,
+                   failures, sweptLive, own>>
+
+RowWriteFails(w) ==
+    /\ writes' = writes \ {w}
+    /\ UNCHANGED <<clock, node, stream, heartbeat, flushedAt, snapshot, rowLease,
+                   rowStatus, task, failures, sweptLive, own, known, rowNames>>
 
 \* The stream ends and cleanupRegistration deregisters it.
 Disconnect ==
     /\ Live
     /\ stream' = "closing"
     /\ UNCHANGED <<clock, node, heartbeat, flushedAt, snapshot, rowLease,
-                   rowStatus, task, failures, sweptLive>>
+                   rowStatus, task, failures, sweptLive, chain>>
 
 \* finalizeDisconnect: requeue the open tasks and mark the worker offline.
 \* With "flushBeforeOffline" it first waits for a flush that already read the
 \* stream.
 Cleanup ==
-    /\ node = "up" /\ stream = "closing"
+    /\ node = "up" /\ stream = "closing" /\ writes = {}
     /\ "flushBeforeOffline" \in Guards => ~snapshot.taken
     /\ stream' = "closed"
     /\ rowStatus' = "offline"
     /\ task' = "requeued"
     /\ UNCHANGED <<clock, node, heartbeat, flushedAt, snapshot, rowLease,
-                   failures, sweptLive>>
+                   failures, sweptLive, chain>>
 
 Crash ==
     /\ node = "up"
     /\ node' = "dead"
     /\ snapshot' = NoSnapshot
     /\ UNCHANGED <<clock, stream, heartbeat, flushedAt, rowLease, rowStatus,
-                   task, failures, sweptLive>>
+                   task, failures, sweptLive, chain>>
 
 \* RecoverStaleWorkerTasks and EvictStaleWorkers on another node.
 Sweep ==
@@ -109,22 +154,24 @@ Sweep ==
     /\ rowStatus' = "offline"
     /\ sweptLive' = (sweptLive \/ Live)
     /\ UNCHANGED <<clock, node, stream, heartbeat, flushedAt, snapshot,
-                   rowLease, failures>>
+                   rowLease, failures, chain>>
 
 \* Time passes only while a live stream is neither behind on its heartbeat nor
 \* a live node behind on its flush. A silent stream is closed by the gateway,
-\* which is the Disconnect step.
+\* which is the Disconnect step. A row write lands within a tick of its start.
 Tick ==
     /\ clock < MaxTime
     /\ Live => clock - heartbeat < HeartbeatEvery
     /\ Live => clock - flushedAt < FlushEvery
     /\ ~snapshot.taken
+    /\ \A w \in writes : w.lease >= clock + Lease
     /\ clock' = clock + 1
     /\ UNCHANGED <<node, stream, heartbeat, flushedAt, snapshot, rowLease,
-                   rowStatus, task, failures, sweptLive>>
+                   rowStatus, task, failures, sweptLive, chain>>
 
 Next ==
     \/ Heartbeat \/ FlushRead \/ FlushWrite \/ FlushFail
+    \/ Reconnect \/ \E w \in writes : RowWrite(w) \/ RowWriteFails(w)
     \/ Disconnect \/ Cleanup \/ Crash \/ Sweep \/ Tick
 
 Spec == Init /\ [][Next]_vars
@@ -136,6 +183,7 @@ TypeOK ==
     /\ heartbeat \in 0..MaxTime
     /\ rowStatus \in {"active", "offline"}
     /\ task \in {"open", "requeued"}
+    /\ own \in Registrations /\ known \in 0..own /\ rowNames \in 1..own
 
 \* A run of a live stream is never given to another worker.
 LiveStreamKeepsItsTask == ~sweptLive
