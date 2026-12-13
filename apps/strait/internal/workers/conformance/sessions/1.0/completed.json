@@ -1,0 +1,67 @@
+{
+  "description": "A worker connects, takes one call, acknowledges it, beats while it runs, answers and closes.",
+  "job": {"max_attempts": 1, "timeout_secs": 60},
+  "answers": [{"output": {"ok": true}}],
+  "steps": [
+    {
+      "worker": {
+        "registration": {
+          "worker_id": "{{worker_id}}",
+          "name": "{{_?}}",
+          "queues": ["{{queue}}"],
+          "job_slugs": ["{{job_slug}}"],
+          "sdk_version": "{{_}}",
+          "sdk_language": "{{_}}",
+          "hostname": "{{_?}}",
+          "slots_total": "{{_}}",
+          "slots_available": "{{_?}}",
+          "metadata": "{{_?}}",
+          "protocol_version": "{{protocol_version}}"
+        }
+      }
+    },
+    {"server": {"ack": {"id": "{{worker_id}}"}}},
+    {
+      "server": {
+        "connected": {
+          "protocol_version": "{{server_version}}",
+          "connection_token": {"token": "{{_}}", "expires_at": "{{_}}", "refresh_after_ms": "{{_}}"},
+          "upgrade_notice": "{{upgrade_notice?}}"
+        }
+      }
+    },
+    {
+      "server": {
+        "task_assignment": {
+          "run_id": "{{run_id}}",
+          "job_slug": "{{job_slug}}",
+          "queue": "{{queue}}",
+          "payload_json": {"answers": [{"output": {"ok": true}}]},
+          "run_token_jwt": "{{_}}",
+          "assignment_id": "{{assignment_id}}",
+          "attempt": 1,
+          "idempotency_key": "{{idempotency_key}}",
+          "claim_generation": "{{claim_generation?}}"
+        }
+      }
+    },
+    {"worker": {"ack": {"id": "{{run_id}}", "assignment_id": "{{assignment_id}}"}}},
+    {"worker": {"heartbeat": {"slots_available": "{{_?}}", "timestamp_unix": "{{_?}}", "sent_at": "{{_?}}"}}, "repeats": true},
+    {
+      "worker": {
+        "task_result": {
+          "run_id": "{{run_id}}",
+          "status": "success",
+          "output_json": {"ok": true},
+          "duration_ms": "{{_?}}",
+          "assignment_id": "{{assignment_id}}",
+          "attempt": 1,
+          "claim_generation": "{{claim_generation?}}"
+        }
+      }
+    },
+    {"worker": {"close": {}}}
+  ],
+  "run": {"status": "completed", "attempt": 1, "result": {"ok": true}},
+  "worker": {"status": "offline"}
+}
