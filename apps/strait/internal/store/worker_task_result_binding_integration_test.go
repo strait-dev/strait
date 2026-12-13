@@ -306,7 +306,7 @@ func TestIntegration_WorkerTaskClaim(t *testing.T) {
 		})
 	}
 
-	t.Run("PROTO-047 an ack that names its assignment marks that one, and one that does not marks the newest of the run", func(t *testing.T) {
+	t.Run("SDK-076 an ack that names its assignment marks that one, and one that does not marks the newest of the run", func(t *testing.T) {
 		projectID, workerID, runID, first := seedWorkerTaskForBinding(t, ctx, q, 1)
 		second := uuid.Must(uuid.NewV7()).String()
 		require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
