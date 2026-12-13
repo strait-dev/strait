@@ -70,6 +70,12 @@
     "seconds": 532
   },
   {
+    "name": "replica-failover",
+    "job": 2,
+    "run": "^(TestReplicaFailoverUnderLoad|TestReplicaFailoverUnderLoadAsync|TestPostgresProxyRepoint)$",
+    "seconds": 120
+  },
+  {
     "name": "production-lease",
     "job": 5,
     "run": "^(TestP0BarJobKills|TestJob(KillMidCall|KillClaimHolder|WorkerKilled|GatewayKilled))$",

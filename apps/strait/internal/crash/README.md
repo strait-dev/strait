@@ -121,10 +121,18 @@ chain reach the endpoint in step order, so `Endpoint.Calls()` gives the handoffs
 its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, `Clock.Set`,
 `Clock.WaitApplied(ctx)`, and `Process.UseClock(binary, clock)` skew one process's wall clock.
 
-**Outages and the fake worker** (`outage.go`, `postgres_failover.go`, `grpcworker.go`)
+**Outages and the fake worker** (`outage.go`, `postgres_failover.go`, `postgres_replica.go`,
+`grpcworker.go`)
 
 - `DatabaseOutage(ctx, down) (OutageStats, error)` and `ProxyPostgres(ctx)` with
   `PostgresProxy.Failover(outage)`, `Stats()`, and `Close()`: see the gotchas for when to use which.
+  `PostgresProxy.Cut()` drops and refuses every connection until `Repoint(target)`, which sends all
+  later connections to another server and serves none that was dialed to the old one.
+- `StartOnPair(tb, Config, PairConfig{Async}) (*Stack, *PostgresPair)` is `Start` on a primary and a
+  physical standby of its own, both in containers: the standby comes from `pg_basebackup -R` with a
+  replication slot, and commits wait for it unless `Async`. `KillPrimary(ctx)` SIGKILLs the primary,
+  `PromoteStandby(ctx)` promotes the standby and repoints `PostgresPair.Proxy`, and
+  `StopStreaming(ctx)` leaves the standby behind.
 - `GatewayProcesses(n)`, `CreateAPIKey`, and `StartWorkerClient(ctx, WorkerClientConfig)`: a
   fake worker over gRPC with `Hold`, `Release`, `DropAfterNextResult`, `DropConnection`, `Kill`,
   `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`.
@@ -233,7 +241,9 @@ database.
   until the database reopens. `PostgresProxy.Failover` cuts the TCP path between the processes
   and Postgres, needs the processes restarted through the proxy, and keeps `Stack.DB` alive, so a
   test can read the database during the outage. Use the first for a primary failing over, the
-  second when the check must run while the processes cannot reach Postgres.
+  second when the check must run while the processes cannot reach Postgres. Use `StartOnPair` when
+  the server itself has to die and another one take over. There every connection, `Stack.DB` too,
+  goes through the proxy, so the harness cannot read the database between the kill and the promotion.
 - `ClockBinary` builds the binary with `time.Now` patched through `go build -overlay`, once per
   test binary, in about a minute on 4 vCPU. Only the wall clock moves; monotonic time stays real,
   as when an operating system steps its clock. Go reads the clock through the vDSO, so libfaketime
@@ -307,6 +317,11 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `p0_timers_test.go`, `waits_test.go`, `clock_test.go`: timers, failover, stalls, and clocks
   (DUR-006 to DUR-011, DUR-088, DUR-089, DUR-092 to DUR-095). `clock_day_test.go`: engine processes
   a day ahead run no retention, budget, or cron action early (DUR-091, DUR-103).
+- `replica_failover_test.go`: the primary killed under 50 runs a second and its standby promoted
+  after 5 s: no acknowledged run lost, every singleton held again, and the downtime (DUR-435). The
+  asynchronous variant only reports what it loses. The victim is Postgres, so no kill point is
+  armed. A singleton that passes less often than the bound is listed in `slowSingletons`; a new
+  lock constant joins the test by itself. `postgres_replica_test.go`: the proxy's repoint.
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).

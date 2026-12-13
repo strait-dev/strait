@@ -120,6 +120,21 @@ type Config struct {
 	Endpoint EndpointConfig
 	// ReadyTimeout bounds each process start. The default is 60 s.
 	ReadyTimeout time.Duration
+	// postgres, when set, is the server the stack's database lives on in place
+	// of the shared container (StartOnPair).
+	postgres *testutil.TestDB
+}
+
+// dependencies brings up the Postgres and Redis of a stack.
+func (c Config) dependencies(ctx context.Context, migrations string) (*testutil.TestEnv, error) {
+	if c.postgres == nil {
+		return testutil.SetupSharedTestEnv(ctx, migrations, "crash")
+	}
+	redis, err := testutil.SetupSharedTestRedis(ctx, "crash")
+	if err != nil {
+		return nil, err
+	}
+	return &testutil.TestEnv{DB: c.postgres, Redis: redis}, nil
 }
 
 // DefaultProcesses is one API process and two worker processes.
@@ -204,7 +219,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	binary := Binary(tb)
 	ctx := context.Background()
 
-	env, err := testutil.SetupSharedTestEnv(ctx, migrationsPath(tb), "crash")
+	env, err := cfg.dependencies(ctx, migrationsPath(tb))
 	if err != nil {
 		tb.Fatalf("crash harness: setup postgres and redis: %v", err)
 	}
