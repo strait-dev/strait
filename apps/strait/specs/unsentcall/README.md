@@ -27,8 +27,8 @@ kill or the end of the drain budget at any point. A tick is one heartbeat interv
 | Action | Code |
 |---|---|
 | `Unsent` | `handleWorkerDispatchError` with `dispatch.ErrCallNotSent` or `dispatch.ErrNoWorkerForJob` (`worker/executor_worker_mode.go`) |
-| `TryMoves`, `TryMovesAnswerLost`, `TryRefused`, `TryUnanswered` | one round of `waitUnsent` (`worker/executor_snooze.go`): `SnoozeRunWithLock` under the claim of `WithRunClaim`, and `AuditWriteUnanswered` of its error |
-| `GiveUp` | `waitUnsent` at `unsentMoveWindow`; `executeWorkerMode` then calls `Deregister` |
+| `TryMoves`, `TryMovesAnswerLost`, `TryRefused`, `TryUnanswered` | one round of `moveUnsent` (`worker/executor_snooze.go`), for `waitUnsent` and for `requeueWorkerModeRun`: `SnoozeRunWithLock` or `UpdateRunStatus` under the claim of `WithRunClaim`, and `AuditWriteUnanswered` of its error |
+| `GiveUp` | `moveUnsent` at `unsentMoveWindow`; `executeWorkerMode` then calls `Deregister` |
 | `Stopped` | a kill, or `endRetries` in `Executor.Drain` |
 | `Beat` | `HeartbeatManager` and `BatchUpdateHeartbeat`, which skips a run of a newer claim |
 | `Reap` | `Reaper.reapStale` (`scheduler/reaper.go`) after `STALE_THRESHOLD` |

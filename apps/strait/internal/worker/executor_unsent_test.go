@@ -124,3 +124,39 @@ func TestExecutorDrain_WRK266_EndsTheRetriesOfAnUnsentCall(t *testing.T) {
 		require.Fail(t, "the retries go on after the budget of the shutdown")
 	}
 }
+
+// WRK-266: the way back to the queue of a run that found no worker rests on one move too.
+func TestExecuteWorkerMode_WRK266_NoWorkerRetriesTheMoveToQueued(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		answers []error // of one try after the other; the last one repeats
+		tries   int
+		queued  bool
+	}{
+		"WRK-266 an outage that ends in time":    {answers: []error{context.DeadlineExceeded, context.DeadlineExceeded, nil}, tries: 3, queued: true},
+		"WRK-266 a claim that is lost meanwhile": {answers: []error{context.DeadlineExceeded, orcstore.ErrRunConflict}, tries: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ms := &mockExecutorStore{}
+			exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{err: workers.ErrNoWorkerForQueue})
+			synctest.Test(t, func(t *testing.T) {
+				exec.drained = make(chan struct{}) // a channel of the bubble, so that its clock moves
+				tries, queued := 0, false
+				ms.updateRunStatusFn = func(_ context.Context, _ string, _, to domain.RunStateName, fields map[string]any) error {
+					assert.Equal(t, domain.RunStateQueued, to)
+					assert.NotContains(t, fields, "attempt")
+					err := tc.answers[min(tries, len(tc.answers)-1)]
+					tries++
+					queued = err == nil
+					return err
+				}
+				run := testRun(1)
+				run.Status = domain.RunStateRunning
+				exec.executeWorkerMode(t.Context(), run, workerModeJob(1))
+				assert.Equal(t, tc.tries, tries)
+				assert.Equal(t, tc.queued, queued)
+			})
+		})
+	}
+}

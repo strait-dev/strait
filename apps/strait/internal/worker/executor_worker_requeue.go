@@ -7,6 +7,8 @@ import (
 	"strait/internal/domain"
 )
 
+// requeueWorkerModeRun puts a run whose call was not sent back in the queue on the same attempt. Like
+// waitUnsent it tries again while the database does not answer.
 func (e *Executor) requeueWorkerModeRun(ctx context.Context, run *domain.JobRun, reason string) {
 	from := run.Status
 	if from == "" {
@@ -18,7 +20,9 @@ func (e *Executor) requeueWorkerModeRun(ctx context.Context, run *domain.JobRun,
 		requeueCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 	}
-	if err := e.store.UpdateRunStatus(requeueCtx, run.ID, from, domain.RunStateQueued, queuedRunResetFields()); err != nil {
+	if err := e.moveUnsent(requeueCtx, func(ctx context.Context) error {
+		return e.store.UpdateRunStatus(ctx, run.ID, from, domain.RunStateQueued, queuedRunResetFields())
+	}); err != nil {
 		e.logger.Warn("executeWorkerMode: requeue failed",
 			"run_id", run.ID,
 			"from", from,

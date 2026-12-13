@@ -170,8 +170,8 @@ offer it to after a refusal, or when the database did not take the task, `Send` 
 run waits one second out of the queue and spends no attempt. The engine tries to write that wait for 10
 seconds while the database does not answer, with the heartbeat of the run registered (`waitUnsent`,
 [specs/unsentcall](../../specs/unsentcall/README.md)). An outage that outlasts those tries, or an engine that
-stops meanwhile, leaves the run to the recovery of lost runs, which spends an attempt. When there was no worker at all it goes back to
-the queue at once, so that a worker that connects gets it without a wait. When the database does not even say
+stops meanwhile, leaves the run to the recovery of lost runs, which spends an attempt. When there was no worker at all the run goes
+back to the queue at once, with the same tries, so that a worker that connects gets it without a wait. When the database does not even say
 whether the task was sent, the attempt is spent, because a worker may have the call. A gateway's own
 recovery (the disconnect requeue, the stale sweep) leaves rows with an `engine_id` alone, unless the
 attempt of the row has had no heartbeat for a lease and a half: then its engine is dead. The row of an
