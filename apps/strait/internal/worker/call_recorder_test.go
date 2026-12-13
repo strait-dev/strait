@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/groupcommit"
 	"strait/internal/store"
 )
 
@@ -61,13 +62,13 @@ func TestCallRecorder(t *testing.T) {
 	// behind records first, and the runs of ids while the record of first is under way.
 	behind := func(t *testing.T, s *fakeCallStore, ids ...string) (recorded []bool) {
 		t.Helper()
-		var recorder callRecorder
+		recorder := newCallRecorder(s)
 		release := make(chan struct{})
 		s.onBatch = func() { <-release }
 		recorded = make([]bool, len(ids))
 		var wg conc.WaitGroup
 		record := func(id string) bool {
-			ok, err := recorder.record(context.Background(), s, store.SentCall{RunID: id})
+			ok, err := recorder.record(context.Background(), store.SentCall{RunID: id})
 			assert.NoError(t, err)
 			return ok
 		}
@@ -79,8 +80,7 @@ func TestCallRecorder(t *testing.T) {
 		}
 		close(release)
 		wg.Wait()
-		assert.False(t, recorder.writing)
-		assert.Empty(t, recorder.waiting)
+		assert.Zero(t, recorder.group.Waiting())
 		return recorded
 	}
 
@@ -100,15 +100,15 @@ func TestCallRecorder(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			s := &fakeCallStore{}
-			ids := make([]string, callRecordBatchMax+2)
+			ids := make([]string, groupcommit.MaxBatch+2)
 			for i := range ids {
 				ids[i] = strconv.Itoa(i)
 			}
 			recorded := behind(t, s, ids...)
 
 			require.Len(t, s.batches, 3)
-			assert.Equal(t, ids[:callRecordBatchMax], s.batches[1])
-			assert.Equal(t, ids[callRecordBatchMax:], s.batches[2])
+			assert.Equal(t, ids[:groupcommit.MaxBatch], s.batches[1])
+			assert.Equal(t, ids[groupcommit.MaxBatch:], s.batches[2])
 			assert.NotContains(t, recorded, false)
 		})
 	})
@@ -127,15 +127,15 @@ func TestCallRecorder(t *testing.T) {
 	t.Run("RUNS-415 a caller whose context ends does not fail the batch it leads", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
-			var recorder callRecorder
 			ctx, cancel := context.WithCancel(context.Background())
 			s := &fakeCallStore{onBatch: cancel}
+			recorder := newCallRecorder(s)
 
-			recorded, err := recorder.record(ctx, s, store.SentCall{RunID: "a"})
+			recorded, err := recorder.record(ctx, store.SentCall{RunID: "a"})
 			require.NoError(t, err)
 			assert.True(t, recorded)
 
-			_, err = recorder.record(ctx, s, store.SentCall{RunID: "b"})
+			_, err = recorder.record(ctx, store.SentCall{RunID: "b"})
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Len(t, s.batches, 1, "a call whose context is over is not recorded")
 		})
@@ -143,12 +143,12 @@ func TestCallRecorder(t *testing.T) {
 
 	t.Run("RUNS-415 a panic leaves the recorder to the next call", func(t *testing.T) {
 		t.Parallel()
-		var recorder callRecorder
 		s := &fakeCallStore{onBatch: func() { panic("broken") }}
-		assert.Panics(t, func() { _, _ = recorder.record(context.Background(), s, store.SentCall{RunID: "a"}) })
+		recorder := newCallRecorder(s)
+		assert.Panics(t, func() { _, _ = recorder.record(context.Background(), store.SentCall{RunID: "a"}) })
 
 		s.onBatch = nil
-		recorded, err := recorder.record(context.Background(), s, store.SentCall{RunID: "b"})
+		recorded, err := recorder.record(context.Background(), store.SentCall{RunID: "b"})
 		require.NoError(t, err)
 		assert.True(t, recorded)
 	})

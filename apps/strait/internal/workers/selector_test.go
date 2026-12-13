@@ -262,7 +262,7 @@ func TestLiveWorkersSelect(t *testing.T) {
 				assert.NoError(t, err)
 			})
 		}
-		require.Eventually(t, func() bool { return waitingIn(&l.reads) == 99 }, 5*time.Second, time.Millisecond)
+		require.Eventually(t, func() bool { return l.reads.Waiting() == 99 }, 5*time.Second, time.Millisecond)
 		close(db.hold)
 		wg.Wait()
 		assert.EqualValues(t, 1, db.reads.Load())
@@ -289,17 +289,6 @@ func TestLiveWorkersSelect(t *testing.T) {
 	})
 }
 
-// waitingIn counts the items that wait for the statement under way.
-func waitingIn[In, Out any](g *groupCommit[In, Out]) int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	n := 0
-	for _, batch := range g.waiting {
-		n += len(batch.items)
-	}
-	return n
-}
-
 // A large fleet is read rarely, so the row of a chosen worker is what counts.
 func TestLiveWorkersOfALargeFleet(t *testing.T) {
 	t.Parallel()
@@ -309,7 +298,7 @@ func TestLiveWorkersOfALargeFleet(t *testing.T) {
 		t.Helper()
 		db := &fakeLiveWorkers{workers: workers}
 		l := NewLiveWorkers(db, "engine")
-		require.NotEmpty(t, l.SnapshotWorkerQueues())
+		require.NotEmpty(t, l.SnapshotWorkerQueueAvailability().Queues)
 		time.Sleep(rowTrust)
 		return db, l
 	}
@@ -514,8 +503,8 @@ func TestLiveWorkersQueues(t *testing.T) {
 		t.Parallel()
 		db := &fakeLiveWorkers{err: errors.New("away")}
 		l := NewLiveWorkers(db, "engine")
-		assert.Empty(t, l.SnapshotWorkerQueues())
-		assert.Empty(t, l.SnapshotWorkerQueues())
+		assert.Empty(t, l.SnapshotWorkerQueueAvailability().Queues)
+		assert.Empty(t, l.SnapshotWorkerQueueAvailability().Queues)
 		assert.EqualValues(t, 1, db.reads.Load(), "a database that is away is not asked at every poll")
 	})
 
@@ -539,7 +528,7 @@ func TestLiveWorkersQueues(t *testing.T) {
 					count, _ := held.LoadOrStore(choice.WorkerID, &atomic.Int32{})
 					n, _ := count.(*atomic.Int32)
 					assert.LessOrEqual(t, n.Add(1), map[string]int32{"a": 3, "b": 2}[choice.WorkerID])
-					l.SnapshotWorkerQueues()
+					l.SnapshotWorkerQueueAvailability()
 					l.Forget()
 					n.Add(-1)
 					choice.Release()

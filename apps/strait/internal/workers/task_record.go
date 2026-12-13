@@ -5,6 +5,7 @@ import (
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/groupcommit"
 	"strait/internal/store"
 )
 
@@ -22,23 +23,21 @@ var _ taskRecordStore = (*store.Queries)(nil)
 // together, so most rows share their statement with others.
 type taskRecorder struct {
 	store taskRecordStore
-	group groupCommit[*domain.WorkerTask, bool]
+	group *groupcommit.Group[*domain.WorkerTask, bool]
 }
 
 func newTaskRecorder(s taskRecordStore) *taskRecorder {
-	r := &taskRecorder{store: s}
 	// Even a row alone in its batch uses the statement that never waits for a lock: the rows that
 	// arrive meanwhile wait for it.
-	r.group.do = func(ctx context.Context, tasks []*domain.WorkerTask) ([]bool, error) {
+	return &taskRecorder{store: s, group: groupcommit.New(func(ctx context.Context, tasks []*domain.WorkerTask) ([]bool, error) {
 		return s.CreateWorkerTasks(ctx, taskRoutingScope, tasks)
-	}
-	return r
+	})}
 }
 
 // record writes the row of task. It returns domain.ErrRunCanceled, and writes nothing, for a run
 // canceled since its claim.
 func (r *taskRecorder) record(ctx context.Context, task *domain.WorkerTask) error {
-	created, err := r.group.add(ctx, task)
+	created, err := r.group.Add(ctx, task)
 	if err != nil {
 		if ctx.Err() != nil {
 			return err

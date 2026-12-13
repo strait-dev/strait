@@ -83,7 +83,7 @@ type ExecutorConfig struct {
 	// QueueSnapshotter provides the set of queue names with active workers on
 	// this replica. When set, the poll loop performs a second dequeue pass
 	// for worker-mode runs filtered to those queues.
-	// Typically injected from grpc.ConnectionRegistry via the QueueSnapshotter
+	// Typically injected from package workers via the QueueSnapshotter
 	// interface to avoid a circular import.
 	QueueSnapshotter QueueSnapshotter
 	// WorkerDispatcher handles gRPC-based dispatch for ExecutionModeWorker runs.
@@ -178,6 +178,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		gates:                    gateParkerOf(cfg.Queue),
 		wake:                     cfg.Wake,
 		store:                    cfg.Store,
+		calls:                    newCallRecorder(cfg.Store),
 		httpClient:               httpClient,
 		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints),
 		pollInterval:             cfg.PollInterval,

@@ -101,7 +101,7 @@ went out, however it ends. Right before an HTTP call, `recordCall` records the c
 (`CreateWorkerTask`) and `workers.WorkerDispatcher` takes it back for an assignment that never reached the
 stream.
 
-The calls that arrive while a record is being written share the next one (`callRecorder`). A batch that
+The calls that arrive while a record is being written share the next one (`callRecorder`, over `groupcommit`). A batch that
 fails, because a cancel holds one of its attempts, is recorded one call at a time, so a locked run holds
 back only its own call.
 

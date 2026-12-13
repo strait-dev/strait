@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/groupcommit"
 	"strait/internal/store"
 )
 
@@ -83,8 +84,8 @@ var _ liveWorkerStore = (*store.Queries)(nil)
 type LiveWorkers struct {
 	store    liveWorkerStore
 	engineID string
-	reads    groupCommit[struct{}, struct{}]
-	confirms groupCommit[store.WorkerChoice, *store.RoutableWorker]
+	reads    *groupcommit.Group[struct{}, struct{}]
+	confirms *groupcommit.Group[store.WorkerChoice, *store.RoutableWorker]
 
 	mu      sync.Mutex
 	workers map[workerKey]*fleetWorker
@@ -127,10 +128,10 @@ var _ Selector = (*LiveWorkers)(nil)
 // NewLiveWorkers returns the selector of the engine called engineID.
 func NewLiveWorkers(s liveWorkerStore, engineID string) *LiveWorkers {
 	l := &LiveWorkers{store: s, engineID: engineID, workers: map[workerKey]*fleetWorker{}}
-	l.reads.do = l.readFleet
-	l.confirms.do = func(ctx context.Context, choices []store.WorkerChoice) ([]*store.RoutableWorker, error) {
+	l.reads = groupcommit.New(l.readFleet)
+	l.confirms = groupcommit.New(func(ctx context.Context, choices []store.WorkerChoice) ([]*store.RoutableWorker, error) {
 		return s.ConfirmWorkerChoices(ctx, taskRoutingScope, engineID, choices)
-	}
+	})
 	return l
 }
 
@@ -296,7 +297,7 @@ func (l *LiveWorkers) confirm(ctx context.Context, route Route, p pickedWorker, 
 	w := p.worker
 	// Taken before the read, so the answer is never thought newer than it is.
 	readAt := time.Now()
-	now, err := l.confirms.add(ctx, store.WorkerChoice{WorkerRoute: route.WorkerRoute, WorkerID: w.key.workerID})
+	now, err := l.confirms.Add(ctx, store.WorkerChoice{WorkerRoute: route.WorkerRoute, WorkerID: w.key.workerID})
 	if err != nil {
 		return "", false, fmt.Errorf("find a worker: %w", err)
 	}
@@ -329,7 +330,7 @@ func (l *LiveWorkers) keepFleet(ctx context.Context) error {
 	if l.untilNextRead() > 0 {
 		return nil
 	}
-	_, err := l.reads.add(ctx, struct{}{})
+	_, err := l.reads.Add(ctx, struct{}{})
 	return err
 }
 

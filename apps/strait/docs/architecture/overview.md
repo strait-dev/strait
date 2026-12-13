@@ -168,6 +168,7 @@ itself; check there first.
 | `usage/` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets; see [usage and limits](usage-and-limits.md) |
 | `telemetry/` | OpenTelemetry tracing, Prometheus metrics, Pyroscope, Sentry |
 | `errors/` | Stack-capturing error wrapping for critical paths; no package imports it yet |
+| `groupcommit/` | Calls that arrive together share one statement; the worker plane and the call records of the executor use it |
 | `httputil/` | HTTP client helpers: SSRF guards, timeouts |
 | `config/` | Env var loading through `aconfig` |
 | `docscheck/` | The repository checks: module READMEs and their names and links, dashes, dependency policy |
@@ -213,7 +214,7 @@ Around the table:
 
 - Every module may use the shared packages: `domain`, `store`, the generated worker protocol
   types, `crypto`, `config`, `deadletter`, `telemetry`, `testutil`, `errors`, `redisadapter`,
-  `crashpoint`, `pgtuning`, `wake`, and `dispatch/workertask` (the worker task result `dispatch`
+  `crashpoint`, `groupcommit`, `pgtuning`, `wake`, and `dispatch/workertask` (the worker task result `dispatch`
   and the worker plane exchange). `rules`
   keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
 - `domain`, `crypto`, and `errors` import no module.

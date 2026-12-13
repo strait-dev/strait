@@ -570,12 +570,12 @@ type heldStore struct {
 
 func (h *heldStore) ListRoutableWorkers(ctx context.Context, system store.SystemScope, engineID string) ([]store.RoutableWorker, error) {
 	live, _ := h.sender.selector.(*LiveWorkers)
-	h.reads.Do(func() { h.hold(func() int { return waitingIn(&live.reads) }) })
+	h.reads.Do(func() { h.hold(live.reads.Waiting) })
 	return h.Queries.ListRoutableWorkers(ctx, system, engineID)
 }
 
 func (h *heldStore) CreateWorkerTasks(ctx context.Context, system store.SystemScope, tasks []*domain.WorkerTask) ([]bool, error) {
-	h.writes.Do(func() { h.hold(func() int { return waitingIn(&h.sender.recorder.group) }) })
+	h.writes.Do(func() { h.hold(h.sender.recorder.group.Waiting) })
 	return h.Queries.CreateWorkerTasks(ctx, system, tasks)
 }
 
