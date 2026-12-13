@@ -116,31 +116,27 @@ func isQuery(group []term) bool {
 	return group[0].is("select", "with", "update", "insert", "delete") || group[0].group != nil && isQuery(group[0].group)
 }
 
-func readQuery(terms []term) query {
-	var q query
+func readQuery(terms []term) *query {
+	q := &query{}
 	section := ""
-	hasStatement := false
 	for i, t := range terms {
 		switch {
-		case t.is("select", "set", "returning", "group", "having", "order", "limit", "values"):
-			section, hasStatement = t.word, true
+		case t.is("select", "set", "returning", "group", "having", "order", "limit", "values", "where", "on"):
+			section = t.word
 		case t.is("from", "join", "update", "using", "into"):
-			hasStatement = true
 			// FOR UPDATE ends a query, and DO UPDATE is about the row of the insert.
 			section = t.word
 			q.readTable(terms[i+1:], t.is("join"))
 		case t.is(",") && (section == "from" || section == "using"):
 			q.readTable(terms[i+1:], true)
-		case t.is("where", "on"):
-			section = t.word
 		case section == "where":
 			q.where = append(q.where, t)
 		case section == "on":
 			q.on = append(q.on, t)
 		}
 	}
-	if !hasStatement && len(q.where) == 0 && len(q.on) == 0 {
-		return query{aliases: []string{fragmentAlias}, where: terms, fragment: true}
+	if section == "" {
+		return &query{aliases: []string{fragmentAlias}, where: terms, fragment: true}
 	}
 	return q
 }
@@ -168,7 +164,7 @@ func (q *query) readTable(terms []term, joined bool) {
 	}
 }
 
-func (q query) findsByStateAlone() bool {
+func (q *query) findsByStateAlone() bool {
 	if len(q.aliases) == 0 {
 		return false
 	}
@@ -180,21 +176,17 @@ func (q query) findsByStateAlone() bool {
 }
 
 // hasEquality reports whether terms hold "column =" or "column IN", on either side of an equals
-// sign, for a column of one of the aliases or, in a whole query, with no alias. A condition in parentheses followed by
-// IS is not one: that form is written to keep the planner from using an index for it.
-func (q query) hasEquality(terms []term, aliases []string, column string) bool {
+// sign, for a column of one of the aliases or, in a whole query, with no alias. A condition in
+// parentheses followed by IS is not one: that form is written to keep the planner from using an
+// index for it.
+func (q *query) hasEquality(terms []term, aliases []string, column string) bool {
 	if len(aliases) == 0 {
 		return false
 	}
 	for i, t := range terms {
-		next := func(n int) term {
-			if i+n < len(terms) {
-				return terms[i+n]
-			}
-			return term{}
-		}
+		after := terms[i+1:]
 		if t.group != nil {
-			if !isQuery(t.group) && !next(1).is("is") && q.hasEquality(t.group, aliases, column) {
+			if !isQuery(t.group) && !startsWith(after, "is") && q.hasEquality(t.group, aliases, column) {
 				return true
 			}
 			continue
@@ -202,18 +194,33 @@ func (q query) hasEquality(terms []term, aliases []string, column string) bool {
 		if !t.is(column) {
 			continue
 		}
-		start := i
-		if i >= 2 && terms[i-1].is(".") {
-			if !terms[i-2].is(aliases...) {
-				continue
-			}
-			start = i - 2
-		} else if q.fragment {
-			continue
-		}
-		if next(1).is("=", "in") || start > 0 && terms[start-1].is("=") && !(start > 1 && terms[start-2].is("<", ">", "!")) {
+		before, ok := q.beforeColumn(terms[:i], aliases)
+		if ok && (startsWith(after, "=", "in") || endsWithEquals(before)) {
 			return true
 		}
 	}
 	return false
+}
+
+// beforeColumn takes the alias of a column off the end of the terms before it, and reports whether
+// the column is one of the aliases.
+func (q *query) beforeColumn(before []term, aliases []string) ([]term, bool) {
+	n := len(before)
+	if n >= 2 && before[n-1].is(".") {
+		return before[:n-2], before[n-2].is(aliases...)
+	}
+	return before, !q.fragment
+}
+
+func startsWith(terms []term, words ...string) bool {
+	return len(terms) > 0 && terms[0].is(words...)
+}
+
+// endsWithEquals reports whether terms end with an equals sign that is not part of <=, >= or !=.
+func endsWithEquals(terms []term) bool {
+	n := len(terms)
+	if n == 0 || !terms[n-1].is("=") {
+		return false
+	}
+	return n == 1 || !terms[n-2].is("<", ">", "!")
 }

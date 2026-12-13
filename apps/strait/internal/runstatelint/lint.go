@@ -72,26 +72,17 @@ func parseTree(root string) ([]source, error) {
 	var sources []source
 	for _, dir := range scannedDirs {
 		err := fs.WalkDir(module, dir, func(name string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
+			switch {
+			case walkErr != nil:
 				return walkErr
-			}
-			if d.IsDir() && (path.Base(name) == "testdata" || slices.Contains(exemptDirs, name)) {
-				return fs.SkipDir
-			}
-			if d.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			case d.IsDir():
+				return enterDir(name)
+			case !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go"):
 				return nil
 			}
-			content, err := fs.ReadFile(module, name)
-			if err != nil {
-				return fmt.Errorf("read %s: %w", name, err)
-			}
-			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, name, content, parser.ParseComments|parser.SkipObjectResolution)
-			if err != nil {
-				return fmt.Errorf("parse %s: %w", name, err)
-			}
-			sources = append(sources, source{name: name, fset: fset, file: file})
-			return nil
+			src, err := parseSource(module, name)
+			sources = append(sources, src)
+			return err
 		})
 		if err != nil {
 			return nil, fmt.Errorf("walk %s: %w", dir, err)
@@ -100,29 +91,57 @@ func parseTree(root string) ([]source, error) {
 	return sources, nil
 }
 
+// enterDir tells the walk to skip a directory that is not checked.
+func enterDir(name string) error {
+	if path.Base(name) == "testdata" || slices.Contains(exemptDirs, name) {
+		return fs.SkipDir
+	}
+	return nil
+}
+
+func parseSource(module fs.FS, name string) (source, error) {
+	content, err := fs.ReadFile(module, name)
+	if err != nil {
+		return source{}, fmt.Errorf("read %s: %w", name, err)
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, name, content, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		return source{}, fmt.Errorf("parse %s: %w", name, err)
+	}
+	return source{name: name, fset: fset, file: file}, nil
+}
+
 // packageTexts returns the initial value of every package-level name, by directory and by package
 // name, so that a statement built from named parts is read whole.
 func packageTexts(sources []source) map[string]ast.Expr {
 	texts := map[string]ast.Expr{}
 	for _, src := range sources {
-		for _, decl := range src.file.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				value, ok := spec.(*ast.ValueSpec)
-				if !ok || len(value.Names) != len(value.Values) {
-					continue
-				}
-				for i, name := range value.Names {
-					texts[path.Dir(src.name)+"."+name.Name] = value.Values[i]
-					texts[src.file.Name.Name+"."+name.Name] = value.Values[i]
-				}
+		for _, value := range src.packageValues() {
+			for i, name := range value.Names {
+				texts[path.Dir(src.name)+"."+name.Name] = value.Values[i]
+				texts[src.file.Name.Name+"."+name.Name] = value.Values[i]
 			}
 		}
 	}
 	return texts
+}
+
+// packageValues returns the package-level declarations that give each of their names a value.
+func (src source) packageValues() []*ast.ValueSpec {
+	var values []*ast.ValueSpec
+	for _, decl := range src.file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			if value, ok := spec.(*ast.ValueSpec); ok && len(value.Names) == len(value.Values) {
+				values = append(values, value)
+			}
+		}
+	}
+	return values
 }
 
 // problems checks every string expression of the file once, at its outermost concatenation.
