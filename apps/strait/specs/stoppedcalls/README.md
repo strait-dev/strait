@@ -16,6 +16,8 @@ that tell a worker that nobody waits for a call any more.
 4. An answer is kept, or the worker is told that it was dropped (`EveryAnswerIsHeard`).
 5. A stored answer is applied to the run or kept beside its attempt (`StoredAnswerSettles`), also when the finalizer
    of the process fails or the process ends: then the sweep takes it.
+6. A dispatch does not wait for ever for a call that its worker lost in a restart: the call goes back to the queue
+   (`GoneCallGoesBack`). A call that the worker came back with and named is not taken from it (`NamedCallIsKept`).
 
 ## What each action stands for
 
@@ -32,16 +34,17 @@ that tell a worker that nobody waits for a call any more.
 | `Finalize` | `finalizeStored` |
 | `Sweep` | `RecoverLateResults`, over `ClaimRecoverableWorkerTaskResults` |
 | `Deliver` | the send loop of the stream |
-| `StreamEnds` | `cleanupRegistration`, or `releaseLostStream`, which leaves the calls open |
-| `Connect` | the registration of a stream, and the answers it reports: `reconcileInFlightTasks` |
+| `StreamEnds` | `cleanupRegistration`, or `releaseLostStream`, which leaves the calls open, as `finalizeDisconnect` does when its statement fails |
+| `Connect` | the registration of a stream, and the answers it reports: `reconcileInFlightTasks`. When the old stream has not ended yet, `Register` replaces it, and its end is dropped |
+| `GiveBack` | the timer of `WorkerDispatch`, `lostStreamGrace` after its stream was replaced: `runsCall`, then `requeueSupersededTask` |
 | `Settle` | `settleEarlierTasks`: the statement of `TakeOverWorkerTasks`, which returns the open calls of other processes and, in `OwnOpen`, those of this one. Then `stopClosedCalls` |
 
 ## Configurations
 
 | Configuration | What it is | Result |
 |---|---|---|
-| `StoppedCalls.cfg` | one process dispatches and has the stream | holds, 70,844 distinct states |
-| `StoppedCallsGateway.cfg` | an engine waits and a gateway has the stream | holds, 16,826 distinct states |
+| `StoppedCalls.cfg` | one process dispatches and has the stream | holds, 234,442 distinct states |
+| `StoppedCallsGateway.cfg` | an engine waits and a gateway has the stream | holds, 38,122 distinct states |
 | `StoppedCallsBroken.cfg` | the process does not look at the result channel again when the wait ends | breaks `StoredAnswerWins`: the worker did its work and the run says it timed out |
 | `StoppedCallsBrokenEngine.cfg` | the same for an engine, which does not read the row again | breaks `StoredAnswerWins` |
 | `StoppedCallsBrokenNoWait.cfg` | the end of the wait does not wait for an answer that is being stored | breaks `StoredAnswerWins`: the answer goes into a channel that nobody reads any more |
@@ -50,6 +53,8 @@ that tell a worker that nobody waits for a call any more.
 | `StoppedCallsBrokenOwnCalls.cfg` | a registration takes only the calls of other processes for open | breaks `OpenCallGoesOn`: a reconnect stops every call of a process that dispatches itself |
 | `StoppedCallsBrokenNoStale.cfg` | an answer is dropped without a word | breaks `EveryAnswerIsHeard` |
 | `StoppedCallsBrokenOverwrites.cfg` | the end of the wait closes the row whatever its status is | breaks `StoredAnswerSettles`: the answer came after the last look and before the close, the finalizer fails, and the sweep looks for rows that say `result_received` |
+| `StoppedCallsBrokenNoTimer.cfg` | the timer starts only when a stream is given up, not when a newer one replaces it | breaks `GoneCallGoesBack`: the worker restarts before the server saw its old stream end, and reports nothing |
+| `StoppedCallsBrokenTakesNamed.cfg` | the timer does not ask whether the worker has the call | breaks `NamedCallIsKept` |
 
 ## Bounds and limits
 
@@ -60,8 +65,9 @@ Two calls of one worker. The passing configurations lose the stream twice, and t
 - Slots are [workerslots](../workerslots/README.md) and [gatewayslots](../gatewayslots/README.md).
 - A cancel queue that is full closes the stream of the worker, which then comes back. That is `Break` here.
 - Which gateway passes a cancel on, and a gateway that dies, are in [gatewayroute](../gatewayroute/README.md).
-- A call that `releaseLostStream` left open is given back after 30 s without an answer, also when the worker is
-  back and runs it. The worker is told when it answers.
+- A worker that is away for longer than the 30 s of the timer loses its calls, and is told when it comes back.
+- A restart is only in the configurations of one process. For an engine, the gateway closes the calls of earlier
+  streams that a registration does not name.
 - A worker that ignores a `cancel_task`. Its answer is refused like any other.
 
 ## Run
