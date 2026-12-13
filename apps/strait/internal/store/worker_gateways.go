@@ -78,8 +78,8 @@ type WorkerHandover struct {
 	ProjectID string
 	// GatewayID is the gateway it registered at, empty when the process delivers for no other.
 	GatewayID string
-	// Keep are the tasks the worker reported and those already handed to its new stream.
-	Keep []string
+	// Reported are the tasks the worker says it has, and Handed those its new stream was given already.
+	Reported, Handed []string
 }
 
 // TakeOverWorkerTasks settles what earlier streams of the worker left open for engines of other
@@ -87,16 +87,18 @@ type WorkerHandover struct {
 // closed. A task addressed to another gateway that no gateway claimed is declined: that gateway may
 // have read the row before the worker moved, and finds it closed when it locks it.
 //
-// It returns the engines to wake and the tasks of Keep that are still open.
+// A reported task that is still open counts as an open task from here on, so the row of the worker no
+// longer counts its slot as carried (ConnectionRegistry.tookOver does the same in memory).
+//
+// It returns the engines to wake and the tasks of the worker that are still open.
 func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (engines, open []string, err error) {
 	q = q.boundTo(h.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TakeOverWorkerTasks")
 	defer span.End()
 
-	keep := h.Keep
-	if keep == nil {
-		keep = []string{}
-	}
+	// Never nil: a comparison with a null array matches no row.
+	handed := append([]string{}, h.Handed...)
+	keep := append(append([]string{}, h.Reported...), h.Handed...)
 	if err := q.db.QueryRow(ctx, `
 		WITH target AS MATERIALIZED (
 			SELECT l.id
@@ -120,12 +122,20 @@ func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (en
 			FROM target
 			WHERE t.id = target.id
 			RETURNING t.engine_id
+		),
+		kept AS MATERIALIZED (
+			SELECT t.id::text AS id FROM worker_tasks t
+			WHERE t.worker_id = $1 AND t.project_id = $2 AND t.engine_id IS NOT NULL
+			  AND t.status IN ('assigned', 'accepted') AND t.id::text = ANY ($4::text[])
+		),
+		counted AS (
+			UPDATE workers w SET slots_carried = GREATEST(w.slots_carried - known.tasks, 0)
+			FROM (SELECT count(*)::int AS tasks FROM kept WHERE id <> ALL ($5::text[])) known
+			WHERE w.id = $1 AND w.project_id = $2 AND w.gateway_id IS NOT DISTINCT FROM NULLIF($3::text, '')
+			  AND known.tasks > 0 AND w.slots_carried > 0
 		)
-		SELECT ARRAY(SELECT DISTINCT engine_id FROM closed),
-		       ARRAY(SELECT t.id::text FROM worker_tasks t
-		             WHERE t.worker_id = $1 AND t.project_id = $2 AND t.engine_id IS NOT NULL
-		               AND t.status IN ('assigned', 'accepted') AND t.id::text = ANY ($4::text[]))`,
-		h.WorkerID, h.ProjectID, h.GatewayID, keep,
+		SELECT ARRAY(SELECT DISTINCT engine_id FROM closed), ARRAY(SELECT id FROM kept)`,
+		h.WorkerID, h.ProjectID, h.GatewayID, keep, handed,
 	).Scan(&engines, &open); err != nil {
 		return nil, nil, fmt.Errorf("take over worker tasks: %w", err)
 	}

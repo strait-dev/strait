@@ -110,5 +110,6 @@ func Fallback(ctx context.Context, target Target, payload []byte, opts Options, 
 // refusedBeforeSend reports an error of Target.Send that says nothing was sent.
 func refusedBeforeSend(err error) bool {
 	var setupErr *SetupError
-	return errors.As(err, &setupErr) || errors.Is(err, ErrTargetBlocked) || errors.Is(err, ErrNoWorkerAvailable)
+	return errors.As(err, &setupErr) || errors.Is(err, ErrTargetBlocked) || errors.Is(err, ErrNoWorkerAvailable) ||
+		errors.Is(err, ErrCallNotSent)
 }

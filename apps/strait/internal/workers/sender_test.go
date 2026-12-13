@@ -47,6 +47,8 @@ type taskTable struct {
 	written func(n int, task *domain.WorkerTask) store.AwaitedTask
 	batch   func() ([]bool, error)
 	create  error
+	// cancelErrs are the answers to the first tries to close a task.
+	cancelErrs []error
 	// claimedFirst makes WithdrawWorkerTask find that a gateway claimed the task.
 	claimedFirst bool
 
@@ -115,10 +117,21 @@ func (f *taskTable) CancelWorkerTask(_ context.Context, _ store.ProjectScope, ta
 	f.closeAs("cancel")
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if row := f.rows[taskID]; row.Delivered {
-		return store.CanceledTask{Delivered: true, GatewayID: "g-now"}, nil
+	if len(f.cancelErrs) > 0 {
+		err := f.cancelErrs[0]
+		f.cancelErrs = f.cancelErrs[1:]
+		return store.CanceledTask{}, err
 	}
-	return store.CanceledTask{}, nil
+	row, written := f.rows[taskID]
+	switch {
+	case !written:
+		return store.CanceledTask{}, nil
+	case row.Result != nil:
+		return store.CanceledTask{Delivered: true}, nil
+	case row.Delivered:
+		return store.CanceledTask{Closed: true, Delivered: true, GatewayID: "g-now"}, nil
+	}
+	return store.CanceledTask{Closed: true}, nil
 }
 
 func (f *taskTable) UpdateWorkerTaskStatus(_ context.Context, _ string, status domain.WorkerTaskStatus) error {
@@ -225,13 +238,13 @@ func TestSender(t *testing.T) {
 			table: &taskTable{written: always(store.AwaitedTask{Status: failed, Delivered: true})},
 			want:  ErrWorkerGone, to: []string{"a"}, notified: []string{"g-a"},
 		},
-		"the fourth refusal ends the attempt, with no call made": {
+		"WRK-251 the fourth refusal costs no attempt, with no call made": {
 			table: &taskTable{written: always(store.AwaitedTask{Status: failed, Declined: true})},
-			want:  ErrWorkerGone, to: []string{"a", "b", "c", "d"}, notified: []string{"g-a", "g-b", "g-c", "g-d"}, withdrawn: 1,
+			want:  ErrCallNotSent, to: []string{"a", "b", "c", "d"}, notified: []string{"g-a", "g-b", "g-c", "g-d"}, withdrawn: 1,
 		},
 		"no worker left leaves the run queued, with no call made": {
 			table:   &taskTable{written: always(store.AwaitedTask{Status: failed, Declined: true})},
-			workers: five[:1], want: ErrNoWorkerForQueue, to: []string{"a"}, notified: []string{"g-a"}, withdrawn: 1,
+			workers: five[:1], want: ErrCallNotSent, to: []string{"a"}, notified: []string{"g-a"}, withdrawn: 1,
 		},
 		"canceled while the worker runs it": {
 			table:  &taskTable{written: always(store.AwaitedTask{Status: open, Delivered: true})},
@@ -247,7 +260,13 @@ func TestSender(t *testing.T) {
 		},
 		"a row that may have been written is closed": {
 			table: &taskTable{batch: func() ([]bool, error) { return nil, errors.New("gone") }, create: errDuplicate},
-			want:  errDuplicate, closes: []string{"cancel"}, withdrawn: 1,
+			want:  ErrCallNotSent, closes: []string{"cancel"}, withdrawn: 1,
+		},
+		"WRK-251 a row that could not be written and not be closed at first costs no attempt": {
+			table: &taskTable{
+				batch: func() ([]bool, error) { return nil, errors.New("gone") }, create: errDuplicate, cancelErrs: []error{errors.New("gone")},
+			},
+			want: ErrCallNotSent, closes: []string{"cancel"}, withdrawn: 1,
 		},
 		"a run canceled before its row": {
 			table: &taskTable{batch: func() ([]bool, error) { return []bool{false}, nil }}, want: domain.ErrRunCanceled,
@@ -368,4 +387,55 @@ func TestAssignmentSigner(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, late.GetTimeoutSecs(), "zero would mean no timeout")
 	assert.EqualValues(t, 1, late.GetTimeoutMs())
+}
+
+// failingSelector cannot read the workers.
+type failingSelector struct{ fixedWorkers }
+
+func (failingSelector) Select(context.Context, Route, map[string]bool) (Choice, error) {
+	return Choice{}, errors.New("connection reset")
+}
+
+func TestSenderTellsWhetherACallWasSent(t *testing.T) {
+	t.Parallel()
+	run := &domain.JobRun{ID: "00000000-0000-7000-8000-000000000001", ProjectID: "00000000-0000-7000-8000-000000000002", Attempt: 1, ClaimGeneration: 7}
+	job := &domain.Job{Slug: "job", Queue: "q", TimeoutSecs: 60}
+	one := fixedWorkers{{WorkerID: "a", GatewayID: "g-a"}}
+
+	t.Run("WRK-251 workers that cannot be read cost no attempt", func(t *testing.T) {
+		t.Parallel()
+		s := NewSender(&taskTable{}, failingSelector{}, "engine", nil, func(string) {})
+		_, err := s.WorkerDispatch(t.Context(), run, job)
+		require.ErrorIs(t, err, ErrCallNotSent)
+		require.NotErrorIs(t, err, ErrNoWorkerForQueue)
+	})
+
+	t.Run("WRK-251 a queue without a worker is not a refusal", func(t *testing.T) {
+		t.Parallel()
+		s := NewSender(&taskTable{}, fixedWorkers{}, "engine", nil, func(string) {})
+		_, err := s.WorkerDispatch(t.Context(), run, job)
+		require.ErrorIs(t, err, ErrNoWorkerForQueue)
+		require.NotErrorIs(t, err, ErrCallNotSent)
+	})
+
+	t.Run("WRK-251 a row that was written and claimed though its statement failed is a sent call", func(t *testing.T) {
+		t.Parallel()
+		table := &taskTable{written: func(int, *domain.WorkerTask) store.AwaitedTask {
+			return store.AwaitedTask{Status: domain.WorkerTaskStatusAssigned, Delivered: true}
+		}}
+		table.batch = func() ([]bool, error) { return nil, errors.New("answer lost") }
+		s := NewSender(writtenAnyway{table}, one, "engine", nil, func(string) {})
+		_, err := s.WorkerDispatch(t.Context(), run, job)
+		require.ErrorIs(t, err, errDuplicate)
+		require.NotErrorIs(t, err, ErrCallNotSent)
+		assert.Zero(t, table.withdrawn)
+	})
+}
+
+// writtenAnyway writes a row and reports that it did not.
+type writtenAnyway struct{ *taskTable }
+
+func (w writtenAnyway) CreateWorkerTask(ctx context.Context, task *domain.WorkerTask) error {
+	_ = w.taskTable.CreateWorkerTask(ctx, task)
+	return errDuplicate
 }

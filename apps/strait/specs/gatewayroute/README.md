@@ -17,7 +17,8 @@ the worker may lose its stream and connect to the other gateway, and any process
 6. A cancel reaches the gateway it is addressed to, unless that gateway died (`CancelIsTold`).
 7. A task does not stay open for ever once its run is past it, so it gives the worker's slot back
    (`SlotIsFreed`).
-8. Every move of the run is in the move table (`RunMovesLegal`).
+8. An engine spends an attempt only once a worker may have got its call (`OnlyASentCallIsSpent`).
+9. Every move of the run is in the move table (`RunMovesLegal`).
 
 "At most once" is for one attempt. A worker that was lost after the send may have done the work, so the
 attempt ends and the job's retry policy decides. The retry carries the same idempotency key.
@@ -33,7 +34,7 @@ The engine is `Sender` in `internal/workers`, the gateway is `delivery` there, a
 | `ClaimRun` | the executor's claim, which takes worker-mode runs of the queues in `SnapshotWorkerQueueAvailability` of `LiveWorkers` only |
 | `Route` | `sendTask` of `Sender`: the choice of `LiveWorkers`, `CreateWorkerTasks`, then the notification on `GatewayChannel` |
 | `NoWorker` | `ErrNoWorkerForQueue`: the executor requeues the run |
-| `Unreachable` | `maxReroutes` in `Send`, which returns `ErrWorkerGone` |
+| `Unreachable` | `maxReroutes` in `Send`, which returns `ErrCallNotSent`: the executor lets the run wait and keeps its attempt |
 | `Apply` | `answered` in `settle`, then the executor's move of the run and `CompleteWorkerTask` |
 | `Reroute` | `declined` in `settle` |
 | `Withdraw` | `settle`: `WithdrawWorkerTask` |
@@ -67,9 +68,10 @@ everystate -config GatewayRouteBrokenNoReconcile.cfg GatewayRoute.tla   # exit 1
 everystate -config GatewayRouteBrokenStaleGateway.cfg GatewayRoute.tla  # exit 13, EveryAttemptEnds
 everystate -config GatewayRouteBrokenNoHandover.cfg GatewayRoute.tla    # exit 13, EveryAttemptEnds
 everystate -config GatewayRouteBrokenNoSweep.cfg GatewayRoute.tla       # exit 13, SlotIsFreed
+everystate -config GatewayRouteBrokenSpendsUnsent.cfg GatewayRoute.tla  # exit 13, OnlyASentCallIsSpent
 ```
 
-The model has 3,183,244 distinct states. Each broken configuration removes one guard:
+The model has 2,333,049 distinct states. Each broken configuration removes one guard:
 
 - `GatewayRouteBroken.cfg` sends the rows a gateway reads without claiming them. Two passes send one
   task twice.
@@ -87,6 +89,8 @@ The model has 3,183,244 distinct states. Each broken configuration removes one g
   the worker's reconnect has already settled its tasks.
 - `GatewayRouteBrokenNoSweep.cfg` leaves the row of a dead engine whose run the reaper has moved. It
   counts as a taken slot of the worker for ever.
+- `GatewayRouteBrokenSpendsUnsent.cfg` ends the attempt of a call that every worker it was offered to refused.
+  Workers that are only busy then use up the attempts of a run within milliseconds.
 
 ## Bounds and limits
 

@@ -348,7 +348,7 @@ func TestSenderRoutesAcrossGateways(t *testing.T) {
 		assert.Equal(t, run.Attempt, g2.got()[0].Attempt)
 	})
 
-	t.Run("WRK-124 a call nobody takes ends the attempt after a fixed number of workers", func(t *testing.T) {
+	t.Run("WRK-124 a call nobody takes costs no attempt and is offered to a fixed number of workers", func(t *testing.T) {
 		r := newRouting(t)
 		for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
 			r.worker(id, "g1", 1)
@@ -356,8 +356,8 @@ func TestSenderRoutesAcrossGateways(t *testing.T) {
 		r.gateway("g1", &gateway{take: func(store.GatewayTask) bool { return false }})
 		run := r.run()
 		_, err := r.engine(r.q, r.q).WorkerDispatch(within(t), run, r.job)
-		require.ErrorIs(t, err, ErrWorkerGone)
-		require.NotErrorIs(t, err, ErrNoWorkerForQueue)
+		require.ErrorIs(t, err, ErrCallNotSent)
+		require.NotErrorIs(t, err, ErrWorkerGone)
 		assert.Len(t, r.tasks(run.ID), 1+maxReroutes)
 		assert.False(t, r.callRecorded(run.ID), "no worker got the call, so the run owes nothing for it")
 	})
@@ -368,7 +368,7 @@ func TestSenderRoutesAcrossGateways(t *testing.T) {
 		r.gateway("g1", &gateway{take: func(store.GatewayTask) bool { return false }})
 		run := r.run()
 		_, err := r.engine(r.q, r.q).WorkerDispatch(within(t), run, r.job)
-		require.ErrorIs(t, err, ErrNoWorkerForQueue)
+		require.ErrorIs(t, err, ErrCallNotSent)
 		assert.False(t, r.callRecorded(run.ID))
 	})
 

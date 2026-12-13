@@ -22,9 +22,13 @@ const (
 	closeTaskTimeout = 5 * time.Second
 )
 
-// ErrWorkerGone is returned when the worker that had the task will not answer, or when no gateway
-// took the task from any of the workers it was offered to.
+// ErrWorkerGone is returned when the worker that had the task will not answer.
 var ErrWorkerGone = errors.New("the worker is gone")
+
+// ErrCallNotSent is returned when the call reached no worker: each one it was offered to refused it, or
+// the database did not take its task. Nothing was done, so it costs no attempt, and asking again at once
+// would most likely end the same way.
+var ErrCallNotSent = errors.New("the call reached no worker")
 
 // ErrWorkerLost is ErrWorkerGone for a worker that was sent the task, so the call may have been made.
 var ErrWorkerLost = fmt.Errorf("%w with its task", ErrWorkerGone)
@@ -114,9 +118,10 @@ func (s *Sender) CompleteWorkerTask(ctx context.Context, result *workertask.Resu
 // same attempt. A task that was sent never is: the worker may have done the work, so whether it is
 // done again is for the job's retry policy to say.
 //
-// It returns ErrNoWorkerForQueue when no worker is left to offer the call to, with nothing sent,
-// ErrWorkerGone when the attempt is over (ErrWorkerLost once a worker was sent the task), and the error
-// of ctx when the caller stopped waiting.
+// It returns ErrNoWorkerForQueue when there is no worker to offer the call to, and ErrCallNotSent when
+// the call was refused by those it was offered to or the database failed before it was sent. Neither
+// costs an attempt. It returns ErrWorkerLost when the attempt is over, because a worker was sent the
+// task, and the error of ctx when the caller stopped waiting.
 func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*workertask.Result, error) {
 	run, job := call.Run, call.Job
 	scope, err := store.NewProjectScope(run.ProjectID)
@@ -133,14 +138,11 @@ func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*worke
 	for try := 0; ; try++ {
 		if try > maxReroutes {
 			withdrawCall(ctx, s.store, run)
-			return nil, fmt.Errorf("worker dispatch: %d workers did not take the task: %w", try, ErrWorkerGone)
+			return nil, fmt.Errorf("worker dispatch: %d workers did not take the task: %w", try, ErrCallNotSent)
 		}
 		choice, err := selector.Select(ctx, route, refused)
 		if err != nil {
-			if try > 0 {
-				withdrawCall(ctx, s.store, run)
-			}
-			return nil, err
+			return nil, s.notOffered(ctx, run, try, err)
 		}
 		task := &domain.WorkerTask{
 			ID:        uuid.Must(uuid.NewV7()).String(),
@@ -166,6 +168,17 @@ func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*worke
 	}
 }
 
+// notOffered ends a call that found no worker to offer it to, after others had refused it refusals times.
+func (s *Sender) notOffered(ctx context.Context, run *domain.JobRun, refusals int, err error) error {
+	if refusals > 0 {
+		withdrawCall(ctx, s.store, run)
+	}
+	if ctx.Err() != nil || (refusals == 0 && errors.Is(err, ErrNoWorkerForQueue)) {
+		return err
+	}
+	return fmt.Errorf("worker dispatch: %w: %w", ErrCallNotSent, err)
+}
+
 // nextSend is what follows one task.
 type nextSend int
 
@@ -184,11 +197,12 @@ func (s *Sender) sendTask(ctx context.Context, scope store.ProjectScope, run *do
 	seen, stop := s.waiter.watch(task.ID)
 	defer stop()
 	if err := s.recorder.record(ctx, task); err != nil {
-		if !errors.Is(err, domain.ErrRunCanceled) {
-			// The row may have been written before the statement failed.
-			s.stopTask(ctx, scope, run, task.ID)
+		err = fmt.Errorf("worker dispatch: record task: %w", err)
+		// The row may have been written before the statement failed, and claimed since.
+		if !errors.Is(err, domain.ErrRunCanceled) && !s.stopTask(ctx, scope, run, task.ID) && ctx.Err() == nil {
+			err = fmt.Errorf("%w: %w", ErrCallNotSent, err)
 		}
-		return nil, sendEnded, fmt.Errorf("worker dispatch: record task: %w", err)
+		return nil, sendEnded, err
 	}
 	s.notify(GatewayChannel(task.GatewayID))
 
@@ -247,14 +261,18 @@ func (s *Sender) closed(ctx context.Context, scope store.ProjectScope, taskID st
 }
 
 // stopTask closes a task nobody waits for any more and has the worker told, if it got the task. An
-// answer that comes later is refused.
-func (s *Sender) stopTask(ctx context.Context, scope store.ProjectScope, run *domain.JobRun, taskID string) {
+// answer that comes later is refused. It reports whether a worker may have got the call, which it may
+// have while the database cannot say.
+func (s *Sender) stopTask(ctx context.Context, scope store.ProjectScope, run *domain.JobRun, taskID string) (maybeSent bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTaskTimeout)
 	defer cancel()
-	canceled, err := s.store.CancelWorkerTask(ctx, scope, taskID)
-	if err != nil {
+	var canceled store.CanceledTask
+	if err := retryResultWrite(ctx, time.Now().Add(closeTaskTimeout), func(ctx context.Context) (err error) {
+		canceled, err = s.store.CancelWorkerTask(ctx, scope, taskID)
+		return err
+	}); err != nil {
 		slog.WarnContext(ctx, "worker dispatch: canceled task could not be closed", "task_id", taskID, "run_id", run.ID, fieldError, err)
-		return
+		return true
 	}
 	if canceled.GatewayID != "" {
 		s.notify(GatewayChannel(canceled.GatewayID))
@@ -262,6 +280,7 @@ func (s *Sender) stopTask(ctx context.Context, scope store.ProjectScope, run *do
 	if !canceled.Delivered {
 		withdrawCall(ctx, s.store, run)
 	}
+	return canceled.Delivered
 }
 
 // storedTaskResult is taskResult for an answer another process stored.

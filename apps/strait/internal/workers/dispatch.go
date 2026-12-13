@@ -371,7 +371,18 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
 		trace.TaskID = task.ID
 		trace.Result = "task_record_failed"
-		return nil, fmt.Errorf("worker dispatch: record task: %w", err)
+		err = fmt.Errorf("worker dispatch: record task: %w", err)
+		if errors.Is(err, domain.ErrRunCanceled) {
+			return nil, err
+		}
+		// The row may have been written before the statement failed. The run keeps its attempt, so a row
+		// that stays open would count for the next claim of it.
+		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.withdrawCall(ctx, run)
+		if ctx.Err() == nil {
+			err = fmt.Errorf("%w: %w", ErrCallNotSent, err)
+		}
+		return nil, err
 	}
 	trace.TaskID = task.ID
 

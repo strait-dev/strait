@@ -125,6 +125,39 @@ func TestLiveWorkersSelect(t *testing.T) {
 		require.ErrorIs(t, err, ErrNoWorkerForQueue, "a second release of one choice frees nothing")
 	})
 
+	t.Run("WRK-250 a slot held by a call of an earlier stream is not free", func(t *testing.T) {
+		t.Parallel()
+		busy, half := liveWorker("busy", 1, 0), liveWorker("half", 8, 1)
+		busy.SlotsCarried, half.SlotsCarried = 1, 6
+		fleet := &fakeLiveWorkers{workers: []store.RoutableWorker{busy, half}}
+		l := NewLiveWorkers(fleet, "engine")
+		available := l.SnapshotWorkerQueueAvailability()
+		assert.Equal(t, 1, available.SlotsAvailable)
+		choice, err := l.Select(ctx, testRoute, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "half", choice.WorkerID)
+		_, err = l.Select(ctx, testRoute, nil)
+		require.ErrorIs(t, err, ErrNoWorkerForQueue)
+	})
+
+	t.Run("WRK-250 a confirmation sees that a worker came back busy", func(t *testing.T) {
+		t.Parallel()
+		fleet := &fakeLiveWorkers{workers: []store.RoutableWorker{liveWorker("back", 2, 0), liveWorker("idle", 1, 0)}}
+		l := NewLiveWorkers(fleet, "engine")
+		require.Equal(t, 3, l.SnapshotWorkerQueueAvailability().SlotsAvailable)
+		back := liveWorker("back", 2, 0)
+		back.SlotsCarried = 1
+		fleet.set(back, liveWorker("idle", 1, 0))
+		l.Forget()
+		first, err := l.Select(ctx, testRoute, nil)
+		require.NoError(t, err)
+		second, err := l.Select(ctx, testRoute, nil)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"back", "idle"}, []string{first.WorkerID, second.WorkerID})
+		_, err = l.Select(ctx, testRoute, nil)
+		require.ErrorIs(t, err, ErrNoWorkerForQueue)
+	})
+
 	t.Run("WRK-125 equally loaded workers share the tasks", func(t *testing.T) {
 		t.Parallel()
 		l := NewLiveWorkers(&fakeLiveWorkers{workers: []store.RoutableWorker{

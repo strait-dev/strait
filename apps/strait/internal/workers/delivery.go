@@ -326,14 +326,14 @@ func (s *workerService) settleEarlierTasks(ctx context.Context, w *ConnectedWork
 		s.delivery.claiming.RLock()
 		defer s.delivery.claiming.RUnlock()
 	}
-	keep := s.registry.tasksOf(w)
-	for _, t := range reported {
-		keep = append(keep, t.GetAssignmentId())
+	ids := make([]string, len(reported))
+	for i, t := range reported {
+		ids[i] = t.GetAssignmentId()
 	}
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
 	engines, open, err := s.queries.TakeOverWorkerTasks(ctx, store.WorkerHandover{
-		WorkerID: w.WorkerID, ProjectID: w.ProjectID, GatewayID: s.gatewayID(), Keep: keep,
+		WorkerID: w.WorkerID, ProjectID: w.ProjectID, GatewayID: s.gatewayID(), Reported: ids, Handed: s.registry.tasksOf(w),
 	})
 	if err != nil {
 		return err

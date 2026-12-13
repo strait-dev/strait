@@ -50,7 +50,10 @@ type streamLiveness struct {
 	storedHeartbeat int64
 	storedSeenAt    time.Time
 	storedStatus    string
-	renewedAt       time.Time
+	// storedCarried is what the row says of the slots of earlier calls. Register sets it, because the
+	// registration writes the row.
+	storedCarried int32
+	renewedAt     time.Time
 }
 
 // newStreamLiveness starts from what registration records itself: the worker
@@ -196,6 +199,7 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 			Status:         d.worker.Status,
 			LeaseExpiresAt: time.Unix(0, d.heartbeat).Add(l.lease),
 			Seen:           d.seen,
+			SlotsCarried:   int(d.worker.carried),
 		}
 	}
 
@@ -219,7 +223,7 @@ func (l *workerLiveness) dueRows(workers []ConnectedWorker, now time.Time) []liv
 		w := &workers[i]
 		heartbeat := w.live.heartbeatAt.Load()
 		seen := now.Sub(w.live.storedSeenAt) >= l.seenEvery
-		if heartbeat == w.live.storedHeartbeat && !seen && w.Status == w.live.storedStatus {
+		if heartbeat == w.live.storedHeartbeat && !seen && w.Status == w.live.storedStatus && w.carried == w.live.storedCarried {
 			continue
 		}
 		due = append(due, livenessWrite{worker: *w, heartbeat: heartbeat, seen: seen})
@@ -266,6 +270,7 @@ func (l *workerLiveness) markStored(ctx context.Context, due []livenessWrite, wr
 		}
 		d.worker.live.storedHeartbeat = d.heartbeat
 		d.worker.live.storedStatus = d.worker.Status
+		d.worker.live.storedCarried = d.worker.carried
 		if d.seen {
 			d.worker.live.storedSeenAt = now
 		}
@@ -377,6 +382,7 @@ func workerRow(w ConnectedWorker, gatewayID string) *domain.Worker {
 		Queues:          slices.Clone(w.Queues),
 		JobSlugs:        slices.Clone(w.JobSlugs),
 		SlotsTotal:      int(w.SlotsTotal),
+		SlotsCarried:    int(w.carried),
 		Status:          domain.WorkerStatus(w.Status),
 		GatewayID:       gatewayID,
 	}

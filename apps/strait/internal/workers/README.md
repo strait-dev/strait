@@ -18,7 +18,7 @@ A `gateway` has no executor: engines own the runs and send through it.
   `ErrNoWorkerForJob`, which says that the queue has workers but none that runs the job.
 - `Sender`: the same for workers of other processes. `Send` writes a task row, tells the gateway of
   the worker and waits for the answer in the row; `Run` watches every row it waits for.
-  `ErrWorkerGone` ends the attempt, and `ErrWorkerLost` is the same for a worker that was sent the call.
+  `ErrWorkerLost` ends the attempt: a worker was sent the call. `ErrCallNotSent` costs none: no worker got it.
   See [sending a task to another process](#sending-a-task-to-another-process).
 - `WithGateway`: the option that makes a `Server` deliver the tasks engines address to it.
   `NewGatewayID` names it, anew in every process.
@@ -93,7 +93,8 @@ memory. It writes no `gateway_id`, so no other process sends to its workers: sev
 load balancer each run the jobs of the workers connected to them.
 
 **Columns of `workers`.** The registration writes `queues`, `job_slugs` (empty: every job) and
-`slots_total`. `gateway_id` is the gateway that delivers for the worker, null when none does. A gateway
+`slots_total`. `slots_carried` is how many slots calls of earlier streams hold; the registration and the
+liveness flush write it, and engines offer no call for these slots. `gateway_id` is the gateway that delivers for the worker, null when none does. A gateway
 writes it when it registers a worker, and clears it on a disconnect only while it still holds its own name.
 
 **Columns of `worker_tasks`.**
@@ -154,8 +155,11 @@ future and its status is not `offline`. The engine acts on what it reads:
 | claimed | lease ended | closes the row and ends the attempt with `ErrWorkerLost` |
 | closed with no answer | any | ends the attempt with `ErrWorkerLost` |
 
-An attempt is offered to at most four workers (`maxReroutes`), then ends with `ErrWorkerGone`. With no
-worker left to offer it to, the run goes back to the queue and no attempt is spent. A gateway's own
+An attempt is offered to at most four workers (`maxReroutes`). When all refused it, when none is left to
+offer it to after a refusal, or when the database did not take the task, `Send` returns `ErrCallNotSent`: the
+run waits one second out of the queue and spends no attempt. When there was no worker at all it goes back to
+the queue at once, so that a worker that connects gets it without a wait. When the database does not even say
+whether the task was sent, the attempt is spent, because a worker may have the call. A gateway's own
 recovery (the disconnect requeue, the stale sweep) leaves rows with an `engine_id` alone, unless the
 attempt of the row has had no heartbeat for a lease and a half: then its engine is dead. The row of an
 attempt that is over is closed too, so that it does not hold a slot of its worker for ever.
@@ -164,7 +168,9 @@ attempt that is over is closed too, so that it does not hold a slot of its worke
 more than its slots however many engines choose it. A task takes a
 slot when it is queued on the stream and gives it back when the worker answers it or is told to stop.
 The slots a worker says are taken when it connects, without those of tasks it reports, come back with the
-answers to calls the gateway does not know.
+answers to calls the gateway does not know. They are in `slots_carried` until then. A reported task that is
+still open counts as an open task instead: the take-over of the tasks takes it out of `slots_carried` in the
+same statement, so an engine never counts it twice.
 
 ### The choice of a worker
 
@@ -172,13 +178,13 @@ A run goes to the worker of its project, environment, queue and job with the mos
 equals. An engine knows its own open tasks at every moment and those of other engines from the database, where
 they cost a count for each worker. So `LiveWorkers` keeps the fleet in memory and reads two things:
 
-- **The whole fleet**, with the open tasks of other engines (`ListRoutableWorkers`), when an engine polls or
+- **The whole fleet**, with the open tasks of other engines and the carried slots (`ListRoutableWorkers`), when an engine polls or
   routes and the last reading is older than 100 us for each worker in it: at least 200 ms, 1 s for 10,000
   workers, at most 5 s. The share of the database it takes is small and does not grow with the fleet until the 5 s
   are reached, at 50,000 workers. This is per engine.
 - **The rows of the chosen workers** (`ConfirmWorkerChoices`), when what is known of them is older than 200 ms.
   One statement confirms the runs that are routed together, by key, so a batch costs what its runs cost. A
-  choice is dropped when the worker has left, drains, moved out of the route or got more tasks from another engine.
+  choice is dropped when the worker has left, drains, moved out of the route or lost more slots to others.
 
 What follows from it:
 

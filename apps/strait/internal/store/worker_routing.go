@@ -125,7 +125,9 @@ type RoutableWorker struct {
 	// JobSlugs are the jobs the worker said it runs, empty for every job.
 	JobSlugs   []string
 	SlotsTotal int
-	// OpenTasks counts the tasks it has not answered, without those the asking engine sent.
+	// SlotsCarried are the slots taken by calls of earlier streams that are no open task.
+	SlotsCarried int
+	// OpenTasks counts the tasks of other engines than the asking one that it has not answered.
 	OpenTasks int
 }
 
@@ -140,15 +142,19 @@ const (
 	// routableWorker is true for a worker another process can send a task to: a gateway delivers for
 	// it and renews its lease.
 	routableWorker = `w.status = 'active' AND w.gateway_id IS NOT NULL AND w.stream_lease_expires_at > now()`
-	// othersOpenTask is true for a task that holds a slot of its worker and that the engine called $1
-	// did not send.
-	othersOpenTask = `t.status IN ('assigned', 'accepted') AND t.engine_id IS DISTINCT FROM $1::text`
+	// othersOpenTask is true for a task that holds a slot of its worker and that another engine than
+	// the one called $1 sent. A task without an engine is none: it came over a stream the worker had to
+	// an all process before, so while the worker still has it, its slot is one of slots_carried.
+	othersOpenTask = `t.status IN ('assigned', 'accepted') AND t.engine_id <> $1::text`
 	// routableWorkerColumns are the fields of RoutableWorker but the last.
-	routableWorkerColumns = `w.id, w.project_id::text, COALESCE(w.environment_id::text, ''), w.gateway_id, w.queues, w.job_slugs, w.slots_total`
+	routableWorkerColumns = `w.id, w.project_id::text, COALESCE(w.environment_id::text, ''), w.gateway_id, w.queues, w.job_slugs, w.slots_total, w.slots_carried`
 )
 
+// Taken is how many slots are taken as far as the database says, without those of the asking engine.
+func (w *RoutableWorker) Taken() int { return w.OpenTasks + w.SlotsCarried }
+
 func (w *RoutableWorker) scan() []any {
-	return []any{&w.WorkerID, &w.ProjectID, &w.EnvironmentID, &w.GatewayID, &w.Queues, &w.JobSlugs, &w.SlotsTotal, &w.OpenTasks}
+	return []any{&w.WorkerID, &w.ProjectID, &w.EnvironmentID, &w.GatewayID, &w.Queues, &w.JobSlugs, &w.SlotsTotal, &w.SlotsCarried, &w.OpenTasks}
 }
 
 // ListRoutableWorkers returns every worker an engine in another process can send a task to, of all
@@ -168,7 +174,7 @@ func (q *Queries) ListRoutableWorkers(ctx context.Context, system SystemScope, e
 	rows, err := q.db.Query(ctx, `
 		SELECT `+routableWorkerColumns+`, 0::bigint FROM workers w WHERE `+routableWorker+`
 		UNION ALL
-		SELECT t.worker_id, t.project_id::text, '', '', NULL, '{}', 0, count(*)
+		SELECT t.worker_id, t.project_id::text, '', '', NULL, '{}', 0, 0, count(*)
 		FROM worker_tasks t WHERE `+othersOpenTask+` GROUP BY t.worker_id, t.project_id`, engineID)
 	if err != nil {
 		return nil, fmt.Errorf("list routable workers: %w", err)
@@ -371,6 +377,9 @@ func (q *Queries) CloseLostWorkerTask(ctx context.Context, scope ProjectScope, t
 
 // CanceledTask is what CancelWorkerTask did.
 type CanceledTask struct {
+	// Closed is true when it closed the task. One it did not close has an answer, was closed by another
+	// process, or was never written.
+	Closed bool
 	// Delivered is true when a gateway had claimed the task, so the worker may be running it.
 	Delivered bool
 	// GatewayID is the gateway that has to tell the worker. It is empty when nobody has to.
@@ -398,10 +407,11 @@ func (q *Queries) CancelWorkerTask(ctx context.Context, scope ProjectScope, task
 			WHERE t.id = $1 AND t.project_id = $2 AND t.status IN ('assigned', 'accepted')
 			RETURNING t.delivered_at IS NOT NULL AS delivered, t.gateway_id
 		)
-		SELECT COALESCE((SELECT delivered FROM closed), t.delivered_at IS NOT NULL AND t.declined_at IS NULL),
+		SELECT EXISTS (SELECT 1 FROM closed),
+		       COALESCE((SELECT delivered FROM closed), t.delivered_at IS NOT NULL AND t.declined_at IS NULL),
 		       COALESCE((SELECT gateway_id FROM closed WHERE delivered), '')
 		FROM worker_tasks t WHERE t.id = $1 AND t.project_id = $2`,
-		taskID, projectID).Scan(&canceled.Delivered, &canceled.GatewayID)
+		taskID, projectID).Scan(&canceled.Closed, &canceled.Delivered, &canceled.GatewayID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CanceledTask{}, nil
 	}

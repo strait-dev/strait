@@ -80,7 +80,7 @@ A `failed` or `dead_letter` run has a `failure_reason`. No other run has one.
 |---|---|
 | `job_error` | Your endpoint or worker failed: a `5xx`, `408`, `425`, or `429` answer, an attempt that ran out of time, or a reported failure. |
 | `non_retryable` | Another attempt cannot help: a `3xx` or other `4xx` answer, a target address that is not allowed, or a [worker output that Strait refuses](/reference/worker-protocol#outputs). Strait does not retry it. |
-| `unreachable` | The endpoint could not be reached, or no worker was available. |
+| `unreachable` | The endpoint could not be reached. |
 | `crash` | The attempt stopped without an answer, for example because a worker lost its heartbeat or reported the task as `abandoned` when it reconnected. |
 | `system_error` | Strait could not run the attempt. |
 | `code_changed` | The code a waiting run would resume has changed. |

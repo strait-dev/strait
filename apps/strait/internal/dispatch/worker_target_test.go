@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,6 +75,15 @@ func TestWorkerTarget(t *testing.T) {
 		_, err = Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrWorkerGone}}), nil, testOptions())
 		require.NotErrorIs(t, err, ErrWorkerLost)
 		require.ErrorIs(t, err, ErrTargetUnreachable)
+	})
+
+	t.Run("WRK-251 a call that reached no worker was not sent and is not an unreachable target", func(t *testing.T) {
+		t.Parallel()
+		refused := fmt.Errorf("%w: %w", workers.ErrCallNotSent, workers.ErrNoWorkerForQueue)
+		result, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{refused}}), nil, testOptions())
+		require.ErrorIs(t, err, ErrCallNotSent, "WRK-251")
+		require.NotErrorIs(t, err, ErrTargetUnreachable)
+		assert.True(t, result.NotSent)
 	})
 
 	t.Run("WRK-063 no worker for the job is a missing worker of its own kind", func(t *testing.T) {

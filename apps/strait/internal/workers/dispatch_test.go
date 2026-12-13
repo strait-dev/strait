@@ -858,6 +858,7 @@ func TestWorkerDispatch_RestoresSlotOnCreateWorkerTaskError(t *testing.T) {
 	)
 
 	require.ErrorContains(t, err, "worker dispatch: record task")
+	require.ErrorIs(t, err, ErrCallNotSent, "WRK-251: nothing is sent before the row is written, so no attempt is spent")
 	require.Empty(t, sendCh)
 	require.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
 }

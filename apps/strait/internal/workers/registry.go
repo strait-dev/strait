@@ -80,7 +80,8 @@ type ConnectedWorker struct {
 	// tasks maps each open task that holds a slot of this stream to its run.
 	tasks map[string]string
 	// carried is how many slots the worker said were taken when it registered, without those of
-	// tasks. Their calls came over an earlier stream, so only their answers give them back.
+	// tasks. Their calls came over an earlier stream, so only their answers give them back. The row of
+	// the worker holds the number too, or engines would offer it calls for these slots.
 	carried int32
 	// canceled are tasks whose slot a cancel gave back while carried was not zero, so that a late
 	// answer to one is not taken for the end of a carried call.
@@ -194,6 +195,7 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	}
 	w.tasks, w.canceled = map[string]string{}, map[string]struct{}{}
 	w.carried = max(w.SlotsTotal-w.SlotsAvailable, 0)
+	w.live.storedCarried = w.carried
 	w.regToken = r.nextToken.Add(1)
 	r.addLocked(key, w)
 	return nil

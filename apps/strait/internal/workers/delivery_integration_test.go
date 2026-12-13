@@ -305,6 +305,15 @@ func idsOf(tasks []*domain.WorkerTask) []string {
 	return ids
 }
 
+// carriedSlots is what an engine reads of the slots that calls of earlier streams hold.
+func (r *routing) carriedSlots(workerID string) int {
+	r.t.Helper()
+	var carried int
+	require.NoError(r.t, r.env.DB.Pool.QueryRow(context.Background(), `SELECT slots_carried FROM workers WHERE id = $1 AND project_id = $2`,
+		workerID, r.projectID).Scan(&carried))
+	return carried
+}
+
 type workerRowState struct {
 	GatewayID, Status string
 	Leased            bool
@@ -681,6 +690,47 @@ func TestGatewayReconnect(t *testing.T) {
 		result, err := r.engine(r.q, r.q).WorkerDispatch(within(t), r.run(), r.job)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"by":"w1"}`, string(result.Output))
+	})
+
+	t.Run("WRK-250 busy workers that moved to another gateway are not offered a call", func(t *testing.T) {
+		r := newDeliveryRouting(t)
+		g := r.liveGateway("g2")
+		busy := make([]*fakeWorker, 5)
+		for i := range busy {
+			busy[i] = g.connect(fmt.Sprintf("busy-%d", i), workerOptions{slots: 1, used: 1, work: neverAnswers})
+		}
+		live := NewLiveWorkers(r.q, "engine")
+		assert.Zero(t, live.SnapshotWorkerQueueAvailability().SlotsAvailable)
+		engine, run := r.engine(r.q, r.q), r.run()
+		_, err := engine.WorkerDispatch(within(t), run, r.job)
+		require.ErrorIs(t, err, ErrNoWorkerForQueue)
+		assert.Empty(t, r.tasks(run.ID), "no worker is asked for a slot it does not have")
+
+		// The call of the earlier stream ends, and the next flush tells the engines.
+		busy[0].sendResult(&workerv1.TaskResult{RunId: uuid.NewString(), AssignmentId: uuid.NewString(), Attempt: 1, Status: workertask.StatusSuccess})
+		require.Eventually(t, func() bool { return r.carriedSlots("busy-0") == 0 }, 10*time.Second, 5*time.Millisecond)
+		require.Eventually(t, func() bool { return live.SnapshotWorkerQueueAvailability().SlotsAvailable == 1 }, 5*time.Second, 5*time.Millisecond)
+	})
+
+	t.Run("WRK-250 a call that is still an open task takes one slot and not two", func(t *testing.T) {
+		r := newDeliveryRouting(t)
+		g1, g2 := r.liveGateway("g1"), r.liveGateway("g2")
+		first := g1.connect("w1", workerOptions{slots: 4, work: neverAnswers})
+		r.addressed(1, "w1", "g1", "e")
+		r.notify(GatewayChannel("g1"))
+		sent := first.waitFor(1)[0]
+		// Two slots are taken: one by the task, one by a call nobody knows of.
+		second := g2.connect("w1", workerOptions{slots: 4, used: 2, work: neverAnswers, inFlight: []*workerv1.InFlightTask{
+			{RunId: sent.GetRunId(), AssignmentId: sent.GetAssignmentId(), Attempt: sent.GetAttempt(), Status: "running"},
+		}})
+		assert.Equal(t, 1, r.carriedSlots("w1"))
+		free := func(engineID string) int {
+			return NewLiveWorkers(r.q, engineID).SnapshotWorkerQueueAvailability().SlotsAvailable
+		}
+		assert.Equal(t, 2, free("other"))
+		second.answer(sent)
+		require.Eventually(t, func() bool { return free("other") == 3 }, 10*time.Second, 5*time.Millisecond)
+		assert.Equal(t, 1, r.carriedSlots("w1"))
 	})
 
 	t.Run("WRK-125 an engine ends the attempt of a worker that left with its task", func(t *testing.T) {

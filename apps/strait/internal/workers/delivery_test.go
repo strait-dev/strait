@@ -197,6 +197,26 @@ func TestDeliveryFailures(t *testing.T) {
 	})
 }
 
+func TestLivenessWritesCarriedSlots(t *testing.T) {
+	t.Parallel()
+	t.Run("WRK-250 a flush writes the slots that earlier calls gave back, once", func(t *testing.T) {
+		t.Parallel()
+		registry, now := NewConnectionRegistry(), time.Now()
+		connectTasks(t, registry, 3, 1, 1)
+		st := &recordingLivenessStore{}
+		l := newWorkerLiveness(registry, st, nil, time.Minute, time.Hour)
+		flush := func() { l.flushRows(t.Context(), registry.Snapshot(), now) }
+		assert.Equal(t, 2, workerRow(registry.Snapshot()[0], "g").SlotsCarried, "the registration writes them itself")
+		flush()
+		require.Empty(t, st.calls())
+		registry.answered(taskProject, "w1", "earlier")
+		flush()
+		flush()
+		require.Len(t, st.calls(), 1)
+		assert.Equal(t, 1, st.calls()[0][0].SlotsCarried)
+	})
+}
+
 func TestLivenessClosesMovedWorkers(t *testing.T) {
 	t.Parallel()
 	t.Run("WRK-117 a flush that finds the worker at another gateway closes its stream here", func(t *testing.T) {

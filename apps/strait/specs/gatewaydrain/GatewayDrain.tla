@@ -152,7 +152,9 @@ EndAttempt ==
        THEN run' = "queued" /\ attempt' = attempt + 1
        ELSE run' = "failed" /\ attempt' = attempt
 
-\* Nobody took the task from any route of the attempt: the attempt ends.
+\* Nobody took the task from any route of the attempt. The code gives the run back
+\* to the queue and keeps the attempt. The model counts it as wasted, so that a
+\* drain which uses up the offers of a run is still found.
 Unreachable ==
     /\ run = "running" /\ cur = 0 /\ seen \in Gateways /\ routes = MaxRoutes
     /\ EndAttempt

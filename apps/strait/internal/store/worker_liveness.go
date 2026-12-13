@@ -20,6 +20,8 @@ type WorkerLiveness struct {
 	LeaseExpiresAt time.Time
 	// Seen also refreshes last_seen_at.
 	Seen bool
+	// SlotsCarried is what domain.Worker says.
+	SlotsCarried int
 }
 
 // The rows that were written and the rows that exist are grouped, not joined: PostgreSQL expects one
@@ -27,14 +29,15 @@ type WorkerLiveness struct {
 // compared 25 million pairs and took seconds.
 const flushWorkerLivenessSQL = `
 		WITH live AS MATERIALIZED (
-			SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[])
-				AS u(id, project_id, status, lease_expires_at, seen)
+			SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[], $7::int[])
+				AS u(id, project_id, status, lease_expires_at, seen, slots_carried)
 		),
 		written AS (
 			UPDATE workers w SET
 				stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, u.lease_expires_at),
 				last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
-				status = u.status
+				status = u.status,
+				slots_carried = u.slots_carried
 			FROM live u
 			WHERE w.project_id = u.project_id AND w.id = u.id AND w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '')
 			RETURNING w.id, w.project_id
@@ -66,13 +69,13 @@ func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, wor
 	projectIDs := make([]string, len(workers))
 	statuses := make([]string, len(workers))
 	leases := make([]time.Time, len(workers))
-	seen := make([]bool, len(workers))
+	seen, carried := make([]bool, len(workers)), make([]int, len(workers))
 	for i, w := range workers {
 		ids[i], projectIDs[i], statuses[i] = w.WorkerID, w.ProjectID, w.Status
-		leases[i], seen[i] = w.LeaseExpiresAt, w.Seen
+		leases[i], seen[i], carried[i] = w.LeaseExpiresAt, w.Seen, w.SlotsCarried
 	}
 
-	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID)
+	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID, carried)
 	if err != nil {
 		return nil, nil, fmt.Errorf("flush worker liveness: %w", err)
 	}

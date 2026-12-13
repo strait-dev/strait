@@ -23,7 +23,7 @@ CONSTANTS
     Guards          \* the protections of the code that are switched on
 
 ASSUME Guards \subseteq {"claim", "owner", "lease", "poll", "reconcile", "currentAttempt",
-                    "handover", "sweepEnded"}
+                    "handover", "sweepEnded", "keepAttempt"}
 
 NoGateway == "none"
 
@@ -120,10 +120,13 @@ EndAttempt ==
        THEN run' = "queued" /\ attempt' = attempt + 1
        ELSE run' = "failed" /\ attempt' = attempt
 
-\* Every route of the attempt was refused: the attempt ends unreachable.
+\* Every route of the attempt was refused, so no worker got the call: the run goes
+\* back to the queue and keeps its attempt. The count of routes stays here too.
 Unreachable ==
     /\ run = "running" /\ owned /\ cur = 0 /\ routes = MaxRoutes /\ lease
-    /\ EndAttempt
+    /\ IF "keepAttempt" \in Guards
+       THEN run' = "queued" /\ owned' = FALSE /\ UNCHANGED <<attempt, cur, routes>>
+       ELSE EndAttempt
     /\ UNCHANGED <<tasks, gatewayVars, workerVars, history, faults>>
 
 Waiting == owned /\ cur # 0
@@ -410,6 +413,12 @@ TakenBackIsNeverSent ==
 ResultAppliedOnce == applied <= 1
 
 ResultIsOfTheAttempt == ~oldApplied
+
+\* An engine spends an attempt only once a worker may have got its call. A sweep
+\* that takes over from a dead engine spends it either way.
+OnlyASentCallIsSpent ==
+    [][(owned /\ (attempt' # attempt \/ (run' # run /\ run' = "failed"))) =>
+       (cur # 0 /\ tasks[cur].st = "lost")]_vars
 
 RunMovesLegal == [][RunStep(run, run')]_run
 

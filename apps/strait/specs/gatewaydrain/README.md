@@ -80,7 +80,7 @@ The drain is `drain` in `internal/workers/drain.go`. It calls `takeOutOfService`
 | `ClaimRun`, `ReadWorkers`, `ReadExpires` | the executor's claim and the choice in `Sender`, both from the cached read of `LiveWorkers`, which skips a worker that is not active |
 | `Route` | `Sender`: `CreateWorkerTasks` |
 | `NoWorker` | `ErrNoWorkerForQueue`: the executor requeues the run |
-| `Unreachable` | `maxReroutes` in `Sender`, which returns `ErrWorkerGone` |
+| `Unreachable` | `maxReroutes` in `Sender`, which returns `ErrCallNotSent`. The code keeps the attempt and the run waits a second; the model counts the attempt as spent, so a drain that uses up the offers of a run is still found |
 | `Apply`, `Reroute`, `EndLost`, `Withdraw`, `GiveUp` | the cases of `settle` in `Sender` |
 | `Cancel` | `stopTask`: `CancelWorkerTask` |
 | `Claim` | `ClaimGatewayTasks` in `deliver`, the pass of the gateway's delivery loop. From the flag on the pass is `passInDrain`, which claims nothing |

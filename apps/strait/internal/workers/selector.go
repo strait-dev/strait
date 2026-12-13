@@ -73,8 +73,8 @@ type liveWorkerStore interface {
 var _ liveWorkerStore = (*store.Queries)(nil)
 
 // LiveWorkers selects among the workers of every gateway, as their rows in the database describe
-// them. The load of a worker is the open tasks other processes gave it, as of the last reading,
-// and the ones this engine gave it, as of now.
+// them. The load of a worker is the open tasks other processes gave it and the slots that calls of its
+// earlier streams hold, as of the last reading, and the tasks this engine gave it, as of now.
 //
 // The engine keeps the whole fleet in memory. Reading it costs the database the more the more workers
 // there are, so it is read at a bounded rate (fleetReadPerWorker) and not for each batch of runs. The
@@ -114,7 +114,7 @@ type fleetWorker struct {
 	sent int
 }
 
-func (w *fleetWorker) free() int { return w.row.SlotsTotal - w.row.OpenTasks - w.sent }
+func (w *fleetWorker) free() int { return w.row.SlotsTotal - w.row.Taken() - w.sent }
 
 // serves looks at the row, because the worker may have connected for another environment or queue since
 // the fleet was sorted by route.
@@ -230,9 +230,10 @@ func (s *search) among(workers []*fleetWorker, route Route, refused map[string]b
 
 // pickedWorker is a worker that holds a slot for a task, with what was known when it was picked.
 type pickedWorker struct {
-	worker     *fleetWorker
-	gatewayID  string
-	othersOpen int
+	worker    *fleetWorker
+	gatewayID string
+	// taken is how many of its slots others had.
+	taken int
 	// trusted is true for a worker whose row was read just now.
 	trusted bool
 }
@@ -255,7 +256,7 @@ func (l *LiveWorkers) pick(ctx context.Context, route Route, refused map[string]
 	}
 	if w := found.best; w != nil {
 		w.sent++
-		return pickedWorker{worker: w, gatewayID: w.row.GatewayID, othersOpen: w.row.OpenTasks, trusted: l.trusts(w.readAt)}, nil
+		return pickedWorker{worker: w, gatewayID: w.row.GatewayID, taken: w.row.Taken(), trusted: l.trusts(w.readAt)}, nil
 	}
 	if l.readAt.Before(began) && !l.trusts(l.readAt) {
 		return pickedWorker{}, nil
@@ -289,7 +290,7 @@ func (l *LiveWorkers) settle(ctx context.Context, route Route, p pickedWorker, a
 }
 
 // confirm reads the row of a picked worker again. It returns its gateway and whether it still gets the
-// task: it serves the route and has no more tasks of other engines than it was picked with. With anyFree
+// task: it serves the route and others have no more of its slots than when it was picked. With anyFree
 // one free slot is enough.
 func (l *LiveWorkers) confirm(ctx context.Context, route Route, p pickedWorker, anyFree bool) (gatewayID string, ok bool, err error) {
 	w := p.worker
@@ -311,7 +312,7 @@ func (l *LiveWorkers) confirm(ctx context.Context, route Route, p pickedWorker, 
 		return "", false, nil
 	}
 	// The slot of this task is in w.sent already.
-	return now.GatewayID, w.free() >= 0 && (anyFree || now.OpenTasks <= p.othersOpen), nil
+	return now.GatewayID, w.free() >= 0 && (anyFree || now.Taken() <= p.taken), nil
 }
 
 func (l *LiveWorkers) release(w *fleetWorker) {

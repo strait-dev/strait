@@ -1638,6 +1638,8 @@ type Worker struct {
 	Queues     []string `json:"-"`
 	JobSlugs   []string `json:"-"`
 	SlotsTotal int      `json:"-"`
+	// SlotsCarried is how many of the slots calls of earlier streams hold that no open task accounts for.
+	SlotsCarried int `json:"-"`
 	// GatewayID is the gateway that delivers the tasks of other processes to the worker, "" for none.
 	GatewayID string `json:"-"`
 	// StreamLeaseExpiresAt is when the lease of the worker's stream ends. RegisterWorker keeps the

@@ -52,6 +52,7 @@ func TestRoutableWorkers(t *testing.T) {
 	worker("no-lease", project, "stream_lease_expires_at = NULL")
 	worker("no-gateway", project, "gateway_id = NULL")
 	worker("plain", elsewhere, "")
+	worker("carrying", project, "slots_carried = 3")
 	open := func(workerID, projectID, engine, status string) {
 		t.Helper()
 		_, err := testDB.Pool.Exec(ctx, `INSERT INTO worker_tasks (worker_id, run_id, project_id, status, engine_id) VALUES ($1, $2, $3, $4, NULLIF($5, ''))`,
@@ -63,11 +64,15 @@ func TestRoutableWorkers(t *testing.T) {
 	open("plain", project, "me", "accepted")
 	open("plain", project, "other", "completed")
 	open("offline", project, "other", "assigned")
+	open("carrying", project, "", "accepted")
 
 	plain := store.RoutableWorker{
-		WorkerID: "plain", ProjectID: project, GatewayID: "gw", Queues: []string{"default", "mail"}, JobSlugs: []string{}, SlotsTotal: 4, OpenTasks: 2,
+		WorkerID: "plain", ProjectID: project, GatewayID: "gw", Queues: []string{"default", "mail"}, JobSlugs: []string{}, SlotsTotal: 4, OpenTasks: 1,
 	}
-	picky, inDev, other := plain, plain, plain
+	picky, inDev, other, carrying := plain, plain, plain, plain
+	// A task no engine waits for came over a stream the worker had before this gateway's, so its slot is
+	// one of the carried ones.
+	carrying.WorkerID, carrying.SlotsCarried, carrying.OpenTasks = "carrying", 3, 0
 	picky.WorkerID, picky.JobSlugs, picky.OpenTasks = "picky", []string{"resize"}, 0
 	inDev.WorkerID, inDev.EnvironmentID, inDev.OpenTasks = "in-dev", dev, 0
 	other.ProjectID, other.OpenTasks = elsewhere, 0
@@ -75,7 +80,7 @@ func TestRoutableWorkers(t *testing.T) {
 	t.Run("WRK-125 the fleet is the workers a gateway delivers to with the tasks of other engines", func(t *testing.T) {
 		found, err := q.ListRoutableWorkers(ctx, routingScope, "me")
 		require.NoError(t, err)
-		assert.ElementsMatch(t, []store.RoutableWorker{plain, picky, inDev, other}, found)
+		assert.ElementsMatch(t, []store.RoutableWorker{plain, picky, inDev, other, carrying}, found)
 	})
 
 	t.Run("WRK-125 a choice is confirmed in its own project, environment and queue only", func(t *testing.T) {
@@ -99,10 +104,11 @@ func TestRoutableWorkers(t *testing.T) {
 			choice(project, "", "default", "no-lease"),
 			choice(project, "", "default", "no-gateway"),
 			choice(project, "", "default", "never-seen"),
+			choice(project, "", "default", "carrying"),
 		}
 		confirmed, err := q.ConfirmWorkerChoices(ctx, routingScope, "me", asked)
 		require.NoError(t, err)
-		want := []*store.RoutableWorker{nil, &plain, &plain, &plain, &other, &picky, &inDev, nil, nil, nil, nil, nil, nil, nil, nil, nil}
+		want := []*store.RoutableWorker{nil, &plain, &plain, &plain, &other, &picky, &inDev, nil, nil, nil, nil, nil, nil, nil, nil, nil, &carrying}
 		assert.Equal(t, want, confirmed)
 	})
 

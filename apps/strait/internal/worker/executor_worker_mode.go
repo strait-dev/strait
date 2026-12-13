@@ -13,6 +13,10 @@ import (
 // do not run its job. It would be claimed again at once otherwise, and refused again.
 const noWorkerForJobWait = 2 * time.Second
 
+// callNotSentWait is how long a run stays out of the queue when its call reached no worker. Those that
+// refused it are full or leaving, which the engine may read wrong again a moment later.
+const callNotSentWait = time.Second
+
 // executeWorkerMode dispatches a run to a connected gRPC worker. It mirrors
 // the HTTP dispatch flow for cost recording, status transitions, and retry logic.
 //
@@ -93,6 +97,13 @@ func (e *Executor) handleWorkerDispatchError(
 	policy executionPolicy,
 	err error,
 ) workerDispatchOutcome {
+	if errors.Is(err, dispatch.ErrCallNotSent) {
+		// First, because the cause may be a statement that timed out.
+		e.logger.Warn("worker dispatch: the call reached no worker", "run_id", run.ID, "job_id", run.JobID, "error", err)
+		recordWorkerRetry(ctx, workerRetryReasonNoWorker)
+		e.waitRun(ctx, run, "waiting for a worker that takes the call", new(time.Now().Add(callNotSentWait)))
+		return workerDispatchOutcomeError
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		// Worker-mode dispatch uses the same execution timeout policy as HTTP mode.
 		recordWorkerRetry(ctx, workerRetryReasonTimeout)

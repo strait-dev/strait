@@ -611,6 +611,32 @@ func TestExecuteWorkerMode_WaitsForAWorkerOfTheJob_WRK063(t *testing.T) {
 	assert.WithinDuration(t, before.Add(noWorkerForJobWait), *wakeAt, time.Second)
 }
 
+// WRK-251: a call that reached no worker costs no attempt, whatever kept it from one, and the run waits
+// a moment, so that it is not claimed and refused in a loop.
+func TestExecuteWorkerMode_CallNotSentKeepsTheAttempt_WRK251(t *testing.T) {
+	t.Parallel()
+	for name, cause := range map[string]error{
+		"refused":       workers.ErrNoWorkerForQueue,
+		"database away": fmt.Errorf("record task: %w", context.DeadlineExceeded),
+	} {
+		ms := &mockExecutorStore{}
+		exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{err: fmt.Errorf("%w: %w", workers.ErrCallNotSent, cause)})
+		run := testRun(1)
+		run.Status = domain.RunStateRunning
+		before := time.Now()
+		exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
+
+		updates := ms.statusUpdates()
+		require.NotEmpty(t, updates, name)
+		last := updates[len(updates)-1]
+		assert.Equal(t, domain.RunStateWaiting, last.to, name)
+		assert.NotContains(t, last.fields, "attempt", name)
+		wakeAt, ok := last.fields["next_retry_at"].(*time.Time)
+		require.True(t, ok, name)
+		assert.WithinDuration(t, before.Add(time.Second), *wakeAt, 500*time.Millisecond, name)
+	}
+}
+
 // TestExecuteWorkerMode_RegistersHeartbeatWhileDispatchInFlight verifies that
 // worker-mode runs participate in the executor heartbeat loop for the full
 // duration of the remote task. Without this, long-running worker-mode runs
