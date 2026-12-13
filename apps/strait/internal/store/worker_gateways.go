@@ -11,14 +11,17 @@ import (
 // The statements by which a gateway says which workers it holds and settles the tasks of a stream
 // that ended or was replaced (specs/gatewayroute). Each names the worker's project, and each acts on
 // the worker's row only while it names the calling process, because the newest registration owns the
-// worker.
+// worker. The end of a stream compares the registration too: the worker may have a newer stream here.
 
-// WorkerStreamEnd is the end of the stream a worker registered last in this process.
+// WorkerStreamEnd is the end of one stream of a worker.
 type WorkerStreamEnd struct {
 	WorkerID  string
 	ProjectID string
 	// GatewayID is what the process wrote in the worker's row, empty when it delivers for no other.
 	GatewayID string
+	// Registrations are those the stream speaks for: its own, and that of a stream it replaced before its
+	// own was stored.
+	Registrations []string
 	// Grace keeps the tasks the worker has open that much longer, for a worker that is expected to
 	// connect again and report a result. Until then the worker gets no new task.
 	Grace time.Duration
@@ -26,7 +29,7 @@ type WorkerStreamEnd struct {
 
 // EndWorkerStream takes the worker out of service, and without a grace closes the tasks it was sent,
 // which nobody will answer. It returns the engines that wait for those. A worker that has registered
-// elsewhere is left alone.
+// again, here or elsewhere, is left alone.
 func (q *Queries) EndWorkerStream(ctx context.Context, end WorkerStreamEnd) ([]string, error) {
 	q = q.boundTo(end.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.EndWorkerStream")
@@ -38,10 +41,12 @@ func (q *Queries) EndWorkerStream(ctx context.Context, end WorkerStreamEnd) ([]s
 			UPDATE workers SET
 				status = CASE WHEN $4::bigint > 0 THEN 'draining' ELSE 'offline' END,
 				gateway_id = NULL,
+				registration_id = NULL,
 				last_seen_at = now(),
 				stream_lease_expires_at = CASE WHEN $4::bigint > 0 THEN now() + $4::bigint * interval '1 millisecond'
 				                               ELSE stream_lease_expires_at END
 			WHERE id = $1 AND project_id = $2 AND gateway_id IS NOT DISTINCT FROM NULLIF($3::text, '')
+			  AND (registration_id IS NULL OR registration_id = ANY ($5::uuid[]))
 			RETURNING id, project_id
 		),
 		target AS MATERIALIZED (
@@ -65,7 +70,7 @@ func (q *Queries) EndWorkerStream(ctx context.Context, end WorkerStreamEnd) ([]s
 			RETURNING t.engine_id
 		)
 		SELECT ARRAY(SELECT DISTINCT engine_id FROM closed)`,
-		end.WorkerID, end.ProjectID, end.GatewayID, end.Grace.Milliseconds(),
+		end.WorkerID, end.ProjectID, end.GatewayID, end.Grace.Milliseconds(), end.Registrations,
 	).Scan(&engines); err != nil {
 		return nil, fmt.Errorf("end worker stream: %w", err)
 	}

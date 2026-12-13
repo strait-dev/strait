@@ -89,7 +89,7 @@ type workerLiveness struct {
 	seenEvery time.Duration
 
 	// mu is held for a whole flush. Stream cleanup takes it after it
-	// deregisters, so no flush that read the stream can still write after.
+	// retires the stream, so no flush that read the stream can still write after.
 	mu sync.Mutex
 }
 
@@ -141,7 +141,7 @@ func (l *workerLiveness) flushSafely(ctx context.Context, now time.Time) (lapse 
 	return l.flush(ctx, now)
 }
 
-// quiesce returns once no flush is running. A caller that has deregistered a
+// quiesce returns once no flush is running. A caller that has retired or deregistered a
 // stream knows no later write for it can follow.
 func (l *workerLiveness) quiesce() {
 	if l == nil {
@@ -207,6 +207,7 @@ func (l *workerLiveness) writeRows(ctx context.Context, due []livenessWrite, now
 			LeaseExpiresAt: time.Unix(0, d.heartbeat).Add(l.lease),
 			Seen:           d.seen,
 			SlotsCarried:   int(d.worker.carried),
+			Registration:   d.worker.storedRegistration,
 		}
 	}
 
@@ -234,6 +235,9 @@ func (l *workerLiveness) dueRows(workers []ConnectedWorker, now time.Time) []liv
 	var due []livenessWrite
 	for i := range workers {
 		w := &workers[i]
+		if w.ended {
+			continue
+		}
 		heartbeat := w.live.heartbeatAt.Load()
 		seen := now.Sub(w.live.storedSeenAt) >= l.seenEvery
 		if heartbeat == w.live.storedHeartbeat && !seen && w.Status == w.live.storedStatus && w.carried == w.live.storedCarried {
@@ -299,6 +303,7 @@ func (l *workerLiveness) restoreRow(ctx context.Context, w ConnectedWorker, now 
 			fieldWorkerID, w.WorkerID, fieldProjectID, w.ProjectID, fieldError, err)
 		return
 	}
+	l.registry.stored(w.regToken)
 	w.live.storedSeenAt = now
 	w.live.storedHeartbeat = 0
 }
@@ -398,5 +403,6 @@ func workerRow(w ConnectedWorker, gatewayID string) *domain.Worker {
 		SlotsCarried:    int(w.carried),
 		Status:          domain.WorkerStatus(w.Status),
 		GatewayID:       gatewayID,
+		RegistrationID:  w.registration,
 	}
 }

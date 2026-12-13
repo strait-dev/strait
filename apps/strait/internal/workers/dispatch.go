@@ -363,7 +363,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		Call:      &call,
 	}
 	if err := d.recordTask(ctx, task); err != nil {
-		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 		trace.TaskID = task.ID
 		trace.Result = "task_record_failed"
 		err = fmt.Errorf("worker dispatch: record task: %w", err)
@@ -388,7 +388,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	resultCh, registered := d.resultChannels.TryRegister(run.ID, run.ProjectID, workerID, task.ID, task.Attempt)
 	if !registered {
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
-		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 		trace.Result = "result_channel_duplicate"
 		return nil, ErrResultChannelAlreadyRegistered
 	}
@@ -402,14 +402,14 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	assignment, err := d.buildAssignment(run, job, task)
 	if errors.Is(err, errAssignmentTooLarge) {
 		d.withdrawCall(ctx, run)
-		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 		trace.Result = "assignment_too_large"
 		return &workertask.Result{AssignmentID: task.ID, Status: workertask.StatusRefused, Error: err.Error()}, nil
 	}
 	if err != nil {
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
 		d.withdrawCall(ctx, run)
-		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 		return nil, err
 	}
 	msg := &workerv1.ServerMessage{
@@ -424,7 +424,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	case <-ctx.Done():
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
 		d.withdrawCall(ctx, run)
-		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 		trace.Result = "send_cancelled"
 		return nil, ctx.Err()
 	}
@@ -462,7 +462,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			// waits on: the end of the stream closes it and moves the run.
 			if !handoff.sent(task.ID) && d.withdrawUnsentTask(ctx, run, task.ID) {
 				d.withdrawCall(ctx, run)
-				d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+				d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 				trace.Result = "stream_draining"
 				return nil, ErrNoWorkerForQueue
 			}
@@ -492,7 +492,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 				trace.Result = "worker_disconnected"
 				return nil, ErrWorkerTaskRequeued
 			}
-			d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+			d.registry.giveBack(run.ProjectID, reserved, task.ID, true)
 			if result == nil {
 				trace.Result = "result_channel_closed"
 				return nil, fmt.Errorf("worker dispatch: result channel closed for run %s", run.ID)
@@ -515,15 +515,18 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			// the worker reconnects and reconciles instead of running a canceled
 			// run to completion.
 			d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
-			if !d.sendCancel(sendCh, cancelMessage(run.ID, task.ID, cancelTaskReason(ctx))) {
+			// The worker may have connected again since it was sent the call. A stream that registers after
+			// the task is closed is told when it is settled.
+			currentCh, token := d.registry.currentStream(run.ProjectID, workerID)
+			if !d.sendCancel(currentCh, cancelMessage(run.ID, task.ID, cancelTaskReason(ctx))) {
 				slog.Warn("worker dispatch: cancel could not be queued; closing the worker stream",
 					"run_id", run.ID,
 					fieldWorkerID, workerID,
 					fieldProjectID, run.ProjectID,
 				)
-				d.registry.AbortStream(run.ProjectID, workerID, errCancelUndeliverable)
+				d.registry.abortRegistration(run.ProjectID, workerID, token, errCancelUndeliverable)
 			}
-			d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+			d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
 			trace.Result = "wait_cancelled"
 			return nil, ctx.Err()
 		}

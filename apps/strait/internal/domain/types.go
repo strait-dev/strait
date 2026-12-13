@@ -1642,6 +1642,8 @@ type Worker struct {
 	SlotsCarried int `json:"-"`
 	// GatewayID is the gateway that delivers the tasks of other processes to the worker, "" for none.
 	GatewayID string `json:"-"`
+	// RegistrationID names the registration that writes the row, a UUID, "" for none.
+	RegistrationID string `json:"-"`
 	// StreamLeaseExpiresAt is when the lease of the worker's stream ends. RegisterWorker keeps the
 	// stored lease when it is nil.
 	StreamLeaseExpiresAt *time.Time   `json:"-"`

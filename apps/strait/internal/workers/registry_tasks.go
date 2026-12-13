@@ -85,16 +85,72 @@ func (r *ConnectionRegistry) tell(projectID, workerID string, msg *workerv1.Serv
 func (r *ConnectionRegistry) answered(projectID, workerID, taskID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
-	if !ok || r.releaseLocked(w, taskID) || w.carried == 0 {
+	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok {
+		r.answeredLocked(w, taskID)
+	}
+}
+
+func (r *ConnectionRegistry) answeredLocked(w *ConnectedWorker, taskID string) {
+	if r.releaseLocked(w, taskID) || w.carried == 0 {
 		return
 	}
 	if _, ok := w.canceled[taskID]; ok {
 		delete(w.canceled, taskID)
 		return
 	}
+	r.endCarriedLocked(w, taskID)
+}
+
+// endCarriedLocked gives back the slot of a call that came over an earlier stream. It reports false for a
+// call that holds none: one whose slot came back before, or that the worker reported as ended. Caller
+// holds r.mu.
+func (r *ConnectionRegistry) endCarriedLocked(w *ConnectedWorker, taskID string) bool {
+	_, named := w.reported[taskID]
+	if w.carried == 0 || (!named && w.unnamedLocked() <= 0) {
+		return false
+	}
+	delete(w.reported, taskID)
 	w.carried--
 	r.creditLocked(w)
+	return true
+}
+
+// unnamedLocked is how many of the carried slots the worker named no call for. Caller holds r.mu.
+func (w *ConnectedWorker) unnamedLocked() int { return int(w.carried) - len(w.reported) }
+
+// giveBack ends the slot of a dispatch. On the stream the slot was taken from it comes back as it is. On a
+// newer one the call holds a slot only if it was sent, as any call of an earlier stream does. answered is
+// false when the worker may still answer the call.
+func (r *ConnectionRegistry) giveBack(projectID string, from reservedStream, taskID string, answered bool) {
+	sent := from.handoff.sent(taskID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w, same := r.byToken[from.token]
+	if !same {
+		w = r.workers[workerRegistryKey(projectID, from.workerID)]
+	}
+	switch {
+	case w == nil || (!same && !sent):
+		return
+	case same:
+		r.creditLocked(w)
+	default:
+		r.answeredLocked(w, taskID)
+	}
+	if sent && !answered && w.unnamedLocked() > 0 {
+		w.canceled[taskID] = struct{}{}
+	}
+}
+
+// currentStream is where a message reaches the worker now. Without a stream the channel is nil.
+func (r *ConnectionRegistry) currentStream(projectID, workerID string) (sendCh chan<- *workerv1.ServerMessage, token uint64) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
+	if !ok {
+		return nil, 0
+	}
+	return w.SendCh, w.regToken
 }
 
 // dropCarried gives back the slot of a call of an earlier stream that the worker is told to stop, as
@@ -102,14 +158,12 @@ func (r *ConnectionRegistry) answered(projectID, workerID, taskID string) {
 func (r *ConnectionRegistry) dropCarried(w *ConnectedWorker, taskID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if w.carried == 0 || r.byToken[w.regToken] != w {
+	if r.byToken[w.regToken] != w {
 		return
 	}
-	w.carried--
-	if w.carried > 0 {
+	if r.endCarriedLocked(w, taskID) && w.carried > 0 {
 		w.canceled[taskID] = struct{}{}
 	}
-	r.creditLocked(w)
 }
 
 // releaseLocked ends a task of the stream and reports whether it was one. Caller holds r.mu.
@@ -134,7 +188,7 @@ func (r *ConnectionRegistry) creditLocked(w *ConnectedWorker) {
 // endingLocked reports whether the stream has been told to close. Its cleanup may still be waiting
 // for a result to be stored. Caller holds r.mu.
 func (w *ConnectedWorker) endingLocked() bool {
-	if w.handoff.over() {
+	if w.ended || w.handoff.over() {
 		return true
 	}
 	select {
@@ -186,6 +240,7 @@ func (r *ConnectionRegistry) tookOver(w *ConnectedWorker, open []string) {
 		}
 		w.tasks[id] = ""
 		w.handoff.adopt(id)
+		delete(w.reported, id)
 		w.carried = max(w.carried-1, 0)
 	}
 	w.takenOver = true

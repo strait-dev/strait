@@ -22,6 +22,8 @@ type WorkerLiveness struct {
 	Seen bool
 	// SlotsCarried is what domain.Worker says.
 	SlotsCarried int
+	// Registration is the registration the row is expected to name, "" when that is not known.
+	Registration string
 }
 
 // The rows that were written and the rows that exist are grouped, not joined: PostgreSQL expects one
@@ -29,8 +31,9 @@ type WorkerLiveness struct {
 // compared 25 million pairs and took seconds.
 const flushWorkerLivenessSQL = `
 		WITH live AS MATERIALIZED (
-			SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[], $7::int[])
-				AS u(id, project_id, status, lease_expires_at, seen, slots_carried)
+			SELECT u.*, NULLIF(u.registration, '')::uuid AS registration_id
+			FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[], $7::int[], $8::text[])
+				AS u(id, project_id, status, lease_expires_at, seen, slots_carried, registration)
 		),
 		written AS (
 			UPDATE workers w SET
@@ -40,13 +43,16 @@ const flushWorkerLivenessSQL = `
 				slots_carried = u.slots_carried
 			FROM live u
 			WHERE w.project_id = u.project_id AND w.id = u.id AND w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '')
+			  AND (u.registration_id IS NULL OR w.registration_id IS NULL OR w.registration_id = u.registration_id)
 			RETURNING w.id, w.project_id
 		)
 		SELECT known.id, known.project_id::text, bool_or(known.renewed)
 		FROM (
 			SELECT id, project_id, true AS renewed FROM written
 			UNION ALL
-			SELECT w.id, w.project_id, false FROM live u JOIN workers w ON w.project_id = u.project_id AND w.id = u.id
+			SELECT w.id, w.project_id,
+			       w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '') AND COALESCE(w.registration_id <> u.registration_id, false)
+			FROM live u JOIN workers w ON w.project_id = u.project_id AND w.id = u.id
 		) known
 		GROUP BY known.project_id, known.id`
 
@@ -54,7 +60,9 @@ const flushWorkerLivenessSQL = `
 // statement. written are the workers whose row was renewed. moved are those whose
 // row names another gateway than gatewayID, which is empty for a process that
 // delivers for no other: they have connected there, so this process neither
-// renews their lease nor speaks for them. A worker in neither has no row. A
+// renews their lease nor speaks for them. A worker in neither has no row. A row of
+// the same gateway that names another registration is left as it is and counts as
+// written: the worker has a newer stream, whose own flush writes it. A
 // gateway node writes the streams of many projects at once, and each row is
 // matched on its own project and worker ID.
 func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, workers []WorkerLiveness) (written, moved []ActiveWorkerRef, err error) {
@@ -70,12 +78,14 @@ func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, wor
 	statuses := make([]string, len(workers))
 	leases := make([]time.Time, len(workers))
 	seen, carried := make([]bool, len(workers)), make([]int, len(workers))
+	registrations := make([]string, len(workers))
 	for i, w := range workers {
 		ids[i], projectIDs[i], statuses[i] = w.WorkerID, w.ProjectID, w.Status
 		leases[i], seen[i], carried[i] = w.LeaseExpiresAt, w.Seen, w.SlotsCarried
+		registrations[i] = w.Registration
 	}
 
-	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID, carried)
+	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID, carried, registrations)
 	if err != nil {
 		return nil, nil, fmt.Errorf("flush worker liveness: %w", err)
 	}

@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/crashpoint"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/store"
@@ -358,9 +360,13 @@ func (s *workerService) settleEarlierTasks(
 		s.delivery.claiming.RLock()
 		defer s.delivery.claiming.RUnlock()
 	}
-	ids := make([]string, len(reported))
-	for i, t := range reported {
-		ids[i] = t.GetAssignmentId()
+	ids := make([]string, 0, len(reported))
+	for _, t := range reported {
+		// The worker may name any text. One that is no task id names a call it does not have, and the
+		// statement would fail on one the database does not store.
+		if _, err := uuid.Parse(t.GetAssignmentId()); err == nil {
+			ids = append(ids, t.GetAssignmentId())
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
@@ -437,15 +443,16 @@ func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projec
 // endStream takes the worker out of service once its stream is over. It closes the tasks the worker got
 // and did not answer. One of a claim that is under way has not been sent, and that pass declines it
 // once it finds no stream, so the end of the stream waits for the pass.
-func (s *workerService) endStream(projectID, workerID string, grace time.Duration) error {
+func (s *workerService) endStream(w *ConnectedWorker, grace time.Duration) error {
 	if s.delivery != nil {
 		s.delivery.claiming.RLock()
 		defer s.delivery.claiming.RUnlock()
 	}
-	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), deliveryStatementTimeout)
+	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), w.ProjectID), deliveryStatementTimeout)
 	defer cancel()
 	engines, err := s.queries.EndWorkerStream(ctx, store.WorkerStreamEnd{
-		WorkerID: workerID, ProjectID: projectID, GatewayID: s.gatewayID(), Grace: grace,
+		WorkerID: w.WorkerID, ProjectID: w.ProjectID, GatewayID: s.gatewayID(), Grace: grace,
+		Registrations: s.registry.registrationsOf(w),
 	})
 	if err != nil {
 		return err

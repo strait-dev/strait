@@ -58,9 +58,9 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	query := `
 		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version,
-		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, last_seen_at, registered_at)
+		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id, last_seen_at, registered_at)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8,
-		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NOW(), NOW())
+		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid, NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
 		SET queue_name       = EXCLUDED.queue_name,
 		    hostname         = EXCLUDED.hostname,
@@ -73,6 +73,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    slots_total      = EXCLUDED.slots_total,
 		    slots_carried    = EXCLUDED.slots_carried,
 		    gateway_id       = EXCLUDED.gateway_id,
+		    registration_id  = EXCLUDED.registration_id,
 		    stream_lease_expires_at = COALESCE(EXCLUDED.stream_lease_expires_at, w.stream_lease_expires_at),
 		    last_seen_at     = NOW()
 		WHERE EXCLUDED.environment_id IS NULL
@@ -86,7 +87,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
-		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt, w.SlotsCarried,
+		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt, w.SlotsCarried, w.RegistrationID,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)
@@ -894,8 +895,11 @@ func (q *Queries) listWorkerTasks(ctx context.Context, workerID, projectID, envi
 
 // RequeueOpenWorkerTasks marks a disconnected worker's open assignments as
 // failed and requeues any still-executing runs they owned.
-func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectID, reason string) (LostWorkerTasks, error) {
-	return q.requeueOpenWorkerTasks(ctx, workerID, projectID, "", reason)
+//
+// registrations are those the caller speaks for. With any, it requeues nothing once the worker's row names
+// another one: the worker has a newer stream, and its open assignments are for that one to settle.
+func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectID, reason string, registrations ...string) (LostWorkerTasks, error) {
+	return q.requeueOpenWorkerTasks(ctx, workerID, projectID, "", reason, registrations)
 }
 
 // RequeueOpenWorkerTask does the same for one assignment and leaves the
@@ -904,14 +908,14 @@ func (q *Queries) RequeueOpenWorkerTask(ctx context.Context, workerID, projectID
 	if taskID == "" {
 		return 0, errors.New("requeue open worker task: task id is required")
 	}
-	lost, err := q.requeueOpenWorkerTasks(ctx, workerID, projectID, taskID, reason)
+	lost, err := q.requeueOpenWorkerTasks(ctx, workerID, projectID, taskID, reason, nil)
 	return lost.Tasks, err
 }
 
 // requeueOpenWorkerTasks requeues every open assignment of the worker, or only
 // taskID when it is set. It leaves the ones an engine in another process waits for, which moves
 // their runs itself.
-func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string) (LostWorkerTasks, error) {
+func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string, registrations []string) (LostWorkerTasks, error) {
 	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueOpenWorkerTasks")
 	defer span.End()
@@ -923,10 +927,12 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 	  AND project_id = $2
 	  AND status IN ('assigned', 'accepted')
 	  AND engine_id IS NULL
-	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)`, "$3")
+	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)
+	  AND ($5::uuid[] IS NULL OR NOT EXISTS (
+	      SELECT 1 FROM workers w WHERE w.id = $1 AND w.project_id = $2 AND w.registration_id <> ALL ($5::uuid[])))`, "$3")
 
 	var lost LostWorkerTasks
-	if err := q.db.QueryRow(ctx, query, workerID, projectID, reason, taskID).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {
+	if err := q.db.QueryRow(ctx, query, workerID, projectID, reason, taskID, registrations).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {
 		return LostWorkerTasks{}, fmt.Errorf("requeue open worker tasks: %w", err)
 	}
 	return lost, nil

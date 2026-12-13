@@ -272,6 +272,17 @@ func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID
 		return err
 	}
 
+	if err := s.storeUnawaitedResult(ctx, workerID, projectID, tr); err != nil {
+		return err
+	}
+	// The call may have come over an earlier stream, here or from another process, and hold a slot that no
+	// dispatch gives back. One whose dispatch did holds none any more.
+	s.registry.answered(projectID, workerID, tr.GetAssignmentId())
+	return nil
+}
+
+// storeUnawaitedResult is storeTaskResult for a result no dispatch of this process waits for.
+func (s *workerService) storeUnawaitedResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
 	// No dispatcher is waiting (e.g. timed out or disconnected mid-flight)
 	// OR the message was dropped above due to a project mismatch.
 	// Adversarial guard: the run is read and written inside the worker's own
@@ -306,8 +317,6 @@ func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID
 	if taskRow == nil {
 		return s.keepLateAnswer(ctx, workerID, projectID, tr)
 	}
-	// No slot is credited here: a dispatch that held this run gave the slot back
-	// when its wait ended, and one that never ran on this replica took none.
 	return s.settleUnawaitedResult(ctx, taskRow, tr)
 }
 

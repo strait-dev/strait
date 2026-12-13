@@ -46,7 +46,7 @@ func TestIntegration_ResultThenDrop(t *testing.T) {
 	})
 
 	t.Run("DUR-045 disconnect cleanup does not requeue a run whose result was received", func(t *testing.T) {
-		svc.finalizeDisconnect(projectID, workerID)
+		svc.finalizeDisconnect(&ConnectedWorker{ProjectID: projectID, WorkerID: workerID})
 
 		run, err := q.GetRun(ctx, runID)
 		require.NoError(t, err)
@@ -70,7 +70,7 @@ func TestIntegration_DisconnectReleasesWaitingDispatcher(t *testing.T) {
 	resultCh, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
 	require.True(t, ok)
 
-	svc.finalizeDisconnect(projectID, workerID)
+	svc.finalizeDisconnect(&ConnectedWorker{ProjectID: projectID, WorkerID: workerID})
 
 	t.Run("DUR-045 the dispatcher waiting on a disconnected worker is released and the run can be dispatched again", func(t *testing.T) {
 		select {

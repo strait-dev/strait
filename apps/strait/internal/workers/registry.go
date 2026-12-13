@@ -8,6 +8,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -65,6 +68,13 @@ type ConnectedWorker struct {
 	// handoff tracks what this stream has sent. A reconnect under the same
 	// worker ID marks it replaced.
 	handoff *streamHandoff
+	// registration names this registration in the worker's row, and storedRegistration is the one the row
+	// names as far as this process knows: this one once it is stored, before that the one of a stream it
+	// replaced, or "". The registry's lock guards the second.
+	registration, storedRegistration string
+	// ended is true once the stream is over and its end is being written. It takes no task from then on,
+	// and a reconnect replaces it like any other. The registry's lock guards it.
+	ended bool
 	// token is the connection token of this stream. A worker registered without a
 	// stream has none.
 	token *streamToken
@@ -87,6 +97,10 @@ type ConnectedWorker struct {
 	// tasks. Their calls came over an earlier stream, so only their answers give them back. The row of
 	// the worker holds the number too, or engines would offer it calls for these slots.
 	carried int32
+	// reported are the calls the worker named as running when it registered, each of which holds one of
+	// the carried slots. Only a process that dispatches to its workers itself fills it: there the end of
+	// the dispatch, the settlement of the registration and the answer may each end one call.
+	reported map[string]struct{}
 	// canceled are tasks whose slot a cancel gave back while carried was not zero, so that a late
 	// answer to one is not taken for the end of a carried call.
 	canceled map[string]struct{}
@@ -128,6 +142,17 @@ type ConnectionRegistry struct {
 	// registering is read locked by a registration from its entry here to the write of the worker's
 	// row, and locked by a drain to wait for those.
 	registering sync.RWMutex
+
+	// turns holds the turn of each worker whose row is being written by a registration or by the end of a
+	// stream, or is waited for.
+	turns map[string]*workerTurn
+}
+
+// workerTurn is the lock of takeTurn for one worker. users counts its holder and its waiters.
+type workerTurn struct {
+	sync.Mutex
+
+	users int
 }
 
 type projectQueue struct {
@@ -143,7 +168,63 @@ func NewConnectionRegistry() *ConnectionRegistry {
 		ready:    make(map[projectQueue]*readyWorkers),
 		byToken:  make(map[uint64]*ConnectedWorker),
 		draining: make(chan struct{}),
+		turns:    make(map[string]*workerTurn),
 	}
+}
+
+// takeTurn waits until nothing else registers the worker or ends a stream of it in this process, and keeps
+// others waiting until done is called. So the end of a stream is written before the worker has a newer
+// one here, or not at all, and it finds no call that a newer one was given.
+func (r *ConnectionRegistry) takeTurn(projectID, workerID string) (done func()) {
+	key := workerRegistryKey(projectID, workerID)
+	r.mu.Lock()
+	turn := r.turns[key]
+	if turn == nil {
+		turn = &workerTurn{}
+		r.turns[key] = turn
+	}
+	turn.users++
+	r.mu.Unlock()
+
+	turn.Lock()
+	return func() {
+		turn.Unlock()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		turn.users--
+		if turn.users == 0 {
+			delete(r.turns, key)
+		}
+	}
+}
+
+// retire takes a stream that is over out of service and returns it, or nil when the worker has a newer one.
+// It stays registered until its end is written, so a worker that connects meanwhile takes over its calls.
+func (r *ConnectionRegistry) retire(token uint64) *ConnectedWorker {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w := r.byToken[token]
+	if w != nil {
+		r.changeLocked(w, func() { w.ended = true })
+	}
+	return w
+}
+
+// stored records that the worker's row names the registration.
+func (r *ConnectionRegistry) stored(token uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w := r.byToken[token]; w != nil {
+		w.storedRegistration = w.registration
+	}
+}
+
+// registrationsOf returns the registrations the worker's row may name for this stream. One whose write
+// failed may be stored all the same.
+func (r *ConnectionRegistry) registrationsOf(w *ConnectedWorker) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return lo.Uniq(lo.Compact([]string{w.registration, w.storedRegistration}))
 }
 
 func workerRegistryKey(projectID, workerID string) string {
@@ -184,6 +265,7 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 			existing.handoff.replace()
 			w.runs = existing.runs
 			w.announced = existing.announced
+			w.storedRegistration = existing.storedRegistration
 			w.unsent = existing.unsentLocked()
 		}
 		if existing.revokeCh != nil {
@@ -206,6 +288,9 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 func (w *ConnectedWorker) fillDefaults() {
 	if w.revokeOnce == nil {
 		w.revokeOnce = &sync.Once{}
+	}
+	if w.registration == "" {
+		w.registration = uuid.NewString()
 	}
 	if w.abortOnce == nil {
 		w.abortOnce = &sync.Once{}
@@ -335,6 +420,7 @@ func (w *ConnectedWorker) abortReason() error {
 // reservedStream is one slot reserved on one worker stream.
 type reservedStream struct {
 	workerID string
+	token    uint64
 	sendCh   chan<- *workerv1.ServerMessage
 	handoff  *streamHandoff
 	runs     *streamRuns
@@ -351,7 +437,7 @@ type readyWorkers struct {
 
 // readyFree is the bucket a worker belongs in, or 0 when it takes no dispatch.
 func readyFree(w *ConnectedWorker) int {
-	if w.Status != wordActive || w.SlotsAvailable <= 0 {
+	if w.ended || w.Status != wordActive || w.SlotsAvailable <= 0 {
 		return 0
 	}
 	return int(w.SlotsAvailable)
@@ -438,7 +524,7 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 	seen := make(map[domain.WorkerQueueRef]struct{})
 	slotsAvailable := 0
 	for _, w := range r.workers {
-		if w.Status != wordActive || w.SlotsAvailable <= 0 {
+		if readyFree(w) == 0 {
 			continue
 		}
 		slotsAvailable += int(w.SlotsAvailable)
@@ -537,7 +623,7 @@ func (r *ConnectionRegistry) recordHeartbeat(projectID, workerID string, at time
 // queue and takes one of its slots, in one critical section, so N concurrent
 // dispatchers cannot all take the same last slot. The caller selects on
 // ctx.Done() when it sends on sendCh, and on any failure to deliver the work
-// calls IncrementProjectSlots to give the slot back. It returns ErrNoWorkerForQueue
+// calls giveBack to give the slot back. It returns ErrNoWorkerForQueue
 // when no worker has a free slot, and ErrNoWorkerForJob when those that have one do
 // not take the job.
 func (r *ConnectionRegistry) reserveStream(projectID, queue, environmentID, jobSlug string) (reservedStream, error) {
@@ -556,7 +642,7 @@ func (r *ConnectionRegistry) reserveStream(projectID, queue, environmentID, jobS
 		return reservedStream{}, ErrNoWorkerForQueue
 	}
 	r.changeLocked(best, func() { best.SlotsAvailable-- })
-	return reservedStream{workerID: best.WorkerID, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, nil
+	return reservedStream{workerID: best.WorkerID, token: best.regToken, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, nil
 }
 
 func (r *ConnectionRegistry) addReadyLocked(w *ConnectedWorker) {

@@ -96,7 +96,8 @@ load balancer each run the jobs of the workers connected to them.
 `slots_total`. `slots_carried` is how many slots calls of earlier streams hold; the registration and the
 liveness flush write it, and engines offer no call for these slots. `gateway_id` is the gateway that
 delivers for the worker, null when none does. A gateway writes it when it registers a worker, and clears it
-on a disconnect only while it still holds its own name.
+on a disconnect only while it still holds its own name. `registration_id` names the stream that wrote the row, in every
+process that holds streams, and is null once that stream has ended.
 
 The liveness flush writes the rows of all workers of the process, of every project, in one statement. The names
 a worker registers with are checked for control characters first (`validateRegisteredText`), its host name and
@@ -146,10 +147,12 @@ a gateway every 500 ms (`deliveryPollInterval`).
    replaces. `TakeOverWorkerTasks` then closes each claimed task of the worker that is not in its
    `in_flight_tasks`, and declines the unclaimed ones addressed to the gateway it left. Without that the
    lease is alive again and the engine waits until the attempt times out. A worker that cannot be recorded
-   in the database is refused, because no engine could find it.
+   in the database is refused, because no engine could find it. One that is refused declines the tasks that were
+   queued for it, as the end of a stream does.
 8. **End of a stream.** `EndWorkerStream` clears `gateway_id`, marks the worker offline and closes its
-   claimed tasks, only while the row still names this gateway. The newest registration owns the worker: the
-   liveness flush of the gateway it left finds another name in the row and closes the old stream there.
+   claimed tasks, only while the row still names this gateway and this registration (`registration_id`). The
+   newest registration owns the worker: the liveness flush of the gateway it left finds another name in the row
+   and closes the old stream there. See [two streams of one worker](#two-streams-of-one-worker).
 
 **When the worker goes away.** A worker is there while `workers.stream_lease_expires_at` is in the
 future and its status is not `offline`. The engine acts on what it reads:
@@ -178,6 +181,24 @@ The slots a worker says are taken when it connects, without those of tasks it re
 answers to calls the gateway does not know. They are in `slots_carried` until then. A reported task that is
 still open counts as an open task instead: the take-over of the tasks takes it out of `slots_carried` in the
 same statement, so an engine never counts it twice.
+
+### Two streams of one worker
+
+A worker often connects again before its old stream is cleaned up. Two things keep the old one from touching
+the new one, its row or its calls:
+
+- **An order in the process** (`takeTurn`). A registration, from its entry in the registry to its row, and the end
+  of a stream of the same worker exclude each other. The end first waits for a liveness flush under way, which can
+  take seconds, and a registration does not wait for that: it takes over the calls as at any reconnect, and
+  the old stream has nothing left to write (`beginEnd`).
+- **The registration in the row** (`registration_id`), for a stream in another process. Two `all` processes both write
+  no `gateway_id`, so in a restart the name of the gateway does not tell them apart. The old process then
+  requeues nothing, and each dispatch that still waits gives its call back if it is not answered in 30 s.
+
+In an `all` process a call that came over an earlier stream can be ended by its dispatch, by the settlement of the
+registration and by its answer. Each gives the slot back through the registry, which knows the calls the worker
+reported as running and credits each once (`giveBack`, `dropCarried`, `answered`). A cancel goes to the stream the
+worker has when the dispatch ends.
 
 ### The choice of a worker
 

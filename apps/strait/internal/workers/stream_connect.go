@@ -149,6 +149,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// refusal means the id belongs to a live worker of another environment, or to
 	// one whose open tasks are in another environment.
 	err = s.registry.writeRow(func() error {
+		defer s.registry.takeTurn(projectID, reg.GetWorkerId())()
 		registered, err = s.registerWorkerStream(ctx, apiKey, projectID, reg, token, connection)
 		if err != nil {
 			return err
@@ -163,11 +164,11 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		return refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", store.ErrWorkerIDInUse)
 	case err != nil:
 		slog.Warn("grpc worker registration: not recorded", fieldWorkerID, reg.GetWorkerId(), fieldError, err)
-		s.releaseLostStream(projectID, registered.worker)
+		s.releaseLostStream(ctx, projectID, registered.worker)
 		return errRegistrationNotStored
 	case s.registry.isDraining():
 		// The drain began after the worker got its entry. It reports its calls to the next server.
-		s.releaseLostStream(projectID, registered.worker)
+		s.releaseLostStream(ctx, projectID, registered.worker)
 		return errGatewayDraining
 	}
 	recordWorkerStreamsOpen(ctx, reg.GetQueues(), 1)
@@ -178,7 +179,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	if err != nil {
 		recordWorkerStreamsOpen(ctx, reg.GetQueues(), -1)
 		recordWorkerStreamDisconnect(ctx, streamDisconnectReason(err))
-		s.releaseLostStream(projectID, registered.worker)
+		s.releaseLostStream(ctx, projectID, registered.worker)
 		return err
 	}
 
@@ -239,7 +240,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// recorded by its handler; let it commit before cleanup requeues open tasks.
 	handlerGate.closeAndWait()
 	if handlerGate.resultUnstored() {
-		s.releaseLostStream(projectID, registered.worker)
+		s.releaseLostStream(ctx, projectID, registered.worker)
 		if firstErr == nil {
 			// The worker has closed and must learn that its last result was not taken.
 			streamEndErr = errTaskResultNotStored
@@ -303,6 +304,14 @@ func (s *workerService) registerWorkerStream(
 	cw.token = token
 	cw.live = newStreamLiveness(connection.reservationID, cw.Status, time.Now())
 	cw.live.renewedAt = connection.reservedAt
+	if s.delivery == nil {
+		cw.reported = map[string]struct{}{}
+		for _, t := range reg.GetInFlightTasks() {
+			if stillRuns(t) {
+				cw.reported[t.GetAssignmentId()] = struct{}{}
+			}
+		}
+	}
 	err := s.registry.Register(cw)
 	if s.delivery != nil {
 		// Their engines offer tasks the replaced stream never sent to other workers.
@@ -672,6 +681,8 @@ func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker)
 			fieldWorkerID, cw.WorkerID,
 			fieldError, err,
 		)
+		return nil
 	}
+	s.registry.stored(cw.regToken)
 	return nil
 }

@@ -223,13 +223,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		newWorkerStreamGuardForWorker(cw),
 	)
 	firstErr := streamEnd(streamErr, cw.ending.finished())
-	if s.delivery != nil {
-		if unsent := s.registry.endDelivery(cw); len(unsent) > 0 {
-			giveBackCtx := context.WithoutCancel(cfg.ctx)
-			s.delivery.awaitGivingBack(giveBackCtx)
-			s.delivery.decline(giveBackCtx, unsent)
-		}
-	}
+	s.declineUnsent(cfg.ctx, cw)
 	if errors.Is(firstErr, errGatewayDraining) {
 		// The worker may have sent an answer just before. It counts if it has reached this process.
 		cfg.handlerGate.awaitRecvIdle(recvQuiet, recvQuietLimit)
@@ -247,6 +241,19 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		}
 	}
 	return firstErr
+}
+
+// declineUnsent stops a stream of a gateway from sending tasks and gives those it never sent back to their
+// engines.
+func (s *workerService) declineUnsent(ctx context.Context, w *ConnectedWorker) {
+	if s.delivery == nil {
+		return
+	}
+	if unsent := s.registry.endDelivery(w); len(unsent) > 0 {
+		ctx = context.WithoutCancel(ctx)
+		s.delivery.awaitGivingBack(ctx)
+		s.delivery.decline(ctx, unsent)
+	}
 }
 
 // streamEnd waits for the end of the stream and returns why the stream ends. A worker that does not
@@ -464,28 +471,46 @@ func streamDisconnectReason(err error) string {
 // reconnect races must not mark a replacement worker offline or requeue its
 // assignments.
 func (s *workerService) cleanupRegistration(projectID, workerID string, token uint64) {
-	if s.registry.Deregister(workerID, token) {
-		// A flush that read the stream before it was deregistered would mark
-		// the worker active again if it wrote after the offline write.
-		s.liveness.quiesce()
-		s.finalizeDisconnect(projectID, workerID)
+	if w, done := s.beginEnd(projectID, workerID, token); w != nil {
+		defer done()
+		s.finalizeDisconnect(w)
 	}
+}
+
+// beginEnd takes a stream that is over out of the registry. The caller writes its end and then calls done,
+// and until then the worker does not register here again. It returns nil when the worker has a newer
+// stream: that one has taken over what this one leaves, and nothing of this one is left to write.
+func (s *workerService) beginEnd(projectID, workerID string, token uint64) (w *ConnectedWorker, done func()) {
+	w = s.registry.retire(token)
+	if w == nil {
+		return nil, nil
+	}
+	// A flush that read the stream before would mark the worker active again if it wrote after the end. It
+	// may take seconds, and a worker that connects meanwhile does not wait for it.
+	s.liveness.quiesce()
+	done = s.registry.takeTurn(projectID, workerID)
+	if !s.registry.Deregister(workerID, token) {
+		done()
+		return nil, nil
+	}
+	return w, done
 }
 
 // releaseLostStream is cleanupRegistration for a stream whose worker still has
 // a result to report. Requeueing its open tasks would refuse that result and run
 // finished work again, so they stay open: the worker's reconnect settles them,
 // and a dispatch that is not answered in time requeues its own.
-func (s *workerService) releaseLostStream(projectID string, worker *ConnectedWorker) {
-	if s.registry.Deregister(worker.WorkerID, worker.regToken) {
-		s.liveness.quiesce()
+func (s *workerService) releaseLostStream(ctx context.Context, projectID string, worker *ConnectedWorker) {
+	s.declineUnsent(ctx, worker)
+	if w, done := s.beginEnd(projectID, worker.WorkerID, worker.regToken); w != nil {
+		defer done()
 		worker.handoff.lose()
 		// Engines of other processes wait this much longer for what the worker has to report.
 		var grace time.Duration
 		if s.delivery != nil {
 			grace = defaultLostStreamGrace
 		}
-		s.recordDisconnect(projectID, worker.WorkerID, grace, worker.announced.Load())
+		s.recordDisconnect(worker, grace, worker.announced.Load())
 	}
 }
 
@@ -639,15 +664,16 @@ func grpcWorkerLogChannel(runID string) string {
 // timeout so the offline transition and audit row still land; without this,
 // the workers row stays in `active` forever after a clean disconnect and the
 // audit log is missing the disconnect event entirely.
-func (s *workerService) finalizeDisconnect(projectID, workerID string) {
+func (s *workerService) finalizeDisconnect(w *ConnectedWorker) {
 	if s.delivery != nil {
-		s.recordDisconnect(projectID, workerID, 0, true)
+		s.recordDisconnect(w, 0, true)
 		return
 	}
+	projectID, workerID := w.ProjectID, w.WorkerID
 	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), 5*time.Second)
 	defer cancel()
 	reason := "worker disconnected before reporting result"
-	if lost, err := s.queries.RequeueOpenWorkerTasks(ctx, workerID, projectID, reason); err != nil {
+	if lost, err := s.queries.RequeueOpenWorkerTasks(ctx, workerID, projectID, reason, s.registry.registrationsOf(w)...); err != nil {
 		slog.Warn("grpc worker disconnect: failed to requeue open tasks",
 			fieldWorkerID, workerID,
 			fieldProjectID, projectID,
@@ -666,14 +692,18 @@ func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 		)
 		s.enqueueRecoveredWorkerRuns(ctx, lost.RequeuedRunIDs)
 	}
-	s.recordDisconnect(projectID, workerID, 0, true)
+	// What is still open is left to its dispatch: the worker has connected to another process and may
+	// answer there, or the statement failed.
+	w.handoff.lose()
+	s.recordDisconnect(w, 0, true)
 }
 
 // recordDisconnect takes the worker out of service and announces that its stream ended. The audit log is
 // told only of a worker it knows as connected: the streams that are refused during an outage would
 // otherwise each leave an event that waits for the database.
-func (s *workerService) recordDisconnect(projectID, workerID string, grace time.Duration, announced bool) {
-	if err := s.endStream(projectID, workerID, grace); err != nil {
+func (s *workerService) recordDisconnect(w *ConnectedWorker, grace time.Duration, announced bool) {
+	projectID, workerID := w.ProjectID, w.WorkerID
+	if err := s.endStream(w, grace); err != nil {
 		slog.Warn("grpc worker disconnect: failed to mark offline",
 			fieldWorkerID, workerID, fieldError, err)
 	}

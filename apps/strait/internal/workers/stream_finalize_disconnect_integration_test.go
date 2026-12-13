@@ -62,7 +62,7 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 	// finalizeDisconnect deliberately takes no ctx: it must allocate its own
 	// detached context internally so it remains effective when the stream
 	// ctx is already cancelled at the time the deferred cleanup fires.
-	svc.finalizeDisconnect(projectID, workerID)
+	svc.finalizeDisconnect(&ConnectedWorker{ProjectID: projectID, WorkerID: workerID})
 
 	// Workers row must now be offline.
 	var status string
@@ -113,7 +113,7 @@ func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns_WRK106(t *testing
 		readyRunQueue:  readyQueue,
 	}
 
-	svc.finalizeDisconnect(projectID, workerID)
+	svc.finalizeDisconnect(&ConnectedWorker{ProjectID: projectID, WorkerID: workerID})
 
 	run, err := q.GetRun(ctx, runID)
 	require.NoError(t,
@@ -183,7 +183,7 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 		readyRunQueue:  readyQueue,
 	}
 
-	svc.finalizeDisconnect(projectID, workerID)
+	svc.finalizeDisconnect(&ConnectedWorker{ProjectID: projectID, WorkerID: workerID})
 
 	run, err := q.GetRun(ctx, runID)
 	require.NoError(t,
@@ -272,7 +272,7 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 			Status !=
 			"success" || !durableOutput["ok"])
 
-	svc.finalizeDisconnect(projectID, workerID)
+	svc.finalizeDisconnect(&ConnectedWorker{ProjectID: projectID, WorkerID: workerID})
 
 	run, err := q.GetRun(ctx, runID)
 	require.NoError(t,
