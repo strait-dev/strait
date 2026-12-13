@@ -209,6 +209,16 @@ func TestAnalyticsReadsOfAPageWaitTheirTurn(t *testing.T) {
 			})
 		}
 
+		t.Run("DB-167 a burst of quick reads is served, "+name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				answers, _ := analyticsLoad(t, budget.mode, budget.conns, analytics, 30, 5*time.Millisecond)
+				for _, w := range answers {
+					assert.Equal(t, http.StatusOK, w.Code)
+				}
+			})
+		})
+
 		t.Run("DB-168 a flood is refused, "+name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -224,7 +234,7 @@ func TestAnalyticsReadsOfAPageWaitTheirTurn(t *testing.T) {
 					assert.LessOrEqual(t, waited[i], analyticsMaxWait)
 				}
 				assert.GreaterOrEqual(t, served, 6)
-				assert.LessOrEqual(t, served, 3*(1+analyticsMaxQueuePerSlot), "the line is bounded")
+				assert.LessOrEqual(t, served, 3*(1+dbAdmissionMaxQueuePerSlot), "the line is bounded")
 			})
 		})
 	}

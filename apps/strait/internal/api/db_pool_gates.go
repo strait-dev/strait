@@ -60,15 +60,10 @@ func newPoolShares(cfg *config.Config) poolShares {
 	return shares
 }
 
-const (
-	// analyticsMaxWait is how long an analytics read waits for a slot. A page sends several reads
-	// at once to a pool of two or three connections, and a person waits for all of them.
-	analyticsMaxWait = 2 * time.Second
-
-	// analyticsMaxQueuePerSlot keeps the longer wait from gathering a pile of requests: it is what
-	// one slot serves in analyticsMaxWait at a quarter of a second a read.
-	analyticsMaxQueuePerSlot = 8
-)
+// analyticsMaxWait is how long an analytics read waits for a slot. A page sends several reads
+// at once to a pool of two or three connections, and a person waits for all of them. The line is as
+// long as that of any pool: slow reads are refused sooner, by the time the line needs to drain.
+const analyticsMaxWait = 2 * time.Second
 
 // poolGateWait is how long a request waits for a slot of pool. An operator who turned waiting off
 // turned it off for every pool.
@@ -81,10 +76,6 @@ func poolGateWait(pool store.PoolClass, cfg *config.Config) time.Duration {
 
 func newPoolGate(pool store.PoolClass, stats PoolStatter, cfg *config.Config) *poolGate {
 	shares := newPoolShares(cfg)
-	maxQueuePerSlot := dbAdmissionMaxQueuePerSlot
-	if pool == store.PoolAnalytics {
-		maxQueuePerSlot = analyticsMaxQueuePerSlot
-	}
 	gate := &poolGate{
 		pool:    pool,
 		sampler: newPoolBackpressureSampler(stats, cfg.DBBackpressureSampleInterval, cfg.DBBackpressureAcquireWaitThreshold),
@@ -93,7 +84,7 @@ func newPoolGate(pool store.PoolClass, stats PoolStatter, cfg *config.Config) *p
 			ReadThreshold:   shares.read,
 			WriteThreshold:  shares.write,
 			MaxWait:         poolGateWait(pool, cfg),
-			MaxQueuePerSlot: maxQueuePerSlot,
+			MaxQueuePerSlot: dbAdmissionMaxQueuePerSlot,
 		}),
 	}
 	gate.sampler.Start()
