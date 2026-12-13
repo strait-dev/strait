@@ -98,8 +98,8 @@ type ConnectedWorker struct {
 	// the worker holds the number too, or engines would offer it calls for these slots.
 	carried int32
 	// reported are the calls the worker named as running when it registered, each of which holds one of
-	// the carried slots. Only a process that dispatches to its workers itself fills it: there the end of
-	// the dispatch, the settlement of the registration and the answer may each end one call.
+	// the carried slots. The end of a dispatch, the settlement of the registration and an answer may each
+	// end one call, and an answer may be to a call of an earlier stream that the worker did not name.
 	reported map[string]struct{}
 	// canceled are tasks whose slot a cancel gave back while carried was not zero, so that a late
 	// answer to one is not taken for the end of a carried call.

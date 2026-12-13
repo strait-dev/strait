@@ -243,3 +243,50 @@ func TestWorkerRunIDs(t *testing.T) {
 		}
 	})
 }
+
+// reconnectNaming registers the worker again, as its registration message does, with named as the calls it runs.
+func reconnectNaming(t *testing.T, r *ConnectionRegistry, slots, free int32, named ...string) taskStream {
+	t.Helper()
+	reg := &workerv1.WorkerRegistration{WorkerId: "w1", Queues: []string{"default"}, SlotsTotal: slots, SlotsAvailable: free}
+	for _, id := range named {
+		reg.InFlightTasks = append(reg.InFlightTasks, &workerv1.InFlightTask{RunId: "run-" + id, AssignmentId: id, Attempt: 1, Status: statusRunning})
+	}
+	send := make(chan *workerv1.ServerMessage, 8)
+	w := newConnectedWorkerFromRegistration(reg, &domain.APIKey{ID: "key"}, taskProject, send)
+	require.NoError(t, r.Register(w))
+	return taskStream{ConnectedWorker: w, sent: send}
+}
+
+// Each call gives its slot back once, whatever ends it and whichever of the worker's streams it came on.
+func TestSlotsOfNamedCalls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("WRK-264 an answer of the old stream that is stored late frees no slot of the new one", func(t *testing.T) {
+		t.Parallel()
+		r := NewConnectionRegistry()
+		old := connectTasks(t, r, 2, 2, 8)
+		require.NoError(t, deliverTask(r, "done"))
+		require.NoError(t, deliverTask(r, "kept"))
+		old.send(t)
+		old.send(t)
+		next := reconnectNaming(t, r, 2, 1, "kept")
+		r.answered(taskProject, "w1", "done")
+		r.tookOver(next.ConnectedWorker, []string{"kept"})
+		require.NoError(t, deliverTask(r, "x"))
+		require.ErrorIs(t, deliverTask(r, "y"), errNoFreeSlot, "kept and x have both slots")
+		r.answered(taskProject, "w1", "kept")
+		assert.Equal(t, int32(1), freeSlots(r))
+	})
+
+	t.Run("WRK-264 a call that lost its slot before the worker came back frees none", func(t *testing.T) {
+		t.Parallel()
+		r := NewConnectionRegistry()
+		w := reconnectNaming(t, r, 1, 0, "stopping", "next")
+		r.dropCarried(w.ConnectedWorker, "stopping")
+		require.Equal(t, int32(0), freeSlots(r), "next has the only slot")
+		r.answered(taskProject, "w1", "stopping")
+		require.Equal(t, int32(0), freeSlots(r))
+		r.answered(taskProject, "w1", "next")
+		assert.Equal(t, int32(1), freeSlots(r))
+	})
+}

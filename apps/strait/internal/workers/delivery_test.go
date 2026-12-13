@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -272,4 +273,56 @@ func TestLivenessClosesMovedWorkers(t *testing.T) {
 		require.ErrorIs(t, stream.abortErr, errStreamReplaced)
 		assert.Empty(t, st.registered, "the row of the other gateway is not overwritten")
 	})
+}
+
+// A worker that connects again reads which of its calls are open and then takes them over. A cancel that
+// the gateway passes on between the two would find no call to end, or have it taken over after its end.
+func TestCancelDuringTakeOver(t *testing.T) {
+	t.Parallel()
+	for name, connect := range map[string]func(*testing.T, *ConnectionRegistry) taskStream{
+		"a call of an earlier stream": func(t *testing.T, r *ConnectionRegistry) taskStream {
+			t.Helper()
+			return reconnectNaming(t, r, 1, 0, "c")
+		},
+		"a call the new stream was handed": func(t *testing.T, r *ConnectionRegistry) taskStream {
+			t.Helper()
+			next := reconnectNaming(t, r, 1, 1)
+			require.NoError(t, deliverTask(r, "c"))
+			return next
+		},
+	} {
+		t.Run("WRK-264 a cancel during the take-over gives the slot back of "+name, func(t *testing.T) {
+			t.Parallel()
+			s := &scriptedDeliveries{cancels: []store.GatewayCancel{{TaskID: "c", RunID: "run-c", WorkerID: "w1", ProjectID: taskProject}}}
+			d, _, _ := newScriptedDelivery(t, s, 1, 4)
+			next := connect(t, d.registry)
+
+			d.claiming.RLock() // As settleEarlierTasks does. Its statement says that c is open.
+			passed := make(chan struct{})
+			var pass conc.WaitGroup
+			pass.Go(func() {
+				defer close(passed)
+				d.passOnCancels(t.Context())
+			})
+			require.Eventually(t, func() bool {
+				select {
+				case <-passed:
+					return true
+				default:
+				}
+				if d.claiming.TryRLock() {
+					d.claiming.RUnlock()
+					return false
+				}
+				return true
+			}, 5*time.Second, time.Millisecond, "the pass is over or waits")
+			d.registry.tookOver(next.ConnectedWorker, []string{"c"})
+			d.claiming.RUnlock()
+			pass.Wait()
+
+			assert.Equal(t, []string{"c"}, s.finished)
+			assert.Equal(t, int32(1), freeSlots(d.registry))
+			assert.Empty(t, d.registry.tasksOf(next.ConnectedWorker))
+		})
+	}
 }

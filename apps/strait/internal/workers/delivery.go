@@ -65,7 +65,8 @@ type delivery struct {
 
 	// claiming is held from a claim until its tasks are queued or declined. A worker that connects read
 	// locks it while it settles the tasks of its earlier streams, and the end of a stream while it
-	// closes those of the worker. So neither sees a task that is claimed and that no stream has yet.
+	// closes those of the worker. So neither sees a task that is claimed and that no stream has yet. A pass
+	// over the cancels holds it too, or a registration could take a task over as open that the pass ended.
 	claiming sync.RWMutex
 
 	// orphansUntil is the unix-nanosecond time at which the loop stops looking for claimed tasks
@@ -255,6 +256,8 @@ func (d *delivery) passOnCancels(ctx context.Context) {
 // passOnCancelPage passes on the oldest cancels of the workers that are not in full. It returns the
 // workers it could not tell, and whether there may be more cancels.
 func (d *delivery) passOnCancelPage(ctx context.Context, full []store.ActiveWorkerRef) (blocked []store.ActiveWorkerRef, more bool) {
+	d.claiming.Lock()
+	defer d.claiming.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
 	cancels, err := d.store.ListGatewayCancels(ctx, taskRoutingScope, d.gatewayID, full, deliveryBatch)

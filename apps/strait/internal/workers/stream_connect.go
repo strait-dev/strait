@@ -304,14 +304,6 @@ func (s *workerService) registerWorkerStream(
 	cw.token = token
 	cw.live = newStreamLiveness(connection.reservationID, cw.Status, time.Now())
 	cw.live.renewedAt = connection.reservedAt
-	if s.delivery == nil {
-		cw.reported = map[string]struct{}{}
-		for _, t := range reg.GetInFlightTasks() {
-			if stillRuns(t) {
-				cw.reported[t.GetAssignmentId()] = struct{}{}
-			}
-		}
-	}
 	err := s.registry.Register(cw)
 	if s.delivery != nil {
 		// Their engines offer tasks the replaced stream never sent to other workers.
@@ -370,6 +362,12 @@ func newConnectedWorkerFromRegistration(
 	projectID string,
 	sendCh chan *workerv1.ServerMessage,
 ) *ConnectedWorker {
+	reported := map[string]struct{}{}
+	for _, t := range reg.GetInFlightTasks() {
+		if stillRuns(t) {
+			reported[t.GetAssignmentId()] = struct{}{}
+		}
+	}
 	return &ConnectedWorker{
 		WorkerID:        reg.GetWorkerId(),
 		ProjectID:       projectID,
@@ -389,6 +387,7 @@ func newConnectedWorkerFromRegistration(
 		revokeCh:        make(chan struct{}),
 		abortCh:         make(chan struct{}),
 		handoff:         newStreamHandoff(),
+		reported:        reported,
 	}
 }
 

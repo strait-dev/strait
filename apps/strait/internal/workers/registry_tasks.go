@@ -102,14 +102,19 @@ func (r *ConnectionRegistry) answeredLocked(w *ConnectedWorker, taskID string) {
 }
 
 // endCarriedLocked gives back the slot of a call that came over an earlier stream. It reports false for a
-// call that holds none: one whose slot came back before, or that the worker reported as ended. Caller
-// holds r.mu.
+// call that holds none: one whose slot came back before, or that the worker reported as ended. A worker
+// that names more calls than it has slots taken is still stopping some whose slot another call has by now,
+// so the first of them to end give none back. Caller holds r.mu.
 func (r *ConnectionRegistry) endCarriedLocked(w *ConnectedWorker, taskID string) bool {
 	_, named := w.reported[taskID]
 	if w.carried == 0 || (!named && w.unnamedLocked() <= 0) {
 		return false
 	}
+	stopping := named && w.unnamedLocked() < 0
 	delete(w.reported, taskID)
+	if stopping {
+		return false
+	}
 	w.carried--
 	r.creditLocked(w)
 	return true

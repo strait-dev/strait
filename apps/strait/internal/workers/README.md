@@ -196,10 +196,13 @@ the new one, its row or its calls:
   no `gateway_id`, so in a restart the name of the gateway does not tell them apart. The old process then
   requeues nothing, and each dispatch that still waits gives its call back if it is not answered in 30 s.
 
-In an `all` process a call that came over an earlier stream can be ended by its dispatch, by the settlement of the
-registration and by its answer. Each gives the slot back through the registry, which knows the calls the worker
-reported as running and credits each once (`giveBack`, `dropCarried`, `answered`). A cancel goes to the stream the
-worker has when the dispatch ends.
+A call that came over an earlier stream can be ended by the settlement of the registration, by its answer and, in an
+`all` process, by its dispatch. Each gives the slot back through the registry, which knows the calls the worker
+reported as running and credits each once (`dropCarried`, `answered`, `giveBack`). So the late answer to a call the
+worker did not report frees no slot. When it reports more calls than it has slots taken, it is still stopping some
+whose slot another call has, and the first of them to end free none. A gateway passes on no cancel while a
+registration settles (`claiming`), and an `all` process sends one to the stream the worker has when the dispatch
+ends.
 
 ### The choice of a worker
 
