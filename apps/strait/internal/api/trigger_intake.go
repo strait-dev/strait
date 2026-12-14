@@ -9,13 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/tidwall/gjson"
 
 	"strait/internal/domain"
 	"strait/internal/runs"
@@ -113,11 +111,11 @@ func canonicalizePayload(payload json.RawMessage) (body json.RawMessage, digest 
 	if len(payload) == 0 || (len(payload) == 2 && payload[0] == '{' && payload[1] == '}') {
 		return json.RawMessage(`{}`), canonicalEmptyPayloadHash, nil
 	}
-	if !gjson.ValidBytes(payload) {
+	if !json.Valid(payload) {
 		return canonicalizePayloadSlow(payload)
 	}
 
-	canonical, err := appendCanonicalJSON(make([]byte, 0, len(payload)), gjson.ParseBytes(payload))
+	canonical, err := appendCanonicalRawJSON(make([]byte, 0, len(payload)), payload)
 	if err != nil {
 		return canonicalizePayloadSlow(payload)
 	}
@@ -149,117 +147,6 @@ func canonicalizePayloadSlow(payload json.RawMessage) (body json.RawMessage, dig
 	var hashHex [sha256.Size * 2]byte
 	hex.Encode(hashHex[:], hash[:])
 	return canonical, string(hashHex[:]), nil
-}
-
-var errDuplicateCanonicalObjectKey = errors.New("duplicate object key")
-
-type canonicalJSONMember struct {
-	key   string
-	value gjson.Result
-}
-
-func appendCanonicalJSON(dst []byte, value gjson.Result) ([]byte, error) {
-	switch value.Type {
-	case gjson.Null:
-		return append(dst, "null"...), nil
-	case gjson.False:
-		return append(dst, "false"...), nil
-	case gjson.True:
-		return append(dst, "true"...), nil
-	case gjson.Number:
-		return append(dst, value.Raw...), nil
-	case gjson.String:
-		return appendCanonicalJSONString(dst, value.Str), nil
-	case gjson.JSON:
-		if value.IsObject() {
-			return appendCanonicalJSONObject(dst, value)
-		}
-		if value.IsArray() {
-			return appendCanonicalJSONArray(dst, value)
-		}
-	}
-	return nil, errors.New("unsupported JSON value")
-}
-
-//nolint:maintidx // the single-member fast path and the general object path stay together
-func appendCanonicalJSONObject(dst []byte, object gjson.Result) ([]byte, error) {
-	// Most objects have zero or one member. Handle that without building a
-	// member slice or sort closure.
-	var (
-		firstKey   string
-		firstValue gjson.Result
-		members    []canonicalJSONMember
-		count      int
-	)
-	object.ForEach(func(key, value gjson.Result) bool {
-		switch count {
-		case 0:
-			firstKey, firstValue = key.Str, value
-		case 1:
-			members = make([]canonicalJSONMember, 0, 4)
-			members = append(members,
-				canonicalJSONMember{key: firstKey, value: firstValue},
-				canonicalJSONMember{key: key.Str, value: value})
-		default:
-			members = append(members, canonicalJSONMember{key: key.Str, value: value})
-		}
-		count++
-		return true
-	})
-	if count == 0 {
-		return append(dst, '{', '}'), nil
-	}
-	if count == 1 {
-		dst = append(dst, '{')
-		dst = appendCanonicalJSONString(dst, firstKey)
-		dst = append(dst, ':')
-		next, err := appendCanonicalJSON(dst, firstValue)
-		if err != nil {
-			return nil, err
-		}
-		return append(next, '}'), nil
-	}
-	sort.Slice(members, func(i, j int) bool {
-		return members[i].key < members[j].key
-	})
-
-	dst = append(dst, '{')
-	for i, member := range members {
-		if i > 0 {
-			if member.key == members[i-1].key {
-				return nil, errDuplicateCanonicalObjectKey
-			}
-			dst = append(dst, ',')
-		}
-		dst = appendCanonicalJSONString(dst, member.key)
-		dst = append(dst, ':')
-		next, err := appendCanonicalJSON(dst, member.value)
-		if err != nil {
-			return nil, err
-		}
-		dst = next
-	}
-	dst = append(dst, '}')
-	return dst, nil
-}
-
-func appendCanonicalJSONArray(dst []byte, array gjson.Result) ([]byte, error) {
-	dst = append(dst, '[')
-	first := true
-	var appendErr error
-	array.ForEach(func(_, value gjson.Result) bool {
-		if !first {
-			dst = append(dst, ',')
-		}
-		first = false
-		dst, appendErr = appendCanonicalJSON(dst, value)
-		return appendErr == nil
-	})
-	if appendErr != nil {
-		return nil, appendErr
-	}
-	dst = append(dst, ']')
-	return dst, nil
 }
 
 func appendCanonicalJSONString(dst []byte, s string) []byte {
