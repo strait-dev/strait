@@ -201,11 +201,11 @@ func TestKeySet_RefreshFails(t *testing.T) {
 			time.Sleep(4 * time.Minute)
 			_, err := keys.Key(t.Context(), "key-1")
 			require.NoError(t, err)
-			keys.Close()
+			synctest.Wait()
 			time.Sleep(10 * time.Second)
 			_, err = keys.Key(t.Context(), "key-1")
 			require.NoError(t, err)
-			keys.Close()
+			synctest.Wait()
 
 			time.Sleep(4*time.Minute - time.Second)
 			_, err = keys.Key(t.Context(), "key-1")

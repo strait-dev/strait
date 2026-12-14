@@ -19,8 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/panics"
+	"github.com/leonardomso/tick"
 )
 
 const (
@@ -40,9 +39,14 @@ const (
 	jwksRefreshFrom  = jwksMaxAge - time.Minute
 	jwksRefreshUntil = jwksMaxAge - jwksRetryInterval
 	jwksFetchTimeout = 5 * time.Second
+	// jwksCloseTimeout bounds Close. A fetch ends within jwksFetchTimeout unless
+	// its client ignores the cancel, and that must not hold up a shutdown.
+	jwksCloseTimeout = jwksFetchTimeout + time.Second
 	jwksMaxBody      = 1 << 20
 	jwksMinRSABits   = 2048
 )
+
+var errKeySetClosed = errors.New("key set is closed")
 
 // KeySet is the signing keys an issuer publishes as a JWK set, fetched over
 // HTTP and cached.
@@ -51,10 +55,12 @@ type KeySet struct {
 	client *http.Client
 	now    func() time.Time
 
-	// fetches owns the goroutine of the running fetch.
-	fetches conc.WaitGroup
+	// fetches owns the goroutine of the running fetch. It never fails, so one
+	// fetch never stops the next.
+	fetches *tick.Scope
 
 	mu      sync.RWMutex
+	closed  bool
 	keys    map[string]crypto.PublicKey
 	fetched time.Time
 	// tried is when the last fetch started, and running is that fetch until it
@@ -75,13 +81,21 @@ func NewKeySet(url string, client *http.Client, now func() time.Time) *KeySet {
 	if now == nil {
 		now = time.Now
 	}
-	return &KeySet{url: url, client: client, now: now}
+	return &KeySet{url: url, client: client, now: now, fetches: tick.Open(context.Background(), tick.NoLimit)}
 }
 
-// Close waits for a running fetch, which takes at most jwksFetchTimeout. Key
-// must not be called after it.
+// Close starts no more fetches and waits for a running one, at most
+// jwksCloseTimeout. After it, Key still answers from the keys it holds until they
+// are too old. Close may be called more than once.
 func (k *KeySet) Close() {
-	k.fetches.Wait()
+	k.mu.Lock()
+	k.closed = true
+	k.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), jwksCloseTimeout)
+	defer cancel()
+	if err := k.fetches.Drain(ctx); err != nil {
+		slog.Error("fetch of the signing keys did not end", "error", err)
+	}
 }
 
 // Key returns the key with this id. An id the issuer does not publish is
@@ -117,7 +131,7 @@ func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 }
 
 // fetch returns the running fetch, or starts one. It is nil when the last one
-// started less than jwksRetryInterval ago.
+// started less than jwksRetryInterval ago. After Close it has failed already.
 func (k *KeySet) fetch(ctx context.Context) *keyFetch {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -129,8 +143,16 @@ func (k *KeySet) fetch(ctx context.Context) *keyFetch {
 		return nil
 	}
 	fetch := &keyFetch{done: make(chan struct{})}
+	if k.closed {
+		fetch.err = errKeySetClosed
+		close(fetch.done)
+		return fetch
+	}
 	k.tried, k.running = now, fetch
-	k.fetches.Go(func() { k.runFetch(ctx, fetch) })
+	k.fetches.Go("signing-key-fetch", func(context.Context) (tick.None, error) {
+		k.runFetch(ctx, fetch)
+		return tick.None{}, nil
+	})
 	return fetch
 }
 
@@ -138,9 +160,12 @@ func (k *KeySet) fetch(ctx context.Context) *keyFetch {
 // the load panics: the goroutine serves every request, so it has no caller to
 // hand a panic to.
 func (k *KeySet) runFetch(ctx context.Context, fetch *keyFetch) {
-	if recovered := panics.Try(func() { fetch.err = k.load(ctx) }); recovered != nil {
-		slog.ErrorContext(ctx, "fetch of the signing keys panicked", "panic", recovered.Value, "stack", string(recovered.Stack))
-		fetch.err = fmt.Errorf("fetch key set: panic: %v", recovered.Value)
+	_, fetch.err = tick.Try(ctx, "signing-key-fetch", func(ctx context.Context) (tick.None, error) {
+		return tick.None{}, k.load(ctx)
+	})
+	if panicked, ok := errors.AsType[*tick.PanicError](fetch.err); ok {
+		slog.ErrorContext(ctx, "fetch of the signing keys panicked", "panic", panicked.Value, "stack", string(panicked.Stack))
+		fetch.err = fmt.Errorf("fetch key set: panic: %v", panicked.Value)
 	} else if fetch.err != nil {
 		slog.WarnContext(ctx, "signing keys not fetched", "error", fetch.err)
 	}
