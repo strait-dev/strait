@@ -179,6 +179,7 @@ bound key.
 | `pipeline_versions` | environment | parent's | The pipeline. |
 | `audit_events_deadletter` | project | none | Entries on their way into the project Record. |
 | `audit_signing_keys` | project | none | The Record is one chain per project. |
+| `big_values` | project | none | A value belongs to one run, and is read and written only through that run, which has the environment. |
 | `cli_device_codes` | project | none | A sign-in picks a project, not an environment. |
 | `cost_budgets` | project | none | A limit on an organization, a project or a job. |
 | `cost_stats_hourly` | project | none | Cost totals of the project. |
@@ -653,22 +654,22 @@ a batch of one.
 
 A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). Above that it
 lives in object storage and the row keeps a reference: the object key, the size and the SHA-256.
-Nothing above `domain.MaxValueSize` (10 MB) is accepted. `store.BigValues` is the only code that
-places and reads such values, over the `store.BlobStore` seam: `store.S3BlobStore` for S3 and
-compatible stores, run over `store/blobfake` in tests. No table has a reference column, and no
-server code builds a `BigValues`.
+Nothing above `domain.MaxValueSize` (10 MB) is accepted. Two pieces of code handle such values, and no
+server code builds either:
 
-- `Put` uploads before it returns the reference, so no row can point at an object that was never
-  written. Call it before the transaction that writes the row. A rollback leaves an object that
-  no row refers to.
-- `Put` tags each object `retention=<days>`, and the bucket's lifecycle rules delete by that tag.
-  Nothing else deletes objects. A rule counts from the upload and row retention counts from when
-  the record finishes, so a rule must expire later than its tag value.
-- No delete removes objects, because no row refers to one. The first table with a reference column
-  must have `store.DeleteRetainedRuns` or `store.PurgeProjectBatch`, whichever removes its rows,
-  delete the objects after the transaction commits, with the lifecycle rules as the backstop.
-- Keys are `values/<project id>/<uuidv7>`. `Get` refuses a key outside the caller's project as
-  not found, without calling object storage.
-- `Get` returns the whole value or an error. `*BigValueUnavailableError` means the object cannot
-  be read (it wraps `ErrBlobNotFound` when it is gone), and `*BigValueIntegrityError` means its
-  size or hash differs from the reference.
+- [`internal/bigvalue`](../../internal/bigvalue/README.md) streams a value of a run, follows it with a
+  row in `big_values`, and deletes the object with the run. A reference works for its project and run
+  only. Its README has the order of the writes and what a crash leaves behind.
+- `store.BigValues` places a value that is already in memory. It writes no `big_values` row, so nothing
+  finds its objects again, and only the bucket's lifecycle rules delete them, by the tag
+  `retention=<days>`. A rule counts from the upload and row retention counts from when the record
+  finishes, so a rule must expire later than its tag value.
+
+Both use keys of the form `values/<project id>/<uuidv7>`, refuse a key outside the caller's project as
+not found, and return the whole value or an error. `*BigValueUnavailableError` means the object cannot
+be read (it wraps `ErrBlobNotFound` when it is gone), and `*BigValueIntegrityError` means its size or
+hash differs from the reference.
+
+A row of `big_values` outlives its run and its project until a sweep has deleted the object, so a
+delete of runs or a project purge moves the rows to state `deleting` (`Release` and `ReleaseProject`)
+and does not delete them.

@@ -81,6 +81,7 @@ func Table() []TableRow {
 		{Module: "insights"},
 		{Module: "events"},
 		{Module: "workers", MayImport: []string{"access"}},
+		{Module: "bigvalue"},
 		{Module: "bundles"},
 		{Module: "debug"},
 		{Module: "rest", MayImport: []string{allModules}},

@@ -139,6 +139,7 @@ itself; check there first.
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
 | `domain/` | Types, run and pipeline FSMs, execution modes |
+| `bigvalue/` | Payloads and results too large for a row: upload, reference, read, delete with the run, and the sweep of orphans; not wired yet |
 | `deadletter/` | When work is dead-lettered and how many dead letters are kept |
 | `clickhouse/` | Optional analytics export, schema, exporter |
 | `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
@@ -205,7 +206,7 @@ by [`internal/depguardcheck`](../../internal/depguardcheck/README.md).
 | `record` | `projects` |
 | `agents` | `runs`, `actions` |
 | `entities` | `runs`, `dispatch`, `events` |
-| `principals`, `access`, `projects`, `usage`, `insights`, `bundles`, `debug` | shared packages only |
+| `principals`, `access`, `projects`, `usage`, `insights`, `bigvalue`, `bundles`, `debug` | shared packages only |
 | `events` | shared packages and its sinks |
 | `workers` | `access` |
 | `rest`, `mcp` | any module |
