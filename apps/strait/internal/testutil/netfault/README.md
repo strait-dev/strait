@@ -7,7 +7,8 @@ and reachable again.
 
 `New(target)` listens on a loopback port. `Blackhole` keeps connections open and drops every
 byte, as a network that loses packets does. `Refuse` closes every connection, as a stopped
-server does. `Heal` forwards again, and `Close` stops the proxy and waits for its goroutines.
+server does. `Heal` forwards again, and `Close` stops the proxy, waits for its
+goroutines and raises the panic of one.
 
 ## Invariants and gotchas
 

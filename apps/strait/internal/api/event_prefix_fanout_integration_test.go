@@ -20,7 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -243,16 +243,14 @@ func (h *fanoutHarness) newShape(t *testing.T, projectID string, job *domain.Job
 // The runs are independent, so they are started side by side.
 func (h *fanoutHarness) park(t *testing.T, sh fanoutShape, batch string, n int) {
 	t.Helper()
-	starters := pool.New().WithContext(context.Background()).WithMaxGoroutines(8).WithFirstError()
-	for i := range n {
+	require.NoError(t, tick.ForEachIndex(context.Background(), 8, "trigger", n, func(ctx context.Context, i int) error {
 		payload, err := json.Marshal(map[string]any{"run": fmt.Sprintf("%s-%06d", batch, i)})
-		require.NoError(t, err)
-		starters.Go(func(ctx context.Context) error {
-			_, err := h.engine.TriggerWorkflow(ctx, sh.wf.ID, sh.projectID, payload, "test", nil, nil)
+		if err != nil {
 			return err
-		})
-	}
-	require.NoError(t, starters.Wait())
+		}
+		_, err = h.engine.TriggerWorkflow(ctx, sh.wf.ID, sh.projectID, payload, "test", nil, nil)
+		return err
+	}))
 }
 
 func (h *fanoutHarness) count(t *testing.T, query string, args ...any) int {

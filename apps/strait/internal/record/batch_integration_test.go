@@ -3,12 +3,13 @@
 package record_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -131,22 +132,19 @@ func TestAppendBatch(t *testing.T) {
 	t.Run("REC-005 batches that share chains in any order give dense chains", func(t *testing.T) {
 		f := newRecordFixture(t)
 		const writers, rounds = 8, 10
-		appends := pool.New().WithErrors()
-		for w := range writers {
+		err := tick.ForEachIndex(f.ctx, writers, "append", writers, func(ctx context.Context, w int) error {
 			order := []string{a, b}
 			if w%2 == 1 {
 				order = []string{b, a}
 			}
-			appends.Go(func() error {
-				for range rounds {
-					if err := record.Append(f.ctx, f.queries, batchFor(order...)...); err != nil {
-						return err
-					}
+			for range rounds {
+				if err := record.Append(ctx, f.queries, batchFor(order...)...); err != nil {
+					return err
 				}
-				return nil
-			})
-		}
-		require.NoError(t, appends.Wait(), "heads are locked in one order, so no batch deadlocks another")
+			}
+			return nil
+		})
+		require.NoError(t, err, "heads are locked in one order, so no batch deadlocks another")
 
 		for _, project := range []string{a, b} {
 			f.requireValid(t, project, writers*rounds)

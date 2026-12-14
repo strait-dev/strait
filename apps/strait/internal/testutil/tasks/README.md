@@ -1,23 +1,21 @@
 # tasks
 
 Runs the goroutines of a test on tick. A task that panics or leaves its goroutine fails the test
-that started it, by name, and not the whole test binary. It imports only tick, so any package can
-use it without an import cycle.
+that started it, and not the whole test binary.
 
 ## Interface
 
-- `New(t)`: a group without a limit. `Limit(t, n)`: at most `n` tasks at the same time, and `Go`
-  waits for a free place.
-- `Go(f)`: starts `f`.
-- `Wait()`: waits until every task has ended, also those that a task started, and fails the test
-  for each one that panicked.
+`New(t)` returns a group without a limit, and `Limit(t, n)` one that runs at most `n` tasks at the
+same time. `Go` starts a task, and `Wait` waits for every task and fails the test for each one that
+panicked. A group can be used again after a `Wait`.
 
 ## Invariants and gotchas
 
-The group never stops a task: the test stops the code under test, then calls `Wait`. A panic that
-nobody waited for is reported at the end of the test. A task that is still running then is not
-waited for; `leakcheck` reports it.
+- The code under test stops the tasks. The group never cancels them.
+- A panic in a task that nobody waited for is reported when the test ends. A task that still runs
+  then is left alone: a leak check finds those that must not stay.
+- It imports only tick, so every package can use it without an import cycle.
 
 ## Testing
 
-Its own tests cover panics, tasks started by tasks, the limit and a group used again.
+Test code. The tests of most packages use it.

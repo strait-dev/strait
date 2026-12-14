@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -142,27 +142,29 @@ func (f *sliceFixture) drain(t *testing.T, want, n, consumers int, queues ...*qu
 	t.Helper()
 	var mu sync.Mutex
 	var got []string
-	claims := pool.New().WithErrors().WithContext(f.ctx)
-	for _, q := range queues {
-		for range consumers {
-			claims.Go(func(ctx context.Context) error {
-				for {
-					runs, err := q.DequeueN(ctx, n)
-					if err != nil {
-						return err
+	_, err := tick.RunAll(f.ctx, tick.NoLimit, func(_ context.Context, g *tick.Group) (tick.None, error) {
+		for _, q := range queues {
+			for range consumers {
+				g.Go("claims", func(ctx context.Context) (tick.None, error) {
+					for {
+						runs, err := q.DequeueN(ctx, n)
+						if err != nil {
+							return tick.None{}, err
+						}
+						mu.Lock()
+						got = append(got, claimedIDs(runs)...)
+						done := len(got) >= want
+						mu.Unlock()
+						if done {
+							return tick.None{}, nil
+						}
 					}
-					mu.Lock()
-					got = append(got, claimedIDs(runs)...)
-					done := len(got) >= want
-					mu.Unlock()
-					if done {
-						return nil
-					}
-				}
-			})
+				})
+			}
 		}
-	}
-	require.NoError(t, claims.Wait())
+		return tick.None{}, nil
+	})
+	require.NoError(t, err)
 	return got
 }
 
