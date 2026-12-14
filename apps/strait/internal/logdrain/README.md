@@ -33,7 +33,7 @@ How batches are bounded and split, the backoff, which answers are given up on, a
 
 ## Edges
 
-Imports `crashpoint`, `deadletter`, `domain`, `httputil` and `store`. Imported by `api` and `cmd/strait`.
+Imports `crashpoint`, `deadletter`, `domain`, `httputil`, `store` and `telemetry`. Imported by `api` and `cmd/strait`.
 
 ## Data
 

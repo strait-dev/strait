@@ -20,6 +20,7 @@ import (
 
 	"strait/internal/deadletter"
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 type warnSpy struct{ called atomic.Bool }
@@ -231,20 +232,15 @@ func TestAuditSIEMDrain_FlushLocked_NilParentCtx(t *testing.T) {
 
 	d := NewAuditSIEMDrain(srv.URL, "tok", 1, time.Hour)
 	d.ch = make(chan domain.AuditEvent, 16)
-	d.done = make(chan struct{})
 	d.shutdownCh = make(chan struct{})
 	d.startOnce.Do(func() {})
 
 	d.ch <- domain.AuditEvent{ID: "ev-1"}
 	close(d.shutdownCh)
 
-	go d.run(context.Background())
-
-	select {
-	case <-d.done:
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "run goroutine did not exit")
-	}
+	loop := tasks.New(t)
+	loop.Go(func() { d.run(context.Background()) })
+	loop.Wait()
 }
 
 func TestAuditSIEMDrain_ShutdownCh_BatchFullFlush(t *testing.T) {
@@ -270,7 +266,6 @@ func TestAuditSIEMDrain_ShutdownCh_BatchFullFlush(t *testing.T) {
 
 	d := NewAuditSIEMDrain(srv.URL, "tok", 2, time.Hour)
 	d.ch = make(chan domain.AuditEvent, 64)
-	d.done = make(chan struct{})
 	d.shutdownCh = make(chan struct{})
 	d.parentCtx = context.Background()
 	d.startOnce.Do(func() {})
@@ -280,8 +275,7 @@ func TestAuditSIEMDrain_ShutdownCh_BatchFullFlush(t *testing.T) {
 	}
 	close(d.shutdownCh)
 
-	go d.run(context.Background())
-	<-d.done
+	d.run(context.Background())
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -327,7 +321,6 @@ func TestAuditSIEMDrain_CtxDone_BatchFullFlush_Deterministic(t *testing.T) {
 
 	d := NewAuditSIEMDrain(srv.URL, "tok", 2, time.Hour)
 	d.ch = make(chan domain.AuditEvent, 64)
-	d.done = make(chan struct{})
 	d.shutdownCh = make(chan struct{})
 	d.parentCtx = context.Background()
 	d.startOnce.Do(func() {})
@@ -336,8 +329,7 @@ func TestAuditSIEMDrain_CtxDone_BatchFullFlush_Deterministic(t *testing.T) {
 		d.ch <- domain.AuditEvent{ID: itoa(i)}
 	}
 
-	go d.run(ctx)
-	<-d.done
+	d.run(ctx)
 
 	mu.Lock()
 	defer mu.Unlock()

@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/pool"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/panics"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -136,7 +136,7 @@ func (w *Worker) Run(ctx context.Context) {
 	// A send in flight outlives ctx by the grace period.
 	sendCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
 	defer abort()
-	var sends conc.WaitGroup
+	sends := pool.New("log drain send", pool.Policy{Workers: max(w.concurrency, 1)})
 	finished := make(chan struct{}, w.concurrency)
 	inFlight := 0
 
@@ -150,9 +150,12 @@ func (w *Worker) Run(ctx context.Context) {
 		for i := range claims {
 			claim := claims[i]
 			inFlight++
-			sends.Go(func() {
+			// The pool starts every claim it is given: the batch is leased by now. serve
+			// handles the panic of a send, so there is no error to read.
+			_ = sends.Go(context.WithoutCancel(ctx), func(context.Context) (tick.None, error) {
 				defer func() { finished <- struct{}{} }()
 				w.serve(sendCtx, claim)
+				return tick.None{}, nil
 			})
 		}
 		select {
@@ -171,7 +174,10 @@ func (w *Worker) Run(ctx context.Context) {
 
 	timer := time.AfterFunc(w.grace, abort)
 	defer timer.Stop()
-	sends.Wait()
+	// The grace period ends the sends, so this wait needs no end of its own.
+	if err := sends.Shutdown(context.WithoutCancel(ctx)); err != nil {
+		slog.Error("log drain worker: stop sends", "error", err)
+	}
 }
 
 // Wake makes the worker look for new runs now. It never blocks.
@@ -210,11 +216,14 @@ func (w *Worker) serve(ctx context.Context, claim domain.LogDrainClaim) {
 	inFlight.Add(ctx, 1)
 	defer inFlight.Add(context.WithoutCancel(ctx), -1)
 
-	var catcher panics.Catcher
-	catcher.Try(func() { w.deliver(ctx, claim) })
-	if recovered := catcher.Recovered(); recovered != nil {
+	_, err := tick.Try(ctx, "log drain send", func(ctx context.Context) (tick.None, error) {
+		w.deliver(ctx, claim)
+		return tick.None{}, nil
+	})
+	if panicked, ok := errors.AsType[*tick.PanicError](err); ok {
 		slog.Error("log drain worker: panic while sending",
-			"drain_id", claim.Drain.ID, "project_id", claim.Drain.ProjectID, "error", recovered.AsError())
+			"drain_id", claim.Drain.ID, "project_id", claim.Drain.ProjectID,
+			"error", panicked, "stack", string(panicked.Stack))
 	}
 }
 
