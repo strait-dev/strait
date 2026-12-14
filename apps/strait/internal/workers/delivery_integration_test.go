@@ -665,6 +665,7 @@ func TestGatewayReconnect(t *testing.T) {
 		more := r.addressed(3, "w1", "g1", "e")
 		r.notify(GatewayChannel("g1"))
 		require.Eventually(t, func() bool { return r.tasks(more[2].RunID)[0].Declined }, 5*time.Second, 5*time.Millisecond)
+		second.waitFor(2)
 		assert.Equal(t, idsOf(more[:2]), second.taskIDs())
 		second.answer(sent[1])
 		require.Eventually(t, func() bool {
