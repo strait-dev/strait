@@ -5,11 +5,12 @@ import (
 	"errors"
 	"maps"
 	"math/rand/v2"
+	"sync/atomic"
 	"time"
 
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/pool"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/panics"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 
@@ -60,16 +61,23 @@ type dispatcher struct {
 	slots    int
 	held     map[string]int // units in flight per endpoint host
 	more     bool           // the last claim may have left due deliveries behind
-	finished chan deliveryUnit
-	requests conc.WaitGroup
-	panics   panics.Catcher
+	finished chan finishedUnit
+	requests *pool.Pool
+}
+
+// finishedUnit is a unit whose request has ended. panicked is the panic that ended it, if one did.
+type finishedUnit struct {
+	deliveryUnit
+
+	panicked *tick.PanicError
 }
 
 func newDispatcher(worker *DeliveryWorker) *dispatcher {
 	return &dispatcher{
 		worker:   worker,
 		held:     make(map[string]int),
-		finished: make(chan deliveryUnit, worker.concurrency),
+		finished: make(chan finishedUnit, worker.concurrency),
+		requests: pool.New("webhook request", pool.Policy{Workers: max(worker.concurrency, 1)}),
 	}
 }
 
@@ -142,20 +150,31 @@ func (d *dispatcher) start(ctx context.Context, unit deliveryUnit) {
 		deliveryMetrics().hostSaturated.Add(ctx, 1)
 	}
 	deliveryMetrics().inFlight.Add(ctx, 1)
-	d.requests.Go(func() {
-		defer func() { d.finished <- unit }()
-		d.panics.Try(func() { d.worker.send(ctx, unit) })
+	// A claimed unit is sent whatever happened to ctx since, and release reads how it ended.
+	_ = d.requests.Go(context.WithoutCancel(ctx), func(context.Context) (tick.None, error) {
+		done := finishedUnit{deliveryUnit: unit}
+		defer func() { d.finished <- done }()
+		_, err := tick.Try(ctx, "webhook request", func(ctx context.Context) (tick.None, error) {
+			d.worker.send(ctx, unit)
+			return tick.None{}, nil
+		})
+		done.panicked, _ = errors.AsType[*tick.PanicError](err)
+		return tick.None{}, nil
 	})
 }
 
-func (d *dispatcher) release(ctx context.Context, unit deliveryUnit) {
+// release frees the slot of unit. It raises the panic of the request again: a delivery that panics
+// stops the worker and is not passed over.
+func (d *dispatcher) release(ctx context.Context, unit finishedUnit) {
 	deliveryMetrics().inFlight.Add(ctx, -1)
 	d.slots--
 	d.held[unit.host]--
 	if d.held[unit.host] <= 0 {
 		delete(d.held, unit.host)
 	}
-	d.panics.Repanic()
+	if unit.panicked != nil {
+		panic(unit.panicked)
+	}
 }
 
 func (d *dispatcher) hostSaturated() bool {
@@ -180,7 +199,13 @@ func (d *dispatcher) drain(ctx context.Context, abortSends context.CancelCauseFu
 			abort = nil
 		}
 	}
-	d.requests.Wait()
+}
+
+// close ends the goroutines of the requests. They have ended or were canceled, so it does not wait long.
+func (d *dispatcher) close(ctx context.Context) {
+	if err := d.requests.Shutdown(context.WithoutCancel(ctx)); err != nil {
+		d.worker.logger.Error("stop webhook requests", "error", err)
+	}
 }
 
 // deliveryUnits splits claimed deliveries into the requests to send.
@@ -224,4 +249,24 @@ func (n *DeliveryWorker) send(ctx context.Context, unit deliveryUnit) {
 		return
 	}
 	n.attemptDelivery(ctx, &unit.deliveries[0])
+}
+
+// attemptEach sends deliveries to one host one by one, within the bound for a host, and returns when
+// every one was tried. Their outcomes are recorded, so neither the end of ctx nor the panic of one of
+// them passes over another. It raises the first panic again at the end.
+func (n *DeliveryWorker) attemptEach(ctx context.Context, deliveries []domain.WebhookDelivery) {
+	var panicked atomic.Pointer[tick.PanicError]
+	_ = tick.ForEachIndex(context.WithoutCancel(ctx), tick.Limit(max(n.hostConcurrency, 1)), "webhook delivery", len(deliveries), func(_ context.Context, i int) error {
+		_, err := tick.Try(ctx, "webhook delivery", func(ctx context.Context) (tick.None, error) {
+			n.attemptDelivery(ctx, &deliveries[i])
+			return tick.None{}, nil
+		})
+		if p, ok := errors.AsType[*tick.PanicError](err); ok {
+			panicked.CompareAndSwap(nil, p)
+		}
+		return nil
+	})
+	if p := panicked.Load(); p != nil {
+		panic(p)
+	}
 }

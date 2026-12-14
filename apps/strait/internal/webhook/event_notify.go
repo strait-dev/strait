@@ -31,7 +31,6 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	concpool "github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -280,10 +279,12 @@ func (n *DeliveryWorker) RunWorker(ctx context.Context, pollInterval time.Durati
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
+	d := newDispatcher(n)
+	// After abortSends, also when release raises a panic: no request outlives the worker.
+	defer d.close(ctx)
 	// Open requests outlive ctx so a shutdown lets them finish.
 	sendCtx, abortSends := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer abortSends(nil)
-	d := newDispatcher(n)
 	n.Wake()
 
 	var refill <-chan time.Time
@@ -507,15 +508,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 		// Each attemptDelivery asks the breaker again.
 		n.releaseCircuit(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		// Fan out concurrently, within the bound for one host.
-		p := concpool.New().WithContext(ctx).WithMaxGoroutines(n.hostConcurrency)
-		for i := range deliveries {
-			d := &deliveries[i]
-			p.Go(func(ctx context.Context) error {
-				n.attemptDelivery(ctx, d)
-				return nil
-			})
-		}
-		_ = p.Wait()
+		n.attemptEach(ctx, deliveries)
 		return
 	}
 
