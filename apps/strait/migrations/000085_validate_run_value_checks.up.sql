@@ -1,4 +1,4 @@
--- 930000 added the two checks NOT VALID, so that it read no row while it held the lock that stops every
+-- 000082 added the two checks NOT VALID, so that it read no row while it held the lock that stops every
 -- statement on runs. Validating takes SHARE UPDATE EXCLUSIVE, under which runs are read and written as
 -- always, and both checks share one read of the table.
 ALTER TABLE runs
