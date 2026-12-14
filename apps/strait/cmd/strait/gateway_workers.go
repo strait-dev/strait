@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/wake"
@@ -25,13 +23,9 @@ func startTaskDelivery(p *process) {
 	engines := wake.NewNodes(slog.Default())
 	p.delivery = append(p.delivery, workers.WithGateway(id, tasks.Wake(), engines.Wake))
 
-	ctx, cancel := context.WithCancel(store.PlatformContext(context.Background(), store.PlatformWorkerStream))
-	var loops conc.WaitGroup
-	loops.Go(func() { tasks.Run(ctx) })
-	loops.Go(func() { engines.Run(ctx, p.pools.dispatch) })
-	p.onStop(func() {
-		cancel()
-		loops.Wait()
-	})
+	loops := newLoopGroup(store.PlatformContext(p.group.outliving(), store.PlatformWorkerStream))
+	loops.Go("gateway task wakes", tasks.Run)
+	loops.Go("engine wake sender", func(ctx context.Context) { engines.Run(ctx, p.pools.dispatch) })
+	p.onStop(loops.stop)
 	slog.Info("gateway delivers tasks to its workers", "gateway_id", id)
 }

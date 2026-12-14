@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestBatchFlusher_DisabledJobSkip verifies that a job disabled between
@@ -215,7 +215,7 @@ func TestAutoRotate_ConcurrentRotation(t *testing.T) {
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil).WithAllowPrivateEndpoints(true)
 	r.rotationWebhookClient = successfulRotationWebhookClient()
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 5 {
 		wg.Go(func() {
 			r.autoRotateAPIKeys(context.Background())

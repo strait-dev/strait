@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 type fakePlanStore struct {
@@ -223,7 +223,7 @@ func TestPlanDriftMonitor_LockNotAcquired(t *testing.T) {
 
 func TestPlanDriftMonitor_RunExitsOnCancel(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	s := newFakePlanStore()
 	s.nextExplain = indexScanPlan

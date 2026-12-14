@@ -91,3 +91,32 @@ func (unreachable) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 func (unreachable) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return next
 }
+
+// BenchmarkClosedBreaker is the adapter alone, without a network: what each command pays for its
+// deadline and for a breaker that is closed. The parallel case is a busy server, whose commands all
+// share the breaker of their class.
+func BenchmarkClosedBreaker(b *testing.B) {
+	process := New(Config{Connections: 100}).ProcessHook(func(context.Context, redis.Cmder) error { return nil })
+	ctx := With(context.Background(), RateLimit)
+	cmd := redis.NewStatusCmd(ctx, "ping")
+	b.Run("callers=one", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := process(ctx, cmd); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("callers=many", func(b *testing.B) {
+		b.ReportAllocs()
+		b.SetParallelism(16)
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				if err := process(ctx, cmd); err != nil {
+					b.Error(err)
+					return
+				}
+			}
+		})
+	})
+}

@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/scheduler"
+	"strait/internal/testutil/tasks"
 )
 
 // startLatencies reads how long each run created in the window waited for its first attempt.
@@ -107,7 +107,7 @@ func TestTickerLeaderKill(t *testing.T) {
 	require.NoError(t, err)
 	var from, to time.Time
 	var holdErr error
-	var holding conc.WaitGroup
+	holding := tasks.New(t)
 	holding.Go(func() { from, to, holdErr = holdWhenFree(wctx, s, tickerLock, noTicker) })
 	require.NoError(t, sleepCtx(wctx, time.Second))
 	require.NoError(t, last.Process.Kill())

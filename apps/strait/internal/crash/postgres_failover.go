@@ -15,8 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/sourcegraph/conc"
 )
 
 // PostgresProxy is a TCP proxy between the strait processes and Postgres.
@@ -32,7 +30,7 @@ import (
 // (PostgresPair).
 type PostgresProxy struct {
 	listener net.Listener
-	wg       conc.WaitGroup
+	wg       goroutines
 
 	mu     sync.Mutex
 	target string
@@ -71,7 +69,7 @@ func newPostgresProxy(ctx context.Context, target string) (*PostgresProxy, error
 		return nil, fmt.Errorf("listen for postgres proxy: %w", err)
 	}
 	p := &PostgresProxy{listener: l, target: target, links: make(map[*postgresLink]struct{})}
-	p.wg.Go(p.acceptLoop)
+	p.wg.Go("accept", p.acceptLoop)
 	return p, nil
 }
 
@@ -230,7 +228,7 @@ func (p *PostgresProxy) acceptLoop() {
 			_ = client.Close()
 			continue
 		}
-		p.wg.Go(func() { p.serve(client, target, route) })
+		p.wg.Go("connection", func() { p.serve(client, target, route) })
 	}
 }
 
@@ -249,12 +247,12 @@ func (p *PostgresProxy) serve(client net.Conn, target string, route int) {
 		return
 	}
 	defer p.untrack(l)
-	var pipes conc.WaitGroup
-	pipes.Go(func() {
+	var pipes goroutines
+	pipes.Go("to server", func() {
 		l.forward(server, client, nil)
 		l.close()
 	})
-	pipes.Go(func() {
+	pipes.Go("to client", func() {
 		l.forward(client, server, l.noteBackend())
 		// A silent network does not tell the client that the server is gone.
 		if !l.silent.Load() {

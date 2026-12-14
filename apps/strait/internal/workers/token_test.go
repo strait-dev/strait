@@ -12,7 +12,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -23,6 +22,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -70,9 +70,9 @@ func openTokenStream(t *testing.T, key *domain.APIKey) *tokenStream {
 	require.NoError(t, s.svc.registry.Register(s.cw))
 
 	ctx, cancel := context.WithCancel(t.Context())
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	end, hasEnd := workerAPIKeyExpiresAt(key)
-	s.svc.listenForAPIKeyExpiry(ctx, &wg, s.ended, end, hasEnd,
+	s.svc.listenForAPIKeyExpiry(ctx, wg, s.ended, end, hasEnd,
 		pubsub.NewSubscription(s.expiry, func() {}), s.cw, key.ID, "worker-1", key.ProjectID)
 	t.Cleanup(func() {
 		cancel()
@@ -416,8 +416,8 @@ func TestReplacedStreamIsNotToldItsKeyEnded_WRK221(t *testing.T) {
 	first.handoff = newStreamHandoff()
 	require.NoError(t, svc.registry.Register(first))
 	ended := make(chan error, 1)
-	var wg conc.WaitGroup
-	svc.listenForAPIKeyRevocation(t.Context(), &wg, ended, closedPubSubSubscription(t), first, "key-1", "worker-1", "proj-1")
+	wg := tasks.New(t)
+	svc.listenForAPIKeyRevocation(t.Context(), wg, ended, closedPubSubSubscription(t), first, "key-1", "worker-1", "proj-1")
 
 	require.NoError(t, svc.registry.Register(open()))
 

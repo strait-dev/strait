@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -29,6 +28,7 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // relaySinks records what the relay broadcasts.
@@ -116,7 +116,7 @@ func (f outboxFixture) relay(t *testing.T, configure ...func(*events.Config)) (*
 func (f outboxFixture) run(t *testing.T, relay *events.Relay) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(f.ctx)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { assert.NoError(t, relay.Run(ctx)) })
 	t.Cleanup(func() {
 		cancel()

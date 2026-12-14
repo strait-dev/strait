@@ -12,7 +12,6 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,21 +21,25 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil/netfault"
+	"strait/internal/testutil/tasks"
 )
 
 type loadResult struct {
 	requests, succeeded int
 	p50, p99, max       time.Duration
+	// settled is the slowest request once one for each caller and one more are left out.
+	settled time.Duration
 }
 
 // driveLoad sends requests from workers concurrent callers for the duration.
-func driveLoad(handler http.Handler, request func() *http.Request, workers int, duration time.Duration) loadResult {
+func driveLoad(t *testing.T, handler http.Handler, request func() *http.Request, workers int, duration time.Duration) loadResult {
+	t.Helper()
 	var (
 		mu        sync.Mutex
 		latencies []time.Duration
 		succeeded int
-		wg        conc.WaitGroup
 	)
+	wg := tasks.New(t)
 	stop := time.Now().Add(duration)
 	for range workers {
 		wg.Go(func() {
@@ -61,6 +64,7 @@ func driveLoad(handler http.Handler, request func() *http.Request, workers int, 
 	return loadResult{
 		requests: n, succeeded: succeeded,
 		p50: latencies[n/2], p99: latencies[n*99/100], max: latencies[n-1],
+		settled: latencies[max(n-2-workers, 0)],
 	}
 }
 
@@ -114,18 +118,20 @@ func TestREST171_RequestsAreServedWhileRedisIsBlackholed(t *testing.T) {
 		return r
 	}
 
-	healthy := driveLoad(server, request, 32, time.Second)
+	healthy := driveLoad(t, server, request, 32, time.Second)
 	proxy.Blackhole()
 	// Longer than the read timeout, which the first requests of an outage wait
 	// on the login lockout.
-	blackholed := driveLoad(server, request, 32, 6*time.Second)
+	blackholed := driveLoad(t, server, request, 32, 6*time.Second)
 
 	for phase, r := range map[string]loadResult{"healthy": healthy, "blackholed": blackholed} {
 		t.Logf("REST-171 %s: %d requests, %d 2xx, p50 %s, p99 %s, max %s", phase, r.requests, r.succeeded, r.p50, r.p99, r.max)
 	}
 	require.Equal(t, healthy.requests, healthy.succeeded)
 	assert.Equal(t, blackholed.requests, blackholed.succeeded, "REST-171: a Redis outage refused requests")
-	assert.Less(t, blackholed.p99, time.Second, "REST-171: requests waited for Redis")
+	// The first request of each caller waits, and then one probe of the breaker. That is a count and
+	// not a p99, because on a busy machine they are more than one request in a hundred.
+	assert.Less(t, blackholed.settled, time.Second, "REST-171: more requests waited for Redis than the first of each caller and one probe")
 }
 
 // TestEVT267_ABlackholedNodeInvalidatesAfterRecovery runs the cache bus of one
@@ -147,7 +153,7 @@ func TestEVT267_ABlackholedNodeInvalidatesAfterRecovery(t *testing.T) {
 	registry.Register("jobs", straitcache.StringTierHandler[string]{Tier: tier})
 	bus := straitcache.NewBus(isolated, straitcache.BusConfig{Origin: "node-b"})
 	ctx, cancel := context.WithCancel(t.Context())
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { assert.NoError(t, bus.Run(ctx, registry)) })
 	t.Cleanup(func() {
 		cancel()

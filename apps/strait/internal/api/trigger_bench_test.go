@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
@@ -23,6 +22,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -87,7 +87,7 @@ func benchmarkTriggerRequests(b *testing.B, quota bool) {
 	meters, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: pool})
 	require.NoError(b, err)
 	runCtx, stop := context.WithCancel(ctx)
-	var background conc.WaitGroup
+	background := tasks.New(b)
 	background.Go(func() { _ = meters.RunLeases(runCtx) })
 	b.Cleanup(func() { stop(); background.Wait() })
 	srv := NewServer(ServerDeps{
@@ -128,7 +128,7 @@ func benchmarkTriggerRequests(b *testing.B, quota bool) {
 	}
 
 	// Warm the connections, the route and the first lease before measuring.
-	var warm conc.WaitGroup
+	warm := tasks.New(b)
 	for range callers {
 		warm.Go(func() { trigger(ctx) })
 	}

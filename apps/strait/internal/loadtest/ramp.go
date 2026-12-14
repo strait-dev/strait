@@ -4,6 +4,7 @@ package loadtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -12,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 )
 
 // RampMode determines how the ramp engine increases load.
@@ -110,7 +111,10 @@ func (re *RampEngine) Run(ctx context.Context) (*RampResult, error) {
 			break
 		}
 
-		stepResult := re.runStep(ctx, currentRate)
+		stepResult, err := re.runStep(ctx, currentRate)
+		if err != nil {
+			return nil, fmt.Errorf("ramp step at %d: %w", currentRate, err)
+		}
 		result.TotalOperations += stepResult.Operations
 		result.TotalErrors += stepResult.Errors
 
@@ -139,13 +143,16 @@ func (re *RampEngine) Run(ctx context.Context) (*RampResult, error) {
 	return result, nil
 }
 
-func (re *RampEngine) runStep(ctx context.Context, rate int) RampStepResult {
+// runStep returns an error when an operation or a worker panicked: a step that lost one
+// offered less load than its result says.
+func (re *RampEngine) runStep(ctx context.Context, rate int) (RampStepResult, error) {
 	stepCtx, stepCancel := context.WithTimeout(ctx, re.config.StepInterval)
 	defer stepCancel()
 
-	// opsCtx is the parent for all per-operation contexts. Cancelling it
-	// force-aborts every in-flight HTTP request so the WaitGroup can drain.
-	opsCtx, opsCancel := context.WithCancel(context.Background())
+	// The operations get the context of this scope and not of the step, so the end of a
+	// step does not count requests in flight as errors.
+	load := tick.Open(context.Background(), tick.NoLimit)
+	context.AfterFunc(load.Context(), stepCancel)
 
 	var (
 		ops  atomic.Int64
@@ -155,35 +162,27 @@ func (re *RampEngine) runStep(ctx context.Context, rate int) RampStepResult {
 	// Track latencies
 	latencies := newLatencyTracker()
 
-	// Use a WaitGroup to track all goroutines spawned during the step
-	var wg conc.WaitGroup
-
 	switch re.config.Mode {
 	case RampThroughput:
-		re.runThroughputStep(stepCtx, opsCtx, rate, &ops, &errs, latencies, &wg)
+		re.runThroughputStep(stepCtx, rate, &ops, &errs, latencies, load)
 	case RampConcurrency:
-		re.runConcurrencyStep(stepCtx, opsCtx, rate, &ops, &errs, latencies, &wg)
+		re.runConcurrencyStep(stepCtx, rate, &ops, &errs, latencies, load)
 	}
 
 	// Wait for step duration to complete
 	<-stepCtx.Done()
 
-	// Give in-flight operations a brief window to finish naturally
-	done := make(chan struct{})
-	var waitWG conc.WaitGroup
-	waitWG.Go(func() {
-		wg.Wait()
-		close(done)
-	})
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		// Force-cancel all in-flight operations and wait for goroutines to exit
-		opsCancel()
-		<-done
+	// Give in-flight operations a brief window to finish naturally, then abort them.
+	window, closeWindow := context.WithTimeout(context.Background(), rampDrainWindow)
+	defer closeWindow()
+	err := load.Drain(window)
+	if _, unfinished := errors.AsType[*tick.UnfinishedError](err); unfinished {
+		load.Cancel()
+		err = load.Close(context.Background())
 	}
-	waitWG.Wait()
-	opsCancel() // no-op if already cancelled, but ensures cleanup
+	if err != nil {
+		return RampStepResult{}, err
+	}
 
 	totalOps := ops.Load()
 	totalErrs := errs.Load()
@@ -208,78 +207,79 @@ func (re *RampEngine) runStep(ctx context.Context, rate int) RampStepResult {
 		LatencyP95: latencies.percentile(95),
 		LatencyP99: latencies.percentile(99),
 		QueueDepth: queueDepth,
-	}
+	}, nil
 }
+
+// rampDrainWindow is how long the operations in flight at the end of a step may still take.
+const rampDrainWindow = 2 * time.Second
 
 func (re *RampEngine) runThroughputStep(
 	stepCtx context.Context,
-	opsCtx context.Context,
 	rate int,
 	ops, errs *atomic.Int64,
 	latencies *latencyTracker,
-	wg *conc.WaitGroup,
+	load *tick.Scope,
 ) {
 	// Send 'rate' operations per second for the step duration.
-	// Per-operation contexts derive from opsCtx (not stepCtx) so step
-	// boundary cancellation does not count in-flight requests as errors.
-	// opsCtx is cancelled by runStep after the drain window expires.
 	ticker := time.NewTicker(time.Second / time.Duration(max(rate, 1)))
 	defer ticker.Stop()
 
+	// A worker runs one operation and then waits for the next. A new one starts only when
+	// none is idle, because starting a task costs more than handing over an operation.
+	due := make(chan struct{})
+	defer close(due)
+	work := func(ctx context.Context) (tick.None, error) {
+		for more := true; more; _, more = <-due {
+			re.operate(ctx, ops, errs, latencies)
+		}
+		return tick.None{}, nil
+	}
 	for {
 		select {
 		case <-stepCtx.Done():
 			return
 		case <-ticker.C:
-			wg.Go(func() {
-				opCtx, cancel := context.WithTimeout(opsCtx, 5*time.Second)
-				defer cancel()
-				start := time.Now()
-				if err := re.operation(opCtx); err != nil {
-					errs.Add(1)
-				} else {
-					ops.Add(1)
-				}
-				latencies.record(time.Since(start))
-			})
+			select {
+			case due <- struct{}{}:
+			default:
+				load.Go("ramp operation", work)
+			}
 		}
 	}
 }
 
 func (re *RampEngine) runConcurrencyStep(
 	stepCtx context.Context,
-	opsCtx context.Context,
 	concurrent int,
 	ops, errs *atomic.Int64,
 	latencies *latencyTracker,
-	wg *conc.WaitGroup,
+	load *tick.Scope,
 ) {
 	// Run 'concurrent' workers in parallel for the step duration.
-	// Per-operation contexts derive from opsCtx so they can be force-cancelled
-	// after the drain window.
 	for range concurrent {
-		wg.Go(func() {
-			for {
-				select {
-				case <-stepCtx.Done():
-					return
-				default:
-					opCtx, cancel := context.WithTimeout(opsCtx, 5*time.Second)
-					start := time.Now()
-					if err := re.operation(opCtx); err != nil {
-						errs.Add(1)
-					} else {
-						ops.Add(1)
-					}
-					latencies.record(time.Since(start))
-					cancel()
-				}
+		load.Go("ramp worker", func(ctx context.Context) (tick.None, error) {
+			for stepCtx.Err() == nil {
+				re.operate(ctx, ops, errs, latencies)
 			}
+			return tick.None{}, nil
 		})
 	}
 
 	// Wait for step duration (context will cancel)
 	<-stepCtx.Done()
+}
+
+// operate runs the operation once and counts how it ended.
+func (re *RampEngine) operate(ctx context.Context, ops, errs *atomic.Int64, latencies *latencyTracker) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := re.operation(ctx); err != nil {
+		errs.Add(1)
+	} else {
+		ops.Add(1)
+	}
+	latencies.record(time.Since(start))
 }
 
 func (re *RampEngine) checkStopConditions(step RampStepResult) string {

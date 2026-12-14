@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestNew_Disabled(t *testing.T) {
@@ -117,7 +118,7 @@ func TestExporter_ConcurrentEnqueue(t *testing.T) {
 
 	const goroutines = 10
 	const perGoroutine = 100
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range goroutines {
 		wg.Go(func() {
 			for range perGoroutine {
@@ -219,7 +220,6 @@ func TestExporter_InsertBatch_NilClient(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	err := e.insertBatch(context.Background(), []any{RunEventRecord{EventID: "evt-1"}})
@@ -329,7 +329,6 @@ func TestExporter_FlushRequeuesOnError(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})
@@ -353,7 +352,6 @@ func TestExporter_FlushDropsAfterMaxRetries(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})
@@ -374,7 +372,6 @@ func TestExporter_FlushResetsOnSuccess(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})

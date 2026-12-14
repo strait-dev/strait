@@ -22,11 +22,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 const (
@@ -129,7 +129,7 @@ func startProcess(t *testing.T, binary, mode string, environment []string, ready
 	process.Stdout, process.Stderr, process.Env = &log, &log, environment
 	require.NoError(t, process.Start())
 	ended := make(chan struct{})
-	var waiter conc.WaitGroup
+	waiter := tasks.New(t)
 	waiter.Go(func() {
 		defer close(ended)
 		_ = process.Wait() // A server that a signal stops exits with 1.

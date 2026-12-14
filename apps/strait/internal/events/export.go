@@ -10,6 +10,7 @@ import (
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 const (
@@ -24,7 +25,7 @@ const (
 // leads. It runs apart from publication, so a slow store delays nothing else.
 func (r *Relay) export(ctx context.Context) {
 	for sleep(ctx, r.cfg.ExportInterval) {
-		r.exportBacklog(ctx)
+		telemetry.RunRecovered("outbox export", func() { r.exportBacklog(ctx) })
 	}
 }
 

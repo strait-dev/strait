@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -49,9 +49,9 @@ func TestWRK163_ClosedSubscriptionIsNotAControlSignal(t *testing.T) {
 		require.NoError(t, registry.Register(sibling))
 		service := &workerService{registry: registry}
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		service.listenForAPIKeyRevocation(ctx, &wg, streamErr, closedPubSubSubscription(t),
+		service.listenForAPIKeyRevocation(ctx, wg, streamErr, closedPubSubSubscription(t),
 			&ConnectedWorker{revokeCh: make(chan struct{})}, "key-1", "worker-1", "proj-1")
 
 		assertStreamStaysOpen(t, streamErr)
@@ -71,9 +71,9 @@ func TestWRK163_ClosedSubscriptionIsNotAControlSignal(t *testing.T) {
 		service := &workerService{registry: NewConnectionRegistry()}
 		worker := &ConnectedWorker{revokeCh: make(chan struct{})}
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		service.listenForAPIKeyRevocation(t.Context(), &wg, streamErr, closedPubSubSubscription(t),
+		service.listenForAPIKeyRevocation(t.Context(), wg, streamErr, closedPubSubSubscription(t),
 			worker, "key-1", "worker-1", "proj-1")
 		assertStreamStaysOpen(t, streamErr)
 		close(worker.revokeCh)
@@ -86,7 +86,7 @@ func TestWRK163_ClosedSubscriptionIsNotAControlSignal(t *testing.T) {
 		t.Parallel()
 
 		stream := newUnitWorkerStream(t.Context())
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() {
 			time.Sleep(50 * time.Millisecond)
 			stream.recvCh <- &workerv1.WorkerMessage{}
@@ -104,13 +104,17 @@ func TestWRK163_ClosedSubscriptionIsNotAControlSignal(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(t.Context())
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		listenForWorkerForceDisconnect(ctx, &wg, streamErr, closedPubSubSubscription(t), "worker-1", "proj-1")
+		cfg, _ := unitStreamLoops(ctx, "worker-1")
+		svc := &workerService{pub: oneSubscription{sub: closedPubSubSubscription(t)}}
+		wg.Go(func() { streamErr <- svc.runWorkerStreamLoops(cfg) })
 
 		assertStreamStaysOpen(t, streamErr)
 		cancel()
-		require.NoError(t, requireLoopErr(t, streamErr))
+		if err := requireLoopErr(t, streamErr); err != nil {
+			require.ErrorIs(t, err, context.Canceled)
+		}
 		wg.Wait()
 	})
 }

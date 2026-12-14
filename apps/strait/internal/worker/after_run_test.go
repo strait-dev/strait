@@ -156,8 +156,8 @@ func TestRUNS401_ACallbackThatFinishesARunDoesNotDeadlock(t *testing.T) {
 	waited := make(chan struct{})
 	go func() {
 		defer close(waited)
-		exec.callbackWG.Wait()
-		exec.costRecordWG.Wait()
+		assert.NoError(t, exec.callbackWG.Wait(context.Background()))
+		assert.NoError(t, exec.costRecordWG.Wait(context.Background()))
 	}()
 	select {
 	case <-waited:
@@ -208,8 +208,8 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// A conc.WaitGroup held the panic until the shutdown, which then waited out its
-// whole limit, and a pond pool reports it to nobody.
+// A wait group held the panic until the shutdown, which then waited out its
+// whole limit.
 //
 //nolint:paralleltest // changes the default logger
 func TestRUNS402_APanicAfterARunIsLoggedAndEndsNothingElse(t *testing.T) {
@@ -241,8 +241,8 @@ func TestRUNS402_APanicAfterARunIsLoggedAndEndsNothingElse(t *testing.T) {
 
 			assert.Contains(t, logs.String(), "after_run_test.go", "the stack names where the panic began")
 			assert.NotPanics(t, func() {
-				exec.callbackWG.Wait()
-				exec.costRecordWG.Wait()
+				assert.NoError(t, exec.callbackWG.Wait(context.Background()))
+				assert.NoError(t, exec.costRecordWG.Wait(context.Background()))
 			})
 		})
 	}
@@ -254,9 +254,9 @@ func TestRUNS400_AnEmptyQueueHoldsNoGoroutine(t *testing.T) {
 	var work afterRunWork
 	var done atomic.Int64
 	for range 10 * afterRunLimit {
-		work.Go("test", func() { done.Add(1) })
+		work.Go(t.Context(), "test", func() { done.Add(1) })
 	}
-	work.Wait()
+	require.NoError(t, work.Wait(t.Context()))
 	assert.Equal(t, int64(10*afterRunLimit), done.Load())
-	goleak.VerifyNone(t, before)
+	requireNoNewGoroutine(t, before)
 }

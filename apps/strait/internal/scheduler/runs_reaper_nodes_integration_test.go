@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
@@ -41,7 +41,7 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 		}
 
 		runCtx, stop := context.WithCancel(ctx)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range 2 {
 			reaper := scheduler.NewReaper(st, 50*time.Millisecond, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil).
 				WithAdvisoryLocker(st)

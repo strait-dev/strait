@@ -5,11 +5,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -401,7 +401,7 @@ func TestRegistry_CloseByAPIKey_IdempotentDoubleClose_WRK150(t *testing.T) {
 // operations do not race, panic, or corrupt invariants.
 func TestRegistry_Concurrent_RegisterDeregister(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
 
@@ -452,7 +452,7 @@ func TestRegistry_Concurrent_RegisterDeregister(t *testing.T) {
 // operations keep slots within [0, SlotsTotal].
 func TestRegistry_Concurrent_SlotOperations_WRK050(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 10)
@@ -493,7 +493,7 @@ func TestRegistry_Concurrent_SlotOperations_WRK050(t *testing.T) {
 // the same worker_id and same api_key do not cause panics or leave the registry inconsistent.
 func TestRegistry_Concurrent_ReconnectStorm(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
 

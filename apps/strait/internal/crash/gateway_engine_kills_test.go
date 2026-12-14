@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/crashpoint"
+	"strait/internal/testutil/tasks"
 )
 
 // TestGatewayAndEngineKills_DUR049 kills the only engine of a deployment together with its only gateway, at
@@ -49,7 +49,7 @@ func (g gatewayStack) killWithWork(ctx context.Context, t *testing.T, clock kill
 	waitNewTasks(ctx, t, w, seen, runsPerKill)
 	require.NoError(t, sleepCtx(ctx, clock.upTo(300*time.Millisecond)))
 	answer, wait := clock.upTo(answerRace), clock.upTo(answerRace)
-	var answers conc.WaitGroup
+	answers := tasks.New(t)
 	if !holds {
 		answers.Go(func() {
 			_ = sleepCtx(ctx, answer)

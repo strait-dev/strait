@@ -9,8 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 )
 
 // LoadConfig describes a steady trigger load on one job.
@@ -47,10 +46,8 @@ type PipelineLoadConfig struct {
 type Load struct {
 	cancel context.CancelFunc
 	// abort ends the triggers in flight, which Stop otherwise waits for.
-	abort  context.CancelFunc
-	ticker conc.WaitGroup
-	sent   *pool.Pool
-	done   sync.Once
+	abort context.CancelFunc
+	loop  goroutines
 
 	mu       sync.Mutex
 	accepted map[string]string
@@ -118,35 +115,44 @@ func (s *Stack) startLoad(ctx context.Context, p loadParams, trigger func(contex
 	l := &Load{
 		cancel:   cancel,
 		abort:    abort,
-		sent:     pool.New().WithMaxGoroutines(p.concurrency),
 		accepted: make(map[string]string),
 		failed:   make(map[string]error),
 	}
-	l.ticker.Go(func() {
-		tick := time.NewTicker(time.Second / time.Duration(p.rate))
-		defer tick.Stop()
-		for i := 0; ; i++ {
-			select {
-			case <-tickCtx.Done():
-				return
-			case <-tick.C:
-			}
-			key := fmt.Sprintf("%s-%06d", p.prefix, i)
-			// Go blocks while Concurrency triggers are in flight, which slows
-			// the load while the API restarts instead of piling up requests.
-			l.sent.Go(func() {
-				tctx, tcancel := context.WithTimeout(trigCtx, p.timeout)
-				defer tcancel()
-				runID, err := trigger(tctx, key)
-				l.mu.Lock()
-				defer l.mu.Unlock()
-				if err != nil {
-					l.failed[key] = err
-					return
-				}
-				l.accepted[key] = runID
-			})
+	send := func(key string) {
+		tctx, tcancel := context.WithTimeout(trigCtx, p.timeout)
+		defer tcancel()
+		runID, err := trigger(tctx, key)
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if err != nil {
+			l.failed[key] = err
+			return
 		}
+		l.accepted[key] = runID
+	}
+	l.loop.Go("load "+p.prefix, func() {
+		// The context of the group ends only when a trigger panics.
+		_, err := tick.Run(context.WithoutCancel(ctx), tick.Limit(p.concurrency), func(group context.Context, g *tick.Group) (tick.None, error) {
+			due := time.NewTicker(time.Second / time.Duration(p.rate))
+			defer due.Stop()
+			for i := 0; ; i++ {
+				select {
+				case <-tickCtx.Done():
+					return tick.None{}, nil
+				case <-group.Done():
+					return tick.None{}, nil
+				case <-due.C:
+				}
+				key := fmt.Sprintf("%s-%06d", p.prefix, i)
+				// Go blocks while Concurrency triggers are in flight, which slows
+				// the load while the API restarts instead of piling up requests.
+				g.Go("trigger", func(context.Context) (tick.None, error) {
+					send(key)
+					return tick.None{}, nil
+				})
+			}
+		})
+		raise(err)
 	})
 	s.addCloser(func() {
 		l.abort()
@@ -165,12 +171,9 @@ func (l *Load) Stop() (accepted map[string]string, failed map[string]error) {
 	return maps.Clone(l.accepted), maps.Clone(l.failed)
 }
 
-// wait ends the ticker and waits for the triggers in flight. It is safe to
+// wait ends the load and waits for the triggers in flight. It is safe to
 // call more than once.
 func (l *Load) wait() {
-	l.done.Do(func() {
-		l.cancel()
-		l.ticker.Wait()
-		l.sent.Wait()
-	})
+	l.cancel()
+	l.loop.Wait()
 }

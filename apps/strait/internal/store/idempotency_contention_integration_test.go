@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // cleanIdempotencyKeys is a per-test cleanup since CleanTables does not
@@ -53,7 +53,7 @@ func TestIdempotency_HotKey_ExactlyOneWinner_RUNS026(t *testing.T) {
 	key := "key-hot-" + newID()
 
 	var acquired, pending int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range n {
 		wg.Go(func() {
 			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Minute)
@@ -89,7 +89,7 @@ func TestIdempotency_HotKey_BoundedLockTimeout(t *testing.T) {
 	key := "key-bounded-" + newID()
 
 	var errs int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	start := time.Now()
 	for range n {
 		wg.Go(func() {
@@ -118,7 +118,7 @@ func TestIdempotency_DifferentKeys_NoSerialization(t *testing.T) {
 	const n = 100
 	projectID := testutil.ID("proj-distinct-" + newID())
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	start := time.Now()
 	for i := range n {
 		wg.Go(func() {
@@ -159,7 +159,7 @@ func TestIdempotency_ExpiredKeyContention(t *testing.T) {
 
 	const n = 16
 	var acquired, pending int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range n {
 		wg.Go(func() {
 			status, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Minute)
@@ -202,7 +202,7 @@ func TestIdempotency_CompletedReplayReturnsCachedResponse(t *testing.T) {
 
 	const n = 32
 	var completed, other int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range n {
 		wg.Go(func() {
 			status, rs, _, body, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Hour)

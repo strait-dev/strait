@@ -8,8 +8,9 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 //nolint:paralleltest // replaces the package variable exitFunc
@@ -24,8 +25,8 @@ func TestSafeGo_NoPanic_RunsNormally(t *testing.T) {
 	defer func() { exitFunc = origExit }()
 
 	var ran bool
-	var wg conc.WaitGroup
-	safeGo(&wg, "no-panic", func() {
+	wg := tasks.New(t)
+	safeGo(wg, "no-panic", func() {
 		ran = true
 	})
 	wg.Wait()
@@ -38,8 +39,8 @@ func TestSafeGoWithContext_AddsSchedulerBreadcrumb(t *testing.T) {
 	hub := sentry.NewHub(nil, sentry.NewScope())
 	ctx := sentry.SetHubOnContext(context.Background(), hub)
 
-	var wg conc.WaitGroup
-	safeGoWithContext(ctx, sentrySchedulerMetadata{mode: "all", region: "iad", version: "test-version"}, &wg, "breadcrumb-component", func(context.Context) {})
+	wg := tasks.New(t)
+	safeGoWithContext(ctx, sentrySchedulerMetadata{mode: "all", region: "iad", version: "test-version"}, wg, "breadcrumb-component", func(context.Context) {})
 	wg.Wait()
 
 	event := hub.Scope().ApplyToEvent(&sentry.Event{}, nil, nil)
@@ -67,11 +68,11 @@ func TestSafeGoWithContext_CapturesSchedulerCheckIns(t *testing.T) {
 		return &id
 	}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	safeGoWithContext(context.Background(), sentrySchedulerMetadata{
 		checkInsEnabled:      true,
 		checkInMonitorPrefix: "Strait Scheduler",
-	}, &wg, "Clean Component", func(context.Context) {})
+	}, wg, "Clean Component", func(context.Context) {})
 	wg.Wait()
 	require.Len(t, got,
 		2)
@@ -99,13 +100,13 @@ func TestSafeGoWithContext_PassesSentryContextToComponent(t *testing.T) {
 	hub := sentry.NewHub(nil, sentry.NewScope())
 	ctx := sentry.SetHubOnContext(context.Background(), hub)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var gotHub *sentry.Hub
 	var gotCheckIn schedulerCheckInContext
 	safeGoWithContext(ctx, sentrySchedulerMetadata{
 		checkInsEnabled:      true,
 		checkInMonitorPrefix: "strait",
-	}, &wg, "component", func(componentCtx context.Context) {
+	}, wg, "component", func(componentCtx context.Context) {
 		gotHub = sentry.GetHubFromContext(componentCtx)
 		gotCheckIn, _ = componentCtx.Value(schedulerCheckInContextKey{}).(schedulerCheckInContext)
 	})
@@ -224,11 +225,11 @@ func TestSafeGoWithContext_CapturesErrorCheckInOnPanic(t *testing.T) {
 	exitFunc = func(int) {}
 	useOnePanicBudget(t)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	safeGoWithContext(context.Background(), sentrySchedulerMetadata{
 		checkInsEnabled:      true,
 		checkInMonitorPrefix: "strait",
-	}, &wg, "panic_component", func(context.Context) {
+	}, wg, "panic_component", func(context.Context) {
 		panic("boom")
 	})
 	wg.Wait()
@@ -285,8 +286,8 @@ func TestSafeGo_Panic_CallsExit(t *testing.T) {
 	defer func() { exitFunc = origExit }()
 	useOnePanicBudget(t)
 
-	var wg conc.WaitGroup
-	safeGo(&wg, "crash-component", func() {
+	wg := tasks.New(t)
+	safeGo(wg, "crash-component", func() {
 		panic("something broke")
 	})
 	wg.Wait()
@@ -306,8 +307,8 @@ func TestSafeGo_Panic_NilValue(t *testing.T) {
 	defer func() { exitFunc = origExit }()
 	useOnePanicBudget(t)
 
-	var wg conc.WaitGroup
-	safeGo(&wg, "nil-panic", func() {
+	wg := tasks.New(t)
+	safeGo(wg, "nil-panic", func() {
 		panic(nil)
 	})
 	wg.Wait()

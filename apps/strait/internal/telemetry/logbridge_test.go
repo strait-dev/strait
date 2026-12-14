@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestInitLogBridge_NoEndpoint(t *testing.T) {
@@ -180,7 +181,7 @@ func TestNewTeeHandler_ConcurrentLogging(t *testing.T) {
 	tee := NewTeeHandler(h1, h2)
 	logger := slog.New(tee)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 100 {
 		wg.Go(func() {
 			logger.Info("concurrent log", "goroutine", i)

@@ -17,7 +17,8 @@ off the call path, also from the pass over late results that one process at a ti
   both before `Run`.
 - `FinalizeWorkerRunResult(ctx, runID, status, errorMessage, output)` applies worker-mode completion to a
   result that arrived outside the dispatch wait (a late `TaskResult`, or one a reconnecting worker reported).
-- `NewPool(concurrency, ...PoolOption)` is the bounded executor pool (`WithQueueSize`).
+- `NewPool(concurrency, ...PoolOption)` is the bounded executor pool (`WithQueueSize`), on `pool.Pool` of
+  tick. `Shutdown(ctx)` returns when `ctx` ends and cancels no call.
   `NewHeartbeatManager` beats for the claims in flight. `NewShardedBulkhead` limits concurrent calls per job
   over 64 lock shards.
 - Seams the config supplies: `ExecutorStore`, `queue.Queue`, `RunAdmission` (budget and concurrency check
@@ -126,18 +127,26 @@ The cost record and the workflow callback of a finished run each go to an `after
 dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue with no bound:
 adding to it never blocks and never drops, also for a callback that ends another run. A panic in one is
 logged with its stack and the others still run. The bounds of 30 s start when the work starts, not when it
-is queued.
+is queued. The pool under it is never drained, because a late worker result can still finish a run during
+the shutdown; `Wait` is what a shutdown uses.
+
+### Reads before a dispatch
+
+`readTogether` runs the endpoint guards, and the secrets and the checkpoint of the headers, at the same
+time: the first read on the goroutine of the run, the others in a `tick.Run` of that run alone. It raises
+a panic again, so `executeClaimed` fails that run and no other.
 
 ### Heartbeat, drain and shutdown
 
 A claimed run beats every `HEARTBEAT_INTERVAL` (5 s) in one batch write. A run whose beats stop for
 `STALE_THRESHOLD` (20 s, which is also the lease a claim gives) is taken over by the scheduler's reaper, and
-the late writes of the old holder are refused by the claim fence. Heartbeats outlive the poll context and end
-only when the pool is idle, so a run draining through shutdown keeps its claim. `Drain` stops claiming first
-(a poll in flight still hands its runs to a running pool), then finishes the pool, then waits for workflow
-callbacks and run cost records (10 s each), and closes the event channel only once the pool is idle so no
-event is dropped. Runs still in flight when `WORKER_DRAIN_TIMEOUT` ends are recovered through lease
-expiry. Model: `specs/drain`.
+the late writes of the old holder are refused by the claim fence. Heartbeats outlive the poll context and
+end only when the pool is idle, and a panic in one beat does not stop the next ones, so a run draining
+through shutdown keeps its claim. `Drain` stops claiming first (a poll in flight still hands its runs to a
+running pool), then finishes the pool, then waits for workflow callbacks and run cost records (10 s each),
+and closes the event channel only once the pool is idle so no event is dropped. `Drain` returns when
+`WORKER_DRAIN_TIMEOUT` ends, also if a customer does not answer, and cancels no call before the process
+ends. Runs still in flight then are recovered through lease expiry. Model: `specs/drain`.
 
 ## Invariants and gotchas
 

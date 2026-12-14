@@ -11,7 +11,8 @@ pub/sub. `api`, `workers`, `cache` and `events` publish and subscribe through it
   closed, its context ends, or the publisher closes. `Reconnected` and `Overflowed` report lost
   messages.
 - `RedisPublisher`: the production adapter. `Subscribe` returns once Redis has confirmed the
-  subscription, and fails when it cannot be established.
+  subscription, and fails when it cannot be established. `WithTaskHook` gives its receive loops the
+  hook of the process, which counts a loop that failed.
 
 A closed `Ch` is not a message. A subscriber whose state depends on seeing every message must act on
 both gap signals.

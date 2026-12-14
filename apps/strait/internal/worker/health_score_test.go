@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 type mockHealthScoreStore struct {
@@ -546,7 +546,7 @@ func TestHealthScorer_ConcurrentAccess(t *testing.T) {
 	// Due to read-modify-write semantics, total_requests may be lower
 	// than the number of goroutines (lost updates are expected without
 	// external serialization).
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 50 {
 		wg.Go(func() {
 			_, _ = hs.RecordResult(ctx, DispatchResult{

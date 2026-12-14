@@ -2,11 +2,13 @@ package health
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 )
 
 type Status string
@@ -57,35 +59,24 @@ func (r *Registry) Register(c Checker) {
 	r.storeCheckers(next)
 }
 
+// CheckAll runs every check at once and waits for all of them, also when ctx has
+// ended: a check that never ran would count as up. A panic of a check is raised
+// again here.
 func (r *Registry) CheckAll(ctx context.Context) CheckResult {
 	checkers := r.loadCheckers()
 
 	results := make([]ComponentResult, len(checkers))
-	var wg conc.WaitGroup
-
-	for i, c := range checkers {
-		idx, checker := i, c
-		wg.Go(func() {
-			start := time.Now()
-			err := checker.Check(ctx)
-			latency := time.Since(start)
-
-			cr := ComponentResult{
-				Name:      checker.Name(),
-				Latency:   latency,
-				LatencyMs: latency.Milliseconds(),
-			}
-			if err != nil {
-				cr.Status = StatusDown
-				cr.Error = err.Error()
-			} else {
-				cr.Status = StatusUp
-			}
-			results[idx] = cr
-		})
+	err := tick.ForEachIndex(context.WithoutCancel(ctx), tick.NoLimit, "health-check", len(checkers), func(_ context.Context, i int) error {
+		results[i] = runCheck(ctx, checkers[i])
+		return nil
+	})
+	if err != nil {
+		// The checks return no error of their own, so this is a panic.
+		if panicked, ok := errors.AsType[*tick.PanicError](err); ok {
+			panic(fmt.Sprintf("%v\n%s", panicked, panicked.Stack))
+		}
+		panic(err)
 	}
-
-	wg.Wait()
 
 	overall := StatusUp
 	for i, cr := range results {
@@ -105,6 +96,24 @@ func (r *Registry) CheckAll(ctx context.Context) CheckResult {
 		Status:     overall,
 		Components: results,
 	}
+}
+
+func runCheck(ctx context.Context, checker Checker) ComponentResult {
+	start := time.Now()
+	err := checker.Check(ctx)
+	latency := time.Since(start)
+
+	result := ComponentResult{
+		Name:      checker.Name(),
+		Status:    StatusUp,
+		Latency:   latency,
+		LatencyMs: latency.Milliseconds(),
+	}
+	if err != nil {
+		result.Status = StatusDown
+		result.Error = err.Error()
+	}
+	return result
 }
 
 func (r *Registry) loadCheckers() []Checker {

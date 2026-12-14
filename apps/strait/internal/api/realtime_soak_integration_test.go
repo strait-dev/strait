@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +23,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func redisConnectedClients(t *testing.T, ctx context.Context, client *redis.Client) int {
@@ -83,7 +83,7 @@ func TestIntegration_EVT268_ConnectionsDoNotGrowWithSubscribers(t *testing.T) {
 
 	streamCtx, closeStreams := context.WithCancel(ctx)
 	var received atomic.Int64
-	var readers conc.WaitGroup
+	readers := tasks.New(t)
 	t.Cleanup(func() {
 		closeStreams()
 		readers.Wait()

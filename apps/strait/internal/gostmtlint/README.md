@@ -34,13 +34,13 @@ None. It reads Go files.
 
 ## Invariants and gotchas
 
-- There is no allow-list. A goroutine belongs to a `conc.WaitGroup` or a pond pool that something
-  waits for.
-- Neither of the two reports a panic when it happens: `conc.WaitGroup` holds it until `Wait`, and a
-  pond pool puts it in the returned task. Run each pass of a loop and each pool task through
+- There is no allow-list. A goroutine belongs to a `tick.Run`, a `tick.Scope` or a `pool.Pool` that
+  something waits for.
+- A `tick.Scope` cancels its other tasks when one panics. Run each pass of a loop through
   `telemetry.RunRecovered`. This lint does not see a missing one.
-- A goroutine that a library starts, such as `time.AfterFunc` or the `Go` method of the standard
-  library's WaitGroup, is not a `go` statement and is not seen.
+- `sync.WaitGroup.Go` is found by the name of the variable or field, per package and not by type.
+- A goroutine that a library starts, such as `time.AfterFunc`, is not seen.
+- `CheckImports` refuses conc, pond and failsafe-go in every Go file, tests and test tools included.
 
 ## Testing
 

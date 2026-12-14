@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 )
 
@@ -169,12 +168,16 @@ func runPaths(ctx context.Context, e *env, res *result) error {
 		return err
 	}
 	var detail, list pathCalls
-	var wg conc.WaitGroup
-	wg.Go(func() { e.attackReads(project, recent, duration, &detail, &list) })
 	told := recent.add
 	e.endpoint.onArrival.Store(&told)
-	out := e.attack(targets, perSecond, duration, "paths")
-	wg.Wait()
+	var out attackOut
+	err = together(ctx, "attack",
+		func() { e.attackReads(project, recent, duration, &detail, &list) },
+		func() { out = e.attack(targets, perSecond, duration, "paths") },
+	)
+	if err != nil {
+		return err
+	}
 
 	out.fill(res)
 	res.Latencies = map[string]latency{"trigger_api": out.API}

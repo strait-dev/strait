@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 )
 
 // stalledPublisher answers no publish until its context ends, as a Redis that
@@ -58,7 +58,7 @@ func TestDUR322_LogPublisherShutdownIsBounded(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { p.run(ctx) })
 
 		// Ten batches of lines wait behind a Redis that never answers.
@@ -83,7 +83,7 @@ func TestDUR322_LogPublisherShutdownIsBounded(t *testing.T) {
 	t.Run("DUR-322 a line enqueued after the publisher stopped is dropped, not kept", func(t *testing.T) {
 		t.Parallel()
 		p := newLogPublisher(&batchRecorder{}, 16)
-		stop := runLogPublisher(p)
+		stop := runLogPublisher(t, p)
 		stop()
 
 		assert.False(t, p.enqueue(context.Background(), logMessage(1)))
@@ -98,7 +98,7 @@ func TestDUR322_LogPublisherShutdownIsBounded(t *testing.T) {
 		p.publishTimeout = 20 * time.Millisecond
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { p.run(ctx) })
 
 		p.enqueue(context.Background(), logMessage(1))
@@ -110,6 +110,6 @@ func TestDUR322_LogPublisherShutdownIsBounded(t *testing.T) {
 		require.Eventually(t, func() bool { return pub.calls.Load() >= 2 }, 5*time.Second, time.Millisecond)
 
 		cancel()
-		assert.Nil(t, wg.WaitAndRecover(), "the panic stayed inside the publisher")
+		wg.Wait() // fails the test if the panic left the publisher
 	})
 }

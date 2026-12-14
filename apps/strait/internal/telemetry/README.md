@@ -21,6 +21,8 @@ that records a span, a metric or a log uses it, and the dashboards and alert rul
 - `SetSpanTenant(ctx, projectID, environmentID)`: the only way tenant ids reach telemetry.
 - `RunRecovered(task, fn)`: runs one pass of background work, logs a panic in it with the stack and
   says whether there was one. Every background loop and pool task of the server goes through it.
+- `TaskHook()`: reports the failures of tick tasks that nobody reads. `cmd/strait` puts it on the context
+  of the process with `tick.WithHook`.
 - `NewDBWatchdog`, `NewPoolSampler`, `NewRedisMetricsHook`, `SentryPGXTracer`: probes and hooks
   that `cmd/strait` attaches to the pools.
 
@@ -73,9 +75,11 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
   spans and logs.
 - The span queue is bounded and drops under pressure rather than blocking a request; drops are
   counted and logged once a minute.
-- A panic outside an HTTP or gRPC handler ends the process, and a pool (`alitto/pond`) that recovers
-  one only stores it in a task nobody reads. `RunRecovered` covers both: call it inside the loop, once
-  per pass, so the loop goes on.
+- A panic in a task of a `tick.Scope` or a `pool.Pool` ends that task, and in a scope also the others.
+  Call `RunRecovered` inside the loop, once per pass, so the loop goes on.
+- `TaskHook` counts what reached no caller in `strait_background_task_failures_total`, by `kind`
+  (`panic`, `lost_error`, `stuck`). A panic that `RunRecovered` took is in the log and not in this
+  metric. The span exporter starts before the hook exists, so its task is only logged.
 - Never log or report a secret, token, endpoint with credentials or database URL. OTLP endpoint
   parse errors are rewritten so the URL is not repeated.
 - Monitoring is load-bearing: a change that removes a trace, metric or log from the worker, queue,

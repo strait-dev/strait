@@ -6,12 +6,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Adversarial tests for concurrent and edge-case run operations.
@@ -27,7 +27,7 @@ func TestAdv_ConcurrentCreateRuns(t *testing.T) {
 
 	const n = 20
 	errs := make(chan error, n)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range n {
 		wg.Go(func() {
@@ -64,7 +64,7 @@ func TestAdv_ConcurrentStatusTransitions(t *testing.T) {
 	const n = 10
 	results := make(chan error, n)
 	start := make(chan struct{})
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range n {
 		wg.Go(func() {
@@ -162,7 +162,7 @@ func TestAdv_ConcurrentBatchInserts(t *testing.T) {
 
 	const n = 15
 	errs := make(chan error, n)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range n {
 		wg.Go(func() {
@@ -213,7 +213,7 @@ func TestAdv_DrainBatchConcurrent(t *testing.T) {
 		err   error
 	}
 	results := make(chan result, 2)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range 2 {
 		wg.Go(func() {
@@ -262,7 +262,7 @@ func TestAdv_ConcurrentJobMemoryUpserts(t *testing.T) {
 
 	const n = 10
 	errs := make(chan error, n)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for i := range n {
 		wg.Go(func() {

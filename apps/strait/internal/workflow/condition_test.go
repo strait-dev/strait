@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func TestEvaluateCondition_PIPE033(t *testing.T) {
@@ -378,7 +378,7 @@ func TestCondition_Regex_InputLengthLimit(t *testing.T) {
 }
 
 func TestCondition_Regex_ReDoS_DoesNotHang_PIPE039_RULE054(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 
 	// Note: Go's regexp engine (RE2-based) does not backtrack, so this pattern
 	// won't cause catastrophic backtracking per se. The length limits are the

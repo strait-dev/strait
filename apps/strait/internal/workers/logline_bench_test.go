@@ -67,7 +67,7 @@ func BenchmarkLogLine(b *testing.B) {
 	// The run is on the stream and lines are batched, as after a dispatch.
 	registry.runsOf(projectID, worker.WorkerID).add(runID, "assignment")
 	svc.logs = newLogPublisher(publisher, logPublishQueue)
-	stop := runLogPublisher(svc.logs)
+	stop := runLogPublisher(b, svc.logs)
 	b.Cleanup(stop)
 	line := &workerv1.LogLine{RunId: runID, Level: "info", Message: "processed one record of the batch"}
 	counter.Reset()

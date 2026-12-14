@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -14,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"strait/internal/queue"
+	"strait/internal/testutil/tasks"
 )
 
 type fakeDLQAgeOutStore struct {
@@ -163,7 +163,7 @@ func TestDLQAgeOut_LockAcquiredAndReleased(t *testing.T) {
 func TestDLQAgeOut_RunExitsOnCancel(t *testing.T) {
 	t.Parallel()
 
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	s := &fakeDLQAgeOutStore{}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{Interval: 5 * time.Millisecond})

@@ -215,7 +215,7 @@ func TestPoolBackpressureSampler_StopIsIdempotent(t *testing.T) {
 
 	ps := &fakePoolStatter{emptyCountReads: make(chan struct{}, 2)}
 	s := newPoolBackpressureSampler(ps, 10*time.Millisecond, dbBackpressureAcquireWaitThreshold)
-	s.Start()
+	s.Start(t.Context())
 	waitForEmptyAcquireCountReads(t, ps.emptyCountReads, 2)
 	s.Stop()
 	s.Stop() // second call must not block or panic

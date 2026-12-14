@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/worker"
 )
 
@@ -371,7 +371,7 @@ func TestRUNS211_QueuedRunOverQuotaStillDispatches(t *testing.T) {
 	}
 
 	execCtx, cancel := context.WithCancel(ctx)
-	var running conc.WaitGroup
+	running := tasks.New(t)
 	running.Go(func() { exec.Run(execCtx) })
 	defer running.Wait()
 	defer cancel()

@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestSchedulerStop_ReturnsAfterComponentTimeout(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	store := &mockSchedulerStore{
 		cron:   &mockCronStore{},
@@ -25,7 +26,7 @@ func TestSchedulerStop_ReturnsAfterComponentTimeout(t *testing.T) {
 	s.componentShutdownTimeout = 50 * time.Millisecond
 
 	blocked := make(chan struct{})
-	s.tracker.track(context.Background(), &s.wg, "stuck_component", func(context.Context) {
+	startComponent(context.Background(), &s.tracker, "stuck_component", func(context.Context) {
 		<-blocked
 	})
 
@@ -48,7 +49,7 @@ func TestSchedulerStop_ReturnsAfterComponentTimeout(t *testing.T) {
 	)
 
 	close(blocked)
-	s.wg.Wait()
+	waitForComponents(t, &s.tracker)
 }
 
 //nolint:paralleltest // swaps the default logger
@@ -67,7 +68,7 @@ func TestSchedulerStop_NoTimeoutWhenComponentsExitCleanly(t *testing.T) {
 	defer restore()
 
 	release := make(chan struct{})
-	s.tracker.track(context.Background(), &s.wg, "clean_component", func(context.Context) {
+	startComponent(context.Background(), &s.tracker, "clean_component", func(context.Context) {
 		<-release
 	})
 	time.AfterFunc(35*time.Millisecond, func() {
@@ -105,8 +106,8 @@ func TestSchedulerStop_ReportsTimedOutComponentCount(t *testing.T) {
 	defer restore()
 
 	blocked := make(chan struct{})
-	s.tracker.track(context.Background(), &s.wg, "stuck_a", func(context.Context) { <-blocked })
-	s.tracker.track(context.Background(), &s.wg, "stuck_b", func(context.Context) { <-blocked })
+	startComponent(context.Background(), &s.tracker, "stuck_a", func(context.Context) { <-blocked })
+	startComponent(context.Background(), &s.tracker, "stuck_b", func(context.Context) { <-blocked })
 
 	s.Stop()
 
@@ -116,7 +117,7 @@ func TestSchedulerStop_ReportsTimedOutComponentCount(t *testing.T) {
 	require.Contains(t, output, "timed_out_components=2")
 
 	close(blocked)
-	s.wg.Wait()
+	waitForComponents(t, &s.tracker)
 }
 
 func setDefaultTestLogger(buf *bytes.Buffer) func() {

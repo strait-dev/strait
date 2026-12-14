@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // Basic idempotency key handling.
@@ -862,7 +862,7 @@ func TestIdempotency_ConcurrentRequestsSameKey(t *testing.T) {
 	srv := newTestServer(t, ms, mq, nil)
 
 	const concurrency = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make([]*httptest.ResponseRecorder, concurrency)
 
 	for i := range concurrency {
@@ -919,7 +919,7 @@ func TestIdempotency_ConcurrentRequestsMixedHitMiss(t *testing.T) {
 	srv := newTestServer(t, ms, mq, nil)
 
 	const concurrency = 5
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	responses := make([]map[string]any, concurrency)
 
 	for i := range concurrency {
@@ -2030,7 +2030,7 @@ func TestIdempotency_ManyUniqueKeysConcurrently(t *testing.T) {
 	srv := newTestServer(t, ms, mq, nil)
 
 	const n = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range n {
 		idx := i
 		wg.Go(func() {

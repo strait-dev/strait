@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/wake"
 )
 
@@ -83,7 +83,7 @@ func TestQueueNotifier_WakeReceivesNotification(t *testing.T) {
 }
 
 func TestQueueNotifier_RunStopsOnContextCancel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	require.False(t, testDB ==
 		nil ||
@@ -171,7 +171,7 @@ func TestQueueNotifier_MultipleWakesCoalesced(t *testing.T) {
 }
 
 func TestQueueNotifier_RunReconnectsAfterBadURL(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 
 	// Use an invalid database URL to trigger reconnect logic.
@@ -369,7 +369,7 @@ func TestQueueNotifierForChannel(t *testing.T) {
 		require.NoError(t, testDB.CleanTables(ctx))
 
 		listener := queue.NewQueueNotifier(testDB.ConnStr, slog.New(slog.DiscardHandler)).ForChannel(wake.WebhookQueue)
-		var running conc.WaitGroup
+		running := tasks.New(t)
 		defer running.Wait()
 		defer cancel()
 		running.Go(func() { listener.Run(ctx) })

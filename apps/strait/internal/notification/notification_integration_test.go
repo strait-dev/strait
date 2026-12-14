@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +23,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/leakcheck"
+	"strait/internal/testutil/tasks"
 )
 
 var testDB *testutil.TestDB
@@ -320,7 +320,7 @@ func TestConcurrentClaims_NoDoubleClaim(t *testing.T) {
 	const concurrency = 10
 	results := make(chan []domain.NotificationDelivery, concurrency)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range concurrency {
 		wg.Go(func() {
 			claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)

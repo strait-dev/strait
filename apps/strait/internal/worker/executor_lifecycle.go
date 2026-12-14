@@ -5,15 +5,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 )
 
-// doPoll wraps a single poll cycle with proper WaitGroup tracking via
-// defer so that pollWG.Done is always called even if poll panics.
+// doPoll runs one poll on the goroutine of Run, so no poll is under way once done is closed.
 func (e *Executor) doPoll(ctx context.Context, trigger string) {
-	e.pollWG.Add(1)
 	e.pollInFlight.Add(1)
-	defer e.pollWG.Done()
 	defer e.pollInFlight.Add(-1)
 	recordExecutorPoll(ctx, e.queueMetrics, trigger)
 	e.poll(ctx)
@@ -55,20 +52,13 @@ func (e *Executor) Run(ctx context.Context) {
 	beatCtx, stopBeats := context.WithCancel(context.WithoutCancel(ctx)) //nolint:gosec,nolintlint // canceled below
 
 	defer func() {
-		stopBeats() // Before pollWG.Wait, or shutdown can deadlock.
+		stopBeats()
 		close(e.done)
-		e.pollWG.Wait()
 	}()
 
 	e.logger.Info("executor started", "poll_interval", e.pollInterval)
 
-	e.bgWG.Go(func() {
-		e.heartbeat.runWhileBusy(beatCtx, e.pool.busy)
-		// No poll can hand the pool more work by now, and only that work emits events, so the
-		// idle pool is the first point where closing the channel drops none.
-		close(e.eventCh)
-	})
-	e.bgWG.Go(e.runEventLoop)
+	e.startBackground(beatCtx)
 
 	if e.drain == nil {
 		e.drain = newDrainController(e.queueMetrics)
@@ -101,6 +91,24 @@ func (e *Executor) Run(ctx context.Context) {
 			loop.poll(ctx, executorPollTriggerTicker)
 		}
 	}
+}
+
+// startBackground starts the heartbeat, which beats until beatCtx ends and the pool is idle, and
+// the event loop, which ends after it. The scope has a context that cannot end: it would start no
+// task under one that has ended, and a drain cancels neither loop.
+func (e *Executor) startBackground(beatCtx context.Context) {
+	e.background = tick.Open(context.WithoutCancel(beatCtx), tick.NoLimit)
+	e.background.Go("executor heartbeat", func(context.Context) (tick.None, error) {
+		e.heartbeat.runWhileBusy(beatCtx, e.pool.busy)
+		// No poll can hand the pool more work by now, and only that work emits events, so the
+		// idle pool is the first point where closing the channel drops none.
+		close(e.eventCh)
+		return tick.None{}, nil
+	})
+	e.background.Go("executor events", func(context.Context) (tick.None, error) {
+		e.runEventLoop()
+		return tick.None{}, nil
+	})
 }
 
 // pollLoop is the state of one Run's polling. Only Run's goroutine uses it.
@@ -238,36 +246,32 @@ func (e *Executor) Shutdown(ctx context.Context) error {
 	case <-e.done:
 	}
 
-	e.pollWG.Wait()
-
-	if err := e.awaitShutdown(ctx, &e.callbackWG, "timed out waiting for in-flight workflow callbacks"); err != nil {
+	if err := e.awaitShutdown(ctx, e.callbackWG.Wait, "timed out waiting for in-flight workflow callbacks"); err != nil {
 		return err
 	}
 	// Wait for any in-flight run cost records.
-	if err := e.awaitShutdown(ctx, &e.costRecordWG, "timed out waiting for in-flight run cost records"); err != nil {
+	if err := e.awaitShutdown(ctx, e.costRecordWG.Wait, "timed out waiting for in-flight run cost records"); err != nil {
 		return err
 	}
-	return e.awaitShutdown(ctx, &e.bgWG, "timed out waiting for executor background goroutines")
+	return e.awaitShutdown(ctx, e.background.Drain, "timed out waiting for executor background goroutines")
 }
 
-// awaitShutdown waits for group, giving up with a warning after shutdownWaitTimeout. It
-// returns an error only when ctx ends first.
-func (e *Executor) awaitShutdown(ctx context.Context, group interface{ Wait() }, timeoutMsg string) error {
-	done := make(chan struct{})
-	var waiter conc.WaitGroup
-	waiter.Go(func() {
-		group.Wait()
-		close(done)
-	})
-
-	timeout := time.NewTimer(shutdownWaitTimeout)
-	defer timeout.Stop()
-	select {
-	case <-done:
-	case <-timeout.C:
-		e.logger.Warn(timeoutMsg)
-	case <-ctx.Done():
+// awaitShutdown waits for a group of goroutines, giving up with a warning after
+// shutdownWaitTimeout. It returns an error only when ctx ends first. wait cancels nothing and
+// returns when its context ends.
+func (e *Executor) awaitShutdown(ctx context.Context, wait func(context.Context) error, timeoutMsg string) error {
+	waitCtx, stop := context.WithTimeout(ctx, shutdownWaitTimeout)
+	defer stop()
+	err := wait(waitCtx)
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
 		return ctx.Err()
+	case waitCtx.Err() != nil:
+		e.logger.Warn(timeoutMsg, "error", err)
+	default:
+		e.logger.Error("executor background goroutine failed", "error", err)
 	}
 	return nil
 }

@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // trigJobStore is a cron store whose job definition can change between the last
@@ -104,7 +104,7 @@ func TestTRIG008_UpdateRacesFire(t *testing.T) {
 		setClock(cs, fireAt)
 
 		// Sixteen leader passes, as after a handover, while the definition flips.
-		wg := conc.NewWaitGroup()
+		wg := tasks.New(t)
 		for range 16 {
 			wg.Go(func() {
 				_, err := cs.FireDue(context.Background())

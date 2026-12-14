@@ -244,7 +244,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 		r := run()
 
 		exec.execute(context.Background(), r)
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		assert.Equal(t, []recordedRunCost{{projectID: "proj-cost", runID: r.ID, workerMode: false}}, rec.snapshot())
 	})
@@ -259,7 +259,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 		exec := newLimitedExecutor(t, st, srv.Client(), func(c *ExecutorConfig) { c.RunCostRecorder = rec })
 
 		exec.execute(context.Background(), run())
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		assert.Len(t, rec.snapshot(), 1)
 	})
@@ -276,7 +276,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 		r := run()
 
 		exec.recordTerminalRunCost(context.Background(), job, r)
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		assert.Equal(t, []recordedRunCost{{projectID: "proj-w", runID: r.ID, workerMode: true}}, rec.snapshot())
 	})
@@ -288,7 +288,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 
 		assert.NotPanics(t, func() {
 			exec.recordTerminalRunCost(context.Background(), testJob("", 1, 5), run())
-			exec.costRecordWG.Wait()
+			assert.NoError(t, exec.costRecordWG.Wait(context.Background()))
 		})
 		assert.Len(t, rec.snapshot(), 1)
 	})
@@ -304,7 +304,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 		exec = newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) { c.RunCostRecorder = rec })
 		exec.recordTerminalRunCost(context.Background(), nil, run())
 		exec.recordTerminalRunCost(context.Background(), testJob("", 1, 5), nil)
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 		assert.Empty(t, rec.snapshot())
 	})
 
@@ -316,7 +316,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 		cancel()
 
 		exec.recordTerminalRunCost(ctx, testJob("", 1, 5), run())
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		assert.Len(t, rec.snapshot(), 1)
 	})

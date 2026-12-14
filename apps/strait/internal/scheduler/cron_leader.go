@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 )
 
 const (
@@ -64,17 +64,19 @@ func (cs *CronScheduler) fireDueShards(ctx context.Context, term time.Time) (beh
 		return taken >= cs.batchLimit(), err
 	}
 	var stillDue atomic.Bool
-	workers := pool.New().WithContext(ctx).WithCancelOnError().WithMaxGoroutines(shards)
-	for shard := range shards {
-		workers.Go(func(ctx context.Context) error {
-			left, err := cs.drainCronShard(ctx, shard, shards, term)
-			if left {
-				stillDue.Store(true)
-			}
-			return err
-		})
-	}
-	err = workers.Wait()
+	_, err = tick.RunJoin(ctx, tick.Limit(shards), func(_ context.Context, workers *tick.Group) (tick.None, error) {
+		for shard := range shards {
+			workers.Go("cron shard", func(ctx context.Context) (tick.None, error) {
+				left, err := cs.drainCronShard(ctx, shard, shards, term)
+				if left {
+					stillDue.Store(true)
+				}
+				return tick.None{}, err
+			})
+		}
+		return tick.None{}, nil
+	})
+	raise(err)
 	return stillDue.Load(), err
 }
 

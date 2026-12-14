@@ -7,18 +7,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 // startRegisteredStream registers a worker stream under apiKeyID and returns the
 // channel StreamTasks reports its result on, once the registration ack arrived.
-func startRegisteredStream(t *testing.T, ctx context.Context, wg *conc.WaitGroup, svc *workerService, rawKey, workerID string) (done chan error, cancel context.CancelFunc) {
+func startRegisteredStream(t *testing.T, ctx context.Context, wg *tasks.Group, svc *workerService, rawKey, workerID string) (done chan error, cancel context.CancelFunc) {
 	t.Helper()
 	streamCtx, cancel := context.WithCancel(ctx)
 	stream := newBlockingWorkerStream(streamCtx, rawKey)
@@ -50,7 +50,7 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 	q := store.New(env.DB.Pool)
 
 	t.Run("ACC-057 a revoke notice on the API channel closes the registered worker stream at once", func(t *testing.T) {
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		var (
 			apiKeyID = testutil.ID("key-acc057-revoke")
@@ -63,7 +63,7 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 			resultChannels: NewResultChannelRegistry(), connectionLimit: newLifecycleConnectionLimit(),
 			tokenSigningKey: testTokenSigningKey,
 		}
-		done, cancel := startRegisteredStream(t, ctx, &wg, svc, rawKey, "worker-acc057-revoke")
+		done, cancel := startRegisteredStream(t, ctx, wg, svc, rawKey, "worker-acc057-revoke")
 		defer cancel()
 
 		// This is the exact channel and payload handleRevokeAPIKey publishes.
@@ -79,7 +79,7 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 	})
 
 	t.Run("ACC-057 a rotation notice closes the registered worker stream at the grace deadline, not before", func(t *testing.T) {
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		var (
 			apiKeyID = testutil.ID("key-acc057-grace")
@@ -92,7 +92,7 @@ func TestIntegration_ACC057_RotationAndRevokeCloseWorkerConnections(t *testing.T
 			resultChannels: NewResultChannelRegistry(), connectionLimit: newLifecycleConnectionLimit(),
 			tokenSigningKey: testTokenSigningKey,
 		}
-		done, cancel := startRegisteredStream(t, ctx, &wg, svc, rawKey, "worker-acc057-grace")
+		done, cancel := startRegisteredStream(t, ctx, wg, svc, rawKey, "worker-acc057-grace")
 		defer cancel()
 
 		deadline := time.Now().Add(600 * time.Millisecond)

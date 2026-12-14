@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // replayInStore replays original through the store's transaction, inserting the
@@ -98,7 +98,7 @@ func TestReplayOfADeadLetter(t *testing.T) {
 	t.Run("RUNS-179 concurrent replays from the queue make one run", func(t *testing.T) {
 		job, original := seed(t)
 		errs := make([]error, 8)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i := range errs {
 			wg.Go(func() { _, errs[i] = replayInStore(ctx, q, job, original.ID) })
 		}

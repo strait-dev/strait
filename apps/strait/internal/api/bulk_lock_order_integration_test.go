@@ -15,7 +15,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -23,6 +22,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 	"strait/internal/workflow"
 )
@@ -91,7 +91,7 @@ const holdFor = `PERFORM pg_sleep(0.7);`
 func (a appRoleAPI) overlap(t *testing.T, first, second func() *httptest.ResponseRecorder) (one, two *httptest.ResponseRecorder) {
 	t.Helper()
 	logs := captureRunsLogs(t)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { one = first() })
 	require.Eventually(t, func() bool {
 		var sleeping int

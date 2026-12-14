@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // The claims of the webhook deliveries, the notification deliveries and the aged
@@ -50,7 +50,7 @@ func TestClaimDueWebhookDeliveries_CompetingNodes(t *testing.T) {
 			all = append(all, f.due(fmt.Sprintf("https://h%d.example.com/hook", i), 25)...)
 		}
 		var (
-			wg      conc.WaitGroup
+			wg      = tasks.New(t)
 			settled sends
 		)
 		for range 4 {
@@ -142,7 +142,7 @@ func TestClaimDueWebhookDeliveries_CompetingNodes(t *testing.T) {
 		require.ElementsMatch(t, all, written)
 
 		var (
-			wg      conc.WaitGroup
+			wg      = tasks.New(t)
 			claimed []domain.WebhookDelivery
 		)
 		wg.Go(func() { claimed = f.claim(domain.WebhookClaim{Limit: 3, PerHost: 3}) })
@@ -170,7 +170,7 @@ func TestWebhookDeliveryWriters_NeverWaitOnEachOther(t *testing.T) {
 		}
 
 		var (
-			nodes, upkeep conc.WaitGroup
+			nodes, upkeep = tasks.New(t), tasks.New(t)
 			settled       sends
 			stop          atomic.Bool
 		)

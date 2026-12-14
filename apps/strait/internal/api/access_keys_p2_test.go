@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 const accKeyAuthPath = "/v1/secrets?environment=production"
@@ -455,7 +455,7 @@ func TestAccessKeyRotationP2(t *testing.T) {
 		srv := newTestServer(t, ms, nil, nil)
 
 		var ok, conflict, other atomic.Int32
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range 8 {
 			wg.Go(func() {
 				_, err := srv.handleRotateAPIKey(rotateCtx(), &RotateAPIKeyInput{KeyID: "key-1", Body: RotateAPIKeyRequest{GracePeriodMinutes: 30}})

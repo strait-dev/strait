@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 type mockHeartbeatStore struct {
@@ -120,7 +120,7 @@ func TestHeartbeatManager_RegisterDeregister_WRK070(t *testing.T) {
 
 //nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHeartbeatManager_Run_Batching(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -154,7 +154,7 @@ func TestHeartbeatManager_Run_Batching(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var concWG conc.WaitGroup
+			concWG := tasks.New(t)
 			defer concWG.Wait()
 			st := &mockHeartbeatStore{}
 			h := NewHeartbeatManager(st, 5*time.Millisecond)
@@ -230,7 +230,7 @@ func TestHeartbeatManager_ConcurrentRegisterDeregister(t *testing.T) {
 			t.Parallel()
 			h := NewHeartbeatManager(&mockHeartbeatStore{}, time.Hour)
 
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for i := range tt.workers {
 				id := fmt.Sprintf("run-%d", i)
 				wg.Go(func() {
@@ -250,7 +250,7 @@ func TestHeartbeatManager_ConcurrentRegisterDeregister(t *testing.T) {
 }
 
 func TestHeartbeatSender_Run(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	beats := make(chan struct{}, 10)
@@ -410,7 +410,7 @@ func TestHeartbeatManagerBeatsCarryTheirClaim(t *testing.T) {
 		t.Parallel()
 		sent := &claimRecorder{}
 		h := NewHeartbeatSender(sent, time.Hour)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		done := make(chan struct{})
 		wg.Go(func() {
 			defer close(done)

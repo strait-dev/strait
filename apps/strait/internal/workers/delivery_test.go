@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -299,7 +299,7 @@ func TestCancelDuringTakeOver(t *testing.T) {
 
 			d.claiming.RLock() // As settleEarlierTasks does. Its statement says that c is open.
 			passed := make(chan struct{})
-			var pass conc.WaitGroup
+			pass := tasks.New(t)
 			pass.Go(func() {
 				defer close(passed)
 				d.passOnCancels(t.Context())

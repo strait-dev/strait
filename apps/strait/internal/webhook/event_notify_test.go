@@ -23,13 +23,13 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/testutil/tasks"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -261,7 +261,7 @@ func (m *mockDeliveryStore) ListPendingWebhookRetries(ctx context.Context) ([]do
 }
 
 func TestDeliveryWorker_Shutdown_Idle(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -290,7 +290,7 @@ func TestDeliveryWorker_Shutdown_Idle(t *testing.T) {
 }
 
 func TestDeliveryWorker_Shutdown_WaitsForBatch(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -409,7 +409,7 @@ func seedWaitDelivery(t *testing.T, ms *mockDeliveryStore, triggerID, eventKey, 
 }
 
 func TestWorker_DeliversSuccessfully_EVT089(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -476,7 +476,7 @@ func TestWorker_DeliversSuccessfully_EVT089(t *testing.T) {
 }
 
 func TestWorker_ServerError_RetriesWithBackoff_EVT092(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -542,7 +542,7 @@ func TestWorker_ServerError_RetriesWithBackoff_EVT092(t *testing.T) {
 }
 
 func TestWorker_ClientError_DeadLetters(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -3436,7 +3436,7 @@ func TestBatchAndIndividual_4xx_SameDeadLetterBehavior(t *testing.T) {
 }
 
 func TestProcessBatch_BatchEnabled_RunWorker_IntegrationTest(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 
 	t.Parallel()
@@ -3656,7 +3656,7 @@ func TestProcessBatch_IndividualAndBatch_SameStoreUpdates(t *testing.T) {
 }
 
 func TestAttemptBatchDelivery_ConnectionError_RetriesAll(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 
 	t.Parallel()

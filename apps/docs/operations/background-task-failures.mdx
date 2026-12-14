@@ -1,0 +1,74 @@
+---
+title: "Background Task Failures"
+description: "Find the background task that panicked, lost an error or does not stop, and bring its work back."
+icon: "bug"
+---
+
+Use this runbook when `StraitBackgroundTaskFailed` fires.
+
+Every Strait process runs work that no request waits for: loops such as the pool sampler, and short tasks such as a cache refresh. Most of them survive a failure by themselves. This alert means that one did not: a failure reached no code that handles it. It is a bug or a blocked dependency, and one failure is enough to fire.
+
+## Prerequisites
+
+- Metrics and logs of every Strait process
+
+## 1. Find the Process and the Kind
+
+```promql
+sum by (instance, kind) (increase(strait_background_task_failures_total[15m]))
+```
+
+The first failure after a start creates the series, so `increase` can show zero for it. Read the counter itself then.
+
+| `kind` | Meaning | Is the task still there? |
+|---|---|---|
+| `panic` | The task panicked. | No. If it was a loop, its work stops until the process restarts. |
+| `lost_error` | The task returned an error, or never started, and nothing read the result. | No. Its work is not done. |
+| `stuck` | The task still ran 10 seconds after it was told to stop. | Yes. It can hold up the shutdown of the process. |
+
+Expected result: you know which process failed, and how.
+
+## 2. Find the Task in the Log
+
+Search the log of that process for one of these lines. The field `task` has the name.
+
+| Log line | Kind | Other fields |
+|---|---|---|
+| `background task panicked` | `panic` | `panic` and `stack`, which names the line of code |
+| `background task failed and nothing read its error` | `lost_error` | `error` |
+| `background task still runs after its cancel` | `stuck` | None. Take a goroutine profile to see where it waits. |
+
+The first line also appears for a loop that recovered and goes on. Such a panic does not count in the metric and does not fire the alert. If Sentry is on, both are reported there too.
+
+Expected result: you have the name of the task and its error or stack.
+
+## 3. Bring the Work Back
+
+- **`panic`**: restart the process. Other processes of the same mode go on meanwhile. If the panic comes back after the restart, go back to the last version that worked.
+- **`lost_error`**: read the error. If it names PostgreSQL or Redis, fix that first, with [Database Saturation](/operations/database-saturation) or [Live Updates Outage](/operations/live-updates-outage). An error that says the task did not start while the process stopped needs no action.
+- **`stuck`**: the process is stopping. If it does not exit within its [shutdown time](/guides/deployment#shutdown), save a goroutine profile and let the platform end it.
+
+Runs are not lost by any of these. Their state is in PostgreSQL, and another process takes over what a restarted one held. See [What a Crash Can Lose](/operations/crash-data-loss).
+
+Expected result: the process is ready, and the task does its work again.
+
+## 4. Validate Recovery
+
+- The counter of step 1 does not grow for 15 minutes, and the alert clears.
+- `StraitSingletonWithoutLeader` does not fire. See [Leader Gap](/operations/leader-gap).
+
+Report the log line, with its stack, to the maintainers: a failure that fires this alert is a bug, unless a dependency was down.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| The alert fires, and the log has no line | The log expired or is not collected. Check the other processes, then wait for the next failure. |
+| The same task panics after each restart | Stop the restarts and go back to the last version that worked. |
+| Only `stuck` fires, at each deploy | A dependency answers slowly, or the task ignores its stop. Report the name of the task. |
+
+## Next
+
+- [Incident Response](/operations/incident-response)
+- [Leader Gap](/operations/leader-gap)
+- [Observability](/operations/observability)

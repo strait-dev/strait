@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 )
 
 // gapBusPublisher hands out one subscription whose gap signals the test fires.
@@ -61,7 +61,7 @@ func TestEVT264_AGapInTheBusFlushesLocalCaches(t *testing.T) {
 			registry.Register("jobs", StringTierHandler[string]{Tier: tier})
 			bus := NewBus(publisher, BusConfig{Origin: "node-b"})
 			ctx, cancel := context.WithCancel(t.Context())
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { assert.NoError(t, bus.Run(ctx, registry)) })
 			t.Cleanup(func() {
 				cancel()

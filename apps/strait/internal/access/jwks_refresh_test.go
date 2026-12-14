@@ -10,11 +10,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/access"
+	"strait/internal/testutil/tasks"
 )
 
 // slowIssuer answers for a testIssuer without a network, after latency. It runs
@@ -136,7 +136,7 @@ func TestKeySet_WaitEndsWithTheRequest(t *testing.T) {
 
 			var gaveUp, waited error
 			var gaveUpAfter, waitedFor time.Duration
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
@@ -201,11 +201,11 @@ func TestKeySet_RefreshFails(t *testing.T) {
 			time.Sleep(4 * time.Minute)
 			_, err := keys.Key(t.Context(), "key-1")
 			require.NoError(t, err)
-			keys.Close()
+			synctest.Wait()
 			time.Sleep(10 * time.Second)
 			_, err = keys.Key(t.Context(), "key-1")
 			require.NoError(t, err)
-			keys.Close()
+			synctest.Wait()
 
 			time.Sleep(4*time.Minute - time.Second)
 			_, err = keys.Key(t.Context(), "key-1")

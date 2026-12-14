@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -117,22 +116,14 @@ func (r *ChainRelay) pass(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("claim run chains: %w", err)
 	}
-	var errs []error
 	if len(claimed) > 0 {
-		workers := pool.New().WithMaxGoroutines(chainRelayParallelism).WithContext(ctx)
-		for _, chain := range claimed {
-			workers.Go(func(ctx context.Context) error {
-				r.start(ctx, chain)
-				return nil
-			})
-		}
-		if err := workers.Wait(); err != nil {
-			errs = append(errs, err)
-		}
+		fanOut(ctx, chainRelayParallelism, "start chain", len(claimed), func(ctx context.Context, i int) {
+			r.start(ctx, claimed[i])
+		})
 		schedulerMetrics.swept.Add(ctx, int64(len(claimed)), metric.WithAttributes(
 			attribute.String("loop", "chain_relay"), attribute.String("kind", "chains")))
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // start starts one chain. A start that fails goes back to the table with a backoff, so a project that

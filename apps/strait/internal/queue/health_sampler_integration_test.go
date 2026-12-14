@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/queue"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // waitFor polls cond until it returns true or timeout elapses, failing the
@@ -53,7 +53,7 @@ func TestHealthSampler_HappyPath(t *testing.T) {
 }
 
 func TestHealthSampler_SurvivesDroppedPartition(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

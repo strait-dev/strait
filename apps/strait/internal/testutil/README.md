@@ -31,7 +31,7 @@ integration, end-to-end and crash test uses it; no product code imports it. Most
 - Tenancy: `AccessProjectScope`, `SeedTenantRows`, `TripUnscopedAccess` and `UnscopedAccessCount` (make
   a statement that reaches a tenant table without a scope raise instead of returning nothing).
 - `GenerateTest*`: secrets, keys, run and SSE tokens for tests.
-- Subpackages: `leakcheck` (goroutine leak options for `TestMain`), `netfault` (a TCP proxy that cuts
+- Subpackages: `tasks` (the goroutines of a test: `New`, `Limit`, `Go`, `Wait`), `leakcheck` (goroutine leak options for `TestMain`), `netfault` (a TCP proxy that cuts
   and restores a connection), `pgxslow` (a pgx tracer that adds latency to matching queries).
 
 ## Hides

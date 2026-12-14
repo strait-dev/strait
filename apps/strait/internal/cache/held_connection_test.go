@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/singleflight"
 
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // openTx stands for the open transaction of a caller. The cache only asks whether there
@@ -65,7 +65,7 @@ func TestCallerWithATransactionNeverWaitsForAnothersLoad(t *testing.T) {
 					tier := NewTier[string, string](cfg())
 					defer tier.Stop()
 					connection := make(chan struct{})
-					var waiting conc.WaitGroup
+					waiting := tasks.New(t)
 					waiting.Go(func() {
 						_, err := read(tier, t.Context(), func(context.Context) (string, error) {
 							<-connection
@@ -98,7 +98,7 @@ func TestCallerWithATransactionNeverWaitsForAnothersLoad(t *testing.T) {
 			for method, read := range tierReads {
 				tier := NewTier[string, string](TierConfig[string, string]{Name: "held", TTL: time.Minute, DisableL2: true})
 				loads := 0
-				var callers conc.WaitGroup
+				callers := tasks.New(t)
 				for range 8 {
 					callers.Go(func() {
 						_, err := read(tier, t.Context(), func(context.Context) (string, error) {

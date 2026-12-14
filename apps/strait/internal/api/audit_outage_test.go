@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/record"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // outageAuditStore is a Record and a deadletter table in one database, which
@@ -212,7 +212,7 @@ func TestDUR448_AuditQueueIsBoundedInAnOutage(t *testing.T) {
 		require.EqualValues(t, minAuditAsyncBufferSize, srv.AuditDrainerQueueDepth())
 		before := h.total(t, "strait_audit_events_backpressure_total")
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		var returned atomic.Bool
 		wg.Go(func() {
 			emitSubject(auditShutdownContext(), srv, subjects[len(subjects)-1])

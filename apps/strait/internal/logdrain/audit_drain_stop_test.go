@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,15 @@ func hangingSIEM(t *testing.T) (url string, requested <-chan struct{}) {
 	return srv.URL, got
 }
 
+// assertLoopEnded fails if the run loop of a stopped drain is still alive. With a context that has
+// ended, Drain does not wait for it.
+func assertLoopEnded(t *testing.T, drain *AuditSIEMDrain) {
+	t.Helper()
+	now, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.NoError(t, drain.loop.Drain(now), "the run loop was still alive when Stop returned")
+}
+
 func TestDUR313_AuditDrainStopIsBoundedByItsBudget(t *testing.T) {
 	t.Parallel()
 
@@ -57,11 +67,7 @@ func TestDUR313_AuditDrainStopIsBoundedByItsBudget(t *testing.T) {
 		drain.Stop(budget)
 
 		assert.Less(t, time.Since(start), 2*time.Second, "Stop returns near its budget")
-		select {
-		case <-drain.done:
-		default:
-			t.Fatal("the run loop was still alive when Stop returned")
-		}
+		assertLoopEnded(t, drain)
 		assert.Equal(t, 1, drain.DrainedFailureCount(), "the event that could not be sent is kept in the sub-DLQ")
 	})
 
@@ -79,11 +85,7 @@ func TestDUR313_AuditDrainStopIsBoundedByItsBudget(t *testing.T) {
 		drain.Stop(budget)
 
 		assert.Less(t, time.Since(start), 2*time.Second)
-		select {
-		case <-drain.done:
-		default:
-			t.Fatal("the run loop was still alive when Stop returned")
-		}
+		assertLoopEnded(t, drain)
 	})
 
 	t.Run("DUR-313 a stop on a healthy drain still delivers what is queued", func(t *testing.T) {
@@ -109,4 +111,48 @@ func TestDUR313_AuditDrainStopIsBoundedByItsBudget(t *testing.T) {
 		require.Equal(t, 1, got, "the queued event is sent before Stop returns")
 		assert.Zero(t, drain.DrainedFailureCount())
 	})
+}
+
+// deafTransport does not notice that its request was cancelled.
+type deafTransport struct{ release chan struct{} }
+
+func (d deafTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	<-d.release
+	return nil, http.ErrServerClosed
+}
+
+func TestDUR313_AuditDrainStopReturnsWhileAForwardIgnoresItsCut(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		transport := deafTransport{release: make(chan struct{})}
+		drain := NewAuditSIEMDrain("https://siem.example.com", "tok", 1, time.Hour)
+		drain.client = &http.Client{Transport: transport}
+		drain.Start(context.WithoutCancel(t.Context()))
+		drain.Enqueue(domain.AuditEvent{ID: "ev-stuck"})
+		synctest.Wait()
+		drain.Enqueue(domain.AuditEvent{ID: "ev-queued"})
+
+		start := time.Now()
+		drain.Stop(t.Context())
+		assert.Equal(t, siemShutdownTimeout+siemAbortGrace, time.Since(start))
+		failures := drain.DrainedFailures()
+		require.Len(t, failures, 1, "what was queued is kept in the sub-DLQ")
+		assert.Equal(t, "ev-queued", failures[0].Event.ID)
+
+		close(transport.release)
+		synctest.Wait()
+		start = time.Now()
+		drain.Stop(t.Context())
+		assert.Zero(t, time.Since(start), "a second stop finds the loop gone")
+		assertLoopEnded(t, drain)
+		assert.Equal(t, 2, drain.DrainedFailureCount())
+	})
+}
+
+func TestDUR313_AuditDrainStopBeforeStart(t *testing.T) {
+	t.Parallel()
+	drain := NewAuditSIEMDrain("https://siem.example.com", "tok", 1, time.Hour)
+	drain.Stop(t.Context())
+	drain.Stop(t.Context())
+	(*AuditSIEMDrain)(nil).Stop(t.Context())
 }

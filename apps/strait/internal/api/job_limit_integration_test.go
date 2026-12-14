@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestMaxJobsStopsEveryWayToCreateAJob pins the max_jobs setting of a project: no
@@ -95,7 +95,7 @@ func TestMaxJobsStopsEveryWayToCreateAJob(t *testing.T) {
 		projectID, jobID := project(t, limit, free)
 		const each = 6
 		codes := make(chan int, 4*each)
-		wg := conc.NewWaitGroup()
+		wg := tasks.New(t)
 		for i := range each {
 			send := func(path, acting, body string) {
 				wg.Go(func() { codes <- api.internal(http.MethodPost, path, acting, body).Code })

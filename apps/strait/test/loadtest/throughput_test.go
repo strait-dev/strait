@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -395,28 +395,31 @@ func createTimers(t *testing.T, stack *p0Stack, jobID string, due []time.Time, p
 		chunks = append(chunks, due[i:min(i+perCall, len(due))])
 	}
 	results := make([]map[string]time.Time, len(chunks))
-	p := pool.New().WithErrors().WithMaxGoroutines(timerBulkCalls)
-	for ci, chunk := range chunks {
-		p.Go(func() error {
-			items := make([]bulkItem, len(chunk))
-			for i, at := range chunk {
-				items[i] = bulkItem{Payload: map[string]any{"timer": i}, ScheduledAt: at}
-			}
-			var resp bulkResponse
-			if err := stack.doUnscopedErr(http.MethodPost, "/v1/jobs/"+jobID+"/trigger/bulk", map[string]any{"items": items}, &resp); err != nil {
-				return err
-			}
-			out := make(map[string]time.Time, len(chunk))
-			for i, r := range resp.Results {
-				if i < len(chunk) && r.ID != "" {
-					out[r.ID] = chunk[i]
+	// A failed call stops no other one, so the error names every chunk that is missing.
+	_, err := tick.RunAll(t.Context(), timerBulkCalls, func(_ context.Context, g *tick.Group) (tick.None, error) {
+		for ci, chunk := range chunks {
+			g.Go("create timers", func(context.Context) (tick.None, error) {
+				items := make([]bulkItem, len(chunk))
+				for i, at := range chunk {
+					items[i] = bulkItem{Payload: map[string]any{"timer": i}, ScheduledAt: at}
 				}
-			}
-			results[ci] = out
-			return nil
-		})
-	}
-	require.NoError(t, p.Wait())
+				var resp bulkResponse
+				if err := stack.doUnscopedErr(http.MethodPost, "/v1/jobs/"+jobID+"/trigger/bulk", map[string]any{"items": items}, &resp); err != nil {
+					return tick.None{}, err
+				}
+				out := make(map[string]time.Time, len(chunk))
+				for i, r := range resp.Results {
+					if i < len(chunk) && r.ID != "" {
+						out[r.ID] = chunk[i]
+					}
+				}
+				results[ci] = out
+				return tick.None{}, nil
+			})
+		}
+		return tick.None{}, nil
+	})
+	require.NoError(t, err)
 
 	all := make(map[string]time.Time, len(due))
 	for _, r := range results {

@@ -20,12 +20,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // The scale measurement drives one leader over many due schedules and reports how
@@ -288,7 +288,7 @@ func TestCronScaleMeasurement(t *testing.T) {
 	}
 
 	runCtx, stop := context.WithCancel(ctx)
-	var running conc.WaitGroup
+	running := tasks.New(t)
 	running.Go(func() { cs.Run(runCtx) })
 	time.Sleep(time.Until(boundary.Add(-2 * time.Second)))
 
@@ -382,7 +382,7 @@ func seedCronScale(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schedu
 			require.NoError(t, err)
 		}
 	}
-	var group conc.WaitGroup
+	group := tasks.New(t)
 	next := atomic.Int64{}
 	errs := make(chan error, 16)
 	for range 16 {

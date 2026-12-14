@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"strait/internal/domain"
 	"strait/internal/telemetry"
+	"strait/internal/testutil/tasks"
 )
 
 // 1. asFloat edge cases (condition.go, 37.5% coverage)
@@ -364,7 +364,7 @@ func TestTryReleaseDependencyRuns_ConcurrentAttempts(t *testing.T) {
 	}
 	cb := newTestCallback(ms)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 10 {
 		wg.Go(func() {
 			run := &domain.JobRun{ID: "jr-1", JobID: "j-1", Status: domain.RunStateCompleted}

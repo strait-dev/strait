@@ -19,7 +19,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,6 +26,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 var (
@@ -121,7 +121,7 @@ func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
 	errs := make(chan error, 2)
 	keys := []string{"alpha", "beta"}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for _, key := range keys {
 		wg.Go(func() {
 			<-start
@@ -9919,7 +9919,7 @@ func TestAdvisoryLockConcurrentAcrossConnections(t *testing.T) {
 }
 
 func TestRunWithAdvisoryLockPinsAndReleasesConnection(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	q := mustStore(t)

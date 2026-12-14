@@ -3,21 +3,23 @@ package queue
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // startRefills runs the background refills of b for the test, and returns what stops them.
 func startRefills(t *testing.T, b *Backpressure) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	var loop conc.WaitGroup
+	loop := tasks.New(t)
 	loop.Go(func() { assert.NoError(t, b.RunRefills(ctx)) })
 	stop = sync.OnceFunc(func() {
 		cancel()
@@ -118,6 +120,39 @@ func TestBackpressure_RefillsAheadOfTheEnqueues(t *testing.T) {
 		}
 		assert.Equal(t, []int{10, 10}, ledger.statements(), "the eleventh enqueue takes the second lease")
 		assert.Empty(t, b.refillQueue, "nothing waits for a worker that is gone")
+	})
+
+	t.Run("RUNS-438 refills that are stopped before they start end without an error", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		assert.NoError(t, NewBackpressure(&mockDBTX{}, cfg, true).RunRefills(ctx))
+	})
+
+	t.Run("RUNS-438 a refill that panics costs no worker", func(t *testing.T) {
+		t.Parallel()
+		// More panics than there are workers, and then a refill that works.
+		const panics = 2 * refillWorkers
+		var asked atomic.Int64
+		b := NewBackpressure(&mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+			if asked.Add(1) <= panics {
+				panic("bucket is broken")
+			}
+			return grantedRow(true)
+		}}, cfg, true)
+		startRefills(t, b)
+
+		for i := range panics + 1 {
+			b.refillQueue <- "proj"
+			require.Eventually(t, func() bool { return asked.Load() > int64(i) }, 5*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				return b.leaseRefills["proj"] == nil
+			}, 5*time.Second, time.Millisecond, "a refill that panicked is over")
+		}
+
+		assert.Equal(t, 10, b.leasedTokens("proj"))
 	})
 
 	t.Run("RUNS-439 a process never holds more than its share of the bucket ahead of time", func(t *testing.T) {

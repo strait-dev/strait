@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,6 +15,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 type promoterEnqueuer interface {
@@ -64,7 +64,7 @@ func createJobAndQueuedRuns(t *testing.T, st *store.Queries, q promoterEnqueuer,
 }
 
 func TestPriorityPromoter_PromotesAgedRuns(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	tdb, st, q := setupForPromoter(t)
 	ctx := context.Background()
@@ -105,7 +105,7 @@ func TestPriorityPromoter_PromotesAgedRuns(t *testing.T) {
 }
 
 func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	tdb, st, q := setupForPromoter(t)
 	ctx := context.Background()
@@ -143,7 +143,7 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 }
 
 func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	tdb, st, q := setupForPromoter(t)
 	ctx := context.Background()
@@ -176,7 +176,7 @@ func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
 }
 
 func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	tdb, st, q := setupForPromoter(t)
 	ctx := context.Background()
@@ -249,7 +249,7 @@ func TestPriorityPromoter_MovesParkedRuns(t *testing.T) {
 		AgeThreshold: time.Minute, MaxPriority: 10, BatchLimit: 10, Interval: 10 * time.Millisecond,
 	})
 	runCtx, cancel := context.WithCancel(ctx)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { promoter.Job().Run(runCtx) })
 	defer wg.Wait()
 	defer cancel()

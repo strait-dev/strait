@@ -11,7 +11,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/failsafe-go/failsafe-go/circuitbreaker"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/guard"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -64,7 +65,10 @@ type Config struct {
 // not take the slower calls down with the cheap ones.
 type Adapter struct {
 	timeouts [classCount]time.Duration
-	breakers [classCount]circuitbreaker.CircuitBreaker[any]
+	breakers [classCount]*guard.Breaker
+	// gated runs a call under the breaker of its class. It is wrapped once, here, so that a command
+	// costs no closure for it.
+	gated [classCount]func(context.Context) (struct{}, error)
 	// turns holds a token for each call that has a connection, and kept the one for a call of a use
 	// that has a connection kept. Both are nil without Config.Connections.
 	turns, kept chan struct{}
@@ -101,27 +105,26 @@ func New(cfg Config) *Adapter {
 	}
 	for c := range classCount {
 		a.breakers[c] = newBreaker(c, cfg)
+		a.gated[c] = a.breakers[c].Wrap(runCall)
 	}
 	return a
 }
 
-func newBreaker(c class, cfg Config) circuitbreaker.CircuitBreaker[any] {
-	return circuitbreaker.NewBuilder[any]().
-		WithFailureThreshold(uint(cfg.Failures)).
-		WithDelay(cfg.Cooldown).
-		WithSuccessThreshold(1).
-		OnStateChanged(func(e circuitbreaker.StateChangedEvent) {
-			state := stateName(e.NewState)
-			recordBreakerState(c, state)
-			switch e.NewState {
-			case circuitbreaker.OpenState:
+func newBreaker(c class, cfg Config) *guard.Breaker {
+	return guard.NewBreaker(guard.BreakerPolicy{
+		Failures: cfg.Failures,
+		Cooldown: max(cfg.Cooldown, time.Microsecond), // the shortest one a breaker takes
+		OnChange: func(_, to guard.BreakerState) {
+			recordBreakerState(c, stateName(to))
+			switch to {
+			case guard.BreakerOpen:
 				slog.Warn("redis circuit breaker opened", "class", c.String())
-			case circuitbreaker.ClosedState:
+			case guard.BreakerClosed:
 				slog.Info("redis circuit breaker closed", "class", c.String())
-			case circuitbreaker.HalfOpenState:
+			case guard.BreakerTrial:
 			}
-		}).
-		Build()
+		},
+	})
 }
 
 // State is the breaker state that calls made for use meet.
@@ -162,64 +165,108 @@ func (a *Adapter) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.Proc
 // probe's own handshake and keep the breaker open for good.
 type insideKey struct{}
 
+// call is one command or pipeline on its way through the breaker. It is the context of the command as
+// well, marked with insideKey, which saves the context that would carry the mark.
+type call struct {
+	context.Context //nolint:containedctx // the call is the context that its command runs under
+
+	adapter *Adapter
+	use     Use
+	send    func(context.Context) error
+	// admitted is true once the breaker let the call pass, and sent once it left this process.
+	admitted, sent bool
+	// err is what the caller gets. The breaker gets a verdict instead, see run.
+	err error
+}
+
+// Value implements context.Context.
+func (c *call) Value(key any) any {
+	if key == (insideKey{}) {
+		return true
+	}
+	return c.Context.Value(key)
+}
+
+// What run tells the breaker besides nil, which means that Redis answered.
+var (
+	errNoAnswer = errors.New("redis did not answer")
+	// errNoNews is for a call that says nothing about Redis. The breaker does not count it.
+	errNoNews = tick.ErrNotStarted
+)
+
 // call sends under the deadline and the breaker of the use in ctx. sent is false for a command that
 // never left this process.
 func (a *Adapter) call(ctx context.Context, send func(context.Context) error) (sent bool, err error) {
 	if ctx.Value(insideKey{}) != nil {
 		return true, send(ctx)
 	}
-	use := useFrom(ctx)
-	breaker := a.breakers[use.class]
-	probe := false
-	if !use.ungated {
-		if !breaker.TryAcquirePermit() {
-			return false, reject(ctx, use)
-		}
-		probe = breaker.IsHalfOpen()
+	c := &call{Context: ctx, adapter: a, use: useFrom(ctx), send: send}
+	if c.use.ungated {
+		_ = c.run() //nolint:contextcheck // c is the context
+		return c.sent, c.err
 	}
-	// A probe does not wait in line: it holds the one permit of a half-open breaker, and only its
-	// result moves it.
+	//nolint:contextcheck // c is ctx with a mark on it
+	_, _ = a.gated[c.use.class](c) // the error is the verdict of run, and c has the one of the caller
+	if !c.admitted {
+		return false, reject(ctx, c.use)
+	}
+	return c.sent, c.err
+}
+
+// runCall is what the breakers run. Its context is the call itself.
+func runCall(ctx context.Context) (struct{}, error) {
+	c, ok := ctx.(*call)
+	if !ok {
+		return struct{}{}, fmt.Errorf("redis adapter: %T is not a call", ctx)
+	}
+	return struct{}{}, c.run() //nolint:contextcheck // c is the context
+}
+
+// run sends the call, sets sent and err, and returns its verdict on Redis.
+func (c *call) run() error {
+	c.admitted = true
+	a, use, breaker := c.adapter, c.use, c.adapter.breakers[c.use.class]
+	// A probe does not wait in line: it is the one call a half-open breaker lets pass, and only its
+	// result moves the breaker.
+	probe := !use.ungated && breaker.State() == guard.BreakerTrial
 	if a.turns != nil && !use.unpooled && !probe {
-		end, err := a.takeTurn(ctx, use)
+		turn, waited, err := a.takeTurn(c.Context, use)
 		if err != nil {
-			return false, err
+			c.err = err
+			return errNoNews
 		}
-		defer end()
-		if !use.ungated && breaker.IsOpen() {
+		defer func() { <-turn }()
+		if waited && !use.ungated && breaker.State() == guard.BreakerOpen {
 			// Redis went away while the call was in line.
-			return false, reject(ctx, use)
+			c.err = reject(c.Context, use)
+			return errNoNews
 		}
 	}
 
-	base := context.WithValue(ctx, insideKey{}, true)
+	var base context.Context = c
 	if probe {
-		// The probe's result is the only thing that moves a half-open
-		// breaker, so a caller that goes away must not take it with it.
-		base = context.WithoutCancel(base)
+		// A caller that goes away must not take the probe with it.
+		base = context.WithoutCancel(c)
 	}
 	callCtx, cancel := context.WithTimeout(base, a.timeouts[use.class])
 	defer cancel()
 
-	err = send(callCtx)
-	a.record(ctx, use, probe, err)
-	return true, err
+	c.sent = true
+	c.err = c.send(callCtx)
+	return c.verdict(probe)
 }
 
-// record tells the breaker of use what came of a call that was sent.
-func (a *Adapter) record(ctx context.Context, use Use, probe bool, err error) {
-	breaker := a.breakers[use.class]
+// verdict is what the result of a call that was sent says about Redis.
+func (c *call) verdict(probe bool) error {
 	switch {
-	case answered(err):
-		if !use.ungated {
-			breaker.RecordSuccess()
-		}
-	case !probe && ctx.Err() != nil:
+	case answered(c.err):
+		return nil
+	case !probe && c.Err() != nil:
 		// The caller gave up; that says nothing about Redis.
+		return errNoNews
 	default:
-		if !use.ungated {
-			breaker.RecordFailure()
-		}
-		recordUnavailable(ctx, use, reasonFailed)
+		recordUnavailable(c.Context, c.use, reasonFailed)
+		return errNoAnswer
 	}
 }
 
@@ -228,34 +275,33 @@ func reject(ctx context.Context, use Use) error {
 	return fmt.Errorf("%s: %w", use.name, ErrUnavailable)
 }
 
-// takeTurn waits until a connection of the pool is free and returns what frees it. The breaker never
-// learns of the wait: a line in this process is no sign that Redis is away. When it is, the calls that
-// hold the connections fail and say so.
-func (a *Adapter) takeTurn(ctx context.Context, use Use) (end func(), err error) {
-	endTurn, endKept := func() { <-a.turns }, func() { <-a.kept }
+// takeTurn waits until a connection of the pool is free. Taking one value from turn frees it, and
+// waited is true if there was a line. The breaker never learns of the wait: a line in this process is
+// no sign that Redis is away. When it is, the calls that hold the connections fail and say so.
+func (a *Adapter) takeTurn(ctx context.Context, use Use) (turn <-chan struct{}, waited bool, err error) {
 	var kept chan struct{}
 	if use.kept {
 		kept = a.kept
 	}
 	select {
 	case a.turns <- struct{}{}:
-		return endTurn, nil
+		return a.turns, false, nil
 	case kept <- struct{}{}:
-		return endKept, nil
+		return a.kept, false, nil
 	default:
 	}
 	timer := time.NewTimer(a.timeouts[use.class])
 	defer timer.Stop()
 	select {
 	case a.turns <- struct{}{}:
-		return endTurn, nil
+		return a.turns, true, nil
 	case kept <- struct{}{}:
-		return endKept, nil
+		return a.kept, true, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("%s: waiting for a redis connection: %w", use.name, ctx.Err())
+		return nil, true, fmt.Errorf("%s: waiting for a redis connection: %w", use.name, ctx.Err())
 	case <-timer.C:
 		recordUnavailable(ctx, use, reasonBusy)
-		return nil, fmt.Errorf("%s: %w", use.name, ErrBusy)
+		return nil, true, fmt.Errorf("%s: %w", use.name, ErrBusy)
 	}
 }
 
@@ -268,13 +314,13 @@ func answered(err error) bool {
 	return replied
 }
 
-func stateName(s circuitbreaker.State) string {
+func stateName(s guard.BreakerState) string {
 	switch s {
-	case circuitbreaker.OpenState:
+	case guard.BreakerOpen:
 		return StateOpen
-	case circuitbreaker.HalfOpenState:
+	case guard.BreakerTrial:
 		return StateHalfOpen
-	case circuitbreaker.ClosedState:
+	case guard.BreakerClosed:
 		return StateClosed
 	}
 	return StateClosed

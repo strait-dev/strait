@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -34,7 +34,7 @@ func leasingNode(t *testing.T, limits string, opts usage.LeaseOptions) (*usage.S
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	done := make(chan error, 1)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { done <- svc.RunLeases(ctx) })
 	stop := sync.OnceFunc(func() {
 		cancel()
@@ -97,7 +97,7 @@ func TestUsageLeases(t *testing.T) {
 		second, stopSecond := leasingNode(t, dailyLimit("1500"), usage.LeaseOptions{Tick: 20 * time.Millisecond})
 
 		var admitted atomic.Int64
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for caller := range 8 {
 			node := first
 			if caller%2 == 1 {
@@ -276,7 +276,7 @@ func TestUsageLeases(t *testing.T) {
 		_, err = holder.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "usage:"+project+":runs")
 		require.NoError(t, err)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { assert.NoError(t, admit(t, svc, project, 1)) })
 		time.Sleep(500 * time.Millisecond)
 		require.NoError(t, holder.Rollback(ctx))

@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 const (
@@ -54,7 +55,7 @@ func TestP0QueueThroughput(t *testing.T) {
 
 		var enqueueFailures atomic.Int64
 		start = time.Now()
-		p := pool.New().WithMaxGoroutines(queueEnqueueConcurrency)
+		p := tasks.Limit(t, queueEnqueueConcurrency)
 		for i := range concurrent {
 			p.Go(func() {
 				if err := testQueue.Enqueue(ctx, queueRun(jobID, projectID, single+i)); err != nil {
@@ -142,44 +143,46 @@ func dequeueAll(t *testing.T, want int) (received, dups int, took time.Duration)
 	}
 
 	start := time.Now()
-	p := pool.New().WithErrors().WithContext(ctx)
-	for range queueDequeueConsumers {
-		p.Go(func(ctx context.Context) error {
-			for !done() {
-				runs, err := testQueue.DequeueN(ctx, queueDequeueBatch)
-				if err != nil {
-					return fmt.Errorf("dequeue: %w", err)
-				}
-				if len(runs) == 0 {
-					mu.Lock()
-					quiet++
-					mu.Unlock()
-					select {
-					case <-ctx.Done():
-						return nil
-					case <-time.After(queueEmptyPollBackoff):
+	// A failed consumer does not stop the others: the count of the runs they got is the result.
+	_, err := tick.RunAll(ctx, tick.NoLimit, func(_ context.Context, g *tick.Group) (tick.None, error) {
+		for range queueDequeueConsumers {
+			g.Go("dequeue", func(ctx context.Context) (tick.None, error) {
+				for !done() {
+					runs, err := testQueue.DequeueN(ctx, queueDequeueBatch)
+					if err != nil {
+						return tick.None{}, fmt.Errorf("dequeue: %w", err)
 					}
-					continue
-				}
-				mu.Lock()
-				quiet = 0
-				for i := range runs {
-					r := &runs[i]
-					if _, dup := seen[r.ID]; dup {
-						duplicates++
+					if len(runs) == 0 {
+						mu.Lock()
+						quiet++
+						mu.Unlock()
+						select {
+						case <-ctx.Done():
+							return tick.None{}, nil
+						case <-time.After(queueEmptyPollBackoff):
+						}
 						continue
 					}
-					seen[r.ID] = struct{}{}
+					mu.Lock()
+					quiet = 0
+					for i := range runs {
+						r := &runs[i]
+						if _, dup := seen[r.ID]; dup {
+							duplicates++
+							continue
+						}
+						seen[r.ID] = struct{}{}
+					}
+					if reached == 0 && len(seen) >= want {
+						reached = time.Since(start)
+					}
+					mu.Unlock()
 				}
-				if reached == 0 && len(seen) >= want {
-					reached = time.Since(start)
-				}
-				mu.Unlock()
-			}
-			return nil
-		})
-	}
-	err := p.Wait()
+				return tick.None{}, nil
+			})
+		}
+		return tick.None{}, nil
+	})
 	elapsed := time.Since(start)
 	if ctx.Err() == nil {
 		// A timed-out drain is reported by the caller's count assertion;

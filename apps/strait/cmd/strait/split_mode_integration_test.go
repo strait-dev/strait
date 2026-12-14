@@ -20,7 +20,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -31,6 +30,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 	"strait/internal/workers/protocol"
 )
@@ -115,7 +115,7 @@ func newDeployment(t *testing.T) (splitStack, string) {
 	}
 
 	serveCtx, stop := context.WithCancel(ctx)
-	var processes conc.WaitGroup
+	processes := tasks.New(t)
 	errs := make(chan error, 4)
 	run := func(mode string) {
 		processes.Go(func() {
@@ -231,7 +231,7 @@ func (s splitStack) serveOneWorker(t *testing.T, apiKey, queueName string) {
 	require.NoError(t, err)
 	require.NotNil(t, ack.GetAck())
 
-	var loop conc.WaitGroup
+	loop := tasks.New(t)
 	loop.Go(func() {
 		for {
 			msg, err := stream.Recv()
@@ -540,7 +540,7 @@ func TestWRK170_OneOwnerPerRun(t *testing.T) {
 	}, &job))
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
-	var loops conc.WaitGroup
+	loops := tasks.New(t)
 	t.Cleanup(func() { stopWorkers(); loops.Wait() })
 	workers := make([]*wanderingWorker, 4)
 	for i := range workers {

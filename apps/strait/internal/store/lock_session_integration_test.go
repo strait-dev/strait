@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
 	"strait/internal/testutil/netfault"
+	"strait/internal/testutil/tasks"
 )
 
 const lockSessionTestID int64 = 900_100_990
@@ -49,7 +49,7 @@ func TestDefaultLockSessionLivenessNoticesBeforeTheServerDoes(t *testing.T) {
 }
 
 func TestTRIG034_LeaderWhoseLockSessionGoesSilentIsReplaced(t *testing.T) {
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	defer wg.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -206,6 +206,28 @@ func TestDUR324_APanicInTheLeaderReleasesTheLock(t *testing.T) {
 		`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = $1::bigint & 4294967295)`,
 		lockSessionTestID+2).Scan(&held))
 	assert.False(t, held, "no session keeps the lock")
+}
+
+// Without its watcher a holder would not learn that the server gave its lock away, so
+// its work ends like that of a holder whose session is lost.
+func TestDUR324_AWatcherThatFailsEndsTheWorkOfTheLeader(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	leader := store.New(lockSessionPool(t, ctx, "", 0))
+	// A ticker panics on an interval of zero.
+	leader.SetLockSessionLiveness(store.LockSessionLiveness{PingTimeout: time.Second, Lease: time.Minute})
+
+	acquired, err := leader.RunWithAdvisoryLock(ctx, lockSessionTestID+3, func(work context.Context) error {
+		<-work.Done()
+		return nil
+	})
+
+	assert.True(t, acquired)
+	require.ErrorIs(t, err, store.ErrLockSessionLost)
+	leader.SetLockSessionLiveness(fastLiveness)
+	acquired, err = leader.RunWithAdvisoryLock(ctx, lockSessionTestID+3, func(context.Context) error { return nil })
+	require.NoError(t, err)
+	assert.True(t, acquired, "the lock is free again")
 }
 
 // Every session that takes a leader lock reports its holder, which is what the gap

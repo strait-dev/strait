@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // fakeMover records the batches it is given. A run id in refused gets that row
@@ -38,7 +38,7 @@ const busyRun = "run-busy"
 func keepBusy(t *testing.T, c *completionCoalescer, mover *fakeMover) (release func()) {
 	t.Helper()
 	mover.holdBusy = make(chan struct{})
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { assert.NoError(t, c.submit(context.Background(), store.RunMove{RunID: busyRun})) })
 	synctest.Wait()
 	return func() {
@@ -85,9 +85,10 @@ func (m *fakeMover) sizes() []int {
 }
 
 // submitAll submits one move per id at once and returns each caller's result.
-func submitAll(c *completionCoalescer, ids ...string) []error {
+func submitAll(tb testing.TB, c *completionCoalescer, ids ...string) []error {
+	tb.Helper()
 	results := make([]error, len(ids))
-	var wg conc.WaitGroup
+	wg := tasks.New(tb)
 	for i, id := range ids {
 		wg.Go(func() { results[i] = c.submit(context.Background(), store.RunMove{RunID: id}) })
 	}
@@ -130,7 +131,7 @@ func TestCompletionCoalescer(t *testing.T) {
 			defer release()
 
 			start := time.Now()
-			results := submitAll(c, runIDs(3)...)
+			results := submitAll(t, c, runIDs(3)...)
 
 			assert.Equal(t, 2*time.Millisecond, time.Since(start), "a batch waits one window")
 			assert.Equal(t, []int{3}, mover.sizes())
@@ -149,7 +150,7 @@ func TestCompletionCoalescer(t *testing.T) {
 			defer release()
 
 			start := time.Now()
-			results := submitAll(c, runIDs(completionBatchMax)...)
+			results := submitAll(t, c, runIDs(completionBatchMax)...)
 
 			assert.Zero(t, time.Since(start))
 			assert.Equal(t, []int{completionBatchMax}, mover.sizes())
@@ -164,7 +165,7 @@ func TestCompletionCoalescer(t *testing.T) {
 			c := newCompletionCoalescer(mover, 0, nil)
 
 			start := time.Now()
-			results := submitAll(c, runIDs(3)...)
+			results := submitAll(t, c, runIDs(3)...)
 
 			assert.Zero(t, time.Since(start))
 			assert.Equal(t, []int{1, 1, 1}, mover.sizes())
@@ -181,7 +182,7 @@ func TestCompletionCoalescer(t *testing.T) {
 			release := keepBusy(t, c, mover)
 			defer release()
 
-			results := submitAll(c, runIDs(3)...)
+			results := submitAll(t, c, runIDs(3)...)
 
 			require.NoError(t, results[0])
 			require.ErrorIs(t, results[1], bad)
@@ -199,7 +200,7 @@ func TestCompletionCoalescer(t *testing.T) {
 			release := keepBusy(t, c, mover)
 			defer release()
 
-			results := submitAll(c, runIDs(3)...)
+			results := submitAll(t, c, runIDs(3)...)
 
 			for _, err := range results {
 				require.ErrorIs(t, err, deadlock)
@@ -217,7 +218,7 @@ func TestCompletionCoalescer(t *testing.T) {
 			release := keepBusy(t, c, mover)
 			var submitted error
 			answered := false
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() {
 				submitted = c.submit(context.Background(), store.RunMove{RunID: "run-000"})
 				answered = true
@@ -243,7 +244,7 @@ func TestCompletionCoalescer(t *testing.T) {
 			assert.Equal(t, []int{1}, mover.sizes())
 
 			// A completion that arrives during shutdown is written without a window.
-			require.NoError(t, errors.Join(submitAll(c, "run-late", "run-later")...))
+			require.NoError(t, errors.Join(submitAll(t, c, "run-late", "run-later")...))
 			assert.Zero(t, time.Since(start))
 			require.NoError(t, c.drain(context.Background()))
 		})
@@ -255,7 +256,7 @@ func TestCompletionCoalescer(t *testing.T) {
 			mover := &fakeMover{hold: make(chan struct{})}
 			c := newCompletionCoalescer(mover, time.Hour, nil)
 			var submitted error
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { submitted = c.submit(context.Background(), store.RunMove{RunID: "run-000"}) })
 			synctest.Wait()
 
@@ -283,7 +284,7 @@ func TestCompletionCoalescer(t *testing.T) {
 
 			ctx, cancel = context.WithCancel(context.Background())
 			var submitted error
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { submitted = c.submit(ctx, store.RunMove{RunID: "run-001"}) })
 			synctest.Wait()
 			cancel()
@@ -299,13 +300,13 @@ func TestCompletionCoalescer(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			mover := &panicMover{busy: make(chan struct{})}
 			c := newCompletionCoalescer(mover, time.Millisecond, nil)
-			var busy conc.WaitGroup
+			busy := tasks.New(t)
 			busy.Go(func() { assert.NoError(t, c.submit(context.Background(), store.RunMove{RunID: busyRun})) })
 			synctest.Wait()
 			results := make([]error, 2)
 			panics := 0
 			var mu sync.Mutex
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for i := range results {
 				wg.Go(func() {
 					defer func() {
@@ -341,7 +342,7 @@ func TestExecutorShutdown_WritesHeldCompletions(t *testing.T) {
 		t.Cleanup(func() { _ = exec.completions.drain(context.Background()) })
 		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-shutdown", JobID: "job-shutdown", Status: domain.RunStateRunning}
 		job := &domain.Job{ID: run.JobID}
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() {
 			assert.NoError(t, exec.completions.submit(context.Background(), store.RunMove{RunID: busyRun}))
 		})

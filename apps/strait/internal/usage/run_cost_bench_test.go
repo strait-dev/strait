@@ -14,12 +14,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -182,7 +182,7 @@ func benchmarkRunCost(b *testing.B, budget bool) {
 			failed.Add(1)
 		}
 	}
-	var warm conc.WaitGroup
+	warm := tasks.New(b)
 	for range callers {
 		warm.Go(func() { record(ctx) })
 	}
@@ -196,7 +196,7 @@ func benchmarkRunCost(b *testing.B, budget bool) {
 	start := time.Now()
 	stopWaits := sampleWaits(b, ctx)
 	var next atomic.Int64
-	var workers conc.WaitGroup
+	workers := tasks.New(b)
 	for range callers {
 		workers.Go(func() {
 			for next.Add(1) <= int64(b.N) {

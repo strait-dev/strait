@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestLoadPipeline_TriggerDequeueComplete(t *testing.T) {
@@ -89,7 +89,7 @@ func TestLoadPipeline_ConcurrentFullLifecycle(t *testing.T) {
 
 	const workers = 10
 	perWorker := loadVolume() / (workers * 5)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var triggered, completed atomic.Int64
 	start := time.Now()
 
@@ -148,7 +148,7 @@ func TestLoadPipeline_MultiJobParallel(t *testing.T) {
 		jobIDs[j] = asString(t, mustDecodeObject(t, w), "id")
 	}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var totalTriggered, totalCompleted atomic.Int64
 	start := time.Now()
 

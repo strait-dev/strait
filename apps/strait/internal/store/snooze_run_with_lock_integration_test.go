@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestSnoozeRunWithLock_HappyPath verifies a clean running -> queued
@@ -174,7 +174,7 @@ func TestSnoozeRunWithLock_ConcurrentSnoozesExactlyOneWinner(t *testing.T) {
 	const n = 25
 	results := make(chan error, n)
 	start := make(chan struct{})
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range n {
 		wg.Go(func() {
@@ -238,7 +238,7 @@ func TestSnoozeRunWithLock_RacesWithCompletion(t *testing.T) {
 
 	var snoozeWins, completionWins atomic.Int32
 	start := make(chan struct{})
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for _, run := range runs {
 		wg.Go(func() {
@@ -312,7 +312,7 @@ func TestSnoozeRunWithLock_HighContention_NoDeadlock(t *testing.T) {
 	const workers = 50
 	deadline := time.Now().Add(2 * time.Second)
 	var deadlocks atomic.Int32
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for w := range workers {
 		wg.Go(func() {

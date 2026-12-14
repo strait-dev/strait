@@ -6,9 +6,10 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestNewVersionID_HasPrefix(t *testing.T) {
@@ -83,7 +84,7 @@ func TestNewVersionID_Concurrent(t *testing.T) {
 	var mu sync.Mutex
 	seen := make(map[string]bool, goroutines*perGoroutine)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range goroutines {
 		wg.Go(func() {
 			local := make([]string, 0, perGoroutine)

@@ -7,11 +7,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // slowProjectStates is a committed state whose read takes a while.
@@ -42,7 +42,7 @@ func TestProjectStateMissesShareOneRead_PROJ078(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			source := &slowProjectStates{takes: 10 * time.Millisecond}
 			cache := newProjectStateCache(source.load)
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for range 64 {
 				wg.Go(func() {
 					_, err := cache.get(t.Context(), scope)
@@ -59,7 +59,7 @@ func TestProjectStateMissesShareOneRead_PROJ078(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			source := &slowProjectStates{takes: 10 * time.Millisecond}
 			cache := newProjectStateCache(source.load)
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { _, _ = cache.get(t.Context(), scope) })
 			synctest.Wait()
 
@@ -78,7 +78,7 @@ func TestProjectStateMissesShareOneRead_PROJ078(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			source := &slowProjectStates{takes: projectStateMaxAge}
 			cache := newProjectStateCache(source.load)
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { _, _ = cache.get(t.Context(), scope) })
 			time.Sleep(time.Millisecond)
 
@@ -97,7 +97,7 @@ func TestProjectStateMissesShareOneRead_PROJ078(t *testing.T) {
 			source := &slowProjectStates{takes: 10 * time.Millisecond}
 			cache := newProjectStateCache(source.load)
 			leaving, leave := context.WithCancel(t.Context())
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { _, _ = cache.get(leaving, scope) })
 			synctest.Wait()
 			var joined error

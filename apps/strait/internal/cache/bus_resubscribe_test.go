@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 )
 
 // outageBusPublisher refuses or ends subscriptions the way Redis does while it
@@ -67,7 +67,7 @@ func TestEVT260_CacheBusResubscribesAfterAnOutage(t *testing.T) {
 			bus := NewBus(publisher, BusConfig{Origin: "node-b"})
 
 			ctx, cancel := context.WithCancel(t.Context())
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { assert.NoError(t, bus.Run(ctx, registry)) })
 			t.Cleanup(func() {
 				cancel()

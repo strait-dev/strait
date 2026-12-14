@@ -17,8 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/jarcoal/httpmock"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/guard"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -420,17 +421,10 @@ func TestWebhookSender_ServerHitCount(t *testing.T) {
 
 // testRetryOption retries like the default policy, in milliseconds.
 func testRetryOption() WebhookSenderOption {
-	//nolint:bodyclose // failsafe's generic policy builder holds no response
-	return WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().
-		WithMaxRetries(2).
-		WithBackoff(time.Millisecond, 10*time.Millisecond).
-		HandleIf(func(resp *http.Response, err error) bool {
-			if err != nil {
-				return true
-			}
-			return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		}).
-		Build())
+	return WithWebhookRetryPolicy(guard.RetryPolicy{
+		Attempts: 3,
+		Backoff:  tick.Backoff{Min: time.Millisecond, Max: 10 * time.Millisecond},
+	})
 }
 
 func TestWebhookSender_RetriesOn503(t *testing.T) {
@@ -737,7 +731,7 @@ func TestWebhookSender_DefaultClientBlocksDNSRebindingAtSendTime_EVT245(t *testi
 	})
 	t.Cleanup(restore)
 
-	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(nil))
+	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(guard.RetryPolicy{}))
 	ch := newTestChannel("http://rebind.test/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{"ok":true}`))
 
@@ -762,7 +756,7 @@ func TestWebhookSender_BlocksPrivateEndpointByDefault_EVT165(t *testing.T) {
 	}))
 	defer server.Close()
 
-	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(nil))
+	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(guard.RetryPolicy{}))
 	ch := newTestChannel(server.URL, "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{"ok":true}`))
 
@@ -784,7 +778,7 @@ func TestWebhookSender_AllowsPrivateEndpointWhenConfigured(t *testing.T) {
 	}))
 	defer server.Close()
 
-	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(nil), WithAllowPrivateEndpoints(true))
+	sender := NewWebhookSender(nil, WithWebhookRetryPolicy(guard.RetryPolicy{}), WithAllowPrivateEndpoints(true))
 	ch := newTestChannel(server.URL, "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{"ok":true}`))
 

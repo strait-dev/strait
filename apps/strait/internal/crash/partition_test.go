@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // silence is how long a test listens before it says that nothing arrived.
@@ -171,7 +171,7 @@ func TestPartition(t *testing.T) {
 	t.Run("DUR-440 a receiver that reads nothing holds up neither the stop nor the bytes", func(t *testing.T) {
 		const size = 32 << 20
 		p, l := connect(t)
-		var sending conc.WaitGroup
+		sending := tasks.New(t)
 		var sendErr error
 		sending.Go(func() { _, sendErr = l.client.Write(bytes.Repeat([]byte("x"), size)) })
 		time.Sleep(silence)

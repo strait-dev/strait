@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -33,7 +33,7 @@ func TestWorkerDispatch_ReturnsTheHandedOffResult(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		wg.Go(func() {
 			select {
@@ -50,10 +50,10 @@ func TestWorkerDispatch_ReturnsTheHandedOffResult(t *testing.T) {
 		got, err := d.WorkerDispatch(ctx, run, job)
 
 		require.NoError(t, err)
-		tasks := queries.snapshotTasks()
-		require.Len(t, tasks, 1)
-		assert.Equal(t, tasks[0].ID, got.AssignmentID)
-		assert.Equal(t, domain.WorkerTaskStatusAssigned, tasks[0].Status)
+		stored := queries.snapshotTasks()
+		require.Len(t, stored, 1)
+		assert.Equal(t, stored[0].ID, got.AssignmentID)
+		assert.Equal(t, domain.WorkerTaskStatusAssigned, stored[0].Status)
 	})
 }
 

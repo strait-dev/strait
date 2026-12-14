@@ -78,8 +78,9 @@ func TestStartWorkflowRuns(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		e := &env{client: newClient([]string{srv.URL}, 4)}
-		runs, failed := e.startWorkflowRuns(t.Context(), "p", "wf", "chain", 4)
+		runs, failed, err := e.startWorkflowRuns(t.Context(), "p", "wf", "chain", 4)
 
+		require.NoError(t, err)
 		assert.Equal(t, 0, failed)
 		assert.Len(t, runs, 4)
 	})
@@ -93,8 +94,9 @@ func TestStartWorkflowRuns(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		e := &env{client: newClient([]string{srv.URL}, 4)}
-		runs, failed := e.startWorkflowRuns(t.Context(), "p", "wf", "chain", 2)
+		runs, failed, err := e.startWorkflowRuns(t.Context(), "p", "wf", "chain", 2)
 
+		require.NoError(t, err)
 		assert.Equal(t, 2, failed)
 		assert.Empty(t, runs)
 	})

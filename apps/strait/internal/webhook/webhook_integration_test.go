@@ -18,13 +18,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/webhook"
 )
 
@@ -98,7 +98,7 @@ func stampDeliveryProject(t *testing.T, ctx context.Context, d *domain.WebhookDe
 
 func runWebhookWorkerUntilDelivered(t *testing.T, ctx context.Context, worker *webhook.DeliveryWorker, st *store.Queries, projectID, deliveryID string) {
 	t.Helper()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Helper()
 	workerCtx, cancel := context.WithCancel(ctx)
@@ -200,7 +200,7 @@ func TestDeliveryWorker_AllowPrivateEndpointsOrderInsensitiveWithHTTPTransport(t
 // TestEndToEndWebhookDelivery creates a delivery in Postgres, runs the worker,
 // and verifies the HTTP request arrives at an httptest.Server with correct headers and payload.
 func TestEndToEndWebhookDelivery(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := mustStore(t)
@@ -311,7 +311,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 // TestRetryFlowWithRealPersistence verifies that a failed delivery is retried
 // and eventually succeeds, with state persisted across polls.
 func TestRetryFlowWithRealPersistence(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := mustStore(t)
@@ -398,7 +398,7 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 // TestDeadLetterAfterMaxRetries_EVT095 verifies that a delivery is moved to "dead"
 // after exhausting all retry attempts, with the final state persisted.
 func TestDeadLetterAfterMaxRetries_EVT095(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := mustStore(t)
@@ -491,7 +491,7 @@ func waitForWebhookAttempt(t *testing.T, ctx context.Context, st *store.Queries,
 // TestConcurrentWebhookDeliveries verifies that multiple pending deliveries
 // are processed concurrently without duplicate sends.
 func TestConcurrentWebhookDeliveries(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := mustStore(t)
@@ -668,7 +668,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 // TestDeliveryStatusTracking verifies that the full lifecycle of a delivery
 // (pending -> attempts -> delivered) is correctly tracked in the database.
 func TestDeliveryStatusTracking(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := mustStore(t)
@@ -765,7 +765,7 @@ func TestDeliveryStatusTracking(t *testing.T) {
 // TestTimeoutHandlingWithSlowServer_EVT102 verifies that the worker correctly handles
 // webhook endpoints that exceed the request timeout.
 func TestTimeoutHandlingWithSlowServer_EVT102(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := mustStore(t)
@@ -850,7 +850,7 @@ func TestTimeoutHandlingWithSlowServer_EVT102(t *testing.T) {
 // TestClientErrorDeadLetters_EVT093 verifies that a 4xx response (non-retryable)
 // immediately dead-letters the delivery without retrying.
 func TestClientErrorDeadLetters_EVT093(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := mustStore(t)

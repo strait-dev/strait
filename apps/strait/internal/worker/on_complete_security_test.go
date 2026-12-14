@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestOnComplete_PayloadMappingPathTraversal verifies that path traversal
@@ -321,7 +321,7 @@ func TestOnComplete_ConcurrentCompletionTrigger(t *testing.T) {
 		OnCompleteTriggerWorkflow: "deploy",
 	}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 10 {
 		wg.Go(func() {
 			run := &domain.JobRun{

@@ -5,8 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/config"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -34,7 +32,6 @@ type Scheduler struct {
 	timers                   TimerRunner
 	sloEvaluator             *SLOEvaluator
 	jobs                     []Job
-	wg                       conc.WaitGroup
 	tracker                  componentTracker
 	componentShutdownTimeout time.Duration
 }
@@ -189,21 +186,11 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	return nil
 }
 
+// Stop cancels every component and waits for them until the shutdown timeout, so that one stuck
+// component cannot hold the shutdown of the process. It is safe before Start and more than once.
 func (s *Scheduler) Stop() {
-	timeout := s.componentShutdownTimeout
-	if timeout <= 0 {
-		timeout = defaultComponentShutdownTimeout
-	}
-
-	// Wait per-component with a bounded deadline so a single stuck goroutine
-	// can no longer pin the entire shutdown path. Components past the
-	// deadline are logged and counted on strait.scheduler.shutdown_timeouts_total.
-	// Once the deadline is hit we return immediately instead of blocking on
-	// the aggregate WaitGroup forever.
-	timedOut := s.tracker.waitWithTimeout(context.Background(), timeout)
-	if timedOut == 0 {
-		s.wg.Wait()
-	} else {
+	timedOut := s.tracker.stop(context.Background(), s.componentShutdownTimeout)
+	if timedOut > 0 {
 		slog.Warn("scheduler stop returning before all components exited",
 			"timed_out_components", timedOut,
 		)

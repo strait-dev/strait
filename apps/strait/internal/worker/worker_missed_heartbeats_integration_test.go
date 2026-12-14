@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -25,6 +24,7 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/worker"
 	"strait/internal/workers"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -94,7 +94,7 @@ func TestIntegration_MissedHeartbeats(t *testing.T) {
 		})
 		plane.SetRunResultFinalizer(engine)
 		running, stop := context.WithCancel(context.Background())
-		var processes conc.WaitGroup
+		processes := tasks.New(t)
 		processes.Go(func() { assert.NoError(t, plane.Serve(running)) })
 		processes.Go(func() { engine.Run(running) })
 		t.Cleanup(func() {

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,7 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 )
 
@@ -123,29 +124,28 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 	// Parking the runs is setup, not the measured load: it is spread over a few
 	// callers and a refused trigger waits and goes again, so admission control
 	// shedding a 100-wide burst does not shrink the batch.
-	p := pool.New().WithMaxGoroutines(parkers)
-	for i := range n {
-		p.Go(func() {
-			name := fmt.Sprintf("w%02d-%06d", round, i)
-			sent := time.Now()
-			err := retryRefused(ctx, func() error {
-				_, err := e.client.triggerWorkflow(ctx, project, workflowID, map[string]any{"run": name})
-				return err
-			})
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				codes[codeOf(err)]++
-				if firstRefusal == "" {
-					firstRefusal = err.Error()
-				}
-				return
-			}
-			codes["201"]++
-			runs = append(runs, workflowRun{Name: name, SentAt: sent})
+	err = each(ctx, parkers, "park a run", n, func(i int) {
+		name := fmt.Sprintf("w%02d-%06d", round, i)
+		sent := time.Now()
+		err := retryRefused(ctx, func() error {
+			_, err := e.client.triggerWorkflow(ctx, project, workflowID, map[string]any{"run": name})
+			return err
 		})
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			codes[codeOf(err)]++
+			if firstRefusal == "" {
+				firstRefusal = err.Error()
+			}
+			return
+		}
+		codes["201"]++
+		runs = append(runs, workflowRun{Name: name, SentAt: sent})
+	})
+	if err != nil {
+		return s, err
 	}
-	p.Wait()
 	if firstRefusal != "" {
 		s.notef("first refusal: %s", firstRefusal)
 	}
@@ -342,7 +342,7 @@ func startSink() (*sink, error) {
 	}
 	s := &sink{URL: "http://" + l.Addr().String(), at: make(map[string]time.Time, 1<<14)}
 	s.srv = &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = s.srv.Serve(l) }()
+	serve("the webhook sink", s.srv, l)
 	return s, nil
 }
 
@@ -685,48 +685,57 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 	streamCtx, cancel := context.WithTimeout(ctx, hold+90*time.Second)
 	defer cancel()
 	opening := time.Now()
+	watch := func(i int) {
+		url := e.server.apiURL(i) + "/v1/runs/" + runs[i%len(runs)] + "/stream"
+		for range openAttempts {
+			results[i] = readStream(streamCtx, httpClient, url, project, sem)
+			if results[i].status != http.StatusTooManyRequests || streamCtx.Err() != nil {
+				return
+			}
+			retries.Add(1)
+			select {
+			case <-time.After(time.Second):
+			case <-streamCtx.Done():
+				return
+			}
+		}
+	}
 	// One goroutine per stream is the shape of the load: each is a client
 	// holding a connection open.
-	p := pool.New().WithMaxGoroutines(n)
+	open := tick.Open(context.WithoutCancel(ctx), tick.NoLimit)
 	for i := range n {
-		p.Go(func() {
-			url := e.server.apiURL(i) + "/v1/runs/" + runs[i%len(runs)] + "/stream"
-			for range openAttempts {
-				results[i] = readStream(streamCtx, httpClient, url, project, sem)
-				if results[i].status != http.StatusTooManyRequests || streamCtx.Err() != nil {
-					return
-				}
-				retries.Add(1)
-				select {
-				case <-time.After(time.Second):
-				case <-streamCtx.Done():
-					return
-				}
-			}
+		open.Go("stream", func(context.Context) (tick.None, error) {
+			watch(i)
+			return tick.None{}, nil
 		})
 	}
 	final, err := e.waitFinished(ctx, base.Finished+len(runs), hold+60*time.Second)
 	if err != nil {
 		cancel()
-		p.Wait()
-		return s, err
+		return s, errors.Join(err, open.Close(context.WithoutCancel(ctx)))
 	}
 	finishedAt := time.Now()
-	drained := make(chan struct{})
-	go func() { p.Wait(); close(drained) }()
-	select {
-	case <-drained:
-	case <-time.After(60 * time.Second):
+	window, closeWindow := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	defer closeWindow()
+	err = open.Drain(window)
+	if _, unfinished := errors.AsType[*tick.UnfinishedError](err); unfinished {
 		cancel()
-		<-drained
+		err = open.Close(context.WithoutCancel(ctx))
+	}
+	if err != nil {
+		return s, fmt.Errorf("streams: %w", err)
 	}
 
 	var lat []time.Duration
 	var openedLast, lastEvent time.Time
 	codes := map[string]int{}
 	var refusal string
+	var broken error
 	opened, early, terminal := 0, 0, 0
 	for i, r := range results {
+		if broken == nil {
+			broken = r.err
+		}
 		if r.status == 0 {
 			codes["0"]++
 			continue
@@ -759,6 +768,9 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 	s.applyCodes(codes, len(results))
 	if refusal != "" {
 		s.notef("first refused open: %s", refusal)
+	}
+	if broken != nil {
+		s.notef("first broken stream: %v", broken)
 	}
 	s.lat("stream", lat)
 	s.val("streams_opened", float64(opened))
@@ -814,5 +826,6 @@ func readStream(ctx context.Context, client *http.Client, url, project string, s
 			return r
 		}
 	}
+	r.err = sc.Err()
 	return r
 }

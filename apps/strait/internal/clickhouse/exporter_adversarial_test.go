@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
+
+	"strait/internal/testutil/tasks"
 )
 
 // NewExporter edge cases
@@ -105,7 +106,6 @@ func TestExporter_FlushFailure_IncrementsMetrics(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 		metrics: &ExporterMetrics{
 			FlushFailures:  flushCounter,
 			DroppedRecords: dropCounter,
@@ -137,7 +137,6 @@ func TestExporter_FlushFailure_NilMetricCounters(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 		metrics: &ExporterMetrics{
 			FlushFailures:  nil,
 			DroppedRecords: nil,
@@ -209,7 +208,6 @@ func TestExporter_FlushFailureRequeueHonorsByteCap(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100, MaxBufferBytes: 420},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 	// Queued past the cap, as a batch that more records arrived behind.
 	for _, record := range []RunEventRecord{
@@ -314,7 +312,6 @@ func TestExporter_InsertBatch_AllRecordTypes_FailingClient(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	now := time.Now()
@@ -439,7 +436,6 @@ func TestExporter_FlushRequeue_OverflowTruncates(t *testing.T) {
 		config: ExporterConfig{BatchSize: 2}, // the buffer then holds 20
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	// Fill the buffer to its cap, then flush it (will fail and try to requeue).
@@ -468,7 +464,7 @@ func TestExporter_ConcurrentEnqueueAndFlush(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.Start(ctx)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var enqueued atomic.Int64
 
 	// Spawn writers.
@@ -543,11 +539,7 @@ func TestExporter_ContextCancel_FlushesBeforeExit(t *testing.T) {
 	cancel()
 
 	// Wait for done.
-	select {
-	case <-e.done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "exporter did not finish after context cancel")
-	}
+	waitForLoop(t, e)
 	assert.Equal(t, 0, e.PendingCount())
 
 	// Final flush should have drained.
@@ -641,7 +633,6 @@ func TestExporter_InsertBatch_OnlyRunEvents_NoOtherTableErrors(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	batch := []any{
@@ -678,7 +669,6 @@ func TestExporter_InsertBatch_OnlyAnalytics_NoOtherTableErrors(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	batch := []any{
@@ -705,7 +695,6 @@ func TestExporter_InsertBatch_OnlyBillingEvents_NoOtherTableErrors(t *testing.T)
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	batch := []any{

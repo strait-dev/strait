@@ -3,12 +3,13 @@
 package record_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -70,11 +71,9 @@ func TestAppend_REC048(t *testing.T) {
 		f := newRecordFixture(t)
 		const appends = 200
 		scope := projectScope(t, project)
-		writers := pool.New().WithErrors()
-		for i := range appends {
-			writers.Go(func() error { return f.log.Append(f.ctx, scope, newEntry(i)) })
-		}
-		require.NoError(t, writers.Wait())
+		require.NoError(t, tick.ForEachIndex(f.ctx, tick.NoLimit, "append", appends, func(ctx context.Context, i int) error {
+			return f.log.Append(ctx, scope, newEntry(i))
+		}))
 
 		f.requireValid(t, project, appends)
 		entries := f.entries(t, project)

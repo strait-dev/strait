@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // staleStreamBound is how soon a gateway closes the stream of a worker that another gateway has, once
@@ -129,7 +129,7 @@ func (g gatewayStack) partitionRound(
 func waitStreamEnd(ctx context.Context, t *testing.T, w *WorkerClient, within time.Duration) {
 	t.Helper()
 	ended := make(chan struct{})
-	var wait conc.WaitGroup
+	wait := tasks.New(t)
 	wait.Go(func() {
 		w.loop.Wait()
 		close(ended)

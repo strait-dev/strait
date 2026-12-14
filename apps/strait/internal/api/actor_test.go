@@ -369,7 +369,7 @@ func TestREST383_AKnownActorIsWrittenOnceAMinuteUnlessItChanges(t *testing.T) {
 	request("new@example.com")
 
 	require.Eventually(t, func() bool { return len(emails()) >= 2 }, 2*time.Second, 10*time.Millisecond)
-	srv.bgPool.StopAndWait()
+	require.NoError(t, srv.bgPool.Drain(t.Context()))
 	assert.ElementsMatch(t, []string{"old@example.com", "new@example.com"}, emails())
 }
 

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/telemetry"
 )
@@ -42,8 +44,8 @@ type poolBackpressureSampler struct {
 	lastWait  time.Duration
 	lastTotal int32
 
-	stop chan struct{}
-	loop conc.WaitGroup
+	// loops is nil until Start.
+	loops *tick.Scope
 }
 
 const (
@@ -69,26 +71,29 @@ func newPoolBackpressureSampler(ps PoolStatter, interval, threshold time.Duratio
 		poolStatter: ps,
 		interval:    interval,
 		threshold:   threshold,
-		stop:        make(chan struct{}),
 	}
 }
 
-// Start begins sampling. Must be called exactly once. The sampler runs until
-// Stop is invoked or the process exits.
-func (s *poolBackpressureSampler) Start() {
-	s.loop.Go(s.run)
+// Start begins sampling. Call it at most once, before Stop. The sampler runs until
+// Stop is called or ctx ends.
+func (s *poolBackpressureSampler) Start(ctx context.Context) {
+	s.loops = tick.Open(ctx, 1)
+	s.loops.Go("database-pool-sampler", func(ctx context.Context) (tick.None, error) {
+		s.run(ctx)
+		return tick.None{}, nil
+	})
 }
 
 // Stop halts the sampler and blocks until the goroutine has exited. Safe to
-// call multiple times.
+// call multiple times, and without a Start.
 func (s *poolBackpressureSampler) Stop() {
-	select {
-	case <-s.stop:
-		// Already stopped.
-	default:
-		close(s.stop)
+	if s.loops == nil {
+		return
 	}
-	s.loop.Wait()
+	s.loops.Cancel()
+	if err := s.loops.Close(context.Background()); err != nil {
+		slog.Error("database pool sampler failed", fieldError, err)
+	}
 }
 
 // Shedding returns true when the most recent sample window showed acquire-wait
@@ -98,7 +103,7 @@ func (s *poolBackpressureSampler) Shedding() bool {
 	return s.shedding.Load()
 }
 
-func (s *poolBackpressureSampler) run() {
+func (s *poolBackpressureSampler) run(ctx context.Context) {
 	// The first window runs from the baseline until the next tick. There is no
 	// delta before it ends, so requests are admitted.
 	baselined := s.runPass(s.readBaseline)
@@ -108,7 +113,7 @@ func (s *poolBackpressureSampler) run() {
 
 	for {
 		select {
-		case <-s.stop:
+		case <-ctx.Done():
 			return
 		case <-t.C:
 			if baselined {

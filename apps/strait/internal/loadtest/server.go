@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -15,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 )
 
 // TestServer provides HTTP endpoints that simulate real job targets.
@@ -29,7 +30,7 @@ type TestServer struct {
 	maxBodyBytes int64
 	stats        ServerStats
 	started      time.Time
-	wg           conc.WaitGroup
+	serving      *tick.Scope // nil before Start
 
 	// ledger counts deliveries per run ID while a chaos scenario runs. It is
 	// nil outside a scenario so long endurance runs do not grow a map without
@@ -132,18 +133,25 @@ func (ts *TestServer) Start() error {
 	actualAddr := ln.Addr().String()
 	ts.addr = actualAddr
 
-	ts.wg.Go(func() {
-		_ = ts.srv.Serve(ln)
+	ts.serving = tick.Open(context.Background(), 1)
+	ts.serving.Go("test server", func(context.Context) (tick.None, error) {
+		if err := ts.srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			return tick.None{}, fmt.Errorf("test server stopped: %w", err)
+		}
+		return tick.None{}, nil
 	})
 
 	return nil
 }
 
-// Close shuts down the test server.
+// Close shuts down the test server. It also returns the error of a server that stopped
+// before, because the runs it did not answer look like failures of Strait.
 func (ts *TestServer) Close() error {
 	err := ts.srv.Close()
-	ts.wg.Wait()
-	return err
+	if ts.serving == nil {
+		return err
+	}
+	return errors.Join(err, ts.serving.Close(context.Background()))
 }
 
 // Addr returns the server listen address.

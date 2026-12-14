@@ -12,13 +12,13 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -69,7 +69,7 @@ func TestIntegration_ResourceLimit_SerializesCreates(t *testing.T) {
 		require.NoError(t, create("env-a"))
 		require.NoError(t, create("env-b"))
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		var ok, refused atomic.Int64
 		for i := range 6 {
 			wg.Go(func() {

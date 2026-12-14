@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -53,15 +53,18 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	defer func() { _ = conn.Close() }()
 
-	ctx, cancel := context.WithCancel(ctx)
-	var loops conc.WaitGroup
-	defer loops.Wait()
-	defer cancel()
-	return c.serve(ctx, &serving{
-		worker: workerv1.NewWorkerServiceClient(conn), loops: &loops,
-		answers: make(chan *workerv1.WorkerMessage), running: make(map[string]*workerv1.TaskAssignment),
-		stops: make(map[string]context.CancelFunc), stop: c.session.Stop,
+	_, err = tick.Run(ctx, tick.NoLimit, func(ctx context.Context, loops *tick.Group) (tick.None, error) {
+		// The readers and the calls end with the session. This cancel is not the one of the group, which
+		// would report a call that had not started yet as cut.
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		return tick.None{}, c.serve(ctx, &serving{
+			worker: workerv1.NewWorkerServiceClient(conn), loops: loops,
+			answers: make(chan *workerv1.WorkerMessage), running: make(map[string]*workerv1.TaskAssignment),
+			stops: make(map[string]context.CancelFunc), stop: c.session.Stop,
+		})
 	})
+	return err
 }
 
 // connection is one stream and what its reader hands on.
@@ -78,7 +81,7 @@ type serving struct {
 	connection
 
 	worker workerv1.WorkerServiceClient
-	loops  *conc.WaitGroup
+	loops  *tick.Group
 
 	// former is the stream before this one until the server has answered on this one.
 	former *connection
@@ -114,17 +117,17 @@ func (c *Client) connect(ctx context.Context, s *serving) error {
 	s.connection = connection{stream: stream, inbound: make(chan *workerv1.ServerMessage), ended: make(chan error, 1), leave: leave}
 	s.connected, s.tokens = false, protocol.TokenKeeper{}
 	opened := s.connection
-	s.loops.Go(func() {
+	s.loops.Go("conformance reader", func(context.Context) (tick.None, error) {
 		for {
 			msg, err := opened.stream.Recv()
 			if err != nil {
 				opened.ended <- err
-				return
+				return tick.None{}, nil //nolint:nilerr // The end of the stream belongs to serve, and is no failure of the reader.
 			}
 			select {
 			case opened.inbound <- msg:
 			case <-ctx.Done():
-				return
+				return tick.None{}, nil
 			}
 		}
 	})
@@ -244,11 +247,12 @@ func (c *Client) receive(ctx context.Context, s *serving, msg *workerv1.ServerMe
 	}
 	called, stop := context.WithCancel(ctx)
 	s.running[task.GetAssignmentId()], s.stops[task.GetAssignmentId()] = task, stop
-	s.loops.Go(func() {
+	s.loops.Go("conformance call", func(context.Context) (tick.None, error) {
 		select {
 		case s.answers <- c.call(called, task):
 		case <-ctx.Done():
 		}
+		return tick.None{}, nil
 	})
 	return nil
 }

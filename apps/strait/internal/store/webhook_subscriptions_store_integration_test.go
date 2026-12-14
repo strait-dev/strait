@@ -10,12 +10,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestCreateWebhookSubscription(t *testing.T) {
@@ -68,7 +68,7 @@ func TestCreateWebhookSubscription(t *testing.T) {
 }
 
 func TestCreateWebhookSubscriptionWithOrgLimit_ConcurrentCreatesCannotExceedLimit(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	q := mustStore(t)

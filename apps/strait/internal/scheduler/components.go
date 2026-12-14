@@ -23,7 +23,7 @@ func (s *Scheduler) trackComponents(ctx context.Context, components []schedulerC
 		if !component.valid() {
 			continue
 		}
-		s.tracker.track(ctx, &s.wg, component.name, component.run)
+		s.tracker.track(ctx, component.name, component.run)
 	}
 }
 

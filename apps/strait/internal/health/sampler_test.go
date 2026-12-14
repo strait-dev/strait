@@ -47,7 +47,7 @@ func TestREST166_AProbeReadsTheSampledVerdict(t *testing.T) {
 		var calls atomic.Int64
 		var failing atomic.Bool
 		sampler := NewSampler(countingRegistry(&calls, &failing), SamplerConfig{Interval: 10 * time.Millisecond})
-		sampler.Start()
+		sampler.Start(t.Context())
 		t.Cleanup(sampler.Stop)
 		require.Equal(t, StatusUp, sampler.Verdict(t.Context()).Status)
 

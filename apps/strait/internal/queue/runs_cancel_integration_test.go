@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // backoffRun enqueues a run, claims it, and moves it back to queued with a retry
@@ -71,7 +71,7 @@ func TestRunsExpireRacesClaim(t *testing.T) {
 			start := make(chan struct{})
 			var claimed []domain.JobRun
 			var claimErr, expireErr error
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() {
 				<-start
 				claimed, claimErr = set.q.DequeueN(set.ctx, 1)

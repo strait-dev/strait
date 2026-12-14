@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 var logDrainTestScope = store.NewSystemScope("log-drain-test")
@@ -196,7 +196,7 @@ func TestLogDrainCursor(t *testing.T) {
 		f.feedRun(t, ctx, 1)
 
 		results := make([][]domain.LogDrainClaim, 8)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for node := range results {
 			wg.Go(func() {
 				claims, err := f.q.ClaimLogDrains(ctx, logDrainTestScope, 10, 10, time.Minute)
@@ -290,7 +290,7 @@ func TestLogDrainCursor(t *testing.T) {
 		}))
 
 		var (
-			wg      conc.WaitGroup
+			wg      = tasks.New(t)
 			claimed []domain.LogDrainClaim
 		)
 		wg.Go(func() {
@@ -349,7 +349,7 @@ func TestLogDrainCursor(t *testing.T) {
 		}))
 
 		// The sweep reads the cursor before the feed commits and writes after it.
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() {
 			_, err := f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
 			assert.NoError(t, err)

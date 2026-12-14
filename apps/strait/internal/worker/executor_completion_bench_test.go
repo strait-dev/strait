@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/worker"
 )
 
@@ -78,7 +78,7 @@ func benchmarkComplete(b *testing.B, concurrency int) {
 	counter.Reset()
 	b.ReportAllocs()
 	b.ResetTimer()
-	var wg conc.WaitGroup
+	wg := tasks.New(b)
 	for range concurrency {
 		wg.Go(func() {
 			for i := int(next.Add(1)) - 1; i < len(runs); i = int(next.Add(1)) - 1 {

@@ -111,7 +111,7 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 
 			require.NoError(t, complete(exec, context.Background(), run, job))
 			exec.recordTerminalRunCost(context.Background(), job, run)
-			exec.costRecordWG.Wait()
+			require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 			if settled {
 				assert.Empty(t, rec.snapshot(), "the cost is written")

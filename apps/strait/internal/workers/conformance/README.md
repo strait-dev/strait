@@ -62,6 +62,7 @@ needs nothing more from the worker. If its context does not end, `Handle` return
 - A message is compared before it is passed on, so nothing it causes is seen before it.
 - The runner uses only the gRPC address and the REST API. It does not import the server, so a change inside the
   gateway or the engine cannot break it without breaking a worker.
+- A panic in the worker or in `Handle` is the error of the session, with its stack.
 - The status that ends a stream the worker has closed is not compared.
 - A new protocol version needs a directory here before the suite passes. Copy the sessions of the version
   before it and change what the version changed.

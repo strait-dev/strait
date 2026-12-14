@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestStopAuditAsyncDrain_ConcurrentAccess spins up the drainer, emits events
@@ -35,7 +35,7 @@ func TestStopAuditAsyncDrain_ConcurrentAccess(t *testing.T) {
 
 	const goroutines = 10
 	const eventsPerGoroutine = 20
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range goroutines {
 		wg.Go(func() {
 			for range eventsPerGoroutine {

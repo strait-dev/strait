@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
 
 	"strait/internal/redisadapter"
@@ -135,6 +136,13 @@ type RedisOption func(*redisOptions)
 
 type redisOptions struct {
 	healthInterval time.Duration
+	taskHook       *tick.Hook
+}
+
+// WithTaskHook reports the failures of the subscription loops to hook. Without it they
+// are only logged.
+func WithTaskHook(hook *tick.Hook) RedisOption {
+	return func(o *redisOptions) { o.taskHook = hook }
 }
 
 // WithHealthInterval sets how long a subscription connection may be quiet
@@ -150,7 +158,7 @@ func NewRedisPublisher(client *redis.Client, opts ...RedisOption) *RedisPublishe
 	for _, opt := range opts {
 		opt(&o)
 	}
-	return &RedisPublisher{client: client, mux: newMux(client, o.healthInterval)}
+	return &RedisPublisher{client: client, mux: newMux(client, o)}
 }
 
 func (r *RedisPublisher) Publish(ctx context.Context, channel string, data []byte) error {

@@ -4,16 +4,18 @@ package queue_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/store"
 	"strait/internal/testutil"
 )
 
@@ -336,50 +338,43 @@ func TestRunsParkedUnderConcurrentConsumers(t *testing.T) {
 		set.enqueue(t, "")
 	}
 
-	type outcome struct{ ids []string }
 	ctx, cancel := context.WithTimeout(set.ctx, 45*time.Second)
 	defer cancel()
 	finished := make(chan string, runs)
-	workers := pool.NewWithResults[outcome]().WithContext(ctx).WithCancelOnError()
 	// The consumers are one queue, as the pollers of a process are, so an event
 	// acked by one is gone for all and only a release brings a parked run back.
 	q := queueOn(t, testDB.Pool)
-	for range consumers {
-		workers.Go(func(ctx context.Context) (outcome, error) {
-			var got outcome
-			for len(finished) < runs {
-				claimed, err := q.DequeueN(ctx, 2)
-				if err != nil {
-					return got, err
-				}
-				var active int
-				if err := testDB.Pool.QueryRow(ctx,
-					`SELECT count(*) FROM run_slots WHERE definition_id = $1`, set.job.ID).Scan(&active); err != nil {
-					return got, err
-				}
-				assert.LessOrEqual(t, active, limit, "RUNS-187")
-				for _, run := range claimed {
-					if err := set.st.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
-						map[string]any{"finished_at": time.Now()}); err != nil {
-						return got, err
-					}
-					got.ids = append(got.ids, run.ID)
-					finished <- run.ID
-				}
-				if len(claimed) == 0 {
-					time.Sleep(5 * time.Millisecond)
-				}
+	claimedBy := make([][]string, consumers)
+	err := tick.ForEachIndex(ctx, consumers, "consumer", consumers, func(ctx context.Context, i int) error {
+		for len(finished) < runs {
+			claimed, err := q.DequeueN(ctx, 2)
+			if err != nil {
+				return err
 			}
-			return got, nil
-		})
-	}
-	results, err := workers.Wait()
+			var active int
+			if err := testDB.Pool.QueryRow(ctx,
+				`SELECT count(*) FROM run_slots WHERE definition_id = $1`, set.job.ID).Scan(&active); err != nil {
+				return err
+			}
+			assert.LessOrEqual(t, active, limit, "RUNS-187")
+			for _, run := range claimed {
+				if err := set.st.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
+					map[string]any{"finished_at": time.Now()}); err != nil {
+					return err
+				}
+				claimedBy[i] = append(claimedBy[i], run.ID)
+				finished <- run.ID
+			}
+			if len(claimed) == 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		return nil
+	})
 	require.NoError(t, err, "RUNS-187")
 	seen := map[string]int{}
-	for _, result := range results {
-		for _, id := range result.ids {
-			seen[id]++
-		}
+	for _, id := range slices.Concat(claimedBy...) {
+		seen[id]++
 	}
 	assert.Len(t, seen, runs, "RUNS-185 every run is released and claimed")
 	for id, times := range seen {
@@ -402,25 +397,23 @@ func TestRunsParkedBulkCancelWhileClaiming(t *testing.T) {
 			ids = append(ids, set.enqueue(t, ""))
 		}
 		require.NoError(t, set.q.ForceTick(set.ctx, "http"))
-		both := pool.New().WithContext(set.ctx)
-		both.Go(func(ctx context.Context) error {
-			claimed, err := set.q.DequeueN(ctx, 12)
-			if err != nil {
-				return err
-			}
-			for _, run := range claimed {
-				// The run may already be canceled.
-				_ = set.st.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
-					map[string]any{"finished_at": time.Now()})
-			}
-			return nil
+		_, err := tick.RunAll(set.ctx, 2, func(_ context.Context, g *tick.Group) (tick.None, error) {
+			g.Go("consumer", func(ctx context.Context) (tick.None, error) {
+				claimed, err := set.q.DequeueN(ctx, 12)
+				for _, run := range claimed {
+					// The run may already be canceled.
+					_ = set.st.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
+						map[string]any{"finished_at": time.Now()})
+				}
+				return tick.None{}, err
+			})
+			g.Go("cancel", func(ctx context.Context) ([]store.BulkCancelResult, error) {
+				return set.st.BulkCancelRuns(ctx, ids, time.Now(), "test")
+			})
+			return tick.None{}, nil
 		})
-		both.Go(func(ctx context.Context) error {
-			_, err := set.st.BulkCancelRuns(ctx, ids, time.Now(), "test")
-			return err
-		})
-		require.NoError(t, both.Wait(), "RUNS-187 round %d", round)
-		_, err := set.st.BulkCancelRuns(set.ctx, ids, time.Now(), "test")
+		require.NoError(t, err, "RUNS-187 round %d", round)
+		_, err = set.st.BulkCancelRuns(set.ctx, ids, time.Now(), "test")
 		require.NoError(t, err)
 	}
 	assert.Zero(t, set.active(t), "RUNS-187")

@@ -8,7 +8,7 @@ import (
 	"net"
 	"sync"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 )
 
 type mode int
@@ -28,7 +28,7 @@ type Proxy struct {
 	mode  mode
 	conns map[*link]struct{}
 
-	wg conc.WaitGroup
+	loops *tick.Scope
 }
 
 type link struct {
@@ -45,8 +45,8 @@ func New(target string) (*Proxy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("netfault listen: %w", err)
 	}
-	p := &Proxy{listener: listener, target: target, conns: map[*link]struct{}{}}
-	p.wg.Go(p.accept)
+	p := &Proxy{listener: listener, target: target, conns: map[*link]struct{}{}, loops: tick.Open(context.Background(), tick.NoLimit)}
+	p.start("netfault-accept", p.accept)
 	return p, nil
 }
 
@@ -83,11 +83,20 @@ func (p *Proxy) Heal() {
 	}
 }
 
-// Close stops the proxy and waits for its goroutines.
+// Close stops the proxy and waits for its goroutines. It raises the panic of one.
 func (p *Proxy) Close() {
 	_ = p.listener.Close()
 	p.Refuse()
-	p.wg.Wait()
+	if err := p.loops.Close(context.Background()); err != nil {
+		panic(err)
+	}
+}
+
+func (p *Proxy) start(name string, f func()) {
+	p.loops.Go(name, func(context.Context) (tick.None, error) {
+		f()
+		return tick.None{}, nil
+	})
 }
 
 func (p *Proxy) accept() {
@@ -110,8 +119,8 @@ func (p *Proxy) accept() {
 			continue
 		}
 		p.mu.Unlock()
-		p.wg.Go(func() { p.pipe(l, l.client, l.server) })
-		p.wg.Go(func() { p.pipe(l, l.server, l.client) })
+		p.start("netfault-pipe", func() { p.pipe(l, l.client, l.server) })
+		p.start("netfault-pipe", func() { p.pipe(l, l.server, l.client) })
 	}
 }
 

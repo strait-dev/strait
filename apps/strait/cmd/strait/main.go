@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/leonardomso/tick"
 	"github.com/lmittmann/tint"
 	"github.com/redis/go-redis/v9"
 	otelattr "go.opentelemetry.io/otel/attribute"
@@ -137,6 +138,12 @@ func runServe(ctx context.Context, modeOverride string) error {
 		}
 	}()
 
+	taskHook, err := telemetry.TaskHook()
+	if err != nil {
+		return fmt.Errorf("init task hook: %w", err)
+	}
+	ctx = tick.WithHook(ctx, taskHook)
+
 	profilingShutdown, err := telemetry.InitProfiling(telemetry.ProfilingConfig{
 		Endpoint:    cfg.PyroscopeEndpoint,
 		AuthToken:   cfg.PyroscopeAuthToken,
@@ -261,7 +268,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		DefaultRefillPerSec: cfg.BackpressureDefaultRefillPerSec,
 		LocalLeaseSize:      cfg.BackpressureLocalLeaseSize,
 	}, cfg.BackpressureEnabled)
-	pub, rdb, err := connectRedis(ctx, cfg)
+	pub, rdb, err := connectRedis(ctx, cfg, taskHook)
 	if err != nil {
 		return err
 	}
@@ -364,6 +371,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		cacheBus:           cacheBus,
 		metricsHandler:     metricsHandler,
 		metrics:            metrics,
+		taskHook:           taskHook,
 		stepCallback:       apiWorkflows.callback,
 		workflowEngine:     apiWorkflows.engine,
 		healthRegistry:     healthReg,
@@ -419,6 +427,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		analytics:      chExporter,
 		metrics:        metrics,
 		metricsHandler: metricsHandler,
+		taskHook:       taskHook,
 		health:         healthReg,
 		httpAPI:        apiDeps,
 		runtime:        workerDeps,

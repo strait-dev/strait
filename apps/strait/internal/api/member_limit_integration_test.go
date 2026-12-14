@@ -12,7 +12,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -20,6 +19,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -80,7 +80,7 @@ func TestIntegration_MemberLimit_SerializesAssignments(t *testing.T) {
 	})
 
 	t.Run("PROJ-042 two assignments at limit minus one: exactly one succeeds", func(t *testing.T) {
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		var ok, refused atomic.Int64
 		for i := range 6 {
 			wg.Go(func() {

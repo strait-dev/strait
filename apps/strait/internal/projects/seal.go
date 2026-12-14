@@ -11,12 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	mathrand "math/rand/v2"
 	"sync"
 	"time"
 
-	"github.com/failsafe-go/failsafe-go"
-	"github.com/failsafe-go/failsafe-go/retrypolicy"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/guard"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -268,25 +269,21 @@ func (s *Sealer) unwrapAll(ctx context.Context, scope Scope, wrapped []crypto.Wr
 	}
 
 	keys := make([]crypto.Secret, len(wrapped))
-	calls := pool.New().
-		WithContext(ctx).
-		WithMaxGoroutines(maxConcurrentUnwraps).
-		WithCancelOnError().
-		WithFirstError()
-	for i := range wrapped {
-		calls.Go(func(ctx context.Context) error {
-			key, err := callKeyStore(ctx, s, func(ctx context.Context) (crypto.Secret, error) {
-				return s.keys.UnwrapDataKey(ctx, scope, wrapped[i])
-			})
-			if err != nil {
-				return &crypto.BatchError{Index: i, Err: err}
-			}
-			keys[i] = key
-			return nil
+	err := tick.ForEachIndex(ctx, maxConcurrentUnwraps, "unwrap data key", len(wrapped), func(ctx context.Context, i int) error {
+		key, err := callKeyStore(ctx, s, func(ctx context.Context) (crypto.Secret, error) {
+			return s.keys.UnwrapDataKey(ctx, scope, wrapped[i])
 		})
-	}
-	if err := calls.Wait(); err != nil {
+		if err != nil {
+			return &crypto.BatchError{Index: i, Err: err}
+		}
+		keys[i] = key
+		return nil
+	})
+	if err != nil {
 		destroyKeys(keys)
+		if panicked, ok := errors.AsType[*tick.PanicError](err); ok {
+			panic(panicked) // the caller recovers the panic of a key store, not this package
+		}
 		return nil, err
 	}
 	return keys, nil
@@ -353,25 +350,38 @@ func (s *Sealer) alertKeyVersionUnavailable(ctx context.Context, scope Scope, se
 }
 
 // callKeyStore runs one key store operation with a deadline per attempt and
-// backoff for failures that can pass.
+// backoff for failures that can pass. It returns the error of the last attempt,
+// or the end of ctx if that came while it waited for the next one.
 func callKeyStore[T any](ctx context.Context, s *Sealer, op func(context.Context) (T, error)) (T, error) {
-	policy := retrypolicy.NewBuilder[T]().
-		HandleIf(func(_ T, err error) bool {
+	var last error
+	val, err := guard.Retry(guard.RetryPolicy{
+		Attempts: max(s.attempts, 1),
+		Backoff:  tick.Backoff{Min: time.Millisecond}, // required, but keyRetryDelay gives every wait
+		Delay:    func(attempt int, _ error) time.Duration { return s.keyRetryDelay(attempt) },
+		RetryIf: func(err error) bool {
 			return errors.Is(err, crypto.ErrKeyStoreThrottled) || errors.Is(err, crypto.ErrKeyStoreUnavailable)
-		}).
-		WithMaxAttempts(s.attempts).
-		WithBackoff(s.backoff, s.backoffMax).
-		WithJitterFactor(keyBackoffJitter).
-		ReturnLastFailure().
-		Build()
+		},
+	}, guard.Timeout(s.callTimeout, func(ctx context.Context) (T, error) {
+		val, err := op(ctx)
+		last = err
+		return val, err
+	}))(ctx)
+	switch {
+	case err == nil:
+		return val, nil
+	case ctx.Err() != nil:
+		return val, ctx.Err()
+	default:
+		return val, last
+	}
+}
 
-	return failsafe.With[T](policy).
-		WithContext(ctx).
-		GetWithExecution(func(exec failsafe.Execution[T]) (T, error) { //nolint:contextcheck // failsafe passes its own execution context
-			attemptCtx, cancel := context.WithTimeout(exec.Context(), s.callTimeout)
-			defer cancel()
-			return op(attemptCtx)
-		})
+// keyRetryDelay is the wait after attempt calls. It doubles up to the maximum,
+// and the jitter around that keeps many callers from coming back together.
+func (s *Sealer) keyRetryDelay(attempt int) time.Duration {
+	base := min(float64(s.backoff)*math.Pow(2, float64(attempt-1)), float64(s.backoffMax))
+	spread := 1 + (2*mathrand.Float64()-1)*keyBackoffJitter //nolint:gosec // jitter, not a secret
+	return time.Duration(base * spread)
 }
 
 func dataCipher(dataKey crypto.Secret) (cipher.AEAD, error) {

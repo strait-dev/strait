@@ -10,7 +10,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -208,6 +207,8 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// goroutine cannot evict a live replacement that registered under the
 	// same WorkerID after a reconnect race.
 	myToken := registered.worker.regToken
+	loops := newStreamLoops(ctx)
+	defer loops.release(ctx)
 	var streamEndErr error
 	defer func() {
 		recordWorkerStreamsOpen(context.Background(), reg.GetQueues(), -1)
@@ -216,7 +217,11 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	}()
 
 	handlerGate := &streamHandlerGate{}
+	// After a panic, a result read once the loops are released would have no goroutine to store
+	// it and would keep its slot for good. So the gate closes first on every path.
+	defer handlerGate.closeAndWait()
 	firstErr := s.runWorkerStreamLoops(workerStreamLoopConfig{
+		loops:                       loops,
 		handlerGate:                 handlerGate,
 		ctx:                         ctx,
 		stream:                      stream,
@@ -446,10 +451,12 @@ func recvWorkerRegistrationMessage(
 		err error
 	}
 	recvCh := make(chan recvResult, 1)
-	var recvWG conc.WaitGroup
 	// A Recv still blocked when this returns is ended by the return of the
 	// handler, so only one that delivered is waited for.
-	goStreamLoop(&recvWG, "registration receive", func(err error) { recvCh <- recvResult{err: err} }, func() {
+	loops := newStreamLoops(ctx)
+	defer loops.release(ctx)
+	receiving := &streamListeners{loops: loops}
+	goStreamLoop(receiving, loopRegistration, func(err error) { recvCh <- recvResult{err: err} }, func() {
 		msg, err := stream.Recv()
 		recvCh <- recvResult{msg: msg, err: err}
 	})
@@ -457,7 +464,7 @@ func recvWorkerRegistrationMessage(
 	for {
 		select {
 		case res := <-recvCh:
-			recvWG.Wait()
+			receiving.wait()
 			return res.msg, res.err
 		case _, ok := <-revokeCh:
 			if !ok {

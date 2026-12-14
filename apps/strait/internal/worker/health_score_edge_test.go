@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // Store error injection tests.
@@ -336,7 +336,7 @@ func TestHealthScorer_ConcurrentMultiEndpoint(t *testing.T) {
 	hs := NewHealthScorer(store)
 	ctx := context.Background()
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	endpoints := []string{"https://a.com", "https://b.com", "https://c.com", "https://d.com"}
 
 	for _, ep := range endpoints {

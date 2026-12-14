@@ -79,9 +79,9 @@ func TestDUR395_AStoppedSIEMDrainLeavesNoGoroutine(t *testing.T) {
 	for _, id := range []string{"ev-1", "ev-2", "ev-3"} {
 		drain.ch <- domain.AuditEvent{ID: id}
 	}
-	drain.done = make(chan struct{})
 	drain.shutdownCh = make(chan struct{})
-	drain.loop.Go(func() { drain.run(ctx) })
+	// The loop itself must start, with the context that has ended handed to run.
+	drain.openLoop(t.Context(), func(context.Context) { drain.run(ctx) })
 
 	drain.Stop(t.Context())
 

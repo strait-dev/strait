@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/testutil"
 )
@@ -98,18 +98,17 @@ func (ts *TenantSimulator) Run(ctx context.Context) (*TenantSimulatorResult, err
 	ctx, cancel := context.WithTimeout(ctx, ts.config.Duration)
 	defer cancel()
 
-	var wg conc.WaitGroup
-	var triggerWG conc.WaitGroup
 	triggerSlots := make(chan struct{}, max(len(ts.config.Tenants)*100, 1))
 
-	for _, tenant := range ts.config.Tenants {
-		wg.Go(func() {
-			ts.simulateTenant(ctx, tenant, &triggerWG, triggerSlots)
-		})
+	err := runLoad(ctx, func(ctx context.Context, g *tick.Group) error {
+		for _, tenant := range ts.config.Tenants {
+			g.Go("tenant", task(func() { ts.simulateTenant(ctx, tenant, g, triggerSlots) }))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("simulate tenants: %w", err)
 	}
-
-	wg.Wait()
-	triggerWG.Wait()
 
 	return ts.buildResult(), nil
 }
@@ -128,7 +127,7 @@ func (ts *TenantSimulator) TotalRuns() int64 {
 func (ts *TenantSimulator) simulateTenant(
 	ctx context.Context,
 	tenant TenantProfile,
-	triggerWG *conc.WaitGroup,
+	triggers *tick.Group,
 	triggerSlots chan struct{},
 ) {
 	stats := &tenantStats{}
@@ -177,7 +176,7 @@ func (ts *TenantSimulator) simulateTenant(
 
 		// Trigger in background to preserve the timing loop while still
 		// tracking in-flight work for an accurate final result.
-		triggerWG.Go(func() {
+		triggers.Go("trigger", task(func() {
 			defer func() { <-triggerSlots }()
 			if err := ts.triggerFn(ctx, tenant, jobType); err != nil {
 				ts.totalErrs.Add(1)
@@ -186,7 +185,7 @@ func (ts *TenantSimulator) simulateTenant(
 			}
 			ts.totalRuns.Add(1)
 			stats.runs.Add(1)
-		})
+		}))
 	}
 }
 

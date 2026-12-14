@@ -55,7 +55,8 @@ partitions and their retention, and the shape of the rows the sinks write.
 
 ## Edges
 
-Imports `store`, `domain`, `deadletter`, `pubsub` (the message type) and `clickhouse` (the analytics row).
+Imports `store`, `domain`, `deadletter`, `pubsub` (the message type), `clickhouse` (the analytics row)
+and `telemetry`.
 Imported by `api`, `runs`, `cmd/strait` and the crash harness.
 
 ## Data
@@ -168,6 +169,8 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
   every 5 s and stops within 10 s, and the server frees the lock within 20 s. The fence keeps it from
   writing if it runs again, and the database ends a pass it left open after
   `DB_IDLE_IN_TRANSACTION_TIMEOUT`.
+- **A pass of the backlog monitor or of the analytics export panics.** It is logged and the next pass
+  runs. A panic of the publishing loop reaches the caller of `Run`, after both have stopped.
 - **A write in a pass fails.** The pass rolls back the savepoint and writes the events one at a time,
   each under its own savepoint, so one that cannot be written holds back its own aggregate only. That
   costs a few round trips per event. Live updates of the failed try were already published, so they go

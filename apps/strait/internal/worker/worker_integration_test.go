@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -24,6 +23,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/worker"
 )
 
@@ -732,7 +732,7 @@ func TestFailedJobHandling(t *testing.T) {
 // TestWorkerGracefulShutdown verifies that in-flight jobs complete before
 // the executor finishes shutting down.
 func TestWorkerGracefulShutdown(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := mustEnv(t)

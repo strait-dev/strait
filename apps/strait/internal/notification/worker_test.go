@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // stubNotificationStore implements store.NotificationStore with no-ops.
@@ -76,7 +76,7 @@ func TestWorker_StopIsIdempotent(t *testing.T) {
 	w := NewWorker(&stubNotificationStore{}, &http.Client{}, httputil.Strict())
 	w.Start(t.Context())
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 10 {
 		wg.Go(func() {
 			w.Stop()
@@ -121,7 +121,7 @@ func (s *panicNotificationStore) ClaimPendingNotificationDeliveries(_ context.Co
 }
 
 func TestWorker_PanicRecovery(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	st := &panicNotificationStore{called: make(chan struct{})}
@@ -151,7 +151,7 @@ func TestWorker_PanicRecovery(t *testing.T) {
 }
 
 func TestWorker_StopAfterContextCancel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	w := NewWorker(&stubNotificationStore{}, &http.Client{}, httputil.Strict())

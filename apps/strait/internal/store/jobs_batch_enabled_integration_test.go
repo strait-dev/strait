@@ -7,12 +7,12 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Batches that share jobs take their row locks in one order, so none of them is
@@ -59,7 +59,7 @@ func TestBatchUpdateJobsEnabled_ConcurrentOverlappingBatches(t *testing.T) {
 
 	t.Run("REST-440 concurrent batches of overlapping jobs never deadlock", func(t *testing.T) {
 		for _, enabled := range []bool{false, true} {
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for writer := range writers {
 				wg.Go(func() {
 					want := batch(writer)

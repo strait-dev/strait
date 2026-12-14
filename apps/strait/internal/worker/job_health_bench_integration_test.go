@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	"strait/internal/worker"
 )
 
@@ -96,7 +96,7 @@ func BenchmarkJobHealthAtCacheBoundary(b *testing.B) {
 	})
 
 	dispatchAll := func(latencies []time.Duration) {
-		p := pool.New().WithMaxGoroutines(concurrency)
+		p := tasks.Limit(b, concurrency)
 		for i, id := range jobIDs {
 			p.Go(func() {
 				start := time.Now()

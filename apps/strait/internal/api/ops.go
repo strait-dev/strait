@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
 
 	"strait/internal/config"
@@ -21,6 +22,8 @@ type OpsHandlerDeps struct {
 	MetricsHandler http.Handler
 	RedisClient    *redis.Client
 	Version        string
+	// TaskHook is the one of ServerDeps.
+	TaskHook *tick.Hook
 }
 
 // The states of an ops handler, in the only order they follow.
@@ -49,9 +52,10 @@ func NewOpsHandler(deps OpsHandlerDeps) *OpsHandler {
 		trustedProxies: parseTrustedProxies(deps.Config.TrustedProxies),
 		version:        deps.Version,
 		startedAt:      time.Now(),
+		taskHook:       deps.TaskHook,
 	}
 	if deps.HealthRegistry != nil {
-		s.healthSampler = startHealthSampler(deps.HealthRegistry, deps.Config)
+		s.healthSampler = startHealthSampler(s.taskContext(), deps.HealthRegistry, deps.Config)
 	}
 	h := &OpsHandler{router: chi.NewRouter(), server: s}
 

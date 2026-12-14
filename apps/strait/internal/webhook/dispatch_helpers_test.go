@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	concpool "github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/domain"
 )
@@ -27,11 +27,14 @@ func (n *DeliveryWorker) processBatch(ctx context.Context) {
 }
 
 func (n *DeliveryWorker) processIndividual(ctx context.Context, deliveries []domain.WebhookDelivery) {
-	p := concpool.New().WithMaxGoroutines(n.concurrency)
-	for _, unit := range n.deliveryUnits(deliveries) {
-		p.Go(func() { n.send(ctx, unit) })
+	units := n.deliveryUnits(deliveries)
+	err := tick.ForEachIndex(context.WithoutCancel(ctx), tick.Limit(n.concurrency), "send", len(units), func(_ context.Context, i int) error {
+		n.send(ctx, units[i])
+		return nil
+	})
+	if err != nil {
+		panic(err)
 	}
-	p.Wait()
 }
 
 // claimRows applies a claim's bounds to due rows, as the store's claim does.

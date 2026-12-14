@@ -11,12 +11,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -255,7 +255,7 @@ func TestLiveWorkersSelect(t *testing.T) {
 		t.Parallel()
 		db := &fakeLiveWorkers{workers: []store.RoutableWorker{liveWorker("a", 1000, 0)}, hold: make(chan struct{})}
 		l := NewLiveWorkers(db, "engine")
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range 100 {
 			wg.Go(func() {
 				_, err := l.Select(ctx, testRoute, nil)
@@ -309,7 +309,7 @@ func TestLiveWorkersOfALargeFleet(t *testing.T) {
 			db, l := start(t, idleFleet())
 			const runs = 60
 			won := sync.Map{}
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for range runs {
 				wg.Go(func() {
 					choice, err := l.Select(t.Context(), testRoute, nil)
@@ -513,7 +513,7 @@ func TestLiveWorkersQueues(t *testing.T) {
 		t.Parallel()
 		l := NewLiveWorkers(&fakeLiveWorkers{workers: []store.RoutableWorker{liveWorker("a", 3, 0), liveWorker("b", 2, 0)}}, "engine")
 		var held sync.Map
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range 20 {
 			wg.Go(func() {
 				for range 50 {

@@ -8,9 +8,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/telemetry"
 )
 
 // Defaults of SamplerConfig.
@@ -43,8 +45,8 @@ type Sampler struct {
 	first     chan struct{}
 	firstOnce sync.Once
 
-	cancel context.CancelFunc
-	wg     conc.WaitGroup
+	// loops is nil until Start.
+	loops *tick.Scope
 }
 
 type sample struct {
@@ -77,12 +79,12 @@ func NewSampler(registry *Registry, cfg SamplerConfig) *Sampler {
 // Timeout bounds one pass, and so the longest a first verdict takes.
 func (s *Sampler) Timeout() time.Duration { return s.timeout }
 
-// Start samples now and then every interval until Stop. Call it once.
-func (s *Sampler) Start() {
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
+// Start samples now and then every interval, until Stop or the end of ctx. Call it
+// once. A pass that panics gives no verdict, and the next one runs.
+func (s *Sampler) Start(ctx context.Context) {
+	s.loops = tick.Open(ctx, 1)
 	registration := s.observeAge()
-	s.wg.Go(func() {
+	s.loops.Go("health-sampler", func(ctx context.Context) (tick.None, error) {
 		defer func() {
 			if registration != nil {
 				_ = registration.Unregister()
@@ -91,23 +93,26 @@ func (s *Sampler) Start() {
 		ticker := time.NewTicker(s.interval)
 		defer ticker.Stop()
 		for {
-			s.Sample(ctx)
+			telemetry.RunRecovered("health sampler", func() { s.Sample(ctx) })
 			select {
 			case <-ctx.Done():
-				return
+				return tick.None{}, nil
 			case <-ticker.C:
 			}
 		}
 	})
 }
 
-// Stop ends the sampling that Start began and waits for it.
+// Stop ends the sampling that Start began and waits for it. Without a Start it does
+// nothing, and a second call is safe.
 func (s *Sampler) Stop() {
-	if s.cancel == nil {
+	if s.loops == nil {
 		return
 	}
-	s.cancel()
-	s.wg.Wait()
+	s.loops.Cancel()
+	if err := s.loops.Close(context.Background()); err != nil {
+		slog.Error("health sampler failed", "error", err)
+	}
 }
 
 // Sample runs the checks once and keeps the result.

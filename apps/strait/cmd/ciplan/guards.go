@@ -54,7 +54,7 @@ var sourceGuards = []guard{
 		"TestSpecsUseOneRunFSM", "TestSpecsWorkflowFSMsMatchDomain",
 	}},
 	{dir: "internal/events", tests: []string{"TestStrongCachePoliciesHaveOutboxInvalidation"}},
-	{dir: "internal/gostmtlint", tests: []string{"TestServerCodeHasNoGoStatement"}},
+	{dir: "internal/gostmtlint", tests: []string{"TestServerCodeHasNoGoStatement", "TestRepositoryHasNoRetiredImport"}},
 	{dir: "internal/logdrain", tests: []string{"TestAuditSIEMDrain_PayloadMatchesSchema"}},
 	{dir: "internal/migrationlint", tests: []string{
 		"TestLintPairs_AllRepoMigrationsArePaired_TOOL013", "TestLint_NewMigrationsPassClean_TOOL012_TOOL024",

@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +20,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 var (
@@ -151,7 +151,7 @@ func TestIntegration_CronTriggerEnqueuesRun(t *testing.T) {
 
 	cs := scheduler.NewCronScheduler(st, q, nil).WithAdvisoryLocker(st)
 	leadCtx, cancel := context.WithCancel(ctx)
-	var leader conc.WaitGroup
+	leader := tasks.New(t)
 	leader.Go(func() { cs.Run(leadCtx) })
 	defer func() {
 		cancel()

@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 	"strait/internal/workers"
 )
 
@@ -235,7 +235,7 @@ func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess_DISP007(t *testing.T) {
 }
 
 func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy_WRK091(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -290,7 +290,7 @@ func TestExecuteWorkerMode_TimesOutWorkerDispatchUsingExecutionPolicy_WRK091(t *
 }
 
 func TestExecuteWorkerMode_ParentCancellationRequeuesWithoutTimeout(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -346,7 +346,7 @@ func TestExecuteWorkerMode_ParentCancellationRequeuesWithoutTimeout(t *testing.T
 
 func TestExecuteWorkerMode_CanceledRunEndsTheCall(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 
 	dispatcher := &contextDeadlineWorkerDispatcher{started: make(chan struct{})}
@@ -642,7 +642,7 @@ func TestExecuteWorkerMode_CallNotSentKeepsTheAttempt_WRK251_RUNS276(t *testing.
 // duration of the remote task. Without this, long-running worker-mode runs
 // appear stale to the reaper and get crashed mid-execution.
 func TestExecuteWorkerMode_RegistersHeartbeatWhileDispatchInFlight(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

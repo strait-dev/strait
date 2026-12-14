@@ -59,7 +59,6 @@ func FuzzExporterEnqueue(f *testing.F) {
 			config: ExporterConfig{BatchSize: 2, FlushInterval: time.Hour, Enabled: true},
 			logger: logger,
 			stopCh: make(chan struct{}),
-			done:   make(chan struct{}),
 		}
 
 		// Enqueue a known record type.

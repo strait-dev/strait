@@ -51,6 +51,7 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
    refuse a database with missing queue triggers or a bad migration state.
 4. `modes.go` is one table of components, each with the modes that run it, in start order. `process.serve`
    starts those of the mode; `services.go`, `ticker.go`, `usage.go` and `ops_server.go` hold their `start*` functions.
+   Each service is a named task of one `serviceGroup` (`service_group.go`).
 5. `engine_workers.go` decides how a worker-mode run reaches a worker. An `engine` sends it through the
    database to the gateway that holds the worker's stream. An `all` process tries its own streams first. The
    file also holds the pass over late worker results. `gateway_workers.go` is the other side: it makes the gRPC
@@ -64,7 +65,8 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 7. Once every service has returned, the listener and the wakes of a gateway's task delivery end, the exporter
    flushes, the ops listener closes, and then the pools close. Open streams need each of them until their end.
 8. The process exits with code 0 after a signal, in every mode. A service that fails ends the others, and the
-   process exits with another code, also when the failure comes during the stop.
+   process exits with another code, also when the failure comes during the stop. The error names every service that
+   failed. A panic in a service is such a failure: it is logged at once with its stack, and the others drain.
 
 ## Invariants and gotchas
 
@@ -72,9 +74,14 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
   is unusable, or when the database holds a v1 migration table.
 - Shutdown order is load-bearing: the exporter's `Stop` must run before pools close, and in-flight runs
   must finish or be handed back before the executor stops (`shutdown_wiring_test.go`,
-  `api_shutdown_test.go`, `modes_test.go`). Do not reorder defers without those tests.
-- A service that returns the error of its canceled context did not fail (`failuresOf`), unless nothing told the
+  `api_shutdown_test.go`, `modes_test.go`, `service_group_test.go`). Do not reorder defers without those tests.
+- A service that returns the error of its canceled context did not fail (`runService`), unless nothing told the
   process to stop.
+- Every service of a component starts, also after a signal or a failure during the start. tick refuses a task
+  once its group is canceled, and a listener without the service that shuts it down would hang the stop, so
+  `runServices` gives the services a context of their own. Start services with `serviceGroup.Go`.
+- What the drain of a service still needs, such as the wakes of open streams, runs in a `loopGroup` and is stopped
+  after the services. Its loops do not depend on each other.
 - `/livez` answers during a drain, and stops only after every other service. An orchestrator that got no
   answer would kill the process with runs in flight.
 - An `api` or `gateway` process runs no loop that has one owner, and `all` is the union of the split modes.

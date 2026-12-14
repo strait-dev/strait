@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,11 +15,11 @@ import (
 	"time"
 
 	scalar "github.com/MarceloPetrucio/go-scalar-api-reference"
-	"github.com/alitto/pond/v2"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/pool"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 
@@ -236,7 +237,8 @@ type Server struct {
 	workflowRunStatusReadModel *straitcache.ReadModel[*domain.WorkflowRun]
 	oidcVerifier               *oidcVerifier
 	sessions                   *access.SessionVerifier
-	bgPool                     pond.Pool // bounded pool for fire-and-forget background tasks (API key touch, actor sync)
+	bgPool                     *pool.Pool // bounded pool for fire-and-forget background tasks (API key touch, actor sync)
+	taskHook                   *tick.Hook
 	runInTx                    func(ctx context.Context, fn func(s APIStore) error) error
 	rateLimiter                *ratelimit.RedisRateLimiter
 	authLimiter                *ratelimit.AuthLimiter
@@ -288,12 +290,11 @@ type Server struct {
 	auditAsyncStopOnce sync.Once
 	auditAsyncStopped  bool
 	// auditAsyncSenders counts the emitters handing an event to the committer.
-	// auditAsyncCloser closes the queue once they are done.
 	auditAsyncSenders sync.WaitGroup
-	auditAsyncCloser  conc.WaitGroup
-	// auditAsyncLoop holds the committer's goroutine. auditAsyncDone closes first,
-	// so a shutdown can wait for it with a limit.
-	auditAsyncLoop conc.WaitGroup
+	// auditAsyncTasks holds the committer and, at a shutdown, the task that closes the
+	// queue once the senders are done. It is never canceled: the committer ends with its
+	// queue. auditAsyncDone closes first, so a shutdown can wait for it with a limit.
+	auditAsyncTasks *tick.Scope
 	// auditAsyncWaiters maps a queued event to the channel closed once it is
 	// written, for the emitters that wait under backpressure.
 	auditAsyncWaiters sync.Map
@@ -327,6 +328,7 @@ type ServerDeps struct {
 	Metrics          *telemetry.Metrics
 	TxPool           store.TxBeginner // Optional: enables transactional event trigger sends.
 	ActorSyncer      ActorSyncer
+	TaskHook         *tick.Hook  // Optional: gets the failures of background tasks. Without it they are only logged.
 	PoolStatter      PoolStatter // Optional: the API pool, enables DB pool backpressure middleware.
 	// TriggerPoolStatter and AnalyticsPoolStatter are the pools that triggers and
 	// analytics reads run on. Nil admits those requests with the API pool's.
@@ -423,7 +425,8 @@ func NewServer(deps ServerDeps) *Server {
 		workerJobBarrier:   newWorkerJobBarrier(workerJobBarrierTTL(deps.Config), deps.RedisClient),
 		oidcVerifier:       oidcVerifierOrDisabled(deps.Config),
 		sessions:           newSessionVerifier(deps.Config),
-		bgPool:             pond.NewPool(backgroundWorkers),
+		bgPool:             pool.New("api-background", pool.Policy{Workers: backgroundWorkers, Queue: math.MaxInt}),
+		taskHook:           deps.TaskHook,
 		rateLimiter:        ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
 		authLimiter:        ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
 		encryptor:          deps.Encryptor,
@@ -562,7 +565,9 @@ func (s *Server) Close() {
 		s.healthSampler.Stop()
 	}
 	if s.bgPool != nil {
-		s.bgPool.StopAndWait()
+		if err := s.bgPool.Drain(context.Background()); err != nil {
+			slog.Error("background tasks of the api did not end", fieldError, err)
+		}
 	}
 	s.oidcVerifier.close()
 	if s.sessions != nil {
@@ -575,11 +580,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
 }
 
-// runInBackground runs fn on the background pool, off the request path. The pool
-// puts a task's panic in the Task it returns, which nobody reads here, so the
-// panic is logged before it gets there.
+// taskContext is the context of what the server runs outside a request. It never
+// ends: Close stops the work in its order, after the requests that use it.
+func (s *Server) taskContext() context.Context {
+	return tick.WithHook(context.Background(), s.taskHook)
+}
+
+// runInBackground runs fn on the background pool, off the request path. It never
+// waits: the queue has no limit. After Close it drops fn, which no request needs.
+//
+//nolint:contextcheck,nolintlint // the task outlives the request that starts it.
 func (s *Server) runInBackground(task string, fn func()) {
-	s.bgPool.Submit(func() { telemetry.RunRecovered(task, fn) })
+	_, err := s.bgPool.TryGo(s.taskContext(), func(context.Context) (tick.None, error) {
+		telemetry.RunRecovered(task, fn)
+		return tick.None{}, nil
+	})
+	if err != nil {
+		slog.Warn("background task refused", "task", task, fieldError, err)
+	}
 }
 
 func (s *Server) initCaches(deps ServerDeps) {
@@ -686,22 +704,22 @@ func (s *Server) setAuditAsync(deps ServerDeps) {
 // startSamplers starts the pool backpressure and health samplers.
 func (s *Server) startSamplers(deps ServerDeps) {
 	if deps.PoolStatter != nil && !deps.Config.DBBackpressureDisabled {
-		s.dbGates = newPoolGates(deps)
+		s.dbGates = newPoolGates(s.taskContext(), deps)
 	}
 
 	if deps.HealthRegistry != nil {
-		s.healthSampler = startHealthSampler(deps.HealthRegistry, deps.Config)
+		s.healthSampler = startHealthSampler(s.taskContext(), deps.HealthRegistry, deps.Config)
 	}
 }
 
 // startHealthSampler starts the samples the health endpoints answer from. The
 // caller stops it.
-func startHealthSampler(registry *health.Registry, cfg *config.Config) *health.Sampler {
+func startHealthSampler(ctx context.Context, registry *health.Registry, cfg *config.Config) *health.Sampler {
 	sampler := health.NewSampler(registry, health.SamplerConfig{
 		Interval: cfg.HealthSampleInterval,
 		Timeout:  cfg.HealthCheckTimeout,
 	})
-	sampler.Start()
+	sampler.Start(ctx)
 	return sampler
 }
 

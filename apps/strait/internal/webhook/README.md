@@ -79,6 +79,8 @@ trigger's notify status when a delivery of a wait ends. It owns no table of the 
   calls back off for five seconds, so Redis never holds back deliveries.
 - A shutdown drains in-flight attempts up to the drain deadline, then cancels requests and waits
   `abortGrace`; an outcome already decided is written even then.
+- A request that panics stops the worker: `RunWorker` cancels the other requests and raises the panic
+  again. A batch too large to send together is sent one by one, and a panic there passes over none.
 - Do not log a payload or a secret; log the host through `extractDomain`.
 
 ## Testing

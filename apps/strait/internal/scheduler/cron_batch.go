@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -328,22 +327,21 @@ func (cs *CronScheduler) fireWorkflows(ctx context.Context, batch cronBatch) {
 	if len(batch.workflows) == 0 {
 		return
 	}
-	workers := pool.NewWithResults[store.ScheduleMove]().WithMaxGoroutines(cs.workers())
-	for i := range batch.workflows {
+	moves := make([]store.ScheduleMove, len(batch.workflows))
+	fanOut(ctx, cs.workers(), "fire workflow", len(batch.workflows), func(ctx context.Context, i int) {
 		scheduled := &batch.workflows[i]
-		workers.Go(func() store.ScheduleMove {
-			release, err := cs.takeFireSlot(ctx)
-			if err == nil {
-				defer release()
-				if cs.startCronWorkflowRun(ctx, scheduled.workflow, scheduled.fire, batch.now) {
-					return advancedSchedule(scheduled.schedule, scheduled.next)
-				}
+		release, err := cs.takeFireSlot(ctx)
+		if err == nil {
+			defer release()
+			if cs.startCronWorkflowRun(ctx, scheduled.workflow, scheduled.fire, batch.now) {
+				moves[i] = advancedSchedule(scheduled.schedule, scheduled.next)
+				return
 			}
-			cronMetrics.deferred.Add(ctx, 1)
-			return deferredSchedule(scheduled.schedule, batch.now, scheduled.next)
-		})
-	}
-	if err := cs.store.MoveSchedules(ctx, workers.Wait()); err != nil {
+		}
+		cronMetrics.deferred.Add(ctx, 1)
+		moves[i] = deferredSchedule(scheduled.schedule, batch.now, scheduled.next)
+	})
+	if err := cs.store.MoveSchedules(ctx, moves); err != nil {
 		slog.Warn("could not move workflow schedules; they stay due", "error", err)
 	}
 }

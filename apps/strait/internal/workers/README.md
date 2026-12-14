@@ -365,7 +365,12 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - A worker that closes its connection right after it sends an answer may lose the answer. It should wait for the
   gateway to end the stream, or for the stream's end after its own `CloseSend`.
 - A panic in a goroutine of a stream closes that stream with `Internal` (disconnect reason
-  `panic`), so no stream goes on without its revocation or expiry listener.
+  `panic`), so no stream goes on without its revocation or expiry listener. Other streams go on.
+- Each stream owns its goroutines through a `tick.Scope` of its own (`streamLoops`), and the server those of one
+  stop through `serverLoops`. Neither scope ends with the context of its loops, because tick starts nothing in a
+  scope that has ended: the receive loop stores an answer it reads after the end of its stream on a new goroutine,
+  and a shutdown may begin before the server has started. A loop gets the context that stops it from its caller.
+- `BenchmarkIdleWorkerStream` measures the goroutines and the memory of one idle stream. A gateway holds 10,000.
 - A node records liveness for all its streams in one batch per interval. The stored lease counts
   from the heartbeat, not from the batch ([specs/workerliveness](../../specs/workerliveness/README.md)).
 - A worker lifecycle audit event is committed before its stream counts as connected

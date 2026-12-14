@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc/iter"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -72,11 +71,12 @@ func (p *DebouncePoller) pollLocked(ctx context.Context) error {
 			return nil
 		}
 		projects := lo.PartitionBy(due, func(d domain.DebouncePending) string { return d.ProjectID })
-		mapper := iter.Mapper[[]domain.DebouncePending, store.HeldDebounces]{MaxGoroutines: debounceParallelProjects}
-		for _, putOff := range mapper.Map(projects, func(items *[]domain.DebouncePending) store.HeldDebounces {
-			return p.fireProject(ctx, *items)
-		}) {
-			held.Merge(putOff)
+		putOff := make([]store.HeldDebounces, len(projects))
+		fanOut(ctx, debounceParallelProjects, "fire debounced project", len(projects), func(ctx context.Context, i int) {
+			putOff[i] = p.fireProject(ctx, projects[i])
+		})
+		for _, h := range putOff {
+			held.Merge(h)
 		}
 		if len(due) < store.DueDebouncePage {
 			return nil

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,18 +43,17 @@ func TestTemplateDatabaseIsBuiltOnceAndSealed(t *testing.T) {
 	admin := sharedAdmin(ctx, t)
 
 	const clones = 6
-	setups := pool.NewWithResults[*TestDB]().WithContext(ctx)
-	for range clones {
-		setups.Go(func(ctx context.Context) (*TestDB, error) {
-			return SetupSharedTestDB(ctx, dir, "template-probe")
-		})
-	}
-	dbs, err := setups.Wait()
-	for _, db := range dbs {
+	dbs := make([]*TestDB, clones)
+	err := tick.ForEachIndex(ctx, clones, "setup", clones, func(ctx context.Context, i int) error {
+		db, err := SetupSharedTestDB(ctx, dir, "template-probe")
+		if err != nil {
+			return err
+		}
+		dbs[i] = db
 		t.Cleanup(func() { db.Cleanup(context.Background()) })
-	}
+		return nil
+	})
 	require.NoError(t, err)
-	require.Len(t, dbs, clones)
 
 	t.Run("TOOL-073 concurrent setups share one template and leave its lock free", func(t *testing.T) {
 		var locks, templates int

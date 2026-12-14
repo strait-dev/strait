@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // Cron parsing edge cases
@@ -677,7 +677,7 @@ func TestBatchFlusher_AdvisoryLockError(t *testing.T) {
 }
 
 func TestBatchFlusher_RunStopsOnCancel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

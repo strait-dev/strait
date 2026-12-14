@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Integration tests for RotateWebhookSecret, which was previously only
@@ -120,7 +120,7 @@ func TestRotateWebhookSecret_ConcurrentRotations_BothSucceedFinalStateConsistent
 	//   1. Both calls returned nil error.
 	//   2. Current secret is one of the two new values.
 	//   3. Previous secret is non-empty (one of the rotations staged it).
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errs := make([]error, 2)
 	secrets := []string{"secret-race-a", "secret-race-b"}
 	for i := range 2 {

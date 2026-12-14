@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestApprovalAndEventWaitSurviveACrash kills every process while an approval
@@ -75,7 +75,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		}, time.Minute, 100*time.Millisecond)
 
 		gate := stack.holdAt(ctx, t, AtApprovalDecision())
-		var approving conc.WaitGroup
+		approving := tasks.New(t)
 		// The call cannot be answered: the API dies while it commits.
 		approving.Go(func() { _ = s.ApproveStep(ctx, runID, StepApprove) })
 		killAll(t, gate)
@@ -102,7 +102,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 
 		gate := stack.holdAt(ctx, t, AtWaitCreation())
 		triggerCtx, stopTriggering := context.WithCancel(ctx)
-		var triggering conc.WaitGroup
+		triggering := tasks.New(t)
 		triggering.Go(func() { _, _ = s.TriggerPipeline(triggerCtx, pipelineID, uuid.NewString()) })
 		killAll(t, gate)
 		stopTriggering()
@@ -153,7 +153,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 
 		gate := stack.holdAt(ctx, t, AtWaitClosing("received"))
 		sendCtx, stopSending := context.WithCancel(ctx)
-		var sending conc.WaitGroup
+		sending := tasks.New(t)
 		// The call cannot be answered: the API dies while it commits.
 		sending.Go(func() { _ = s.SendEvent(sendCtx, "receipt-crash-key") })
 		killAll(t, gate)

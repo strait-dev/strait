@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // Grace period enforcer: Run loop, WithAdvisoryLocker, deeper enforce paths
@@ -50,7 +50,7 @@ func TestCronScheduler_ConcurrentTriggerSameJob(t *testing.T) {
 		Cron:              "* * * * *",
 	}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 20 {
 		wg.Go(func() {
 			cs.triggerJob(context.Background(), job)
@@ -471,7 +471,7 @@ func TestDebouncePoller_WithTags(t *testing.T) {
 }
 
 func TestDebouncePoller_Run_StopsOnCancel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -556,8 +556,8 @@ func TestSafeGo_RecoversPanic(t *testing.T) {
 	defer func() { exitFunc = origExit }()
 	useOnePanicBudget(t)
 
-	var wg conc.WaitGroup
-	safeGo(&wg, "test-panic", func() {
+	wg := tasks.New(t)
+	safeGo(wg, "test-panic", func() {
 		panic("test panic in safeGo")
 	})
 	wg.Wait()

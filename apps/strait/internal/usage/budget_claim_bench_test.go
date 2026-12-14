@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -149,7 +149,7 @@ func BenchmarkBudgetClaim(b *testing.B) {
 			counter.Reset()
 			b.SetParallelism(max(1, benchClaimers/runtime.GOMAXPROCS(0)))
 			b.ResetTimer()
-			var wg conc.WaitGroup
+			wg := tasks.New(b)
 			wg.Go(func() {
 				b.RunParallel(func(pb *testing.PB) {
 					for pb.Next() {

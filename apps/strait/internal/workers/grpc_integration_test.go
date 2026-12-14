@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestIntegration_DBSync_WorkerVisible verifies that after the DB sync interval passes,
@@ -327,7 +327,7 @@ func TestIntegration_CrossReplica_APIKeyRevoke(t *testing.T) {
 // revocation flow: publish to Redis, receive in subscriber, call CloseByAPIKey,
 // observe all matching streams' revokeCh closed.
 func TestIntegration_CrossReplica_APIKeyRevoke_RegistryCloseByAPIKey(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -412,16 +412,16 @@ func (n *noopPublisher) PublishBatch(_ context.Context, _ []pubsub.PubSubMessage
 }
 
 func (n *noopPublisher) Subscribe(ctx context.Context, _ string) (*pubsub.Subscription, error) {
-	var concWG conc.WaitGroup
 	ch := make(chan []byte)
+	ended := make(chan struct{})
 	ctx2, cancel := context.WithCancel(ctx)
-	concWG.Go(func() {
-		<-ctx2.Done()
+	context.AfterFunc(ctx2, func() {
 		close(ch)
+		close(ended)
 	})
 	return pubsub.NewSubscription(ch, func() {
 		cancel()
-		concWG.Wait()
+		<-ended
 	}), nil
 }
 func (n *noopPublisher) Close() error { return nil }

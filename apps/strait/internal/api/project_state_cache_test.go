@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // stateSource is the committed state the cache reads, with the clock it ages by.
@@ -136,7 +136,7 @@ func TestProjectStateCacheConcurrentUse(t *testing.T) {
 		return store.ProjectState{}, nil
 	})
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 8 {
 		wg.Go(func() {
 			for range 200 {

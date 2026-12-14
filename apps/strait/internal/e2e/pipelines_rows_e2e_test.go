@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +20,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/workflow"
 )
 
@@ -160,7 +160,7 @@ func TestPipelineRowsE2E(t *testing.T) {
 			runIDs = append(runIDs, asString(t, run, "id"))
 		}
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for _, id := range runIDs {
 			for _, ref := range []string{"A", "B"} {
 				wg.Go(func() {
@@ -259,7 +259,7 @@ func TestPipelineRowsE2E(t *testing.T) {
 		})
 		wfID := asString(t, wf, "id")
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		runIDs := make(chan string, 40)
 		for i := range 20 {
 			wg.Go(func() {

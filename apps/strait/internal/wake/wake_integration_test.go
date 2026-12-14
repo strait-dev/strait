@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -25,6 +24,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/leakcheck"
+	"strait/internal/testutil/tasks"
 	"strait/internal/wake"
 )
 
@@ -89,7 +89,7 @@ func newFixture(t *testing.T) fixture {
 	sender, err := pgxpool.New(ctx, wakeDB.ConnStr)
 	require.NoError(t, err)
 	runCtx, stop := context.WithCancel(ctx)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { waker.Run(runCtx, sender) })
 	t.Cleanup(func() {
 		stop()

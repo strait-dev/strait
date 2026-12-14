@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestIdempotency_SustainedHotKey_NoErrors hammers a single project_id/key
@@ -29,7 +29,7 @@ func TestIdempotency_SustainedHotKey_NoErrors(t *testing.T) {
 	projectID := testutil.ID("proj-sustain-" + newID())
 
 	var errs, acquired, pending int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for round := range rounds {
 		// Cycle through a small set of hot keys per round so contention is
 		// real but does not deadlock against itself across rounds.
@@ -111,7 +111,7 @@ func TestIdempotency_AcquireThenCompleteThenReacquireAcrossExpiry(t *testing.T) 
 
 	const concurrent = 16
 	var acquired, pending int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range concurrent {
 		wg.Go(func() {
 			s, _, _, _, e := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", time.Hour)

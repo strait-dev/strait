@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 const (
@@ -183,7 +183,7 @@ type besideFigures struct {
 func (s *p0Stack) measureBeside(t *testing.T, quiet []vegeta.Target, load p0Load, others []vegeta.Target, rate int, tier p0Tier) besideFigures {
 	t.Helper()
 	var f besideFigures
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		f.Others = attackTargets(others, p0Load{Name: "others", Rate: rate, Duration: noisyLead + load.Duration})
 		f.Backlog = s.Endpoint.waiting(f.Others.Samples)

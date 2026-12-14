@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -20,6 +19,7 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -240,7 +240,7 @@ func TestIntegration_StreamTasks_SubscribeFailureRejectsWorker_WRK153(t *testing
 }
 
 func TestIntegration_StreamTasks_APIKeyRevokeReturnsWithoutClientRecv(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
@@ -321,7 +321,7 @@ func TestIntegration_StreamTasks_APIKeyRevokeReturnsWithoutClientRecv(t *testing
 }
 
 func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
@@ -412,7 +412,7 @@ func TestIntegration_StreamTasks_RevokeBeforeRegistrationRejectsWorker(t *testin
 }
 
 func TestIntegration_StreamTasks_APIKeyExpiryClosesRegisteredStream(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
@@ -497,7 +497,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryClosesRegisteredStream(t *testing.T
 }
 
 func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
@@ -589,7 +589,7 @@ func TestIntegration_StreamTasks_APIKeyRotationGraceSignalClosesRegisteredStream
 }
 
 func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker_WRK152(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
@@ -651,7 +651,7 @@ func TestIntegration_StreamTasks_APIKeyExpiryBeforeRegistrationRejectsWorker_WRK
 }
 
 func TestIntegration_StreamTasks_RevalidatesAPIKeyAfterDelayedRegistration_WRK015(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)

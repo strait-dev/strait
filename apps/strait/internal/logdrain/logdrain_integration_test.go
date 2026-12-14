@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -25,6 +24,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/leakcheck"
+	"strait/internal/testutil/tasks"
 )
 
 var testDB *testutil.TestDB
@@ -231,7 +231,7 @@ func (e *endpoint) eventsAt(path string) []string {
 func startNode(t *testing.T) (stop func()) {
 	t.Helper()
 	w := logdrain.NewWorker(mustStore(t), logdrain.NewTestService(), 20*time.Millisecond)
-	var running conc.WaitGroup
+	running := tasks.New(t)
 	running.Go(func() { w.Run(context.Background()) })
 	stop = sync.OnceFunc(func() {
 		w.Stop()

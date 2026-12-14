@@ -9,12 +9,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -50,7 +50,7 @@ func TestRunCostCountsOnShardedDailyRows(t *testing.T) {
 		}
 		close(runs)
 		errs := make(chan error, completions)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range callers {
 			wg.Go(func() {
 				for run := range runs {

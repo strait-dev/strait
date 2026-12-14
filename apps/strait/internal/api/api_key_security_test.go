@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestAPIKey_HashNeverReversible_ACC002 verifies that the SHA-256 hash of an API key
@@ -125,7 +125,7 @@ func TestAPIKey_ConcurrentRotation(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 2 {
 		wg.Go(func() {
 			body := `{"grace_period_minutes":60}`

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 type blockingAuditStore struct {
@@ -94,7 +94,7 @@ func TestAuditEmitHarness_LatencyPercentileBoundaries(t *testing.T) {
 }
 
 func TestAuditEmitHarness_ConcurrentEmitAndStopDoesNotPanic(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

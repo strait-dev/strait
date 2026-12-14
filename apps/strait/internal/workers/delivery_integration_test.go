@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"
@@ -23,6 +22,7 @@ import (
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -79,7 +79,7 @@ func (r *routing) serveWorkers(id string, server *Server) *liveGateway {
 	require.NoError(r.t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	stopStreamWork := server.startStreamWork(ctx)
-	var wg conc.WaitGroup
+	wg := tasks.New(r.t)
 	wg.Go(func() { _ = server.gs.Serve(listener) })
 	var once sync.Once
 	g := &liveGateway{r: r, id: id, server: server, client: dialTransport(r.t, listener.Addr().String())}
@@ -158,7 +158,7 @@ func (g *liveGateway) connect(workerID string, o workerOptions) *fakeWorker {
 		},
 	}}))
 	connected := make(chan struct{})
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { w.read(connected, o.work) })
 	t.Cleanup(func() { cancel(); wg.Wait() })
 	select {
@@ -172,7 +172,7 @@ func (g *liveGateway) connect(workerID string, o workerOptions) *fakeWorker {
 }
 
 func (w *fakeWorker) read(connected chan<- struct{}, work time.Duration) {
-	var answers conc.WaitGroup
+	answers := tasks.New(w.t)
 	defer answers.Wait()
 	for {
 		msg, err := w.stream.Recv()
@@ -427,7 +427,7 @@ func TestGatewayDelivery(t *testing.T) {
 			workers[id] = g.connect(id, workerOptions{slots: 20})
 		}
 		engine := r.engine(r.q, r.q)
-		var runs conc.WaitGroup
+		runs := tasks.New(t)
 		const total = 30
 		claimed := make([]*domain.JobRun, total)
 		for i := range claimed {
@@ -467,8 +467,8 @@ func TestGatewayDelivery(t *testing.T) {
 		r := newDeliveryRouting(t)
 		g := r.liveGateway("g1")
 		w := g.connect("w1", workerOptions{slots: 200, work: neverAnswers})
-		tasks := r.addressed(150, "w1", "g1", "e")
-		var loops conc.WaitGroup
+		loops := tasks.New(t)
+		sent := r.addressed(150, "w1", "g1", "e")
 		for range 8 {
 			d := &delivery{
 				gatewayID: "g1", store: r.q, registry: g.server.registry, signer: g.server.delivery.signer, notify: r.notify,
@@ -481,8 +481,8 @@ func TestGatewayDelivery(t *testing.T) {
 		}
 		loops.Wait()
 		got := func() []string { ids := w.taskIDs(); slices.Sort(ids); return ids }
-		require.Eventually(t, func() bool { return len(got()) >= len(tasks) }, 10*time.Second, 5*time.Millisecond)
-		want := idsOf(tasks)
+		require.Eventually(t, func() bool { return len(got()) >= len(sent) }, 10*time.Second, 5*time.Millisecond)
+		want := idsOf(sent)
 		slices.Sort(want)
 		assert.Equal(t, want, got())
 	})
@@ -540,7 +540,7 @@ func TestGatewayDelivery(t *testing.T) {
 			g.connect("w2", workerOptions{slots: 3, work: 5 * time.Millisecond}),
 		}
 		ctx := within(t)
-		var runs conc.WaitGroup
+		runs := tasks.New(t)
 		const engines, each = 3, 10
 		for range engines {
 			engine := r.engine(r.q, r.q)
@@ -665,6 +665,7 @@ func TestGatewayReconnect(t *testing.T) {
 		more := r.addressed(3, "w1", "g1", "e")
 		r.notify(GatewayChannel("g1"))
 		require.Eventually(t, func() bool { return r.tasks(more[2].RunID)[0].Declined }, 5*time.Second, 5*time.Millisecond)
+		second.waitFor(2)
 		assert.Equal(t, idsOf(more[:2]), second.taskIDs())
 		second.answer(sent[1])
 		require.Eventually(t, func() bool {
@@ -805,7 +806,7 @@ func TestGatewayHandoverRace(t *testing.T) {
 		streams = append(streams, gateways[0].connect("w1", workerOptions{slots: 50, work: neverAnswers}))
 		var ids []string
 		for i := range moves {
-			var arriving conc.WaitGroup
+			arriving := tasks.New(t)
 			var tasks []*domain.WorkerTask
 			address := current
 			arriving.Go(func() {

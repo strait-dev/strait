@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +20,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestApproveDeviceCodeRaceNoOrphans_ACC071 drives the canonical race the
@@ -32,7 +32,7 @@ import (
 // CreateAPIKey insert. After the race finishes, exactly one api_keys row
 // must remain for the project.
 func TestApproveDeviceCodeRaceNoOrphans_ACC071(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

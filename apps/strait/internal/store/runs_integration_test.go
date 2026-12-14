@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // runOutboxStates are the states the outbox events of one run announce, oldest
@@ -68,7 +68,7 @@ func TestRunMoveCompareAndSet(t *testing.T) {
 			run := runningRun(t, ctx, q, job)
 			errs := make([]error, len(targets))
 			start := make(chan struct{})
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for i, to := range targets {
 				wg.Go(func() {
 					<-start
@@ -249,7 +249,7 @@ func TestRunStartsOnlyInALiveProject(t *testing.T) {
 		require.NoError(t, store.New(tx).CreateRun(ctx, baseRun(job, newID())))
 
 		deleted := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		wg.Go(func() { deleted <- q.DeleteProject(ctx, scope) })
 		select {
@@ -272,7 +272,7 @@ func TestRunStartsOnlyInALiveProject(t *testing.T) {
 		run := baseRun(job, newID())
 		run.IdempotencyKey = "late"
 		created := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		wg.Go(func() { created <- q.CreateRun(ctx, run) })
 		select {

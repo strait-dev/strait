@@ -6,8 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/crashpoint"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -70,7 +68,7 @@ func withSendStallTimeout(d time.Duration) sendLoopOption {
 //nolint:gocognit,gocyclo,cyclop // What a send loop writes and the ways it ends stay together.
 func startWorkerSendLoop(
 	ctx context.Context,
-	wg *conc.WaitGroup,
+	loops loopGroup,
 	streamErr chan<- error,
 	sendCh <-chan *workerv1.ServerMessage,
 	stream workerv1.WorkerService_StreamTasksServer,
@@ -85,7 +83,7 @@ func startWorkerSendLoop(
 		watch = newSendStallWatch(cfg.stallTimeout, sendCh, streamErr)
 	}
 	sender := &messageSender{stream: stream, handoff: cfg.handoff, watch: watch, streamErr: streamErr}
-	goStreamLoop(wg, "send", reportStreamEnd(streamErr), func() {
+	goStreamLoop(loops, loopSend, reportStreamEnd(streamErr), func() {
 		defer watch.disarm()
 		for {
 			select {

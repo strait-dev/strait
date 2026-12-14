@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
@@ -48,21 +48,20 @@ func (e *Executor) prefetchDispatchGuards(
 	}
 
 	var result dispatchPrefetch
-	var prefetchWG conc.WaitGroup
-	prefetchWG.Go(func() {
+	reads := make([]func(), 0, 3)
+	reads = append(reads, func() {
 		result.circuitAllowed, result.circuitRetryAt, result.circuitErr = e.store.CanDispatchEndpoint(
 			ctx,
 			endpointKey,
 			now,
 		)
-	})
-	prefetchWG.Go(func() { e.prefetchEndpointHealth(ctx, endpointKey, &result) })
+	}, func() { e.prefetchEndpointHealth(ctx, endpointKey, &result) })
 	if e.shouldLoadAdaptiveTimeoutStats(policy) {
-		prefetchWG.Go(func() {
+		reads = append(reads, func() {
 			result.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ProjectID, job.ID, now)
 		})
 	}
-	prefetchWG.Wait()
+	readTogether(ctx, reads)
 	if !result.healthProbe && result.circuitErr == nil && result.healthErr == nil {
 		e.endpointGuardCache.SetAllowed(endpointKey, now, dispatch.GuardState{
 			CircuitAllowed: result.circuitAllowed,
@@ -72,6 +71,37 @@ func (e *Executor) prefetchDispatchGuards(
 		})
 	}
 	return result
+}
+
+// readTogether runs the reads of one dispatch at the same time and returns when all have
+// ended. The first one runs on the goroutine of the caller, so a single read starts none.
+//
+// Every read runs, also under a ctx that has ended: a read that tick skipped would leave its
+// result empty without an error, and the run would be held, or sent without its secrets. So
+// the reads use the ctx of the caller, and the group gets one that cannot end. Only a panic
+// leaves out the reads that have not started. It is raised again here once the others ended,
+// and the executor recovers it and fails that run.
+func readTogether(ctx context.Context, reads []func()) {
+	if len(reads) == 0 {
+		return
+	}
+	if len(reads) == 1 {
+		reads[0]()
+		return
+	}
+	_, err := tick.Run(context.WithoutCancel(ctx), tick.NoLimit, func(_ context.Context, g *tick.Group) (tick.None, error) {
+		for _, read := range reads[1:] {
+			g.Go("dispatch read", func(context.Context) (tick.None, error) {
+				read()
+				return tick.None{}, nil
+			})
+		}
+		reads[0]()
+		return tick.None{}, nil
+	})
+	if err != nil {
+		panic(err)
+	}
 }
 
 // prefetchEndpointHealth fills in the endpoint's health. An unhealthy endpoint is allowed

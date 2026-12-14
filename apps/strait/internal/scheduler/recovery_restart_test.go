@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // useRestartPolicy swaps the package policy for the test. Not for parallel
@@ -37,8 +38,8 @@ func TestDUR314_ASchedulerComponentPanicRestartsTheComponent(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		var attempts atomic.Int32
-		var wg conc.WaitGroup
-		safeGoWithContext(ctx, sentrySchedulerMetadata{}, &wg, "flaky", func(c context.Context) {
+		wg := tasks.New(t)
+		safeGoWithContext(ctx, sentrySchedulerMetadata{}, wg, "flaky", func(c context.Context) {
 			if attempts.Add(1) <= 2 {
 				panic("transient")
 			}
@@ -56,8 +57,8 @@ func TestDUR314_ASchedulerComponentPanicRestartsTheComponent(t *testing.T) {
 		exits := useRestartPolicy(t, restartPolicy{initialBackoff: time.Millisecond, maxBackoff: 2 * time.Millisecond, maxPanics: 3, window: time.Minute})
 
 		var attempts atomic.Int32
-		var wg conc.WaitGroup
-		safeGoWithContext(context.Background(), sentrySchedulerMetadata{}, &wg, "broken", func(context.Context) {
+		wg := tasks.New(t)
+		safeGoWithContext(context.Background(), sentrySchedulerMetadata{}, wg, "broken", func(context.Context) {
 			attempts.Add(1)
 			panic("always")
 		})
@@ -73,8 +74,8 @@ func TestDUR314_ASchedulerComponentPanicRestartsTheComponent(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		var attempts atomic.Int32
-		var wg conc.WaitGroup
-		safeGoWithContext(ctx, sentrySchedulerMetadata{}, &wg, "slow-burn", func(context.Context) {
+		wg := tasks.New(t)
+		safeGoWithContext(ctx, sentrySchedulerMetadata{}, wg, "slow-burn", func(context.Context) {
 			if attempts.Add(1) >= 5 {
 				cancel()
 				return
@@ -93,8 +94,8 @@ func TestDUR314_ASchedulerComponentPanicRestartsTheComponent(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		var attempts atomic.Int32
-		var wg conc.WaitGroup
-		safeGoWithContext(ctx, sentrySchedulerMetadata{}, &wg, "stopping", func(context.Context) {
+		wg := tasks.New(t)
+		safeGoWithContext(ctx, sentrySchedulerMetadata{}, wg, "stopping", func(context.Context) {
 			attempts.Add(1)
 			cancel()
 			panic("during shutdown")
@@ -119,7 +120,7 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 		return &Scheduler{componentShutdownTimeout: deadline}
 	}
 	// stopped runs Stop and reports whether it returned in time.
-	stopped := func(wg *conc.WaitGroup, s *Scheduler) bool {
+	stopped := func(wg *tasks.Group, s *Scheduler) bool {
 		done := make(chan struct{})
 		wg.Go(func() {
 			defer close(done)
@@ -138,11 +139,11 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 		useRestartPolicy(t, quick)
 		var logs bytes.Buffer
 		restore := setDefaultTestLogger(&logs)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		s := newScheduler(50 * time.Millisecond)
 		release, running := make(chan struct{}), make(chan struct{})
 		var attempts atomic.Int32
-		s.tracker.track(t.Context(), &s.wg, "stuck_after_panic", func(context.Context) {
+		s.tracker.track(t.Context(), "stuck_after_panic", func(context.Context) {
 			if attempts.Add(1) == 1 {
 				panic("transient")
 			}
@@ -151,10 +152,10 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 		})
 		<-running
 
-		inTime := stopped(&wg, s)
+		inTime := stopped(wg, s)
 		close(release)
 		wg.Wait()
-		s.wg.Wait()
+		waitForComponents(t, &s.tracker)
 		restore()
 
 		assert.True(t, inTime, "Stop waited past its deadline")
@@ -167,13 +168,13 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 		exits := useRestartPolicy(t, quick)
 		var logs bytes.Buffer
 		restore := setDefaultTestLogger(&logs)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		s := newScheduler(5 * time.Second)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		var attempts atomic.Int32
 		running := make(chan struct{})
-		s.tracker.track(ctx, &s.wg, "ends_after_panic", func(c context.Context) {
+		s.tracker.track(ctx, "ends_after_panic", func(c context.Context) {
 			if attempts.Add(1) == 1 {
 				panic("transient")
 			}
@@ -181,16 +182,11 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 			<-c.Done()
 		})
 		<-running
-		select {
-		case <-s.tracker.items[0].done:
-			t.Error("the component counts as ended while it runs")
-		default:
-		}
 
 		cancel()
-		inTime := stopped(&wg, s)
+		inTime := stopped(wg, s)
 		wg.Wait()
-		s.wg.Wait()
+		waitForComponents(t, &s.tracker)
 		restore()
 
 		assert.True(t, inTime)

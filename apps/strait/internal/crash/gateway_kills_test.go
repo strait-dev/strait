@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestGatewayKills runs a job through an api, an engine and two gateways, and then kills the gateway
@@ -124,7 +124,7 @@ func (g gatewayStack) killWhileWorking(ctx context.Context, t *testing.T, clock 
 		}
 
 		require.NoError(t, sleepCtx(ctx, clock.upTo(300*time.Millisecond)))
-		var answers conc.WaitGroup
+		answers := tasks.New(t)
 		for _, w := range workers[roaming/2:] {
 			wait := clock.upTo(answerRace)
 			answers.Go(func() {
@@ -249,9 +249,9 @@ func (g gatewayStack) killBeforeDelivery(ctx context.Context, t *testing.T, cloc
 		g.checkWorkerRuns(ctx, t, accepted, workers...)
 		for runID, attempt := range g.attemptsOf(ctx, t, undelivered) {
 			assert.Equal(t, 1, attempt, "run %s spent an attempt on a call nobody got", runID)
-			tasks := tasksFor(runID, workers...)
-			if assert.Len(t, tasks, 1, "calls of run %s", runID) {
-				assert.Equal(t, g.addrs[1], tasks[0].Gateway)
+			calls := tasksFor(runID, workers...)
+			if assert.Len(t, calls, 1, "calls of run %s", runID) {
+				assert.Equal(t, g.addrs[1], calls[0].Gateway)
 			}
 		}
 		rows, err := g.taskRows(ctx, undelivered)

@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 
 	"strait/internal/config"
 	"strait/internal/crypto"
@@ -725,13 +724,7 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 
 	fnCtx, cancel := context.WithCancelCause(pass)
 	defer cancel(nil)
-	stopWatching := make(chan struct{})
-	var watcher conc.WaitGroup
-	watcher.Go(func() { //nolint:contextcheck // A ping must not fail because the caller canceled, or join the caller's trace.
-		if lost := watchLockSession(stopWatching, conn, live); lost != nil {
-			cancel(lost)
-		}
-	})
+	stopWatching := watchBeside(ctx, conn, live, cancel)
 	// A panic in fn must neither leave the watcher pinging a connection that goes
 	// back to the pool, nor leave the lock on that connection: the caller may
 	// recover and ask for the lock again, and a pooled session that still holds it
@@ -741,16 +734,14 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 		if returned {
 			return
 		}
-		close(stopWatching)
-		watcher.Wait()
+		stopWatching()
 		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer closeCancel()
 		_ = conn.Conn().Close(closeCtx)
 	}()
 	fnErr := fn(fnCtx)
 	returned = true
-	close(stopWatching)
-	watcher.Wait()
+	stopWatching()
 
 	if cause := context.Cause(fnCtx); errors.Is(cause, ErrLockSessionLost) {
 		// The session cannot be used to unlock. Closing it ends the lock on the

@@ -9,12 +9,12 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/groupcommit"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // fakeCallStore records the statements it is given. A run in ended takes no record.
@@ -66,7 +66,7 @@ func TestCallRecorder(t *testing.T) {
 		release := make(chan struct{})
 		s.onBatch = func() { <-release }
 		recorded = make([]bool, len(ids))
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		record := func(id string) bool {
 			ok, err := recorder.record(context.Background(), store.SentCall{RunID: id})
 			assert.NoError(t, err)

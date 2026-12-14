@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"
@@ -20,6 +19,7 @@ import (
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -67,7 +67,7 @@ func requireDrained(t *testing.T, err error) {
 func later(t *testing.T, fn func()) (wait func()) {
 	t.Helper()
 	done := make(chan struct{})
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		defer close(done)
 		fn()
@@ -339,7 +339,7 @@ func TestGatewayDrainUnderLoad(t *testing.T) {
 			claimed[i] = r.run()
 		}
 		var next, requeued atomic.Int64
-		var engines conc.WaitGroup
+		engines := tasks.New(t)
 		for range 6 {
 			engines.Go(func() {
 				for {
@@ -397,7 +397,7 @@ func TestAllProcessDrain(t *testing.T) {
 		busy := g.connect("busy", workerOptions{slots: 2, work: neverAnswers})
 		results := make([]error, 2)
 		runs := []*domain.JobRun{r.run(), r.run()}
-		var dispatches conc.WaitGroup
+		dispatches := tasks.New(t)
 		for i, run := range runs {
 			dispatches.Go(func() { _, results[i] = dispatcher.WorkerDispatch(within(t), run, r.job) })
 		}

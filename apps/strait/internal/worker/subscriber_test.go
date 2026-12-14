@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -14,6 +13,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/telemetry"
+	"strait/internal/testutil/tasks"
 )
 
 // emit() tests.
@@ -40,7 +40,7 @@ func TestEmit_NoSubscribers_NoOp(t *testing.T) {
 }
 
 func TestEmit_NonBlocking_ChannelFull(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -156,7 +156,7 @@ func TestRunEventLoop_FansOutToAll(t *testing.T) {
 }
 
 func TestRunEventLoop_ExitsOnClose(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	exec := &Executor{
@@ -408,7 +408,7 @@ func TestIsTerminalStatus_AllCases(t *testing.T) {
 // channel is saturated, emit returns promptly (no deadlock) and the drop
 // counter hook is exercised without panicking.
 func TestEmit_ChannelFull_DropCounterNoDeadlock(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	exec := &Executor{

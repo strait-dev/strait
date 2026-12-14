@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestCompletion_HugeResultPayload verifies that handleSuccess does not panic
@@ -123,7 +123,7 @@ func TestCompletion_ConcurrentCompletionAndTimeout(t *testing.T) {
 	job := testJob("http://localhost", 3, 30)
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	wg.Go(func() {
 		run := testRun(1)
@@ -274,7 +274,7 @@ func TestSnooze_ConcurrentSnoozeAndResume_RUNS172(t *testing.T) {
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 20 {
 		wg.Go(func() {
 			run := testRun(1)
@@ -372,7 +372,7 @@ func TestMiddleware_ConcurrentExecution(t *testing.T) {
 
 	handler := Chain(countMW)(func(_ context.Context, _ *ExecutionContext) {})
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	const goroutines = 100
 	for i := range goroutines {
 		wg.Go(func() {

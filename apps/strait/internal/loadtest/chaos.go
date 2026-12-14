@@ -14,13 +14,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/testutil"
 )
@@ -320,13 +319,11 @@ func (ce *ChaosEngine) RunScenario(ctx context.Context, scenario ChaosScenario) 
 	defer loadCancel()
 
 	var queuePeak atomic.Int64
-	var wg conc.WaitGroup
-	wg.Go(func() {
-		ce.generateLoad(loadCtx)
+	load := tick.Open(context.WithoutCancel(ctx), tick.NoLimit)
+	load.Go("chaos load", func(context.Context) (tick.None, error) {
+		return tick.None{}, ce.generateLoad(loadCtx)
 	})
-	wg.Go(func() {
-		ce.sampleQueuePeak(loadCtx, &queuePeak)
-	})
+	load.Go("queue peak", task(func() { ce.sampleQueuePeak(loadCtx, &queuePeak) }))
 
 	sleepCtx(ctx, chaosWarmup)
 	result.InFlight = ce.ledger.acceptedCount()
@@ -350,7 +347,10 @@ func (ce *ChaosEngine) RunScenario(ctx context.Context, scenario ChaosScenario) 
 	// run to settle.
 	sleepCtx(ctx, chaosPostFaultLoad)
 	loadCancel()
-	wg.Wait()
+	if err := load.Close(context.WithoutCancel(ctx)); err != nil {
+		// Without its load a scenario proves nothing, whatever the runs show.
+		result.Violations = append(result.Violations, "the background load broke: "+err.Error())
+	}
 	result.QueuePeak = queuePeak.Load()
 
 	accepted, rejectedBy := ce.ledger.snapshot()
@@ -449,18 +449,19 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 	}
 }
 
-func (ce *ChaosEngine) generateLoad(ctx context.Context) {
+// generateLoad triggers runs until ctx ends. It returns an error only when it broke itself.
+func (ce *ChaosEngine) generateLoad(ctx context.Context) error {
 	ticker := time.NewTicker(time.Second / time.Duration(max(ce.loadRate, 1)))
 	defer ticker.Stop()
 	inFlight := make(chan struct{}, max(ce.loadRate, 1))
-	var wg conc.WaitGroup
 
-	for {
-		select {
-		case <-ctx.Done():
-			wg.Wait()
-			return
-		case <-ticker.C:
+	return runLoad(ctx, func(ctx context.Context, g *tick.Group) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+			}
 			select {
 			case inFlight <- struct{}{}:
 			default:
@@ -468,7 +469,7 @@ func (ce *ChaosEngine) generateLoad(ctx context.Context) {
 				ce.ledger.reject("client_saturated")
 				continue
 			}
-			wg.Go(func() {
+			g.Go("trigger", task(func() {
 				defer func() { <-inFlight }()
 				reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
@@ -488,9 +489,9 @@ func (ce *ChaosEngine) generateLoad(ctx context.Context) {
 				}
 				ce.triggerCount.Add(1)
 				ce.ledger.accept(runID)
-			})
+			}))
 		}
-	}
+	})
 }
 
 func (ce *ChaosEngine) triggerJob(ctx context.Context, payload map[string]any) (string, error) {
@@ -1210,49 +1211,36 @@ func (ce *ChaosEngine) chaosCascadingFailure(ctx context.Context) error {
 		return fmt.Errorf("finding strait container: %w", straitErr)
 	}
 
-	var cascadeErr error
-	var cascadeErrOnce sync.Once
-	recordCascadeErr := func(err error) {
-		if err == nil {
-			return
-		}
-		cascadeErrOnce.Do(func() {
-			cascadeErr = err
-		})
-	}
-
-	var wg conc.WaitGroup
-
-	// Simultaneously: kill Redis + spike traffic + kill worker
+	// Simultaneously: kill Redis + spike traffic + kill worker. A part that fails stops no
+	// other one, and the containers start again below whatever happened.
 	ce.markFaultStart()
-	// Kill Redis
-	wg.Go(func() {
-		if err := exec.CommandContext(ctx, "docker", "kill", redisContainer).Run(); err != nil {
-			recordCascadeErr(fmt.Errorf("killing redis: %w", err))
-		}
+	_, cascadeErr := tick.RunAll(ctx, tick.NoLimit, func(_ context.Context, g *tick.Group) (tick.None, error) {
+		g.Go("kill redis", func(ctx context.Context) (tick.None, error) {
+			if err := exec.CommandContext(ctx, "docker", "kill", redisContainer).Run(); err != nil {
+				return tick.None{}, fmt.Errorf("killing redis: %w", err)
+			}
+			return tick.None{}, nil
+		})
+		// 10x traffic spike
+		g.Go("traffic spike", func(ctx context.Context) (tick.None, error) {
+			attempts, successes, err := ce.runTrafficSpike(ctx, 30*time.Second, time.Millisecond)
+			if err != nil {
+				return tick.None{}, err
+			}
+			if attempts == 0 || successes == 0 {
+				return tick.None{}, fmt.Errorf("cascading traffic spike false-pass guard: attempts=%d successes=%d", attempts, successes)
+			}
+			return tick.None{}, nil
+		})
+		g.Go("kill strait", func(ctx context.Context) (tick.None, error) {
+			sleepCtx(ctx, 5*time.Second)
+			if err := exec.CommandContext(ctx, "docker", "kill", straitContainer).Run(); err != nil {
+				return tick.None{}, fmt.Errorf("killing strait container: %w", err)
+			}
+			return tick.None{}, nil
+		})
+		return tick.None{}, nil
 	})
-
-	// 10x traffic spike
-	wg.Go(func() {
-		attempts, successes, err := ce.runTrafficSpike(ctx, 30*time.Second, time.Millisecond)
-		if err != nil {
-			recordCascadeErr(err)
-			return
-		}
-		if attempts == 0 || successes == 0 {
-			recordCascadeErr(fmt.Errorf("cascading traffic spike false-pass guard: attempts=%d successes=%d", attempts, successes))
-		}
-	})
-
-	// Kill worker after 5s
-	wg.Go(func() {
-		time.Sleep(5 * time.Second)
-		if err := exec.CommandContext(ctx, "docker", "kill", straitContainer).Run(); err != nil {
-			recordCascadeErr(fmt.Errorf("killing strait container: %w", err))
-		}
-	})
-
-	wg.Wait()
 
 	// Wait 2 minutes
 	time.Sleep(2 * time.Minute)
@@ -1268,10 +1256,7 @@ func (ce *ChaosEngine) chaosCascadingFailure(ctx context.Context) error {
 	}
 	ce.markFaultCleared()
 
-	if cascadeErr != nil {
-		return cascadeErr
-	}
-	return nil
+	return cascadeErr
 }
 
 func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval time.Duration) (attempted, succeeded int64, err error) {
@@ -1293,20 +1278,14 @@ func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval t
 	var failures atomic.Int64
 	limit := min(max(ce.loadRate*10, 1), 1000)
 	inFlight := make(chan struct{}, limit)
-	var wg conc.WaitGroup
 
-	for {
-		select {
-		case <-spikeCtx.Done():
-			wg.Wait()
-			if attempts.Load() == 0 {
-				return 0, 0, errors.New("traffic spike sent no trigger attempts")
+	err = runLoad(spikeCtx, func(ctx context.Context, g *tick.Group) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
 			}
-			if successes.Load() == 0 {
-				return attempts.Load(), 0, fmt.Errorf("traffic spike had no successful triggers (%d failures)", failures.Load())
-			}
-			return attempts.Load(), successes.Load(), nil
-		case <-ticker.C:
 			select {
 			case inFlight <- struct{}{}:
 			default:
@@ -1316,9 +1295,9 @@ func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval t
 				continue
 			}
 			attempts.Add(1)
-			wg.Go(func() {
+			g.Go("spike trigger", task(func() {
 				defer func() { <-inFlight }()
-				reqCtx, cancel := context.WithTimeout(spikeCtx, 10*time.Second)
+				reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
 				runID, err := ce.triggerJob(reqCtx, map[string]any{"chaos": "cascading_spike"})
 				if err != nil {
@@ -1330,9 +1309,19 @@ func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval t
 				successes.Add(1)
 				ce.triggerCount.Add(1)
 				ce.ledger.accept(runID)
-			})
+			}))
 		}
+	})
+	if err != nil {
+		return attempts.Load(), successes.Load(), fmt.Errorf("traffic spike: %w", err)
 	}
+	if attempts.Load() == 0 {
+		return 0, 0, errors.New("traffic spike sent no trigger attempts")
+	}
+	if successes.Load() == 0 {
+		return attempts.Load(), 0, fmt.Errorf("traffic spike had no successful triggers (%d failures)", failures.Load())
+	}
+	return attempts.Load(), successes.Load(), nil
 }
 
 const (

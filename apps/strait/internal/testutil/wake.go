@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/testutil/tasks"
 	"strait/internal/wake"
 )
 
@@ -26,11 +26,11 @@ func WakingPool(tb testing.TB, connStr string) *pgxpool.Pool {
 	require.NoError(tb, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg conc.WaitGroup
-	wg.Go(func() { waker.Run(ctx, pool) })
+	loop := tasks.New(tb)
+	loop.Go(func() { waker.Run(ctx, pool) })
 	tb.Cleanup(func() {
 		cancel()
-		wg.Wait()
+		loop.Wait()
 		pool.Close()
 	})
 	return pool

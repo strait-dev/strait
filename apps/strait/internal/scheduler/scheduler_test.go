@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 type lockedTestBuffer struct {
@@ -488,16 +488,7 @@ func TestScheduler_TrackComponents_SkipsInvalidComponents(t *testing.T) {
 	}
 
 	cancel()
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		require.Fail(t, "tracked component did not stop")
-	}
+	require.Zero(t, s.tracker.stop(context.Background(), time.Second), "tracked component did not stop")
 }
 
 func schedulerComponentNames(components []schedulerComponent) map[string]bool {
@@ -561,7 +552,7 @@ func TestScheduler_Stop(t *testing.T) {
 }
 
 func TestScheduler_Stop_CompletesWithinTimeout(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	st := &mockSchedulerStore{

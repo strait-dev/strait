@@ -8,7 +8,8 @@ registers the checks, and `api` samples them.
 - `Registry`: the checks of one process. `Register` is safe while a sampler runs.
 - `Checker`: a name and a `Check(ctx)`. `NewCriticalChecker(name, false, ...)` makes a failure
   report `degraded` instead of `down`; a plain `Checker` is critical.
-- `Sampler`: runs the registry on its own schedule.
+- `Sampler`: runs the registry on its own schedule, from `Start` to `Stop`. A pass that panics is
+  reported and the next one runs.
   - `Last` reads the newest verdict without waiting. Liveness uses it.
   - `Verdict` waits for the first pass until its context ends. Readiness uses it.
   - A verdict older than two passes is `down`, with the component `health_sampler`.

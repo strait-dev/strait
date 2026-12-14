@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // batchRun returns a running run and the claim generation that holds it.
@@ -407,7 +407,7 @@ func TestMoveRunsClosesAttemptsAHeartbeatRewrote(t *testing.T) {
 		_, err = holder.Exec(ctx, `SELECT id FROM runs WHERE id = ANY($1::uuid[]) FOR NO KEY UPDATE`, ids)
 		require.NoError(t, err)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		var results []error
 		var moveErr error
 		wg.Go(func() { results, moveErr = q.MoveRuns(ctx, moves) })

@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/workflow"
 )
 
@@ -37,7 +37,7 @@ func newDependentsStack(t *testing.T) *dependentsStack {
 	s.cached = workflow.NewStepCallback(store.New(pool), s.engine, logger).WithJobDependentsCache()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { s.cached.ListenForJobDependencies(ctx, s.db.Pool.Config().ConnString()) })
 	t.Cleanup(func() {
 		cancel()

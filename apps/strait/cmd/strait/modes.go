@@ -2,15 +2,13 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 
+	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
-	"github.com/samber/lo"
-	"github.com/sourcegraph/conc/pool"
 
 	"strait/internal/api"
 	straitcache "strait/internal/cache"
@@ -28,7 +26,7 @@ import (
 
 // process is what the components of one server process start from.
 type process struct {
-	group *pool.ContextPool
+	group *serviceGroup
 	cfg   *config.Config
 
 	pools         *databasePools
@@ -48,6 +46,7 @@ type process struct {
 
 	metrics        *telemetry.Metrics
 	metricsHandler http.Handler
+	taskHook       *tick.Hook
 	health         *health.Registry
 
 	httpAPI apiServerDeps
@@ -111,7 +110,7 @@ var components = []component{
 				return err
 			}
 			for _, tuner := range tuners {
-				p.group.Go(tuner.Run)
+				p.group.Go("pool tuner", tuner.Run)
 			}
 			return nil
 		},
@@ -134,7 +133,7 @@ var components = []component{
 		// A node refills the leases of its own enqueues.
 		name: "backpressure refills", modes: everyMode,
 		start: func(p *process) error {
-			p.group.Go(p.backpressure.RunRefills)
+			p.group.Go("backpressure refills", p.backpressure.RunRefills)
 			return nil
 		},
 	},
@@ -280,64 +279,28 @@ func componentsOf(mode string) []component {
 }
 
 // serve starts run and returns once every component has stopped. They stop when
-// ctx ends, when one of them fails, or when one cannot start. It returns no error
-// for a stop that ctx asked for and that nothing failed in.
+// ctx ends, when one of them fails, or when one cannot start. It returns every
+// failure, and no error for a stop that ctx asked for and that nothing failed in.
 func (p *process) serve(signal context.Context, run []component) error {
-	ctx, cancel := context.WithCancel(signal)
-	defer cancel()
-	// Every error is kept, so a component that ends with its context cannot hide one that fails later.
-	p.group = pool.New().WithContext(ctx).WithCancelOnError()
-	p.httpAPI.group, p.runtime.group = p.group, p.group
 	defer p.stop()
-
-	for _, c := range run {
-		if err := c.start(p); err != nil {
-			cancel()
-			// What already runs drains as it does at a shutdown.
-			if stopErr := failuresOf(p.group.Wait(), true); stopErr != nil {
-				slog.Error("a service failed while the process stopped", "error", stopErr)
+	started := false
+	err := runServices(signal, func(g *serviceGroup) error {
+		p.group, p.httpAPI.group, p.runtime.group = g, g, g
+		for _, c := range run {
+			if err := c.start(p); err != nil {
+				return fmt.Errorf("start %s: %w", c.name, err)
 			}
-			return fmt.Errorf("start %s: %w", c.name, err)
 		}
-	}
-	if p.ops != nil {
-		p.ops.handler.SetReady()
-	}
-	if err := failuresOf(p.group.Wait(), signal.Err() != nil); err != nil {
+		started = true
+		if p.ops != nil {
+			p.ops.handler.SetReady()
+		}
+		return nil
+	})
+	if err != nil && started {
 		return fmt.Errorf("services: %w", err)
 	}
-	return nil
-}
-
-// failuresOf leaves out of what the components returned the ones that only say that their context
-// ended. Those mean nothing when the process was told to stop, or when another component failed and
-// stopped them. With neither, a component has ended that should be running, and that is a failure.
-func failuresOf(err error, stopped bool) error {
-	if err == nil {
-		return nil
-	}
-	errs := []error{err}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // the pool joins them itself
-		errs = joined.Unwrap()
-	}
-	failed := lo.Reject(errs, func(err error, _ int) bool { return onlyCanceled(err) })
-	if len(failed) == 0 && !stopped {
-		return err
-	}
-	return errors.Join(failed...)
-}
-
-// onlyCanceled reports whether err says nothing but that a context was canceled. One that also wraps
-// another error does not.
-func onlyCanceled(err error) bool {
-	switch e := err.(type) { //nolint:errorlint // it walks the tree itself
-	case interface{ Unwrap() []error }:
-		return lo.EveryBy(e.Unwrap(), onlyCanceled)
-	case interface{ Unwrap() error }:
-		return onlyCanceled(e.Unwrap())
-	default:
-		return errors.Is(err, context.Canceled)
-	}
+	return err
 }
 
 // onStop registers what runs once every service has stopped.

@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestExporter_Start_PanicRecovery(t *testing.T) {
@@ -35,14 +36,17 @@ func TestExporter_Start_PanicRecovery(t *testing.T) {
 
 	cancel()
 
-	// Wait for the done channel; if panic recovery did not work, this would
+	// Wait for the loop; if panic recovery did not work, this would
 	// hang or the test process would crash.
-	select {
-	case <-exporter.done:
-		// success
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "exporter did not stop after context cancel")
-	}
+	waitForLoop(t, exporter)
+}
+
+// waitForLoop fails the test if the loop of e does not end soon by itself.
+func waitForLoop(t *testing.T, e *Exporter) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, e.loop.Drain(ctx), "the loop did not end")
 }
 
 func TestExporter_Stop_Cleanly(t *testing.T) {
@@ -67,7 +71,7 @@ func TestExporter_Stop_Cleanly(t *testing.T) {
 }
 
 func TestExporter_StopWithoutStart_DoesNotDeadlock(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

@@ -17,13 +17,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/logdrain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/wake"
 )
 
@@ -174,7 +174,7 @@ func BenchmarkLogDrain(b *testing.B) {
 				run := func(until func() bool) {
 					worker := logdrain.NewWorker(store.New(pool), logdrain.NewTestService(), loadInterval)
 					runCtx, cancel := context.WithCancel(ctx)
-					var running conc.WaitGroup
+					running := tasks.New(b)
 					running.Go(func() { worker.Run(runCtx) })
 					deadline := time.Now().Add(loadWindow)
 					for !until() && time.Now().Before(deadline) {
@@ -287,7 +287,7 @@ func benchTrickle(b *testing.B, shape trickleShape) {
 		require.NoError(b, err)
 		worker := logdrain.NewWorker(store.New(pool), logdrain.NewTestService(), loadInterval)
 		runCtx, cancel := context.WithCancel(ctx)
-		var running conc.WaitGroup
+		running := tasks.New(b)
 		running.Go(func() { worker.Run(runCtx) })
 		// As cmd/strait wires it: a notification wakes the worker.
 		listener, err := pgx.Connect(ctx, testDB.ConnStr)
@@ -305,7 +305,7 @@ func benchTrickle(b *testing.B, shape trickleShape) {
 
 		fedAt := make(map[string]time.Time, len(feed))
 		var fedMu sync.Mutex
-		var producers conc.WaitGroup
+		producers := tasks.New(b)
 		b.StartTimer()
 		for p := range shape.producers {
 			producers.Go(func() {

@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Every process reads the ready events under one consumer name. A receive that
@@ -50,7 +50,7 @@ func TestRunsReceiveWhileASharedConsumerMovesTheCursor(t *testing.T) {
 
 	var claimed []domain.JobRun
 	var claimErr error
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { claimed, claimErr = set.q.DequeueN(ctx, 10) })
 	require.Eventually(t, func() bool {
 		var waiting bool

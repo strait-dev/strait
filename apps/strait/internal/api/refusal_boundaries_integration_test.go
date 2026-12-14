@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,6 +21,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func newAppProject(t *testing.T, api appRoleAPI, name string) string {
@@ -59,7 +59,7 @@ func TestBatchCreatesOfOtherSlugsDoNotWait(t *testing.T) {
 
 	var slow, fast *httptest.ResponseRecorder
 	var fastTook time.Duration
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { slow = api.batch(projectID, batchJobItem(projectID, "slow-a")) })
 	wg.Go(func() {
 		assert.Eventually(t, func() bool {
@@ -171,7 +171,7 @@ func TestBulkWorkflowReplaysInOppositeOrders(t *testing.T) {
 
 	logs := captureRunsLogs(t)
 	answers := make([]bulkReplayAnswer, 2)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i, ids := range [][]string{first, second} {
 		wg.Go(func() {
 			answers[i] = api.replay(t, "/v1/workflow-runs/bulk-replay", projectID, "workflow_run_ids", ids...)

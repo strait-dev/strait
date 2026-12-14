@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/ratelimit"
+	"strait/internal/testutil/tasks"
 )
 
 type roundTripCount struct{ n atomic.Int64 }
@@ -54,13 +54,13 @@ func TestIntegration_REST175_NodesSharingAKeyDoNotExceedItsLimit(t *testing.T) {
 	t.Parallel()
 	key := uniqueKeys() + "shared"
 	var admitted, sent atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var limiters []*ratelimit.RedisRateLimiter
 	for range 3 {
 		limiter, trips := countingLimiter(t)
 		limiters = append(limiters, limiter)
 		wg.Go(func() {
-			var node conc.WaitGroup
+			node := tasks.New(t)
 			for range 8 {
 				node.Go(func() {
 					for range 200 {

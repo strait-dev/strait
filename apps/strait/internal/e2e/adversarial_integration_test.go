@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestAdversarial_SQLInjectionThruAPI verifies that SQL injection payloads in
@@ -73,7 +73,7 @@ func TestAdversarial_ConcurrentDequeueSameRun(t *testing.T) {
 	_ = testutil.MustEnqueueRun(t, ctx, q, job, nil)
 
 	const goroutines = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var gotRun atomic.Int32
 
 	for range goroutines {
@@ -236,7 +236,7 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 	const maxPerKey = 1024
 	const maxPerJob = 4096
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successCount atomic.Int32
 	var quotaErrors atomic.Int32
 
@@ -290,7 +290,7 @@ func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 	jobID := asString(t, job, "id")
 
 	const goroutines = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var created atomic.Int32
 
 	for i := range goroutines {

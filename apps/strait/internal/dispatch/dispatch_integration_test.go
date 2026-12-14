@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -26,6 +25,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/worker"
 )
 
@@ -151,7 +151,7 @@ func TestDISP157_SecretsStayOutOfLogsRunsAndEvents(t *testing.T) {
 		SecretDecryptor:   encryptor,
 	})
 	runCtx, stop := context.WithCancel(ctx)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { q.RunTicker(runCtx) })
 	wg.Go(func() { exec.Run(runCtx) })
 

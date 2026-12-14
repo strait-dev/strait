@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
@@ -126,7 +124,7 @@ func TestStartGRPCServer_RequiresPubsubWhenEnabled(t *testing.T) {
 		GRPCEnabled: true,
 	}
 
-	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, "test", nil)
+	srv, err := startGRPCServer(nil, cfg, nil, nil, nil, nil, "test", nil)
 	require.Error(t, err)
 	require.Nil(t, srv)
 	require.Contains(t, err.Error(), "no pubsub publisher is configured")
@@ -174,7 +172,7 @@ func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
 		GRPCEnabled: false,
 	}
 
-	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, "test", nil)
+	srv, err := startGRPCServer(nil, cfg, nil, nil, nil, nil, "test", nil)
 	require.NoError(t, err)
 	require.Nil(t, srv)
 }
@@ -205,16 +203,16 @@ func (noopServicePub) PublishBatch(context.Context, []pubsub.PubSubMessage) erro
 }
 
 func (noopServicePub) Subscribe(ctx context.Context, _ string) (*pubsub.Subscription, error) {
-	var concWG conc.WaitGroup
 	ch := make(chan []byte)
+	ended := make(chan struct{})
 	subCtx, cancel := context.WithCancel(ctx)
-	concWG.Go(func() {
-		<-subCtx.Done()
+	context.AfterFunc(subCtx, func() {
 		close(ch)
+		close(ended)
 	})
 	return pubsub.NewSubscription(ch, func() {
 		cancel()
-		concWG.Wait()
+		<-ended
 	}), nil
 }
 

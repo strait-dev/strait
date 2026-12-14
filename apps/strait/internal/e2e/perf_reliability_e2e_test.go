@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/webhook"
 )
 
 func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	mustClean(t)
 
@@ -84,7 +84,7 @@ func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
 }
 
 func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

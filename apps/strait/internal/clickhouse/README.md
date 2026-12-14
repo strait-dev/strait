@@ -34,7 +34,7 @@ The ClickHouse driver, the DDL, batching, the ring buffer, and size accounting.
 
 ## Edges
 
-Imports `httputil` and `store`. Imported by `api`, `events`, `webhook` and `cmd/strait`.
+Imports `httputil`, `store` and `telemetry`. Imported by `api`, `events`, `webhook` and `cmd/strait`.
 
 ## Data
 
@@ -64,6 +64,7 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
   or a secret never lands in analytics.
 - The exporter buffer is bounded by bytes. A stalled ClickHouse costs `Enqueue` no more than a healthy
   one.
+- A flush that panics is logged and loses its batch; the loop goes on with the next one.
 - `BillingEventRecord` and its insert remain in the exporter, but no caller writes them; billing was
   removed from the server.
 

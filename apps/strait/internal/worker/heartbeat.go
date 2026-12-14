@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 type HeartbeatManager struct {
@@ -99,7 +100,7 @@ func (h *HeartbeatManager) Run(ctx context.Context, runIDs ...string) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			h.flush(ctx)
+			telemetry.RunRecovered("executor heartbeat", func() { h.flush(ctx) })
 		}
 	}
 }
@@ -154,7 +155,7 @@ func (h *HeartbeatManager) runWhileBusy(ctx context.Context, busy func() bool) {
 	for busy() {
 		select {
 		case <-beat.C:
-			h.flush(drainCtx)
+			telemetry.RunRecovered("executor heartbeat", func() { h.flush(drainCtx) })
 		case <-check.C:
 		}
 	}

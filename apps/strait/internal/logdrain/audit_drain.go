@@ -8,16 +8,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/failsafe-go/failsafe-go"
-	"github.com/failsafe-go/failsafe-go/circuitbreaker"
-	"github.com/failsafe-go/failsafe-go/retrypolicy"
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/guard"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
@@ -62,10 +62,6 @@ var (
 	siemBreakerOpenDuration time.Duration = 30_000_000_000
 	newAuditSIEMTransport                 = httputil.NewExternalTransport
 )
-
-// ErrSIEMCircuitOpen is returned when the SIEM circuit breaker is open and a
-// forward call was short-circuited without hitting the network.
-var ErrSIEMCircuitOpen = errors.New("audit SIEM circuit open")
 
 // errRequestConstruct wraps failures to build the outbound HTTP request
 // (malformed URL, invalid method, etc.). These are deterministic and
@@ -112,10 +108,8 @@ type AuditSIEMDrain struct {
 
 	// Runtime state (populated by Start).
 	ch chan domain.AuditEvent
-	// loop holds the run goroutine, and done closes just before it returns, so
-	// Stop can wait for it with a limit.
-	loop        conc.WaitGroup
-	done        chan struct{}
+	// loop holds the run goroutine, so Stop can wait for it with a limit.
+	loop        *tick.Scope
 	shutdownCh  chan struct{}
 	startOnce   sync.Once
 	stopOnce    sync.Once
@@ -124,21 +118,20 @@ type AuditSIEMDrain struct {
 
 	// parentCtx is the context the run loop forwards under, a child of the one
 	// handed to Start. flush calls derive their per-batch 30s deadline from it
-	// so cancelRun, which Stop calls when its budget is spent, reaches the
-	// in-flight HTTP request even mid-flush.
+	// so the cancel of loop, which Stop calls when its budget is spent, reaches
+	// the in-flight HTTP request even mid-flush.
 	parentCtx context.Context //nolint:containedctx // the run loop context, kept so Stop can cancel a flush in flight
-	cancelRun context.CancelFunc
 
 	// flushMu guards FlushNow against the run loop's flush so a final
 	// synchronous flush never races with the goroutine reading from d.ch.
 	flushMu sync.Mutex
 
 	// Resilience and metrics.
-	retryPolicy    failsafe.Policy[*http.Response]
-	breaker        circuitbreaker.CircuitBreaker[*http.Response]
+	retryPolicy    guard.RetryPolicy
+	breaker        *guard.Breaker
 	breakerWasOpen atomic.Bool
-	// breakerState reflects the current breaker state via OnOpen /
-	// OnHalfOpen / OnClose callbacks. 0=closed, 1=half_open, 2=open.
+	// breakerState reflects the current breaker state, as the breaker
+	// reports each change. 0=closed, 1=half_open, 2=open.
 	// Read by the BreakerState() observable gauge so operators can alert
 	// on "stuck open" rather than "ever opened".
 	breakerState   atomic.Int64
@@ -151,7 +144,7 @@ type AuditSIEMDrain struct {
 
 // Breaker state values returned by BreakerState. Constants are exported so
 // gauge consumers and tests can compare without leaking the internal
-// failsafe-go state enum across packages.
+// state enum of the breaker across packages.
 const (
 	BreakerStateClosed   int64 = 0
 	BreakerStateHalfOpen int64 = 1
@@ -213,8 +206,6 @@ func (r *failureRingBuffer) len() int {
 
 // NewAuditSIEMDrain creates a new SIEM drain. Returns nil if endpoint is empty.
 // batchSize and flushInterval fall back to defaults when non-positive.
-//
-//nolint:cyclop,gocognit,gocyclo,maintidx // defaults and delivery policy wiring of one constructor
 func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval time.Duration) *AuditSIEMDrain {
 	if endpoint == "" {
 		return nil
@@ -244,81 +235,38 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 		flushInterval: flushInterval,
 		subDLQ:        newFailureRingBuffer(deadletter.SIEMFailureCapacity),
 	}
-	//nolint:bodyclose // failsafe's generic policy builder holds no response
-	d.retryPolicy = retrypolicy.NewBuilder[*http.Response]().
-		WithMaxRetries(siemMaxRetryAttempts-1).
-		WithBackoffFactor(siemRetryInitialBackoff, siemRetryMaxBackoff, siemRetryBackoffFactor).
-		WithJitterFactor(1.0).
-		HandleIf(func(_ *http.Response, err error) bool {
-			if err == nil {
-				return false
-			}
-			// Terminal 4xx, request construction errors, and context
-			// cancellation / deadline from the caller are all
-			// deterministic or caller-directed. They must not burn the
-			// retry budget or open the circuit. Only transient network
-			// errors and retryableStatusError are retried.
-			if _, ok := errors.AsType[*terminalStatusError](err); ok {
-				return false
-			}
-			if errors.Is(err, errRequestConstruct) {
-				return false
-			}
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return false
-			}
-			return true
-		}).
-		ReturnLastFailure().
-		Build()
-	//nolint:bodyclose // failsafe's generic policy builder holds no response
-	d.breaker = circuitbreaker.NewBuilder[*http.Response]().
-		WithFailureThreshold(siemBreakerFailureThreshold).
-		WithDelay(siemBreakerOpenDuration).
-		WithSuccessThreshold(siemBreakerHalfOpenSuccesses).
-		HandleIf(func(_ *http.Response, err error) bool {
-			if err == nil {
-				return false
-			}
-			// Terminal 4xx does NOT count toward breaker failures: the SIEM
-			// is healthy, the payload was rejected. Request-construction
-			// errors and caller-context cancellations are also excluded:
-			// they tell us nothing about SIEM health.
-			if _, ok := errors.AsType[*terminalStatusError](err); ok {
-				return false
-			}
-			if errors.Is(err, errRequestConstruct) {
-				return false
-			}
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return false
-			}
-			return true
-		}).
-		OnOpen(func(_ circuitbreaker.StateChangedEvent) {
-			d.breakerWasOpen.Store(true)
-			d.breakerState.Store(BreakerStateOpen)
-			if d.circuitOpenCnt != nil {
-				d.circuitOpenCnt.Add(context.Background(), 1)
-			}
-			d.logger.Warn("audit SIEM circuit breaker opened",
-				"endpoint", d.endpointSanitized,
-				"threshold", siemBreakerFailureThreshold,
-				"open_duration", siemBreakerOpenDuration)
-		}).
-		OnHalfOpen(func(_ circuitbreaker.StateChangedEvent) {
-			d.breakerState.Store(BreakerStateHalfOpen)
-			d.logger.Info("audit SIEM circuit breaker half-open; probing endpoint",
-				"endpoint", d.endpointSanitized)
-		}).
-		OnClose(func(_ circuitbreaker.StateChangedEvent) {
-			d.breakerState.Store(BreakerStateClosed)
-			d.breakerWasOpen.Store(false)
-			d.logger.Info("audit SIEM circuit breaker closed; endpoint healthy",
-				"endpoint", d.endpointSanitized)
-		}).
-		Build()
+	d.retryPolicy = guard.RetryPolicy{
+		Attempts: siemMaxRetryAttempts,
+		Backoff:  tick.Backoff{Min: time.Millisecond}, // required, but siemRetryDelay gives every wait
+		Delay:    func(attempt int, _ error) time.Duration { return siemRetryDelay(attempt) },
+		RetryIf:  siemFailed,
+	}
+	d.breaker = guard.NewBreaker(guard.BreakerPolicy{
+		Failures:  siemBreakerFailureThreshold,
+		Cooldown:  siemBreakerOpenDuration,
+		Successes: siemBreakerHalfOpenSuccesses,
+		OnChange:  func(_, to guard.BreakerState) { d.breakerChanged(to) },
+	})
 	return d
+}
+
+// siemRetryDelay is the wait after attempt calls: 100ms, 400ms and so on up to the maximum, with a
+// full jitter around it, so between nothing and twice as long.
+func siemRetryDelay(attempt int) time.Duration {
+	base := min(float64(siemRetryInitialBackoff)*math.Pow(siemRetryBackoffFactor, float64(attempt-1)), float64(siemRetryMaxBackoff))
+	return max(time.Duration(base*2*rand.Float64()), 1) //nolint:gosec // jitter, not a secret
+}
+
+// siemFailed reports whether err is a transient failure of the SIEM: a network error or a 5xx. Only
+// such an error is worth a retry and counts for the breaker. After a 4xx the SIEM is healthy and the
+// payload was rejected, a request that cannot be built fails again in the same way, and the end of the
+// caller's context says nothing about the SIEM.
+func siemFailed(err error) bool {
+	if _, ok := errors.AsType[*terminalStatusError](err); ok {
+		return false
+	}
+	return err != nil && !errors.Is(err, errRequestConstruct) &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 // BreakerState returns the current circuit-breaker state as one of
@@ -398,12 +346,8 @@ func (d *AuditSIEMDrain) Start(ctx context.Context) {
 	d.startOnce.Do(func() {
 		bufSize := max(d.batchSize*siemBufferBatches, minSIEMBufferSize)
 		d.ch = make(chan domain.AuditEvent, bufSize)
-		d.done = make(chan struct{})
 		d.shutdownCh = make(chan struct{})
-		runCtx, cancel := context.WithCancel(ctx)
-		d.parentCtx = runCtx
-		d.cancelRun = cancel
-		d.loop.Go(func() { d.run(runCtx) })
+		d.openLoop(ctx, d.run)
 	})
 }
 
@@ -453,31 +397,30 @@ func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 			close(d.shutdownCh)
 		}
 	})
-	if d.done == nil {
+	if d.loop == nil {
 		return
 	}
-	timer := time.NewTimer(siemShutdownTimeout)
-	defer timer.Stop()
-	select {
-	case <-d.done:
-		d.loop.Wait()
+	budget, cancel := context.WithTimeout(ctx, siemShutdownTimeout)
+	defer cancel()
+	err := d.loop.Drain(budget)
+	if err == nil {
 		return
-	case <-ctx.Done():
+	}
+	switch {
+	case ctx.Err() != nil:
 		d.logger.Warn("audit SIEM drain stop budget ended before the drain finished", "error", ctx.Err())
-	case <-timer.C:
+	case budget.Err() != nil:
 		d.logger.Warn("audit SIEM drain did not finish within shutdown timeout",
 			"timeout", siemShutdownTimeout)
+	default:
+		d.logger.Error("audit SIEM drain loop failed", "error", err)
 	}
 
-	if d.cancelRun != nil {
-		d.cancelRun()
-	}
-	grace := time.NewTimer(siemAbortGrace)
-	defer grace.Stop()
-	select {
-	case <-d.done:
-		d.loop.Wait()
-	case <-grace.C:
+	d.loop.Cancel()
+	grace, cancelGrace := context.WithTimeout(context.WithoutCancel(ctx), siemAbortGrace)
+	defer cancelGrace()
+	if err := d.loop.Drain(grace); err != nil {
+		d.logger.Warn("audit SIEM drain loop did not leave after its cut", "error", err)
 	}
 	d.drainRemainingToSubDLQ() //nolint:contextcheck // runs on shutdown, after ctx is cancelled
 }
@@ -537,38 +480,25 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		return err
 	}
 
-	doOnce := func() (*http.Response, error) {
-		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint, bytes.NewReader(payload))
-		if rerr != nil {
-			return nil, fmt.Errorf("%w: request construction failed for %s", errRequestConstruct, d.endpointSanitized)
+	// The breaker counts a batch once, however often it was tried, and only if the SIEM failed it. last
+	// has the error of the caller.
+	var last error
+	attempts := guard.Retry(d.retryPolicy, func(ctx context.Context) (tick.None, error) {
+		last = d.post(ctx, payload)
+		return tick.None{}, last
+	})
+	_, execErr := d.breaker.Wrap(func(ctx context.Context) (tick.None, error) {
+		if _, err := attempts(ctx); err != nil && ctx.Err() != nil {
+			last = ctx.Err() // the caller gave up, perhaps between two attempts
 		}
-		req.Header.Set("Content-Type", "application/x-ndjson")
-		req.Header.Set("User-Agent", "Strait-Audit-SIEM/1.0")
-		if d.authToken != "" {
-			req.Header.Set("Authorization", "Bearer "+d.authToken)
+		if siemFailed(last) {
+			return tick.None{}, last
 		}
-		resp, herr := d.client.Do(req)
-		if herr != nil {
-			return nil, herr
-		}
-		// Drain and close immediately: we only care about the status code.
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError {
-			return resp, &terminalStatusError{status: resp.StatusCode}
-		}
-		if resp.StatusCode >= http.StatusInternalServerError {
-			return resp, &retryableStatusError{status: resp.StatusCode}
-		}
-		return resp, nil
+		return tick.None{}, nil
+	})(ctx)
+	if execErr == nil {
+		execErr = last
 	}
-
-	//nolint:bodyclose // doOnce drains and closes every response it returns
-	_, execErr := failsafe.With[*http.Response](d.breaker, d.retryPolicy).
-		WithContext(ctx).
-		GetWithExecution(func(_ failsafe.Execution[*http.Response]) (*http.Response, error) {
-			return doOnce()
-		})
 
 	if execErr != nil {
 		d.recordFailure(ctx, events, execErr)
@@ -577,6 +507,67 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 	d.recordSuccess(ctx, len(events))
 	d.logger.Info("audit events forwarded to SIEM",
 		"count", len(events), "endpoint", d.endpointSanitized)
+	return nil
+}
+
+// breakerChanged keeps the state for the gauge, and logs the change.
+func (d *AuditSIEMDrain) breakerChanged(to guard.BreakerState) {
+	switch to {
+	case guard.BreakerOpen:
+		d.breakerWasOpen.Store(true)
+		d.breakerState.Store(BreakerStateOpen)
+		if d.circuitOpenCnt != nil {
+			d.circuitOpenCnt.Add(context.Background(), 1)
+		}
+		d.logger.Warn("audit SIEM circuit breaker opened",
+			"endpoint", d.endpointSanitized,
+			"threshold", siemBreakerFailureThreshold,
+			"open_duration", siemBreakerOpenDuration)
+	case guard.BreakerTrial:
+		d.breakerState.Store(BreakerStateHalfOpen)
+		d.logger.Info("audit SIEM circuit breaker half-open; probing endpoint",
+			"endpoint", d.endpointSanitized)
+	case guard.BreakerClosed:
+		d.breakerState.Store(BreakerStateClosed)
+		d.breakerWasOpen.Store(false)
+		d.logger.Info("audit SIEM circuit breaker closed; endpoint healthy",
+			"endpoint", d.endpointSanitized)
+	}
+}
+
+// openLoop starts run in its own scope, whose context the forwards of it live under.
+func (d *AuditSIEMDrain) openLoop(ctx context.Context, run func(context.Context)) {
+	d.loop = tick.Open(ctx, 1)
+	d.parentCtx = d.loop.Context()
+	d.loop.Go("audit SIEM drain", func(ctx context.Context) (tick.None, error) {
+		run(ctx)
+		return tick.None{}, nil
+	})
+}
+
+// post sends payload once. It drains and closes the response, since only the status matters.
+func (d *AuditSIEMDrain) post(ctx context.Context, payload []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("%w: request construction failed for %s", errRequestConstruct, d.endpointSanitized)
+	}
+	req.Header.Set("Content-Type", "application/x-ndjson")
+	req.Header.Set("User-Agent", "Strait-Audit-SIEM/1.0")
+	if d.authToken != "" {
+		req.Header.Set("Authorization", "Bearer "+d.authToken)
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	switch {
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return &retryableStatusError{status: resp.StatusCode}
+	case resp.StatusCode >= http.StatusBadRequest:
+		return &terminalStatusError{status: resp.StatusCode}
+	}
 	return nil
 }
 
@@ -619,10 +610,6 @@ done:
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // the loop and its flush closures share the batch and its lock
 func (d *AuditSIEMDrain) run(ctx context.Context) {
-	defer close(d.done)
-	if d.cancelRun != nil {
-		defer d.cancelRun()
-	}
 	ticker := time.NewTicker(d.flushInterval)
 	defer ticker.Stop()
 
@@ -669,7 +656,7 @@ func (d *AuditSIEMDrain) run(ctx context.Context) {
 			// acquisition so FlushNow cannot interleave with us while we
 			// dequeue from d.ch. Holding the lock for the full drain is safe
 			// here because shutdownCh is only closed once (by Stop) and the
-			// caller blocks waiting for d.done: no new events are enqueued.
+			// caller blocks waiting for the loop: no new events are enqueued.
 			d.flushMu.Lock()
 			for {
 				select {
@@ -829,18 +816,14 @@ func classifyForwardError(err error) string {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, ErrSIEMCircuitOpen) {
-		return "circuit_open"
-	}
 	if _, ok := errors.AsType[*terminalStatusError](err); ok {
 		return "siem_4xx"
 	}
 	if _, ok := errors.AsType[*retryableStatusError](err); ok {
 		return "siem_5xx_exhausted"
 	}
-	// failsafe-go's circuitbreaker.ErrOpen indicates the breaker short-
-	// circuited the call. Match by error string/type.
-	if errors.Is(err, circuitbreaker.ErrOpen) {
+	// The breaker refused the call.
+	if errors.Is(err, guard.ErrBreakerOpen) {
 		return "circuit_open"
 	}
 	return "network_error"

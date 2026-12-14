@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestIntegration_RunsDebounceFireOnTwoNodes(t *testing.T) {
@@ -38,7 +38,7 @@ func TestIntegration_RunsDebounceFireOnTwoNodes(t *testing.T) {
 			}))
 		}
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range 2 {
 			poller := scheduler.NewDebouncePoller(st, q, 20*time.Millisecond)
 			wg.Go(func() { poller.Job().Run(ctx) })

@@ -20,7 +20,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
@@ -28,6 +27,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -220,7 +220,7 @@ func TestAPIPoolSizeUnderLoad(t *testing.T) {
 		perClient := make([]sample, clients)
 		start := time.Now()
 		from, until := start.Add(warmup), start.Add(warmup+measure)
-		var running conc.WaitGroup
+		running := tasks.New(t)
 		for c := range clients {
 			running.Go(func() {
 				mine := &perClient[c]
@@ -314,7 +314,7 @@ func delayedListener(t *testing.T, target string, delay time.Duration) func(*pgx
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	var forwarding conc.WaitGroup
+	forwarding := tasks.New(t)
 	forwarding.Go(func() {
 		for {
 			client, err := listener.Accept()

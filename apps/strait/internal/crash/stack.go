@@ -25,7 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/testutil"
 )
@@ -283,16 +283,13 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	if err != nil {
 		tb.Fatalf("crash harness: %v", err)
 	}
-	starters := pool.New().WithErrors().WithContext(ctx)
-	for _, p := range s.procs[1:] {
-		starters.Go(func(ctx context.Context) error {
-			if err := p.Start(ctx); err != nil {
-				return fmt.Errorf("%w\n%s", err, strings.Join(p.LogTail(), "\n"))
-			}
-			return nil
-		})
-	}
-	if err := starters.Wait(); err != nil {
+	// Every process is tried, so the failure shows the log of each one that did not start.
+	if _, err := tick.MapAll(ctx, tick.NoLimit, "start process", s.procs[1:], func(ctx context.Context, p *Process) (tick.None, error) {
+		if err := p.Start(ctx); err != nil {
+			return tick.None{}, fmt.Errorf("%w\n%s", err, strings.Join(p.LogTail(), "\n"))
+		}
+		return tick.None{}, nil
+	}); err != nil {
 		tb.Fatalf("crash harness: %v", err)
 	}
 	return s
@@ -320,7 +317,7 @@ func (s *Stack) Stop() {
 	s.stopOnce.Do(func() {
 		for _, p := range s.procs {
 			_ = p.Kill()
-			p.life.Wait()
+			s.close("the log reader of "+p.Name(), p.life.Wait)
 		}
 		if s.DB != nil {
 			s.checkNoUnscopedAccess(context.Background())
@@ -329,7 +326,7 @@ func (s *Stack) Stop() {
 		closers := slices.Clone(s.closers)
 		s.closeMu.Unlock()
 		for _, fn := range slices.Backward(closers) {
-			fn()
+			s.close("a helper", fn)
 		}
 		if s.tb.Failed() {
 			for _, p := range s.procs {
@@ -408,6 +405,18 @@ func (s *Stack) baseEnv() map[string]string {
 		// that Postgres has not reaped yet, exhaust it in a long kill loop.
 		"DB_MAX_CONNS": "20",
 		"DB_MIN_CONNS": "2",
+	}
+}
+
+// close runs one step of Stop. A step panics when a goroutine of its helper did. That fails
+// the test, and the steps after it still run, so no container or database stays behind.
+func (s *Stack) close(what string, fn func()) {
+	_, err := tick.Try(context.Background(), "close", func(context.Context) (tick.None, error) {
+		fn()
+		return tick.None{}, nil
+	})
+	if err != nil {
+		s.tb.Errorf("crash harness: %s failed: %s", what, describe(err))
 	}
 }
 

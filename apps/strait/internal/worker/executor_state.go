@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/deadletter"
 	"strait/internal/dispatch"
@@ -88,8 +88,7 @@ type Executor struct {
 	stopOnce                     sync.Once
 	drained                      chan struct{} // closed when a drain ended
 	drainedOnce                  sync.Once
-	pollWG                       sync.WaitGroup
-	bgWG                         conc.WaitGroup
+	background                   *tick.Scope  // the heartbeat and the event loop, opened by Run
 	callbackWG                   afterRunWork // the workflow callbacks queued and in flight
 	pollInFlight                 atomic.Int64
 	runStarted                   atomic.Bool

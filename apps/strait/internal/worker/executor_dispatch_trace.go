@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -122,11 +120,11 @@ func (e *Executor) dispatchInputs(ctx context.Context, job *domain.Job, run *dom
 	var inputs dispatchHeaderInputs
 	var secretsErr error
 
-	var dispatchWG conc.WaitGroup
+	var reads []func()
 	if cached, ok := dispatchCacheGet[[]domain.JobSecret](ctx, dispatchSecretsCacheKey(job)); ok {
 		inputs.secrets = cached
 	} else {
-		dispatchWG.Go(func() {
+		reads = append(reads, func() {
 			inputs.secrets, secretsErr = e.dispatchSecrets(ctx, job)
 		})
 	}
@@ -136,13 +134,13 @@ func (e *Executor) dispatchInputs(ctx context.Context, job *domain.Job, run *dom
 			inputs.checkpoint = cached
 		} else {
 			if scope, scopeErr := store.NewProjectScope(run.ProjectID); scopeErr == nil {
-				dispatchWG.Go(func() {
+				reads = append(reads, func() {
 					inputs.checkpoint, _ = e.store.GetLatestCheckpointScoped(ctx, scope, run.ID)
 				})
 			}
 		}
 	}
-	dispatchWG.Wait()
+	readTogether(ctx, reads)
 	if run.Attempt > 1 && inputs.checkpoint != nil {
 		dispatchCacheSet(ctx, "checkpoint:"+run.ID, inputs.checkpoint)
 	}

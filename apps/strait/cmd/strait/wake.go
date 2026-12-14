@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/wake"
 )
 
@@ -12,11 +10,7 @@ import (
 // outlives ctx, so commits made while the services drain still wake their
 // listeners; stop it after they have returned and before the pool closes.
 func startWaker(ctx context.Context, waker *wake.Waker, db wake.Execer) (stop func()) {
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	var wg conc.WaitGroup
-	wg.Go(func() { waker.Run(ctx, db) })
-	return func() {
-		cancel()
-		wg.Wait()
-	}
+	loops := newLoopGroup(ctx)
+	loops.Go("wake sender", func(ctx context.Context) { waker.Run(ctx, db) })
+	return loops.stop
 }

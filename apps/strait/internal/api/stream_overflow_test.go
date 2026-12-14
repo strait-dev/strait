@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 )
 
 // A run stream that lost messages ends, as the activity stream does, so that its
@@ -38,7 +38,7 @@ func TestRunStreamsEndAfterAnOverflow(t *testing.T) {
 
 			overflowed := make(chan struct{})
 			closed := make(chan struct{})
-			var feeder conc.WaitGroup
+			feeder := tasks.New(t)
 			defer feeder.Wait()
 			defer close(closed)
 			feeder.Go(func() {

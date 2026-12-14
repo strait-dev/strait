@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 type fakePartitionStore struct {
@@ -115,7 +116,7 @@ func TestPartitionEnsurer_LockAcquiredAndReleased(t *testing.T) {
 
 func TestPartitionEnsurer_RunExitsOnCancel(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	s := &fakePartitionStore{}
 	p := NewPartitionEnsurer(s, PartitionEnsurerConfig{Interval: 5 * time.Millisecond})

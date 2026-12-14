@@ -10,9 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/leonardomso/tick"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/pool"
 )
 
 const (
@@ -237,14 +236,13 @@ func runSlowEndpoint(ctx context.Context, e *env, res *result) error {
 		return err
 	}
 	var slow, fast attackOut
-	wg := conc.NewWaitGroup()
-	wg.Go(func() {
-		slow = e.attack([]target{{Project: project, JobID: slowID}}, slowRate, duration, "e-slow")
-	})
-	wg.Go(func() {
-		fast = e.attack([]target{{Project: project, JobID: fastID}}, fastRate, duration, "e-fast")
-	})
-	wg.Wait()
+	err = together(ctx, "attack",
+		func() { slow = e.attack([]target{{Project: project, JobID: slowID}}, slowRate, duration, "e-slow") },
+		func() { fast = e.attack([]target{{Project: project, JobID: fastID}}, fastRate, duration, "e-fast") },
+	)
+	if err != nil {
+		return err
+	}
 	all := append(append([]sample{}, slow.Samples...), fast.Samples...)
 	merged := attackOut{
 		Samples: all, Requests: slow.Requests + fast.Requests, Started: slow.Started, Ended: slow.Ended,
@@ -279,49 +277,40 @@ func runSlowEndpoint(ctx context.Context, e *env, res *result) error {
 func (e *env) batchJobs(ctx context.Context, project string, specs []jobSpec) ([]string, error) {
 	const group = 50
 	ids := make([]string, len(specs))
-	var firstErr error
-	var mu sync.Mutex
-	p := pool.New().WithMaxGoroutines(jobCreateWorkers)
-	for start := 0; start < len(specs); start += group {
+	err := tick.ForEachIndex(ctx, jobCreateWorkers, "create jobs", (len(specs)+group-1)/group, func(ctx context.Context, i int) error {
+		start := i * group
 		end := min(start+group, len(specs))
-		p.Go(func() {
-			jobs := lo.Map(specs[start:end], func(s jobSpec, _ int) map[string]any { return s.body() })
-			var out struct {
-				Created []struct {
-					ID   string `json:"id"`
-					Name string `json:"name"`
-				} `json:"created"`
-				Errors []struct {
-					Message string `json:"message"`
-				} `json:"errors"`
+		jobs := lo.Map(specs[start:end], func(s jobSpec, _ int) map[string]any { return s.body() })
+		var out struct {
+			Created []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"created"`
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		}
+		_, err := e.client.doSetup(ctx, http.MethodPost, "/v1/jobs/batch", project, map[string]any{"jobs": jobs}, &out)
+		if err == nil && len(out.Created) != end-start {
+			msg := "no detail"
+			if len(out.Errors) > 0 {
+				msg = out.Errors[0].Message
 			}
-			_, err := e.client.doSetup(ctx, http.MethodPost, "/v1/jobs/batch", project, map[string]any{"jobs": jobs}, &out)
-			mu.Lock()
-			defer mu.Unlock()
-			if err == nil && len(out.Created) != end-start {
-				msg := "no detail"
-				if len(out.Errors) > 0 {
-					msg = out.Errors[0].Message
-				}
-				err = fmt.Errorf("batch created %d of %d jobs: %s", len(out.Created), end-start, msg)
-			}
-			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				return
-			}
-			byName := make(map[string]string, len(out.Created))
-			for _, j := range out.Created {
-				byName[j.Name] = j.ID
-			}
-			for i := start; i < end; i++ {
-				ids[i] = byName[specs[i].Name]
-			}
-		})
-	}
-	p.Wait()
-	return ids, firstErr
+			err = fmt.Errorf("batch created %d of %d jobs: %s", len(out.Created), end-start, msg)
+		}
+		if err != nil {
+			return err
+		}
+		byName := make(map[string]string, len(out.Created))
+		for _, j := range out.Created {
+			byName[j.Name] = j.ID
+		}
+		for i := start; i < end; i++ {
+			ids[i] = byName[specs[i].Name]
+		}
+		return nil
+	})
+	return ids, err
 }
 
 // runSchedules is scenario d: every job carries the same daily cron, due at
@@ -493,70 +482,69 @@ func runAPIMix(ctx context.Context, e *env, res *result) error {
 	loadCtx, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
 	started := time.Now()
-	wg := conc.NewWaitGroup()
-	for c := range clients {
-		wg.Go(func() {
-			s := seeds[c%projects]
-			for i := c; loadCtx.Err() == nil; i++ {
-				var k *kind
-				var status int
-				var err error
-				began := time.Now()
-				var runID string
-				switch pick := (i*7 + c) % 100; {
-				case pick < mix.TriggerPct:
-					k = kinds["trigger"]
-					runID, status, err = e.client.triggerJob(loadCtx, s.project, s.jobs[i%len(s.jobs)])
-				case pick < mix.TriggerPct+20:
-					k = kinds["get_job"]
-					status, err = e.client.do(loadCtx, http.MethodGet, "/v1/jobs/"+s.jobs[i%len(s.jobs)], s.project, nil, nil)
-				case pick < mix.TriggerPct+40:
-					k = kinds["list_jobs"]
-					status, err = e.client.do(loadCtx, http.MethodGet, "/v1/jobs?project_id="+s.project, s.project, nil, nil)
-				case pick < mix.TriggerPct+55:
-					k = kinds["get_run"]
-					status, err = e.client.do(loadCtx, http.MethodGet, "/v1/runs/"+seededRuns[i%len(seededRuns)], s.project, nil, nil)
-				default:
-					k = kinds["list_runs"]
-					status, err = e.client.do(loadCtx, http.MethodGet, "/v1/runs?project_id="+s.project+"&limit=20", s.project, nil, nil)
-				}
-				if loadCtx.Err() != nil {
-					return
-				}
-				elapsed := time.Since(began)
-				total.Add(1)
-				codesMu.Lock()
-				codes[strconv.Itoa(status)]++
-				codesMu.Unlock()
-				if status == http.StatusTooManyRequests {
-					throttled.Add(1)
-				}
-				if err != nil {
-					failed.Add(1)
-					// A client that is told to retry later waits as told, up to
-					// maxClientBackoff, as a real client does.
-					var refused *statusError
-					if errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests {
-						select {
-						case <-time.After(clampBackoff(refused.RetryAfter)):
-						case <-loadCtx.Done():
-							return
-						}
-					}
-					continue
-				}
-				k.mu.Lock()
-				k.lat = append(k.lat, elapsed)
-				k.mu.Unlock()
-				if runID != "" {
-					triggeredMu.Lock()
-					triggered = append(triggered, sample{RunID: runID, SentAt: began})
-					triggeredMu.Unlock()
-				}
+	err := each(ctx, tick.NoLimit, "client", clients, func(c int) {
+		s := seeds[c%projects]
+		for i := c; loadCtx.Err() == nil; i++ {
+			var k *kind
+			var status int
+			var err error
+			began := time.Now()
+			var runID string
+			switch pick := (i*7 + c) % 100; {
+			case pick < mix.TriggerPct:
+				k = kinds["trigger"]
+				runID, status, err = e.client.triggerJob(loadCtx, s.project, s.jobs[i%len(s.jobs)])
+			case pick < mix.TriggerPct+20:
+				k = kinds["get_job"]
+				status, err = e.client.do(loadCtx, http.MethodGet, "/v1/jobs/"+s.jobs[i%len(s.jobs)], s.project, nil, nil)
+			case pick < mix.TriggerPct+40:
+				k = kinds["list_jobs"]
+				status, err = e.client.do(loadCtx, http.MethodGet, "/v1/jobs?project_id="+s.project, s.project, nil, nil)
+			case pick < mix.TriggerPct+55:
+				k = kinds["get_run"]
+				status, err = e.client.do(loadCtx, http.MethodGet, "/v1/runs/"+seededRuns[i%len(seededRuns)], s.project, nil, nil)
+			default:
+				k = kinds["list_runs"]
+				status, err = e.client.do(loadCtx, http.MethodGet, "/v1/runs?project_id="+s.project+"&limit=20", s.project, nil, nil)
 			}
-		})
+			if loadCtx.Err() != nil {
+				return
+			}
+			elapsed := time.Since(began)
+			total.Add(1)
+			codesMu.Lock()
+			codes[strconv.Itoa(status)]++
+			codesMu.Unlock()
+			if status == http.StatusTooManyRequests {
+				throttled.Add(1)
+			}
+			if err != nil {
+				failed.Add(1)
+				// A client that is told to retry later waits as told, up to
+				// maxClientBackoff, as a real client does.
+				var refused *statusError
+				if errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests {
+					select {
+					case <-time.After(clampBackoff(refused.RetryAfter)):
+					case <-loadCtx.Done():
+						return
+					}
+				}
+				continue
+			}
+			k.mu.Lock()
+			k.lat = append(k.lat, elapsed)
+			k.mu.Unlock()
+			if runID != "" {
+				triggeredMu.Lock()
+				triggered = append(triggered, sample{RunID: runID, SentAt: began})
+				triggeredMu.Unlock()
+			}
+		}
+	})
+	if err != nil {
+		return err
 	}
-	wg.Wait()
 	window := time.Since(started)
 	res.Requests = int(total.Load())
 	res.Codes = codes

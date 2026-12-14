@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -15,6 +14,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -90,7 +90,7 @@ func TestDrainStopsNewCalls(t *testing.T) {
 		s := &scriptedDeliveries{}
 		srv, _ := drainingServer(t, s)
 		registering, written := make(chan struct{}), make(chan struct{})
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() {
 			_ = srv.registry.writeRow(func() error {
 				close(registering)
@@ -198,8 +198,8 @@ func TestDrainIsConfirmed(t *testing.T) {
 		stream := newUnitWorkerStream(t.Context())
 		stream.sentCh = make(chan *workerv1.ServerMessage, 8)
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
-		startWorkerSendLoop(t.Context(), &wg, streamErr, worker.sent, stream, withSendHandoff(worker.handoff),
+		wg := tasks.New(t)
+		startWorkerSendLoop(t.Context(), wg, streamErr, worker.sent, stream, withSendHandoff(worker.handoff),
 			withSendFinish(worker.ending.finished()), withSendConfirm(worker.confirm))
 		assert.NotNil(t, (<-stream.sentCh).GetDrainConfirmed())
 		worker.ending.finish()
@@ -211,7 +211,7 @@ func TestDrainIsConfirmed(t *testing.T) {
 	t.Run("WRK-113 the confirmation is due only once the stream sends no new call", func(t *testing.T) {
 		t.Parallel()
 		svc, stream := service(t)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		svc.registry.mu.Lock() // A call is being handed to the stream.
 		wg.Go(func() { svc.drainStream(t.Context(), stream.ConnectedWorker, "deploy") })
 		time.Sleep(50 * time.Millisecond)
@@ -305,8 +305,8 @@ func TestDrainFinishesStreams(t *testing.T) {
 		sendCh <- &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Drain{Drain: &workerv1.DrainNotice{}}}
 		ending.finish()
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
-		startWorkerSendLoop(t.Context(), &wg, streamErr, sendCh, stream, withSendHandoff(handoff), withSendFinish(ending.finished()))
+		wg := tasks.New(t)
+		startWorkerSendLoop(t.Context(), wg, streamErr, sendCh, stream, withSendHandoff(handoff), withSendFinish(ending.finished()))
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errGatewayDraining)
 		wg.Wait()
 		require.Len(t, stream.sentCh, 2)
@@ -325,8 +325,8 @@ func TestDrainFinishesStreams(t *testing.T) {
 		confirm <- struct{}{}
 		ending.finish()
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
-		startWorkerSendLoop(t.Context(), &wg, streamErr, sendCh, stream, withSendFinish(ending.finished()), withSendConfirm(confirm))
+		wg := tasks.New(t)
+		startWorkerSendLoop(t.Context(), wg, streamErr, sendCh, stream, withSendFinish(ending.finished()), withSendConfirm(confirm))
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errGatewayDraining)
 		wg.Wait()
 		require.Len(t, stream.sentCh, 2)
@@ -337,7 +337,7 @@ func TestDrainFinishesStreams(t *testing.T) {
 		ending := newStreamFinish()
 		ending.finish()
 		start := time.Now()
-		require.ErrorIs(t, streamEnd(make(chan error), ending.finished()), errGatewayDraining)
+		require.ErrorIs(t, streamEnd(make(chan error), ending.finished(), nil), errGatewayDraining)
 		assert.Less(t, time.Since(start), 2*streamFlushTimeout)
 	})
 
@@ -346,7 +346,7 @@ func TestDrainFinishesStreams(t *testing.T) {
 		gate := &streamHandlerGate{}
 		var mu sync.Mutex
 		var read time.Time
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() {
 			time.Sleep(60 * time.Millisecond) // a message is being handled
 			mu.Lock()

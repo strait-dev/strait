@@ -15,13 +15,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // newTxTestPool opens a pool of maxConns connections on the shared test
@@ -450,7 +450,7 @@ func TestDB041TransactionConflicts(t *testing.T) {
 		}
 
 		var oneErr, twoErr error
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { oneErr = lockInOrder("one", "left", "right") })
 		wg.Go(func() { twoErr = lockInOrder("two", "right", "left") })
 		wg.Wait()

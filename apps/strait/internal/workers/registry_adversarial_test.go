@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -212,7 +212,7 @@ func TestAdversarial_SlotInflation(t *testing.T) {
 func TestAdversarial_SendChannelDeadlock_WRK059(t *testing.T) {
 	t.Parallel()
 
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
 
@@ -255,7 +255,7 @@ func TestAdversarial_SendChannelDeadlock_WRK059(t *testing.T) {
 func TestAdversarial_ReconnectStorm_ByAPIKeyConsistency(t *testing.T) {
 	t.Parallel()
 
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
 	const n = 100
@@ -299,7 +299,7 @@ func TestAdversarial_ReconnectStorm_ByAPIKeyConsistency(t *testing.T) {
 func TestAdversarial_SnapshotDuringDrain_WRK064(t *testing.T) {
 	t.Parallel()
 
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
 

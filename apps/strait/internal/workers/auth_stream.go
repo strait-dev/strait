@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -17,7 +15,7 @@ import (
 
 func (s *workerService) listenForAPIKeyRevocation(
 	ctx context.Context,
-	wg *conc.WaitGroup,
+	loops loopGroup,
 	streamErr chan<- error,
 	revokeKeySub *pubsub.Subscription,
 	cw *ConnectedWorker,
@@ -25,7 +23,7 @@ func (s *workerService) listenForAPIKeyRevocation(
 	workerID string,
 	projectID string,
 ) {
-	goStreamLoop(wg, "api key revocation listener", reportStreamEnd(streamErr), func() {
+	goStreamLoop(loops, loopKeyRevocation, reportStreamEnd(streamErr), func() {
 		defer revokeKeySub.Close()
 		signalCh := revokeKeySub.Ch
 		for {
@@ -106,7 +104,7 @@ func (d *keyDeadline) stop() {
 // of the stream (specs/streamauth). cw may be nil for a stream with no token.
 func (s *workerService) listenForAPIKeyExpiry(
 	ctx context.Context,
-	wg *conc.WaitGroup,
+	loops loopGroup,
 	streamErr chan<- error,
 	expiresAt time.Time,
 	hasExpiry bool,
@@ -120,7 +118,7 @@ func (s *workerService) listenForAPIKeyExpiry(
 	if hasExpiry {
 		watch.key.shorten(expiresAt)
 	}
-	goStreamLoop(wg, "api key expiry listener", reportStreamEnd(streamErr), func() {
+	goStreamLoop(loops, loopKeyExpiry, reportStreamEnd(streamErr), func() {
 		defer watch.close()
 		err := watch.run(ctx)
 		// The reason goes first: closing the other streams of the key also wakes the

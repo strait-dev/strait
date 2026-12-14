@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestLoadWebhook_SubscriptionCRUD(t *testing.T) {
@@ -92,7 +92,7 @@ func TestLoadWebhook_ConcurrentSubscriptionCreation(t *testing.T) {
 
 	const workers = 10
 	perWorker := loadVolume() / (workers * 5)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successes, failures atomic.Int64
 	start := time.Now()
 

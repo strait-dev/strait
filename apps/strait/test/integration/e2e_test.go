@@ -19,9 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 const (
@@ -122,7 +123,7 @@ type jobEndpoint struct {
 func startJobEndpoint(t *testing.T) *jobEndpoint {
 	t.Helper()
 
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	ep := &jobEndpoint{}
 	mux := http.NewServeMux()
 	// Use a unique path to avoid dispatch interference between tests.
@@ -560,7 +561,7 @@ func TestEndToEndStressLoop(t *testing.T) {
 	batchSize := 10
 	for batchStart := 0; batchStart < iterations; batchStart += batchSize {
 		batchEnd := min(batchStart+batchSize, iterations)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i := batchStart; i < batchEnd; i++ {
 			iter := i
 			wg.Go(func() {

@@ -20,7 +20,8 @@ Everything except `doc.go` builds only with `-tags crash`.
   harness ran as the owner (`approle.go`). `Stack.DB` stays the owner's.
 - `Stop` runs on `tb.Cleanup`: it kills every process, runs the closers of the helpers below
   (gates, taps, loads, approvers, proxies, extra endpoints), then logs the last 200 lines of each
-  process when the test failed. Helpers register with the stack, not with the test.
+  process when the test failed. Helpers register with the stack, not with the test. A goroutine of
+  a helper that panicked fails the test there, and the steps after it still run.
 - `Process(name)`, `Processes()`, `ProjectID()`, `DB` (a pool for checks), `Endpoint`.
 - `Binary(tb)` builds `strait/cmd/strait` with `-tags crash` once per test binary, or uses
   `STRAIT_CRASH_BINARY`. `STRAIT_CRASH_LEASE=production` starts every process with the shipped
@@ -50,7 +51,8 @@ Everything except `doc.go` builds only with `-tags crash`.
   transport errors. `TriggerOnce` sends one request and returns its status.
 - `StartLoad(ctx, LoadConfig)` (20 runs a second) and `StartPipelineLoad(ctx,
   PipelineLoadConfig)` (2 a second) trigger at a steady rate. `Load.Stop()` returns copies of
-  the accepted and failed keys and may be called again; the stack ends a load left running.
+  the accepted and failed keys and may be called again; it panics when a trigger did, because the
+  load then ended early. The stack ends a load left running.
 - `JobRuns`, `WaitRunStatus` (a timeout wraps `ErrRunNotFinished`), `ScheduleRuns`.
 
 **Recorders** (`recorder.go`, `endpoint.go`, `gate.go`, `calltap.go`): all four log the same
@@ -291,7 +293,8 @@ database.
   the same notification, and the one restarted to be armed mostly loses the claim.
 - Goroutines: every helper's goroutines end through its owner, which is `Stop` of the helper or
   the stack's closers, and a process's log readers end when the process exits. `RunKills` polls in
-  the caller's goroutine.
+  the caller's goroutine. A helper starts them with `goroutines` (`goroutines.go`), never with a
+  bare `go`, so that a panic in one reaches the test.
 - Signals go to the process group. The harness is Unix only (`syscall.Kill`). Run crash tests in
   one `go test` call: the shared Postgres container is removed by the previous binary's reaper.
 - `TestMain` removes the built binaries and clock build directories after the run.

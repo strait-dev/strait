@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 )
 
 const (
@@ -76,7 +76,7 @@ var errNoHTTPClient = errors.New("the runner has no HTTP client")
 
 // Run runs one session with the worker. The error is a *DivergenceError when the session
 // left its script, and says what went wrong around the session otherwise.
-func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Result, error) {
+func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (result *Result, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -96,16 +96,19 @@ func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Resul
 	if err != nil {
 		return nil, err
 	}
-	defer gateway.stop()
+	defer func() { err = errors.Join(err, gateway.stop(ctx)) }()
 
 	signals, ended := signals{
 		kindReconnect: make(chan struct{}), kindDrain: make(chan struct{}), kindClose: make(chan struct{}),
 	}, make(chan error, 1)
 	session := r.session(ctx, name, gateway.addr, script, check, signals)
-	var running conc.WaitGroup
-	defer running.Wait()
+	running := tick.Open(ctx, 1)
+	defer func() { err = errors.Join(err, running.Close(context.WithoutCancel(ctx))) }()
 	defer cancel()
-	running.Go(func() { ended <- worker(ctx, session) })
+	running.Go("conformance worker", func(ctx context.Context) (tick.None, error) {
+		ended <- worker(ctx, session)
+		return tick.None{}, nil
+	})
 
 	runID, err := r.play(ctx, script, check, api, jobID, signals)
 	if err != nil {

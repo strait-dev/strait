@@ -139,7 +139,7 @@ LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \
 ### Code conventions
 
 - Raw SQL with `pgx/v5`. No ORM, no query builders.
-- Structured concurrency with `sourcegraph/conc` (safe goroutine lifecycle) and `alitto/pond` (bounded worker pools).
+- Structured concurrency with `leonardomso/tick` (goroutine lifecycle, bounded pools, retries and circuit breakers).
 - Wrap errors with `%w` and enough context to trace the call site.
 - No global state. Wire dependencies through constructors and functional options (`With*`).
 - No emojis in code, comments, logs, or commit messages.

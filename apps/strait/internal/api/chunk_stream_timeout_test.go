@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 )
 
 func newChunkStreamServerWithDuration(t *testing.T, ms *APIStoreMock, pub *mockPublisher, maxDuration time.Duration) *Server {
@@ -45,7 +45,7 @@ func newChunkStreamServerWithDuration(t *testing.T, ms *APIStoreMock, pub *mockP
 // Without the timeout the goroutine would block indefinitely on a healthy
 // subscription, holding the SSE conn slot.
 func TestChunkStreamClosesAfterMaxDuration(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

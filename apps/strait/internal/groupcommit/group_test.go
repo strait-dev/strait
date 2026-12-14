@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestGroup(t *testing.T) {
@@ -30,7 +31,7 @@ func TestGroup(t *testing.T) {
 			}
 			return answers, nil
 		})
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		add := func(i int) {
 			got, err := g.Add(ctx, i)
 			if assert.NoError(t, err) {

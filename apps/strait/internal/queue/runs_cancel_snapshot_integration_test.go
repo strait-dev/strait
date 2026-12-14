@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // waitForLockWaiter blocks until some backend of the test database waits on a lock, so a test can
@@ -109,7 +109,7 @@ func TestDUR365_ACancelFreesTheSlotOfAClaimThatFollowedARequeue(t *testing.T) {
 	_, err = holder.Exec(set.ctx, `SELECT 1 FROM runs WHERE id = $1 FOR UPDATE`, running)
 	require.NoError(t, err)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var canceled []store.BulkCancelResult
 	var cancelErr error
 	wg.Go(func() { canceled, cancelErr = set.st.BulkCancelRuns(set.ctx, []string{running}, time.Now(), "test") })

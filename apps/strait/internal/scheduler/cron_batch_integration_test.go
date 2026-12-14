@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +17,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // addJob creates another every-minute job in the fixture's project.
@@ -261,7 +261,7 @@ func TestTRIG034_OnlyTheLeaderFires(t *testing.T) {
 	st := store.NewWithContextRouting(f.pool)
 	cs := NewCronScheduler(st, f.pq, nil).WithAdvisoryLocker(st)
 	runCtx, cancel := context.WithCancel(ctx)
-	var follower conc.WaitGroup
+	follower := tasks.New(t)
 	follower.Go(func() { cs.Run(runCtx) })
 	defer func() {
 		cancel()

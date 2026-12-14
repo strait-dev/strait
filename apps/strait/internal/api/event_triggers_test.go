@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -20,6 +19,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 func newEventTriggersTestServer(t *testing.T, s APIStore, wfCallback WorkflowCallback) *Server {
@@ -1410,7 +1410,7 @@ func TestHandleEventTriggerStream_ReceivesMessage(t *testing.T) {
 }
 
 func TestHandleEventTriggerStream_IgnoresGenericRequestTimeout(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -1431,7 +1431,7 @@ func TestHandleEventTriggerStream_IgnoresGenericRequestTimeout(t *testing.T) {
 	sub := pubsub.NewSubscription(ch, cancel)
 	pub := &mockPublisher{
 		subscribeFn: func(_ context.Context, _ string) (*pubsub.Subscription, error) {
-			var concWG conc.WaitGroup
+			concWG := tasks.New(t)
 			defer concWG.Wait()
 			concWG.Go(func() {
 				time.Sleep(50 * time.Millisecond)

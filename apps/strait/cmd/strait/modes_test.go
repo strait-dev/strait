@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/scheduler"
+	"strait/internal/testutil/tasks"
 )
 
 func namesOf(running []component) []string {
@@ -112,7 +112,7 @@ func TestWRK219_FailedStartDrainsWhatRuns(t *testing.T) {
 	err := p.serve(t.Context(), []component{
 		{name: "first", start: func(p *process) error {
 			p.onStop(func() { events = append(events, "stopped") })
-			p.group.Go(func(ctx context.Context) error {
+			p.group.Go("service", func(ctx context.Context) error {
 				<-ctx.Done()
 				time.Sleep(10 * time.Millisecond)
 				events = append(events, "drained")
@@ -142,7 +142,7 @@ func TestWRK219_OpsListenerOutlivesTheDrain(t *testing.T) {
 
 	var base string
 	done := make(chan error, 1)
-	var serving conc.WaitGroup
+	serving := tasks.New(t)
 	defer serving.Wait()
 	serving.Go(func() {
 		done <- p.serve(ctx, []component{
@@ -152,7 +152,7 @@ func TestWRK219_OpsListenerOutlivesTheDrain(t *testing.T) {
 				status, body := opsGet(t, base+"/readyz")
 				assert.Equal(t, http.StatusServiceUnavailable, status)
 				assert.Contains(t, body, "starting")
-				p.group.Go(func(ctx context.Context) error {
+				p.group.Go("service", func(ctx context.Context) error {
 					<-ctx.Done()
 					close(draining)
 					<-finish
@@ -219,7 +219,7 @@ func TestWRK219_ExitOfAStoppedProcess(t *testing.T) {
 	t.Parallel()
 	ends := func(with error) component {
 		return component{name: "component", start: func(p *process) error {
-			p.group.Go(func(ctx context.Context) error {
+			p.group.Go("service", func(ctx context.Context) error {
 				<-ctx.Done()
 				return with
 			})
@@ -230,7 +230,7 @@ func TestWRK219_ExitOfAStoppedProcess(t *testing.T) {
 	lost := errors.New("the last write failed")
 	// later ends after every other component has, so its error is not the first one.
 	later := component{name: "later", start: func(p *process) error {
-		p.group.Go(func(ctx context.Context) error {
+		p.group.Go("service", func(ctx context.Context) error {
 			<-ctx.Done()
 			time.Sleep(20 * time.Millisecond)
 			return lost
@@ -239,7 +239,7 @@ func TestWRK219_ExitOfAStoppedProcess(t *testing.T) {
 	}}
 	fails := func(with error) component {
 		return component{name: "fails", start: func(p *process) error {
-			p.group.Go(func(context.Context) error { return with })
+			p.group.Go("service", func(context.Context) error { return with })
 			return nil
 		}}
 	}

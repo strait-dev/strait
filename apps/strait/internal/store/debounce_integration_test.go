@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestUpsertDebouncePending(t *testing.T) {
@@ -428,7 +428,7 @@ func TestUpsertDebouncePending_DuringFireStartsNewPending(t *testing.T) {
 		FireAt:      time.Now().UTC().Add(time.Minute),
 	}
 	upserted := make(chan error, 1)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	defer wg.Wait()
 
 	require.NoError(t, q.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {

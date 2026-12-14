@@ -17,11 +17,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -149,14 +148,18 @@ func workerScenarioImpl(ctx context.Context, cfg WorkerConfig) (*WorkerScenarioR
 
 	start := time.Now()
 
-	var wg sync.WaitGroup
-	for i := range cfg.WorkerCount {
-		workerID := fmt.Sprintf("loadtest-worker-%04d", i)
-		wg.Add(1)
-		go runWorkerAndDone(ctx, cfg, workerID, &dispatched, &succeeded, &failed, &errCount, &wg)
+	err := runLoad(ctx, func(ctx context.Context, g *tick.Group) error {
+		for i := range cfg.WorkerCount {
+			workerID := fmt.Sprintf("loadtest-worker-%04d", i)
+			g.Go(workerID, func(context.Context) (tick.None, error) {
+				return tick.None{}, runSimulatedWorker(ctx, cfg, workerID, &dispatched, &succeeded, &failed, &errCount)
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("worker scenario: %w", err)
 	}
-
-	wg.Wait()
 	elapsed := time.Since(start)
 
 	total := dispatched.Load()
@@ -175,43 +178,31 @@ func workerScenarioImpl(ctx context.Context, cfg WorkerConfig) (*WorkerScenarioR
 	}, nil
 }
 
-// runWorkerAndDone is a thin shim that calls runSimulatedWorker then decrements wg.
-func runWorkerAndDone(
-	ctx context.Context,
-	cfg WorkerConfig,
-	workerID string,
-	dispatched, succeeded, failed, errCount *atomic.Int64,
-	wg *sync.WaitGroup,
-) {
-	defer wg.Done()
-	runSimulatedWorker(ctx, cfg, workerID, dispatched, succeeded, failed, errCount)
-}
-
 // runSimulatedWorker dials, registers, and processes tasks in a reconnect loop
 // until ctx is cancelled. On a clean stream close (server-initiated EOF with no
-// error), it exits without reconnecting so the caller can wait-group correctly.
+// error), it exits without reconnecting. It returns an error only for a goroutine that
+// panicked; a lost stream is counted in errCount and connected again.
 func runSimulatedWorker(
 	ctx context.Context,
 	cfg WorkerConfig,
 	workerID string,
 	dispatched, succeeded, failed, errCount *atomic.Int64,
-) {
+) error {
 	backoff := 250 * time.Millisecond
 
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
+	for ctx.Err() == nil {
 		streamErr := connectAndStream(ctx, cfg, workerID, dispatched, succeeded, failed)
+		if _, panicked := errors.AsType[*tick.PanicError](streamErr); panicked {
+			return streamErr
+		}
 		switch {
 		case streamErr == nil:
 			// Clean disconnect: either ctx was cancelled inside connectAndStream
 			// or the server closed the stream gracefully (EOF). Exit the loop.
-			return
+			return nil
 		case ctx.Err() != nil:
 			// Our own cancellation raced with a stream error; treat as clean exit.
-			return
+			return nil //nolint:nilerr // the end of the context is how the scenario stops
 		default:
 			// Transient error: reconnect with exponential backoff.
 			errCount.Add(1)
@@ -222,12 +213,13 @@ func runSimulatedWorker(
 			)
 			select {
 			case <-ctx.Done():
-				return
+				return nil
 			case <-time.After(backoff):
 			}
 			backoff = min(backoff*2, cfg.MaxBackoff)
 		}
 	}
+	return nil
 }
 
 // connectAndStream establishes one gRPC dial, registers, and runs the recv/send
@@ -243,11 +235,21 @@ func connectAndStream(
 	workerID string,
 	dispatched, succeeded, failed *atomic.Int64,
 ) error {
-	streamCtx, streamCancel := context.WithCancel(ctx)
-	var streamWG conc.WaitGroup
-	var taskWG conc.WaitGroup
-	defer taskWG.Wait()
-	defer streamWG.Wait()
+	return runLoad(ctx, func(streamCtx context.Context, g *tick.Group) error {
+		return serveStream(ctx, streamCtx, g, cfg, workerID, dispatched, succeeded, failed)
+	})
+}
+
+// serveStream is one stream. A task works until ctx ends, also after its stream did, and
+// streamCtx ends with the stream.
+func serveStream(
+	ctx, streamCtx context.Context,
+	g *tick.Group,
+	cfg WorkerConfig,
+	workerID string,
+	dispatched, succeeded, failed *atomic.Int64,
+) error {
+	streamCtx, streamCancel := context.WithCancel(streamCtx)
 	defer streamCancel()
 
 	conn, err := grpc.NewClient(
@@ -303,7 +305,7 @@ func connectAndStream(
 	recvErr := make(chan error, 1)
 
 	// Recv goroutine: must not call stream.Send().
-	streamWG.Go(func() {
+	g.Go("receive", task(func() {
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
@@ -316,7 +318,7 @@ func connectAndStream(
 				return
 			}
 		}
-	})
+	}))
 
 	var tokens protocol.TokenKeeper
 	hbTicker := time.NewTicker(cfg.HeartbeatInterval)
@@ -363,7 +365,7 @@ func connectAndStream(
 				ta := p.TaskAssignment
 				dispatched.Add(1)
 
-				taskWG.Go(func() {
+				g.Go("simulated task", task(func() {
 					result := simulateTask(ctx, cfg, ta)
 					if result.GetTaskResult().GetStatus() == "success" {
 						succeeded.Add(1)
@@ -374,7 +376,7 @@ func connectAndStream(
 					case outbound <- result:
 					case <-streamCtx.Done():
 					}
-				})
+				}))
 
 			case *workerv1.ServerMessage_CancelTask:
 				// Simulated tasks honour context cancellation; nothing extra needed.

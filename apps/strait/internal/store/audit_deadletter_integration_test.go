@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestAuditDeadletter_RoundTrip(t *testing.T) {
@@ -155,7 +155,7 @@ func TestAuditDeadletter_MarkReclaimed_PersistsMarker(t *testing.T) {
 }
 
 func TestReplayAuditEventDeadletter_ConcurrentReplayInsertsOnce(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	mustClean(t, ctx)

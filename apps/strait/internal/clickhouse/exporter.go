@@ -10,11 +10,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/httputil"
+	"strait/internal/telemetry"
 )
 
 // ExporterConfig controls the async export worker behavior.
@@ -195,7 +196,8 @@ type Exporter struct {
 	stopping        atomic.Bool
 	stopOnce        sync.Once
 	stopCh          chan struct{}
-	done            chan struct{}
+	// loop holds the flush loop from Start on. It is nil before.
+	loop *tick.Scope
 
 	// flushTimeout and finalFlushTimeout override the defaults when set.
 	flushTimeout      time.Duration
@@ -221,17 +223,11 @@ func NewExporter(client *Client, config ExporterConfig, logger *slog.Logger) *Ex
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// done is initialized as a closed channel so that Stop() without Start()
-	// does not block forever waiting for a goroutine that was never launched.
-	done := make(chan struct{})
-	close(done)
-
 	return &Exporter{
 		client: client,
 		config: config,
 		logger: logger,
 		stopCh: make(chan struct{}),
-		done:   done,
 	}
 }
 
@@ -271,43 +267,23 @@ func (e *Exporter) Enqueue(record any) bool {
 	return true
 }
 
-// Start begins the background flush loop.
+// Start begins the background flush loop. Only the first call starts one.
 func (e *Exporter) Start(ctx context.Context) {
-	if e == nil {
+	if e == nil || e.loop != nil {
 		return
 	}
-	// Replace the pre-closed done channel with a fresh one so Stop() can
-	// wait for the goroutine to finish.
-	e.done = make(chan struct{})
-	var wg conc.WaitGroup
-	wg.Go(func() {
-		defer close(e.done)
-		defer func() {
-			if r := recover(); r != nil {
-				slog.Error("clickhouse exporter panic recovered", "panic", r)
-			}
-		}()
-		ticker := time.NewTicker(e.config.FlushInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				e.flush(ctx)
-			case <-e.stopCh:
-				e.flushWithin(ctx, e.finalFlushTimeoutOrDefault())
-				return
-			case <-ctx.Done():
-				e.flushWithin(context.WithoutCancel(ctx), e.finalFlushTimeoutOrDefault())
-				return
-			}
-		}
+	// The loop watches ctx itself and flushes once more after it ended, so its scope must not end
+	// with ctx.
+	e.loop = tick.Open(context.WithoutCancel(ctx), 1)
+	e.loop.Go("clickhouse exporter", func(context.Context) (tick.None, error) {
+		e.run(ctx)
+		return tick.None{}, nil
 	})
 }
 
 // Stop signals the exporter to flush remaining records and shut down.
 // Records enqueued after Stop() returns are silently dropped.
-// Safe to call multiple times; subsequent calls are no-ops.
+// Safe to call multiple times, and without Start; each call waits for the loop.
 func (e *Exporter) Stop() {
 	if e == nil {
 		return
@@ -316,7 +292,13 @@ func (e *Exporter) Stop() {
 		e.stopping.Store(true)
 		close(e.stopCh)
 	})
-	<-e.done
+	if e.loop == nil {
+		return
+	}
+	// The timeout of the last flush bounds this wait.
+	if err := e.loop.Close(context.Background()); err != nil {
+		e.logger.Error("clickhouse exporter loop failed", "error", err)
+	}
 }
 
 // Insert writes records now, bypassing the buffer, for a caller that must know
@@ -354,6 +336,30 @@ func (e *Exporter) PendingSnapshot() []any {
 	return e.queue.records()
 }
 
+// run flushes until ctx ends or Stop is called, and then once more. A flush that panics loses its
+// batch and not the loop.
+func (e *Exporter) run(ctx context.Context) {
+	ticker := time.NewTicker(e.config.FlushInterval)
+	defer ticker.Stop()
+
+	flush := func(ctx context.Context, timeout time.Duration) {
+		telemetry.RunRecovered("clickhouse exporter", func() { e.flushWithin(ctx, timeout) })
+	}
+	for {
+		select {
+		case <-ticker.C:
+			flush(ctx, e.flushTimeoutOrDefault())
+		case <-e.stopCh:
+			// ctx can have ended in the same moment, and must not fail the last flush.
+			flush(context.WithoutCancel(ctx), e.finalFlushTimeoutOrDefault())
+			return
+		case <-ctx.Done():
+			flush(context.WithoutCancel(ctx), e.finalFlushTimeoutOrDefault())
+			return
+		}
+	}
+}
+
 // countDropped counts dropped records. It does not log: while ClickHouse is
 // stalled every Enqueue drops, so the next flush reports the total once.
 func (e *Exporter) countDropped(reason []metric.AddOption, n int) {
@@ -377,12 +383,13 @@ func (e *Exporter) logDropped() {
 }
 
 // flush sends the buffered records within the periodic flush timeout.
-func (e *Exporter) flush(ctx context.Context) {
-	timeout := e.flushTimeout
-	if timeout <= 0 {
-		timeout = defaultFlushTimeout
+func (e *Exporter) flush(ctx context.Context) { e.flushWithin(ctx, e.flushTimeoutOrDefault()) }
+
+func (e *Exporter) flushTimeoutOrDefault() time.Duration {
+	if e.flushTimeout > 0 {
+		return e.flushTimeout
 	}
-	e.flushWithin(ctx, timeout)
+	return defaultFlushTimeout
 }
 
 func (e *Exporter) finalFlushTimeoutOrDefault() time.Duration {

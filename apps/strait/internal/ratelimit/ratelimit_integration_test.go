@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/ratelimit"
 	"strait/internal/testutil"
 	"strait/internal/testutil/leakcheck"
+	"strait/internal/testutil/tasks"
 )
 
 var testRedis *testutil.TestRedis
@@ -136,7 +136,7 @@ func TestAllow_ConcurrentAccess(t *testing.T) {
 	var mu sync.Mutex
 	var allowed, denied int
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range goroutines {
 		wg.Go(func() {
 			res, err := rl.AllowStrict(ctx, key, limit, window)
