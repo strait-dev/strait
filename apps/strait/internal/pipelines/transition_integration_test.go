@@ -220,6 +220,35 @@ func TestStepTransitionRoundTrips(t *testing.T) {
 		assert.Equal(t, domain.StepRunning, s.step(t, run.ID, "c").Status)
 	})
 
+	t.Run("PIPE-087 the last step closes its run in one statement", func(t *testing.T) {
+		s := newTimerStack(t)
+		counter := &testutil.RoundTrips{ScopedOnly: true}
+		pool, err := s.db.TracedPool(ctx, counter)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{ConsumerName: "last-step"})
+		_, callback := newPipelineStack(store.New(pool), q, slog.New(slog.DiscardHandler))
+		end := func(t *testing.T, step domain.PipelineStep) int64 {
+			t.Helper()
+			run := s.run(t, step)
+			stepRun := s.step(t, run.ID, step.StepRef)
+			s.completeRun(t, stepRun.JobRunID)
+			jobRun, err := s.queries.GetRun(ctx, stepRun.JobRunID)
+			require.NoError(t, err)
+			counter.Reset()
+			require.NoError(t, callback.OnJobRunTerminal(counter.Scope(ctx), jobRun))
+			assert.Equal(t, domain.WfStatusCompleted, s.status(t, run.ID))
+			return counter.Count()
+		}
+		tolerant := jobStep("tolerant")
+		tolerant.OnFailure = domain.Continue
+
+		// The first end also reads what the process keeps afterwards.
+		end(t, jobStep("warm"))
+		strict, read := end(t, jobStep("only")), end(t, tolerant)
+		assert.Equal(t, read-2, strict, "a run whose steps may fail and go on reads its failed steps and itself first")
+	})
+
 	t.Run("PIPE-089 the steps a fan-out holds back are explained in one write", func(t *testing.T) {
 		s := newTimerStack(t)
 		counter := &testutil.RoundTrips{ScopedOnly: true}

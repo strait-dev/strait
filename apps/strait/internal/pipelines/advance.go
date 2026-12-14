@@ -110,12 +110,12 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 
 // completeFinishedRuns completes the runs that have nothing left to do, a project at a time, and
 // returns the others for checkPipelineCompletion: a run whose steps failed, a child run and a run
-// that moved on its own are decided the way a single run is. Closing one run is no cheaper this way,
-// so a single run takes the ordinary path.
+// that moved on its own are decided the way a single run is. A single run takes this path when the
+// statement is sure to complete it, so that one that is not costs no statement more.
 //
 //nolint:gocognit // Finalizes pipeline runs inside the transition; it stays whole with the checks that fence it.
 func (s *StepCallback) completeFinishedRuns(ctx context.Context, closing []*wfCtx) ([]*wfCtx, error) {
-	if len(closing) < 2 {
+	if len(closing) == 0 || len(closing) == 1 && !closing[0].endsCompleted() {
 		return closing, nil
 	}
 	var projects []string
@@ -155,6 +155,15 @@ func (s *StepCallback) completeFinishedRuns(ctx context.Context, closing []*wfCt
 		}
 	}
 	return rest, nil
+}
+
+// endsCompleted reports whether the run can only complete once no step of it is open: it is at work,
+// tells no parent, and every step that could have failed would have ended it.
+func (wc *wfCtx) endsCompleted() bool {
+	return !wc.run.Status.IsTerminal() && wc.run.ParentPipelineRunID == "" &&
+		lo.EveryBy(wc.steps, func(step domain.PipelineStep) bool {
+			return step.OnFailure != domain.Continue && step.OnFailure != domain.SkipDependents
+		})
 }
 
 // applyFinished records the steps this transition counted and applies the

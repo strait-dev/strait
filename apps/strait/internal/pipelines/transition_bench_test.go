@@ -447,3 +447,21 @@ func BenchmarkPipelineTrigger(b *testing.B) {
 	total.report(b, b.N, "trigger")
 	b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N), "ms/trigger")
 }
+
+// BenchmarkStepLast ends the only step of a run, which completes the run.
+func BenchmarkStepLast(b *testing.B) {
+	h := newStepBench(b)
+	pipelineID := h.define(b, []string{"only"}, nil)
+
+	var spent time.Duration
+	var total tally
+	for b.Loop() {
+		runID := h.trigger(b, pipelineID)
+		run := h.endJobRun(b, runID, "only")
+		h.counter.Reset()
+		spent += h.finish(b, run)
+		h.take(&total)
+	}
+	total.report(b, b.N, "step")
+	b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N), "ms/step")
+}
