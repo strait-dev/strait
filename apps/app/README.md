@@ -208,7 +208,7 @@ The app never writes to the Go service DB directly. All mutations go through ser
 
 Better Auth handles authentication with support for multiple providers, passkeys, and 2FA.
 
-The `authMiddleware` validates sessions and attaches `user`, `session`, and `activeOrganizationId` to server function context. IDOR protection is enforced via `requireOrgAccess` and `requireProjectAccess` middleware.
+The `authMiddleware` validates sessions and attaches `user`, `session`, and `activeOrganizationId` to server function context. Server functions check organization membership, the active project's membership and the exact project role scope through `require-project-scope.ts` before calling the Go API with the internal secret. The organization owner or admin who creates a project is given the project admin role through the project-role bootstrap, and switching the active project requires project membership. UI permission flags come from the project role only; an organization role grants no project permissions by itself.
 
 ### What the Go API is told
 

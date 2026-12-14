@@ -19,10 +19,7 @@ import { getPostHog } from "@/lib/analytics";
 import { apiPath } from "@/lib/api-client.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveProjectAccess,
-  requireActiveProjectAdmin,
-} from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 const RUN_DETAIL_RETRY_COUNT = 2;
 const RUN_DETAIL_RETRY_BASE_MS = 1000;
@@ -44,7 +41,7 @@ const fetchRuns = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(
     async ({ context, data }): Promise<PaginatedResponse<RunSummary>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "runs:read");
       return await runWithSentryReport(
         apiEffect<PaginatedResponse<RunSummary>>("/v1/runs", {
           params: {
@@ -65,7 +62,7 @@ const fetchRun = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<JobRun> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "runs:read");
       return await runWithSentryReport(
         apiEffect<JobRun>(apiPath`/v1/runs/${data.id}`)
       );
@@ -80,7 +77,7 @@ const fetchRunEvents = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<RunEvent>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "runs:read");
       return await runWithSentryReport(
         apiEffect<PaginatedResponse<RunEvent>>(
           apiPath`/v1/runs/${data.runId}/events`,
@@ -98,7 +95,7 @@ const replayRunFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<JobRun> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "runs:write");
       return await runWithSentryReport(
         apiEffect<JobRun>(apiPath`/v1/runs/${data.runId}/replay`, {
           method: "POST",
@@ -111,7 +108,7 @@ const cancelRunFn = createServerFn({ method: "POST" })
   .inputValidator((data: { runId: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "runs:write");
     return await runWithSentryReport(
       apiEffect<void>(apiPath`/v1/runs/${data.runId}`, { method: "DELETE" })
     );

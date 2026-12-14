@@ -10,6 +10,7 @@ import {
 } from "@/lib/emails";
 import { kvGet, kvGetDelete, kvSet, kvSetIfAbsent } from "@/lib/kv.server";
 import { ensureProjectTable } from "@/lib/project-handler";
+import { userHasProjectMembership } from "@/lib/project-roles.server";
 import { sendEmail } from "@/lib/resend.server";
 import type {
   ResendOrganizationDeletionCodeResponseSchema,
@@ -115,21 +116,31 @@ export const setActiveOrganizationAuth = createServerFn({ method: "POST" })
       throw new Error("Failed to set active organization");
     }
 
-    const projectResult = await getAuthPool().query<ProjectRow>(
-      `SELECT id
-       FROM project
-       WHERE organization_id = $1
-       ORDER BY created_at ASC
-       LIMIT 1`,
-      [data.organizationId]
-    );
-
-    const activeProjectId = projectResult.rows[0]?.id ?? null;
-
     const session = await auth.api.getSession({ headers });
     if (!session?.user?.id) {
       throw new Error("Unauthorized");
     }
+
+    const projectResult = await getAuthPool().query<ProjectRow>(
+      `SELECT id
+       FROM project
+       WHERE organization_id = $1
+       ORDER BY created_at ASC`,
+      [data.organizationId]
+    );
+
+    const membership = await Promise.all(
+      projectResult.rows.map(async (project) => {
+        try {
+          return (await userHasProjectMembership(project.id, session.user.id))
+            ? project.id
+            : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const activeProjectId = membership.find((id) => id !== null) ?? null;
 
     await getAuthPool().query(
       `UPDATE "user"

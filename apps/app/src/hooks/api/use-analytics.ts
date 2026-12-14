@@ -3,7 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import { requireActiveProjectAccess } from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 type CostTrendPoint = {
   date: string;
@@ -80,7 +80,7 @@ const fetchCostTrends = createServerFn({ method: "GET" })
   .inputValidator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<CostTrendPoint[]> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "stats:read");
     const response = await runWithSentryReport(
       apiEffect<CostTrendResponse[]>("/v1/analytics/costs/trends", {
         params: rangeParams(data.window),
@@ -97,7 +97,7 @@ const fetchTopCosts = createServerFn({ method: "GET" })
   .inputValidator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<TopCostEntry[]> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "stats:read");
     const response = await runWithSentryReport(
       apiEffect<TopCostResponse[]>("/v1/analytics/costs/top", {
         params: rangeParams(data.window),
@@ -113,7 +113,7 @@ const fetchPerformance = createServerFn({ method: "GET" })
   .inputValidator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<PerformancePoint[]> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "stats:read");
     const response = await runWithSentryReport(
       apiEffect<PerformanceResponse>("/v1/analytics/performance", {
         params: { period_hours: periodHours(data.window) },

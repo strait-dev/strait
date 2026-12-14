@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockApiRequest, mockRequireActiveProjectAccess } = vi.hoisted(() => ({
+const {
+  mockApiRequest,
+  mockRequireActiveProjectAccess,
+  mockRequireProjectAccess,
+} = vi.hoisted(() => ({
   mockApiRequest: vi.fn(),
   mockRequireActiveProjectAccess: vi.fn(),
+  mockRequireProjectAccess: vi.fn(),
 }));
 
 vi.mock("@/lib/api-client.server", () => ({
@@ -19,15 +24,22 @@ vi.mock("@/lib/api-client.server", () => ({
 
 vi.mock("@/middlewares/require-access", () => ({
   requireActiveProjectAccess: mockRequireActiveProjectAccess,
+  requireProjectAccess: mockRequireProjectAccess,
 }));
 
-import { requireActiveProjectScope } from "../require-project-scope";
+import {
+  requireActiveProjectScope,
+  requireProjectMembership,
+  requireProjectScope,
+} from "../require-project-scope";
 
 describe("requireActiveProjectScope", () => {
   beforeEach(() => {
     mockApiRequest.mockReset();
     mockRequireActiveProjectAccess.mockReset();
+    mockRequireProjectAccess.mockReset();
     mockRequireActiveProjectAccess.mockResolvedValue("project-1");
+    mockRequireProjectAccess.mockResolvedValue(undefined);
   });
 
   it("allows access when the user's project role includes the required scope", async () => {
@@ -145,5 +157,53 @@ describe("requireActiveProjectScope", () => {
       params: { include_lineage: true },
       projectId: "project-1",
     });
+  });
+});
+
+describe("explicit project scope checks", () => {
+  beforeEach(() => {
+    mockApiRequest.mockReset();
+    mockRequireProjectAccess.mockReset();
+    mockRequireProjectAccess.mockResolvedValue(undefined);
+  });
+
+  it("requires the role scope for an explicit project", async () => {
+    mockApiRequest
+      .mockResolvedValueOnce({
+        data: [{ user_id: "user-1", role_id: "role-1" }],
+        has_more: false,
+      })
+      .mockResolvedValueOnce({
+        role: { permissions: ["projects:manage"] },
+        lineage: [],
+      });
+
+    await expect(
+      requireProjectScope("user-1", "project-1", "org-1", "projects:manage")
+    ).resolves.toBe("project-1");
+    expect(mockRequireProjectAccess).toHaveBeenCalledWith(
+      "user-1",
+      "project-1",
+      "org-1"
+    );
+  });
+
+  it("rejects an organization owner without a project role", async () => {
+    mockApiRequest.mockResolvedValueOnce({ data: [], has_more: false });
+
+    await expect(
+      requireProjectMembership("user-1", "project-1", "org-1")
+    ).rejects.toThrow("Forbidden");
+  });
+
+  it("accepts a project member for switching the active project", async () => {
+    mockApiRequest.mockResolvedValueOnce({
+      data: [{ user_id: "user-1", role_id: "role-1" }],
+      has_more: false,
+    });
+
+    await expect(
+      requireProjectMembership("user-1", "project-1", "org-1")
+    ).resolves.toEqual({ user_id: "user-1", role_id: "role-1" });
   });
 });

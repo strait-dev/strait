@@ -1,77 +1,41 @@
-import { apiPath, apiRequest } from "@/lib/api-client.server";
 import {
-  type AuthzContext,
+  findProjectMembership,
+  projectRoleHasScope,
+} from "@/middlewares/project-role";
+import type { AuthzContext } from "@/middlewares/require-access";
+import {
   requireActiveProjectAccess,
+  requireProjectAccess,
 } from "@/middlewares/require-access";
 
-type ProjectMemberRole = {
-  user_id: string;
-  role_id: string;
-};
-
-type ProjectRole = {
-  permissions: string[] | null;
-};
-
-type PaginatedResponse<T> = {
-  data: T[];
-  has_more?: boolean;
-  next_cursor?: string;
-};
-
-type RoleWithLineageResponse = {
-  role?: ProjectRole;
-  lineage?: ProjectRole[];
-};
-
-function hasScope(permissions: string[] | null | undefined, scope: string) {
-  return permissions?.includes("*") || permissions?.includes(scope);
-}
-
-function roleResponseHasScope(
-  response: ProjectRole | RoleWithLineageResponse,
-  scope: string
-): boolean {
-  if ("permissions" in response) {
-    return hasScope(response.permissions, scope) === true;
-  }
-
-  if (response.role || response.lineage) {
-    return (
-      hasScope(response.role?.permissions, scope) ||
-      response.lineage?.some((role) => hasScope(role.permissions, scope)) ===
-        true
-    );
-  }
-
-  return false;
-}
-
-async function findProjectMembership(
+export async function requireProjectMembership(
+  userId: string,
   projectId: string,
-  userId: string
-): Promise<ProjectMemberRole | undefined> {
-  let cursor: string | undefined;
+  activeOrganizationId: string | undefined
+) {
+  await requireProjectAccess(userId, projectId, activeOrganizationId);
+  const membership = await findProjectMembership(projectId, userId);
 
-  for (;;) {
-    const members = await apiRequest<PaginatedResponse<ProjectMemberRole>>(
-      "/v1/members",
-      {
-        params: {
-          limit: 100,
-          ...(cursor ? { cursor } : {}),
-        },
-        projectId,
-      }
-    );
-    const membership = members.data.find((member) => member.user_id === userId);
-
-    if (membership || members.has_more !== true || !members.next_cursor) {
-      return membership;
-    }
-
-    cursor = members.next_cursor;
+  if (!membership?.role_id) {
+    throw new Error("Forbidden");
   }
+
+  return membership;
+}
+
+export async function requireProjectScope(
+  userId: string,
+  projectId: string,
+  activeOrganizationId: string | undefined,
+  scope: string
+): Promise<string> {
+  await requireProjectAccess(userId, projectId, activeOrganizationId);
+  const allowed = await projectRoleHasScope(projectId, userId, scope);
+  if (!allowed) {
+    throw new Error("Forbidden");
+  }
+
+  return projectId;
 }
 
 export async function requireActiveProjectScope(
@@ -79,21 +43,8 @@ export async function requireActiveProjectScope(
   scope: string
 ): Promise<string> {
   const projectId = await requireActiveProjectAccess(context);
-  const membership = await findProjectMembership(projectId, context.user.id);
-
-  if (!membership?.role_id) {
-    throw new Error("Forbidden");
-  }
-
-  const roleResponse = await apiRequest<ProjectRole | RoleWithLineageResponse>(
-    apiPath`/v1/roles/${membership.role_id}`,
-    {
-      params: { include_lineage: true },
-      projectId,
-    }
-  );
-
-  if (!roleResponseHasScope(roleResponse, scope)) {
+  const allowed = await projectRoleHasScope(projectId, context.user.id, scope);
+  if (!allowed) {
     throw new Error("Forbidden");
   }
 

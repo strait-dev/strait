@@ -44,6 +44,7 @@ import {
 import { getOIDCPrivateKey } from "@/lib/oidc-key.server";
 import { sendEmail } from "@/lib/resend.server";
 import { captureException } from "@/lib/sentry";
+import { ensureProjectAdminRole } from "@/lib/project-roles.server";
 import {
   removeAllOrganizationMembers,
   removeLeavingMember,
@@ -151,6 +152,11 @@ const createDefaultProject = async (
     }
     const created = (await response.json()) as { id: string; slug: string };
     await insertProject(created.id, created.slug);
+    await ensureProjectAdminRole({
+      projectId: created.id,
+      userId: user.id,
+      orgRole: "owner",
+    });
     await pool.query(`UPDATE "user" SET "activeProjectId" = $1 WHERE id = $2`, [
       created.id,
       user.id,

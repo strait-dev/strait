@@ -22,10 +22,7 @@ import {
   runWithSentryReport,
 } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveProjectAccess,
-  requireActiveProjectAdmin,
-} from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 export type CreateWorkflowInput = {
   name: string;
@@ -71,7 +68,7 @@ const fetchWorkflows = createServerFn({ method: "GET" })
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<PaginatedResponse<Workflow>> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "workflows:read");
     return await runWithSentryReport(
       apiEffect<PaginatedResponse<Workflow>>("/v1/workflows", {
         params: {
@@ -87,7 +84,7 @@ const fetchWorkflow = createServerFn({ method: "GET" })
   .inputValidator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Workflow> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "workflows:read");
     return await runWithSentryReport(
       apiEffect<Workflow>(apiPath`/v1/workflows/${data.id}`)
     );
@@ -99,7 +96,7 @@ const fetchWorkflowSteps = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<WorkflowStep[]> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "workflows:read");
       const resp = await runWithFallback(
         apiEffect<PaginatedResponse<WorkflowVersionSummary>>(
           apiPath`/v1/workflows/${data.workflowId}/versions`,
@@ -133,7 +130,7 @@ const fetchWorkflowRuns = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<WorkflowRun>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "workflows:read");
       return await runWithSentryReport(
         apiEffect<PaginatedResponse<WorkflowRun>>(
           apiPath`/v1/workflows/${data.workflowId}/runs`,
@@ -155,7 +152,7 @@ const triggerWorkflowFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<WorkflowRun> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "workflows:trigger");
       return await runWithSentryReport(
         apiEffect<WorkflowRun>(
           apiPath`/v1/workflows/${data.workflowId}/trigger`,
@@ -172,7 +169,10 @@ const createWorkflowFn = createServerFn({ method: "POST" })
   .inputValidator((data: CreateWorkflowInput) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Workflow> => {
-    const projectId = await requireActiveProjectAdmin(context);
+    const projectId = await requireActiveProjectScope(
+      context,
+      "workflows:write"
+    );
     const response = await runWithSentryReport(
       apiEffect<Workflow & { steps?: WorkflowStep[] }>("/v1/workflows", {
         method: "POST",
@@ -199,7 +199,7 @@ const updateWorkflowFn = createServerFn({ method: "POST" })
   .inputValidator((data: { id: string; enabled?: boolean }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Workflow> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "workflows:write");
     const { id, ...body } = data;
     return await runWithSentryReport(
       apiEffect<Workflow>(apiPath`/v1/workflows/${id}`, {
@@ -213,7 +213,7 @@ const deleteWorkflowFn = createServerFn({ method: "POST" })
   .inputValidator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "workflows:write");
     return await runWithSentryReport(
       apiEffect<void>(apiPath`/v1/workflows/${data.id}`, {
         method: "DELETE",

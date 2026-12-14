@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mockQuery = vi.fn();
+const { mockQuery, mockProjectRoleHasScope } = vi.hoisted(() => ({
+  mockQuery: vi.fn(),
+  mockProjectRoleHasScope: vi.fn(),
+}));
 vi.mock("@/lib/auth.server", () => ({
   getAuthPool: () => ({ query: mockQuery }),
+}));
+vi.mock("@/middlewares/project-role", () => ({
+  projectRoleHasScope: mockProjectRoleHasScope,
 }));
 
 import {
@@ -121,6 +127,7 @@ describe("requireProjectAccess", () => {
 describe("role-gated access helpers", () => {
   beforeEach(() => {
     mockQuery.mockReset();
+    mockProjectRoleHasScope.mockReset();
   });
 
   it("rejects comma-separated stored roles", async () => {
@@ -151,15 +158,31 @@ describe("role-gated access helpers", () => {
     );
   });
 
-  it("checks project membership before project admin role", async () => {
+  it("checks the project role grants projects:manage", async () => {
     mockQuery
       .mockResolvedValueOnce({ rowCount: 1 })
-      .mockResolvedValueOnce({ rowCount: 1 })
-      .mockResolvedValueOnce({ rows: [{ role: "owner" }] });
+      .mockResolvedValueOnce({ rowCount: 1 });
+    mockProjectRoleHasScope.mockResolvedValue(true);
 
     await expect(
       requireProjectAdmin("user-1", "project-1", "org-1")
     ).resolves.toBeUndefined();
+    expect(mockProjectRoleHasScope).toHaveBeenCalledWith(
+      "project-1",
+      "user-1",
+      "projects:manage"
+    );
+  });
+
+  it("rejects an organization admin without projects:manage in the project", async () => {
+    mockQuery
+      .mockResolvedValueOnce({ rowCount: 1 })
+      .mockResolvedValueOnce({ rowCount: 1 });
+    mockProjectRoleHasScope.mockResolvedValue(false);
+
+    await expect(
+      requireProjectAdmin("user-1", "project-1", "org-1")
+    ).rejects.toThrow("Forbidden");
   });
 
   it("rejects project admin access when the project is outside the org", async () => {
@@ -171,6 +194,7 @@ describe("role-gated access helpers", () => {
       requireProjectAdmin("user-1", "project-1", "org-1")
     ).rejects.toThrow("Forbidden");
     expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(mockProjectRoleHasScope).not.toHaveBeenCalled();
   });
 
   it("returns the active project after live membership checks", async () => {
