@@ -209,6 +209,25 @@ func (q *Queries) GetApprovalIDOfStep(ctx context.Context, scope TenantScope, ru
 	return id, nil
 }
 
+// IsStepApproved reports whether the approval that a step of a run asked for was given.
+func (q *Queries) IsStepApproved(ctx context.Context, scope ProjectScope, runID, stepRunID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.IsStepApproved")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return false, fmt.Errorf("step approved: %w", err)
+	}
+	var approved bool
+	if err := q.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM approvals
+			WHERE project_id = $1 AND run_id = $2 AND pipeline_step_run_id = $3 AND state = 'approved')`,
+		projectID, runID, stepRunID).Scan(&approved); err != nil {
+		return false, fmt.Errorf("step approved: %w", err)
+	}
+	return approved, nil
+}
+
 // ApprovalRun is the run an approval belongs to.
 type ApprovalRun struct {
 	ProjectID string

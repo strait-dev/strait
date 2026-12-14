@@ -96,6 +96,7 @@ which function or statement each action stands for.
 | [groupcommit](groupcommit/README.md) | calls that share one statement: one batch for each item, the turn passed on after a panic, an answer for every caller, and refusals and repeats of single items |
 | [common](common/README.md) | not a model: the run, pipeline run, step run and journal step state machines and the failure-reason rule, every one taken from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
+| [cost-gate](cost-gate/README.md) | a job step behind a cost gate: the approval and the start of the job, a pause, a limit and a kill |
 | [steptransition](steptransition/README.md) | one pipeline run: step transitions, timers, kills between transactions, retries and the dead letter |
 
 ## Running

@@ -224,7 +224,10 @@ are applied to that copy.
 - **Approvals belong to [approvals](../approvals/README.md)** (`approvals.go`). An approval step and a cost gate ask
   it in the transaction that makes the step wait, and a run that ends, or a step an operator moves on by hand,
   cancels its approval in the same transaction. `StepCallback.ApprovalRuns` is how an answer or an expiry comes
-  back: it locks the run, ends the step and starts what follows with the answer, in one commit. The Record entries
+  back: it locks the run, ends the step and starts what follows with the answer, in one commit. An approved cost
+  gate does not end its step: `releaseGates` clears the step's start time and the step starts its job in the same
+  commit, or like any held step when the run is paused or at a limit. A step whose cost was approved is never
+  asked about again (`holdAtCostGate`). Model: `specs/cost-gate`. The Record entries
   go last (`effects`), because the append holds the project's chain until the commit.
 - **Environment-scoped waits.** A wait records its environment when created: `waitEnvironment` for the
   event and sleep waits of a step, and the run's own environment for a wait made through the SDK. An

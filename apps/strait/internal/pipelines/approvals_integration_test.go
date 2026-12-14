@@ -312,18 +312,18 @@ func TestApprovalStepTimers(t *testing.T) {
 	for action, want := range map[string]struct {
 		state string
 		step  domain.StepRunStatus
-	}{"approve": {approvals.StateApproved, domain.StepCompleted}, "reject": {approvals.StateExpired, domain.StepFailed}} {
+		runs  int
+	}{"approve": {approvals.StateApproved, domain.StepRunning, 1}, "reject": {approvals.StateExpired, domain.StepFailed, 0}} {
 		t.Run("PIPE-121 APPR-042 a cost gate that times out with default action "+action, func(t *testing.T) {
 			s := newApprovalStack(t)
-			run := s.run(t, domain.PipelineStep{
-				StepRef: "spend", StepType: domain.PipelineStepTypeJob,
-				CostGateThresholdMicrousd: 1, CostGateTimeoutSecs: 600, CostGateDefaultAction: action,
-			})
+			run := s.run(t, costGate(action))
 			require.Equal(t, domain.StepWaiting, s.step(t, run.ID, "spend").Status)
 
 			s.expireApproval(t, run.ID)
 			assert.Equal(t, want.state, s.approval(t, run.ID).State)
-			assert.Equal(t, want.step, s.step(t, run.ID, "spend").Status)
+			step := s.step(t, run.ID, "spend")
+			assert.Equal(t, want.step, step.Status)
+			assert.Equal(t, want.runs, s.jobRuns(t, step.ID))
 			assert.Equal(t, []string{"system"}, s.strings(t, `SELECT actor_type FROM record_entries
 				WHERE project_id = $1 AND action <> 'approval.requested' AND action LIKE 'approval.%'`), "a system decision is in the Record")
 		})
@@ -391,6 +391,109 @@ func TestApprovalStepTimers(t *testing.T) {
 		release()
 		wg.Wait()
 		assert.Equal(t, domain.StepFailed, s.step(t, run.ID, "ok").Status)
+	})
+}
+
+// costGate is a job step named spend whose estimated cost is always over its limit.
+func costGate(action string) domain.PipelineStep {
+	step := jobStep("spend")
+	step.CostGateThresholdMicrousd, step.CostGateTimeoutSecs, step.CostGateDefaultAction = 1, 600, action
+	return step
+}
+
+func TestApprovedCostGateRunsItsJob(t *testing.T) {
+	ctx := context.Background()
+	// started checks that the step runs its job once and that its cost was asked for once.
+	started := func(t *testing.T, s *timerStack, runID string) {
+		t.Helper()
+		step := s.step(t, runID, "spend")
+		assert.Equal(t, domain.StepRunning, step.Status)
+		assert.Equal(t, 1, s.jobRuns(t, step.ID))
+		assert.Equal(t, []string{approvals.ActionRequested, approvals.ActionApproved}, s.decisions(t))
+	}
+	// held checks that the step was approved and waits for its start.
+	held := func(t *testing.T, s *timerStack, runID string) {
+		t.Helper()
+		step := s.step(t, runID, "spend")
+		assert.Equal(t, domain.StepWaiting, step.Status)
+		assert.Nil(t, step.StartedAt)
+		assert.Zero(t, s.jobRuns(t, step.ID))
+	}
+
+	t.Run("PIPE-121 an approved cost gate starts its job, and the next step waits for that job", func(t *testing.T) {
+		s := newApprovalStack(t)
+		run := s.run(t, costGate(""), jobStep("next", "spend"))
+		assert.Zero(t, s.jobRuns(t, s.step(t, run.ID, "spend").ID))
+		require.NoError(t, s.approve(t, run.ID))
+		started(t, s, run.ID)
+		assert.Zero(t, s.jobRuns(t, s.step(t, run.ID, "next").ID))
+
+		require.NoError(t, s.callback.ReconcilePipelineRun(ctx, run.ID))
+		started(t, s, run.ID)
+		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "spend"), domain.RunStateCompleted, nil))
+		assert.Equal(t, 1, s.jobRuns(t, s.step(t, run.ID, "next").ID))
+	})
+
+	t.Run("PIPE-121 a rejected cost gate fails its step and runs nothing", func(t *testing.T) {
+		s := newApprovalStack(t)
+		run := s.run(t, costGate("approve"))
+		require.NoError(t, s.decide(t, run.ID, approvals.VerdictReject, approvals.ReasonTooRisky))
+		step := s.step(t, run.ID, "spend")
+		assert.Equal(t, domain.StepFailed, step.Status)
+		assert.Zero(t, s.jobRuns(t, step.ID))
+	})
+
+	t.Run("PIPE-121 a cost gate approved while the run is paused starts when it resumes", func(t *testing.T) {
+		s := newApprovalStack(t)
+		run := s.run(t, costGate(""))
+		_, err := s.db.Pool.Exec(ctx, `UPDATE runs SET state = 'paused' WHERE id = $1`, run.ID)
+		require.NoError(t, err)
+		require.NoError(t, s.approve(t, run.ID))
+		held(t, s, run.ID)
+
+		require.NoError(t, s.callback.ResumePipelineRun(ctx, run.ID))
+		started(t, s, run.ID)
+	})
+
+	t.Run("PIPE-121 a cost gate approved while another step has the only place starts after it", func(t *testing.T) {
+		s := newApprovalStack(t)
+		gate, work := costGate(""), jobStep("work")
+		gate.ConcurrencyKey, work.ConcurrencyKey = "one", "one"
+		run := s.run(t, gate, work)
+		require.Equal(t, 1, s.jobRuns(t, s.step(t, run.ID, "work").ID))
+		require.NoError(t, s.approve(t, run.ID))
+		held(t, s, run.ID)
+
+		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "work"), domain.RunStateCompleted, nil))
+		started(t, s, run.ID)
+	})
+
+	t.Run("WRK-265 an approval whose Record entry is refused starts nothing", func(t *testing.T) {
+		s := newApprovalStack(t)
+		run := s.run(t, costGate(""))
+		step := s.step(t, run.ID, "spend")
+		allow := s.refuseAudit(t)
+		require.ErrorContains(t, s.approve(t, run.ID), "audit entry refused")
+		assert.Equal(t, step, s.step(t, run.ID, "spend"))
+		assert.Zero(t, s.jobRuns(t, step.ID))
+		allow()
+		require.NoError(t, s.approve(t, run.ID))
+		started(t, s, run.ID)
+	})
+
+	t.Run("APPR-029 an approve that races the timeout of a cost gate starts its job once", func(t *testing.T) {
+		s := newApprovalStack(t)
+		for range 8 {
+			run := s.run(t, costGate("approve"))
+			s.elapse(t, s.approval(t, run.ID).ID, 600*time.Second)
+			wg := tasks.New(t)
+			wg.Go(func() { _ = s.approve(t, run.ID) })
+			wg.Go(func() { s.fireDue(t) })
+			wg.Wait()
+			step := s.step(t, run.ID, "spend")
+			assert.Equal(t, domain.StepRunning, step.Status)
+			assert.Equal(t, 1, s.jobRuns(t, step.ID))
+		}
 	})
 }
 

@@ -130,7 +130,7 @@ func (e *PipelineEngine) startApprovalStep(
 
 // holdAtCostGate makes a job step wait for approval when the estimated cost of
 // its job is over the step's threshold, and reports that it did. A job with no
-// estimate passes.
+// estimate passes, and so does a step whose cost was approved before.
 func (e *PipelineEngine) holdAtCostGate(
 	ctx context.Context,
 	stepRun *domain.PipelineStepRun,
@@ -148,6 +148,10 @@ func (e *PipelineEngine) holdAtCostGate(
 	estimate, err := e.store.GetJobCostEstimateScoped(ctx, scope, step.JobID)
 	if err != nil || estimate == nil || estimate.AvgCostMicrousd <= step.CostGateThresholdMicrousd {
 		return false, nil //nolint:nilerr // a job whose cost cannot be estimated passes the gate
+	}
+	approved, err := e.approvals.StepApproved(ctx, e.queries, scope, wfRun.ID, stepRun.ID)
+	if err != nil || approved {
+		return false, err
 	}
 
 	ask := approvals.StepRequest{

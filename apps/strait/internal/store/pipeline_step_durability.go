@@ -59,6 +59,26 @@ func (q *Queries) ListWaitingStepRunsWithoutWait(ctx context.Context, grace time
 	return out, rows.Err()
 }
 
+// ReleaseApprovedStepRuns takes steps of a run out of the wait for the approval of their cost. They
+// then wait as a step that a limit of the run holds back does, with no start time, until the engine
+// starts them. The caller holds the lock of the run.
+func (q *Queries) ReleaseApprovedStepRuns(ctx context.Context, scope ProjectScope, pipelineRunID string, stepRunIDs []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReleaseApprovedStepRuns")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("release approved step runs: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `
+		UPDATE pipeline_step_runs SET started_at = NULL
+		WHERE pipeline_run_id = $1 AND id = ANY($2::uuid[]) AND status = 'waiting' AND `+stepRunOfProject("", "$3"),
+		pipelineRunID, stepRunIDs, projectID); err != nil {
+		return fmt.Errorf("release approved step runs: %w", err)
+	}
+	return nil
+}
+
 // ReopenWaitingStepRun puts a `waiting` step back to `pending` so the engine
 // starts it again. It is a no-op when the step has moved on.
 func (q *Queries) ReopenWaitingStepRun(ctx context.Context, id string) (bool, error) {

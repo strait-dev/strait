@@ -64,6 +64,13 @@ func (r *Requester) RequestStep(
 	})
 }
 
+// StepApproved reports whether the approval a step asked for was given, by a person or by its timeout.
+func (r *Requester) StepApproved(
+	ctx context.Context, q *store.Queries, scope store.ProjectScope, runID, stepRunID string,
+) (bool, error) {
+	return q.IsStepApproved(ctx, scope, runID, stepRunID)
+}
+
 // CancelRuns cancels the approvals of runs that end and tells the channels. The
 // caller ends the runs in the transaction q is bound to and holds their locks. It
 // wakes nothing. It returns the Record entries, which the caller appends as the

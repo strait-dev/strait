@@ -110,6 +110,10 @@ const (
 	// waits, after the waits were marked received and their steps completed and before those
 	// steps are counted and advanced.
 	PipelineAfterEventsReceived Point = "pipeline.after_events_received"
+	// PipelineAfterGateApproved fires inside the transaction of a decision, after the approval of a
+	// cost gate was stored and its step released, and before the step starts its job. The decision
+	// and the job run must commit together or not at all.
+	PipelineAfterGateApproved Point = "pipeline.after_gate_approved"
 	// PipelineUndoPlanned fires in the transaction of the undo timer, after the plan of the undo
 	// was saved and before its first job runs are created.
 	PipelineUndoPlanned Point = "pipeline.undo_planned"
@@ -185,6 +189,7 @@ func Names() []Point {
 		SchedulerAfterStaleMoves,
 		PipelineAfterEventsReceived,
 		PipelineRunCreated,
+		PipelineAfterGateApproved,
 		PipelineBeforeStartReady,
 		PipelineUndoPlanned,
 		PipelineUndoStepsStarted,

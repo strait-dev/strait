@@ -17,6 +17,7 @@ import (
 
 // askedApprovals notes what a transition asks of the approvals module.
 type askedApprovals struct {
+	approved bool
 	steps    []approvals.StepRequest
 	canceled []string
 	err      error
@@ -32,6 +33,10 @@ func (a *askedApprovals) RequestStep(
 func (a *askedApprovals) CancelRuns(_ context.Context, _ *store.Queries, _ store.ProjectScope, runIDs []string) ([]*domain.AuditEvent, error) {
 	a.canceled = append(a.canceled, runIDs...)
 	return nil, a.err
+}
+
+func (a *askedApprovals) StepApproved(context.Context, *store.Queries, store.ProjectScope, string, string) (bool, error) {
+	return a.approved, nil
 }
 
 func (a *askedApprovals) CancelStep(
@@ -88,6 +93,15 @@ func TestStepsAskForApprovals(t *testing.T) {
 			assert.Equal(t, tt.who, got.Approvers)
 		})
 	}
+
+	t.Run("PIPE-121 a step whose cost was approved starts and asks nobody again", func(t *testing.T) {
+		t.Parallel()
+		asked := &askedApprovals{approved: true}
+		stepRun, err := start(asked, gate(0, ""))
+		require.NoError(t, err)
+		assert.Equal(t, domain.StepRunning, stepRun.Status)
+		assert.Empty(t, asked.steps)
+	})
 
 	t.Run("DUR-031 a step whose approval cannot be asked for does not start", func(t *testing.T) {
 		t.Parallel()

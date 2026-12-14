@@ -3,11 +3,14 @@ package pipelines
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/samber/lo"
 
 	"strait/internal/approvals"
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
 )
@@ -19,6 +22,7 @@ import (
 // in the transaction of q and returns the Record entries the transition appends last.
 type stepApprovals interface {
 	RequestStep(ctx context.Context, q *storepkg.Queries, scope storepkg.ProjectScope, ask approvals.StepRequest) (*approvals.Approval, *domain.AuditEvent, error)
+	StepApproved(ctx context.Context, q *storepkg.Queries, scope storepkg.ProjectScope, runID, stepRunID string) (bool, error)
 	CancelRuns(ctx context.Context, q *storepkg.Queries, scope storepkg.ProjectScope, runIDs []string) ([]*domain.AuditEvent, error)
 	CancelStep(ctx context.Context, q *storepkg.Queries, scope storepkg.ProjectScope, runID, stepRunID, reason string) ([]*domain.AuditEvent, error)
 }
@@ -85,8 +89,9 @@ func (s *StepCallback) cancelStepApproval(ctx context.Context, wfRun *domain.Pip
 	return s.record(ctx, s.store, entries...)
 }
 
-// resolveApprovals ends the steps whose approvals ended and advances their runs. The
-// caller holds the locks of the runs. A step that is over stays as it is.
+// resolveApprovals ends the steps whose approvals ended and advances their runs. A job step behind a
+// cost gate that is approved does not end: it starts its job, here or as soon as the run and its
+// limits allow. The caller holds the locks of the runs. A step that is over stays as it is.
 func (s *StepCallback) resolveApprovals(ctx context.Context, outcomes []approvals.Outcome) error {
 	byStep := make(map[string]*approvals.Approval, len(outcomes))
 	ids := make([]string, 0, len(outcomes))
@@ -103,6 +108,7 @@ func (s *StepCallback) resolveApprovals(ctx context.Context, outcomes []approval
 	}
 	now := time.Now()
 	finished := make([]finishedStep, 0, len(steps))
+	released := make(map[*wfCtx][]string)
 	for i := range steps {
 		step := steps[i]
 		wc := contexts[step.PipelineRunID]
@@ -110,6 +116,11 @@ func (s *StepCallback) resolveApprovals(ctx context.Context, outcomes []approval
 			continue
 		}
 		startedAt := step.StartedAt
+		if byStep[step.ID].State == approvals.StateApproved && wc.stepByRef[step.StepRef].StepType != domain.PipelineStepTypeApproval {
+			released[wc] = append(released[wc], step.ID)
+			s.after(ctx, func(ctx context.Context) { recordPipelineDurableWait(ctx, startedAt, now) })
+			continue
+		}
 		step.Status, step.Error = approvedStep(byStep[step.ID])
 		step.FinishedAt = &now
 		finished = append(finished, finishedStep{
@@ -117,7 +128,49 @@ func (s *StepCallback) resolveApprovals(ctx context.Context, outcomes []approval
 			counted: func(ctx context.Context) { recordPipelineDurableWait(ctx, startedAt, now) },
 		})
 	}
-	return s.finishSteps(ctx, finished)
+	gated, err := s.releaseGates(ctx, released)
+	if err != nil {
+		return err
+	}
+	if err := s.finishSteps(ctx, finished); err != nil {
+		return err
+	}
+	return s.startGated(ctx, gated)
+}
+
+// startGated starts the released steps of the runs that may go on.
+func (s *StepCallback) startGated(ctx context.Context, gated []*wfCtx) error {
+	for _, wc := range gated {
+		if pipelineProgressionShouldStop(wc.run) {
+			continue
+		}
+		if err := s.startAllReady(ctx, wc); err != nil {
+			return fmt.Errorf("start steps behind an approved cost gate: %w", err)
+		}
+	}
+	return nil
+}
+
+// releaseGates makes steps whose cost was approved wait for their start and no longer for a person.
+// A step that cannot start now, because its run is paused or at a limit, is started like any other
+// that was held back. It returns the runs of the steps in a fixed order, which keeps two batches
+// from taking the same rows crosswise.
+func (s *StepCallback) releaseGates(ctx context.Context, released map[*wfCtx][]string) ([]*wfCtx, error) {
+	gated := lo.Keys(released)
+	slices.SortFunc(gated, func(a, b *wfCtx) int { return strings.Compare(a.run.ID, b.run.ID) })
+	for _, wc := range gated {
+		scope, err := wc.scope()
+		if err != nil {
+			return nil, err
+		}
+		if err := s.queries.ReleaseApprovedStepRuns(ctx, scope, wc.run.ID, released[wc]); err != nil {
+			return nil, err
+		}
+	}
+	if len(gated) > 0 {
+		crashpoint.Hit(crashpoint.PipelineAfterGateApproved)
+	}
+	return gated, nil
 }
 
 // approvedStep is how a step ends with its approval.
