@@ -18,7 +18,9 @@ the outbox relay's sinks) and by the API; `cmd/strait` runs the worker in every 
   `OpenFor`, `Sync`. `NewRedisWebhookCircuitBreaker` keeps the per-endpoint open flag in Redis and
   the counts per node.
 - `ValidateSignature(algorithm, secret, body, header)` for `hmac-sha256`, `stripe-v1` and
-  `github-sha256`; an empty secret is `crypto.ErrMissingSecret`. `ComputeHMACSHA256` and
+  `github-sha256`; an empty secret is `crypto.ErrMissingSecret`. `ValidateSignatureForReplay` does
+  the same and returns canonical material for a replay key, so reordering or adding ignored
+  `stripe-v1` components cannot evade replay protection. `ComputeHMACSHA256` and
   `ComputeTimestampedHMACSHA256` sign.
 - Request headers a receiver may rely on: `X-Strait-Signature` (`v1=<hmac>`), `X-Strait-Signature-Old`
   during a secret rotation grace, `X-Strait-Timestamp`, `X-Strait-Delivery-ID`, `X-Strait-Attempt`,

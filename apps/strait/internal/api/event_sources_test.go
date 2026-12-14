@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/webhook"
 )
 
 func TestEventSourceSignatureReplayKey(t *testing.T) {
@@ -26,6 +28,30 @@ func TestEventSourceSignatureReplayKey(t *testing.T) {
 	want := "event-source-signature:" + hex.EncodeToString(sum[:])
 
 	require.Equal(t, want, eventSourceSignatureReplayKey(sourceID, algorithm, sigHeader))
+}
+
+func TestEventSourceSignatureReplayKeyUsesCanonicalStripeMaterial(t *testing.T) {
+	t.Parallel()
+
+	const (
+		secret  = "whsec_canonical"
+		payload = `{"event":"deploy"}`
+	)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	valid := "t=" + ts + ",v1=" + secSigHMAC(secret, ts+"."+payload)
+	mutated := "v1=deadbeef,v1=" + secSigHMAC(secret, ts+"."+payload) + ",x=ignored,t=" + ts
+
+	first, err := webhook.ValidateSignatureForReplay("stripe-v1", secret, []byte(payload), valid)
+	require.NoError(t, err)
+	second, err := webhook.ValidateSignatureForReplay("stripe-v1", secret, []byte(payload), mutated)
+	require.NoError(t, err)
+	require.Equal(t, first, second, "reordering or ignored components do not change the replay material")
+
+	require.NotEqual(t, eventSourceSignatureReplayKey("src-1", "stripe-v1", first),
+		eventSourceSignatureReplayKey("src-1", "stripe-v1", mutated),
+		"the raw mutated header must not be the replay key input")
+	require.Equal(t, eventSourceSignatureReplayKey("src-1", "stripe-v1", first),
+		eventSourceSignatureReplayKey("src-1", "stripe-v1", second))
 }
 
 func BenchmarkEventSourceSignatureReplayKey(b *testing.B) {

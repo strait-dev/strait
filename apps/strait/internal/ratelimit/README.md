@@ -17,7 +17,8 @@ gRPC worker plane.
     without one, the bucket is this process's own.
 - `AuthLimiter`: failed-authentication counts and lockouts per address and scope. When Redis does
   not answer it counts and locks out in this process with the same thresholds (bounded, and a lockout
-  is never evicted for a new address), so an outage does not switch the lockout off. The limit is
+  is never evicted for a new address; when every slot is a live lockout a new address is not stored),
+  so an outage does not switch the lockout off. The limit is
   then per replica. After Redis answers again, the next lockout command sends the entries it
   holds to Redis (`authMergeScript`: the larger count and the longer lockout, never a lower one, so
   merging twice or from several replicas changes nothing), at most 100 entries a second with the

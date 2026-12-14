@@ -20,6 +20,17 @@ import (
 
 const eventSourceSignatureReplayTTL = 5 * time.Minute
 
+// eventSourceReplayTTL is how long a validated signature's replay claim lives.
+// A timestampless signature has no freshness bound of its own, so its claim
+// matches the inbound event dedupe window; stripe-v1 only needs to cover its
+// five-minute timestamp tolerance.
+func eventSourceReplayTTL(algorithm string) time.Duration {
+	if algorithm == "hmac-sha256" || algorithm == "github-sha256" {
+		return eventDispatchDedupeWindow
+	}
+	return eventSourceSignatureReplayTTL
+}
+
 type CreateEventSourceRequest struct {
 	ProjectID          string          `json:"project_id" validate:"required"`
 	Name               string          `json:"name" validate:"required,max=255"`
@@ -527,23 +538,24 @@ func (s *Server) verifyEventSourceSignature(ctx context.Context, source *domain.
 	if err != nil {
 		return "", internalError("signature verification failed", fmt.Errorf("event source %s: %w", source.ID, err))
 	}
-	if err := webhook.ValidateSignature(source.SignatureAlgorithm, string(secret), payload, sigHeader); err != nil {
+	replayMaterial, err := webhook.ValidateSignatureForReplay(source.SignatureAlgorithm, string(secret), payload, sigHeader)
+	if err != nil {
 		slog.Warn("event source signature validation failed", "source_id", source.ID, fieldError, err)
 		return "", huma.Error401Unauthorized("signature validation failed")
 	}
-	return s.claimEventSourceSignatureReplay(ctx, source, sigHeader)
+	return s.claimEventSourceSignatureReplay(ctx, source, replayMaterial)
 }
 
 // claimEventSourceSignatureReplay durably claims a replay key for the validated
-// signature and returns it (empty for non-replayable algorithms).
+// signature material and returns it (empty for non-replayable algorithms).
 func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *domain.EventSource, sigHeader string) (string, error) {
 	switch source.SignatureAlgorithm {
 	// stripe-v1 carries a timestamp and is accepted within a +/-300s window, so a
 	// captured request is replayable until the TTL covers that window; claim a
 	// nonce for it too. hmac-sha256/github-sha256 embed no timestamp, so the nonce
-	// is the only replay control (it bounds rapid replay within the TTL; a fully
-	// expired nonce can still be replayed, a limitation inherent to timestampless
-	// signatures).
+	// is the only replay control and is kept for the inbound dedupe window (a
+	// signature replayed after that window cannot be distinguished from a fresh
+	// one; callers that need a hard freshness bound use stripe-v1).
 	case "hmac-sha256", "github-sha256", "stripe-v1":
 	default:
 		return "", nil
@@ -559,7 +571,7 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 		scope,
 		key,
 		"",
-		eventSourceSignatureReplayTTL,
+		eventSourceReplayTTL(source.SignatureAlgorithm),
 	)
 	if err != nil {
 		slog.Error("event source signature replay guard failed", "source_id", source.ID, fieldError, err)
