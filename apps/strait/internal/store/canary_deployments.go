@@ -249,13 +249,13 @@ func (q *Queries) GetCanaryTargetHealth(ctx context.Context, scope ProjectScope,
 	var p99Secs float64
 	err = q.db.QueryRow(ctx, `
 		SELECT COUNT(*),
-		       COUNT(*) FILTER (WHERE status <> 'completed'),
+		       COUNT(*) FILTER (WHERE index_state <> 'pipeline_completed'),
 		       COALESCE(percentile_cont(0.99) WITHIN GROUP (
 		           ORDER BY EXTRACT(EPOCH FROM finished_at - COALESCE(started_at, created_at))), 0)::float8
-		FROM pipeline_runs
-		WHERE pipeline_id = $1 AND project_id = $2 AND pipeline_version = $3
+		FROM runs
+		WHERE kind = 'pipeline' AND definition_id = $1 AND project_id = $2 AND job_version = $3
 		  AND created_at >= $4 AND finished_at >= $5
-		  AND status IN ('completed', 'failed', 'timed_out')
+		  AND index_state IN ('pipeline_completed', 'pipeline_failed', 'pipeline_timed_out')
 		  AND `+liveProject("$2"),
 		canary.PipelineID, projectID, canary.TargetVersion, canary.CreatedAt, canary.UpdatedAt,
 	).Scan(&runs, &failed, &p99Secs)

@@ -185,7 +185,7 @@ const runInsertState = `(CASE WHEN NOT i.follows_schedule THEN i.state
 // deadline of its pipeline run when that is sooner. NULL sets no bound.
 const runInsertDeadline = `LEAST(GREATEST(i.scheduled_at, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF(i.run_timeout_secs, 0), s.run_timeout_secs), 0)),
 		CASE WHEN i.pipeline_step_run_id IS NOT NULL
-			THEN (SELECT w.expires_at FROM pipeline_step_runs sr JOIN pipeline_runs w ON w.id = sr.pipeline_run_id
+			THEN (SELECT w.deadline_at FROM pipeline_step_runs sr JOIN runs w ON w.id = sr.pipeline_run_id AND w.kind = 'pipeline'
 				WHERE sr.id = i.pipeline_step_run_id) END)`
 
 // runInsertChildDeadline is runInsertDeadline for a statement that can hold a spawned child, whose

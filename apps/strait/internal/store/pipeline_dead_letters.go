@@ -164,7 +164,7 @@ func (q *Queries) RetryStepAdvances(ctx context.Context, stepRunIDs []string, fa
 	_, err := q.db.Exec(ctx, stepAdvanceInsert(`
 		SELECT s.id, r.project_id, r.environment_id, now() + $2::interval AS fire_at, $3::integer AS attempts, left($4, $5) AS last_error
 		FROM pipeline_step_runs s
-		JOIN pipeline_runs r ON r.id = s.pipeline_run_id
+		JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline'
 		WHERE s.id = ANY($1::uuid[])`), stepRunIDs, delay, failures, cause, deadLetterErrorLimit)
 	if err != nil {
 		return fmt.Errorf("retry step advances: %w", err)
@@ -188,21 +188,21 @@ func (q *Queries) ScheduleStepRepairs(ctx context.Context, grace time.Duration, 
 		FROM (
 			SELECT s.id, r.project_id, r.environment_id
 			FROM pipeline_step_runs s
-			JOIN pipeline_runs r ON r.id = s.pipeline_run_id
+			JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline'
 			WHERE NOT s.advanced
 			  AND s.status IN ('completed', 'failed', 'skipped', 'canceled')
 			  AND s.finished_at <= now() - $1::interval
-			  AND r.status = 'running'
+			  AND r.index_state = 'pipeline_running'
 			UNION
 			SELECT ready.id, r.project_id, r.environment_id
 			FROM pipeline_step_runs ready
-			JOIN pipeline_runs r ON r.id = ready.pipeline_run_id
+			JOIN runs r ON r.id = ready.pipeline_run_id AND r.kind = 'pipeline'
 			WHERE ready.status IN ('pending', 'waiting')
 			  AND ready.deps_completed >= ready.deps_required
 			  AND ready.started_at IS NULL
 			  AND ready.created_at <= now() - $1::interval
-			  AND r.status = 'running'
-			  AND (r.started_at IS NOT NULL OR r.waits_for_undo_of IS NULL)
+			  AND r.index_state = 'pipeline_running'
+			  AND (r.started_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM pipeline_undo_waits u WHERE u.run_id = r.id))
 			  AND NOT EXISTS (
 			      SELECT 1 FROM pipeline_step_runs busy
 			      WHERE busy.pipeline_run_id = ready.pipeline_run_id

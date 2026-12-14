@@ -322,9 +322,9 @@ func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
 	var activeCount int
 	err := q.db.QueryRow(ctx, `
 		SELECT COUNT(*)
-		FROM pipeline_runs
-		WHERE pipeline_id = $1
-		  AND (status IN ('running', 'paused') OR undo_state = 'running')`,
+		FROM runs
+		WHERE kind = 'pipeline' AND definition_id = $1
+		  AND (index_state IN ('pipeline_running', 'pipeline_paused') OR undo_state = 'running')`,
 		id,
 	).Scan(&activeCount)
 	if err != nil {
@@ -336,12 +336,12 @@ func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
 
 	if _, err := q.db.Exec(ctx, `
 		DELETE FROM event_triggers
-		WHERE pipeline_run_id IN (SELECT id FROM pipeline_runs WHERE pipeline_id = $1)`,
+		WHERE pipeline_run_id IN (SELECT id FROM runs WHERE kind = 'pipeline' AND definition_id = $1)`,
 		id,
 	); err != nil {
 		return fmt.Errorf("delete pipeline event triggers: %w", err)
 	}
-	if _, err := q.db.Exec(ctx, deletePipelineRunsSQL(`SELECT id FROM pipeline_runs WHERE pipeline_id = $1`), id); err != nil {
+	if _, err := q.db.Exec(ctx, deletePipelineRunsSQL(`SELECT id FROM runs WHERE kind = 'pipeline' AND definition_id = $1`), id); err != nil {
 		return fmt.Errorf("delete pipeline runs: %w", err)
 	}
 

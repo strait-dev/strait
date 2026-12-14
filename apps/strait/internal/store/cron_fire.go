@@ -101,8 +101,8 @@ func (q *Queries) CronPipelineRunExists(ctx context.Context, projectID, pipeline
 	var exists bool
 	if err := q.cronFireQueries(ctx).db.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM pipeline_runs
-			WHERE pipeline_id = $1 AND project_id = $2 AND triggered_by = 'cron'
+			SELECT 1 FROM runs
+			WHERE kind = 'pipeline' AND definition_id = $1 AND project_id = $2 AND triggered_by = 'cron'
 			  AND tags ->> 'cron_fire_key' = $3
 		)`,
 		pipelineID, projectID, key,
