@@ -216,3 +216,44 @@ func SaveSettings(ctx context.Context, q *store.Queries, scope store.ProjectScop
 	}
 	return nil
 }
+
+// Routes returns the live routes of the project, oldest first. after is the id the
+// last page ended with, or empty.
+func (s *Service) Routes(ctx context.Context, scope store.ProjectScope, limit int, after string) ([]Route, error) {
+	if after != "" && uuid.Validate(after) != nil {
+		return nil, invalid(ErrInvalidRequest, "%q is not a page position", after)
+	}
+	return s.reads.ListApprovalRoutes(ctx, scope, limit, after)
+}
+
+// Route returns one live route of the project.
+func (s *Service) Route(ctx context.Context, scope store.ProjectScope, routeID string) (*Route, error) {
+	if uuid.Validate(routeID) != nil {
+		return nil, ErrRouteNotFound
+	}
+	route, err := s.reads.GetApprovalRoute(ctx, scope, routeID)
+	if errors.Is(err, store.ErrApprovalRouteMissing) {
+		return nil, ErrRouteNotFound
+	}
+	return route, err
+}
+
+// SaveRoute is the package function SaveRoute on the queries of the service.
+func (s *Service) SaveRoute(ctx context.Context, scope store.ProjectScope, r Route) (*Route, error) {
+	return SaveRoute(ctx, s.reads, scope, r)
+}
+
+// ArchiveRoute is the package function ArchiveRoute on the queries of the service.
+func (s *Service) ArchiveRoute(ctx context.Context, scope store.ProjectScope, routeID string) error {
+	return ArchiveRoute(ctx, s.reads, scope, routeID)
+}
+
+// Settings returns the project's settings.
+func (s *Service) Settings(ctx context.Context, scope store.ProjectScope) (Settings, error) {
+	return s.reads.GetApprovalSettings(ctx, scope)
+}
+
+// SaveSettings is the package function SaveSettings on the queries of the service.
+func (s *Service) SaveSettings(ctx context.Context, scope store.ProjectScope, settings Settings) error {
+	return SaveSettings(ctx, s.reads, scope, settings)
+}

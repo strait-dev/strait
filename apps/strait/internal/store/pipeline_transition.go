@@ -190,6 +190,8 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 			jobRuns = append(jobRuns, id)
 		case TimerPipelineTimeout:
 			pipelineRuns = append(pipelineRuns, id)
+		case TimerApprovalExpiry, TimerApprovalEscalation:
+			// Their owner locks the runs of its approvals itself.
 		}
 	}
 	// A run past its timeout ends the child runs below it, so its tree is taken

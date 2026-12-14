@@ -114,6 +114,23 @@ func (q *Queries) ArchiveApprovalRoute(ctx context.Context, scope ProjectScope, 
 	return nil
 }
 
+// GetApprovalRoute returns one live route, or ErrApprovalRouteMissing.
+func (q *Queries) GetApprovalRoute(ctx context.Context, scope ProjectScope, routeID string) (*ApprovalRoute, error) {
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get approval route: %w", err)
+	}
+	routes, err := q.readApprovalRoutes(ctx, "get approval route", `SELECT `+approvalRouteColumns+` FROM approval_routes
+		WHERE project_id = $1 AND id = $2 AND archived_at IS NULL AND `+liveProject("$1"), projectID, routeID)
+	if err != nil {
+		return nil, err
+	}
+	if len(routes) == 0 {
+		return nil, ErrApprovalRouteMissing
+	}
+	return &routes[0], nil
+}
+
 // ListApprovalRoutes returns the live routes of the project, oldest first. after
 // is the id the last page ended with, or empty.
 func (q *Queries) ListApprovalRoutes(ctx context.Context, scope ProjectScope, limit int, after string) ([]ApprovalRoute, error) {

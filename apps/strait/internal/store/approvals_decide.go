@@ -202,7 +202,8 @@ func (q *Queries) HoldApprovalRights(ctx context.Context, scope TenantScope, use
 	if err != nil {
 		return fmt.Errorf("hold approval rights: %w", err)
 	}
-	return Defer(ctx, q.db, Deferred{SQL: `
+	return Defer(ctx, q.db, Deferred{
+		SQL: `
 		WITH member AS MATERIALIZED (
 			SELECT 1 FROM project_member_roles WHERE project_id = $1 AND user_id = $2 FOR SHARE
 		),

@@ -58,6 +58,8 @@ const (
 	rbacWriteRateLimit    = 20
 	memberChangeRateLimit = 40
 	seedRolesRateLimit    = 5
+	// An answer to an approval. A person clears an inbox in a minute.
+	approvalDecideRateLimit = 60
 )
 
 //nolint:maintidx // The route table carries the permissions and rate limits and reads as one list.
@@ -705,6 +707,23 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListPipelineDeadLetters))
 			r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/{deadLetterID}/replay", TypedHandler(s, http.StatusOK, s.handleReplayPipelineDeadLetter))
 		})
+
+		r.Route("/approvals", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListApprovals))
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/{approvalID}", TypedHandler(s, http.StatusOK, s.handleGetApproval))
+			// A repeat returns the first answer without the idempotency middleware.
+			r.With(s.requirePermission(domain.ScopePipelinesWrite), rateLimit(approvalDecideRateLimit, time.Minute)).Post("/{approvalID}/decide", TypedHandler(s, http.StatusOK, s.handleDecideApproval))
+		})
+
+		r.Route("/approval-routes", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListApprovalRoutes))
+			r.With(s.requirePermission(domain.ScopeRBACManage), s.idempotencyMiddleware, rateLimit(rbacWriteRateLimit, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateApprovalRoute))
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/{routeID}", TypedHandler(s, http.StatusOK, s.handleGetApprovalRoute))
+			r.With(s.requirePermission(domain.ScopeRBACManage), rateLimit(rbacWriteRateLimit, time.Minute)).Put("/{routeID}", TypedHandler(s, http.StatusOK, s.handleReplaceApprovalRoute))
+			r.With(s.requirePermission(domain.ScopeRBACManage), rateLimit(rbacWriteRateLimit, time.Minute)).Delete("/{routeID}", TypedHandler(s, http.StatusNoContent, s.handleArchiveApprovalRoute))
+		})
+		r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/approval-settings", TypedHandler(s, http.StatusOK, s.handleGetApprovalSettings))
+		r.With(s.requirePermission(domain.ScopeRBACManage), rateLimit(rbacWriteRateLimit, time.Minute)).Put("/approval-settings", TypedHandler(s, http.StatusOK, s.handleReplaceApprovalSettings))
 
 		r.Route("/pipeline-runs", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListPipelineRunsByProject))

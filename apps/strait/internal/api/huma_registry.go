@@ -13,6 +13,7 @@ import (
 const (
 	tagAnalytics         = "Analytics"
 	tagAPIKeys           = "API Keys"
+	tagApprovals         = "Approvals"
 	tagCanaryDeployments = "Canary Deployments"
 	tagDeployments       = "Deployments"
 	tagEnvironments      = "Environments"
@@ -1567,6 +1568,77 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Description: "Removes the dead letter and tries its event again at once, with a fresh set of retries. Requires the pipelines:write scope and a key that is not bound to an environment.",
 		Tags:        []string{"Pipeline Dead Letters"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleReplayPipelineDeadLetter)
+
+	// -- Approvals --
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-approvals", Method: http.MethodGet, Path: "/v1/approvals",
+		Summary:     "List approvals",
+		Description: "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 503},
+	}, s.handleListApprovals)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-approval", Method: http.MethodGet, Path: "/v1/approvals/{approvalID}",
+		Summary:     "Get approval",
+		Description: "Returns one approval with its decision. An approval the caller may not see is not found. Requires the pipelines:read scope.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
+	}, s.handleGetApproval)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "decide-approval", Method: http.MethodPost, Path: "/v1/approvals/{approvalID}/decide",
+		Summary:     "Decide approval",
+		Description: "Approves or rejects an approval that waits. The caller must be one of its approvers and hold the pipelines:write scope; a held action takes the answer of a person, never of a key. Who asked for the approval can reject it and not approve it, unless the project allows that. The same answer again returns the first one with repeated set, and so does any request with the same Idempotency-Key. It returns 409 when somebody else has decided, the time has passed or the run has ended.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500, 503},
+	}, s.handleDecideApproval)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-approval-routes", Method: http.MethodGet, Path: "/v1/approval-routes",
+		Summary:     "List approval routes",
+		Description: "Returns the approval routes of the project, oldest first. Requires the pipelines:read scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 503},
+	}, s.handleListApprovalRoutes)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "create-approval-route", Method: http.MethodPost, Path: "/v1/approval-routes",
+		Summary:     "Create approval route",
+		Description: "Creates a route that says who decides the approvals of a tool, a risk tier or a tag, and how long they have. Requires the rbac:manage scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500, 503},
+	}, s.handleCreateApprovalRoute)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-approval-route", Method: http.MethodGet, Path: routeApprovalRoutesRouteID,
+		Summary:     "Get approval route",
+		Description: "Returns one approval route. Requires the pipelines:read scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
+	}, s.handleGetApprovalRoute)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "replace-approval-route", Method: http.MethodPut, Path: routeApprovalRoutesRouteID,
+		Summary:     "Replace approval route",
+		Description: "Replaces an approval route. Approvals that already wait keep their approvers and times, but somebody the route no longer names cannot answer them any more. When that leaves nobody, the admins of the project can. Requires the rbac:manage scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500, 503},
+	}, s.handleReplaceApprovalRoute)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "archive-approval-route", Method: http.MethodDelete, Path: routeApprovalRoutesRouteID,
+		Summary:     "Archive approval route",
+		Description: "Stops a route from matching new approvals. Those that already wait on it go on as they are. Requires the rbac:manage scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500, 503},
+	}, s.handleArchiveApprovalRoute)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-approval-settings", Method: http.MethodGet, Path: "/v1/approval-settings",
+		Summary:     "Get approval settings",
+		Description: "Returns the approval settings of the project. Requires the pipelines:read scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 503},
+	}, s.handleGetApprovalSettings)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "replace-approval-settings", Method: http.MethodPut, Path: "/v1/approval-settings",
+		Summary:     "Replace approval settings",
+		Description: "Replaces the approval settings of the project: whether a person may approve what they asked for, and the reason codes of the project. Requires the rbac:manage scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 429, 500, 503},
+	}, s.handleReplaceApprovalSettings)
 
 	// -- Pipeline Runs --
 	RegisterTypedOp(api, OpMeta{

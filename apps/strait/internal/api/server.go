@@ -243,6 +243,7 @@ type Server struct {
 	rateLimiter                *ratelimit.RedisRateLimiter
 	authLimiter                *ratelimit.AuthLimiter
 	encryptor                  Encryptor
+	approvals                  ApprovalService
 	projectLimit               ProjectCreateLimit
 	costService                CostService
 	budgetService              BudgetService
@@ -347,6 +348,7 @@ type ServerDeps struct {
 	ResourceLimit        ResourceLimit         // Optional: limit seam consulted before a counted resource is created.
 	RetentionLimit       RetentionLimit        // Optional: configured retention a project setting cannot exceed.
 	RunAdmission         queue.RunAdmission    // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
+	Approvals            ApprovalService       // Optional: approvals, their routes and settings. Without it those routes answer 503.
 	AnomalyService       AnomalyService        // Optional: cost spike detection and thresholds.
 	PriorityLimit        DispatchPriorityLimit // Optional: limit seam consulted for non-zero dispatch priorities.
 	CHExporter           *clickhouse.Exporter  // Optional: enables ClickHouse analytics export from API handlers.
@@ -430,6 +432,7 @@ func NewServer(deps ServerDeps) *Server {
 		rateLimiter:        ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
 		authLimiter:        ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
 		encryptor:          deps.Encryptor,
+		approvals:          deps.Approvals,
 		chExporter:         deps.CHExporter,
 		version:            deps.Version,
 		startedAt:          time.Now(),

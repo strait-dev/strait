@@ -79,6 +79,7 @@ const (
 	fieldPipelineRunIDs                = "pipeline_run_ids"
 	mediaTypeJSON                      = "application/json"
 	routeAPIKeys                       = "/v1/api-keys" //nolint:gosec // A name, not a credential.
+	routeApprovalRoutesRouteID         = "/v1/approval-routes/{routeID}"
 	routeEnvironmentsEnvID             = "/v1/environments/{envID}"
 	routeEventSourcesSourceID          = "/v1/event-sources/{sourceID}"
 	routeJobGroupsGroupID              = "/v1/job-groups/{groupID}"

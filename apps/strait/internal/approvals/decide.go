@@ -311,21 +311,9 @@ func (s *Service) write(
 				return err
 			}
 		}
-		state := StateApproved
-		if answer.Verdict == VerdictReject {
-			state = StateRejected
-		}
-		approval, decision, won, err := q.DecideApproval(ctx, scope, voter, state, Decision{
-			ApprovalID: asked.ID, ActorType: string(actor.Kind), Decision: string(answer.Verdict), ReasonCode: answer.ReasonCode,
-			Note: answer.Note, Channel: answer.Channel, IdempotencyKey: answer.IdempotencyKey,
-		})
-		if err != nil {
+		if decided, err = storeAnswer(ctx, q, scope, actor, voter, answer); err != nil {
 			return err
 		}
-		if !won {
-			return errAnswerLost
-		}
-		decided = &Decided{Approval: *approval, Decision: *decision}
 		done, err := answered(decided)
 		if err != nil {
 			return err
@@ -336,6 +324,28 @@ func (s *Service) write(
 		return nil, fmt.Errorf("decide approval: %w", err)
 	}
 	return decided, nil
+}
+
+// storeAnswer writes the answer, or returns errAnswerLost when the approval no
+// longer takes it.
+func storeAnswer(
+	ctx context.Context, q *store.Queries, scope store.TenantScope, actor access.Actor, voter store.ApprovalVoter, answer Answer,
+) (*Decided, error) {
+	state := StateApproved
+	if answer.Verdict == VerdictReject {
+		state = StateRejected
+	}
+	approval, decision, won, err := q.DecideApproval(ctx, scope, voter, state, Decision{
+		ApprovalID: answer.ApprovalID, ActorType: string(actor.Kind), Decision: string(answer.Verdict), ReasonCode: answer.ReasonCode,
+		Note: answer.Note, Channel: answer.Channel, IdempotencyKey: answer.IdempotencyKey,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !won {
+		return nil, errAnswerLost
+	}
+	return &Decided{Approval: *approval, Decision: *decision}, nil
 }
 
 func answered(d *Decided) (effects, error) {
@@ -357,12 +367,12 @@ func answered(d *Decided) (effects, error) {
 }
 
 func (s *Service) recordRefusal(ctx context.Context, actor access.Actor, a *Approval, answer Answer) error {
+	if s.callerRecords {
+		return nil
+	}
 	refused, err := entry(ActionRefused, actor.ID, string(actor.Kind), a, map[string]any{"verdict": string(answer.Verdict)})
 	if err != nil {
 		return err
-	}
-	if s.refused != nil {
-		return s.refused(ctx, refused)
 	}
 	return s.runs.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		again := *refused

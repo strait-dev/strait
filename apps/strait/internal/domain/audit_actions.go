@@ -184,6 +184,13 @@ const (
 	AuditActionNotificationChannelUpdated = "notification_channel.updated"
 	AuditActionNotificationChannelDeleted = "notification_channel.deleted"
 
+	// Approvals. The module writes the entries about an approval itself.
+	AuditActionApprovalDecisionRefused  = "approval.decision_refused"
+	AuditActionApprovalRouteCreated     = "approval_route.created"
+	AuditActionApprovalRouteUpdated     = "approval_route.updated"
+	AuditActionApprovalRouteArchived    = "approval_route.archived"
+	AuditActionApprovalSettingsReplaced = "approval_settings.replaced"
+
 	// Event sources + subscriptions + triggers.
 	AuditActionEventSourceCreated       = "event_source.created"
 	AuditActionEventSourceUpdated       = "event_source.updated"
@@ -360,6 +367,11 @@ var allAuditActions = map[string]struct{}{
 	AuditActionNotificationChannelCreated:      {},
 	AuditActionNotificationChannelUpdated:      {},
 	AuditActionNotificationChannelDeleted:      {},
+	AuditActionApprovalDecisionRefused:         {},
+	AuditActionApprovalRouteCreated:            {},
+	AuditActionApprovalRouteUpdated:            {},
+	AuditActionApprovalRouteArchived:           {},
+	AuditActionApprovalSettingsReplaced:        {},
 	AuditActionEventSourceCreated:              {},
 	AuditActionEventSourceUpdated:              {},
 	AuditActionEventSourceDeleted:              {},

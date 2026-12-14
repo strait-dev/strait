@@ -640,6 +640,7 @@ type apiServerDeps struct {
 	healthRegistry     *health.Registry
 	redisClient        *redis.Client
 	encryptor          api.Encryptor
+	approvals          api.ApprovalService
 	analyticsStore     api.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
 	usage              *usageRuntime
@@ -734,6 +735,7 @@ func startAPIServer(deps apiServerDeps) {
 		CostService:          nilSafeCostService(costService),
 		BudgetService:        budgetServiceFor(cfg, queries),
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
+		Approvals:            deps.approvals,
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
@@ -1156,7 +1158,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	// Deferred past sched.Stop, so a purge in flight keeps its connection.
 	defer closePurger()
-	approvalTimers, err := newApprovals(deps.timer.queries)
+	approvalTimers, err := newApprovals(deps.timer.queries, false)
 	if err != nil {
 		return err
 	}
@@ -1186,13 +1188,16 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 
 // newApprovals builds the approvals module on queries. Nothing asks for an
 // approval yet, so no waker is connected: an answer would be refused before it is
-// stored and not lost after.
-func newApprovals(queries *store.Queries) (*approvals.Service, error) {
+// stored and not lost after. inRequest says the calls come inside the transaction
+// of a request, which a refusal rolls back.
+func newApprovals(queries *store.Queries, inRequest bool) (*approvals.Service, error) {
 	service, err := approvals.New(approvals.Config{
 		Permission: domain.ScopePipelinesWrite,
 		Reads:      queries,
 		Runs:       approvals.NewPipelineRuns(queries, nil),
 		Channels:   []approvals.Channel{approvals.Dashboard{}, approvals.Notifications{}},
+
+		CallerRecordsRefusals: inRequest,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("approvals: %w", err)

@@ -39,7 +39,23 @@ type Filter struct {
 	Limit  int
 }
 
-const maxPage = 100
+// maxPage is a page of a caller that asks for a hundred, and the one more that
+// tells them there is another.
+const maxPage = 101
+
+// check refuses a filter that is not one, and bounds the page.
+func (f *Filter) check() error {
+	if f.Before != "" && uuid.Validate(f.Before) != nil {
+		return invalid(ErrInvalidRequest, "%q is not a page position", f.Before)
+	}
+	if f.State != "" && !slices.Contains([]string{StatePending, StateApproved, StateRejected, StateExpired, StateCanceled}, f.State) {
+		return invalid(ErrInvalidRequest, "%q is not a state", f.State)
+	}
+	if f.Limit <= 0 || f.Limit > maxPage {
+		f.Limit = maxPage
+	}
+	return nil
+}
 
 // Get returns an approval the caller may see: one they may answer, asked for or
 // answered, and every one for an admin. Any other reads as missing.
@@ -64,11 +80,8 @@ func (s *Service) Get(ctx context.Context, scope store.TenantScope, actor access
 
 // List returns the approvals the caller may see, newest first. See Get.
 func (s *Service) List(ctx context.Context, scope store.TenantScope, actor access.Actor, f Filter) ([]View, error) {
-	if f.Before != "" && uuid.Validate(f.Before) != nil {
-		return nil, invalid(ErrInvalidRequest, "%q is not a page position", f.Before)
-	}
-	if f.State != "" && !slices.Contains([]string{StatePending, StateApproved, StateRejected, StateExpired, StateCanceled}, f.State) {
-		return nil, invalid(ErrInvalidRequest, "%q is not a state", f.State)
+	if err := f.check(); err != nil {
+		return nil, err
 	}
 	voter, scope, err := s.reader(scope, actor)
 	if err != nil {
@@ -79,9 +92,6 @@ func (s *Service) List(ctx context.Context, scope store.TenantScope, actor acces
 		if err := s.authorize(ctx, scope, actor, nil); err != nil {
 			return nil, nil //nolint:nilerr // Nothing waits for a caller who may not answer.
 		}
-	}
-	if f.Limit <= 0 || f.Limit > maxPage {
-		f.Limit = maxPage
 	}
 	cases, err := s.reads.ListApprovals(store.ProjectScopedContext(ctx, scope.ProjectID()), scope, voter, store.ApprovalFilter{
 		State: f.State, Waiting: f.Waiting, StepsOnly: f.Waiting && actor.Kind != access.KindUser,

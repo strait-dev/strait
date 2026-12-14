@@ -70,10 +70,11 @@ type Service struct {
 	reads      *store.Queries
 	runs       Runs
 	channels   []Channel
-	refused    func(ctx context.Context, entry *domain.AuditEvent) error
+	// callerRecords says the caller writes the Record entry of a refusal.
+	callerRecords bool
 }
 
-// Config is what New needs. Every field but RecordRefusal is required.
+// Config is what New needs. Every field but CallerRecordsRefusals is required.
 type Config struct {
 	// Permission is the permission an answer takes.
 	Permission string
@@ -82,10 +83,10 @@ type Config struct {
 	Runs  Runs
 	// Channels are told about every approval.
 	Channels []Channel
-	// RecordRefusal writes the Record entry of an answer by somebody who may not
-	// give it. Without it the entry is written in a transaction of the runs, which a
-	// caller whose own transaction ends with the refusal would lose.
-	RecordRefusal func(ctx context.Context, entry *domain.AuditEvent) error
+	// CallerRecordsRefusals is for a caller whose own transaction is rolled back
+	// with a refusal, and the entry with it. It then writes an ActionRefused entry
+	// for every ErrNotApprover, after that transaction.
+	CallerRecordsRefusals bool
 }
 
 // New returns a Service.
@@ -95,7 +96,7 @@ func New(c Config) (*Service, error) {
 	}
 	return &Service{
 		permission: c.Permission, reads: c.Reads, runs: c.Runs, channels: append([]Channel(nil), c.Channels...),
-		refused: c.RecordRefusal,
+		callerRecords: c.CallerRecordsRefusals,
 	}, nil
 }
 
@@ -135,7 +136,7 @@ const (
 	ActionCanceled     = "approval.canceled"
 	ActionEscalated    = "approval.escalated"
 	// ActionRefused is an answer by somebody who may not give it.
-	ActionRefused = "approval.decision_refused"
+	ActionRefused = domain.AuditActionApprovalDecisionRefused
 )
 
 const (

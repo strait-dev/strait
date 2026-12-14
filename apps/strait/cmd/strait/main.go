@@ -359,6 +359,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
 	cacheRegistry, cacheBus := newCacheBus(pub)
+	apiApprovals, err := newApprovals(paths.api.queries, true)
+	if err != nil {
+		return err
+	}
 	apiDeps := apiServerDeps{
 		config:             cfg,
 		queries:            paths.api.queries,
@@ -377,6 +381,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		healthRegistry:     healthReg,
 		redisClient:        rdb,
 		encryptor:          apiEncryptor,
+		approvals:          apiApprovals,
 		analyticsStore:     chAnalytics,
 		clickHouseExporter: chExporter,
 		usage:              usageRT,

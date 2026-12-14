@@ -2,8 +2,9 @@
 
 Asks a person to say yes or no before something goes on, and waits for the answer. A pipeline step
 or a held action asks; the module picks who answers, tells them, takes the first valid answer, and
-ends the wait when the time is up or the run ends. Nothing in the server calls it yet: pipeline
-approval steps still use `internal/pipelines`.
+ends the wait when the time is up or the run ends. The API lists and answers approvals and manages
+their routes and settings. Nothing in the server asks for an approval yet: pipeline approval steps
+still use `internal/pipelines`.
 
 ## Interface
 
@@ -20,8 +21,11 @@ approval steps still use `internal/pipelines`.
   sees them, with what they may answer now. An admin sees every approval. Others see those they may
   answer, asked for, are acted for in, or answered.
 
-`SaveRoute`, `ArchiveRoute` and `SaveSettings` check and store a project's choices. `ReasonCodes`
-returns the built-in codes of a verdict.
+- `Routes`, `Route`, `SaveRoute`, `ArchiveRoute`, `Settings` and `SaveSettings` read, check and
+  store a project's choices. Saving and archiving are also functions of the package, on given
+  queries.
+
+`ReasonCodes` returns the built-in codes of a verdict.
 
 Errors: `ErrApprovalNotFound`, `ErrNotApprover`, `ErrAlreadyDecided`, `ErrExpired`,
 `ErrUnknownReasonCode`, `ErrInvalidEdit`, `ErrInvalidRoute`, `ErrInvalidRequest`,
@@ -44,7 +48,7 @@ and what each end writes.
 
 ## Edges
 
-Imports `access`, `record`, `store` and `domain`. Imported by `cmd/strait`.
+Imports `access`, `record`, `store` and `domain`. Imported by `internal/api` and `cmd/strait`.
 
 ## Data
 
@@ -106,6 +110,8 @@ States: `pending` moves once to `approved`, `rejected`, `expired` or `canceled`.
 - The refusal of a person who is no approver reads exactly as a missing approval, and matches both
   `ErrNotApprover` and `ErrApprovalNotFound`. The attempt is in the Record, which takes a write, so
   it is slower than a missing one.
+- A caller whose own transaction is rolled back with a refusal, as a request of the API is, would
+  lose that entry with it. It sets `Config.CallerRecordsRefusals` and writes the entry after.
 - A held action takes an answer from a person only. A pipeline step also takes a key or a machine
   with the permission. A run token or a stream token never answers.
 - The person who asked, or whom the run acts for, may reject and may not approve, unless the project

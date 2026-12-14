@@ -123,7 +123,13 @@ A person's yes or no on one pipeline step that waits for it. The step stays open
 approver answers or the approval expires.
 _Avoid_: Review, sign-off
 _In code today_: `domain.PipelineStepApproval`, table `pipeline_step_approvals`, answered
-through `POST /v1/pipeline-runs/{id}/steps/{ref}/approve`.
+through `POST /v1/pipeline-runs/{id}/steps/{ref}/approve`. The approvals of `internal/approvals`
+(table `approvals`, `/v1/approvals`) replace it: they also cover held actions.
+
+**Approval route**:
+Who decides the approvals of one tool, one risk tier or one tag, and how long they have.
+_Avoid_: Approval policy, approval rule
+_In code today_: `approvals.Route`, table `approval_routes`, `/v1/approval-routes`.
 
 **Approver**:
 A person allowed to answer an approval, named on the step.

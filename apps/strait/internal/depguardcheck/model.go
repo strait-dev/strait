@@ -214,7 +214,7 @@ func currentUnits() []Unit {
 		return Unit{Name: name, Dir: dir, Kind: KindCurrent, Imports: imports}
 	}
 	// api becomes part of rest, which may import any module.
-	api := current("api", "internal/api", "schemas", "internal/access", "internal/events", "internal/projects", "internal/record", "internal/runs")
+	api := current("api", "internal/api", "schemas", "internal/access", "internal/approvals", "internal/events", "internal/projects", "internal/record", "internal/runs")
 	return []Unit{
 		api,
 		current("apikeycache", "internal/apikeycache"),

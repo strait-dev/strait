@@ -169,6 +169,7 @@
                   "guides/sdk-integration",
                   "guides/rbac",
                   "guides/idempotency",
+                  "concepts/approvals",
                   "guides/pipeline-approvals",
                   "guides/event-triggers",
                   "guides/audit-events"

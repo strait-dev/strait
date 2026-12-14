@@ -572,6 +572,27 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Notification channel deleted.",
 	},
 
+	// Approvals.
+	AuditActionApprovalDecisionRefused: {
+		Required:    []string{"verdict"},
+		Description: "Somebody who may not decide an approval tried to.",
+	},
+	AuditActionApprovalRouteCreated: {
+		Required:    []string{"name", "approvers"},
+		Description: "Approval route created; records who decides.",
+	},
+	AuditActionApprovalRouteUpdated: {
+		Required:    []string{"name", "approvers"},
+		Description: "Approval route replaced; records who decides from now on.",
+	},
+	AuditActionApprovalRouteArchived: {
+		Description: "Approval route archived; new approvals no longer use it.",
+	},
+	AuditActionApprovalSettingsReplaced: {
+		Required:    []string{"changed_fields"},
+		Description: "Approval settings replaced; records whether self approval is allowed.",
+	},
+
 	// Event sources + subscriptions + triggers.
 	AuditActionEventSourceCreated: {
 		Required:    []string{"name"},
