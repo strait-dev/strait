@@ -284,29 +284,13 @@ func (s *simulation) startReady(ctx context.Context) error {
 		limits := newStepLimits(s.wc, lo.Map(s.running, func(end simulatedEnd, _ int) string { return end.ref }))
 		var skipped []string
 		for i := range s.runs {
-			sr := &s.runs[i]
-			if sr.Status.IsTerminal() || sr.Status == domain.StepRunning || sr.DepsCompleted < sr.DepsRequired {
-				continue
-			}
-			step := s.wc.stepByRef[sr.StepRef]
-			if held, _ := limits.blocked(&step); held != "" {
-				continue
-			}
-			allowed, err := EvaluateCondition(step.Condition, s.statuses)
+			skips, err := s.startOne(ctx, &s.runs[i], limits)
 			if err != nil {
-				return fmt.Errorf("evaluate condition for step %s: %w", step.StepRef, err)
+				return err
 			}
-			if len(step.Condition) > 0 {
-				s.traceOf(step.StepRef).ConditionMet = &allowed
+			if skips {
+				skipped = append(skipped, s.runs[i].StepRef)
 			}
-			if !allowed {
-				// Its dependents hear of it once this round is over, as in the engine.
-				s.settle(sr, domain.StepSkipped)
-				skipped = append(skipped, step.StepRef)
-				continue
-			}
-			s.start(ctx, sr, &step)
-			limits.add(&step)
 		}
 		if len(skipped) == 0 {
 			return nil
@@ -315,6 +299,42 @@ func (s *simulation) startReady(ctx context.Context) error {
 			s.finish(ref, domain.StepSkipped)
 		}
 	}
+}
+
+// startOne starts the step if it is ready, has room and its condition holds, and
+// reports whether the condition skipped it. Its dependents hear of a skip once the
+// round is over, as in the engine.
+func (s *simulation) startOne(ctx context.Context, sr *domain.PipelineStepRun, limits *stepLimits) (skipped bool, err error) {
+	if sr.Status.IsTerminal() || sr.Status == domain.StepRunning || sr.DepsCompleted < sr.DepsRequired {
+		return false, nil
+	}
+	step := s.wc.stepByRef[sr.StepRef]
+	if held, _ := limits.blocked(&step); held != "" {
+		return false, nil
+	}
+	allowed, err := s.allowed(&step)
+	if err != nil {
+		return false, err
+	}
+	if !allowed {
+		s.settle(sr, domain.StepSkipped)
+		return true, nil
+	}
+	s.start(ctx, sr, &step)
+	limits.add(&step)
+	return false, nil
+}
+
+// allowed evaluates the condition of a step and puts the answer in the trace.
+func (s *simulation) allowed(step *domain.PipelineStep) (bool, error) {
+	allowed, err := EvaluateCondition(step.Condition, s.statuses)
+	if err != nil {
+		return false, fmt.Errorf("evaluate condition for step %s: %w", step.StepRef, err)
+	}
+	if len(step.Condition) > 0 {
+		s.traceOf(step.StepRef).ConditionMet = &allowed
+	}
+	return allowed, nil
 }
 
 func (s *simulation) start(ctx context.Context, sr *domain.PipelineStepRun, step *domain.PipelineStep) {
@@ -375,9 +395,10 @@ func (s *simulation) result(costEstimates map[string]int64) *SimulationResult {
 		Status: s.wc.run.Status, ExecutionPlan: s.trace, DAG: buildSimulationDAG(s.wc.steps, groups),
 		EstimatedDuration: int(s.clock / time.Second), Mode: s.req.Mode, took: s.clock, outputs: s.outputs,
 	}
-	for _, undone := range s.undoPlan().Steps {
-		result.UndoOrder = append(result.UndoOrder, undone.StepRef)
-		s.traceOf(undone.StepRef).WouldCompensate = true
+	undo := s.undoPlan().Steps
+	for i := range undo {
+		result.UndoOrder = append(result.UndoOrder, undo[i].StepRef)
+		s.traceOf(undo[i].StepRef).WouldCompensate = true
 	}
 	for i := range s.trace {
 		one := &s.trace[i]
@@ -485,4 +506,42 @@ func checkInjectedSteps(injection map[string]string, steps []domain.PipelineStep
 
 func unknownInjectionError(ref string) error {
 	return fmt.Errorf("failure injection references unknown step: %s", ref)
+}
+
+// SharedSimulation is what a share of a simulation shows: the shape of the run and how
+// it goes. It leaves out the errors that were injected, the costs and the ids of jobs.
+type SharedSimulation struct {
+	Mode              SimulationMode           `json:"mode"`
+	Status            domain.PipelineRunStatus `json:"status"`
+	ExecutionPlan     []SharedStep             `json:"execution_plan"`
+	DAG               SimulationDAG            `json:"dag"`
+	EstimatedDuration int                      `json:"estimated_duration_secs"`
+	ConditionResults  map[string]bool          `json:"condition_results,omitempty"`
+	UndoOrder         []string                 `json:"undo_order,omitempty"`
+}
+
+// SharedStep is one step of a shared simulation.
+type SharedStep struct {
+	StepRef       string               `json:"step_ref"`
+	StepType      string               `json:"step_type"`
+	Status        domain.StepRunStatus `json:"status"`
+	Order         int                  `json:"order"`
+	ParallelGroup int                  `json:"parallel_group"`
+	DependsOn     []string             `json:"depends_on,omitempty"`
+	StartsAtMs    int64                `json:"starts_at_ms"`
+	EndsAtMs      int64                `json:"ends_at_ms"`
+}
+
+// Shared returns what a share of the simulation shows.
+func (r *SimulationResult) Shared() SharedSimulation {
+	return SharedSimulation{
+		Mode: r.Mode, Status: r.Status, DAG: r.DAG, EstimatedDuration: r.EstimatedDuration,
+		ConditionResults: r.ConditionResults, UndoOrder: r.UndoOrder,
+		ExecutionPlan: lo.Map(r.ExecutionPlan, func(step SimulatedStep, _ int) SharedStep {
+			return SharedStep{
+				StepRef: step.StepRef, StepType: step.StepType, Status: step.Status, Order: step.Order, ParallelGroup: step.ParallelGroup,
+				DependsOn: step.DependsOn, StartsAtMs: step.StartsAtMs, EndsAtMs: step.EndsAtMs,
+			}
+		}),
+	}
 }

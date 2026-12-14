@@ -168,29 +168,37 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 		if held[e.aggregate()] {
 			return true
 		}
-		switch {
-		case e.fansOut():
-			detail := runDetail(details, e.event.ProjectID, e.run.RunID)
-			if reportsError(*e.run) {
-				e.runError = detail.Error
-			}
-			e.err = r.build(e, detail, due)
-		case e.pipeline != nil:
-			e.err = r.buildPipeline(e, due)
-		case e.approval != nil:
-			e.err = r.buildApproval(e, due)
-		case e.stage != nil:
-			e.err = r.buildStage(e, stages[e.stage.StepRunID], due)
-		case e.waitID != "":
-			e.err = r.buildWait(e, waits[e.waitID], due)
-		}
-		if e.err != nil {
+		if e.err = r.buildRows(e, details, stages, waits, due); e.err != nil {
 			held[e.aggregate()] = true
 			return false
 		}
 		e.sample = jobRunSample(e)
 		return false
 	}), nil
+}
+
+// buildRows builds the rows of one event from what was read for the pass.
+func (r *Relay) buildRows(
+	e *batchEvent, details map[string]store.OutboxRunDetail, stages map[string]store.OutboxStepStage, waits map[string]store.OutboxEventWait, due time.Time,
+) error {
+	switch {
+	case e.fansOut():
+		detail := runDetail(details, e.event.ProjectID, e.run.RunID)
+		if reportsError(*e.run) {
+			e.runError = detail.Error
+		}
+		return r.build(e, detail, due)
+	case e.pipeline != nil:
+		return r.buildPipeline(e, due)
+	case e.approval != nil:
+		return r.buildApproval(e, due)
+	case e.stage != nil:
+		return r.buildStage(e, stages[e.stage.StepRunID], due)
+	case e.waitID != "":
+		return r.buildWait(e, waits[e.waitID], due)
+	default:
+		return nil
+	}
 }
 
 // matchTargets reads, once for the pass, the delivery targets of the projects

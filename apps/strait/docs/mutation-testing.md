@@ -109,7 +109,6 @@ default bounded settings and reached 100% efficacy and 100% mutant coverage:
 | `./internal/domain` | 81 | Added lifetime, region, clone, and timeout-bound coverage |
 | `./internal/webhook` | 271 | Added cost-recorder and tenant-scope coverage; slow full run (~15m30s) |
 | `./internal/testutil/pgxslow` | 3 | No test changes required |
-| `./internal/pipelines/testing` | 24 | No test changes required |
 | `./internal/clickhouse` | 241 | Added scripted SQL success-path coverage for analytics scans, schema creation, and buffer helpers |
 | `./internal/telemetry` | 263 | Added watchdog, pool sampler, Redis, and Sentry edge coverage; slow full run (~10m02s) |
 | `./internal/cache` | 301 | Added cache bus, read-model, registry, Redis L2, and consistency edge coverage; slow full run (~17m30s) |

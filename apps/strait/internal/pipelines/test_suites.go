@@ -125,20 +125,29 @@ func (tc *TestCase) validate(at int) error {
 	case len(tc.Assertions) > MaxSuiteAssertions:
 		return fmt.Errorf("test %q has %d assertions, more than %d", tc.Name, len(tc.Assertions), MaxSuiteAssertions)
 	}
-	for j, a := range tc.Assertions {
-		switch {
-		case a.Step == "" && a.PipelineStatus == "":
-			return fmt.Errorf("test %q assertion %d must specify step or pipeline_status", tc.Name, j)
-		case a.Step != "" && a.Status == "" && a.OutputContains == "" && a.DurationUnder == "":
-			return fmt.Errorf("test %q assertion %d expects nothing of step %q", tc.Name, j, a.Step)
-		case a.Step == "" && (a.Status != "" || a.OutputContains != "" || a.DurationUnder != ""):
-			return fmt.Errorf("test %q assertion %d must specify step", tc.Name, j)
+	for j := range tc.Assertions {
+		if err := tc.Assertions[j].validate(); err != nil {
+			return fmt.Errorf("test %q assertion %d %w", tc.Name, j, err)
 		}
 	}
 	for ref, mock := range tc.Mocks {
 		if mock.LatencyMS < 0 || mock.StatusCode != 0 && (mock.StatusCode < 200 || mock.StatusCode > 599) {
 			return fmt.Errorf("test %q has a bad mock for step %q: status_code is 200 to 599 and latency_ms is not negative", tc.Name, ref)
 		}
+	}
+	return nil
+}
+
+// validate reports what is missing, in words that follow the place of the assertion.
+func (a Assertion) validate() error {
+	ofStep := a.Status != "" || a.OutputContains != "" || a.DurationUnder != ""
+	switch {
+	case a.Step == "" && a.PipelineStatus == "":
+		return errors.New("must specify step or pipeline_status")
+	case a.Step == "" && ofStep:
+		return errors.New("must specify step")
+	case a.Step != "" && !ofStep:
+		return fmt.Errorf("expects nothing of step %q", a.Step)
 	}
 	return nil
 }

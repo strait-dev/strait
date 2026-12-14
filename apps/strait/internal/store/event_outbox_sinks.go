@@ -276,7 +276,6 @@ func (q *Queries) ListOutboxStepStages(ctx context.Context, system SystemScope, 
 	if len(stepRunIDs) == 0 {
 		return stages, nil
 	}
-	// run-kinds: pipeline. A step run belongs to a pipeline run.
 	const query = `
 		SELECT s.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), v.stage_notifications
 		FROM pipeline_step_runs s

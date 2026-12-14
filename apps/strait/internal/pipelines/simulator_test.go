@@ -172,8 +172,8 @@ func TestSimulate_FailureInjection_WithCompensation(t *testing.T) {
 
 func simulatedStatuses(result *SimulationResult) map[string]domain.StepRunStatus {
 	statuses := make(map[string]domain.StepRunStatus, len(result.ExecutionPlan))
-	for _, step := range result.ExecutionPlan {
-		statuses[step.StepRef] = step.Status
+	for i := range result.ExecutionPlan {
+		statuses[result.ExecutionPlan[i].StepRef] = result.ExecutionPlan[i].Status
 	}
 	return statuses
 }

@@ -129,8 +129,10 @@ func TestRunTestSuite_Mocks_PIPE182(t *testing.T) {
 		TestCase{Name: "redirect", Pipeline: "orders", Assertions: ends("failed"), Mocks: map[string]MockEndpoint{
 			"charge": {StatusCode: 302, Headers: map[string]string{"Location": "http://127.0.0.1:1"}},
 		}},
-		TestCase{Name: "timeout", Pipeline: "orders", Mocks: map[string]MockEndpoint{"charge": {LatencyMS: 60_000}},
-			Assertions: append(ends("failed"), Assertion{Step: "charge", DurationUnder: "6s"})},
+		TestCase{
+			Name: "timeout", Pipeline: "orders", Mocks: map[string]MockEndpoint{"charge": {LatencyMS: 60_000}},
+			Assertions: append(ends("failed"), Assertion{Step: "charge", DurationUnder: "6s"}),
+		},
 	)
 	assert.True(t, result.Passed, "%+v", result.Results)
 
