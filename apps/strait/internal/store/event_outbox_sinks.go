@@ -277,12 +277,22 @@ func (q *Queries) ListOutboxStepStages(ctx context.Context, system SystemScope, 
 		return stages, nil
 	}
 	const query = `
-		SELECT s.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), v.stage_notifications
-		FROM pipeline_step_runs s
-		JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline'
-		JOIN pipeline_version_steps v
-		  ON v.pipeline_version_id = r.definition_id || ':v' || r.job_version AND v.step_ref = s.step_ref
-		WHERE s.id = ANY($1::uuid[]) AND v.stage_notifications IS NOT NULL`
+		WITH moved AS MATERIALIZED (
+			SELECT s.id, s.step_ref, r.project_id, r.environment_id, r.definition_id, r.job_version
+			FROM pipeline_step_runs s
+			JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline'
+			WHERE s.id = ANY($1::uuid[])
+		), told AS MATERIALIZED (
+			-- Each version document is read once, however many of its steps moved.
+			SELECT v.pipeline_id, v.version, step ->> 'step_ref' AS step_ref, step -> 'stage_notifications' AS config
+			FROM (SELECT DISTINCT definition_id, job_version FROM moved) d
+			JOIN pipeline_versions v ON v.pipeline_id = d.definition_id AND v.version = d.job_version
+			CROSS JOIN LATERAL jsonb_path_query(v.definition, '$.steps[*] ? (exists(@.stage_notifications))') step
+		)
+		SELECT m.id::text, m.project_id::text, COALESCE(m.environment_id::text, ''), t.config
+		FROM moved m
+		JOIN told t ON t.pipeline_id = m.definition_id AND t.version = m.job_version AND t.step_ref = m.step_ref
+		WHERE t.config <> 'null'::jsonb`
 	rows, err := q.db.Query(ctx, query, stepRunIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list outbox step stages: %w", err)

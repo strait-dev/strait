@@ -27,11 +27,10 @@ func TestRelayStageNotificationsOnPostgres_PIPE186(t *testing.T) {
 	define := func(config string) *domain.PipelineStep {
 		step := testutil.BuildPipelineStep(pipeline.ID, &testutil.PipelineStepOpts{JobID: &f.job.ID})
 		step.StageNotifications = json.RawMessage(config)
-		require.NoError(t, f.queries.CreatePipelineStep(f.ctx, step))
+		require.NoError(t, testutil.AddPipelineStep(f.ctx, f.queries, step))
 		return step
 	}
 	told, quiet := define(`{"on_complete":true,"on_failure":true}`), define(`{"on_complete":"yes"}`)
-	require.NoError(t, f.queries.CreatePipelineVersionSnapshot(f.ctx, pipeline.ID, pipeline.Version))
 	run := testutil.MustCreatePipelineRun(t, f.ctx, f.queries, pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &f.project})
 	first := testutil.MustCreatePipelineStepRun(t, f.ctx, f.queries, run.ID, told.ID, &testutil.PipelineStepRunOpts{StepRef: &told.StepRef})
 	second := testutil.MustCreatePipelineStepRun(t, f.ctx, f.queries, run.ID, quiet.ID, &testutil.PipelineStepRunOpts{StepRef: &quiet.StepRef})
