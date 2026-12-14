@@ -37,14 +37,9 @@ func newRunKinds(t *testing.T) *runKinds {
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "store-run-kinds")
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Cleanup(context.WithoutCancel(ctx)) })
-	// The values index_state has for a pipeline run. The check on its states goes, because each
-	// statement has to leave such a run out by itself.
-	_, err = db.Pool.Exec(ctx, `
-		ALTER TABLE runs ALTER COLUMN index_state SET EXPRESSION AS (CASE
-			WHEN kind = 'pipeline' THEN 'pipeline_' || state
-			WHEN state IN ('queued', 'running') THEN 'active'
-			ELSE state END);
-		ALTER TABLE runs DROP CONSTRAINT IF EXISTS runs_pipeline_state_check`)
+	// The check on the states of a pipeline run goes, because each statement has to leave such a run out
+	// by itself.
+	_, err = db.Pool.Exec(ctx, `ALTER TABLE runs DROP CONSTRAINT runs_pipeline_check`)
 	require.NoError(t, err)
 
 	q := store.New(db.Pool)

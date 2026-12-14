@@ -85,7 +85,7 @@ func TestProtocolMessages(t *testing.T) {
 		kinds := []workerMessageKind{
 			workerMessageRegistration, workerMessageHeartbeat, workerMessageTaskResult,
 			workerMessageLogLine, workerMessageAck, workerMessageCredits, workerMessageTokenRefresh,
-			workerMessageDrain, workerMessageToolCatalog, workerMessageUnknown,
+			workerMessageDrain, workerMessageToolCatalog, workerMessageStepSave, workerMessageUnknown,
 		}
 		want := map[workerMessageKind]workerMessageRule{
 			workerMessageRegistration: workerMessageIgnore,
@@ -97,6 +97,7 @@ func TestProtocolMessages(t *testing.T) {
 			workerMessageTokenRefresh: workerMessageHandle,
 			workerMessageDrain:        workerMessageHandle,
 			workerMessageToolCatalog:  workerMessageIgnore,
+			workerMessageStepSave:     workerMessageIgnore,
 			workerMessageUnknown:      workerMessageRefuse,
 		}
 		require.Len(t, workerMessageRules, len(kinds), "every kind has a rule")

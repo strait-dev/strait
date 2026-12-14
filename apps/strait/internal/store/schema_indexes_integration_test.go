@@ -92,7 +92,7 @@ var schemaIndexesNotByProject = map[string][]string{
 // column the read below asks for.
 var schemaIndexesByProjectOnly = map[string][]string{
 	"a project-wide caller pages or ranges over the project's rows": {
-		"idx_approval_routes_project", "idx_approvals_pending", "idx_batch_operations_project", "idx_billing_cost_events_project_created",
+		"idx_approval_routes_project", "idx_approvals_pending", "idx_approvals_project", "idx_batch_operations_project", "idx_billing_cost_events_project_created",
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
 		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
 		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_pipeline_finished", "idx_runs_project_created",
