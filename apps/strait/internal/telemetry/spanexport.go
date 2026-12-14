@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -75,16 +75,20 @@ type BoundedSpanProcessor struct {
 	errorsTotal  atomic.Int64
 	pendingLog   atomic.Int64
 
-	wg       conc.WaitGroup
+	// loops is stopped with stop and never canceled, so the last export can end. The
+	// processor exists before the task hook does, so a failure here is only logged.
+	loops    *tick.Scope
 	stop     chan struct{}
 	stopOnce sync.Once
 	// finalErr is the loop's last export, made when stop closed. Shutdown reads
-	// it after wg.Wait.
+	// it after the loop has ended.
 	finalErr error
 }
 
 // NewBoundedSpanProcessor starts the export loop. A nil meter disables the
 // counters; a nil logger uses the default logger.
+//
+//nolint:contextcheck,nolintlint // the processor lives as long as the process.
 func NewBoundedSpanProcessor(exporter sdktrace.SpanExporter, queueSize int, meter metric.Meter, logger *slog.Logger) *BoundedSpanProcessor {
 	if queueSize <= 0 {
 		queueSize = DefaultSpanQueueSize
@@ -97,6 +101,7 @@ func NewBoundedSpanProcessor(exporter sdktrace.SpanExporter, queueSize int, mete
 		queue:    make(chan sdktrace.ReadOnlySpan, queueSize),
 		logger:   logger,
 		stop:     make(chan struct{}),
+		loops:    tick.Open(context.Background(), 1),
 	}
 	if meter != nil {
 		p.dropped, _ = meter.Int64Counter(
@@ -108,7 +113,10 @@ func NewBoundedSpanProcessor(exporter sdktrace.SpanExporter, queueSize int, mete
 			metric.WithDescription("Failed trace export attempts"),
 		)
 	}
-	p.wg.Go(p.loop)
+	p.loops.Go("span-exporter", func(context.Context) (tick.None, error) {
+		p.loop()
+		return tick.None{}, nil
+	})
 	return p
 }
 
@@ -168,7 +176,7 @@ func (p *BoundedSpanProcessor) Shutdown(ctx context.Context) error {
 	var err error
 	p.stopOnce.Do(func() {
 		close(p.stop)
-		p.wg.Wait()
+		loopErr := p.loops.Close(context.WithoutCancel(ctx))
 		p.logDrops()
 		flushCtx := ctx
 		if _, ok := ctx.Deadline(); !ok {
@@ -178,7 +186,7 @@ func (p *BoundedSpanProcessor) Shutdown(ctx context.Context) error {
 		}
 		flushErr := p.ForceFlush(flushCtx)
 		shutErr := p.exporter.Shutdown(flushCtx)
-		err = errors.Join(p.finalErr, flushErr, shutErr)
+		err = errors.Join(loopErr, p.finalErr, flushErr, shutErr)
 	})
 	return err
 }
@@ -191,6 +199,9 @@ func (p *BoundedSpanProcessor) recordDrop(n int64) {
 	}
 }
 
+// loop exports what OnEnd queues until stop closes.
+//
+//nolint:contextcheck,nolintlint // the last export must not end with the task.
 func (p *BoundedSpanProcessor) loop() {
 	ticker := time.NewTicker(spanExportInterval)
 	defer ticker.Stop()
