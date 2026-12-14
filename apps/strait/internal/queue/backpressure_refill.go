@@ -6,7 +6,7 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/store"
 )
@@ -40,21 +40,19 @@ func (b *Backpressure) RunRefills(ctx context.Context) error {
 	b.mu.Unlock()
 	defer b.stopRefilling()
 
-	var workers conc.WaitGroup
-	for range refillWorkers {
-		workers.Go(func() {
+	// The end of ctx is the normal stop, also before a worker has started, so it is no
+	// failure of the workers.
+	return tick.ForEachIndex(context.WithoutCancel(ctx), refillWorkers, "backpressure-refill", refillWorkers,
+		func(context.Context, int) error {
 			for {
 				select {
 				case <-ctx.Done():
-					return
+					return nil
 				case projectID := <-b.refillQueue:
 					b.refillAhead(ctx, projectID)
 				}
 			}
 		})
-	}
-	workers.Wait()
-	return nil
 }
 
 // stopRefilling forgets the refills asked for, so that the enqueues lead theirs again.
