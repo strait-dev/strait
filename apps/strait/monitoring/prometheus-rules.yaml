@@ -60,7 +60,7 @@ groups:
         expr: sum(rate(strait_cache_cas_rejects_total[5m]))
 
       - record: strait:cachebus_p95_lag_ms5m
-        expr: histogram_quantile(0.95, sum(rate(strait_cachebus_lag_seconds_bucket[5m])) by (le))
+        expr: 1000 * histogram_quantile(0.95, sum(rate(strait_cachebus_lag_seconds_bucket[5m])) by (le))
 
       - record: strait:trigger_admission_direct_ratio5m
         expr: |

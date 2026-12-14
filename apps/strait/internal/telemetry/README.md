@@ -55,7 +55,8 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
    tenant and run ids from every stream.
 3. Spans carry tenant ids through `SetSpanTenant`; the sampler is a pure function of the trace id, so a
    trace is in or out as a whole, and `BoundedSpanProcessor` still exports error spans of unsampled
-   traces.
+   traces. Queue claims and enqueues, worker failures and timeouts, outbox delivery, webhook claims,
+   log drain delivery, and dispatch calls record their error and error status on the span.
 4. Sentry events pass `BeforeSend`: scrub secrets, apply the required tags (mode, region, version,
    subsystem), fingerprint, and drop errors marked expected.
 

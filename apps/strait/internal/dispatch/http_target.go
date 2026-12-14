@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/getsentry/sentry-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
@@ -54,7 +56,16 @@ type HTTPTarget struct {
 }
 
 // Send signs payload and POSTs it once. Redirects are answers, not directions.
-func (t *HTTPTarget) Send(ctx context.Context, payload []byte, opts Options) (Result, error) {
+func (t *HTTPTarget) Send(ctx context.Context, payload []byte, opts Options) (result Result, err error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "dispatch.http")
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
+
 	if t.Client == nil || t.Client.Transport == nil {
 		// net/http would use http.DefaultTransport, which has no SSRF guard.
 		return Result{}, &SetupError{Permanent: true, Err: ErrNoHTTPTransport}

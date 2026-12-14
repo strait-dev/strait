@@ -503,7 +503,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 			ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
 			defer cancel()
 			if err := s.apiKeyStore().TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
-				slog.Error("failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
+				slog.ErrorContext(ctx, "failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
 			}
 		})
 
@@ -606,7 +606,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 		claims, err := s.oidcVerifier.verifyContext(r.Context(), token)
 		if errors.Is(err, access.ErrUnavailable) {
 			// The issuer's keys could not be fetched: not the caller's failure.
-			slog.Warn("oidc signing keys unavailable", fieldError, err)
+			slog.WarnContext(r.Context(), "oidc signing keys unavailable", fieldError, err)
 			recordAuthDecision(r.Context(), "oidc", fieldFailure)
 			respondAccessError(w, r, err)
 			return
@@ -634,7 +634,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 			}
 			hasAccess, accessErr := s.roleStore().UserHasProjectAccess(ctx, claims.Subject, projectID)
 			if accessErr != nil {
-				slog.Warn("failed to check project access", "user", claims.Subject, "project", projectID, fieldError, accessErr)
+				slog.WarnContext(r.Context(), "failed to check project access", "user", claims.Subject, "project", projectID, fieldError, accessErr)
 				respondError(w, r, http.StatusForbidden, "unable to verify project access")
 				return
 			}
@@ -666,7 +666,7 @@ func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.
 	}, projectID)
 	if err != nil {
 		if errors.Is(err, access.ErrUnavailable) {
-			slog.Warn("failed to read claim mappings", "project", projectID, fieldError, err)
+			slog.WarnContext(r.Context(), "failed to read claim mappings", "project", projectID, fieldError, err)
 		}
 		respondAccessError(w, r, err)
 		return
@@ -763,13 +763,19 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 			return
 		}
 
+		route := chiRoutePattern(r)
+		if route == "" {
+			route = unmatchedRoute
+		}
 		attrs := []slog.Attr{
 			slog.String(fieldMethod, r.Method),
 			slog.String(fieldPath, r.URL.Path),
+			slog.String("route", route),
 			slog.Int(fieldStatus, ww.Status()),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.Int("bytes", ww.BytesWritten()),
 			slog.String("remote_addr", r.RemoteAddr),
+			slog.String("client_ip", clientIPFromRequest(r, s.trustedProxies)),
 			slog.String("user_agent", r.UserAgent()),
 			slog.String(fieldRequestID, requestID),
 		}
@@ -833,8 +839,8 @@ func (s *Server) requestMetrics(next http.Handler) http.Handler {
 		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
 		duration := time.Since(start).Seconds()
-		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, statusMetricOption(ww.Status())) //nolint:contextcheck // the request is over; its metrics are recorded either way.
-		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)                                          //nolint:contextcheck // the request is over; its metrics are recorded either way.
+		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, requestMetricOption(r, ww.Status())) //nolint:contextcheck // the request is over; its metrics are recorded either way.
+		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)                                              //nolint:contextcheck // the request is over; its metrics are recorded either way.
 	})
 }
 

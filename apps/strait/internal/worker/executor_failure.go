@@ -6,6 +6,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 
 	"strait/internal/deadletter"
 	"strait/internal/domain"
@@ -14,6 +15,10 @@ import (
 func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, policy executionPolicy, err error, execTrace *domain.ExecutionTrace) bool {
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleFailure")
 	defer span.End()
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
 
 	errMsg := err.Error()
 	reason := runFailureReason(err)
@@ -23,7 +28,7 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 	})
 	e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalFailure)
 
-	e.logger.Warn(
+	e.logger.WarnContext(ctx,
 		"run failed",
 		"run_id", run.ID,
 		"job_id", run.JobID,
@@ -77,7 +82,7 @@ func (e *Executor) endFailedRun(
 
 	updateErr := e.completeRunWithWebhook(ctx, run, job, targetStatus, fields)
 	if updateErr != nil {
-		e.logger.Error(
+		e.logger.ErrorContext(ctx,
 			"failed to mark run terminal",
 			"run_id", run.ID,
 			"job_id", run.JobID,

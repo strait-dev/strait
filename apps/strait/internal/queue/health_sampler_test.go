@@ -13,6 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestNewHealthSamplerDefaultsAndPreservesOptions(t *testing.T) {
@@ -203,6 +206,39 @@ func TestHealthSamplerQueueDepthByStatusHandlesRows(t *testing.T) {
 
 		require.Len(t, db.queries, 1)
 	})
+}
+
+func TestHealthSamplerCountsSampleFailures(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	failures, err := provider.Meter("test").Int64Counter("strait_queue_health_sample_failures_total")
+	require.NoError(t, err)
+	db := &healthSamplerFakeDB{
+		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
+			return nil, errors.New("query failed")
+		},
+	}
+	sampler := &HealthSampler{
+		db:      db,
+		metrics: &QueueMetrics{HealthSampleFailures: failures},
+		logger:  slog.New(slog.DiscardHandler),
+	}
+
+	sampler.sampleQueueDepthByStatus(ctx)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(ctx, &rm))
+	require.Len(t, rm.ScopeMetrics, 1)
+	sum, ok := rm.ScopeMetrics[0].Metrics[0].Data.(metricdata.Sum[int64])
+	require.True(t, ok)
+	require.Len(t, sum.DataPoints, 1)
+	assert.EqualValues(t, 1, sum.DataPoints[0].Value)
+	attrs := sum.DataPoints[0].Attributes.ToSlice()
+	assert.Contains(t, attrs, attribute.String("sample", "queue_depth_by_status"))
+	assert.Contains(t, attrs, attribute.String("stage", "query"))
 }
 
 func TestHealthSamplerSkipsPgstatindexWhenExtensionUnavailable(t *testing.T) {

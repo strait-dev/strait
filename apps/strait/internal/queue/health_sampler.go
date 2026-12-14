@@ -74,7 +74,8 @@ func (h *HealthSampler) Iterations() int64 { return h.iterations.Load() }
 func (h *HealthSampler) SampleOnce(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
-			h.logger.Warn("queue health sampler panic recovered", "panic", r)
+			h.logger.WarnContext(ctx, "queue health sampler panic recovered", "panic", r)
+			h.sampleFailed(ctx, "iteration", "panic", nil)
 		}
 		h.iterations.Add(1)
 	}()
@@ -87,12 +88,28 @@ func (h *HealthSampler) SampleOnce(ctx context.Context) {
 	h.sampleIndexHealth(ctx)
 }
 
+// sampleFailed logs a sampler failure and counts it. Gauges keep their last
+// value when a sample fails, so the counter makes stale dashboards visible.
+func (h *HealthSampler) sampleFailed(ctx context.Context, sample, stage string, err error) {
+	attrs := []any{"sample", sample, "stage", stage}
+	if err != nil {
+		attrs = append(attrs, "error", err)
+	}
+	h.logger.DebugContext(ctx, "queue health sample failed", attrs...)
+	if h.metrics != nil && h.metrics.HealthSampleFailures != nil {
+		h.metrics.HealthSampleFailures.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("sample", sample),
+			attribute.String("stage", stage),
+		))
+	}
+}
+
 func (h *HealthSampler) sampleParkedRuns(ctx context.Context) {
 	var limit, gate int64
 	if err := h.db.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE gate IS NULL), count(gate)
 		FROM run_parked WHERE released_at IS NULL`).Scan(&limit, &gate); err != nil {
-		h.logger.Debug("queue health sample: parked runs failed", "error", err)
+		h.sampleFailed(ctx, "parked_runs", "query", err)
 		return
 	}
 	h.metrics.ParkedRuns.Record(ctx, limit, metric.WithAttributes(attribute.String("reason", parkedByLimit)))
@@ -113,7 +130,7 @@ func (h *HealthSampler) sampleTickLag(ctx context.Context) {
 			WHERE t.tick_queue = q.queue_id ORDER BY t.tick_id DESC LIMIT 1
 		) last
 		WHERE NOT q.queue_ticker_paused`).Scan(&lag); err != nil {
-		h.logger.Debug("queue health sample: tick lag failed", "error", err)
+		h.sampleFailed(ctx, "tick_lag", "query", err)
 		return
 	}
 	h.metrics.PgQueTickLag.Record(ctx, max(lag, 0))
@@ -132,7 +149,7 @@ WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_parked', 'run_events
 `
 	rows, err := h.db.Query(ctx, q)
 	if err != nil {
-		h.logger.Debug("queue health sample: query failed", "error", err)
+		h.sampleFailed(ctx, "partitions", "query", err)
 		return
 	}
 	defer rows.Close()
@@ -140,7 +157,7 @@ WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_parked', 'run_events
 	for rows.Next() {
 		var s PartitionStats
 		if err := rows.Scan(&s.Relname, &s.LiveTuples, &s.DeadTuples, &s.TotalUpdates, &s.HotUpdates); err != nil {
-			h.logger.Debug("queue health sample: scan failed", "error", err)
+			h.sampleFailed(ctx, "partitions", "scan", err)
 			continue
 		}
 		total := s.LiveTuples + s.DeadTuples
@@ -150,7 +167,7 @@ WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_parked', 'run_events
 		h.metrics.RecordPartitionStats(ctx, s.Relname, s)
 	}
 	if err := rows.Err(); err != nil {
-		h.logger.Debug("queue health sample: rows error", "error", err)
+		h.sampleFailed(ctx, "partitions", "rows", err)
 	}
 }
 
@@ -178,7 +195,7 @@ SELECT 'dead_letter', count(*) FROM runs r WHERE ` + store.DeadLetterQueuedSQL +
 `
 	rows, err := h.db.Query(ctx, q)
 	if err != nil {
-		h.logger.Debug("queue health sample: queue depth by status query failed", "error", err)
+		h.sampleFailed(ctx, "queue_depth_by_status", "query", err)
 		return
 	}
 	defer rows.Close()
@@ -187,10 +204,14 @@ SELECT 'dead_letter', count(*) FROM runs r WHERE ` + store.DeadLetterQueuedSQL +
 		var status string
 		var count int64
 		if err := rows.Scan(&status, &count); err != nil {
+			h.sampleFailed(ctx, "queue_depth_by_status", "scan", err)
 			continue
 		}
 		h.metrics.QueueDepthByStatus.Record(ctx, count,
 			metric.WithAttributes(attribute.String("status", status)))
+	}
+	if err := rows.Err(); err != nil {
+		h.sampleFailed(ctx, "queue_depth_by_status", "rows", err)
 	}
 }
 
@@ -208,7 +229,7 @@ WHERE r.state = 'queued' AND r.index_state = 'active'
 func (h *HealthSampler) sampleOldestQueued(ctx context.Context) {
 	var age float64
 	if err := h.db.QueryRow(ctx, OldestReadyRunSQL).Scan(&age); err != nil {
-		h.logger.Debug("queue health sample: oldest queued query failed", "error", err)
+		h.sampleFailed(ctx, "oldest_queued", "query", err)
 		return
 	}
 	h.metrics.OldestQueuedAge.Record(ctx, age)
@@ -226,7 +247,7 @@ func (h *HealthSampler) sampleIndexHealth(ctx context.Context) {
 	const q = `SELECT COALESCE(dead_items, 0) FROM pgstatindex('idx_runs_live'::regclass)`
 	var deadItems int64
 	if err := h.db.QueryRow(ctx, q).Scan(&deadItems); err != nil {
-		h.logger.Debug("queue health sample: pgstatindex query failed", "error", err)
+		h.sampleFailed(ctx, "index_health", "query", err)
 		return
 	}
 	h.metrics.IndexDeadItems.Record(ctx, deadItems)
@@ -240,7 +261,7 @@ func (h *HealthSampler) hasPgstatindex(ctx context.Context) bool {
 	const q = `SELECT to_regprocedure('pgstatindex(regclass)') IS NOT NULL`
 	var available bool
 	if err := h.db.QueryRow(ctx, q).Scan(&available); err != nil {
-		h.logger.Debug("queue health sample: pgstatindex availability probe failed", "error", err)
+		h.sampleFailed(ctx, "index_health", "probe", err)
 		return false
 	}
 	if available {

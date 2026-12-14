@@ -284,7 +284,8 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
   `strait_queue_parked_swept_total` (a steady rate means releases are being missed),
   `strait_queue_pgque_returned_events_total` by `reason` (`not_claimable`, `invalid`; any `invalid` is a
   payload this binary cannot read), `strait_queue_notify_ping_failures_total`,
-  `strait_queue_notify_catchup_wakes_total`.
+  `strait_queue_notify_catchup_wakes_total`, and `strait_queue_health_sample_failures_total` by
+  `sample` and `stage` (a non-zero rate means the gauges may hold their last value).
 
 ### Tuning
 

@@ -167,6 +167,7 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 		"strait:scheduler_skew_seconds":               {},
 		"strait:auth_failure_rate5m":                  {},
 		"strait:redis_command_p95_seconds5m":          {},
+		"strait:cachebus_p95_lag_ms5m":                {},
 		"strait:trigger_admission_direct_ratio5m":     {},
 		"strait:trigger_admission_fallback_rate5m":    {},
 		"strait:trigger_dependency_evaluated_ratio5m": {},
@@ -188,6 +189,8 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 		}
 		assert.NotEmpty(t, expr)
 	}
+	assert.Contains(t, got["strait:cachebus_p95_lag_ms5m"], "1000 *",
+		"the lag metric is in seconds and the rule name and alert threshold are in milliseconds")
 }
 
 // TestPrometheusRules_Promtool runs `promtool check rules` when the

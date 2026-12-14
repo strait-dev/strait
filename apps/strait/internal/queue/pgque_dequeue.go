@@ -87,6 +87,7 @@ func (q *PgQueQueue) dequeueFromRoute(
 ) (claimed []domain.JobRun, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.PgQueDequeue")
 	defer span.End()
+	defer func() { markSpanError(span, err) }()
 
 	if n <= 0 {
 		return nil, nil
@@ -107,10 +108,9 @@ func (q *PgQueQueue) dequeueFromRoute(
 // finds no more. since is when the claim began.
 func (q *PgQueQueue) fillFromRoute(
 	ctx context.Context, state *pgQueRouteState, n int, filter pgQueClaimFilter, since time.Time,
-) ([]domain.JobRun, error) {
+) (claimed []domain.JobRun, err error) {
 	// claimed is not sized by n: a run is several hundred bytes and most scans
 	// of an idle route claim nothing.
-	var claimed []domain.JobRun
 	size := n
 	emptyAttempts := 0
 	for batchScan := 0; batchScan < pgQueMaxDequeueFillBatches && len(claimed) < n && emptyAttempts < pgQueMaxAttempts; batchScan++ {
