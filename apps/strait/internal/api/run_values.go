@@ -20,8 +20,13 @@ import (
 
 // RunValues keeps the payloads and results that are too large for the row of a run.
 type RunValues interface {
+	// Configured reports whether there is object storage. Without it every other method returns
+	// store.ErrBlobStoreNotConfigured.
+	Configured() bool
 	// Put stores body as a value that run uploads.
 	Put(ctx context.Context, run store.ValueOwner, size int64, sha256 string, body io.Reader) (domain.ValueRef, error)
+	// Save is Put of bytes this server holds.
+	Save(ctx context.Context, run store.ValueOwner, data []byte) (domain.ValueRef, error)
 	// Resolve returns the reference of the value under key when reader uploaded it or refers to it.
 	Resolve(ctx context.Context, reader store.ValueOwner, key string) (domain.ValueRef, error)
 	// Open streams a value of reader and never gives all bytes of a wrong one.
@@ -37,6 +42,12 @@ type RunValues interface {
 type noValues struct{}
 
 var _ RunValues = noValues{}
+
+func (noValues) Configured() bool { return false }
+
+func (noValues) Save(context.Context, store.ValueOwner, []byte) (domain.ValueRef, error) {
+	return domain.ValueRef{}, store.ErrBlobStoreNotConfigured
+}
 
 func (noValues) Put(context.Context, store.ValueOwner, int64, string, io.Reader) (domain.ValueRef, error) {
 	return domain.ValueRef{}, store.ErrBlobStoreNotConfigured
@@ -72,6 +83,8 @@ func valuesOr(values RunValues) RunValues {
 const (
 	// headerValueSHA256 is the lowercase hex SHA-256 of the value in the body.
 	headerValueSHA256 = "Strait-Value-Sha256"
+	// storeResultTimeout bounds how long the end of a run waits for object storage to take its result.
+	storeResultTimeout = 10 * time.Second
 	// valueTransferTimeout bounds one upload or read, in place of the timeouts of the server, which
 	// are too short for the largest value on a slow line.
 	valueTransferTimeout = 5 * time.Minute
@@ -114,24 +127,36 @@ func (s *Server) handleSDKReadValue(w http.ResponseWriter, r *http.Request) {
 		writeTypedError(w, r, valueAPIError(err, "failed to read value"))
 		return
 	}
-	body, err := s.values.Open(ctx, owner, ref)
+	s.sendValue(ctx, w, r, owner, ref)
+}
+
+// sendValue streams a value of reader. ctx ends at the deadline of the connection.
+func (s *Server) sendValue(ctx context.Context, w http.ResponseWriter, r *http.Request, reader store.ValueOwner, ref domain.ValueRef) {
+	body, err := s.values.Open(ctx, reader, ref)
 	if err != nil {
+		w.Header().Del("Content-Disposition")
 		writeTypedError(w, r, valueAPIError(err, "failed to read value"))
 		return
 	}
 	defer body.Close()
 
-	header := w.Header()
-	header.Set("Content-Type", "application/octet-stream")
-	header.Set("Content-Length", strconv.FormatInt(ref.Size, 10))
-	header.Set("Cache-Control", "private, no-store")
-	header.Set(headerValueSHA256, ref.SHA256)
+	setValueHeaders(w.Header(), ref.Size)
+	w.Header().Set(headerValueSHA256, ref.SHA256)
 	w.WriteHeader(http.StatusOK)
 	// The reader holds the last bytes back until size and hash match. A response that stops short of its
 	// length makes the server close the connection, so the client sees that the value is not whole.
 	if _, err := io.Copy(w, body); err != nil {
-		slog.WarnContext(ctx, "value not sent whole", fieldRunID, owner.ID, fieldError, err)
+		slog.WarnContext(ctx, "value not sent whole", fieldRunID, reader.ID, fieldError, err)
 	}
+}
+
+// setValueHeaders describes bytes a customer chose: no browser may guess a type for them and render
+// them, and no cache may keep them.
+func setValueHeaders(header http.Header, size int64) {
+	header.Set("Content-Type", "application/octet-stream")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Content-Length", strconv.FormatInt(size, 10))
+	header.Set("Cache-Control", "private, no-store")
 }
 
 // valueDeadline gives the connection the time a value may take, and returns when it is over.
@@ -170,7 +195,7 @@ func valueAPIError(err error, failure string) error {
 	case errors.Is(err, store.ErrRunNotFound):
 		return huma.Error404NotFound("run not found")
 	case errors.As(err, &unavailable):
-		return &typedAPIError{status: http.StatusServiceUnavailable, cause: err, apiError: APIError{
+		return &typedAPIError{status: http.StatusServiceUnavailable, cause: err, headers: map[string]string{headerRetryAfter: "5"}, apiError: APIError{
 			Code: ErrorCodeServiceUnavailable, Message: "object storage did not answer, try again",
 		}}
 	default:
@@ -235,17 +260,53 @@ func (s *Server) takeRunResult(ctx context.Context, run *domain.JobRun, ref *dom
 	return nil
 }
 
+// storeRunResult moves a result that is too large for the row of its run to object storage and returns
+// the reference that takes its place, or nil while the row has to hold it: the result is small, or the
+// run is a step of a pipeline, which reads results from the row. A result that cannot be stored stays in
+// the row too, for a run never fails because of where its result is kept.
+func (s *Server) storeRunResult(ctx context.Context, run *domain.JobRun, result json.RawMessage) *domain.ValueRef {
+	if len(result) <= domain.InlineValueLimit || !s.values.Configured() || run.PipelineStepRunID != "" || run.Status.IsTerminal() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, storeResultTimeout)
+	defer cancel()
+	owner := store.RunValueOwner(run.ProjectID, run.ID)
+	ref, err := s.values.Save(ctx, owner, result)
+	if err == nil {
+		err = s.values.TakeResult(ctx, owner, ref)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "large result kept in the run's row: object storage did not take it",
+			fieldRunID, run.ID, "size", len(result), fieldError, err)
+		return nil
+	}
+	return &ref
+}
+
 // copyPayload gives the child a value of its own with the bytes of a value of its parent, so nothing
-// that happens to the parent later takes the payload away. It runs before the transaction that creates
+// that happens to the parent later takes the payload away. A payload sent inline that is too large for
+// the row of a run becomes a value of the child too. It runs before the transaction that creates
 // the child. When the child is not created the copy has no owner, and the sweep deletes it.
 func (s *Server) copyPayload(ctx context.Context, child childRun) error {
 	if child.payloadRef == nil {
-		return nil
+		return s.storeChildPayload(ctx, child.run)
 	}
 	copied, err := s.values.Copy(ctx, store.RunValueOwner(child.parent.ProjectID, child.parent.ID), store.RunValueOwner(child.run.ProjectID, child.run.ID), *child.payloadRef)
 	if err != nil {
 		return valueAPIError(err, "failed to copy payload")
 	}
 	child.run.PayloadRef = &copied
+	return nil
+}
+
+func (s *Server) storeChildPayload(ctx context.Context, run *domain.JobRun) error {
+	if len(run.Payload) <= domain.InlineValueLimit || !s.values.Configured() {
+		return nil
+	}
+	ref, err := s.values.Save(ctx, store.RunValueOwner(run.ProjectID, run.ID), run.Payload)
+	if err != nil {
+		return valueAPIError(err, "failed to store payload")
+	}
+	run.Payload, run.PayloadRef = nil, &ref
 	return nil
 }

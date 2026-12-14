@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -321,6 +322,74 @@ func TestBigValuesOfJobRuns(t *testing.T) {
 		var mapped struct{ All string }
 		require.NoError(t, json.Unmarshal(data, &mapped))
 		assert.Len(t, mapped.All, domain.InlineValueLimit)
+	})
+}
+
+func TestLargeInlineValuesOfJobRuns(t *testing.T) {
+	env := newValueEnv(t)
+	ctx := context.Background()
+	stored := func(t *testing.T, run *domain.JobRun, ref *domain.ValueRef) {
+		t.Helper()
+		if !assert.NotNil(t, ref) {
+			return
+		}
+		data, err := env.deps.values.api.Load(ctx, store.RunValueOwner(env.project, run.ID), *ref)
+		require.NoError(t, err)
+		assert.JSONEq(t, string(env.large), string(data))
+	}
+
+	t.Run("PROTO-020 a large answer of an endpoint is stored apart from the run", func(t *testing.T) {
+		job := env.job(t, "inline-answer", "", env.endpoint(t, func(*valueCall) (string, []byte) { return "application/json", env.large }))
+		run := env.waitFinished(t, env.trigger(t, job).ID)
+		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
+		assert.Empty(t, run.Result)
+		stored(t, run, run.ResultRef)
+		env.deleteRuns(t, job)
+		assert.Empty(t, env.s3.Names(), "the value goes with its run")
+	})
+
+	t.Run("PROTO-020 a large result of an SDK complete is stored apart from the run", func(t *testing.T) {
+		job := env.job(t, "inline-complete", "", env.endpoint(t, func(c *valueCall) (string, []byte) {
+			status, answer := c.request(http.MethodPost, "/complete", map[string]string{"Content-Type": "application/json"},
+				[]byte(`{"result":`+string(env.large)+`}`))
+			assert.Equal(t, http.StatusOK, status, string(answer))
+			return "application/json", []byte(`1`)
+		}))
+		run := env.waitFinished(t, env.trigger(t, job).ID)
+		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
+		assert.Empty(t, run.Result)
+		stored(t, run, run.ResultRef)
+	})
+
+	t.Run("RUNS-006 a large payload of a spawn is stored apart from the child", func(t *testing.T) {
+		child := env.job(t, "inline-child", "", env.endpoint(t, func(c *valueCall) (string, []byte) {
+			status, value := c.read(refOf(t, c.body))
+			assert.Equal(t, http.StatusOK, status)
+			assert.JSONEq(t, string(env.large), string(value))
+			return "application/json", []byte(`1`)
+		}))
+		parent := env.job(t, "inline-parent", "", env.endpoint(t, func(c *valueCall) (string, []byte) {
+			status, answer := c.request(http.MethodPost, "/spawn", map[string]string{"Content-Type": "application/json"},
+				[]byte(`{"job_slug":"`+child.Slug+`","project_id":"`+env.project+`","payload":`+string(env.large)+`}`))
+			assert.Equal(t, http.StatusCreated, status, string(answer))
+			return "application/json", []byte(`1`)
+		}))
+		run := env.waitFinished(t, env.trigger(t, parent).ID)
+		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
+		spawned := env.chainedRun(t, run.ID)
+		require.Equal(t, domain.RunStateCompleted, spawned.Status, spawned.Error)
+		assert.Empty(t, spawned.Payload)
+		stored(t, spawned, spawned.PayloadRef)
+	})
+
+	t.Run("PROTO-020 a large answer stays in the run while storage is down", func(t *testing.T) {
+		job := env.job(t, "inline-down", "", env.endpoint(t, func(*valueCall) (string, []byte) { return "application/json", env.large }))
+		env.s3.Fail(errors.New("storage is down"))
+		run := env.waitFinished(t, env.trigger(t, job).ID)
+		env.s3.Fail(nil)
+		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
+		assert.Nil(t, run.ResultRef)
+		assert.JSONEq(t, string(env.large), string(run.Result))
 	})
 }
 

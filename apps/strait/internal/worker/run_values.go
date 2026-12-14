@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"strait/internal/dispatch"
 	"strait/internal/dispatch/workertask"
@@ -83,6 +84,36 @@ func (e *Executor) takeResult(ctx context.Context, run *domain.JobRun, job *doma
 	return nil
 }
 
+// storeResultTimeout bounds how long the end of a run waits for object storage to take its result.
+const storeResultTimeout = 10 * time.Second
+
+// storeResult moves a result that is too large for the row of its run to object storage and notes the
+// reference on run, as takeResult does. It reports false while the row has to hold it: it is small, or
+// the run is a step of a pipeline, which reads results from the row. A result that cannot be stored
+// stays in the row too, as on a server without object storage, for a run never fails or repeats
+// because of where its result is kept.
+func (e *Executor) storeResult(ctx context.Context, run *domain.JobRun, output json.RawMessage) bool {
+	if len(output) <= domain.InlineValueLimit || run.PipelineStepRunID != "" || run.Status.IsTerminal() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, storeResultTimeout)
+	defer cancel()
+	owner := store.RunValueOwner(run.ProjectID, run.ID)
+	ref, err := e.values.Save(ctx, owner, output)
+	if err == nil {
+		err = e.values.TakeResult(ctx, owner, ref)
+	}
+	if err != nil {
+		if !errors.Is(err, store.ErrBlobStoreNotConfigured) {
+			e.logger.Warn("large result kept in the run's row: object storage did not take it",
+				"run_id", run.ID, "job_id", run.JobID, "size", len(output), "error", err)
+		}
+		return false
+	}
+	run.ResultRef = &ref
+	return true
+}
+
 // valueLost reports an error about a value that no repeat changes.
 func valueLost(err error) bool {
 	_, wrong := errors.AsType[*store.BigValueIntegrityError](err)
@@ -104,6 +135,13 @@ func (e *Executor) checkedAnswer(ctx context.Context, run *domain.JobRun, job *d
 		err = e.takeResult(ctx, run, job, ref)
 	default:
 		err = dispatch.CheckResult(r.Output, job.ResultSchema)
+	}
+	if err == nil && ref == nil && e.storeResult(ctx, run, r.Output) {
+		document, marshalErr := json.Marshal(run.ResultRef)
+		if marshalErr != nil {
+			return r, fmt.Errorf("marshal result reference: %w", marshalErr)
+		}
+		r.Status, r.Output = workertask.StatusReference, document
 	}
 	if errors.Is(err, dispatch.ErrBadReference) || errors.Is(err, dispatch.ErrBadResult) {
 		return workertask.Result{AssignmentID: r.AssignmentID, Status: string(domain.RunStateFailed), Error: err.Error()}, nil

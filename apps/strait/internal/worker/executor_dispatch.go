@@ -141,6 +141,9 @@ func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output 
 		e.handleFailure(ctx, d.run, d.job, d.policy, err, d.trace)
 		return
 	}
+	if ref == nil && e.storeResult(ctx, d.run, output) {
+		output = nil
+	}
 	e.handleSuccessWithStats(ctx, d.run, d.job, output, d.trace, d.stats)
 }
 

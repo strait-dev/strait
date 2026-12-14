@@ -248,6 +248,9 @@ func (v *Values) Load(ctx context.Context, reader Owner, ref domain.ValueRef) (d
 // Save stores bytes the server already holds as a value of run, with the errors of
 // Put.
 func (v *Values) Save(ctx context.Context, run Owner, data []byte) (domain.ValueRef, error) {
+	if !v.Configured() {
+		return domain.ValueRef{}, store.ErrBlobStoreNotConfigured
+	}
 	sum := sha256.Sum256(data)
 	return v.Put(ctx, run, int64(len(data)), hex.EncodeToString(sum[:]), bytes.NewReader(data))
 }

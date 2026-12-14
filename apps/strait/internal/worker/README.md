@@ -37,7 +37,9 @@ batched, and the lifecycle event fan-out.
 - `ExecutorStore`: `store.Queries` and mocks. Real.
 - `RunAdmission`: `usage.Budgets` through `cmd/strait`, and none. Real.
 - `RunCostRecorder`: `usage.RunCostRecorder`, and none. Real.
-- `RunValues`: `bigvalue.Values`, and none. Real.
+- `RunValues`: `bigvalue.Values`, and none. Real. A successful answer over 256 KB is stored through it before the run
+  ends (`storeResult`). It stays in the run when the run is a pipeline step, and when object storage does not take it
+  within 10 seconds: a run never fails for where its result is kept.
 - The completion writer (`runMover`): `store.Queries.MoveRuns`. Hypothetical.
 
 ## Edges

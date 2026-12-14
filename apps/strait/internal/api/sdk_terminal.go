@@ -52,6 +52,9 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if err := s.takeRunResult(ctx, run, req.ResultRef); err != nil {
 		return nil, err
 	}
+	if ref := s.storeRunResult(ctx, run, req.Result); ref != nil {
+		req.Result, req.ResultRef = nil, ref
+	}
 	fields := completionFields(req, time.Now())
 	err = s.sdkStore().UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
 	if err != nil {

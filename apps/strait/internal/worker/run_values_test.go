@@ -16,10 +16,11 @@ import (
 	"strait/internal/store"
 )
 
-// fakeValues holds values by key. takeErr and loadErr, when set, are returned in place of an answer.
+// fakeValues holds values by key. The errors, when set, are returned in place of an answer.
 type fakeValues struct {
 	stored           map[string][]byte
 	takeErr, loadErr error
+	saveErr          error
 	taken            []domain.ValueRef
 	savedFor         []string
 }
@@ -46,6 +47,9 @@ func (f *fakeValues) Load(_ context.Context, _ store.ValueOwner, ref domain.Valu
 }
 
 func (f *fakeValues) Save(_ context.Context, run store.ValueOwner, data []byte) (domain.ValueRef, error) {
+	if f.saveErr != nil {
+		return domain.ValueRef{}, f.saveErr
+	}
 	f.savedFor = append(f.savedFor, run.ID)
 	ref := domain.ValueRef{Key: "values/" + run.ID + "/saved", Size: int64(len(data)), SHA256: strings.Repeat("cd", 32)}
 	if f.stored == nil {
@@ -149,6 +153,66 @@ func TestWorkerAnswersWithAReference(t *testing.T) {
 		call := requireStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 		assert.Equal(t, &ref, call.fields["result_ref"])
 	})
+}
+
+func TestLargeResultsThatArriveInline(t *testing.T) {
+	t.Parallel()
+	atLimit, over := outputOf(domain.InlineValueLimit), outputOf(domain.InlineValueLimit+1)
+	step := func(r *domain.JobRun) { r.PipelineStepRunID = "step-run-1" }
+	down := &store.BigValueUnavailableError{Key: "k", Err: errors.New("timeout")}
+
+	for name, tc := range map[string]struct {
+		values *fakeValues
+		run    func(*domain.JobRun)
+		output []byte
+		stored bool
+	}{
+		"PROTO-020 a result at the limit stays inline":             {values: &fakeValues{}, output: atLimit},
+		"PROTO-020 a result one byte over is stored":               {values: &fakeValues{}, output: over, stored: true},
+		"PROTO-020 without object storage it stays inline":         {output: over},
+		"PROTO-020 storage that does not answer keeps it inline":   {values: &fakeValues{saveErr: down}, output: over},
+		"PROTO-020 a value the run cannot take is left to a sweep": {values: &fakeValues{takeErr: down}, output: over},
+		"PIPE-051 the result of a pipeline step stays inline":      {values: &fakeValues{}, run: step, output: over},
+	} {
+		for mode, end := range map[string]func(*Executor, *domain.JobRun){
+			"http": func(exec *Executor, run *domain.JobRun) {
+				exec.settleAnswer(context.Background(), answeredDispatch{run: run, job: workerModeJob(1)}, tc.output, nil)
+			},
+			"worker": func(exec *Executor, run *domain.JobRun) {
+				exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
+			},
+		} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				ms := &mockExecutorStore{}
+				dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{AssignmentID: "answer", Status: workertask.StatusSuccess, Output: tc.output}}
+				exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
+				exec.terminalRetryTimeout = -1
+				if tc.values != nil {
+					values := *tc.values
+					exec.values = &values
+				}
+				run := testRun(1)
+				if tc.run != nil {
+					tc.run(run)
+				}
+
+				end(exec, run)
+
+				fields := requireStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted).fields
+				if !tc.stored {
+					assert.Equal(t, json.RawMessage(tc.output), fields["result"])
+					assert.NotContains(t, fields, "result_ref")
+					return
+				}
+				assert.NotContains(t, fields, "result")
+				ref, ok := fields["result_ref"].(*domain.ValueRef)
+				require.True(t, ok)
+				assert.Equal(t, []domain.ValueRef{*ref}, exec.values.(*fakeValues).taken)
+				assert.Equal(t, tc.output, exec.values.(*fakeValues).stored[ref.Key])
+			})
+		}
+	}
 }
 
 func TestChainsWithLargeValues(t *testing.T) {
