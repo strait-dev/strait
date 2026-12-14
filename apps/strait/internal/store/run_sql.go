@@ -323,6 +323,7 @@ func runColumns(r, heartbeat string, summary bool) string {
 		"continued_from_run_id", "lineage_depth", fieldTags, "version_id", "created_by", "batch_id",
 		"concurrency_key", "dispatch_mode", "is_rollback", "replay_of_run_id", "max_attempts",
 		"deadline_at", "timeout_secs_override", fieldRetryingSince, fieldDeclaredError,
+		fieldPayloadRef, fieldResultRef,
 	}
 	for i, column := range columns {
 		switch {
@@ -459,7 +460,7 @@ gone AS (
 gone_attempts AS (DELETE FROM run_attempts x USING gone g WHERE x.run_id = g.id),
 gone_slots AS (DELETE FROM run_slots x USING gone g WHERE x.run_id = g.id),
 gone_events AS (DELETE FROM run_events x USING gone g WHERE x.run_id = g.id),
-` + side.String() + `run_outbox AS (
+` + side.String() + releaseBigValues("gone", ValueOwnerRun) + `run_outbox AS (
 	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
 	SELECT g.project_id, g.environment_id, 'run.deleted', 'run', g.id::text,
 	       jsonb_build_object(

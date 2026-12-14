@@ -69,6 +69,7 @@ type OutboxRunDetail struct {
 	EnvironmentID string
 	CreatedAt     time.Time
 	Result        json.RawMessage
+	ResultRef     *domain.ValueRef
 	Error         string
 	Tags          json.RawMessage
 	// ComputeCostMicroUSD is what the run was charged for and ReportedCostMicroUSD
@@ -377,7 +378,7 @@ func (q *Queries) ReadOutboxBacklog(ctx context.Context, system SystemScope) (Ou
 
 const outboxRunDetailColumns = `r.id::text, r.project_id::text, r.triggered_by, COALESCE(r.version_id::text, ''), r.created_at,
 	       CASE WHEN r.id = ANY($2::uuid[]) THEN r.result END, COALESCE(r.error, ''), r.tags,
-	       COALESCE(r.environment_id::text, '')`
+	       COALESCE(r.environment_id::text, ''), r.result_ref`
 
 // run-kinds: all. The events name the runs, and the columns mean the same for each kind.
 const outboxRunDetailsSQL = `SELECT ` + outboxRunDetailColumns + `
@@ -432,7 +433,7 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 			result []byte
 			tags   []byte
 		)
-		dest := []any{&id, &d.ProjectID, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags, &d.EnvironmentID}
+		dest := []any{&id, &d.ProjectID, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags, &d.EnvironmentID, &d.ResultRef}
 		if withCosts {
 			dest = append(dest, &d.ComputeCostMicroUSD, &d.ReportedCostMicroUSD)
 		}

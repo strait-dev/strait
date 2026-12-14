@@ -37,6 +37,7 @@ var runStatusColumns = map[string]string{
 	fieldDeclaredError:         fieldDeclaredError,
 	fieldPayload:               fieldPayload,
 	fieldResult:                fieldResult,
+	fieldResultRef:             fieldResultRef,
 	fieldError:                 fieldError,
 	fieldFailureReason:         fieldFailureReason,
 	fieldTriggeredBy:           fieldTriggeredBy,
@@ -106,8 +107,19 @@ func runStatusValue(key string, value any) (any, error) {
 		}
 		return marshalRunField(key, typed)
 	default:
+		return runRefValue(key, value)
+	}
+}
+
+func runRefValue(key string, value any) (any, error) {
+	ref, ok := value.(*domain.ValueRef)
+	if !ok {
 		return value, nil
 	}
+	if ref == nil {
+		return nil, nil //nolint:nilnil // A nil value is SQL NULL.
+	}
+	return marshalRunField(key, ref)
 }
 
 func marshalRunField(key string, value any) (any, error) {

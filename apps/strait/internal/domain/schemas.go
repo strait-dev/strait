@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -237,6 +238,45 @@ type ValueRef struct {
 	Key    string `json:"key"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+}
+
+// maxValueRefBytes is more than any reference Strait issues has.
+const maxValueRefBytes = 1024
+
+var errInvalidValueRef = errors.New("a value reference has a key, a size and a lowercase hex SHA-256")
+
+// ErrStepResultRef refuses a reference as the result of a job run that is a step of a pipeline: the
+// steps after it read the result itself.
+var ErrStepResultRef = errors.New("a run that is a step of a pipeline cannot end with a reference, return the result itself")
+
+// ParseValueRef reads a reference customer code sent and checks its shape. It does not say that the
+// value exists or whose it is.
+func ParseValueRef(document []byte) (ValueRef, error) {
+	if len(document) > maxValueRefBytes {
+		return ValueRef{}, errInvalidValueRef
+	}
+	decoder := json.NewDecoder(bytes.NewReader(document))
+	decoder.DisallowUnknownFields()
+	var ref ValueRef
+	if err := decoder.Decode(&ref); err != nil {
+		return ValueRef{}, fmt.Errorf("%w: %w", errInvalidValueRef, err)
+	}
+	if decoder.More() {
+		return ValueRef{}, errInvalidValueRef
+	}
+	if err := ref.Check(); err != nil {
+		return ValueRef{}, err
+	}
+	return ref, nil
+}
+
+// Check refuses a reference with a part that is missing or malformed.
+func (r ValueRef) Check() error {
+	sum, err := hex.DecodeString(r.SHA256)
+	if err != nil || len(sum) != sha256.Size || hex.EncodeToString(sum) != r.SHA256 || r.Key == "" || r.Size < 1 {
+		return errInvalidValueRef
+	}
+	return CheckValueSize(r.Size)
 }
 
 // StoredValue is a payload or result as a row holds it: the bytes, or a

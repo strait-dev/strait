@@ -78,6 +78,7 @@ var runMoveFields = map[string]int32{
 	fieldNextRetryAt:   32,
 	fieldDispatchTrace: 64,
 	fieldRetryingSince: 128,
+	fieldResultRef:     256,
 	fieldDeclaredError: 0,
 	fieldFailureReason: 0,
 	"heartbeat_at":     0,
@@ -131,10 +132,11 @@ func (q *Queries) MoveRuns(ctx context.Context, moves []RunMove) ([]error, error
 }
 
 type runMoveRow struct {
-	index         int
-	move          *RunMove
-	mask          int32
-	attempt       *int32
+	index   int
+	move    *RunMove
+	mask    int32
+	attempt *int32
+	// result is the result, or with the bit of fieldResultRef the reference to it.
 	result        []byte
 	errorText     *string
 	failureReason *string
@@ -180,12 +182,10 @@ func (row *runMoveRow) set(key string, value any) error {
 		return row.setAttempt(key, value)
 	case fieldResult:
 		return row.setResult(key, value)
+	case fieldResultRef:
+		return row.setResultRef(key, value)
 	case fieldError:
-		text, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("move field %s: want string, got %T", key, value)
-		}
-		row.errorText = lo.EmptyableToPtr(text)
+		return row.setError(key, value)
 	case fieldStartedAt:
 		row.startedAt, err = runMoveTime(key, value)
 	case fieldFinishedAt:
@@ -203,6 +203,15 @@ func (row *runMoveRow) set(key string, value any) error {
 		return row.setDeclaredError(key, value)
 	}
 	return err
+}
+
+func (row *runMoveRow) setError(key string, value any) error {
+	text, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("move field %s: want string, got %T", key, value)
+	}
+	row.errorText = lo.EmptyableToPtr(text)
+	return nil
 }
 
 func (row *runMoveRow) setAttempt(key string, value any) error {
@@ -227,6 +236,21 @@ func (row *runMoveRow) setDeclaredError(key string, value any) error {
 		return fmt.Errorf("marshal %s: %w", key, err)
 	}
 	row.declaredError = encoded
+	return nil
+}
+
+// setResultRef puts the reference where the result goes: a run has one of the two, and the mask
+// says which, so a batch without a reference carries nothing more.
+func (row *runMoveRow) setResultRef(key string, value any) error {
+	ref, ok := value.(*domain.ValueRef)
+	if !ok || ref == nil || row.mask&runMoveFields[fieldResult] != 0 {
+		return fmt.Errorf("move field %s: want a reference and no result, got %T", key, value)
+	}
+	encoded, err := json.Marshal(ref)
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", key, err)
+	}
+	row.result = encoded
 	return nil
 }
 
@@ -326,6 +350,7 @@ const (
 	failure_reason = c.failure_reason,
 	attempt = CASE WHEN c.mask & 1 <> 0 THEN c.attempt ELSE r.attempt END,
 	result = CASE WHEN c.mask & 2 <> 0 THEN c.result ELSE r.result END,
+	result_ref = CASE WHEN c.mask & 256 <> 0 THEN c.result ELSE r.result_ref END,
 	error = CASE WHEN c.mask & 4 <> 0 THEN c.error ELSE r.error END,
 	started_at = CASE WHEN c.to_running THEN COALESCE(c.started_at, r.started_at, now())
 	                  WHEN c.mask & 8 <> 0 THEN c.started_at ELSE r.started_at END,

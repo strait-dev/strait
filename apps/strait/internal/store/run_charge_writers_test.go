@@ -55,6 +55,7 @@ var runWriters = map[string]string{
 	"internal/store/run_moves.go:UpdateRunDebugMode":             "ends none: debug_mode",
 	"internal/store/run_moves.go:ResetRunIdempotencyKey":         "ends none: idempotency_key",
 	"internal/store/run_charge.go:RecordUncalledClaim":           "ends none: expires_at",
+	"internal/store/bigvalue.go:attachRunPayload":                "ends none: payload_ref of a run just created",
 }
 
 var writesRuns = regexp.MustCompile(`(?i)\bupdate\s+(public\.)?runs\b`)

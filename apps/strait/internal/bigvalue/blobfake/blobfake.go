@@ -31,11 +31,12 @@ type S3 struct {
 	mu      sync.Mutex
 	objects map[string]Object
 	err     error
+	refuse  map[string]error
 }
 
 // New returns an empty store.
 func New() *S3 {
-	return &S3{objects: map[string]Object{}}
+	return &S3{objects: map[string]Object{}, refuse: map[string]error{}}
 }
 
 // Fail makes every following call return err. A nil err ends the failure.
@@ -84,6 +85,30 @@ func (f *S3) GetObject(ctx context.Context, in *s3.GetObjectInput, _ ...func(*s3
 		return nil, &s3types.NoSuchKey{}
 	}
 	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(bytes.Clone(object.Data)))}, nil
+}
+
+// DeleteObject removes the object. It succeeds when there is none.
+func (f *S3) DeleteObject(ctx context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	if err := f.refuse[aws.ToString(in.Key)]; err != nil {
+		return nil, err
+	}
+	delete(f.objects, objectName(aws.ToString(in.Bucket), aws.ToString(in.Key)))
+	return &s3.DeleteObjectOutput{}, nil
+}
+
+// RefuseDelete makes the deletes of key return err. A nil err ends it.
+func (f *S3) RefuseDelete(key string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refuse[key] = err
 }
 
 // Object returns a copy of an object and whether it exists.

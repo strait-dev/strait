@@ -126,10 +126,12 @@ type runWebhookPayload struct {
 	JobID     string          `json:"job_id"`
 	ProjectID string          `json:"project_id"`
 	Result    json.RawMessage `json:"result"`
-	RunID     string          `json:"run_id"`
-	Status    string          `json:"status"`
-	Timestamp time.Time       `json:"timestamp"`
-	Type      string          `json:"type"`
+	// ResultRef is set when the result is kept in object storage, and Result is null then.
+	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
+	RunID     string           `json:"run_id"`
+	Status    string           `json:"status"`
+	Timestamp time.Time        `json:"timestamp"`
+	Type      string           `json:"type"`
 }
 
 type runNotificationPayload struct {
@@ -206,6 +208,7 @@ func (r *Relay) webhookRows(e *batchEvent, detail store.OutboxRunDetail, due tim
 				JobID:     e.run.JobID,
 				ProjectID: e.run.ProjectID,
 				Result:    detail.Result,
+				ResultRef: detail.ResultRef,
 				RunID:     e.run.RunID,
 				Status:    e.run.State,
 				Timestamp: e.event.CreatedAt.UTC(),

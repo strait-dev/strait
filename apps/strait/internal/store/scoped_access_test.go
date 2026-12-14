@@ -489,6 +489,8 @@ var platformAccess = map[string]int{
 	"internal/workers/selector.go SnapshotWorkerQueueAvailability": 1,
 
 	// One transaction each.
+	"internal/bigvalue/sweep.go Backlog":                                                       1,
+	"internal/bigvalue/sweep.go Sweep":                                                         1,
 	"internal/events/export.go copyTimelinePage":                                               1,
 	"internal/events/export.go markExported":                                                   1,
 	"internal/events/export.go readExportBatch":                                                1,

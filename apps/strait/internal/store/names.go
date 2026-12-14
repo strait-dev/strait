@@ -20,6 +20,8 @@ const (
 	fieldPayload           = "payload"
 	fieldPriority          = "priority"
 	fieldResult            = "result"
+	fieldPayloadRef        = "payload_ref"
+	fieldResultRef         = "result_ref"
 	fieldScheduledAt       = "scheduled_at"
 	fieldStartedAt         = "started_at"
 	fieldTriggeredBy       = "triggered_by"

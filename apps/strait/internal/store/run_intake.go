@@ -685,6 +685,9 @@ func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInser
 		for i, write := range insert.writes {
 			write.Written(rows[i])
 		}
+		if run.PayloadRef != nil {
+			return attachRunPayload(ctx, db, run)
+		}
 		return nil
 	}
 	var pgErr *pgconn.PgError
@@ -704,6 +707,9 @@ func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInser
 func InsertRuns(ctx context.Context, db DBTX, runs []*domain.JobRun) error {
 	if len(runs) == 0 {
 		return nil
+	}
+	if slices.ContainsFunc(runs, func(run *domain.JobRun) bool { return run.PayloadRef != nil }) {
+		return errBatchPayloadRef
 	}
 	guards, columns, err := prepareRunInserts(runs)
 	if err != nil {

@@ -71,6 +71,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 	var isRollback bool
 	var replayOfRunID *string
 	var declaredError []byte
+	var payloadRef, resultRef []byte
 	dest := []any{
 		&run.ID,
 		&run.JobID,
@@ -112,6 +113,8 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		&run.TimeoutSecsOverride,
 		&run.RetryingSince,
 		&declaredError,
+		&payloadRef,
+		&resultRef,
 	}
 	if extra != nil {
 		dest = append(dest, extra(&run)...)
@@ -131,6 +134,16 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 	if declaredError != nil {
 		if err := json.Unmarshal(declaredError, &run.DeclaredError); err != nil {
 			return nil, fmt.Errorf("unmarshal declared error: %w", err)
+		}
+	}
+	if payloadRef != nil {
+		if err := json.Unmarshal(payloadRef, &run.PayloadRef); err != nil {
+			return nil, fmt.Errorf("unmarshal payload reference: %w", err)
+		}
+	}
+	if resultRef != nil {
+		if err := json.Unmarshal(resultRef, &run.ResultRef); err != nil {
+			return nil, fmt.Errorf("unmarshal result reference: %w", err)
 		}
 	}
 	if metadata != nil {

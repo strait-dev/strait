@@ -74,7 +74,7 @@ func TestCheckedReader(t *testing.T) {
 
 func TestNewRefusesAGraceThatAnUploadCanOutlive(t *testing.T) {
 	t.Parallel()
-	db := struct{ store.DBTX }{}
+	db := struct{ DB }{}
 	for name, opts := range map[string]Options{
 		"as long as the upload":       {Grace: time.Hour, UploadTimeout: time.Hour},
 		"less than a signed request":  {Grace: 20 * time.Minute, UploadTimeout: 6 * time.Minute},
@@ -90,6 +90,6 @@ func TestNewRefusesAGraceThatAnUploadCanOutlive(t *testing.T) {
 
 	values, err := New(db, nil, Options{})
 	require.NoError(t, err)
-	assert.Equal(t, DefaultGrace, values.grace)
-	assert.Equal(t, DefaultUploadTimeout, values.uploadTimeout)
+	assert.Equal(t, DefaultGrace, values.opts.Grace)
+	assert.Equal(t, DefaultUploadTimeout, values.opts.UploadTimeout)
 }

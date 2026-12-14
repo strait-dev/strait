@@ -60,7 +60,6 @@ session lock is kept alive, and the cost shard layout. Callers see typed errors 
 ## Seams
 
 - `DBTX`: `pgxpool.Pool`, `pgx.Tx`, `ScopedPool`, and mocks in unit tests. Real.
-- `BlobStore` (values too large for a row; S3 and a fake). Real.
 - `ValueSealer`: seals secrets (`projects` provides it). Real.
 
 ## Edges

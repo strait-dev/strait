@@ -23,8 +23,10 @@ type runWebhookPayload struct {
 	Status    string          `json:"status"`
 	Attempt   int             `json:"attempt"`
 	Result    json.RawMessage `json:"result,omitempty"`
-	Error     string          `json:"error,omitempty"`
-	Timestamp time.Time       `json:"timestamp"`
+	// ResultRef is set in place of Result when the result is kept in object storage.
+	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
+	Error     string           `json:"error,omitempty"`
+	Timestamp time.Time        `json:"timestamp"`
 }
 
 func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error {
@@ -132,6 +134,7 @@ func NewRunWebhookDelivery(job *domain.Job, run *domain.JobRun, maxAttempts int)
 		Status:    string(run.Status),
 		Attempt:   run.Attempt,
 		Result:    run.Result,
+		ResultRef: run.ResultRef,
 		Error:     run.Error,
 		Timestamp: time.Now().UTC(),
 	})

@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/bigvalue"
-	"strait/internal/store"
 )
 
 const testBucket = "values"
@@ -38,6 +37,8 @@ type s3Server struct {
 	canned  []byte
 	// failWith, when set, is the status of every answer.
 	failWith int
+	// missingBucket answers as S3 does when the bucket is gone.
+	missingBucket bool
 }
 
 func (s *s3Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +48,11 @@ func (s *s3Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if failWith != 0 {
 		http.Error(w, "failed", failWith)
+		return
+	}
+	if s.missingBucket {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `<Error><Code>NoSuchBucket</Code></Error>`)
 		return
 	}
 	switch r.Method {
@@ -104,8 +110,8 @@ func overHTTP(tb testing.TB, server *s3Server) *bigvalue.S3Objects {
 	}
 	listener := httptest.NewServer(server)
 	tb.Cleanup(listener.Close)
-	opts := store.BlobS3Options{Bucket: testBucket, Endpoint: listener.URL, Region: "us-east-1"}
-	client, err := store.NewBlobS3Client(context.Background(), opts)
+	opts := bigvalue.S3Options{Bucket: testBucket, Endpoint: listener.URL, Region: "us-east-1"}
+	client, err := bigvalue.NewS3Client(context.Background(), opts)
 	require.NoError(tb, err)
 	objects, err := bigvalue.NewS3Objects(client, opts)
 	require.NoError(tb, err)

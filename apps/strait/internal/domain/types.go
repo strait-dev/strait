@@ -454,10 +454,14 @@ type JobRun struct {
 	Tags      map[string]string `json:"tags,omitempty"`
 	// Status is omitted only by a value built without one, which no read from
 	// the database does; the empty state cannot be encoded.
-	Status        RunStateName      `json:"status,omitempty" required:"true" enum:"scheduled,queued,running,waiting,paused,completed,failed,timed_out,expired,canceled,dead_letter"`
-	Attempt       int               `json:"attempt"`
-	Payload       json.RawMessage   `json:"payload,omitempty"`
-	Result        json.RawMessage   `json:"result,omitempty"`
+	Status  RunStateName    `json:"status,omitempty" required:"true" enum:"scheduled,queued,running,waiting,paused,completed,failed,timed_out,expired,canceled,dead_letter"`
+	Attempt int             `json:"attempt"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	// PayloadRef and ResultRef take the place of Payload and Result when the value is kept in object
+	// storage.
+	PayloadRef    *ValueRef         `json:"payload_ref,omitempty"`
+	ResultRef     *ValueRef         `json:"result_ref,omitempty"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
 	Error         string            `json:"error,omitempty"`
 	FailureReason FailureReason     `json:"failure_reason,omitempty" enum:"job_error,system_error,crash,non_retryable,unreachable,code_changed"`
@@ -1768,6 +1772,8 @@ type WorkerCall struct {
 	EndsAt time.Time `json:"ends_at,omitzero"`
 	// Trace is the trace context of the run, by header name.
 	Trace map[string]string `json:"trace,omitempty"`
+	// PayloadRef is the payload of the run when it is kept in object storage.
+	PayloadRef *ValueRef `json:"payload_ref,omitempty"`
 }
 
 // WorkerTaskResult is the durable TaskResult payload accepted from the worker

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/bigvalue"
+	"strait/internal/bigvalue/blobfake"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -49,7 +50,7 @@ type fixture struct {
 
 	ctx     context.Context
 	db      *store.ScopedPool
-	s3      *fakeS3
+	s3      *blobfake.S3
 	objects *bigvalue.S3Objects
 	values  *bigvalue.Values
 }
@@ -58,7 +59,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
-	_, err := testDB.Pool.Exec(ctx, `TRUNCATE big_values`)
+	_, err := testDB.Pool.Exec(ctx, `TRUNCATE big_value_refs, big_values`)
 	require.NoError(t, err)
 
 	cfg := testDB.Pool.Config()
@@ -71,8 +72,8 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
-	f := &fixture{T: t, ctx: ctx, db: store.NewScopedPool(pool, pool, false), s3: newFakeS3()}
-	f.objects, err = bigvalue.NewS3Objects(f.s3, store.BlobS3Options{Bucket: testBucket, KMSKeyID: "alias/values"})
+	f := &fixture{T: t, ctx: ctx, db: store.NewScopedPool(pool, pool, false), s3: blobfake.New()}
+	f.objects, err = bigvalue.NewS3Objects(f.s3, bigvalue.S3Options{Bucket: testBucket, KMSKeyID: "alias/values"})
 	require.NoError(t, err)
 	f.values, err = bigvalue.New(f.db, f.objects, bigvalue.Options{})
 	require.NoError(t, err)
@@ -80,7 +81,7 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func newOwner() bigvalue.Owner {
-	return bigvalue.Owner{ProjectID: uuid.NewString(), RunID: uuid.NewString()}
+	return bigvalue.Run(uuid.NewString(), uuid.NewString())
 }
 
 // jsonOf returns a valid JSON string of exactly size bytes.
@@ -90,7 +91,7 @@ func jsonOf(size int) []byte {
 
 func (f *fixture) put(owner bigvalue.Owner, value []byte) domain.ValueRef {
 	f.Helper()
-	ref, err := f.values.Put(f.ctx, owner, declare(value), bytes.NewReader(value))
+	ref, err := f.values.Put(f.ctx, owner, size(value), sha(value), bytes.NewReader(value))
 	require.NoError(f, err)
 	return ref
 }
@@ -105,7 +106,7 @@ func (f *fixture) begin(owner bigvalue.Owner) pgx.Tx {
 func (f *fixture) use(owner bigvalue.Owner, refs ...domain.ValueRef) {
 	f.Helper()
 	tx := f.begin(owner)
-	require.NoError(f, f.values.Use(f.ctx, tx, owner, refs...))
+	require.NoError(f, f.values.Use(f.ctx, tx, owner, owner, refs...))
 	require.NoError(f, tx.Commit(f.ctx))
 }
 
@@ -130,7 +131,9 @@ func (f *fixture) sweep() bigvalue.SweepResult {
 // lapse lets the grace period, or the lease of a sweep, of every row pass.
 func (f *fixture) lapse() {
 	f.Helper()
-	_, err := testDB.Pool.Exec(f.ctx, `UPDATE big_values SET sweep_after = now() - interval '1 second' WHERE sweep_after IS NOT NULL`)
+	_, err := testDB.Pool.Exec(f.ctx, `
+		UPDATE big_values SET upload_ends_at = now() - interval '1 second',
+		       sweep_after = CASE WHEN sweep_after IS NOT NULL THEN now() - interval '1 second' END`)
 	require.NoError(f, err)
 }
 
@@ -169,14 +172,11 @@ func requireIntegrity(tb testing.TB, err error, problem store.BigValueProblem) {
 func TestWFL049_ValueUpToTheCapIsStored(t *testing.T) {
 	f := newFixture(t)
 	owner := newOwner()
-	for _, size := range []int{domain.InlineValueLimit + 1, 257 * 1024, domain.MaxValueSize} {
-		value := jsonOf(size)
-		upload := declare(value)
-		upload.RetentionDays = 30
-
-		ref, err := f.values.Put(f.ctx, owner, upload, bytes.NewReader(value))
+	for _, length := range []int{domain.InlineValueLimit + 1, 257 * 1024, domain.MaxValueSize} {
+		value := jsonOf(length)
+		ref, err := f.values.Put(f.ctx, owner, size(value), sha(value), bytes.NewReader(value))
 		require.NoError(t, err)
-		assert.Equal(t, int64(size), ref.Size)
+		assert.Equal(t, int64(length), ref.Size)
 		assert.Equal(t, sha(value), ref.SHA256)
 		assert.True(t, strings.HasPrefix(ref.Key, "values/"+owner.ProjectID+"/"))
 
@@ -184,14 +184,14 @@ func TestWFL049_ValueUpToTheCapIsStored(t *testing.T) {
 		require.True(t, ok)
 		assert.EqualValues(t, "aws:kms", object.SSE)
 		assert.Equal(t, "alias/values", object.KMSKeyID)
-		assert.Equal(t, "retention=30", object.Tagging)
+		assert.Empty(t, object.Tagging, "only the sweep deletes a value")
 
 		resolved, err := f.values.Resolve(f.ctx, owner, ref.Key)
 		require.NoError(t, err)
 		assert.Equal(t, ref, resolved)
 		got, err := f.read(owner, ref)
 		require.NoError(t, err)
-		assert.True(t, bytes.Equal(value, got), size)
+		assert.True(t, bytes.Equal(value, got), length)
 	}
 }
 
@@ -200,24 +200,24 @@ func TestWFL050_ValueOverTheCapLeavesNothing(t *testing.T) {
 	f := newFixture(t)
 	value := jsonOf(domain.MaxValueSize + 1)
 
-	_, err := f.values.Put(f.ctx, newOwner(), declare(value), bytes.NewReader(value))
+	_, err := f.values.Put(f.ctx, newOwner(), size(value), sha(value), bytes.NewReader(value))
 
 	var tooLarge *domain.PayloadTooLargeError
 	require.ErrorAs(t, err, &tooLarge)
 	assert.Empty(t, f.s3.Names())
 	assert.Empty(t, f.states())
 
-	for name, upload := range map[string]bigvalue.Upload{
+	for name, declared := range map[string]domain.ValueRef{
 		"no size":    {SHA256: sha(nil)},
 		"no hash":    {Size: 1},
 		"short hash": {Size: 1, SHA256: "abcd"},
 		"upper case": {Size: 1, SHA256: strings.ToUpper(sha([]byte("x")))},
 	} {
-		_, err := f.values.Put(f.ctx, newOwner(), upload, strings.NewReader("x"))
-		require.ErrorIs(t, err, bigvalue.ErrInvalidUpload, name)
+		_, err := f.values.Put(f.ctx, newOwner(), declared.Size, declared.SHA256, strings.NewReader("x"))
+		require.ErrorIs(t, err, store.ErrInvalidBigValue, name)
 	}
-	_, err = f.values.Put(f.ctx, bigvalue.Owner{ProjectID: "../" + uuid.NewString(), RunID: uuid.NewString()}, declare([]byte("x")), strings.NewReader("x"))
-	require.ErrorIs(t, err, bigvalue.ErrInvalidOwner)
+	_, err = f.values.Put(f.ctx, bigvalue.Run("../"+uuid.NewString(), uuid.NewString()), size([]byte("x")), sha([]byte("x")), strings.NewReader("x"))
+	require.ErrorIs(t, err, store.ErrInvalidValueOwner)
 	assert.Empty(t, f.states())
 }
 
@@ -234,10 +234,10 @@ func TestWFL052_WrongBytesAreRefused(t *testing.T) {
 		store.BigValueHashMismatch: same,
 		store.BigValueSizeMismatch: value[:len(value)-1],
 	} {
-		_, err := f.values.Put(f.ctx, owner, declare(value), bytes.NewReader(sent))
+		_, err := f.values.Put(f.ctx, owner, size(value), sha(value), bytes.NewReader(sent))
 		requireIntegrity(t, err, problem)
 	}
-	_, err := f.values.Put(f.ctx, owner, declare(value), io.MultiReader(bytes.NewReader(value), strings.NewReader("x")))
+	_, err := f.values.Put(f.ctx, owner, size(value), sha(value), io.MultiReader(bytes.NewReader(value), strings.NewReader("x")))
 	requireIntegrity(t, err, store.BigValueSizeMismatch)
 	assert.Empty(t, f.s3.Names())
 
@@ -252,8 +252,8 @@ func TestWFL052_WrongBytesAreRefused(t *testing.T) {
 	_, err = f.values.Open(f.ctx, owner, changed)
 	requireIntegrity(t, err, store.BigValueBadReference)
 	tx := f.begin(owner)
-	requireIntegrity(t, f.values.Use(f.ctx, tx, owner, changed), store.BigValueBadReference)
-	require.NoError(t, f.values.Use(f.ctx, tx, owner, ref), "the transaction is still usable")
+	requireIntegrity(t, f.values.Use(f.ctx, tx, owner, owner, changed), store.BigValueBadReference)
+	require.NoError(t, f.values.Use(f.ctx, tx, owner, owner, ref), "the transaction is still usable")
 	require.NoError(t, tx.Rollback(f.ctx))
 }
 
@@ -265,7 +265,7 @@ func TestWFL053_FailedUploadLeavesNoReference(t *testing.T) {
 	value := jsonOf(1 << 20)
 	for _, cause := range []error{errors.New("connection refused"), errors.New("KMS.DisabledException")} {
 		f.s3.Fail(cause)
-		ref, err := f.values.Put(f.ctx, owner, declare(value), bytes.NewReader(value))
+		ref, err := f.values.Put(f.ctx, owner, size(value), sha(value), bytes.NewReader(value))
 		var unavailable *store.BigValueUnavailableError
 		require.ErrorAs(t, err, &unavailable)
 		require.ErrorIs(t, err, cause)
@@ -281,7 +281,7 @@ func TestWFL053_FailedUploadLeavesNoReference(t *testing.T) {
 	assert.Zero(t, f.sweep(), "a reservation is kept for its grace period")
 
 	f.lapse()
-	assert.Equal(t, bigvalue.SweepResult{Claimed: 2, Deleted: 2}, f.sweep())
+	assert.Equal(t, bigvalue.SweepResult{Due: 2, Claimed: 2, Deleted: 2}, f.sweep())
 	assert.Equal(t, map[string]int{"used": 1}, f.states())
 }
 
@@ -301,7 +301,7 @@ func TestWFL053_CrashBetweenTheWritesIsSwept(t *testing.T) {
 		assert.Zero(t, f.sweep(), name)
 
 		f.lapse()
-		assert.Equal(t, bigvalue.SweepResult{Claimed: 1, Deleted: 1}, f.sweep(), name)
+		assert.Equal(t, bigvalue.SweepResult{Due: 1, Claimed: 1, Deleted: 1}, f.sweep(), name)
 		assert.Empty(t, f.s3.Names(), name)
 		assert.Empty(t, f.states(), name)
 		_, err = f.read(owner, ref)
@@ -312,7 +312,7 @@ func TestWFL053_CrashBetweenTheWritesIsSwept(t *testing.T) {
 	ref := f.put(owner, jsonOf(1024))
 	f.s3.Remove(testBucket, ref.Key)
 	f.lapse()
-	assert.Equal(t, bigvalue.SweepResult{Claimed: 1, Deleted: 1}, f.sweep())
+	assert.Equal(t, bigvalue.SweepResult{Due: 1, Claimed: 1, Deleted: 1}, f.sweep())
 	assert.Empty(t, f.states())
 }
 
@@ -336,11 +336,11 @@ func TestWFL053_SweepDuringAnUpload(t *testing.T) {
 				return 0, io.EOF
 			}), bytes.NewReader(value[1000:]))
 
-			ref, err := f.values.Put(f.ctx, owner, declare(value), body)
+			ref, err := f.values.Put(f.ctx, owner, size(value), sha(value), body)
 
 			require.True(t, swept)
 			if late {
-				require.ErrorIs(t, err, bigvalue.ErrUploadExpired)
+				require.ErrorIs(t, err, store.ErrBigValueExpired)
 				assert.Zero(t, ref)
 				return
 			}
@@ -381,7 +381,7 @@ func TestWFL053_UseAgainstSweep(t *testing.T) {
 		ref := f.put(owner, jsonOf(1024))
 		f.lapse()
 		tx := f.begin(owner)
-		require.NoError(t, f.values.Use(f.ctx, tx, owner, ref))
+		require.NoError(t, f.values.Use(f.ctx, tx, owner, owner, ref))
 
 		group := tasks.New(t)
 		var result bigvalue.SweepResult
@@ -403,23 +403,23 @@ func TestWFL053_UseAgainstSweep(t *testing.T) {
 		ref := f.put(owner, jsonOf(1024))
 		f.lapse()
 		tx := f.begin(owner)
-		require.NoError(t, f.values.Use(f.ctx, tx, owner, ref))
+		require.NoError(t, f.values.Use(f.ctx, tx, owner, owner, ref))
 		require.NoError(t, tx.Rollback(f.ctx))
-		assert.Equal(t, bigvalue.SweepResult{Claimed: 1, Deleted: 1}, f.sweep())
+		assert.Equal(t, bigvalue.SweepResult{Due: 1, Claimed: 1, Deleted: 1}, f.sweep())
 	})
 
 	t.Run("the sweep claims first", func(t *testing.T) {
 		f := newFixture(t)
 		owner := newOwner()
 		ref := f.put(owner, jsonOf(1024))
-		f.s3.refuseDelete(ref.Key, errors.New("slow down"))
+		f.s3.RefuseDelete(ref.Key, errors.New("slow down"))
 		f.lapse()
 		result, err := f.values.Sweep(f.ctx, 10)
 		require.ErrorContains(t, err, "slow down")
-		assert.Equal(t, bigvalue.SweepResult{Claimed: 1}, result)
+		assert.Equal(t, bigvalue.SweepResult{Due: 1, Claimed: 1}, result)
 
 		tx := f.begin(owner)
-		requireNotFound(t, f.values.Use(f.ctx, tx, owner, ref))
+		requireNotFound(t, f.values.Use(f.ctx, tx, owner, owner, ref))
 		require.NoError(t, tx.Rollback(f.ctx))
 	})
 }
@@ -453,7 +453,7 @@ func TestWFL053_SweepNeverTakesAValueInUse(t *testing.T) {
 				default:
 				}
 				_, err := testDB.Pool.Exec(f.ctx, `
-					UPDATE big_values SET sweep_after = now() - interval '1 second'
+					UPDATE big_values SET sweep_after = now() - interval '1 second', upload_ends_at = now() - interval '1 second'
 					WHERE id IN (SELECT id FROM big_values WHERE state = 'stored' ORDER BY id FOR UPDATE) AND state = 'stored'`)
 				assert.NoError(t, err)
 				_, err = f.values.Sweep(f.ctx, 5)
@@ -474,12 +474,12 @@ func TestWFL053_SweepNeverTakesAValueInUse(t *testing.T) {
 			for round := range rounds {
 				owner := newOwner()
 				value := fmt.Appendf(nil, `"writer %d round %d"`, w, round)
-				ref, err := f.values.Put(f.ctx, owner, declare(value), bytes.NewReader(value))
+				ref, err := f.values.Put(f.ctx, owner, size(value), sha(value), bytes.NewReader(value))
 				if !assert.NoError(t, err) {
 					return
 				}
 				err = pgx.BeginFunc(store.ProjectScopedContext(f.ctx, owner.ProjectID), f.db, func(tx pgx.Tx) error {
-					return f.values.Use(f.ctx, tx, owner, ref)
+					return f.values.Use(f.ctx, tx, owner, owner, ref)
 				})
 				if err != nil {
 					assert.ErrorIs(t, err, store.ErrBlobNotFound)
@@ -487,8 +487,7 @@ func TestWFL053_SweepNeverTakesAValueInUse(t *testing.T) {
 					continue
 				}
 				if round%5 == 0 {
-					_, err := f.values.Release(store.ProjectScopedContext(f.ctx, owner.ProjectID), f.db, owner.ProjectID, owner.RunID)
-					assert.NoError(t, err)
+					assert.NoError(t, f.values.Release(store.ProjectScopedContext(f.ctx, owner.ProjectID), f.db, owner))
 					continue
 				}
 				used[w] = append(used[w], kept{owner: owner, ref: ref})
@@ -540,8 +539,8 @@ func TestWFL056_ReferenceOfAnotherProject(t *testing.T) {
 		"another project":                  {owner: other, ref: sameKey},
 		"another project, key rewritten":   {owner: other, ref: rewritten},
 		"another project, key climbs out":  {owner: other, ref: climbing},
-		"another run of the project":       {owner: bigvalue.Owner{ProjectID: owner.ProjectID, RunID: other.RunID}, ref: ref},
-		"another project, run of the ref":  {owner: bigvalue.Owner{ProjectID: other.ProjectID, RunID: owner.RunID}, ref: rewritten},
+		"another run of the project":       {owner: bigvalue.Run(owner.ProjectID, other.ID), ref: ref},
+		"another project, run of the ref":  {owner: bigvalue.Run(other.ProjectID, owner.ID), ref: rewritten},
 		"own project, value of the other":  {owner: owner, ref: domain.ValueRef{Key: strings.Replace(otherRef.Key, other.ProjectID, owner.ProjectID, 1), Size: otherRef.Size, SHA256: otherRef.SHA256}},
 		"own project, value never written": {owner: owner, ref: domain.ValueRef{Key: "values/" + owner.ProjectID + "/" + uuid.NewString(), Size: 1, SHA256: ref.SHA256}},
 	} {
@@ -551,16 +550,14 @@ func TestWFL056_ReferenceOfAnotherProject(t *testing.T) {
 			_, err = f.values.Open(f.ctx, try.owner, try.ref)
 			requireNotFound(t, err)
 			tx := f.begin(try.owner)
-			requireNotFound(t, f.values.Use(f.ctx, tx, try.owner, try.ref))
+			requireNotFound(t, f.values.Use(f.ctx, tx, try.owner, try.owner, try.ref))
 			require.NoError(t, tx.Rollback(f.ctx))
 		})
 	}
 
-	deleted, err := f.values.DeleteRun(f.ctx, bigvalue.Owner{ProjectID: other.ProjectID, RunID: owner.RunID})
-	require.NoError(t, err)
-	assert.Zero(t, deleted)
+	require.NoError(t, f.values.Release(store.ProjectScopedContext(f.ctx, other.ProjectID), f.db, bigvalue.Run(other.ProjectID, owner.ID)))
 	assert.Equal(t, map[string]int{"stored": 2}, f.states())
-	_, err = f.read(owner, ref)
+	_, err := f.read(owner, ref)
 	require.NoError(t, err)
 }
 
@@ -572,107 +569,232 @@ func TestWFL056_RowLevelSecurityHoldsTheValues(t *testing.T) {
 	ref := f.put(owner, jsonOf(1024))
 
 	tx := f.begin(newOwner())
-	requireNotFound(t, f.values.Use(f.ctx, tx, owner, ref))
-	released, err := f.values.Release(f.ctx, tx, owner.ProjectID, owner.RunID)
-	require.NoError(t, err)
-	assert.Zero(t, released)
+	requireNotFound(t, f.values.Use(f.ctx, tx, owner, owner, ref))
 	require.NoError(t, tx.Rollback(f.ctx))
+
+	f.use(owner, ref)
+	tx = f.begin(newOwner())
+	require.NoError(t, f.values.Release(f.ctx, tx, owner))
+	require.NoError(t, tx.Commit(f.ctx))
+	assert.Equal(t, map[string]int{"used": 1}, f.states())
+	assert.Equal(t, 1, f.refs())
 }
 
-// WFL-057: the values of a run go with it, and other runs keep theirs.
-func TestWFL057_DeletedRunTakesItsValues(t *testing.T) {
-	t.Run("released in the transaction that deletes the run", func(t *testing.T) {
-		f := newFixture(t)
-		owner := newOwner()
-		sibling := bigvalue.Owner{ProjectID: owner.ProjectID, RunID: uuid.NewString()}
-		used, unused, kept := f.put(owner, jsonOf(1024)), f.put(owner, jsonOf(2048)), f.put(sibling, jsonOf(1024))
-		f.use(owner, used)
-		f.use(sibling, kept)
-
-		tx := f.begin(owner)
-		released, err := f.values.Release(f.ctx, tx, owner.ProjectID, owner.RunID)
-		require.NoError(t, err)
-		assert.EqualValues(t, 2, released)
-		require.NoError(t, tx.Rollback(f.ctx))
-		_, err = f.read(owner, used)
-		require.NoError(t, err, "a run that was not deleted keeps its values")
-
-		tx = f.begin(owner)
-		_, err = f.values.Release(f.ctx, tx, owner.ProjectID, owner.RunID)
-		require.NoError(t, err)
-		require.NoError(t, tx.Commit(f.ctx))
-		_, err = f.values.Open(f.ctx, owner, used)
-		requireNotFound(t, err)
-
-		assert.Equal(t, bigvalue.SweepResult{Claimed: 2, Deleted: 2}, f.sweep())
-		assert.Equal(t, []string{testBucket + "/" + kept.Key}, f.s3.Names())
-		assert.Equal(t, map[string]int{"used": 1}, f.states())
-		_, err = f.read(owner, unused)
-		requireNotFound(t, err)
-	})
-
-	t.Run("deleted at once", func(t *testing.T) {
-		f := newFixture(t)
-		owner, other := newOwner(), newOwner()
-		for range 3 {
-			f.use(owner, f.put(owner, jsonOf(1024)))
-		}
-		stuck := f.put(owner, jsonOf(1024))
-		f.s3.refuseDelete(stuck.Key, errors.New("slow down"))
-		f.put(other, jsonOf(1024))
-
-		deleted, err := f.values.DeleteRun(f.ctx, owner)
-		require.ErrorContains(t, err, "slow down")
-		assert.Equal(t, 3, deleted)
-		assert.Equal(t, map[string]int{"deleting": 1, "stored": 1}, f.states())
-
-		f.s3.refuseDelete(stuck.Key, nil)
-		f.lapse()
-		_, err = f.read(owner, stuck)
-		requireNotFound(t, err)
-		f.sweep()
-		assert.Empty(t, f.s3.Names(), "the grace of the other value was over too")
-	})
-
-	t.Run("an upload in flight is left to its grace period", func(t *testing.T) {
-		f := newFixture(t)
-		owner := newOwner()
-		value := jsonOf(1 << 20)
-		body := io.MultiReader(bytes.NewReader(value[:10]), readerFunc(func([]byte) (int, error) {
-			deleted, err := f.values.DeleteRun(f.ctx, owner)
-			assert.NoError(t, err)
-			assert.Zero(t, deleted)
-			return 0, io.EOF
-		}), bytes.NewReader(value[10:]))
-
-		_, err := f.values.Put(f.ctx, owner, declare(value), body)
-
-		require.NoError(t, err)
-		f.lapse()
-		assert.Equal(t, bigvalue.SweepResult{Claimed: 1, Deleted: 1}, f.sweep())
-		assert.Empty(t, f.s3.Names())
-	})
+// refs counts the references of all owners.
+func (f *fixture) refs() int {
+	f.Helper()
+	var n int
+	require.NoError(f, testDB.Pool.QueryRow(f.ctx, `SELECT count(*)::int FROM big_value_refs`).Scan(&n))
+	return n
 }
 
-// A purged project leaves no object behind, though its purge does not know the
-// keys.
-func TestWFL057_ReleaseProject(t *testing.T) {
+func (f *fixture) release(owners ...bigvalue.Owner) {
+	f.Helper()
+	tx := f.begin(owners[0])
+	require.NoError(f, f.values.Release(f.ctx, tx, owners...))
+	require.NoError(f, tx.Commit(f.ctx))
+}
+
+// endUploads lets the time pass after which storage takes no upload any more.
+func (f *fixture) endUploads() {
+	f.Helper()
+	_, err := testDB.Pool.Exec(f.ctx, `
+		UPDATE big_values SET upload_ends_at = now() - interval '1 second', sweep_after = LEAST(sweep_after, now())
+		WHERE state = 'stored'`)
+	require.NoError(f, err)
+}
+
+// WFL-057, WFL-086: the object goes with the last of the owners, whichever it is,
+// and not before.
+func TestWFL057_LastOwnerDeletesTheValue(t *testing.T) {
 	f := newFixture(t)
-	owner, other := newOwner(), newOwner()
-	for range 5 {
-		run := bigvalue.Owner{ProjectID: owner.ProjectID, RunID: uuid.NewString()}
-		f.use(run, f.put(run, jsonOf(1024)))
-	}
-	f.use(other, f.put(other, jsonOf(1024)))
+	run := newOwner()
+	event, step := bigvalue.Event(run.ProjectID, uuid.NewString()), bigvalue.Step(run.ProjectID, uuid.NewString())
+	value := jsonOf(1024)
+	ref := f.put(run, value)
+	f.take(event, run, ref)
+	f.take(step, event, ref)
 
-	ctx := store.ProjectScopedContext(f.ctx, owner.ProjectID)
-	for _, want := range []int64{2, 2, 1, 0} {
-		got, err := f.values.ReleaseProject(ctx, f.db, owner.ProjectID, 2)
-		require.NoError(t, err)
-		assert.Equal(t, want, got)
-	}
-	assert.Equal(t, bigvalue.SweepResult{Claimed: 5, Deleted: 5}, f.sweep())
+	tx := f.begin(event)
+	require.NoError(t, f.values.Release(f.ctx, tx, event))
+	require.NoError(t, tx.Rollback(f.ctx))
+	assert.Equal(t, 2, f.refs(), "an owner that was not deleted keeps its reference")
+
+	f.release(event)
+	f.endUploads()
+	assert.Equal(t, bigvalue.SweepResult{Due: 1}, f.sweep(), "the step still refers to it")
+	assert.Equal(t, map[string]int{"used": 1}, f.states())
+	assert.Zero(t, f.sweep(), "a value that is kept is not looked at again")
+	got, err := f.read(step, ref)
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(value, got))
+	_, err = f.read(event, ref)
+	requireNotFound(t, err)
+
+	f.release(step)
+	f.endUploads()
+	assert.Equal(t, bigvalue.SweepResult{Due: 1, Claimed: 1, Deleted: 1}, f.sweep())
+	assert.Empty(t, f.s3.Names())
+	assert.Empty(t, f.states())
+}
+
+func (f *fixture) take(owner, from bigvalue.Owner, refs ...domain.ValueRef) {
+	f.Helper()
+	tx := f.begin(owner)
+	require.NoError(f, f.values.Use(f.ctx, tx, owner, from, refs...))
+	require.NoError(f, tx.Commit(f.ctx))
+}
+
+// WFL-057: the two last owners are deleted at the same time, and neither sees the
+// delete of the other. The sweep that comes after both still finds the value free.
+func TestWFL057_OwnersDeletedAtTheSameTime(t *testing.T) {
+	f := newFixture(t)
+	run := newOwner()
+	step := bigvalue.Step(run.ProjectID, uuid.NewString())
+	ref := f.put(run, jsonOf(1024))
+	f.take(run, run, ref)
+	f.take(step, run, ref)
+	f.lapse()
+
+	first := f.begin(run)
+	require.NoError(t, f.values.Release(f.ctx, first, run))
+	group := tasks.New(t)
+	group.Go(func() {
+		assert.NoError(t, f.values.Release(store.ProjectScopedContext(f.ctx, run.ProjectID), f.db, step))
+	})
+	f.waitForLock()
+	require.NoError(t, first.Commit(f.ctx))
+	group.Wait()
+
+	assert.Equal(t, bigvalue.SweepResult{Due: 1, Claimed: 1, Deleted: 1}, f.sweep())
+	assert.Empty(t, f.s3.Names())
+}
+
+// WFL-057: an owner takes the value while a sweep waits to look at it. The sweep
+// read the value as due, and has to see the new owner.
+func TestWFL057_OwnerTakesAReleasedValue(t *testing.T) {
+	f := newFixture(t)
+	run := newOwner()
+	step := bigvalue.Step(run.ProjectID, uuid.NewString())
+	ref := f.put(run, jsonOf(1024))
+	f.take(run, run, ref)
+	f.lapse()
+	f.release(run)
+
+	tx := f.begin(run)
+	require.NoError(t, f.values.Use(f.ctx, tx, step, run, ref))
+	group := tasks.New(t)
+	var result bigvalue.SweepResult
+	var err error
+	group.Go(func() { result, err = f.values.Sweep(f.ctx, 10) })
+	f.waitForLock()
+	require.NoError(t, tx.Commit(f.ctx))
+	group.Wait()
+
+	require.NoError(t, err)
+	assert.Zero(t, result.Claimed)
+	_, err = f.read(step, ref)
+	require.NoError(t, err)
+}
+
+// WFL-053: while storage can still take the upload of a value, the delete of its
+// last owner does not delete the object, so bytes that arrive late are deleted
+// with the rest and never come back.
+func TestWFL053_LateUploadIsDeletedToo(t *testing.T) {
+	f := newFixture(t)
+	owner := newOwner()
+	value := jsonOf(1024)
+	ref := f.put(owner, value)
+	f.use(owner, ref)
+	f.release(owner)
+
+	assert.Zero(t, f.sweep(), "the same bytes can still arrive")
+	f.s3.Replace(testBucket, ref.Key, value)
+	f.endUploads()
+	assert.Equal(t, bigvalue.SweepResult{Due: 1, Claimed: 1, Deleted: 1}, f.sweep())
+	assert.Empty(t, f.s3.Names())
+}
+
+// A copy belongs to the run it was made for, in another project too, and outlives
+// the value it was made from.
+func TestWFL057_CopyOutlivesItsSource(t *testing.T) {
+	f := newFixture(t)
+	parent, child := newOwner(), newOwner()
+	value := jsonOf(300 * 1024)
+	ref := f.put(parent, value)
+	f.use(parent, ref)
+
+	_, err := f.values.Copy(f.ctx, child, child, ref)
+	requireNotFound(t, err)
+	copied, err := f.values.Copy(f.ctx, parent, child, ref)
+	require.NoError(t, err)
+	assert.NotEqual(t, ref.Key, copied.Key)
+	f.use(child, copied)
+
+	f.release(parent)
+	f.endUploads()
+	f.sweep()
 	assert.Len(t, f.s3.Names(), 1)
+	got, err := f.values.Load(f.ctx, child, copied)
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(value, got))
+}
+
+// SEC-040: one run cannot fill the bucket, also not with uploads that start at the
+// same time. Another run has limits of its own.
+func TestRunUploadLimits(t *testing.T) {
+	f := newFixture(t)
+	owner := newOwner()
+	limited := func(opts bigvalue.Options) *bigvalue.Values {
+		values, err := bigvalue.New(f.db, f.objects, opts)
+		require.NoError(t, err)
+		return values
+	}
+
+	values := limited(bigvalue.Options{RunUploads: 3})
+	refused := make([]error, 10)
+	group := tasks.New(t)
+	for i := range refused {
+		group.Go(func() {
+			_, refused[i] = values.Put(f.ctx, owner, size([]byte("1234")), sha([]byte("1234")), strings.NewReader("1234"))
+		})
+	}
+	group.Wait()
+	stored := 0
+	for _, err := range refused {
+		if err == nil {
+			stored++
+			continue
+		}
+		var limit *store.BigValueLimitError
+		require.ErrorAs(t, err, &limit)
+	}
+	assert.Equal(t, 3, stored)
+
+	values = limited(bigvalue.Options{RunUploadBytes: 16})
+	_, err := values.Put(f.ctx, owner, size([]byte("12345")), sha([]byte("12345")), strings.NewReader("12345"))
+	var limit *store.BigValueLimitError
+	require.ErrorAs(t, err, &limit)
+	_, err = values.Put(f.ctx, owner, size([]byte("1234")), sha([]byte("1234")), strings.NewReader("1234"))
+	require.NoError(t, err)
+	_, err = values.Put(f.ctx, bigvalue.Run(owner.ProjectID, uuid.NewString()), size([]byte("12345")), sha([]byte("12345")), strings.NewReader("12345"))
+	require.NoError(t, err)
+}
+
+func TestBacklog(t *testing.T) {
+	f := newFixture(t)
+	owner := newOwner()
+	f.put(owner, jsonOf(1024))
+	backlog, err := f.values.Backlog(f.ctx)
+	require.NoError(t, err)
+	assert.Zero(t, backlog)
+
+	_, err = testDB.Pool.Exec(f.ctx, `UPDATE big_values SET sweep_after = now() - interval '1 hour'`)
+	require.NoError(t, err)
+	backlog, err = f.values.Backlog(f.ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, backlog.Due)
+	assert.InDelta(t, time.Hour, backlog.OldestAge, float64(time.Minute))
 }
 
 // WFL-058: size is the number of stored bytes, not of characters.
@@ -696,7 +818,7 @@ func TestSweepIsBoundedAndIsolatesFailures(t *testing.T) {
 		f.put(owner, jsonOf(1024))
 	}
 	stuck := f.put(owner, jsonOf(1024))
-	f.s3.refuseDelete(stuck.Key, errors.New("slow down"))
+	f.s3.RefuseDelete(stuck.Key, errors.New("slow down"))
 	f.lapse()
 
 	deleted := 0
@@ -712,9 +834,9 @@ func TestSweepIsBoundedAndIsolatesFailures(t *testing.T) {
 	assert.Equal(t, []string{testBucket + "/" + stuck.Key}, f.s3.Names())
 	assert.Zero(t, f.sweep(), "the refused delete waits for its lease")
 
-	f.s3.refuseDelete(stuck.Key, nil)
+	f.s3.RefuseDelete(stuck.Key, nil)
 	f.lapse()
-	assert.Equal(t, bigvalue.SweepResult{Claimed: 1, Deleted: 1}, f.sweep())
+	assert.Equal(t, bigvalue.SweepResult{Due: 1, Claimed: 1, Deleted: 1}, f.sweep())
 
 	for _, limit := range []int{0, -1, bigvalue.MaxSweepBatch + 1} {
 		_, err := f.values.Sweep(f.ctx, limit)
@@ -729,14 +851,12 @@ func TestNoObjectStorage(t *testing.T) {
 	values, err := bigvalue.New(f.db, nil, bigvalue.Options{})
 	require.NoError(t, err)
 
-	_, err = values.Put(f.ctx, owner, declare([]byte("x")), strings.NewReader("x"))
+	_, err = values.Put(f.ctx, owner, size([]byte("x")), sha([]byte("x")), strings.NewReader("x"))
 	require.ErrorIs(t, err, store.ErrBlobStoreNotConfigured)
 	_, err = values.Open(f.ctx, owner, ref)
 	require.ErrorIs(t, err, store.ErrBlobStoreNotConfigured)
 	f.lapse()
 	_, err = values.Sweep(f.ctx, 1)
-	require.ErrorIs(t, err, store.ErrBlobStoreNotConfigured)
-	_, err = values.DeleteRun(f.ctx, owner)
 	require.ErrorIs(t, err, store.ErrBlobStoreNotConfigured)
 	assert.Equal(t, map[string]int{"stored": 1}, f.states())
 }
@@ -747,26 +867,26 @@ func TestNoObjectStorage(t *testing.T) {
 func BenchmarkBigValue(b *testing.B) {
 	ctx := context.Background()
 	value := jsonOf(1 << 20)
-	upload := declare(value)
+	hash := sha(value)
 	values, err := bigvalue.New(store.NewScopedPool(testDB.Pool, testDB.Pool, false),
 		overHTTP(b, &s3Server{discard: true, canned: value}), bigvalue.Options{})
 	require.NoError(b, err)
 	owner := newOwner()
-	ref, err := values.Put(ctx, owner, upload, bytes.NewReader(value))
+	ref, err := values.Put(ctx, owner, size(value), hash, bytes.NewReader(value))
 	require.NoError(b, err)
 
 	b.Run("put/1MB", func(b *testing.B) {
-		b.SetBytes(upload.Size)
+		b.SetBytes(size(value))
 		b.ReportAllocs()
 		for b.Loop() {
 			// A struct around the reader hides its length, as the body of a request does.
-			if _, err := values.Put(ctx, owner, upload, struct{ io.Reader }{bytes.NewReader(value)}); err != nil {
+			if _, err := values.Put(ctx, owner, size(value), hash, struct{ io.Reader }{bytes.NewReader(value)}); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	b.Run("get/1MB", func(b *testing.B) {
-		b.SetBytes(upload.Size)
+		b.SetBytes(size(value))
 		b.ReportAllocs()
 		for b.Loop() {
 			body, err := values.Open(ctx, owner, ref)
