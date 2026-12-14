@@ -93,7 +93,7 @@ func (s *queueStore) finishedAfter(start time.Time, id string) time.Duration {
 // process claims and sends until nothing is waiting.
 func (w *Worker) process(ctx context.Context) {
 	sends := newSendSlots(w)
-	defer sends.wait()
+	defer sends.wait(ctx)
 	for {
 		sends.fill(ctx, ctx)
 		if sends.inFlight == 0 {

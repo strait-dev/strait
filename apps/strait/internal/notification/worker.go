@@ -7,10 +7,10 @@ import (
 	"math"
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/pool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
@@ -32,9 +32,8 @@ const redeliveryBaseSeconds = 30
 
 // Worker polls for pending notification deliveries and dispatches them.
 type Worker struct {
-	store    store.NotificationStore
-	senders  map[string]ChannelSender
-	stopOnce sync.Once
+	store   store.NotificationStore
+	senders map[string]ChannelSender
 	// wake holds one token while a delivery may have been committed since the
 	// last claim.
 	wake              chan struct{}
@@ -47,9 +46,8 @@ type Worker struct {
 	// grace is how long a send in flight outlives the shutdown; zero means
 	// shutdownGrace.
 	grace time.Duration
-	// loop holds the polling loop from Start until it returns.
-	loop      conc.WaitGroup
-	cancelRun context.CancelFunc
+	// loop holds the polling loop from Start until it returns. It is nil before Start.
+	loop *tick.Scope
 }
 
 const (
@@ -81,7 +79,7 @@ const (
 // policy of the deployment: the webhook, Slack, and Discord channels are all
 // judged by it, whatever the webhook options say.
 func NewWorker(ns store.NotificationStore, client *http.Client, guard httputil.Guard, webhookOptions ...WebhookSenderOption) *Worker {
-	webhookOptions = append(slices.Clone(webhookOptions), func(w *WebhookSender) { w.guard = guard })
+	webhookOptions = append(slices.Clone(webhookOptions), func(w *WebhookSender) { w.destinations = guard })
 	return &Worker{
 		store: ns,
 		senders: map[string]ChannelSender{
@@ -127,22 +125,29 @@ func (w *Worker) WithDeliveriesCounter(c metric.Int64Counter) *Worker {
 }
 
 // Start begins the polling loop owned by this worker. The loop exits when the
-// parent context is canceled or Stop is called.
+// parent context is canceled or Stop is called. Only the first call starts one.
 func (w *Worker) Start(ctx context.Context) {
-	runCtx, cancel := context.WithCancel(ctx)
-	w.cancelRun = cancel
-	w.loop.Go(func() { w.run(runCtx) })
+	if w.loop != nil {
+		return
+	}
+	w.loop = tick.Open(ctx, 1)
+	w.loop.Go("notification worker", func(ctx context.Context) (tick.None, error) {
+		w.run(ctx)
+		return tick.None{}, nil
+	})
 }
 
 // Stop signals the polling loop to exit and waits for it, and for the sends it
-// has in flight, to return. It is safe to call multiple times.
+// has in flight, to return. It is safe to call multiple times, and without Start.
 func (w *Worker) Stop() {
-	w.stopOnce.Do(func() {
-		if w.cancelRun != nil {
-			w.cancelRun()
-		}
-	})
-	w.loop.Wait()
+	if w.loop == nil {
+		return
+	}
+	w.loop.Cancel()
+	// The grace period ends the sends, so this wait needs no end of its own.
+	if err := w.loop.Close(context.Background()); err != nil {
+		slog.Error("notification worker loop failed", "error", err)
+	}
 }
 
 // Wake makes the worker look for due deliveries now. It never blocks.
@@ -172,7 +177,7 @@ func (w *Worker) run(ctx context.Context) {
 	defer ticker.Stop()
 
 	sends := newSendSlots(w)
-	defer sends.wait()
+	defer sends.wait(ctx)
 	// Claim once immediately on start.
 	sends.fill(ctx, sendCtx)
 	for {
@@ -203,12 +208,13 @@ type sendSlots struct {
 	// finished carries the channel of each send that ended. It has room for every
 	// send, so one that ends never waits for the loop.
 	finished chan string
-	sends    conc.WaitGroup
+	sends    *pool.Pool
 }
 
 func newSendSlots(w *Worker) *sendSlots {
 	return &sendSlots{
 		worker: w, sending: map[string]int{}, finished: make(chan string, notificationWorkerConcurrent),
+		sends: pool.New("notification send", pool.Policy{Workers: notificationWorkerConcurrent}),
 	}
 }
 
@@ -258,18 +264,25 @@ func (s *sendSlots) start(ctx context.Context, d *domain.NotificationDelivery) {
 	s.inFlight++
 	s.sending[d.ChannelID]++
 	channelID := d.ChannelID
-	s.sends.Go(func() {
+	// A claimed delivery is sent whatever happened to ctx since: the send records its result. Its panic
+	// is recovered in the task, so there is no error to read.
+	_ = s.sends.Go(context.WithoutCancel(ctx), func(context.Context) (tick.None, error) {
 		defer func() { s.finished <- channelID }()
 		telemetry.RunRecovered("notification delivery", func() {
 			if err := s.worker.dispatch(ctx, d); err != nil {
 				slog.Warn("notification delivery failed", "delivery_id", d.ID, "channel_id", d.ChannelID, "error", err)
 			}
 		})
+		return tick.None{}, nil
 	})
 }
 
-// wait returns when every send has ended.
-func (s *sendSlots) wait() { s.sends.Wait() }
+// wait returns when every send has ended, whatever happens to ctx.
+func (s *sendSlots) wait(ctx context.Context) {
+	if err := s.sends.Shutdown(context.WithoutCancel(ctx)); err != nil {
+		slog.Error("notification worker: stop sends", "error", err)
+	}
+}
 
 // claim leases the due deliveries that room can take. The claim waits for a row another node
 // holds, so it has a deadline: a holder that never lets go ends this pass, not

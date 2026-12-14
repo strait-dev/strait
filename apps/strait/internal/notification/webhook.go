@@ -9,57 +9,59 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
-	"github.com/failsafe-go/failsafe-go"
-	"github.com/failsafe-go/failsafe-go/retrypolicy"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/guard"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 )
 
-const webhookMaxRetryDelay = 4 * time.Second
+const (
+	webhookAttempts   = 3
+	webhookRetryDelay = time.Second
+	// webhookMaxRetryDelay bounds every wait, also the one a receiver asks for.
+	webhookMaxRetryDelay = 4 * time.Second
+)
 
 // WebhookSender sends notifications via generic HTTP webhooks with HMAC-SHA256 signing.
 type WebhookSender struct {
 	client      *http.Client
-	retryPolicy failsafe.Policy[*http.Response]
-	// guard is the destination policy of the deployment; the zero value is
+	retryPolicy guard.RetryPolicy
+	// destinations is the destination policy of the deployment; the zero value is
 	// strict.
-	guard httputil.Guard
+	destinations httputil.Guard
 }
 
 // WebhookSenderOption configures a WebhookSender.
 type WebhookSenderOption func(*WebhookSender)
 
-// WithWebhookRetryPolicy overrides the default retry policy.
-func WithWebhookRetryPolicy(p failsafe.Policy[*http.Response]) WebhookSenderOption {
-	return func(w *WebhookSender) { w.retryPolicy = p }
+// WithWebhookRetryPolicy overrides the default retry policy. With the zero value a notification is
+// sent once. If p has no RetryIf, the default one decides which answers are worth another attempt. The
+// wait is that of p alone: the default policy honors Retry-After, p does so only if its Delay does.
+func WithWebhookRetryPolicy(p guard.RetryPolicy) WebhookSenderOption {
+	return func(w *WebhookSender) {
+		if p.RetryIf == nil {
+			p.RetryIf = webhookWorthRetrying
+		}
+		w.retryPolicy = p
+	}
 }
 
 // WithAllowPrivateEndpoints allows a WebhookSender to target private
 // endpoints. This should only be enabled for explicit private deployments or
 // local development. A Worker takes its guard from NewWorker instead.
 func WithAllowPrivateEndpoints(allow bool) WebhookSenderOption {
-	return func(w *WebhookSender) { w.guard = httputil.AllowPrivate(allow) }
+	return func(w *WebhookSender) { w.destinations = httputil.AllowPrivate(allow) }
 }
 
 // NewWebhookSender creates a new WebhookSender with the given HTTP client.
 func NewWebhookSender(client *http.Client, opts ...WebhookSenderOption) *WebhookSender {
-	//nolint:bodyclose // failsafe's generic policy builder holds no response
-	w := &WebhookSender{
-		retryPolicy: retrypolicy.NewBuilder[*http.Response]().
-			WithMaxRetries(2).
-			WithBackoff(time.Second, webhookMaxRetryDelay).
-			HandleIf(func(resp *http.Response, err error) bool {
-				if err != nil {
-					return true
-				}
-				return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-			}).
-			Build(),
-	}
+	w := &WebhookSender{retryPolicy: defaultWebhookRetry()}
 
 	for _, opt := range opts {
 		opt(w)
@@ -68,7 +70,7 @@ func NewWebhookSender(client *http.Client, opts ...WebhookSenderOption) *Webhook
 	if client == nil {
 		client = &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: httputil.NewExternalTransport(w.guard),
+			Transport: httputil.NewExternalTransport(w.destinations),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -84,7 +86,6 @@ type webhookConfig struct {
 	Secret string `json:"secret"`
 }
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // validate, sign, send and classify, in order
 func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationChannel, delivery *domain.NotificationDelivery) error {
 	var cfg webhookConfig
 	if err := json.Unmarshal(channel.Config, &cfg); err != nil {
@@ -93,7 +94,7 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 	if cfg.URL == "" {
 		return errors.New("webhook url is empty")
 	}
-	if err := w.guard.Validate(ctx, cfg.URL); err != nil {
+	if err := w.destinations.Validate(ctx, cfg.URL); err != nil {
 		return fmt.Errorf("webhook url rejected: %w", err)
 	}
 
@@ -102,56 +103,103 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 		body = []byte("{}")
 	}
 
-	doOnce := func() (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(body))
-		if err != nil {
-			return nil, fmt.Errorf("create webhook request: %w", err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Event-Type", delivery.EventType)
-		// Delivery is at least once: receivers drop repeats by this id, signed or not.
-		req.Header.Set("X-Strait-Delivery-Id", delivery.ID)
-
-		if cfg.Secret != "" {
-			timestamp := time.Now().UTC().Format(time.RFC3339)
-			if err := straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, delivery.ID, timestamp); err != nil {
-				return nil, fmt.Errorf("sign webhook request: %w", err)
-			}
-		}
-
-		resp, err := w.client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		// Only the status is read. Closing here releases the connection on
-		// every path, including the attempt that exhausts the retries.
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-		return resp, nil
+	// The error of the last attempt is the one to report, whatever ended the retries.
+	var last error
+	attempt := func(ctx context.Context) (tick.None, error) {
+		last = w.post(ctx, &cfg, delivery, body)
+		return tick.None{}, last
 	}
-
-	var resp *http.Response
-	var err error
-
-	if w.retryPolicy != nil {
-		//nolint:bodyclose // doOnce closes every response it returns
-		resp, err = failsafe.With[*http.Response](w.retryPolicy).
-			WithContext(ctx).
-			GetWithExecution(func(failsafe.Execution[*http.Response]) (*http.Response, error) {
-				return doOnce()
-			})
-	} else {
-		resp, err = doOnce() //nolint:bodyclose // doOnce closes every response it returns
+	if w.retryPolicy.Attempts >= 1 {
+		attempt = guard.Retry(w.retryPolicy, attempt)
 	}
+	if _, err := attempt(ctx); err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[*webhookStatusError](last); ok {
+		return last
+	}
+	return fmt.Errorf("send webhook notification: %s", sanitizeWebhookError(last))
+}
 
+// post sends body once. Any answer but a 2xx is a webhookStatusError.
+func (w *WebhookSender) post(ctx context.Context, cfg *webhookConfig, delivery *domain.NotificationDelivery, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("send webhook notification: %s", sanitizeWebhookError(err))
+		return fmt.Errorf("create webhook request: %w", err)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Event-Type", delivery.EventType)
+	// Delivery is at least once: receivers drop repeats by this id, signed or not.
+	req.Header.Set("X-Strait-Delivery-Id", delivery.ID)
+
+	if cfg.Secret != "" {
+		timestamp := time.Now().UTC().Format(time.RFC3339)
+		if err := straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, delivery.ID, timestamp); err != nil {
+			return fmt.Errorf("sign webhook request: %w", err)
+		}
 	}
 
+	resp, err := w.client.Do(req)
+	if err != nil {
+		return err
+	}
+	// Only the status and the headers are read. Closing here releases the connection on
+	// every path, including the attempt that exhausts the retries.
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &webhookStatusError{status: resp.StatusCode, retryAfter: retryAfter(resp.Header, time.Now())}
+	}
 	return nil
+}
+
+// webhookStatusError is the answer of a receiver that did not take the notification.
+type webhookStatusError struct {
+	status int
+	// retryAfter is the wait the receiver asked for, or zero.
+	retryAfter time.Duration
+}
+
+func (e *webhookStatusError) Error() string {
+	return fmt.Sprintf("webhook returned status %d", e.status)
+}
+
+// retryAfter reads a Retry-After header, in seconds or as a date. A value that is missing, malformed
+// or in the past is zero, and none is above webhookMaxRetryDelay: the delivery is leased and holds one
+// of the few slots of the worker while it waits.
+func retryAfter(header http.Header, now time.Time) time.Duration {
+	value := strings.TrimSpace(header.Get("Retry-After"))
+	var wait time.Duration
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		// Cut before the multiplication, which a huge number would overflow.
+		wait = time.Duration(min(seconds, int64(webhookMaxRetryDelay/time.Second))) * time.Second
+	} else if at, err := http.ParseTime(value); err == nil {
+		wait = at.Sub(now)
+	}
+	return min(max(wait, 0), webhookMaxRetryDelay)
+}
+
+// defaultWebhookRetry tries three times, after one and two seconds, or later if the receiver asks for
+// it.
+func defaultWebhookRetry() guard.RetryPolicy {
+	return guard.RetryPolicy{
+		Attempts: webhookAttempts,
+		Backoff:  tick.Backoff{Min: webhookRetryDelay, Max: webhookMaxRetryDelay},
+		Delay: func(attempt int, err error) time.Duration {
+			wait := min(webhookRetryDelay<<(attempt-1), webhookMaxRetryDelay)
+			if answer, ok := errors.AsType[*webhookStatusError](err); ok {
+				wait = max(wait, answer.retryAfter)
+			}
+			return wait
+		},
+		RetryIf: webhookWorthRetrying,
+	}
+}
+
+// webhookWorthRetrying is false for an answer that a repeat cannot change.
+func webhookWorthRetrying(err error) bool {
+	answer, ok := errors.AsType[*webhookStatusError](err)
+	return !ok || answer.status == http.StatusTooManyRequests || answer.status >= http.StatusInternalServerError
 }
 
 func sanitizeWebhookError(err error) string {

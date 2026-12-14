@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/failsafe-go/failsafe-go/retrypolicy"
+	"github.com/leonardomso/tick/guard"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -109,7 +109,7 @@ func TestEVT242_TimeoutIsRetriedOnTheThirtyOneTwentyFourEightyLadder(t *testing.
 				return true, nil
 			},
 		}
-		w := NewWorker(st, &http.Client{Timeout: 100 * time.Millisecond}, httputil.AllowPrivate(true), WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().WithMaxRetries(0).Build())) //nolint:bodyclose // failsafe's generic policy builder holds no response
+		w := NewWorker(st, &http.Client{Timeout: 100 * time.Millisecond}, httputil.AllowPrivate(true), WithWebhookRetryPolicy(guard.RetryPolicy{Attempts: 1}))
 		d := domain.NotificationDelivery{ID: "del-1", ChannelID: "ch-1", ProjectID: "proj-1", EventType: "run.failed", Payload: json.RawMessage(`{}`), Status: "pending", MaxAttempts: 3}
 
 		before := time.Now()

@@ -15,8 +15,9 @@ due rows, sends each through the `ChannelSender` of its channel type, and record
 - `ChannelSender.Send(ctx, channel, delivery) error`: one method, one adapter per channel type
   (`SlackSender`, `DiscordSender`, `EmailSender`, `WebhookSender`). `EmailClient` is the seam under
   the email sender; `ResendClient` is its adapter.
-- `WithWebhookRetryPolicy` and `WithAllowPrivateEndpoints` tune a `WebhookSender` built on its own; a
-  `Worker` takes its guard from the constructor.
+- `WithWebhookRetryPolicy` takes a `guard.RetryPolicy` of tick, and its zero value sends once.
+  `WithAllowPrivateEndpoints` tunes a `WebhookSender` built on its own; a `Worker` takes its guard from
+  the constructor.
 - A `Send` error is a failed attempt; the worker decides retry or dead letter.
 
 ## Hides
@@ -31,8 +32,8 @@ How rows are leased, the backoff schedule, payload shaping per channel, and the 
 
 ## Edges
 
-Imports `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil` and `store`. Imported by
-`cmd/strait` only.
+Imports `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `store` and `telemetry`. Imported
+by `cmd/strait` only.
 
 ## Data
 
@@ -68,6 +69,9 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
 - A claim ranks every delivery that is due, by channel. It takes about 10 ms with 10,000 due and 85 ms
   with 100,000.
 - A panic in one pass is recovered and logged; the loop continues.
+- One attempt of a webhook channel sends up to three times, after one and two seconds, for a transport
+  error, a 429 or a 5xx. `Retry-After` lengthens such a wait to four seconds at most, because the
+  delivery keeps its slot and its lease meanwhile.
 - Outbound requests use the SSRF-guarded client from `httputil`, and the Slack, Discord and webhook
   senders refuse redirects. Do not build a client of your own.
 - Never put a token or webhook URL in a log line.
