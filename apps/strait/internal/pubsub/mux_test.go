@@ -256,3 +256,11 @@ func TestEVT261_ClosingEndsSubscriptions(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestRingCapacityByChannelFamily(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, controlRingSize, ringCapacity("apikey:revoked:key-1"))
+	assert.Equal(t, controlRingSize, ringCapacity("worker:disconnect:proj-1:worker-1"))
+	assert.Equal(t, ringSize, ringCapacity("strait:cachebus:v1"))
+	assert.Equal(t, ringSize, ringCapacity("run:run-1"))
+}

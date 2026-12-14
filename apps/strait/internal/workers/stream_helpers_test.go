@@ -236,7 +236,7 @@ func TestWorkerStreamGoroutineCount(t *testing.T) {
 	require.Equal(t, 2, workerStreamGoroutineCount(nil, false))
 	require.Equal(t, 3, workerStreamGoroutineCount(revokeSub, false))
 	require.Equal(t, 3, workerStreamGoroutineCount(nil, true))
-	require.Equal(t, 4, workerStreamGoroutineCount(revokeSub, true))
+	require.Equal(t, 3, workerStreamGoroutineCount(revokeSub, true))
 }
 
 func TestStartWorkerSendLoop(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"net"
 	"path"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,8 +34,14 @@ var (
 )
 
 const (
-	// ringSize is how many unread messages one subscriber holds.
+	// ringSize is how many unread messages one subscriber holds on a data
+	// channel.
 	ringSize = 256
+	// controlRingSize is the unread bound of the per-worker control channels:
+	// key revocation and expiry signals and worker disconnects. They are
+	// idempotent and few, and a gateway keeps three of them per worker stream,
+	// so a smaller ring saves more than ten kilobytes per idle stream.
+	controlRingSize = 16
 
 	defaultHealthInterval = 2 * time.Second
 	subscribeTimeout      = 2 * time.Second
@@ -378,11 +385,13 @@ func (c *patternConn) closeRings() {
 
 func (c *patternConn) route(ctx context.Context, channel string, data []byte) {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
+	dropped := 0
 	for r := range c.rings[channel] {
-		if dropped := r.push(data); dropped > 0 {
-			recordDropped(ctx, c.name, dropped)
-		}
+		dropped += r.push(data)
+	}
+	c.mu.RUnlock()
+	if dropped > 0 {
+		recordDropped(ctx, c.name, dropped)
 	}
 }
 
@@ -402,10 +411,19 @@ type ring struct {
 func newRing(channel string) *ring {
 	return &ring{
 		channel:     channel,
-		ch:          make(chan []byte, ringSize),
+		ch:          make(chan []byte, ringCapacity(channel)),
 		reconnected: make(chan struct{}, 1),
 		overflowed:  make(chan struct{}, 1),
 	}
+}
+
+// ringCapacity is the unread bound of a channel: small for the worker control
+// channels (apikey:* and worker:disconnect*), full size for data and cachebus.
+func ringCapacity(channel string) int {
+	if strings.HasPrefix(channel, "apikey:") || strings.HasPrefix(channel, "worker:disconnect") {
+		return controlRingSize
+	}
+	return ringSize
 }
 
 // push queues data, dropping the oldest messages when full, and returns how
