@@ -72,26 +72,87 @@ func (sh SecretShape) mayMatchBytes(b []byte) bool {
 // any ASCII case. The letters of the literals used here have no other Unicode
 // case form, so this finds what a case-insensitive pattern finds.
 func containsFold(s, lower string) bool {
-	for i := 0; i+len(lower) <= len(s); i++ {
-		if equalFoldAt(s[i:i+len(lower)], lower) {
+	if len(lower) == 0 {
+		return true
+	}
+	for start := 0; start+len(lower) <= len(s); {
+		i := indexFoldByteString(s[start:], lower[0])
+		if i < 0 {
+			return false
+		}
+		pos := start + i
+		if equalFoldStringAt(s, pos, lower) {
 			return true
 		}
+		start = pos + 1
 	}
 	return false
 }
 
 func containsFoldBytes(b []byte, lower string) bool {
-	for i := 0; i+len(lower) <= len(b); i++ {
-		if equalFoldAt(string(b[i:i+len(lower)]), lower) {
+	if len(lower) == 0 {
+		return true
+	}
+	for start := 0; start+len(lower) <= len(b); {
+		i := indexFoldByte(b[start:], lower[0])
+		if i < 0 {
+			return false
+		}
+		pos := start + i
+		if equalFoldBytesAt(b, pos, lower) {
 			return true
 		}
+		start = pos + 1
 	}
 	return false
 }
 
-func equalFoldAt(window, lower string) bool {
+func indexFoldByteString(s string, lower byte) int {
+	if lower >= 'a' && lower <= 'z' {
+		lo := strings.IndexByte(s, lower)
+		hi := strings.IndexByte(s, lower-('a'-'A'))
+		if lo < 0 {
+			return hi
+		}
+		if hi < 0 || lo < hi {
+			return lo
+		}
+		return hi
+	}
+	return strings.IndexByte(s, lower)
+}
+
+func indexFoldByte(b []byte, lower byte) int {
+	if lower >= 'a' && lower <= 'z' {
+		lo := bytes.IndexByte(b, lower)
+		hi := bytes.IndexByte(b, lower-('a'-'A'))
+		if lo < 0 {
+			return hi
+		}
+		if hi < 0 || lo < hi {
+			return lo
+		}
+		return hi
+	}
+	return bytes.IndexByte(b, lower)
+}
+
+func equalFoldStringAt(s string, pos int, lower string) bool {
 	for i := range len(lower) {
-		c := window[i]
+		c := s[pos+i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func equalFoldBytesAt(b []byte, pos int, lower string) bool {
+	for i := range len(lower) {
+		c := b[pos+i]
 		if 'A' <= c && c <= 'Z' {
 			c += 'a' - 'A'
 		}
