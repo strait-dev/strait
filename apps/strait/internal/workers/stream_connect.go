@@ -217,6 +217,9 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	}()
 
 	handlerGate := &streamHandlerGate{}
+	// After a panic, a result read once the loops are released would have no goroutine to store
+	// it and would keep its slot for good. So the gate closes first on every path.
+	defer handlerGate.closeAndWait()
 	firstErr := s.runWorkerStreamLoops(workerStreamLoopConfig{
 		loops:                       loops,
 		handlerGate:                 handlerGate,
