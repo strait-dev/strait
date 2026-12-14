@@ -8,7 +8,7 @@ Short definitions for the terms used throughout these docs. Each links to the pa
 
 **API key.** A long-lived credential scoped to a project, used to authenticate API and SDK calls. See [Authentication](/guides/authentication).
 
-**Compensation (saga).** A step that undoes the effect of an earlier step when a later step fails, so a partially completed pipeline can roll back cleanly. See [Compensating Transactions](/concepts/compensating-transactions).
+**Compensation (saga).** A job that undoes the effect of a pipeline step when the run fails or is canceled. The API calls it the undo of the run. See [Compensating Transactions](/concepts/compensating-transactions).
 
 **Dead letter (`dead_letter`).** The terminal state a run reaches after it exhausts its retries. Dead-lettered runs are kept so you can inspect and replay them rather than losing the work. See [Retry Strategies](/concepts/retry-strategies) and [Handle Failed Runs](/guides/handle-failed-runs).
 

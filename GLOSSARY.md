@@ -113,10 +113,11 @@ _In code today_: run status `dead_letter`, whose replay creates a new linked run
 `pipeline_dead_letters` table, whose replay tries the event again.
 
 **Undo**:
-The steps a pipeline runs to reverse steps that already finished, after a later step fails.
+The jobs a pipeline run starts after it failed, timed out or was canceled, to reverse the work of its
+steps. The run keeps its status.
 _Avoid_: Compensation, saga, rollback
-_In code today_: named compensation (`domain.CompensationRun`, `internal/pipelines`
-compensation files).
+_In code today_: `undo_state` on the pipeline run and `internal/pipelines/undo.go`. One undo step is
+still a `domain.CompensationRun`, and the API fields and routes still say compensation.
 
 **Approval**:
 A person's yes or no on one pipeline step that waits for it. The step stays open until an

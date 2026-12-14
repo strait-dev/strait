@@ -598,11 +598,11 @@ groups:
           owner: platform
           severity: page
         annotations:
-          summary: Pipeline compensation failed to start
+          summary: Undo of a pipeline run ended as failed
           description: |
-            At least one manual compensation attempt failed while loading
-            pipeline state, building the plan, or transitioning the run.
-            Operators should inspect the failed run before retrying.
+            At least one undo job of a pipeline run failed all its attempts,
+            so the work of its step is still there. Read the undo steps of
+            the run (compensation-plan) and reverse that work by hand.
 
       - alert: StraitPipelineDeadLetter
         expr: sum by (kind) (increase(strait_pipeline_dead_letters_total[15m])) > 0

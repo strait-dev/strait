@@ -150,7 +150,8 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
   receiver may hash the bytes. A new field goes in its place.
 - **A subscription gets one delivery per state change.** A `dead_letter` run is sent as `run.failed`
   and an `expired` one as `run.canceled`. A final pipeline state is sent as `pipeline.completed` or
-  `pipeline.failed`, so a run that fails and is then compensated is sent twice.
+  `pipeline.failed`, once per run. The end of an undo is an event of its own (`undo.completed`,
+  `undo.failed`), from the topic `pipeline_run.undo_changed`.
 - **`last_error` holds the sink and the kind of failure only**; an error's text can repeat a payload,
   a secret, or a URL with credentials.
 - **Redis is best effort**, except the barrier of a cache event for a permission or an API key

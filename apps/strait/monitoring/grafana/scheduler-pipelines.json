@@ -2,7 +2,7 @@
   "dashboard": {
     "uid": "strait-scheduler-pipelines",
     "title": "Strait - Scheduler & Pipelines",
-    "description": "Scheduler loop health, cron drift, pipeline progression, durable waits, compensation, and stalled pipelines.",
+    "description": "Scheduler loop health, cron drift, pipeline progression, durable waits, undo, and stalled pipelines.",
     "tags": ["strait", "scheduler", "pipeline"],
     "schemaVersion": 39,
     "version": 1,
@@ -191,7 +191,7 @@
         }
       },
       {
-        "title": "Pipeline waits and compensation",
+        "title": "Pipeline waits and undo",
         "type": "timeseries",
         "gridPos": {
           "h": 8,
@@ -221,7 +221,7 @@
           {
             "refId": "C",
             "expr": "sum by (outcome) (rate(strait_pipeline_compensation_runs_total[$interval]))",
-            "legendFormat": "compensation {{outcome}}",
+            "legendFormat": "undo {{outcome}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

@@ -196,8 +196,8 @@ Every error response follows the same shape:
 
 ### Recovery and Governance
 
-- `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry`: Reset one terminal step to `pending` and resume progression.
-- `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree`: Reset the selected step and descendants, then resume progression.
+- `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry`: Make a new run from a finished one that runs the step again, with every step that did not complete.
+- `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree`: Make a new run from a finished one that runs the step and everything after it again.
 - `GET /v1/pipeline-policies/{projectID}` / `PUT /v1/pipeline-policies/{projectID}`: Read and update project-level pipeline policy.
 
 ### Bulk Operations
@@ -226,7 +226,7 @@ curl -X GET "$STRAIT_BASE_URL/v1/pipeline-runs/wr_abc123/explain?step_ref=deploy
 ```
 
 ```bash
-# Replay a failed branch from step 'deploy'
+# Make a new run that runs step 'deploy' and everything after it again
 curl -X POST "$STRAIT_BASE_URL/v1/pipeline-runs/wr_abc123/steps/deploy/replay-subtree" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```

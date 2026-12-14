@@ -12,7 +12,7 @@ Dashboards:
 - `api-ingress.json` - HTTP ingress latency, request rate by status, inflight load, and error volume
 - `queue-health.json` - queue depth, lag, claim latency, lost runs, backpressure, and DLQ age
 - `worker-execution.json` - worker pool, dispatch, retry, payload, response, and gRPC worker-plane health
-- `scheduler-pipelines.json` - scheduler loops, cron drift, pipeline progress, durable waits, and compensation
+- `scheduler-pipelines.json` - scheduler loops, cron drift, pipeline progress, durable waits, and undo
 - `triggers-webhooks.json` - event triggers, webhook delivery health, retry pressure, and breaker state
 - `data-plane.json` - Postgres, replication, ClickHouse exporter, Redis pub/sub, notifications, and log drains
 - `cache-coherence.json` - cache hit/miss mix, fail-open rate, cachebus lag, and CAS rejects

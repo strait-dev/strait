@@ -134,7 +134,7 @@ itself; check there first.
 | `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
 | `workers/` | The gRPC worker plane: the streams of connected customer workers, the runs sent to them and their results |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
-| `pipelines/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
+| `pipelines/` | Pipeline engine: step progression, conditions, undo, durable waits |
 | `queue/` | PgQue enqueue and claim, backpressure, the executors' listener |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |

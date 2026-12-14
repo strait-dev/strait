@@ -137,9 +137,8 @@ By default, a failed step fails the pipeline. You can change this per step with 
 | `fail_pipeline` | Stop the pipeline and mark it failed. |
 | `skip_dependents` | Skip steps that depend on the failed step. |
 | `continue` | Continue as if the step succeeded. |
-| `compensate` | Run configured compensation steps. |
 
-Use [Compensating Transactions](/concepts/compensating-transactions) when your pipeline performs side effects that may need to be undone.
+Use [undo jobs](/concepts/compensating-transactions) when your pipeline performs side effects that may need to be undone. A canceled run is undone by itself, and a failed one too when the pipeline has `undo_on_failure: true`.
 
 ## Approvals and Event Waits
 
@@ -162,18 +161,18 @@ A pipeline run has one of these statuses. The `status` field on the run and the 
 
 | Status | Meaning |
 |---|---|
-| `pending` | The run exists and has not started. |
-| `running` | Steps are executing. |
+| `running` | Steps are executing. A retry that waits for the undo of the run it retries is `running` with no `started_at`. |
 | `paused` | The run is paused. It can return to `running`, or end as `completed`, `failed`, `timed_out`, or `canceled`. |
 | `completed` | Every step finished. |
 | `failed` | The run ended because a step failed. |
 | `timed_out` | The run did not finish in time. |
 | `canceled` | The run was canceled. |
-| `compensating` | A `failed` or `timed_out` run is running its compensation steps. |
-| `compensated` | The compensation steps finished. |
-| `compensation_failed` | A compensation step failed. |
 
-`completed`, `failed`, `timed_out`, `canceled`, `compensated`, and `compensation_failed` are final. A `failed` or `timed_out` run can still move on to `compensating`.
+`completed`, `failed`, `timed_out`, and `canceled` are final: the run never changes its status again. A retry or a replay makes a new run whose `retry_of_run_id` names the old one.
+
+A `failed` run has a `failure_reason`: `job_error` when a step failed, and `system_error` when Strait ended the run, for example because it made no progress. When the steps of a run are undone, `undo_state` says how far that is. See [Compensating Transactions](/concepts/compensating-transactions#undo-states).
+
+A job run of a step ends no later than its pipeline run: it gets the earlier of its own run timeout and the timeout of the pipeline run.
 
 Canceling a run, its timeout, and the `fail_pipeline` stalled-run action all cancel its open steps, job runs, and event waits. The sub-pipeline runs it started are canceled with it, as are the runs those started. When the run is a sub-pipeline, the step waiting for it fails and that step's failure policy applies.
 
@@ -187,7 +186,7 @@ See [Versioning](/concepts/versioning) for details.
 
 ## Inspect and Recover
 
-Pipeline runs expose APIs to inspect the graph, retry a step, or replay a branch.
+Pipeline runs expose APIs to inspect the graph, retry a run, or replay a branch. A retry and a replay answer `201` with a new run. The old run does not change.
 
 Common operations:
 
@@ -196,8 +195,8 @@ Common operations:
 | View graph | `GET /v1/pipeline-runs/{pipelineRunID}/graph` | You need to see which steps ran, failed, or are waiting. |
 | Explain a run | `GET /v1/pipeline-runs/{pipelineRunID}/explain` | You need to understand why a step did or did not run. |
 | Retry a run | `POST /v1/pipeline-runs/{pipelineRunID}/retry` | A finished run should run again. The new run keeps the steps that completed and runs the others; when every step had completed, it ends `completed` at once. |
-| Retry a step | `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry` | One step failed because of a transient issue. |
-| Replay a subtree | `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree` | A step and its downstream work should run again. |
+| Retry a step | `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry` | A finished run should run again with this step, even when the step had completed. The new run keeps the other steps that completed. Refused when a completed step used the result of this one. |
+| Replay a subtree | `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree` | A step of a finished run and everything after it should run again. The new run keeps the other steps that completed. |
 
 For request and response schemas, use the API reference.
 

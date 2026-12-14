@@ -11,7 +11,7 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   metadata under the run's own and a start deadline (`StartDeadline`: the caller's TTL, the job's,
   `DEFAULT_RUN_TTL_SECS`, then the attempt timeout plus a minute). Trigger, bulk trigger, event
   dispatch, replay, batch flush in the API and `Chain` set it. A spawned or continued run and a
-  manual compensation run do not, so they never expire in the queue.
+  run of an undo job do not, so they never expire in the queue.
 - `Triggerer.Trigger(ctx, TriggerRequest)` creates the run or returns the one that already holds its
   idempotency key (`TriggerResult.Existing`). `TriggerRequest.Run.Status` decides the path: `waiting` is stored
   without the queue, anything else is enqueued.

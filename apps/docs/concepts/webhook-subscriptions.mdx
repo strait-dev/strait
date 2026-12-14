@@ -72,7 +72,9 @@ A `secret` field in the request body is ignored. Server-side generation guarante
 | `run.canceled` | A job run is canceled or expires before it starts. |
 | `run.dead_letter` | A job run moves to the dead letter queue. |
 | `pipeline.completed` | A pipeline finishes successfully. |
-| `pipeline.failed` | A pipeline ends `failed`, `timed_out`, `canceled`, `compensated`, or `compensation_failed`. |
+| `pipeline.failed` | A pipeline ends `failed`, `timed_out`, or `canceled`. |
+| `undo.completed` | The [undo](/concepts/compensating-transactions) of a pipeline run ends and every undo job completed. |
+| `undo.failed` | The undo of a pipeline run ends and at least one undo job failed. |
 | `slo.budget_warning` | A job's success rate [objective](/concepts/slos) has under 20% of its error budget left. |
 | `approval.requested` | An [approval](/concepts/approvals) starts to wait for an answer. |
 | `approval.escalated` | An approval reached the people of its escalation list, who may now answer it too. |
@@ -85,7 +87,7 @@ A subscription must name at least one of these types. Any other value is rejecte
 
 A subscription gets one delivery per state change. A `dead_letter` run is sent as `run.failed` when the subscription names `run.failed`, and as `run.dead_letter` otherwise. In the same way, an `expired` run is sent as `run.canceled` or `run.expired`.
 
-A pipeline delivery carries the change of state. A pipeline that fails and is then compensated is sent twice: once when it fails and once when compensation ends.
+A pipeline delivery carries the change of state. A pipeline run ends once, so it is sent once.
 
 ```json
 {
@@ -94,9 +96,30 @@ A pipeline delivery carries the change of state. A pipeline that fails and is th
   "pipeline_id": "019b2f6e-9a2b-7c4d-8e5f-1a2b3c4d5e6f",
   "pipeline_run_id": "019b2f6e-ab3c-7d5e-9f60-2b3c4d5e6f70",
   "from": "running",
-  "to": "completed",
+  "to": "failed",
   "reason": "",
+  "failure_reason": "job_error",
+  "undo_state": "running",
   "timestamp": "2026-03-15T10:00:00Z"
+}
+```
+
+`failure_reason` and `undo_state` are left out when they are empty.
+
+The undo of a run is sent when it ends, with the type `pipeline_undo_change`. The status of the run did not change, so `from` is empty and `to` is the status the run ended with:
+
+```json
+{
+  "type": "pipeline_undo_change",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+  "pipeline_id": "019b2f6e-9a2b-7c4d-8e5f-1a2b3c4d5e6f",
+  "pipeline_run_id": "019b2f6e-ab3c-7d5e-9f60-2b3c4d5e6f70",
+  "from": "",
+  "to": "failed",
+  "reason": "",
+  "failure_reason": "job_error",
+  "undo_state": "done",
+  "timestamp": "2026-03-15T10:02:00Z"
 }
 ```
 

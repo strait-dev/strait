@@ -8,32 +8,42 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
 
 ## Interface
 
-- `PipelineEngine` starts pipeline runs (`TriggerPipeline`, `TriggerSubPipeline`, `RetryPipelineRun`), and
-  each of them refuses with `ErrProjectNotRunnable` a project that does not exist, was deleted or is
+- `PipelineEngine` starts pipeline runs (`TriggerPipeline`, `TriggerSubPipeline`, `RetryPipelineRun`,
+  `RetryPipelineStep`, `ReplayPipelineSteps`), and each of them refuses with `ErrProjectNotRunnable` a project that does not exist, was deleted or is
   suspended.
 - `StepCallback` advances them. `OnJobRunTerminal`, `OnEventReceived`, `OnStepCompleted` and `OnStepFailed`
   report that something ended; `ApproveStep`, `SkipStep`, `ForceCompleteStep` and `ResumePipelineRun` are a
   person's decisions, and the first three return a `StepRefusedError` for what the step or its approval does
-  not allow, so that any other error is a failure; `ReopenSteps` is the retry and replay routes (it takes a failed or timed out run back
-  to running and the named job steps to pending, and refuses with `domain.ErrReopenRefused` a run that
-  completed, was canceled or compensated, a wait step, a running step, a step with an unfinished dependency
-  and a step whose dependents already ran); `ReconcilePipelineRun` repairs a run that stopped moving.
+  not allow, so that any other error is a failure; `UndoPipelineRun` starts the undo of a run on request;
+  `ReconcilePipelineRun` repairs a run that stopped moving.
   `ReceiveEvents` resumes the waits of many steps for one event send.
 - The step graph (`dag.go`) is the one reader of `depends_on` order: `ValidateDAG` checks a definition,
   `Acyclic` reports that every step can become ready, `PlanOrder` lists the refs as the engine starts them one
   at a time (smallest ready ref first), `DependencyOrder` orders positions and ignores unknown dependencies,
-  and `Roots` and `Adjacency` describe the shape. Compensation does not use `PlanOrder`: it runs the
+  and `Roots` and `Adjacency` describe the shape. The undo does not use `PlanOrder`: it runs the
   definition's own order backwards when every dependency is listed first, and a breadth-first order otherwise.
 - A step starts the same way whether a trigger, a retry, a resume or a finished dependency makes it ready:
   by ref, held back by the run's parallel limit, its concurrency key and its resource class, and skipped by
   a false condition. A child run that ends while the transition is still starting its parent's steps ends
   after them. A retry that has no step left to run, because every step of the original completed, ends
   completed in the transaction that creates it.
+- **A final run never moves.** A retry of a run, a retry of a step and a replay make a new run that names the
+  old one in `retry_of_run_id` and takes over the results of the completed steps (`engine_retry.go`).
+  `domain.ErrRetryRefused` is the refusal.
+- **The undo** (`undo.go`, model `specs/undo`) is `undo_state` beside the status of a final run. Every end of a
+  run calls `beginUndoAtEnd`: a canceled run is undone, a failed or timed out one when its pipeline has
+  `undo_on_failure`. The `undo` timer of the run makes every move, one transaction each: it waits until no
+  worker has a step, saves the plan (`compensation_runs`), starts the jobs of the steps whose dependents are
+  undone, and records their ends. The end of a job only brings the timer forward, so a lost wake costs at most
+  `undoWatch`. A run that is being undone still counts as open for retention and project deletion.
+- **A retry during an undo is held**: it is stored as running with `waits_for_undo_of` and no `started_at`, and
+  the transaction that ends the undo starts it. It runs every step with an undo job again, with all that
+  follow them, because the undo may take their work back.
 - `EndRuns` ends pipeline runs from outside their steps (a cancel, a recovery policy) as a
   `domain.PipelineRunEnd` says, and the timer of a run timeout ends one the same way (`end_run.go`): the run
   takes the status, its open steps, job runs and event waits are canceled, the child runs below it are
   canceled the same way, and the pipeline run waiting for it as a step hears of it, all in one transaction.
-  A child run that is compensating is left alone.
+  A child run that already ended is left alone; the undo of the parent starts its undo.
 - `CancelJobRuns` and `CancelJobRunsByFilter` cancel many job runs for the bulk cancel routes and move the
   pipeline steps they executed in the same transaction (`job_cancel.go`). Dependents of the canceled runs'
   jobs are released after the commit. A step that cannot move does not hold the cancel back: the cancel runs
