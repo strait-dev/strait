@@ -23,6 +23,7 @@ import {
   VerifyOrganizationDeletionSchema,
 } from "@/lib/schema";
 import { authMiddleware } from "@/middlewares/auth";
+import { requireOrgOwner } from "@/middlewares/require-access";
 
 type ProjectRow = {
   id: string;
@@ -196,6 +197,7 @@ export const requestOrganizationDeletionServerFn = createServerFn({
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const cooldownKey = deletionCooldownKey(organizationId, context.user.id);
     const lastRequestTime = await kvGet(cooldownKey);
@@ -274,6 +276,7 @@ export const verifyOrganizationDeletionServerFn = createServerFn({
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
+    await requireOrgOwner(context.user.id, data.organizationId);
     const key = deletionCodeKey(data.organizationId, context.user.id);
     const storedCode = await kvGetDelete(key);
 
@@ -316,6 +319,7 @@ export const deleteOrganizationWithTokenServerFn = createServerFn({
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId, verificationToken, nextOrganizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const tokenKey = deletionTokenKey(
       organizationId,
@@ -412,6 +416,7 @@ export const resendOrganizationDeletionCodeServerFn = createServerFn({
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const cooldownKey = deletionCooldownKey(organizationId, context.user.id);
     const lastRequestTime = await kvGet(cooldownKey);
@@ -487,6 +492,7 @@ export const deleteLastOrganizationWithTokenServerFn = createServerFn({
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId, verificationToken } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const tokenKey = deletionTokenKey(
       organizationId,

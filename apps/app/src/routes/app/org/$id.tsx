@@ -47,7 +47,10 @@ function RouteComponent() {
   const { data: organization } = useQuery(
     organizationQueryOptions(organizationId)
   );
-  const { isAdmin } = useOrganizationRole(organizationId, session.user.id);
+  const { isAdmin, isOwner } = useOrganizationRole(
+    organizationId,
+    session.user.id
+  );
 
   return (
     <Shell>
@@ -86,7 +89,7 @@ function RouteComponent() {
               canEdit={isAdmin}
               organizationId={organizationId}
             />
-            {isAdmin && organization && (
+            {isOwner && organization && (
               <DeleteOrganization
                 organizationId={organizationId}
                 organizationName={organization.name}
