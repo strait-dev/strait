@@ -9,9 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/pool"
-
 	"strait/internal/api"
 	"strait/internal/config"
 )
@@ -25,7 +22,7 @@ type opsServer struct {
 	handler  *api.OpsHandler
 	server   *http.Server
 	listener net.Listener
-	serving  conc.WaitGroup
+	serving  *loopGroup
 }
 
 // startOps opens the ops listener of an engine or a gateway. It stops after every
@@ -49,7 +46,7 @@ func startOps(p *process) error {
 
 // startOpsServer binds addr before it returns, so a port that is taken refuses
 // the start. Readiness is refused from the moment g's context ends.
-func startOpsServer(g *pool.ContextPool, addr string, handler *api.OpsHandler) (*opsServer, error) {
+func startOpsServer(g *serviceGroup, addr string, handler *api.OpsHandler) (*opsServer, error) {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		handler.Close()
@@ -58,6 +55,7 @@ func startOpsServer(g *pool.ContextPool, addr string, handler *api.OpsHandler) (
 	ops := &opsServer{
 		handler:  handler,
 		listener: listener,
+		serving:  newLoopGroup(g.outliving()),
 		server: &http.Server{
 			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
@@ -69,12 +67,12 @@ func startOpsServer(g *pool.ContextPool, addr string, handler *api.OpsHandler) (
 	slog.Info("ops server listening", "addr", listener.Addr().String())
 
 	failed := make(chan error, 1)
-	ops.serving.Go(func() {
+	ops.serving.Go("ops listener", func(context.Context) {
 		if err := ops.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			failed <- fmt.Errorf("ops server: %w", err)
 		}
 	})
-	g.Go(func(ctx context.Context) error {
+	g.Go("ops readiness", func(ctx context.Context) error {
 		select {
 		case err := <-failed:
 			return err
@@ -93,6 +91,6 @@ func (o *opsServer) close() {
 	if err := o.server.Shutdown(ctx); err != nil {
 		slog.Warn("ops server did not stop cleanly", "error", err)
 	}
-	o.serving.Wait()
+	o.serving.stop()
 	o.handler.Close()
 }

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc/pool"
 
 	"strait/internal/api"
 	"strait/internal/config"
@@ -58,11 +57,11 @@ func newUsageRuntime(cfg *config.Config, db usage.DBTX, rdb redis.Cmdable) (*usa
 
 // startUsageReconcile repairs the count cache for the projects that have their own limits
 // until ctx ends. Projects that only use the instance default are repaired by the cache TTL.
-func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
+func startUsageReconcile(g *serviceGroup, rt *usageRuntime) {
 	if rt == nil || len(rt.projects) == 0 {
 		return
 	}
-	goPlatform(g, usageWork, func(ctx context.Context) error {
+	goPlatform(g, "usage reconcile", usageWork, func(ctx context.Context) error {
 		ticker := time.NewTicker(usageReconcileInterval)
 		defer ticker.Stop()
 		for {
@@ -79,11 +78,11 @@ func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
 }
 
 // startUsageLeases runs this node's usage leases until ctx ends, then gives them back.
-func startUsageLeases(g *pool.ContextPool, rt *usageRuntime) {
+func startUsageLeases(g *serviceGroup, rt *usageRuntime) {
 	if rt == nil {
 		return
 	}
-	goPlatform(g, usageWork, func(ctx context.Context) error {
+	goPlatform(g, "usage leases", usageWork, func(ctx context.Context) error {
 		if err := rt.svc.RunLeases(ctx); err != nil {
 			slog.Warn("usage leases were not all returned; they expire on their own", "error", err)
 		}
@@ -96,11 +95,11 @@ const budgetReleaseInterval = 15 * time.Second
 
 // startBudgetRelease queues runs that cost budgets hold once the budgets have room, until
 // ctx ends. Several nodes may run it at once.
-func startBudgetRelease(g *pool.ContextPool, budgets *usage.Budgets) {
+func startBudgetRelease(g *serviceGroup, budgets *usage.Budgets) {
 	if budgets == nil {
 		return
 	}
-	goPlatform(g, usageWork, func(ctx context.Context) error {
+	goPlatform(g, "budget release", usageWork, func(ctx context.Context) error {
 		return everyInterval(ctx, budgetReleaseInterval, func() {
 			released, err := budgets.ReleaseHeld(ctx)
 			if err != nil && ctx.Err() == nil {
@@ -115,8 +114,8 @@ func startBudgetRelease(g *pool.ContextPool, budgets *usage.Budgets) {
 
 // startGatewayLimits keeps the limits of the projects this gateway serves current, until ctx
 // ends.
-func startGatewayLimits(g *pool.ContextPool, limits *usage.GatewayLimits) {
-	goPlatform(g, usageWork, func(ctx context.Context) error {
+func startGatewayLimits(g *serviceGroup, limits *usage.GatewayLimits) {
+	goPlatform(g, "gateway limits", usageWork, func(ctx context.Context) error {
 		return everyInterval(ctx, usage.GatewayLimitsRefreshInterval, func() {
 			telemetry.RunRecovered("gateway limits refresh", func() { limits.Refresh(ctx) })
 		})
@@ -128,11 +127,11 @@ const runCostSweepInterval = 30 * time.Second
 
 // startRunCostSweep records the cost of runs that finished while the process that moved them
 // died before it wrote the cost, until ctx ends. Several nodes may run it at once.
-func startRunCostSweep(g *pool.ContextPool, recorder *usage.RunCostRecorder) {
+func startRunCostSweep(g *serviceGroup, recorder *usage.RunCostRecorder) {
 	if recorder == nil {
 		return
 	}
-	g.Go(func(ctx context.Context) error {
+	g.Go("run cost sweep", func(ctx context.Context) error {
 		return everyInterval(ctx, runCostSweepInterval, func() {
 			recorded, err := recorder.SweepOwed(ctx)
 			if err != nil && ctx.Err() == nil {

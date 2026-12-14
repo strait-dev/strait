@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	concpool "github.com/sourcegraph/conc/pool"
 
 	"strait/internal/api"
 	"strait/internal/config"
@@ -130,8 +129,8 @@ func (p *databasePools) requestPoolStats() (apiStats, triggerStats, analyticsSta
 
 // goPlatform runs a background service on g with a context that spans projects
 // for reason. Request serving never starts from one of these contexts.
-func goPlatform(g *concpool.ContextPool, reason store.PlatformReason, service func(context.Context) error) {
-	g.Go(func(ctx context.Context) error {
+func goPlatform(g *serviceGroup, name string, reason store.PlatformReason, service func(context.Context) error) {
+	g.Go(name, func(ctx context.Context) error {
 		return service(store.PlatformContext(ctx, reason))
 	})
 }

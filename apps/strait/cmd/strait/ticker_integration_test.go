@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -40,11 +39,16 @@ func startTickingEngine(t *testing.T, databaseURL string, tick time.Duration) *t
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	group := pool.New().WithContext(ctx)
-	startQueueTicker(group, paths.dispatch.queue, paths.background.queries)
+	running := tasks.New(t)
+	running.Go(func() {
+		assert.NoError(t, runServices(ctx, func(g *serviceGroup) error {
+			startQueueTicker(g, paths.dispatch.queue, paths.background.queries)
+			return nil
+		}))
+	})
 	e := &tickingEngine{paths: paths, stop: func() {
 		cancel()
-		assert.NoError(t, group.Wait())
+		running.Wait()
 	}}
 	t.Cleanup(e.stop)
 	return e

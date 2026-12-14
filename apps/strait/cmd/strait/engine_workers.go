@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 
 	"strait/internal/config"
 	"strait/internal/queue"
@@ -22,7 +21,7 @@ import (
 // gateway, and in a process that has streams of its own to its workers first. An executor is the only
 // owner of the runs it claims: a gateway claims none. Call stop once the executor has drained.
 func applyWorkersToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRuntimeDeps) (stop func()) {
-	sender, live, stop := startEngineSender(deps.config, deps.dispatch.queries, deps.dispatch.pool)
+	sender, live, stop := startEngineSender(deps.group.outliving(), deps.config, deps.dispatch.queries, deps.dispatch.pool)
 	if plane := deps.workerPlane; plane != nil {
 		every := workers.NewLocalFirst(plane.Registry(), plane.WorkerDispatcher(deps.config.JWTSigningKey), live, sender)
 		execCfg.QueueSnapshotter, execCfg.WorkerDispatcher = every, every
@@ -36,7 +35,7 @@ func applyWorkersToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRun
 // wakes it when a task is closed, the sender of its own wakes, and the watch over its tasks. They
 // outlive the shutdown signal, because the drain of the executor still waits for tasks, and end
 // with stop.
-func startEngineSender(cfg *config.Config, queries *store.Queries, db wake.Execer) (sender *workers.Sender, live *workers.LiveWorkers, stop func()) {
+func startEngineSender(ctx context.Context, cfg *config.Config, queries *store.Queries, db wake.Execer) (sender *workers.Sender, live *workers.LiveWorkers, stop func()) {
 	// New in every process, so the tasks of an earlier one are never taken for this one's.
 	engineID := uuid.Must(uuid.NewV7()).String()
 	answers := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(workers.EngineChannel(engineID))
@@ -44,15 +43,11 @@ func startEngineSender(cfg *config.Config, queries *store.Queries, db wake.Exece
 	live = workers.NewLiveWorkers(queries, engineID)
 	sender = workers.NewSender(queries, live, engineID, answers.Wake(), gateways.Wake)
 
-	ctx, cancel := context.WithCancel(store.PlatformContext(context.Background(), store.PlatformExecutor))
-	var loops conc.WaitGroup
-	loops.Go(func() { answers.Run(ctx) })
-	loops.Go(func() { gateways.Run(ctx, db) })
-	loops.Go(func() { sender.Run(ctx) })
-	return sender, live, func() {
-		cancel()
-		loops.Wait()
-	}
+	loops := newLoopGroup(store.PlatformContext(ctx, store.PlatformExecutor))
+	loops.Go("task answer wakes", answers.Run)
+	loops.Go("gateway wake sender", func(ctx context.Context) { gateways.Run(ctx, db) })
+	loops.Go("sent task watch", sender.Run)
+	return sender, live, loops.stop
 }
 
 // lateResultFinalizer is the executor of this process once it has one. The scheduler is built from

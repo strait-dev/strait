@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -411,7 +410,7 @@ func sessionURL(cfg *config.Config) string {
 
 func startOutboxRelay(deps workerRuntimeDeps) {
 	deps.auditDrain = buildAuditSIEMDrain(deps.config, deps.metrics)
-	goPlatform(deps.group, store.PlatformRelay, func(ctx context.Context) error {
+	goPlatform(deps.group, "outbox relay", store.PlatformRelay, func(ctx context.Context) error {
 		// The drain outlives the relay's context: it is flushed once the relay
 		// has stopped feeding it.
 		deps.auditDrain.Start(context.WithoutCancel(ctx))
@@ -433,8 +432,8 @@ func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
 
 // startJobDependentsListener drops the cached dependents of a job when another
 // process changes them.
-func startJobDependentsListener(g *pool.ContextPool, cfg *config.Config, dependents *workflow.StepCallback) {
-	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
+func startJobDependentsListener(g *serviceGroup, cfg *config.Config, dependents *workflow.StepCallback) {
+	goPlatform(g, "job dependents listener", store.PlatformWorkflow, func(ctx context.Context) error {
 		dependents.ListenForJobDependencies(ctx, sessionURL(cfg))
 		return nil
 	})
@@ -472,24 +471,24 @@ func newEventNotifier(p *process) *webhook.DeliveryWorker {
 	return webhook.NewEventNotifier(p.paths.background.queries, slog.Default(), webhookOptions...)
 }
 
-func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
-	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
+func startWebhookWorker(g *serviceGroup, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
+	goPlatform(g, "webhook delivery", store.PlatformDelivery, func(ctx context.Context) error {
 		return eventNotifier.RunWorker(ctx, webhook.DefaultPollInterval)
 	})
 
 	// A committed delivery wakes this node's worker at once. The poll covers a
 	// lost wake and the deliveries that fall due later.
 	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.WebhookQueue)
-	g.Go(func(ctx context.Context) error {
+	g.Go("webhook wakes", func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
 	})
-	g.Go(func(ctx context.Context) error {
+	g.Go("webhook wake forwarding", func(ctx context.Context) error {
 		forwardWakes(ctx, listener.Wake(), eventNotifier.Wake)
 		return nil
 	})
 
-	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
+	goPlatform(g, "webhook drain", store.PlatformDelivery, func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("draining webhook delivery worker")
 		drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.WorkerDrainTimeout)
@@ -514,7 +513,7 @@ func forwardWakes(ctx context.Context, wakes <-chan struct{}, wakeWorker func())
 	}
 }
 
-func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
+func startNotificationWorker(g *serviceGroup, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
 	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints)
 	httpClient := &http.Client{
 		Timeout:   15 * time.Second,
@@ -537,16 +536,16 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 	// A committed notification wakes this node's worker at once. The poll covers
 	// a lost wake and the retries.
 	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.NotificationQueue)
-	g.Go(func(ctx context.Context) error {
+	g.Go("notification wakes", func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
 	})
-	g.Go(func(ctx context.Context) error {
+	g.Go("notification wake forwarding", func(ctx context.Context) error {
 		forwardWakes(ctx, listener.Wake(), notifWorker.Wake)
 		return nil
 	})
 
-	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
+	goPlatform(g, "notification delivery", store.PlatformDelivery, func(ctx context.Context) error {
 		notifWorker.Start(ctx)
 		<-ctx.Done()
 		slog.Info("stopping notification worker")
@@ -586,14 +585,14 @@ func parseLogDrainAllowlist(cfg *config.Config) (*httputil.PrivateAllowlist, err
 	return allow, nil
 }
 
-func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputil.PrivateAllowlist, queries *store.Queries, metrics *telemetry.Metrics) {
+func startLogDrainWorker(g *serviceGroup, cfg *config.Config, allow *httputil.PrivateAllowlist, queries *store.Queries, metrics *telemetry.Metrics) {
 	svc := logdrain.NewService(httputil.Allowing(allow)).WithRetryBackoff(logDrainRetryDelay, logDrainRetryMaxDelay)
 	w := logdrain.NewWorker(queries, svc, cfg.LogDrainWorkerInterval)
 	if metrics != nil {
 		w.WithEventsCounter(metrics.LogDrainEventsTotal)
 	}
 
-	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
+	goPlatform(g, "log drain delivery", store.PlatformDelivery, func(ctx context.Context) error {
 		w.Run(ctx)
 		return nil
 	})
@@ -601,16 +600,16 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputi
 	// A committed feed wakes this node's worker at once. The poll covers a lost
 	// wake and the drains that are waiting to try again.
 	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.LogDrainQueue)
-	g.Go(func(ctx context.Context) error {
+	g.Go("log drain wakes", func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
 	})
-	g.Go(func(ctx context.Context) error {
+	g.Go("log drain wake forwarding", func(ctx context.Context) error {
 		forwardWakes(ctx, listener.Wake(), w.Wake)
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	g.Go("log drain stop", func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("stopping log drain worker")
 		w.Stop()
@@ -620,7 +619,7 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputi
 }
 
 type apiServerDeps struct {
-	group   *pool.ContextPool
+	group   *serviceGroup
 	config  *config.Config
 	queries *store.Queries
 	txPool  store.TxBeginner
@@ -747,7 +746,7 @@ func startAPIServer(deps apiServerDeps) {
 		IdleTimeout:       120 * time.Second,
 	}
 
-	g.Go(func(context.Context) error {
+	g.Go("api server", func(context.Context) error {
 		slog.Info("api server listening", "addr", httpServer.Addr)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			return fmt.Errorf("http server: %w", err)
@@ -755,7 +754,7 @@ func startAPIServer(deps apiServerDeps) {
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	g.Go("api shutdown", func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("shutting down api server")
 		return shutdownAPIServer(srv, httpServer, apiShutdownTimeout) //nolint:contextcheck // shutdown runs after ctx is cancelled
@@ -845,7 +844,7 @@ func registerAPIMetrics(metrics *telemetry.Metrics, srv *api.Server) {
 	}
 }
 
-func startProfilingServer(g *pool.ContextPool, cfg *config.Config, rdb *redis.Client, metrics *telemetry.Metrics, version string) {
+func startProfilingServer(g *serviceGroup, cfg *config.Config, rdb *redis.Client, metrics *telemetry.Metrics, version string) {
 	if !profilingManagementListenerEnabled(cfg) {
 		return
 	}
@@ -865,7 +864,7 @@ func startProfilingServer(g *pool.ContextPool, cfg *config.Config, rdb *redis.Cl
 		IdleTimeout:       120 * time.Second,
 	}
 
-	g.Go(func(context.Context) error {
+	g.Go("profiling server", func(context.Context) error {
 		slog.Info("profiling management server listening", "addr", httpServer.Addr)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			return fmt.Errorf("profiling management server: %w", err)
@@ -873,7 +872,7 @@ func startProfilingServer(g *pool.ContextPool, cfg *config.Config, rdb *redis.Cl
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	g.Go("profiling shutdown", func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("shutting down profiling management server")
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -902,7 +901,7 @@ func profilingManagementAddr(cfg *config.Config) string {
 
 // startGRPCServer starts the gRPC server for the Worker streaming API. On SIGTERM
 // it tells connected workers to leave, so they reconnect to other replicas.
-func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor workers.SecretDecryptor, extra ...workers.ServerOption) (*workers.Server, error) {
+func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor workers.SecretDecryptor, extra ...workers.ServerOption) (*workers.Server, error) {
 	if !cfg.GRPCEnabled {
 		return nil, nil //nolint:nilnil // no server and no error means the worker plane is off
 	}
@@ -934,7 +933,7 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 		return nil, fmt.Errorf("grpc server: %w", err)
 	}
 	// Serve also runs the sweeps and syncs of connected workers.
-	goPlatform(g, store.PlatformWorkerStream, func(ctx context.Context) error {
+	goPlatform(g, "grpc server", store.PlatformWorkerStream, func(ctx context.Context) error {
 		if err := srv.Serve(ctx); err != nil {
 			return fmt.Errorf("grpc server: %w", err)
 		}
@@ -981,7 +980,7 @@ func waitForPubsubReady(ctx context.Context, pub pubsub.Publisher, budget time.D
 // workerRuntimeDeps is what a worker runs on. The database fields are the
 // background path; the executor runs on dispatch, and what is due at a time on timer.
 type workerRuntimeDeps struct {
-	group              *pool.ContextPool
+	group              *serviceGroup
 	config             *config.Config
 	queries            *store.Queries
 	txPool             store.TxBeginner
@@ -1019,8 +1018,8 @@ func newCacheBus(pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus)
 }
 
 // startCacheBus applies the invalidations of other processes to registry.
-func startCacheBus(g *pool.ContextPool, registry *straitcache.Registry, bus *straitcache.Bus) {
-	g.Go(func(ctx context.Context) error {
+func startCacheBus(g *serviceGroup, registry *straitcache.Registry, bus *straitcache.Bus) {
+	g.Go("cache bus", func(ctx context.Context) error {
 		return bus.Run(ctx, registry)
 	})
 	slog.Info("cachebus subscriber enabled",
@@ -1031,7 +1030,7 @@ func startCacheBus(g *pool.ContextPool, registry *straitcache.Registry, bus *str
 
 // startScheduler starts the scheduler and every loop that has one owner.
 func startScheduler(deps workerRuntimeDeps) {
-	goPlatform(deps.group, store.PlatformScheduler, func(ctx context.Context) error {
+	goPlatform(deps.group, "scheduler", store.PlatformScheduler, func(ctx context.Context) error {
 		return runWorkerScheduler(ctx, deps)
 	})
 }
@@ -1070,7 +1069,7 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	p := worker.NewPool(poolConcurrency, poolOpts...)
 	notifier := queue.NewQueueNotifier(sessionURL(cfg), slog.Default())
 	wakeCh := notifier.Wake()
-	g.Go(func(ctx context.Context) error {
+	g.Go("queue wakes", func(ctx context.Context) error {
 		notifier.Run(ctx)
 		return nil
 	})
@@ -1088,7 +1087,7 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	registerWorkerSubscribers(exec, metrics)
 	registerPoolMetrics(metrics, p)
 
-	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
+	goPlatform(g, "adaptive concurrency", store.PlatformExecutor, func(ctx context.Context) error {
 		if adaptive != nil {
 			pressure := newWorkerPressure(deps.dispatch.pool, cfg)
 			adaptive.Run(ctx, 3*time.Second, func(probeCtx context.Context) (int, float64, bool, error) {
@@ -1103,12 +1102,12 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 		return nil
 	})
 
-	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
+	goPlatform(g, "executor", store.PlatformExecutor, func(ctx context.Context) error {
 		exec.Run(ctx)
 		return nil
 	})
 
-	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
+	goPlatform(g, "executor drain", store.PlatformExecutor, func(ctx context.Context) error {
 		defer stopGateways()
 		<-ctx.Done()
 		shutdownStartedAt := time.Now()
@@ -1566,7 +1565,7 @@ func registerPoolMetrics(metrics *telemetry.Metrics, p *worker.Pool) {
 // registerWorkerMetrics records what a process with an executor measures about the whole
 // queue and delivery backlog.
 func registerWorkerMetrics(
-	g *pool.ContextPool,
+	g *serviceGroup,
 	metrics *telemetry.Metrics,
 	queries *store.Queries,
 	chExporter *clickhouse.Exporter,
@@ -1589,7 +1588,7 @@ func registerWorkerMetrics(
 		slog.Warn("failed to register queue depth metrics callback", "error", err)
 	}
 
-	goPlatform(g, store.PlatformMonitoring, func(ctx context.Context) error {
+	goPlatform(g, "worker backlog metrics", store.PlatformMonitoring, func(ctx context.Context) error {
 		recordWorkerBacklogMetrics(ctx, metrics, queries, chExporter)
 		return nil
 	})
@@ -1630,13 +1629,13 @@ func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {
 // startQueueHealthSampler reads pg_stat_user_tables for the run tables
 // every 30s and publishes live/
 // dead tuple counts, HOT ratio, and oldest queued age gauges.
-func startQueueHealthSampler(g *pool.ContextPool, db *store.ScopedPool) {
+func startQueueHealthSampler(g *serviceGroup, db *store.ScopedPool) {
 	sampler, err := queue.NewHealthSampler(db, queueHealthInterval, slog.Default())
 	if err != nil {
 		slog.Warn("failed to create queue health sampler, skipping", "error", err)
 		return
 	}
-	goPlatform(g, store.PlatformMonitoring, func(ctx context.Context) error {
+	goPlatform(g, "queue health sampler", store.PlatformMonitoring, func(ctx context.Context) error {
 		slog.Info("queue health sampler started")
 		sampler.Run(ctx)
 		return nil
@@ -1645,7 +1644,7 @@ func startQueueHealthSampler(g *pool.ContextPool, db *store.ScopedPool) {
 
 // startDBPoolSamplers records the connection statistics of every pool every 15s
 // as OTel gauges labeled with the pool's name.
-func startDBPoolSamplers(g *pool.ContextPool, pools *databasePools) {
+func startDBPoolSamplers(g *serviceGroup, pools *databasePools) {
 	for _, opened := range pools.opened {
 		sampler, err := telemetry.NewPoolSampler(opened.pool, samplerInterval, slog.Default())
 		if err != nil {
@@ -1653,7 +1652,7 @@ func startDBPoolSamplers(g *pool.ContextPool, pools *databasePools) {
 			continue
 		}
 		sampler.Named(string(opened.class))
-		g.Go(func(ctx context.Context) error {
+		g.Go("database pool sampler", func(ctx context.Context) error {
 			slog.Info("db pool sampler started", "pool", opened.class)
 			sampler.Run(ctx)
 			return nil
@@ -1681,7 +1680,7 @@ func logPostgresSettings(ctx context.Context, queries *store.Queries) {
 }
 
 // startDBWatchdog launches the MVCC-horizon watchdog.
-func startDBWatchdog(g *pool.ContextPool, cfg *config.Config, dbPool *pgxpool.Pool) {
+func startDBWatchdog(g *serviceGroup, cfg *config.Config, dbPool *pgxpool.Pool) {
 	if !cfg.DBWatchdogEnabled {
 		slog.Info("db watchdog disabled via config")
 		return
@@ -1691,7 +1690,7 @@ func startDBWatchdog(g *pool.ContextPool, cfg *config.Config, dbPool *pgxpool.Po
 		slog.Warn("failed to create db watchdog, skipping", "error", err)
 		return
 	}
-	g.Go(func(ctx context.Context) error {
+	g.Go("database watchdog", func(ctx context.Context) error {
 		slog.Info("db watchdog started",
 			"interval", cfg.DBWatchdogInterval,
 			"alert_threshold", cfg.DBLongTxnAlertThreshold,
