@@ -148,7 +148,9 @@ func TestPipelineToolsStayInTheEnvironmentOfTheKey(t *testing.T) {
 	run := map[string]any{"mode": "dry_run", "payload": map[string]any{"n": 1}}
 	simulations := "/v1/pipelines/" + pipeline + "/simulations"
 	simulation := simulations + "/" + p.send(t, http.MethodPost, simulations, p.aa, run, http.StatusCreated)
-	p.send(t, http.MethodPost, simulation+"/share", p.aa, map[string]any{}, http.StatusCreated)
+	share := p.bearer(http.MethodPost, simulation+"/share", p.aa, `{}`)
+	require.Equal(t, http.StatusCreated, share.Code, share.Body.String())
+	token := map[string]any{"token": jsonField(t, share.Body.String(), "token")}
 
 	for _, c := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/pipelines/" + pipeline + "/simulate"}, {http.MethodPost, simulations},
@@ -163,6 +165,8 @@ func TestPipelineToolsStayInTheEnvironmentOfTheKey(t *testing.T) {
 		}
 		p.send(t, c.method, c.path, p.bb, body, http.StatusNotFound)
 	}
+	p.send(t, http.MethodPost, "/v1/pipeline-simulations/shared", p.bb, token, http.StatusNotFound)
+	p.send(t, http.MethodPost, "/v1/pipeline-simulations/shared", p.aa, token, http.StatusOK)
 	p.send(t, http.MethodGet, simulation, p.aa, nil, http.StatusOK)
 
 	suite := `{"name":"orders","tests":[{"name":"charges","pipeline":"orders","assertions":[{"pipeline_status":"completed"}]}]}`
