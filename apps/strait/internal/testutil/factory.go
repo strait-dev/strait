@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -41,7 +39,7 @@ type JobOpts struct {
 func BuildJob(opts *JobOpts) *domain.Job {
 	n := nextSeq()
 	job := &domain.Job{
-		ID:            uuid.Must(uuid.NewV7()).String(),
+		ID:            domain.NewIDString(),
 		ProjectID:     ID(fmt.Sprintf("project-%d", n)),
 		Name:          fmt.Sprintf("job-%d", n),
 		Slug:          fmt.Sprintf("slug-%d", n),
@@ -133,7 +131,7 @@ func FailureReasonFor(status domain.RunStateName) domain.FailureReason {
 
 func BuildRun(job *domain.Job, opts *RunOpts) *domain.JobRun {
 	run := &domain.JobRun{
-		ID:            uuid.Must(uuid.NewV7()).String(),
+		ID:            domain.NewIDString(),
 		JobID:         job.ID,
 		ProjectID:     job.ProjectID,
 		Status:        "",
@@ -213,7 +211,7 @@ func MustAwaitChild(tb testing.TB, ctx context.Context, q *store.Queries, parent
 	tb.Helper()
 
 	err := q.CreateEventTrigger(ctx, &domain.EventTrigger{
-		ID:          uuid.Must(uuid.NewV7()).String(),
+		ID:          domain.NewIDString(),
 		EventKey:    domain.SpawnAwaitEventKeyPrefix + childID,
 		ProjectID:   parent.ProjectID,
 		SourceType:  "job_run",
@@ -255,7 +253,7 @@ type WorkflowOpts struct {
 func BuildWorkflow(opts *WorkflowOpts) *domain.Workflow {
 	n := nextSeq()
 	wf := &domain.Workflow{
-		ID:        uuid.Must(uuid.NewV7()).String(),
+		ID:        domain.NewIDString(),
 		ProjectID: ID(fmt.Sprintf("project-%d", n)),
 		Name:      fmt.Sprintf("workflow-%d", n),
 		Slug:      fmt.Sprintf("wf-slug-%d", n),
@@ -317,9 +315,9 @@ type WorkflowStepOpts struct {
 func BuildWorkflowStep(workflowID string, opts *WorkflowStepOpts) *domain.WorkflowStep {
 	n := nextSeq()
 	step := &domain.WorkflowStep{
-		ID:         uuid.Must(uuid.NewV7()).String(),
+		ID:         domain.NewIDString(),
 		WorkflowID: workflowID,
-		JobID:      uuid.Must(uuid.NewV7()).String(),
+		JobID:      domain.NewIDString(),
 		StepRef:    fmt.Sprintf("step-%d", n),
 	}
 
@@ -378,7 +376,7 @@ type WorkflowRunOpts struct {
 func BuildWorkflowRun(workflowID string, opts *WorkflowRunOpts) *domain.WorkflowRun {
 	n := nextSeq()
 	wfRun := &domain.WorkflowRun{
-		ID:          uuid.Must(uuid.NewV7()).String(),
+		ID:          domain.NewIDString(),
 		WorkflowID:  workflowID,
 		ProjectID:   ID(fmt.Sprintf("project-%d", n)),
 		Status:      domain.WfStatusPending,
@@ -438,7 +436,7 @@ type WorkflowStepRunOpts struct {
 func BuildWorkflowStepRun(workflowRunID, workflowStepID string, opts *WorkflowStepRunOpts) *domain.WorkflowStepRun {
 	n := nextSeq()
 	sr := &domain.WorkflowStepRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
+		ID:             domain.NewIDString(),
 		WorkflowRunID:  workflowRunID,
 		WorkflowStepID: workflowStepID,
 		StepRef:        fmt.Sprintf("step-%d", n),
@@ -506,7 +504,7 @@ func MustCreateEvent(tb testing.TB, ctx context.Context, s store.Store, runID st
 	tb.Helper()
 
 	event := &domain.RunEvent{
-		ID:      uuid.Must(uuid.NewV7()).String(),
+		ID:      domain.NewIDString(),
 		RunID:   runID,
 		Type:    domain.EventType("log"),
 		Level:   "info",

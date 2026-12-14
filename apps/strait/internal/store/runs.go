@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
@@ -686,7 +685,7 @@ func (q *Queries) CreateRunIteration(ctx context.Context, iter *domain.RunIterat
 	defer span.End()
 
 	if iter.ID == "" {
-		iter.ID = uuid.Must(uuid.NewV7()).String()
+		iter.ID = domain.NewIDString()
 	}
 
 	query := `
@@ -708,7 +707,7 @@ func (q *Queries) CreateRunIterationForActiveRun(ctx context.Context, iter *doma
 	defer span.End()
 
 	if iter.ID == "" {
-		iter.ID = uuid.Must(uuid.NewV7()).String()
+		iter.ID = domain.NewIDString()
 	}
 
 	query := `

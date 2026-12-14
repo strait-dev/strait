@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 )
@@ -27,7 +26,7 @@ func (s *Server) handleSDKOutput(ctx context.Context, input *SDKOutputInput) (*S
 	if err := validatePayloadAgainstSchema(req.Value, req.Schema); err != nil {
 		return nil, huma.Error400BadRequest("output schema validation failed: " + err.Error())
 	}
-	output := &domain.RunOutput{ID: uuid.Must(uuid.NewV7()).String(), RunID: runID, OutputKey: req.OutputKey, Schema: req.Schema, Value: req.Value}
+	output := &domain.RunOutput{ID: domain.NewIDString(), RunID: runID, OutputKey: req.OutputKey, Schema: req.Schema, Value: req.Value}
 	err := s.sdkStore().UpsertRunOutputForActiveRun(ctx, runTokenScope(ctx), output, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {

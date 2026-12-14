@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
@@ -70,7 +69,7 @@ func (q *Queries) CreateConnection(ctx context.Context, scope Scope, c *domain.C
 		return fmt.Errorf("create connection: %w", err)
 	}
 	if c.ID == "" {
-		c.ID = uuid.Must(uuid.NewV7()).String()
+		c.ID = domain.NewIDString()
 	}
 	scopes := c.Scopes
 	if scopes == nil {

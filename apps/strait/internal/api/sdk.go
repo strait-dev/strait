@@ -13,7 +13,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
 	"strait/internal/access"
 	straitcrypto "strait/internal/crypto"
@@ -586,7 +585,7 @@ func (s *Server) handleSDKCheckpoint(ctx context.Context, input *SDKCheckpointIn
 	if source == "" {
 		source = "sdk"
 	}
-	checkpoint := &domain.RunCheckpoint{ID: uuid.Must(uuid.NewV7()).String(), RunID: runID, Source: source, State: req.State}
+	checkpoint := &domain.RunCheckpoint{ID: domain.NewIDString(), RunID: runID, Source: source, State: req.State}
 	if err := s.sdkStore().CreateRunCheckpointForActiveRun(ctx, runTokenScope(ctx), checkpoint, runTokenAttemptFromContext(ctx)); err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr

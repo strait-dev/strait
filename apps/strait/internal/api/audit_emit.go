@@ -9,7 +9,6 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel/attribute"
@@ -765,7 +764,7 @@ func (s *Server) emitAuditEventAsyncForProject(ctx context.Context, projectID, a
 	// Every later try writes this id, so a try that committed without saying so
 	// cannot be written a second time.
 	if ev.ID == "" {
-		ev.ID = uuid.Must(uuid.NewV7()).String()
+		ev.ID = domain.NewIDString()
 	}
 	if s.afterRequestTxAudit(ctx, ev) {
 		return

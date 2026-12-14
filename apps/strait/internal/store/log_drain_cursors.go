@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
@@ -152,7 +151,7 @@ func (q *Queries) ClaimLogDrains(
 		FROM claimed
 		JOIN log_drains d ON d.id = claimed.drain_id AND d.project_id = claimed.project_id`
 
-	token := uuid.Must(uuid.NewV7()).String()
+	token := domain.NewIDString()
 	rows, err := q.db.Query(ctx, query, limit, batchRuns, token, lease)
 	if err != nil {
 		return nil, fmt.Errorf("claim log drains: %w", err)

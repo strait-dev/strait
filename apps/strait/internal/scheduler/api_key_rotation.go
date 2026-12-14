@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/google/uuid"
-
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -118,7 +116,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 		rawKey := "strait_" + hex.EncodeToString(rawBytes)
 
 		newKey := &domain.APIKey{
-			ID:                    uuid.Must(uuid.NewV7()).String(),
+			ID:                    domain.NewIDString(),
 			ProjectID:             oldKey.ProjectID,
 			OrgID:                 oldKey.OrgID,
 			Name:                  oldKey.Name + " (auto-rotated)",
@@ -282,7 +280,7 @@ func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKe
 	if err != nil {
 		return err
 	}
-	deliveryID := uuid.Must(uuid.NewV7()).String()
+	deliveryID := domain.NewIDString()
 	timestamp := time.Now().UTC().Format(time.RFC3339)
 	if err := straitcrypto.SignWebhookRequest(req, signingSecret, payload, deliveryID, timestamp); err != nil {
 		return fmt.Errorf("sign rotation webhook request: %w", err)

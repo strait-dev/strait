@@ -8,8 +8,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -215,7 +213,7 @@ func (e *SLOEvaluator) evaluateSLO(
 	budget := CalculateErrorBudget(currentValue, slo.Target, slo.Metric)
 
 	eval := &domain.JobSLOEvaluation{
-		ID:              uuid.Must(uuid.NewV7()).String(),
+		ID:              domain.NewIDString(),
 		SLOID:           slo.ID,
 		CurrentValue:    currentValue,
 		BudgetRemaining: budget,

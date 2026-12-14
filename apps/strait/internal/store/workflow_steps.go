@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
@@ -20,7 +19,7 @@ func (q *Queries) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowS
 	defer span.End()
 
 	if step.ID == "" {
-		step.ID = uuid.Must(uuid.NewV7()).String()
+		step.ID = domain.NewIDString()
 	}
 	if step.OnFailure == "" {
 		step.OnFailure = domain.FailWorkflow

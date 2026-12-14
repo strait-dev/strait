@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 
@@ -122,7 +121,7 @@ func newAuditGroup(appender auditAppender) *auditGroup {
 func (g *auditGroup) submit(ctx context.Context, event *domain.AuditEvent) error {
 	// Every try writes this id, so a commit whose answer was lost cannot be stored a second time.
 	if event.ID == "" {
-		event.ID = uuid.Must(uuid.NewV7()).String()
+		event.ID = domain.NewIDString()
 	}
 	req := &auditRequest{event: event, done: make(chan error, 1), queuedAt: time.Now()}
 	away, queued, err := g.enqueue(ctx, req)

@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -154,7 +153,7 @@ func (s *workerService) reserveWorkerConnection(ctx context.Context, apiKey *dom
 	if s.connectionLimit == nil {
 		return workerConnection{release: func() {}}, nil
 	}
-	held := workerConnection{reservationID: uuid.Must(uuid.NewV7()).String(), reservedAt: time.Now(), release: func() {}}
+	held := workerConnection{reservationID: domain.NewIDString(), reservedAt: time.Now(), release: func() {}}
 	connection, err := s.connectionLimit.ReserveConnection(ctx, domain.WorkerConnectionRef{
 		ProjectID: apiKey.ProjectID, APIKeyID: apiKey.ID, ReservationID: held.reservationID,
 	}, streamSlotLease(s.workerConnectionLease()))

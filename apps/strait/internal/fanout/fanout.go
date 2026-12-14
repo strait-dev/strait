@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/leonardomso/tick"
 
 	"strait/internal/domain"
@@ -61,7 +60,7 @@ func Webhooks(ctx context.Context, rows WebhookStore, deliveries []domain.Webhoo
 	return each(ctx, len(deliveries), func(i int) error {
 		d := &deliveries[i]
 		now := time.Now().UTC()
-		d.ID = uuid.Must(uuid.NewV7()).String()
+		d.ID = domain.NewIDString()
 		d.RetryPolicy = domain.WebhookRetryPolicyExponential
 		d.Status, d.MaxAttempts, d.NextRetryAt = domain.WebhookStatusPending, maxAttempts, &now
 		return rows.CreateWebhookDelivery(ctx, d)

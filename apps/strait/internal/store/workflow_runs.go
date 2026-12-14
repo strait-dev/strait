@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samber/lo"
@@ -34,7 +33,7 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 	defer span.End()
 
 	if run.ID == "" {
-		run.ID = uuid.Must(uuid.NewV7()).String()
+		run.ID = domain.NewIDString()
 	}
 	if run.Status == "" {
 		run.Status = domain.WfStatusPending

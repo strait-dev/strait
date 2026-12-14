@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 
@@ -306,7 +305,7 @@ func claimTriggerKeys(ctx context.Context, db store.DBTX, runs []*domain.JobRun)
 	claimants := make([]int, 0, len(runs))
 	for i, run := range runs {
 		if run.ID == "" {
-			run.ID = uuid.Must(uuid.NewV7()).String()
+			run.ID = domain.NewIDString()
 		}
 		if run.IdempotencyKey == "" {
 			continue

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -20,7 +19,7 @@ func (q *Queries) CreateRunCheckpoint(ctx context.Context, checkpoint *domain.Ru
 	defer span.End()
 
 	if checkpoint.ID == "" {
-		checkpoint.ID = uuid.Must(uuid.NewV7()).String()
+		checkpoint.ID = domain.NewIDString()
 	}
 	if checkpoint.Source == "" {
 		checkpoint.Source = "sdk"
@@ -46,7 +45,7 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, scope Pro
 	}
 
 	if checkpoint.ID == "" {
-		checkpoint.ID = uuid.Must(uuid.NewV7()).String()
+		checkpoint.ID = domain.NewIDString()
 	}
 	if checkpoint.Source == "" {
 		checkpoint.Source = "sdk"
@@ -202,7 +201,7 @@ func (q *Queries) UpsertRunOutput(ctx context.Context, output *domain.RunOutput)
 	defer span.End()
 
 	if output.ID == "" {
-		output.ID = uuid.Must(uuid.NewV7()).String()
+		output.ID = domain.NewIDString()
 	}
 
 	query := `
@@ -267,7 +266,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, scope Project
 	}
 
 	if output.ID == "" {
-		output.ID = uuid.Must(uuid.NewV7()).String()
+		output.ID = domain.NewIDString()
 	}
 
 	query := `

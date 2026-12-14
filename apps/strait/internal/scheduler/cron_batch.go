@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -63,7 +62,7 @@ func newCronJobFire(job *domain.Job, fire cronFire, now time.Time) *cronJobFire 
 		now:  now,
 		ttl:  cronFireTTL(parseCronSchedule(job.Cron, job.Timezone), fire.scheduledAt, now),
 		run: &domain.JobRun{
-			ID:             uuid.Must(uuid.NewV7()).String(),
+			ID:             domain.NewIDString(),
 			JobID:          job.ID,
 			ProjectID:      job.ProjectID,
 			Tags:           job.Tags,

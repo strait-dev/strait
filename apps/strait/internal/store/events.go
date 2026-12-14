@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -69,7 +68,7 @@ func timelineEventArgs(runID string, events []*domain.RunEvent) []any {
 	)
 	for i, event := range events {
 		if event.ID == "" {
-			event.ID = uuid.Must(uuid.NewV7()).String()
+			event.ID = domain.NewIDString()
 		}
 		ids[i], types[i], messages[i] = event.ID, string(event.Type), event.Message
 		if event.Level != "" {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -19,7 +18,7 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 	defer span.End()
 
 	if d.ID == "" {
-		d.ID = uuid.Must(uuid.NewV7()).String()
+		d.ID = domain.NewIDString()
 	}
 
 	// One INSERT ... ON CONFLICT, so a pending row the poller or the sweep deletes
@@ -194,7 +193,7 @@ func (q *Queries) InsertDebouncePendingIfAbsent(ctx context.Context, d *domain.D
 	defer span.End()
 
 	if d.ID == "" {
-		d.ID = uuid.Must(uuid.NewV7()).String()
+		d.ID = domain.NewIDString()
 	}
 	tag, err := q.db.Exec(ctx, `
 		INSERT INTO debounce_pending (id, job_id, project_id, environment_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at)

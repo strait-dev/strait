@@ -587,7 +587,7 @@ func (s *Stack) RelayProjectFor(ctx context.Context, projectID string) (*RelayPr
 // share an aggregate.
 func (p *RelayProject) Completed(runID string) events.Event {
 	return events.Event{
-		ID:            uuid.Must(uuid.NewV7()).String(),
+		ID:            domain.NewIDString(),
 		ProjectID:     p.ID,
 		Topic:         "run.state_changed",
 		AggregateType: "run",

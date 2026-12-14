@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samber/lo"
@@ -27,7 +26,7 @@ func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error 
 	// before the write binds the record's own.
 	q = q.forRecord(ctx, w.ProjectID)
 	if w.ID == "" {
-		w.ID = uuid.Must(uuid.NewV7()).String()
+		w.ID = domain.NewIDString()
 	}
 	w.Version = 1
 	if w.VersionID == "" {

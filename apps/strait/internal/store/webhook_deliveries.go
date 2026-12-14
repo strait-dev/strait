@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
@@ -32,7 +31,7 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 	defer span.End()
 
 	if d.ID == "" {
-		d.ID = uuid.Must(uuid.NewV7()).String()
+		d.ID = domain.NewIDString()
 	}
 
 	// project_id is derived at insert time from whichever FK is populated.
@@ -141,7 +140,7 @@ func NewRunWebhookDelivery(job *domain.Job, run *domain.JobRun, maxAttempts int)
 	return RunDelivery{
 		EventType: "run." + string(run.Status),
 		Delivery: domain.WebhookDelivery{
-			ID:            uuid.Must(uuid.NewV7()).String(),
+			ID:            domain.NewIDString(),
 			RunID:         run.ID,
 			JobID:         run.JobID,
 			ProjectID:     run.ProjectID,
@@ -295,7 +294,7 @@ func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.We
 
 	rows, err := q.db.Query(ctx, query,
 		claim.Limit, claim.Reserved, claim.PerHost, hosts, held, claim.Start,
-		uuid.Must(uuid.NewV7()).String(), claim.Lease.Seconds())
+		domain.NewIDString(), claim.Lease.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("claim due webhook deliveries: %w", err)
 	}
@@ -768,7 +767,7 @@ func (q *Queries) ReplayWebhookDeliveryScoped(ctx context.Context, scope TenantS
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayWebhookDeliveryScoped")
 	defer span.End()
 
-	newID := uuid.Must(uuid.NewV7()).String()
+	newID := domain.NewIDString()
 	// The source row is project-scoped (in addition to RLS): both direct
 	// (project_id) and job-based (job_id -> jobs.project_id) ownership are checked
 	// so a delivery id from another tenant cannot be replayed.

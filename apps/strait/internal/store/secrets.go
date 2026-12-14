@@ -122,7 +122,7 @@ func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret
 		return fmt.Errorf("create secret: %w", err)
 	}
 	if secret.ID == "" {
-		secret.ID = uuid.Must(uuid.NewV7()).String()
+		secret.ID = domain.NewIDString()
 	}
 
 	err = q.db.QueryRow(ctx, `

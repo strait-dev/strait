@@ -4,8 +4,6 @@ import (
 	"maps"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 )
 
@@ -39,7 +37,7 @@ type Spec struct {
 func NewRun(job *domain.Job, spec Spec) *domain.JobRun {
 	run := spec.Run
 	if run.ID == "" {
-		run.ID = uuid.Must(uuid.NewV7()).String()
+		run.ID = domain.NewIDString()
 	}
 	run.JobID, run.ProjectID = job.ID, job.ProjectID
 	run.Attempt = 1

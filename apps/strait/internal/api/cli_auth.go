@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/record"
@@ -187,7 +186,7 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 		// otherwise assign the ID inside the tx, after we have already
 		// serialized the audit event with an empty string. The store's
 		// CreateAPIKey treats a non-empty ID as "use this one".
-		ID:            uuid.Must(uuid.NewV7()).String(),
+		ID:            domain.NewIDString(),
 		ProjectID:     req.ProjectID,
 		Name:          "CLI (device-code " + row.UserCode + ")",
 		KeyHash:       hashAPIKey(rawKey),

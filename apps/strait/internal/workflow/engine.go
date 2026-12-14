@@ -11,7 +11,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -424,7 +423,7 @@ func newWorkflowRun(
 	extraTags map[string]string,
 ) *domain.WorkflowRun {
 	wfRun := &domain.WorkflowRun{
-		ID:                  uuid.Must(uuid.NewV7()).String(),
+		ID:                  domain.NewIDString(),
 		WorkflowID:          workflowID,
 		ProjectID:           projectID,
 		Tags:                workflowRunTags(wf.Tags, extraTags),
@@ -506,7 +505,7 @@ func initialWorkflowStepRuns(workflowRunID string, steps []domain.WorkflowStep) 
 	for i := range steps {
 		step := &steps[i]
 		sr := domain.WorkflowStepRun{
-			ID:             uuid.Must(uuid.NewV7()).String(),
+			ID:             domain.NewIDString(),
 			WorkflowRunID:  workflowRunID,
 			WorkflowStepID: step.ID,
 			StepRef:        step.StepRef,

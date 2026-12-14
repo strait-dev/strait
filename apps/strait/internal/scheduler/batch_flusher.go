@@ -9,8 +9,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -172,7 +170,7 @@ func buildBatchRun(batch store.FlushableBatch, job *domain.Job, items []domain.B
 	}
 
 	return &domain.JobRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
+		ID:             domain.NewIDString(),
 		JobID:          batch.JobID,
 		ProjectID:      batch.ProjectID,
 		Tags:           job.Tags,

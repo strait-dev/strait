@@ -8,7 +8,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
@@ -23,7 +22,7 @@ func (q *Queries) CreateNotificationChannel(ctx context.Context, ch *domain.Noti
 	defer span.End()
 
 	if ch.ID == "" {
-		ch.ID = uuid.Must(uuid.NewV7()).String()
+		ch.ID = domain.NewIDString()
 	}
 
 	configBytes := append([]byte(nil), ch.Config...)
@@ -354,7 +353,7 @@ func (q *Queries) CreateNotificationDelivery(ctx context.Context, d *domain.Noti
 	defer span.End()
 
 	if d.ID == "" {
-		d.ID = uuid.Must(uuid.NewV7()).String()
+		d.ID = domain.NewIDString()
 	}
 
 	query := `
@@ -450,7 +449,7 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, room N
 	}
 	defer rollbackTx(ctx, tx)
 
-	claimToken := uuid.Must(uuid.NewV7()).String()
+	claimToken := domain.NewIDString()
 	leaseExpiry := time.Now().UTC().Add(leaseDuration)
 
 	// The oldest due rows are read without a lock, locked in key order and

@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -131,7 +129,7 @@ func (s *Sender) send(ctx context.Context, run *domain.JobRun, job *domain.Job) 
 			return nil, s.notOffered(ctx, run, try, err)
 		}
 		task := &domain.WorkerTask{
-			ID:        uuid.Must(uuid.NewV7()).String(),
+			ID:        domain.NewIDString(),
 			WorkerID:  choice.WorkerID,
 			RunID:     run.ID,
 			ProjectID: run.ProjectID,

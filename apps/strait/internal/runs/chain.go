@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -178,7 +176,7 @@ func (c *Chain) TriggerWorkflow(
 // of the key when another start has it. The claim commits before the engine
 // starts the run, so that no connection is held while the engine takes its own.
 func claimChainKey(ctx context.Context, txStore triggerTxStore, key store.TriggerKey) (claim, heldBy string, err error) {
-	claim = uuid.Must(uuid.NewV7()).String()
+	claim = domain.NewIDString()
 	err = txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) (err error) {
 		heldBy, err = store.ClaimTriggerKey(txCtx, tx, key, claim)
 		return err

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -50,7 +49,7 @@ func (q *Queries) StartAPIKeyRotation(ctx context.Context, scope ProjectScope, o
 		return fmt.Errorf("start api key rotation: project_id: %w", ErrScopeMismatch)
 	}
 	if newKey.ID == "" {
-		newKey.ID = uuid.Must(uuid.NewV7()).String()
+		newKey.ID = domain.NewIDString()
 	}
 	err = q.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
 		var left *string

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -151,8 +150,8 @@ func buildManualCompensationRuns(wfRun *domain.WorkflowRun, plan *workflow.Compe
 	compensationRuns := make([]domain.CompensationRun, 0, len(plan.Steps))
 	jobRuns := make([]*domain.JobRun, 0, len(plan.Steps))
 	for _, step := range plan.Steps {
-		compensationRunID := uuid.Must(uuid.NewV7()).String()
-		jobRunID := uuid.Must(uuid.NewV7()).String()
+		compensationRunID := domain.NewIDString()
+		jobRunID := domain.NewIDString()
 		input, err := compensationJobPayload(wfRun.ID, step)
 		if err != nil {
 			return nil, nil, err

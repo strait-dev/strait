@@ -6,9 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/config"
+	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/scheduler"
 	"strait/internal/store"
@@ -37,7 +36,7 @@ func applyWorkersToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRun
 // with stop.
 func startEngineSender(ctx context.Context, cfg *config.Config, queries *store.Queries, db wake.Execer) (sender *workers.Sender, live *workers.LiveWorkers, stop func()) {
 	// New in every process, so the tasks of an earlier one are never taken for this one's.
-	engineID := uuid.Must(uuid.NewV7()).String()
+	engineID := domain.NewIDString()
 	answers := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(workers.EngineChannel(engineID))
 	gateways := wake.NewNodes(slog.Default())
 	live = workers.NewLiveWorkers(queries, engineID)

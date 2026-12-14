@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -25,7 +24,7 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 	defer span.End()
 
 	if canary.ID == "" {
-		canary.ID = uuid.Must(uuid.NewV7()).String()
+		canary.ID = domain.NewIDString()
 	}
 
 	query := `

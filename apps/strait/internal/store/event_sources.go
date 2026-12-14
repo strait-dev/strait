@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -52,7 +51,7 @@ func (q *Queries) CreateEventSource(ctx context.Context, src *domain.EventSource
 	defer span.End()
 
 	if src.ID == "" {
-		src.ID = uuid.Must(uuid.NewV7()).String()
+		src.ID = domain.NewIDString()
 	}
 
 	err := q.db.QueryRow(ctx, `
@@ -207,7 +206,7 @@ func (q *Queries) CreateEventSubscription(ctx context.Context, sub *domain.Event
 	defer span.End()
 
 	if sub.ID == "" {
-		sub.ID = uuid.Must(uuid.NewV7()).String()
+		sub.ID = domain.NewIDString()
 	}
 
 	err := q.db.QueryRow(ctx, `

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
@@ -250,7 +249,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		}
 		now := time.Now()
 		wait = &domain.EventTrigger{
-			ID:            uuid.Must(uuid.NewV7()).String(),
+			ID:            domain.NewIDString(),
 			ProjectID:     parentRun.ProjectID,
 			EnvironmentID: waitEnvironment,
 			SourceType:    domain.EventSourceJobRun,

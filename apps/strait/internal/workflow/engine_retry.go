@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
@@ -31,7 +30,7 @@ func retryStepRuns(
 		step := &steps[i]
 		sr := &stepRuns[i]
 		*sr = domain.WorkflowStepRun{
-			ID:             uuid.Must(uuid.NewV7()).String(),
+			ID:             domain.NewIDString(),
 			WorkflowRunID:  workflowRunID,
 			WorkflowStepID: step.ID,
 			StepRef:        step.StepRef,

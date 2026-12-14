@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/dbscan"
@@ -17,7 +16,7 @@ func (q *Queries) CreateWorkflowStepDecision(ctx context.Context, d *domain.Work
 	defer span.End()
 
 	if d.ID == "" {
-		d.ID = uuid.Must(uuid.NewV7()).String()
+		d.ID = domain.NewIDString()
 	}
 
 	err := q.db.QueryRow(ctx, `
@@ -54,7 +53,7 @@ func (q *Queries) CreateWorkflowStepDecisions(ctx context.Context, decisions []*
 	details := make([]*string, n)
 	for i, d := range decisions {
 		if d.ID == "" {
-			d.ID = uuid.Must(uuid.NewV7()).String()
+			d.ID = domain.NewIDString()
 		}
 		ids[i], runs[i], stepRuns[i], refs[i] = d.ID, d.WorkflowRunID, d.StepRunID, d.StepRef
 		types[i], outcomes[i], explanations[i] = d.DecisionType, d.Decision, d.Explanation
