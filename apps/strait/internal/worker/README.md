@@ -161,7 +161,13 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 - **Dead letters trim in the move's transaction** (`DeadLetterLimits`), so a full queue never leaves an
   overflow. The cap is decided in one place (`deadletter.Cap`).
 - **Retry-After floors the delay, never extends the policy.** A target's `Retry-After` is a floor under the
-  policy's own delay and the policy's maximum caps it.
+  policy's own delay and the policy's maximum caps it. So is the delay a declared error asks for.
+- **The policy judges time on the database clock.** A claim reads that clock into `JobRun.Clock`, and
+  `nextAttempt` corrects the process clock by it. A run without a sample is judged by the process clock.
+- **A declared error that is not retried is an expected end.** The run ends `failed`, the circuit and the health score
+  count the call as a success, and nothing is reported to Sentry.
+- **A run past its deadline sends nothing.** `endPastDeadline` looks after admission, right before the call, and when
+  the inputs of the call could not be read in time. The endpoint's health is not touched.
 - **Worker-mode requeue is not a failure.** A disconnect that already requeued the run
   (`ErrWorkerTaskRequeued`) burns no attempt.
 - **A call that reached no worker burns no attempt, if its move can be written.** `moveUnsent` tries the wait,

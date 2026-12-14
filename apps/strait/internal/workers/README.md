@@ -335,6 +335,10 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   (`failure_reason.go`), in a result and in its registration. The row keeps the status, so an engine and the
   sweep end the run as `non_retryable` without reading the protocol. An unknown reason is none, and a reason on a
   success has no effect.
+- A failed call with a `declared_error` gets the status `workertask.StatusDeclared`, and the row keeps the error as
+  its output (`declareError`). Only the server gives that status: a worker that sends it has failed. An error that
+  cannot be read is dropped and the failure reason decides.
+- An assignment carries the deadline of its call and the trace context of its run. No other run metadata is sent.
 - An assignment over the send limit is refused the same way before it is queued, because sending it would end
   the stream on every attempt. The send limit fits the largest payload a trigger accepts, as `jsonb` writes it.
 - A worker that closes its side gets the status `OK` once its results are stored, and `Unavailable` when the

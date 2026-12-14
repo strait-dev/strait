@@ -169,6 +169,18 @@ non_retryable, unreachable, or code_changed.
 _Avoid_: Extra states for kinds of failure, error class
 _In code today_: `domain.FailureReason`, on `failed` and `dead_letter` job runs.
 
+**Declared error**:
+A failure that customer code gave a type, and said whether to retry. One that is not retried ends its
+run failed; one that is follows the retry policy. The user docs call it a typed error.
+_Avoid_: Expected error, business error
+_In code today_: `domain.DeclaredError`, in `runs.declared_error`.
+
+**Run deadline**:
+The time a run must be over, retries and waits included. A spawned child never has a later one than
+its parent.
+_Avoid_: Run timeout (the setting it is computed from), start deadline (when a run must have started)
+_In code today_: `runs.deadline_at`.
+
 **Run kind**:
 What a run executes: job, workflow, pipeline, agent, or external (an agent that runs outside
 Strait).

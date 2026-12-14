@@ -17,7 +17,9 @@ values. Step and action states, run kind and risk tier have none yet.
 | Public ids | `IDPrefix`, `EncodeID`, `ParseID`, `DecodeID`, `NewID`, `IDGenerator`, `IDTime`, `RetentionCutoffID` |
 | Run states | `RunStateName`, `TransitionRun`, `CheckRunMove`, `NextRunStates`, `RunClaimHeld` and the state predicates |
 | Failure reasons | `FailureReason`, `CheckRunFailureReason`, `CheckStepFailureReason`, `NeverRetry` |
-| Retries (used by `api`, `worker` and `scheduler`) | `RetryPolicy`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules` |
+| Retries (used by `api`, `worker` and `scheduler`) | `RetryPolicy`, `RetryPolicy.Next`, `FailedAttempt`, `RetryDecision`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules`. `Next` reads no clock and draws no random number: the caller passes both, and a step can use it as a run does. |
+| Declared errors (used by `dispatch`, `workers`, `worker` and `store`) | `DeclaredError`, `NewDeclaredError`, `ParseDeclaredError`, `ErrInvalidDeclaredError`. The constructors refuse what Postgres would not store. |
+| The clock of a run | `ClockSample`, `JobRun.DatabaseTime`, `JobRun.TimeLeft`, `JobRun.PastDeadline`, `JobRun.AttemptDeadline` |
 | Canceled calls | `ErrRunCanceled`, the cause of a call context ended by a cancel |
 | Run tokens (used by `api`, `workers` and `worker`) | `RunTokenIssuer`, `RunTokenExpiry` |
 | Job canaries | `CanaryBucket` |

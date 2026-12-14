@@ -101,7 +101,7 @@ A registration names every call the worker still has in `in_flight_tasks`. Each 
 |---|---|---|
 | `running` | The worker still works on the call. | The call goes on if it is still open. Send its `task_result` on the new stream. |
 | `completed` | The call succeeded. `output_json` holds its output. | Stores the result. |
-| `failed` | The call failed. `error_message` and `failure_reason` say why. | Stores the result. |
+| `failed` | The call failed. `error_message`, `failure_reason` and `declared_error` say why. | Stores the result. |
 | `abandoned` | The worker lost the call and has no answer. | Ends the attempt, and the run is retried as its job allows. |
 
 Any other word counts as `running`, and the server logs a warning. Older servers log it for `running` too.
@@ -130,6 +130,9 @@ A worker sends these two messages, `drain` and `token_refresh` only after it rec
 - **`idempotency_key`** is the same on every attempt of a run. Use it to make a handler safe to run twice.
 - **`claim_generation`** in a result is the value from the assignment. Strait refuses a result with another one. A run can be paused and started again on the same attempt, and only this number tells the two calls apart.
 - **`failure_reason`** says why a call with the status `failed` failed, in `task_result` and in `in_flight_tasks`. `FAILURE_REASON_JOB_ERROR` lets the run follow its retry policy. `FAILURE_REASON_NON_RETRYABLE` ends the run without another attempt, with the reason `non_retryable` and your `error_message`. No reason, or a value Strait does not know, counts as a job error. On any other status the field has no effect. Strait decides every other reason a run can fail for.
+- **`declared_error`** gives a call with the status `failed` a type, and says whether to retry it. It has the fields of a [typed error](/concepts/retry-strategies#typed-errors): `type`, `message`, `retry`, `retry_after_ms` and `data_json`. It is in `task_result` and in `in_flight_tasks`, and it wins over `failure_reason` and `error_message`. With `retry` set to `false` the run ends `failed`. Strait ignores an error it cannot read, and `failure_reason` decides. Older servers do not know the field, so set `failure_reason` too.
+- **`deadline`** in an assignment is when the call must be over: the end of the attempt, or of the run when that is sooner. It is the `Strait-Deadline` header of an HTTP call. `timeout_ms` is the same span, counted from when the assignment was sent, so it does not depend on the worker's clock. An older server does not set `deadline`.
+- **`metadata`** of an assignment holds the trace context of the run, when it has one: `traceparent`, `tracestate`, `sentry-trace` and `baggage`.
 - **Hidden fields** of a tool are JSON Pointers into its input, such as `/card/number`. `*` stands for every item of a list, as in `/items/*/ssn`. Each must exist in the input schema.
 
 ## Outputs

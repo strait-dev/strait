@@ -420,8 +420,18 @@ resume, or a wake of a started run is limited by the run timeout alone.
 
 The claim passes over a run past either deadline, so one that the timer leader or the reaper has
 not reached yet starts no call. The executor bounds each call by what is left of the run timeout, and a worker
-task's `timeout_secs` is the time that leaves: whole seconds, rounded up. A run that ends
-`timed_out` cancels its unfinished descendants, and cannot spawn another child: `spawn` answers
+task's `timeout_secs` is the time that leaves: whole seconds, rounded up. The end of that time leaves with
+the call, as `Strait-Deadline` or the `deadline` of an assignment, on the clock of the database. Every
+claim reads that clock (`JobRun.Clock`), so an executor whose clock is off judges a deadline as
+the database does. The executor looks again right before the call, and a run past its deadline then ends
+`timed_out` with nothing sent. The reads one run makes for itself (its variables and checkpoint) end at
+the deadline too. A read that other runs share does not, because the deadline of one run must not fail it for
+the others.
+
+A spawned child gets the earlier of its own deadline and its parent's, in the statement that creates it
+(`runInsertChildDeadline`), and a reschedule keeps it there. A continuation has only its own.
+
+A run that ends `timed_out` cancels its unfinished descendants, and cannot spawn another child: `spawn` answers
 `400`. A job chained on the failure is not a descendant.
 
 An answer that arrives for a `canceled` or `timed_out` run changes nothing. It is kept in
@@ -439,7 +449,7 @@ The database enforces both, and `code_changed` is allowed on `dead_letter` only.
 | `unreachable` | The target could not be reached, or no worker was available. | Yes |
 | `crash` | The attempt's heartbeat was lost, or a worker reported the task abandoned. | Yes |
 | `system_error` | Strait could not run the attempt. | See below |
-| `non_retryable` | The target answered with a `3xx` or another `4xx`, the outbound address guard refused it, or a `block` cost budget stopped it. | Never |
+| `non_retryable` | The customer's code declared an error that is not retried, the target answered with a `3xx` or another `4xx`, the outbound address guard refused it, or a `block` cost budget stopped it. | Never |
 | `code_changed` | The code a waiting run would resume no longer matches. No path records it today. | Never |
 
 `failure_reason` is also the label on `strait_dispatch_attempts_total`, a filter on
@@ -451,16 +461,30 @@ A run carries its own attempt budget, `max_attempts`, set when it is created: th
 job-step's retry policy, the `max_attempts` of the trigger, or the job's. Editing the job does not
 change it.
 
+`RetryPolicy.Next` in `internal/domain` decides. It is a pure function: the caller gives it the attempt,
+the reason, the clock of the database and a random number. The executor and the reaper both use it, and the write
+that ends the attempt carries its answer.
+
 1. An attempt that fails with a reason that allows a retry, with attempts left, goes back to
-   `queued` with its next attempt number and a retry time. The run records no failure reason yet.
-2. Otherwise the run ends `dead_letter` with the reason. This includes a last attempt that timed
+   `queued` with its next attempt number and a retry time. The run records no failure reason yet. A retry due
+   outside the policy's `window_cron` gets the time the window opens. `runs.retrying_since` keeps
+   the start of the first attempt that failed; when the next attempt would start more than
+   `give_up_after_secs` after it, there is none.
+2. An attempt that fails with a declared error (`domain.DeclaredError`) follows what the error says, not the status
+   of the answer. One that is not retried ends the run `failed` with `non_retryable`, and is
+   no dead letter. `runs.declared_error` holds the error next to its text, and the next write of `error`
+   without one clears it.
+3. Otherwise the run ends `dead_letter` with the reason. This includes a last attempt that timed
    out, a lost heartbeat on the last attempt (`crash`), and a job whose poison pill threshold
    is reached.
-3. A platform failure (`system_error`) ends the run `dead_letter` without spending another
+4. A platform failure (`system_error`) ends the run `dead_letter` without spending another
    attempt: a missing job, a permanent dispatch setup error, or too many snoozes
    (`MAX_SNOOZE_COUNT`). A setup error that may pass is snoozed instead.
-4. The SDK `fail` call, and a worker result handled with no executor attached, end the run
+5. The SDK `fail` call, and a worker result handled with no executor attached, end the run
    `failed` with `job_error`.
+
+A lost worker's run is usually requeued in SQL (`requeueLostWorkerRunsSQL`), which cannot judge a window or a time
+limit. A run whose policy has one waits for the reaper.
 
 ### Dead-letter cap
 
