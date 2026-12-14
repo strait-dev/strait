@@ -24,7 +24,9 @@ func (e *Executor) newSuccessfulRunTransition(
 	fields := map[string]any{
 		fieldFinishedAt: finished,
 	}
-	if len(result) > 0 {
+	if run.ResultRef != nil {
+		fields[fieldResultRef] = run.ResultRef
+	} else if len(result) > 0 {
 		fields["result"] = result
 	}
 	e.addExecutionTraceField(fields, domain.RunStateCompleted, execTrace)

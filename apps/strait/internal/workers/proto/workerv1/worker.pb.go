@@ -1267,7 +1267,8 @@ type TaskAssignment struct {
 	RunKind RunKind `protobuf:"varint,15,opt,name=run_kind,json=runKind,proto3,enum=strait.worker.v1.RunKind" json:"run_kind,omitempty"`
 	// For a workflow run: the steps that already ran, in the order they ran.
 	SavedResults []*SavedResult `protobuf:"bytes,16,rep,name=saved_results,json=savedResults,proto3" json:"saved_results,omitempty"`
-	// Set in place of payload_json when the payload is too large to be sent inline.
+	// Set in place of payload_json when the payload is too large to be sent inline. hmac_signature then
+	// covers the JSON object {"key","size","sha256"} of the reference, with the hash in lowercase hex.
 	PayloadRef *ValueRef `protobuf:"bytes,17,opt,name=payload_ref,json=payloadRef,proto3" json:"payload_ref,omitempty"`
 	// When the attempt ends, or the run when that is sooner. It is the Strait-Deadline of an HTTP call.
 	// timeout_ms is the same span counted from the moment the gateway sent the assignment.
@@ -1532,8 +1533,8 @@ func (x *SavedResult) GetErrorMessage() string {
 // ValueRef points to a value that is too large to be sent inline.
 type ValueRef struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Issued by Strait. The gateway never opens a uri a worker made up: it accepts only a reference
-	// that belongs to the project of the stream.
+	// The key that Strait gave to the value when the run uploaded it. It is not an address, and no
+	// server opens it as one: a run can only give a value that it uploaded or got.
 	Uri       string `protobuf:"bytes,1,opt,name=uri,proto3" json:"uri,omitempty"`
 	SizeBytes int64  `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	// The SHA-256 of the bytes, 32 bytes long.

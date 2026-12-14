@@ -218,6 +218,7 @@ type Server struct {
 	pipelineCallback           PipelineCallback
 	pipelineEngine             PipelineTrigger
 	txPool                     store.TxBeginner
+	values                     RunValues
 	actorSyncer                ActorSyncer
 	actorSyncs                 store.Cooldown
 	validate                   *validator.Validate
@@ -343,6 +344,7 @@ type ServerDeps struct {
 	Encryptor            Encryptor             // Optional: enables event source signature encryption.
 	ProjectLimit         ProjectCreateLimit    // Optional: limit seam consulted before a project is created.
 	CostService          CostService           // Optional: run cost history and exports.
+	Values               RunValues             // Optional: object storage for large payloads and results. Without it they are refused.
 	BudgetService        BudgetService         // Optional: cost budgets and held runs.
 	UsageReader          UsageReader           // Optional: per-project usage meters and limit standing.
 	ResourceLimit        ResourceLimit         // Optional: limit seam consulted before a counted resource is created.
@@ -419,6 +421,7 @@ func NewServer(deps ServerDeps) *Server {
 		pipelineCallback:   deps.PipelineCallback,
 		pipelineEngine:     deps.PipelineEngine,
 		txPool:             deps.TxPool,
+		values:             valuesOr(deps.Values),
 		actorSyncer:        deps.ActorSyncer,
 		validate:           newRequestValidator(),
 		maxRequestBodySize: maxBody,

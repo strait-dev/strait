@@ -31,6 +31,8 @@ func runCallOptions(ctx context.Context, run *domain.JobRun) (dispatch.Options, 
 		Attempt:  run.Attempt,
 		Claim:    run.ClaimGeneration,
 		Metadata: run.Metadata,
+
+		PayloadRef: run.PayloadRef,
 	}, nil
 }
 

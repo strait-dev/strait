@@ -242,13 +242,14 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 func judgeResult(workerID, message string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
 	// Cap error message so a worker can't bloat DB rows or page logs.
 	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
-	if tr.GetStatus() == workertask.StatusDeclared {
-		// Only declareError gives this status, next to the error it stands for.
+	if tr.GetStatus() == workertask.StatusDeclared || tr.GetStatus() == workertask.StatusReference {
+		// Only declareError and referOutput give these, next to what they stand for.
 		tr.Status = wordFailed
 	}
 	failed := tr.GetStatus() == wordFailed
 	tr.Status = endedStatus(tr.GetStatus(), tr.GetFailureReason())
 	refusal := refuseResultOutput(message, tr)
+	referOutput(tr)
 	if failed {
 		declareError(tr)
 	}

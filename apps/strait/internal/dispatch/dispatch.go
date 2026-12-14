@@ -29,8 +29,12 @@ type Options struct {
 	Deadline time.Time
 	// Metadata is the run metadata; targets forward its trace context only.
 	Metadata map[string]string
-	// ResultSchema, when set, rejects an output that does not match it.
+	// ResultSchema, when set, rejects an output that does not match it. The caller checks an
+	// OutputRef, whose value Call never reads.
 	ResultSchema json.RawMessage
+	// PayloadRef, when set, is sent in place of the payload. The customer reads the value with the
+	// run token.
+	PayloadRef *domain.ValueRef
 }
 
 // Result is what a target answered. It is meaningful next to an error too: the
@@ -38,6 +42,9 @@ type Options struct {
 type Result struct {
 	// Output is the value customer code returned. It is empty on any error.
 	Output json.RawMessage
+	// OutputRef is set in place of Output when customer code answered with a reference to a value it
+	// uploaded. Nothing about it is checked but its shape.
+	OutputRef *domain.ValueRef
 	// StatusCode is the HTTP status of the answer, zero when there was none or
 	// the target is not HTTP.
 	StatusCode int
@@ -74,7 +81,7 @@ func Call(ctx context.Context, target Target, payload []byte, opts Options) (Res
 	result.AttemptExpired = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	result.NotSent = refusedBeforeSend(err)
 	if err != nil {
-		result.Output = nil
+		result.Output, result.OutputRef = nil, nil
 		if result.AttemptExpired && !errors.Is(err, ErrCallTimedOut) {
 			err = fmt.Errorf("%w: %w", ErrCallTimedOut, err)
 		}

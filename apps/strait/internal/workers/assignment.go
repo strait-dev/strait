@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -44,6 +45,7 @@ func callOf(ctx context.Context, run *domain.JobRun, job *domain.Job, key string
 		IdempotencyKey: key,
 		EndsAt:         CallDeadlineFromContext(ctx),
 		Trace:          traceContext(run.Metadata),
+		PayloadRef:     run.PayloadRef,
 	}
 }
 
@@ -80,11 +82,20 @@ type assignmentSigner struct {
 
 func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*workerv1.TaskAssignment, error) {
 	call := &task.Call
+	payloadRef, err := protocolRef(call.PayloadRef)
+	if err != nil {
+		return nil, err
+	}
+	payload := []byte(task.Payload)
+	if payloadRef != nil {
+		payload = nil
+	}
 	a := &workerv1.TaskAssignment{
 		RunId:          publicRunID(task.RunID),
 		JobSlug:        call.JobSlug,
 		Queue:          call.Queue,
-		PayloadJson:    task.Payload,
+		PayloadJson:    payload,
+		PayloadRef:     payloadRef,
 		TimeoutSecs:    wholeSeconds(call.Deadline.Sub(now)),
 		TimeoutMs:      wholeMillis(call.Deadline.Sub(now)),
 		AssignmentId:   task.ID,
@@ -114,22 +125,38 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 	}
 	a.RunTokenJwt = signed
 
-	// The assignment is signed like an HTTP call: over the timestamp, the run ID as it
-	// is sent, and the payload.
+	if err := s.sign(a, &task, now); err != nil {
+		return nil, err
+	}
+	return sendable(a)
+}
+
+// sign signs the assignment like an HTTP call: over the timestamp, the run ID as it is
+// sent, and the payload. A payload reference is signed as the JSON document an HTTP call
+// sends: key, size and sha256 in this order, without spaces.
+func (s assignmentSigner) sign(a *workerv1.TaskAssignment, task *store.GatewayTask, now time.Time) error {
 	if task.SigningSecret == "" {
-		if call.Signed {
-			return nil, errNoAssignmentSecret
+		if task.Call.Signed {
+			return errNoAssignmentSecret
 		}
-		return sendable(a)
+		return nil
+	}
+	payload := a.GetPayloadJson()
+	if task.Call.PayloadRef != nil {
+		encoded, err := json.Marshal(task.Call.PayloadRef)
+		if err != nil {
+			return fmt.Errorf("encode payload reference: %w", err)
+		}
+		payload = encoded
 	}
 	secret, err := straitcrypto.DecryptField(s.decryptor, task.SigningSecret)
 	if err != nil {
-		return nil, fmt.Errorf("decrypt endpoint signing secret: %w", err)
+		return fmt.Errorf("decrypt endpoint signing secret: %w", err)
 	}
 	ts := strconv.FormatInt(now.UTC().Unix(), 10)
 	a.HmacTimestamp = ts
-	a.HmacSignature = straitcrypto.SignRequest([]byte(secret), ts, a.GetRunId(), task.Payload)
-	return sendable(a)
+	a.HmacSignature = straitcrypto.SignRequest([]byte(secret), ts, a.GetRunId(), payload)
+	return nil
 }
 
 func sendable(a *workerv1.TaskAssignment) (*workerv1.TaskAssignment, error) {

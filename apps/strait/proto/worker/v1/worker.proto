@@ -167,7 +167,8 @@ message TaskAssignment {
   RunKind run_kind = 15;
   // For a workflow run: the steps that already ran, in the order they ran.
   repeated SavedResult saved_results = 16;
-  // Set in place of payload_json when the payload is too large to be sent inline.
+  // Set in place of payload_json when the payload is too large to be sent inline. hmac_signature then
+  // covers the JSON object {"key","size","sha256"} of the reference, with the hash in lowercase hex.
   ValueRef payload_ref = 17;
   // When the attempt ends, or the run when that is sooner. It is the Strait-Deadline of an HTTP call.
   // timeout_ms is the same span counted from the moment the gateway sent the assignment.
@@ -199,8 +200,8 @@ message SavedResult {
 
 // ValueRef points to a value that is too large to be sent inline.
 message ValueRef {
-  // Issued by Strait. The gateway never opens a uri a worker made up: it accepts only a reference
-  // that belongs to the project of the stream.
+  // The key that Strait gave to the value when the run uploaded it. It is not an address, and no
+  // server opens it as one: a run can only give a value that it uploaded or got.
   string uri = 1;
   int64 size_bytes = 2;
   // The SHA-256 of the bytes, 32 bytes long.

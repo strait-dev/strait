@@ -31,6 +31,7 @@ type OnCompleteTrigger struct {
 	jobLookup       JobLookup
 	jobEnqueuer     JobEnqueuer
 	ledger          ChainLedger
+	values          RunValues
 	logger          *slog.Logger
 }
 
@@ -44,6 +45,7 @@ func NewOnCompleteTrigger(lookup PipelineLookup, trigger PipelineTriggerer, jobL
 		pipelineTrigger: trigger,
 		jobLookup:       jobLookup,
 		jobEnqueuer:     jobEnqueuer,
+		values:          noValues{},
 		logger:          logger,
 	}
 }
@@ -52,6 +54,13 @@ func NewOnCompleteTrigger(lookup PipelineLookup, trigger PipelineTriggerer, jobL
 // found it needs none. Without a ledger it deletes nothing.
 func (t *OnCompleteTrigger) WithLedger(ledger ChainLedger) *OnCompleteTrigger {
 	t.ledger = ledger
+	return t
+}
+
+// WithValues lets the trigger chain runs whose payload or result is kept in object storage. Without
+// it, or with nil, what such a run chains to is refused.
+func (t *OnCompleteTrigger) WithValues(values RunValues) *OnCompleteTrigger {
+	t.values = valuesOr(values)
 	return t
 }
 
@@ -103,18 +112,9 @@ func (t *OnCompleteTrigger) TriggerOnComplete(ctx context.Context, run *domain.J
 		return stoppedChain(err)
 	}
 
-	payload := result
-	if len(job.OnCompletePayloadMapping) > 0 {
-		mapped, mapErr := applyPayloadMapping(result, job.OnCompletePayloadMapping)
-		if mapErr != nil {
-			t.logger.Warn("on_complete payload mapping failed, using full result",
-				"job_id", job.ID,
-				"run_id", run.ID,
-				"error", mapErr,
-			)
-		} else {
-			payload = mapped
-		}
+	payload, err := t.completedPayload(ctx, run, job, result)
+	if err != nil {
+		return t.lostPayload(run, job, err)
 	}
 
 	var pipelineErr, jobErr error
@@ -159,20 +159,9 @@ func (t *OnCompleteTrigger) TriggerOnFailure(ctx context.Context, run *domain.Jo
 		return stoppedChain(err)
 	}
 
-	failurePayload, _ := marshalOnFailurePayload(job, run, errMsg)
-
-	payload := json.RawMessage(failurePayload)
-	if len(job.OnFailurePayloadMapping) > 0 {
-		mapped, mapErr := applyPayloadMapping(failurePayload, job.OnFailurePayloadMapping)
-		if mapErr != nil {
-			t.logger.Warn("on_failure payload mapping failed, using full failure context",
-				"job_id", job.ID,
-				"run_id", run.ID,
-				"error", mapErr,
-			)
-		} else {
-			payload = mapped
-		}
+	payload, err := t.failedPayload(ctx, run, job, errMsg)
+	if err != nil {
+		return t.lostPayload(run, job, err)
 	}
 
 	var pipelineErr, jobErr error

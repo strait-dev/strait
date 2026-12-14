@@ -10,9 +10,13 @@ import (
 	"strait/internal/domain"
 )
 
-// StatusSuccess is the status of a task that succeeded. Every other status is a
+// StatusSuccess is the status of a task that succeeded. Every other status but StatusReference is a
 // failure.
 const StatusSuccess = "success"
+
+// StatusReference is the status of a task that succeeded with a reference to a value its run uploaded.
+// Output holds the reference, see OutputRef.
+const StatusReference = "reference"
 
 // StatusAbandoned is the status of a task its worker gave up without an answer,
 // as it reports on reconnect for work it lost. The attempt failed by a crash.
@@ -35,13 +39,25 @@ type Result struct {
 	Status       string
 	// Error is the worker's own message.
 	Error string
-	// Output is what customer code returned, or the declared error. It means nothing with any other
+	// Output is what customer code returned, a reference to it, or the declared error. It means nothing with any other
 	// status.
 	Output json.RawMessage
 }
 
 // Succeeded reports that the task succeeded.
-func (r Result) Succeeded() bool { return r.Status == StatusSuccess }
+func (r Result) Succeeded() bool { return r.Status == StatusSuccess || r.Status == StatusReference }
+
+// OutputRef returns the reference of a task with StatusReference, and nil for any other.
+func (r Result) OutputRef() (*domain.ValueRef, error) {
+	if r.Status != StatusReference {
+		return nil, nil //nolint:nilnil // most tasks answer with the output itself
+	}
+	ref, err := domain.ParseValueRef(r.Output)
+	if err != nil {
+		return nil, err
+	}
+	return &ref, nil
+}
 
 // DeclaredError returns the typed error of a task with StatusDeclared, or nil.
 func (r Result) DeclaredError() *domain.DeclaredError {

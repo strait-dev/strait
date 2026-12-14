@@ -97,7 +97,9 @@ func (e *Executor) cancelDescendants(ctx context.Context, run *domain.JobRun) {
 type lateResult struct {
 	Status string          `json:"status"`
 	Result json.RawMessage `json:"result,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	// ResultRef is set in place of Result when the run answered with a reference.
+	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
+	Error     string           `json:"error,omitempty"`
 }
 
 // recordLateResult keeps an answer whose run refused the write. writeErr other

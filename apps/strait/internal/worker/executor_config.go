@@ -74,6 +74,8 @@ type ExecutorConfig struct {
 	JobEnqueuer       JobEnqueuer
 	// ChainLedger deletes the record of a chain once the executor has started it. Nil keeps no record.
 	ChainLedger ChainLedger
+	// Values keeps large payloads and results. Nil refuses them.
+	Values RunValues
 	// RunAdmission, when set, is consulted before each run executes; see RunAdmission.
 	RunAdmission RunAdmission
 	// RunCostRecorder, when set, records the cost of each completed run; see RunCostRecorder.
@@ -221,6 +223,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		mode:                    cfg.Mode,
 		version:                 cfg.Version,
 		runAdmission:            cfg.RunAdmission,
+		values:                  valuesOr(cfg.Values),
 		runCostRecorder:         cfg.RunCostRecorder,
 		deadLetterCap:           cfg.DeadLetterCap,
 		secretDecryptor:         cfg.SecretDecryptor,
@@ -238,7 +241,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 			cfg.JobLookup,
 			cfg.JobEnqueuer,
 			slog.Default(),
-		).WithLedger(cfg.ChainLedger),
+		).WithLedger(cfg.ChainLedger).WithValues(cfg.Values),
 		stop:                 make(chan struct{}),
 		done:                 make(chan struct{}),
 		drained:              make(chan struct{}),

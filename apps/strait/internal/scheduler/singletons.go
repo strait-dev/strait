@@ -31,6 +31,7 @@ const (
 	reaperHousekeepingLockID         int64 = 900_100_072
 	LateResultsLockID                int64 = 900_100_073
 	QueueTickerLockID                int64 = 900_100_074
+	bigValueSweepLockID              int64 = 900_100_075
 	reaperAdvisoryLockID             int64 = 0x5374726169745265
 	statsAggregatorLockID            int64 = 0x5374726169745361
 	indexMaintainerAdvisoryLockID    int64 = 0x5374726169744978
@@ -115,6 +116,7 @@ func Singletons() []Singleton {
 		{Name: reaperHousekeepingName, LockID: reaperHousekeepingLockID, Bound: 30 * time.Second},
 		{Name: "retention_records", LockID: retentionRecordsLockID, Bound: 30 * time.Second},
 		{Name: "priority_promoter", LockID: promoterAdvisoryLockID, Bound: defaultPromoteInterval},
+		{Name: bigValueSweepName, LockID: bigValueSweepLockID, Bound: bigValueSweepInterval, Owner: "bigvalue"},
 		{Name: "announce_project_deletes", LockID: retentionAlertsLockID, Bound: time.Minute},
 		{Name: "retention_runs", LockID: retentionRunsLockID, Bound: 5 * time.Minute},
 		{Name: "sweep_keys", LockID: retentionKeysLockID, Bound: 5 * time.Minute},

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -35,6 +36,10 @@ const (
 	// DeclaredErrorContentType marks the body of an error answer as a domain.DeclaredError.
 	DeclaredErrorContentType = "application/vnd.strait.error+json"
 
+	// ValueRefContentType marks a body as a domain.ValueRef in place of the value: the payload of a
+	// call, or the output of a 2xx answer.
+	ValueRefContentType = "application/vnd.strait.value-ref+json"
+
 	// MaxResponseBytes is the largest answer an HTTP target may send. A longer
 	// one fails the attempt; it is never cut and stored.
 	MaxResponseBytes = 1 << 20
@@ -65,6 +70,13 @@ type HTTPTarget struct {
 
 // Send signs payload and POSTs it once. Redirects are answers, not directions.
 func (t *HTTPTarget) Send(ctx context.Context, payload []byte, opts Options) (Result, error) {
+	if opts.PayloadRef != nil {
+		encoded, err := json.Marshal(opts.PayloadRef)
+		if err != nil {
+			return Result{}, &SetupError{Permanent: true, Err: err}
+		}
+		payload = encoded
+	}
 	if t.Client == nil || t.Client.Transport == nil {
 		// net/http would use http.DefaultTransport, which has no SSRF guard.
 		return Result{}, &SetupError{Permanent: true, Err: ErrNoHTTPTransport}
@@ -108,6 +120,9 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 		req.Header.Set(key, value)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if opts.PayloadRef != nil {
+		req.Header.Set("Content-Type", ValueRefContentType)
+	}
 	req.Header.Set("X-Run-Id", opts.RunID)
 	req.Header.Set("X-Job-Id", opts.JobID)
 	req.Header.Set("X-Attempt", strconv.Itoa(opts.Attempt))
@@ -149,6 +164,14 @@ func readResponse(resp *http.Response) (Result, error) {
 	if len(body) > MaxResponseBytes {
 		return result, &TargetRejectedError{Status: resp.StatusCode, Reason: ErrResponseTooLarge}
 	}
+	if hasMediaType(resp.Header, ValueRefContentType) {
+		ref, err := domain.ParseValueRef(body)
+		if err != nil {
+			return result, fmt.Errorf("%w: %w", ErrBadReference, err)
+		}
+		result.OutputRef = &ref
+		return result, nil
+	}
 	if len(body) > 0 {
 		result.Output = NormalizeResult(body)
 	}
@@ -158,9 +181,8 @@ func readResponse(resp *http.Response) (Result, error) {
 // readDeclaredError returns the typed error of an error answer, or nil. A document that cannot be
 // read declares nothing, so the status decides as it does for any other answer.
 func readDeclaredError(header http.Header, body []byte) *domain.DeclaredError {
-	mediaType, _, err := mime.ParseMediaType(header.Get("Content-Type"))
-	if err != nil || mediaType != DeclaredErrorContentType || len(body) > MaxResponseBytes {
-		return nil //nolint:nilerr // an answer of another type declares nothing
+	if !hasMediaType(header, DeclaredErrorContentType) || len(body) > MaxResponseBytes {
+		return nil
 	}
 	declared, err := domain.ParseDeclaredError(body)
 	if err != nil {
@@ -168,6 +190,11 @@ func readDeclaredError(header http.Header, body []byte) *domain.DeclaredError {
 		return nil
 	}
 	return declared
+}
+
+func hasMediaType(header http.Header, want string) bool {
+	mediaType, _, err := mime.ParseMediaType(header.Get("Content-Type"))
+	return err == nil && mediaType == want
 }
 
 func newReadError(err error) error {

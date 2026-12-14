@@ -81,6 +81,7 @@ func (p *plane) dispatch(answer func(a *workerv1.TaskAssignment)) *workertask.Re
 
 func TestRefusedOutput(t *testing.T) {
 	ref := &workerv1.ValueRef{Uri: "s3://bucket/values/x", SizeBytes: 1, Sha256: bytes.Repeat([]byte{1}, 32)}
+	badRef := &workerv1.ValueRef{Uri: "s3://bucket/values/x", SizeBytes: 1, Sha256: []byte{1}}
 	for name, start := range planes {
 		t.Run("WRK-082 the output limit, "+name, func(t *testing.T) {
 			p := start(t)
@@ -114,23 +115,72 @@ func TestRefusedOutput(t *testing.T) {
 			assert.Equal(t, workertask.StatusSuccess, got.Status)
 		})
 
-		t.Run("PROTO-020 an output by reference is refused and not lost without a word, "+name, func(t *testing.T) {
+		t.Run("PROTO-020 an output by reference reaches the engine, "+name, func(t *testing.T) {
+			p := start(t)
+			got := p.dispatch(func(a *workerv1.TaskAssignment) {
+				tr := result(a, nil)
+				tr.OutputRef = ref
+				p.worker.sendResult(tr)
+			})
+			assert.Equal(t, workertask.StatusReference, got.Status)
+			assert.True(t, got.Succeeded())
+			stored, err := got.OutputRef()
+			require.NoError(t, err)
+			assert.Equal(t, new(valueRefOf(ref)), stored)
+			assert.Empty(t, p.worker.refusals())
+		})
+
+		t.Run("PROTO-020 a malformed reference is refused and not lost without a word, "+name, func(t *testing.T) {
 			p := start(t)
 			var runID string
 			got := p.dispatch(func(a *workerv1.TaskAssignment) {
 				runID = a.GetRunId()
 				tr := result(a, nil)
-				tr.OutputRef = ref
+				tr.OutputRef = badRef
 				p.worker.sendResult(tr)
 			})
 			assert.Equal(t, workertask.StatusRefused, got.Status)
-			assert.Equal(t, "the worker answered with output_ref, and output references are not supported yet", got.Error)
+			assert.Contains(t, got.Error, "the worker answered with an output_ref that cannot be used")
 			require.Eventually(t, func() bool { return len(p.worker.refusals()) == 1 }, 5*time.Second, 5*time.Millisecond)
 			refusal := p.worker.refusals()[0]
 			assert.Equal(t, workerv1.ErrorCode_ERROR_CODE_INVALID_MESSAGE, refusal.GetCode())
 			assert.Equal(t, "task_result.output_ref", refusal.GetField())
 			assert.Equal(t, runID, refusal.GetRunId())
-			assert.NotContains(t, refusal.String(), ref.GetUri(), "a refusal never holds a value of the message")
+			assert.NotContains(t, refusal.String(), badRef.GetUri(), "a refusal never holds a value of the message")
+
+			got = p.dispatch(func(a *workerv1.TaskAssignment) {
+				tr := result(a, []byte(`1`))
+				tr.OutputRef = ref
+				p.worker.sendResult(tr)
+			})
+			assert.Equal(t, workertask.StatusRefused, got.Status)
+			assert.Contains(t, got.Error, "both output_json and output_ref")
+		})
+
+		t.Run("PROTO-020 a worker cannot name the status of a reference itself, "+name, func(t *testing.T) {
+			p := start(t)
+			got := p.dispatch(func(a *workerv1.TaskAssignment) {
+				tr := result(a, []byte(`{"key":"values/other/value"}`))
+				tr.Status = workertask.StatusReference
+				p.worker.sendResult(tr)
+			})
+			assert.False(t, got.Succeeded(), got.Status)
+		})
+
+		t.Run("RUNS-006 a payload by reference is sent as one, "+name, func(t *testing.T) {
+			p := start(t)
+			run, got := p.run(), make(chan *workertask.Result, 1)
+			run.Payload, run.PayloadRef = nil, new(valueRefOf(ref))
+			p.background(func(context.Context) {
+				result, err := p.send(within(t), run, p.job)
+				assert.NoError(t, err)
+				got <- result
+			})
+			a := p.worker.waitFor(1)[0]
+			assert.Empty(t, a.GetPayloadJson())
+			assert.Equal(t, valueRefOf(ref), valueRefOf(a.GetPayloadRef()))
+			p.worker.sendResult(result(a, []byte(`1`)))
+			assert.Equal(t, workertask.StatusSuccess, (<-got).Status)
 		})
 
 		t.Run("WRK-082 the output of a failed call is dropped and its own error stays, "+name, func(t *testing.T) {
@@ -200,7 +250,7 @@ func TestRefusedOutput(t *testing.T) {
 			}
 		}
 		tooLarge, byRef := reported(sent[0]), reported(sent[1])
-		tooLarge.OutputJson, byRef.OutputRef = outputOfSize(protocol.MaxInlineOutputBytes+1), ref
+		tooLarge.OutputJson, byRef.OutputRef = outputOfSize(protocol.MaxInlineOutputBytes+1), badRef
 		second := g.connect("w1", workerOptions{slots: 2, work: neverAnswers, inFlight: []*workerv1.InFlightTask{tooLarge, byRef}})
 
 		for range 2 {

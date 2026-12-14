@@ -68,7 +68,7 @@ func runFailureReason(err error) domain.FailureReason {
 		return answerFailureReason(*rejected)
 	case errors.As(err, &answered):
 		return answerFailureReason(dispatch.TargetRejectedError{Status: answered.StatusCode})
-	case errors.Is(err, dispatch.ErrBadResult):
+	case errors.Is(err, dispatch.ErrBadResult), errors.Is(err, dispatch.ErrBadReference):
 		return domain.FailureReasonJobError
 	case errors.As(err, &setupErr), errors.Is(err, context.Canceled):
 		return domain.FailureReasonSystemError

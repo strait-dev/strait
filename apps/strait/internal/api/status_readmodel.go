@@ -28,6 +28,15 @@ func cloneJobRunForStatusCache(run *domain.JobRun) *domain.JobRun {
 	cp.Metadata = cloneStringMap(run.Metadata)
 	cp.Payload = append([]byte(nil), run.Payload...)
 	cp.Result = append([]byte(nil), run.Result...)
+	cp.PayloadRef, cp.ResultRef = cloneValueRef(run.PayloadRef), cloneValueRef(run.ResultRef)
+	return &cp
+}
+
+func cloneValueRef(ref *domain.ValueRef) *domain.ValueRef {
+	if ref == nil {
+		return nil
+	}
+	cp := *ref
 	return &cp
 }
 

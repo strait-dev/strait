@@ -363,6 +363,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err != nil {
 		return err
 	}
+	values, err := newBigValues(ctx, cfg, pools)
+	if err != nil {
+		return err
+	}
 	apiDeps := apiServerDeps{
 		config:             cfg,
 		queries:            paths.api.queries,
@@ -386,6 +390,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		clickHouseExporter: chExporter,
 		usage:              usageRT,
 		logDrainAllow:      logDrainAllow,
+		values:             values.api,
 	}
 	workerDeps := workerRuntimeDeps{
 		config:      cfg,
@@ -412,6 +417,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		clickHouseExporter: chExporter,
 		encryptor:          apiEncryptor,
 		usage:              usageRT,
+		values:             values,
 	}
 	workerDeps.sloEvaluator = newSLOEvaluator(paths.background.queries)
 	workerDeps.lateResults = &lateResultFinalizer{}

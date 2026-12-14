@@ -769,6 +769,8 @@ func (s *Server) routes() chi.Router {
 			r.Use(s.runTokenAuth) // must be inside {runID} group so chi.URLParam("runID") is populated
 			r.Use(s.sdkResponseHeaders)
 			r.Get("/payload", TypedHandler(s, http.StatusOK, s.handleSDKGetPayload))
+			r.Post("/values", s.handleSDKUploadValue)
+			r.Get("/values/{valueID}", s.handleSDKReadValue)
 			r.Post("/log", TypedHandler(s, http.StatusCreated, s.handleSDKLog))
 			r.Post("/events", TypedHandler(s, http.StatusCreated, s.handleSDKEvents))
 			r.Post("/progress", TypedHandler(s, http.StatusCreated, s.handleSDKProgress))

@@ -120,7 +120,28 @@ func (e *Executor) dispatchRunning(ctx context.Context, ec *ExecutionContext, po
 		return
 	}
 
-	e.handleSuccessWithStats(ctx, run, job, result, execTrace, readiness.prefetch.adaptiveStats)
+	e.settleAnswer(ctx, answeredDispatch{
+		run: run, job: job, policy: policy, trace: execTrace, stats: readiness.prefetch.adaptiveStats,
+	}, result.Output, result.OutputRef)
+}
+
+// answeredDispatch is an HTTP attempt whose endpoint answered.
+type answeredDispatch struct {
+	run    *domain.JobRun
+	job    *domain.Job
+	policy executionPolicy
+	trace  *domain.ExecutionTrace
+	stats  *store.JobHealthStats
+}
+
+// settleAnswer ends a run with what its endpoint returned. A reference the run may not end with fails
+// the attempt, and so does one that could not be taken in time.
+func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output json.RawMessage, ref *domain.ValueRef) {
+	if err := e.takeResult(ctx, d.run, d.job, ref); err != nil {
+		e.handleFailure(ctx, d.run, d.job, d.policy, err, d.trace)
+		return
+	}
+	e.handleSuccessWithStats(ctx, d.run, d.job, output, d.trace, d.stats)
 }
 
 // failedDispatch is an HTTP attempt whose primary call returned an error.
@@ -147,7 +168,9 @@ func (e *Executor) settleFailedDispatch(ctx context.Context, d failedDispatch) {
 	}
 	fallback := e.tryFallbackDispatch(ctx, job, run, err, d.attemptTimeout)
 	if fallback.succeeded {
-		e.handleSuccessWithStats(ctx, run, job, fallback.result, d.trace, d.stats)
+		e.settleAnswer(ctx, answeredDispatch{
+			run: run, job: job, policy: d.policy, trace: d.trace, stats: d.stats,
+		}, fallback.result, fallback.resultRef)
 		return
 	}
 	if errors.Is(fallback.err, domain.ErrRunCanceled) {
@@ -213,6 +236,7 @@ func (e *Executor) transitionRunToRunning(ctx context.Context, run *domain.JobRu
 // value means no fallback call was made.
 type fallbackAttempt struct {
 	result    json.RawMessage
+	resultRef *domain.ValueRef
 	err       error
 	succeeded bool
 	// timedOut reports that the fallback's own attempt time ran out.
@@ -260,5 +284,5 @@ func (e *Executor) tryFallbackDispatch(
 	if err != nil {
 		return fallbackAttempt{err: err, timedOut: result.AttemptExpired}
 	}
-	return fallbackAttempt{result: result.Output, succeeded: true}
+	return fallbackAttempt{result: result.Output, resultRef: result.OutputRef, succeeded: true}
 }

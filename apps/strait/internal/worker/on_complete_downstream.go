@@ -56,10 +56,11 @@ func stoppedChain(err error) error {
 func refusedForGood(err error) bool {
 	return errors.Is(err, ErrChainRefused) ||
 		errors.Is(err, store.ErrJobNotFound) ||
-		errors.Is(err, store.ErrPipelineNotFound)
+		errors.Is(err, store.ErrPipelineNotFound) ||
+		valueLost(err)
 }
 
-func (t *OnCompleteTrigger) triggerPipeline(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) error {
+func (t *OnCompleteTrigger) triggerPipeline(ctx context.Context, run *domain.JobRun, job *domain.Job, payload chainPayload, slug, triggeredBy string, depth int) error {
 	if t.pipelineLookup == nil || t.pipelineTrigger == nil {
 		return nil
 	}
@@ -79,11 +80,15 @@ func (t *OnCompleteTrigger) triggerPipeline(ctx context.Context, run *domain.Job
 		return fmt.Errorf("look up chained pipeline: %w", err)
 	}
 
+	input, err := t.inline(ctx, run, payload)
+	if err != nil {
+		return t.lostPayload(run, job, err)
+	}
 	wfRun, triggerErr := t.pipelineTrigger.TriggerPipeline(
 		ctx,
 		pipeline.ID,
 		job.ProjectID,
-		payload,
+		input,
 		triggeredBy,
 		nil,
 		map[string]string{
@@ -116,7 +121,7 @@ func (t *OnCompleteTrigger) triggerPipeline(ctx context.Context, run *domain.Job
 	return nil
 }
 
-func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) error {
+func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, job *domain.Job, payload chainPayload, slug, triggeredBy string, depth int) error {
 	if t.jobLookup == nil || t.jobEnqueuer == nil {
 		return nil
 	}
@@ -155,7 +160,15 @@ func (t *OnCompleteTrigger) triggerJob(ctx context.Context, run *domain.JobRun, 
 		return nil
 	}
 
-	downstreamRun := newChainedRun(run, job, targetJob.ID, payload, triggeredBy, depth)
+	downstreamRun := newChainedRun(run, job, targetJob.ID, triggeredBy, depth)
+	if err := t.give(ctx, downstreamRun, payload); err != nil {
+		if payloadRefused(err) {
+			t.logger.Error("chained job not started: its payload cannot be stored",
+				"job_id", job.ID, "run_id", run.ID, "target_job_id", targetJob.ID, "error", err)
+			return nil
+		}
+		return err
+	}
 
 	return t.enqueueChainedRun(ctx, downstreamRun, targetJob.ID, triggeredBy)
 }
@@ -190,12 +203,11 @@ func (t *OnCompleteTrigger) enqueueChainedRun(ctx context.Context, chained *doma
 
 // newChainedRun is the run of the target job that run of job chains to.
 func newChainedRun(
-	run *domain.JobRun, job *domain.Job, targetJobID string, payload json.RawMessage, triggeredBy string, depth int,
+	run *domain.JobRun, job *domain.Job, targetJobID, triggeredBy string, depth int,
 ) *domain.JobRun {
 	return &domain.JobRun{
 		JobID:        targetJobID,
 		ProjectID:    job.ProjectID,
-		Payload:      payload,
 		TriggeredBy:  triggeredBy,
 		ParentRunID:  run.ID,
 		LineageDepth: depth,

@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/bigvalue"
+	"strait/internal/bigvalue/blobfake"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pipelines"
@@ -40,6 +42,7 @@ type chainingEnv struct {
 	queue   *queue.PgQueQueue
 	project string
 	url     string
+	s3      *blobfake.S3
 	deps    workerRuntimeDeps
 }
 
@@ -73,7 +76,12 @@ func newChainingEnv(t *testing.T) chainingEnv {
 		}),
 		project: testutil.ID("project-chaining-" + uuid.Must(uuid.NewV7()).String()),
 		url:     endpoint.URL,
+		s3:      blobfake.New(),
 	}
+	objects, err := bigvalue.NewS3Objects(env.s3, bigvalue.S3Options{Bucket: "values"})
+	require.NoError(t, err)
+	values, err := bigvalue.New(store.NewScopedPool(chainingDB.Pool, chainingDB.Pool, false), objects, bigvalue.Options{})
+	require.NoError(t, err)
 	require.NoError(t, env.queries.CreateProject(ctx, &domain.Project{ID: env.project, OrgID: "org-chaining", Name: "chaining"}))
 	engine := pipelines.NewPipelineEngine(env.queries, env.queue, slog.Default())
 	steps := pipelines.NewStepCallback(env.queries, engine, slog.Default())
@@ -93,6 +101,7 @@ func newChainingEnv(t *testing.T) chainingEnv {
 		queue:          env.queue,
 		stepCallback:   steps,
 		pipelineEngine: engine,
+		values:         bigValues{api: values, dispatch: values, timer: values, background: values},
 		dispatch: pathRuntime{
 			dataPath: dataPath{
 				pool: chainingDB.Pool, db: store.NewScopedPool(chainingDB.Pool, chainingDB.Pool, false),
@@ -170,7 +179,7 @@ func (e chainingEnv) endedRun(t *testing.T, job *domain.Job, status domain.RunSt
 // report delivers the end of run the way the API and the scheduler do.
 func (e chainingEnv) report(t *testing.T, run *domain.JobRun) {
 	t.Helper()
-	callback := newChainingStepCallback(e.deps.config, e.queries, e.queue, e.deps.pipelineEngine, e.deps.stepCallback)
+	callback := newChainingStepCallback(e.deps.config, e.queries, e.queue, e.deps.pipelineEngine, e.deps.stepCallback, e.deps.values.background)
 	require.NoError(t, callback.OnJobRunTerminal(context.Background(), run))
 }
 
@@ -380,7 +389,7 @@ func (e chainingEnv) end(t *testing.T, run *domain.JobRun, to domain.RunStateNam
 
 // relay builds the relay the scheduler runs.
 func (e chainingEnv) relay() *scheduler.ChainRelay {
-	callback := newChainingStepCallback(e.deps.config, e.queries, e.queue, e.deps.pipelineEngine, e.deps.stepCallback)
+	callback := newChainingStepCallback(e.deps.config, e.queries, e.queue, e.deps.pipelineEngine, e.deps.stepCallback, e.deps.values.background)
 	return scheduler.NewChainRelay(e.queries, callback, scheduler.ChainRelayConfig{Locker: e.queries})
 }
 
@@ -578,7 +587,7 @@ func TestReaperEndedRunsChain(t *testing.T) {
 			`UPDATE run_attempts SET heartbeat_at = now() - interval '2 hours' WHERE run_id = $1 AND outcome IS NULL`, run.ID)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, tag.RowsAffected())
-		callback := newChainingStepCallback(env.deps.config, env.queries, env.queue, env.deps.pipelineEngine, env.deps.stepCallback)
+		callback := newChainingStepCallback(env.deps.config, env.queries, env.queue, env.deps.pipelineEngine, env.deps.stepCallback, env.deps.values.background)
 
 		scheduler.NewReaper(env.queries, time.Second, time.Hour, 0, 0, false, callback).ReapOnce(ctx)
 

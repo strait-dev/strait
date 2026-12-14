@@ -156,6 +156,10 @@ func isRetryableTerminalCompletionError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
+	if _, ok := errors.AsType[*store.BigValueUnavailableError](err); ok {
+		// Object storage did not answer, or it has no such value.
+		return !errors.Is(err, store.ErrBlobNotFound)
+	}
 	return isRetryablePostgresError(err)
 }
 

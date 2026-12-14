@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http/httptrace"
 	"sync"
@@ -80,27 +79,27 @@ func (r *httpDispatchTraceRecorder) executionTrace(gotLastByte time.Time) *domai
 	return execTrace
 }
 
-func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *domain.JobRun) (json.RawMessage, *domain.ExecutionTrace, error) {
+func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *domain.JobRun) (dispatch.Result, *domain.ExecutionTrace, error) {
 	traceRecorder := newHTTPDispatchTraceRecorder(time.Now())
 
 	tracedCtx := httptrace.WithClientTrace(ctx, traceRecorder.clientTrace())
 
 	inputs, err := e.dispatchInputs(tracedCtx, job, run)
 	if err != nil {
-		return nil, nil, err
+		return dispatch.Result{}, nil, err
 	}
 
 	target, opts, err := e.httpCall(tracedCtx, job.EndpointURL, job, run, buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint))
 	if err != nil {
-		return nil, nil, err
+		return dispatch.Result{}, nil, err
 	}
 
 	if err := e.recordCall(tracedCtx, run, store.CallPrimary); err != nil {
 		if errors.Is(err, domain.ErrRunCanceled) {
-			return nil, nil, err
+			return dispatch.Result{}, nil, err
 		}
 		// Nothing was sent, so the run waits like one whose inputs could not be read.
-		return nil, nil, newSetupError(false, "%w", err)
+		return dispatch.Result{}, nil, newSetupError(false, "%w", err)
 	}
 
 	result, err := dispatch.Call(tracedCtx, target, run.Payload, opts)
@@ -109,7 +108,7 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 		e.withdrawCall(tracedCtx, run, store.CallPrimary)
 	}
 
-	return result.Output, traceRecorder.executionTrace(gotLastByte), err
+	return result, traceRecorder.executionTrace(gotLastByte), err
 }
 
 // dispatchInputs reads what the request headers are built from. Secrets and checkpoint

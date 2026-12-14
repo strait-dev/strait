@@ -4916,6 +4916,9 @@
             "type": "string"
           },
           "payload": {},
+          "payload_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "pipeline_step_run_id": {
             "type": "string"
           },
@@ -4933,6 +4936,9 @@
             "type": "string"
           },
           "result": {},
+          "result_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "retry_backoff": {
             "type": "string"
           },
@@ -7360,6 +7366,9 @@
                 "parent_run_id": {
                   "type": "string"
                 },
+                "payload_ref": {
+                  "$ref": "#/components/schemas/ValueRef"
+                },
                 "pipeline_step_run_id": {
                   "type": "string"
                 },
@@ -7375,6 +7384,9 @@
                 },
                 "replay_of_run_id": {
                   "type": "string"
+                },
+                "result_ref": {
+                  "$ref": "#/components/schemas/ValueRef"
                 },
                 "retry_backoff": {
                   "type": "string"
@@ -7645,7 +7657,10 @@
             "readOnly": true,
             "type": "string"
           },
-          "result": {}
+          "result": {},
+          "result_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          }
         },
         "type": "object"
       },
@@ -7661,7 +7676,10 @@
             "readOnly": true,
             "type": "string"
           },
-          "payload": {}
+          "payload": {},
+          "payload_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          }
         },
         "type": "object"
       },
@@ -8043,6 +8061,9 @@
             "type": "string"
           },
           "payload": {},
+          "payload_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "project_id": {
             "type": "string"
           },
@@ -9693,6 +9714,36 @@
           "meters",
           "daily",
           "limits"
+        ],
+        "type": "object"
+      },
+      "ValueRef": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/ValueRef.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "size",
+          "sha256"
         ],
         "type": "object"
       },
@@ -12360,6 +12411,334 @@
           }
         ],
         "summary": "Send a stream chunk",
+        "tags": [
+          "SDK"
+        ]
+      }
+    },
+    "/sdk/v1/runs/{runID}/values": {
+      "post": {
+        "description": "Stores the body, up to 10 MB, as a value of the run and returns a reference to it. The run can then end with the reference as its result or give it to a child run as its payload. A value nothing refers to is deleted after a day. Content-Length is required. One run uploads at most 200 values and 500 MB.",
+        "operationId": "sdk-upload-value",
+        "parameters": [
+          {
+            "description": "Run ID",
+            "in": "path",
+            "name": "runID",
+            "required": true,
+            "schema": {
+              "description": "Run ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Lowercase hex SHA-256 of the body",
+            "in": "header",
+            "name": "Strait-Value-Sha256",
+            "required": true,
+            "schema": {
+              "description": "Lowercase hex SHA-256 of the body",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentEncoding": "base64",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValueRef"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "411": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Length Required"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Upload a large value",
+        "tags": [
+          "SDK"
+        ]
+      }
+    },
+    "/sdk/v1/runs/{runID}/values/{valueID}": {
+      "get": {
+        "description": "Streams a value the run uploaded or refers to, such as its payload. The id is the last part of the key of the reference. A response shorter than its Content-Length failed the check of its hash.",
+        "operationId": "sdk-read-value",
+        "parameters": [
+          {
+            "description": "Run ID",
+            "in": "path",
+            "name": "runID",
+            "required": true,
+            "schema": {
+              "description": "Run ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Value ID",
+            "in": "path",
+            "name": "valueID",
+            "required": true,
+            "schema": {
+              "description": "Value ID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "contentEncoding": "base64",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Strait-Value-Sha256": {
+                "schema": {
+                  "description": "Lowercase hex SHA-256 of the value",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read a large value",
         "tags": [
           "SDK"
         ]

@@ -12,6 +12,7 @@ const (
 	fieldMaxAttempts   = "max_attempts"
 	fieldNextRetryAt   = "next_retry_at"
 	fieldProjectID     = "project_id"
+	fieldResultRef     = "result_ref"
 	fieldRetryingSince = "retrying_since"
 	fieldStartedAt     = "started_at"
 )

@@ -96,6 +96,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    permissions, the quota and the dependencies (`prefetchPersonTrigger`). Each cache serves such a read
    only where it would have served its own, so a revoked key, a removed permission or a lowered quota holds
    for the next request.
+   The two routes of large values (`run_values.go`) are registered without that transaction, because the bytes pass
+   through the server while the request runs, for up to 5 minutes.
 5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.

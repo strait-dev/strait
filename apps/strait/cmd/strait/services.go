@@ -25,6 +25,7 @@ import (
 
 	"strait/internal/api"
 	"strait/internal/approvals"
+	"strait/internal/bigvalue"
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -645,6 +646,7 @@ type apiServerDeps struct {
 	clickHouseExporter *clickhouse.Exporter
 	usage              *usageRuntime
 	logDrainAllow      *httputil.PrivateAllowlist
+	values             *bigvalue.Values
 }
 
 type pgxPoolStatter struct {
@@ -715,9 +717,10 @@ func startAPIServer(deps apiServerDeps) {
 		Metrics:              deps.metrics,
 		TaskHook:             deps.taskHook,
 		HealthRegistry:       deps.healthRegistry,
-		PipelineCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.pipelineEngine, deps.stepCallback),
+		PipelineCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.pipelineEngine, deps.stepCallback, deps.values),
 		PipelineEngine:       deps.pipelineEngine,
 		TxPool:               deps.txPool,
+		Values:               deps.values,
 		PoolStatter:          apiStats,
 		TriggerPoolStatter:   triggerStats,
 		AnalyticsPoolStatter: analyticsStats,
@@ -1008,6 +1011,7 @@ type workerRuntimeDeps struct {
 	workerPlane        *workers.Server
 	encryptor          api.Encryptor
 	usage              *usageRuntime
+	values             bigValues
 	// lateResults is set by the executor and used by the scheduler.
 	lateResults *lateResultFinalizer
 	// sloEvaluator is shared by the scheduler, which runs it, and the outbox
@@ -1168,10 +1172,10 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
-			PipelineCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback),
+			PipelineCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback, deps.values.timer),
 		}))
 
-	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.pipelineEngine, deps.stepCallback)
+	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.pipelineEngine, deps.stepCallback, deps.values.background)
 	schedOpts = append(schedOpts, scheduler.WithJobs(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
 		Locker: queries,
 		Logger: slog.Default(),
@@ -1301,9 +1305,10 @@ func newChainingStepCallback(
 	q queue.Queue,
 	engine *pipelines.PipelineEngine,
 	steps *pipelines.StepCallback,
+	values *bigvalue.Values,
 ) chainingStepCallback {
 	chain := newRunChain(cfg, queries, q, engine)
-	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default()).WithLedger(queries)
+	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default()).WithLedger(queries).WithValues(values)
 	return chainingStepCallback{
 		steps:    steps,
 		chaining: worker.NewChainingCallback(steps, queries, trigger),
@@ -1425,6 +1430,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 		}).WithAdvisoryLocker(queries).Job(),
 		scheduler.CanaryJob(pipelines.NewCanaryEvaluator(queries, slog.Default())),
 		newLateResultsJob(deps),
+		bigValueSweepJob(deps.values.background, queries),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
 		jobs = append(jobs,
@@ -1522,6 +1528,7 @@ func buildExecutorConfig(
 		JobLookup:               deps.dispatch.queries,
 		JobEnqueuer:             chain,
 		ChainLedger:             deps.dispatch.queries,
+		Values:                  deps.values.dispatch,
 		Partitions:              partitions,
 		PartitionWeights:        partitionWeights,
 		ExecutorHTTPTimeout:     cfg.ExecutorHTTPTimeout,

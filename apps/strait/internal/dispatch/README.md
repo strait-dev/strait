@@ -30,6 +30,7 @@ Errors, tested with `errors.Is` and `errors.As`:
 | `ErrNoWorkerForJob` | Also an `ErrNoWorkerAvailable`: the queue has workers, but none of them runs the job. |
 | `ErrCallRequeued` | Also an `ErrTargetUnreachable`: the worker was lost, and its gateway already put the run back in the queue. |
 | `ErrBadResult` | The output does not match the result schema. It is not returned. |
+| `ErrBadReference` | The answer refers to a value that is malformed, missing, not the run's own, or of another size or hash. |
 | `SetupError` | The call could not be built, so nothing was sent. It never counts against the target. |
 
 `Call` sets `Result.NotSent` for the three errors that say nothing was sent (`ErrTargetBlocked`,
@@ -69,6 +70,11 @@ None. Circuit and health rows are written by `worker` through `store`, keyed by 
    `TargetRejectedError`.
 5. `Call` checks a non-empty output against the result schema.
 
+A payload in object storage (`Options.PayloadRef`) is sent as the JSON of its reference, with
+`ValueRefContentType` over HTTP and in `payload_ref` to a worker. An answer of that content type, or a worker's
+`output_ref`, comes back as `Result.OutputRef`, with its shape checked. Dispatch does not know whether the value
+exists: the caller takes it, and checks its bytes against the result schema.
+
 ## Invariants and gotchas
 
 - Every call for one run carries one idempotency key: retries, the fallback, a worker
@@ -77,6 +83,8 @@ None. Circuit and health rows are written by `worker` through `store`, keyed by 
 - Headers Strait owns are written after job secrets, so a secret name cannot replace them.
 - A declared error counts only with the content type `DeclaredErrorContentType`, so an API that answers JSON
   of the same shape changes nothing. One that cannot be read declares nothing.
+- A reference counts only with the content type `ValueRefContentType`, for the same reason. It is never used as an
+  address.
 - A redirect is an answer. `Location` is removed before `net/http` reads it, because its parse
   error quotes the value. `NewHTTPClient` installs the remover once, around the guarded transport
   (`httputil.WithoutRedirectLocation`); `HTTPTarget.Send` makes no copy of the client.
