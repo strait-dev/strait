@@ -245,6 +245,9 @@ move to `waiting`, the child and the event the parent waits on in one transactio
 chunk, which is published and not stored, is checked before it goes out and not with it. See
 [run-lifecycle.md](run-lifecycle.md#the-claim).
 
+An API key or person that can read a run downloads its payload and result through the server too, with
+`Content-Disposition: attachment`, `application/octet-stream` and `nosniff`, because the bytes are a customer's.
+
 A run token also uploads and reads the large values of its run (`/sdk/v1/runs/{runID}/values`). A run reads what it
 uploaded, its payload and its result; any other key is not found, also one of the same project. The bytes pass through
 the server, so there is no link to the bucket that could outlive the token, and the key of a reference is never used as

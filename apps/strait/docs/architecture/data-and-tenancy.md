@@ -661,8 +661,13 @@ a batch of one.
 A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). A larger one lives in object storage, and
 the run keeps a reference in `payload_ref` or `result_ref`: the object key, the size and the SHA-256, with the column of
 the value itself `NULL`. Nothing above `domain.MaxValueSize` (10 MB) is accepted. Without `BLOB_S3_BUCKET` there are no
-such values, and an upload is refused.
+such values, an upload is refused, and everything inline stays in its row.
 
+- With a bucket, the server stores what arrives inline over the limit: the payload of a trigger, also in bulk, and of a
+  spawned or continued run, and the result of a run that is not a step of a pipeline. Triggers that a debounce or batch
+  window holds, events, rescheduled payloads and pipelines stay inline.
+- Who may read a run may download its payload and its result (`GET /v1/runs/{runID}/payload`, `/result`), as a file that
+  no browser renders.
 - Customer code uploads and reads a value with its run token (`internal/api/run_values.go`). The bytes pass through the
   server, so nobody gets a link to the bucket, and the access ends with the token.
 - An answer over HTTP is a reference when it has the content type `dispatch.ValueRefContentType`, and over a worker

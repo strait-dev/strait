@@ -40,7 +40,7 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
 - `Service` adds `Get`, `List` and `Cancel`, each by `store.TenantScope`. `List` returns summaries:
   `Get` is what reads a run's payload, result and execution trace.
 
-Errors: `ErrInvalidTrigger` (as `*InvalidTriggerError` with `job_disabled` or `job_paused`),
+Errors: `ErrInvalidTrigger` (as `*InvalidTriggerError` with `job_disabled`, `job_paused` or `payload_too_large`),
 `ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedQuota`, `ErrExecutingQuota`, `ErrJobRateLimit`,
 `ErrCostBudget` (each an `ErrLimitReached`), `ErrAdmissionBusy` (the locks were held too long, so
 the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`.

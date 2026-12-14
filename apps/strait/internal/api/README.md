@@ -96,8 +96,15 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    permissions, the quota and the dependencies (`prefetchPersonTrigger`). Each cache serves such a read
    only where it would have served its own, so a revoked key, a removed permission or a lowered quota holds
    for the next request.
-   The two routes of large values (`run_values.go`) are registered without that transaction, because the bytes pass
+   The routes of large values (`run_values.go`: upload and read for a run token, and the downloads
+   `/v1/runs/{runID}/payload` and `/result`) are registered without that transaction, because the bytes pass
    through the server while the request runs, for up to 5 minutes.
+   With object storage, `storeLargePayloads` (`large_trigger.go`) runs before `rlsTxMiddleware`: after the key, the
+   project rate limit, the permission and the rate limit of the route, it reads a trigger over 256 KB, checks what
+   the handler would refuse, stores the payload, and hands on the request with a short stand-in that holds its
+   hash. So the request waits for the caller and for object storage with no connection and no admission slot, and
+   `largeTriggerSlots` bounds how many do that at a time. The run's id is made there, because it owns the value. A
+   request that creates no run leaves a value without an owner, which the sweep deletes after a day.
 5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.

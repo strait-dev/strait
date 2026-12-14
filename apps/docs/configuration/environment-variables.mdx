@@ -49,7 +49,7 @@ export STRAIT_ENV="production"
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. |
 | `REQUEST_TIMEOUT` | `30s` | Max time for incoming HTTP requests. |
-| `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. |
+| `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. With [object storage](#object-storage), the trigger of one job takes a payload of up to 10 MB on top of it. |
 | `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. Migrations connect to `DATABASE_DIRECT_URL`, or to `DATABASE_URL` when it is not set, and refuse a connection pooler port (`6432` or `6543`). Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 19 or newer. |
 | `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. |
 | `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
@@ -224,8 +224,10 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 ## Object storage
 
-A bucket for [large values](/concepts/large-values): payloads and results over 256 KB, up to 10 MB. Without a
-bucket an upload is refused, and nothing else changes.
+A bucket for [large values](/concepts/large-values): payloads and results over 256 KB, up to 10 MB. With a
+bucket, Strait also stores the large payloads and results that arrive inline, and code then gets a
+[reference](/concepts/large-values#receive-a-reference) in place of a payload over 256 KB: make sure that yours can
+read one before you set it. Without a bucket an upload is refused, and everything inline stays in the database.
 
 | Variable | Default | Description |
 |---|---|---|

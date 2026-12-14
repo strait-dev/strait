@@ -43,7 +43,7 @@ func newBigValues(ctx context.Context, cfg *config.Config, pools *databasePools)
 // newObjectStorage returns nil when no bucket is set.
 func newObjectStorage(ctx context.Context, cfg *config.Config) (bigvalue.Objects, error) {
 	if cfg.BlobS3Bucket == "" {
-		slog.Info("no object storage is configured: payloads and results by reference are refused")
+		slog.Info("no object storage is configured: payloads and results by reference are refused, and large ones stay in the database")
 		return nil, nil //nolint:nilnil // object storage is optional
 	}
 	opts := bigvalue.S3Options{

@@ -4,8 +4,8 @@ A big value is a payload or a result that is too large for its row. This module 
 storage, the `big_values` row that follows the object from before the upload until after the delete, and the
 `big_value_refs` rows that say who refers to it.
 
-`cmd/strait` builds one `Values` for each pool that uses it: the routes of a run token, the executor, the
-chain relay and the sweep.
+`cmd/strait` builds one `Values` for each pool that uses it: the API (triggers, the routes of a run token and the
+downloads), the executor, the chain relay and the sweep.
 
 ## Interface
 

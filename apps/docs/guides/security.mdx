@@ -77,6 +77,7 @@ The request timeout ensures no API request hangs indefinitely. The default is 30
 ### Body Size Limits
 The maximum allowed request body size prevents denial-of-service attacks via large payloads.
 - **Default**: 1MB (`MAX_REQUEST_BODY_SIZE`)
+- **Trigger of one job**: also a payload of up to 10 MB on a server with [object storage](/concepts/large-values). Strait reads such a body only after the API key, the permission and the rate limits passed.
 
 ### Validation
 All incoming JSON requests are validated against the expected schema. Missing or malformed fields are rejected with a 422 error.

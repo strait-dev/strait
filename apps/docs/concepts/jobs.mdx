@@ -88,6 +88,7 @@ no secret and their endpoints are not called.
 | A [typed error](/concepts/retry-strategies#typed-errors) with any status but `2xx` | The error says whether the attempt is retried. |
 
 A response body over 1 MiB (1,048,576 bytes) fails the attempt, and it is not retried or stored.
+Send a larger result [by reference](/concepts/large-values#end-a-run-with-a-reference).
 When the job has a `result_schema`, a `2xx` response whose body does not match it fails the attempt
 and the body is not stored. An empty body is not checked.
 

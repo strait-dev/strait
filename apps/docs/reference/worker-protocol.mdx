@@ -136,7 +136,7 @@ A worker sends these two messages, `drain` and `token_refresh` only after it rec
 
 ## Outputs
 
-A worker sends the output of a call as JSON in `output_json`, up to 1 MiB. Check the size before you send it: a larger message than the whole-message limit below closes the stream.
+A worker sends the output of a call as JSON in `output_json`, up to 1 MiB. Check the size before you send it: a larger message than the whole-message limit below closes the stream. With object storage, Strait keeps an output over 256 KB there, and the run has a reference to it.
 
 For a larger output, upload it and send its reference in `output_ref` instead, with `output_json` empty. See [Large Values](/concepts/large-values). `uri` is the `key` of the reference, `size_bytes` its `size`, and `sha256` the 32 bytes that its hex `sha256` stands for.
 

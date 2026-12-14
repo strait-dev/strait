@@ -4,9 +4,32 @@ description: "Send payloads and results of up to 10 MB between runs through obje
 icon: "bucket"
 ---
 
-A payload or result is normally sent inline, as JSON. A value over 256 KB can go through object storage instead: your code uploads it, and sends a short **reference** in its place. A value can have up to 10 MB.
+A payload or result of up to 256 KB is part of its run, as JSON. A larger one, up to 10 MB, is kept in object storage, and the run has a short **reference** in its place: the key, the size and the SHA-256.
 
-Large values need a bucket. On a server without [object storage](/configuration/environment-variables#object-storage), an upload answers `501` and everything else works as before.
+There are two ways to make one:
+
+- Send it inline. Strait stores it for you: see [What Strait stores by itself](#what-strait-stores-by-itself).
+- Upload it from inside a run, and send the reference.
+
+Large values need a bucket. On a server without [object storage](/configuration/environment-variables#object-storage), an upload answers `501`, and everything that is sent inline stays in the run, with the limits of inline values.
+
+## What Strait Stores by Itself
+
+| What you send | Largest size | Where it is kept |
+|---|---|---|
+| The payload of `POST /v1/jobs/{jobID}/trigger` | 10 MB | Over 256 KB: object storage |
+| The payloads of `POST /v1/jobs/{jobID}/trigger/bulk` | All items together within `MAX_REQUEST_BODY_SIZE`, 1 MB by default | Each one over 256 KB: object storage |
+| The payload of a spawn or continue from a run | The request limit | Over 256 KB: object storage |
+| The answer of an endpoint, the `output_json` of a worker, the `result` of an SDK complete | 1 MiB | Over 256 KB: object storage |
+| A trigger of a job with a debounce or batch window, an event, a new payload for a reschedule, a pipeline | `MAX_REQUEST_BODY_SIZE` | In the database |
+
+So your code can get a reference as the payload of any run whose payload is over 256 KB: see [Receive a Reference](#receive-a-reference). Webhooks and run events then carry `result_ref` in place of `result`.
+
+A trigger with a large payload is checked against the payload schema, the idempotency key and the dedup window first, like any other. A repeat with the same idempotency key returns the first run. When object storage does not answer, the trigger answers `503` with `Retry-After` and creates no run, so send it again. A payload over 10 MB answers `413` with `reason=payload_too_large`.
+
+A project can have 4 triggers with a large payload in progress at a time on one server, and one more answers `429`.
+
+When object storage does not take a large result, the run keeps it inline and completes: finished work is never lost for where its result is kept.
 
 ## Upload a Value
 
@@ -61,6 +84,19 @@ curl "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/values/$VALUE_ID" \
 
 `GET /sdk/v1/runs/{runID}/payload` returns a large payload too, as JSON.
 
+## Download a Value
+
+The run has `payload_ref` or `result_ref`, with the size. Download the value with an API key that can read the run (`runs:read`):
+
+```bash
+curl -OJ "http://localhost:8080/v1/runs/$STRAIT_RUN_ID/payload" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+curl -OJ "http://localhost:8080/v1/runs/$STRAIT_RUN_ID/result" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+```
+
+Both routes also return a small value. A run without one answers `404`. In the dashboard, the page of the run shows the size of a large value and a button to download it.
+
 ## Pass a Value On
 
 - **[Job chaining](/concepts/job-chaining)**: the chained job gets the reference as its payload. A payload mapping reads the value, and its output is sent inline when it is small enough. A chained pipeline gets the value itself.
@@ -69,7 +105,7 @@ curl "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/values/$VALUE_ID" \
 
 ## Who Can Read a Value
 
-A run can read the values it uploaded, its payload and its result, for as long as its run token works. Any other value answers `404`, also one of the same project. There is no link to the bucket.
+A run can read the values it uploaded, its payload and its result, for as long as its run token works. Any other value answers `404`, also one of the same project. An API key or a person that can read the run can download its payload and its result. The bytes always pass through Strait: there is no link to the bucket.
 
 A value is deleted with the last run that uses it. That can take some minutes after the run is gone.
 
