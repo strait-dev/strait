@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,25 +64,27 @@ func TestGatewayReplicaFailover(t *testing.T) {
 	defer cancelBound()
 	var trigger, claim time.Duration
 	var leaders map[string]time.Duration
-	measures := pool.New().WithErrors()
-	measures.Go(func() error {
-		at, err := firstTrigger(bound, s, g.jobID, acknowledged)
-		trigger = at.Sub(killed)
-		return err
+	_, err = tick.RunAll(ctx, tick.NoLimit, func(ctx context.Context, measures *tick.Group) (tick.None, error) {
+		measures.Go("first trigger", func(context.Context) (tick.None, error) {
+			at, err := firstTrigger(bound, s, g.jobID, acknowledged)
+			trigger = at.Sub(killed)
+			return tick.None{}, err
+		})
+		require.NoError(t, sleepCtx(ctx, time.Until(killed.Add(replicaPromoteAfter))))
+		require.NoError(t, pair.PromoteStandby(ctx))
+		measures.Go("first claim", func(context.Context) (tick.None, error) {
+			at, err := firstDelivery(bound, g, dead)
+			claim = at.Sub(killed)
+			return tick.None{}, err
+		})
+		measures.Go("lock holders", func(context.Context) (tick.None, error) {
+			var err error
+			leaders, err = lockHolders(ctx, pair.standbyHost, frequent, killed, failoverBound)
+			return tick.None{}, err
+		})
+		return tick.None{}, nil
 	})
-	require.NoError(t, sleepCtx(ctx, time.Until(killed.Add(replicaPromoteAfter))))
-	require.NoError(t, pair.PromoteStandby(ctx))
-	measures.Go(func() error {
-		at, err := firstDelivery(bound, g, dead)
-		claim = at.Sub(killed)
-		return err
-	})
-	measures.Go(func() error {
-		var err error
-		leaders, err = lockHolders(ctx, pair.standbyHost, frequent, killed, failoverBound)
-		return err
-	})
-	require.NoError(t, measures.Wait(), "no work within %s of the kill\n%s", failoverBound, s.DescribeDatabase(ctx))
+	require.NoError(t, err, "no work within %s of the kill\n%s", failoverBound, s.DescribeDatabase(ctx))
 	for _, w := range holding {
 		w.Release()
 	}

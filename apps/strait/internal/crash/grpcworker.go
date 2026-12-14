@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -175,7 +174,7 @@ func rawRunID(public string) string {
 type WorkerClient struct {
 	cfg    WorkerClientConfig
 	cancel context.CancelFunc
-	loop   conc.WaitGroup
+	loop   goroutines
 
 	// gate holds the tasks the worker receives; the call recorders hold calls
 	// the same way.
@@ -202,7 +201,7 @@ func StartWorkerClient(ctx context.Context, cfg WorkerClientConfig) *WorkerClien
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	w := &WorkerClient{cfg: cfg, cancel: cancel, leaving: make(chan chan int)}
-	w.loop.Go(func() { w.run(ctx) })
+	w.loop.Go("worker "+cfg.WorkerID, func() { w.run(ctx) })
 	return w
 }
 
@@ -394,7 +393,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	w.mu.Unlock()
 
 	var tokens protocol.TokenKeeper
-	var tasks conc.WaitGroup
+	var tasks goroutines
 	// acked is set by the receiving goroutine, which has ended by the time it is read.
 	acked, code := false, workerv1.ErrorCode_ERROR_CODE_UNSPECIFIED
 	defer func() {
@@ -414,7 +413,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	// every task that comes on the stream has gone through inbound.
 	connected, confirmed := make(chan int, 1), make(chan struct{}, 1)
 	results := make(chan int, 64)
-	tasks.Go(func() {
+	tasks.Go("receive", func() {
 		mine := 0
 		for {
 			msg, err := stream.Recv()
@@ -509,7 +508,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			w.progress.broadcast()
 			w.mu.Unlock()
 			attempt := int(a.GetAttempt())
-			tasks.Go(func() {
+			tasks.Go("task", func() {
 				if sleepCtx(sctx, w.cfg.Work) != nil || !w.gate.wait(sctx, attempt) {
 					return
 				}

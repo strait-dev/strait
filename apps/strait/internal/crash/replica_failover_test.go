@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -235,30 +235,32 @@ func failOver(ctx context.Context, t *testing.T, cfg PairConfig, settle time.Dur
 
 	bound, cancel := context.WithDeadline(ctx, killed.Add(failoverBound))
 	defer cancel()
-	measures := pool.New().WithErrors()
-	measures.Go(func() error {
-		at, err := firstTrigger(bound, s, jobID, f.acknowledged)
-		if err == nil {
-			f.trigger = at.Sub(killed)
-		}
-		return err
+	_, f.unmet = tick.RunAll(ctx, tick.NoLimit, func(ctx context.Context, measures *tick.Group) (tick.None, error) {
+		measures.Go("first trigger", func(context.Context) (tick.None, error) {
+			at, err := firstTrigger(bound, s, jobID, f.acknowledged)
+			if err == nil {
+				f.trigger = at.Sub(killed)
+			}
+			return tick.None{}, err
+		})
+		require.NoError(t, sleepCtx(ctx, time.Until(killed.Add(replicaPromoteAfter))))
+		require.NoError(t, pair.PromoteStandby(ctx))
+		f.promoted = time.Since(killed)
+		measures.Go("first claim", func(context.Context) (tick.None, error) {
+			at, err := firstClaim(bound, s, dead)
+			if err == nil {
+				f.claim = at.Sub(killed)
+			}
+			return tick.None{}, err
+		})
+		measures.Go("lock holders", func(context.Context) (tick.None, error) {
+			var err error
+			f.leaders, err = lockHolders(ctx, pair.standbyHost, f.frequent, killed, failoverBound)
+			return tick.None{}, err
+		})
+		return tick.None{}, nil
 	})
-	require.NoError(t, sleepCtx(ctx, time.Until(killed.Add(replicaPromoteAfter))))
-	require.NoError(t, pair.PromoteStandby(ctx))
-	f.promoted = time.Since(killed)
-	measures.Go(func() error {
-		at, err := firstClaim(bound, s, dead)
-		if err == nil {
-			f.claim = at.Sub(killed)
-		}
-		return err
-	})
-	measures.Go(func() error {
-		var err error
-		f.leaders, err = lockHolders(ctx, pair.standbyHost, f.frequent, killed, failoverBound)
-		return err
-	})
-	if f.unmet = measures.Wait(); f.unmet != nil {
+	if f.unmet != nil {
 		t.Logf("the failover bound of %s passed: %v\n%s", failoverBound, f.unmet, s.DescribeDatabase(ctx))
 	}
 	_, f.refused = pair.Proxy.Stats()

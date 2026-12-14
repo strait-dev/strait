@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/config"
 	"strait/internal/crashpoint"
@@ -83,7 +83,7 @@ type Process struct {
 
 	// life holds the goroutine that reaps each incarnation. It ends when the
 	// kernel reports the exit, which Kill always forces; Stack.Stop waits for it.
-	life conc.WaitGroup
+	life goroutines
 
 	mu       sync.Mutex
 	cmd      *exec.Cmd
@@ -273,19 +273,19 @@ func (p *Process) Start(ctx context.Context) error {
 	p.starts++
 	p.mu.Unlock()
 
-	var readers conc.WaitGroup
-	readers.Go(func() { p.scanLogs(stdout, markReady) })
-	readers.Go(func() { p.scanLogs(stderr, markReady) })
 	// The reaper lives exactly as long as the child process: it ends when the
 	// kernel reports the exit, which Kill always forces.
-	p.life.Go(func() {
+	p.life.Go("reap "+p.spec.Name, func() {
 		// Wait must follow the pipe readers, or it closes the pipes under them.
-		readers.Wait()
+		readErr := tick.ForEach(context.WithoutCancel(ctx), tick.NoLimit, "read logs of "+p.spec.Name, []io.Reader{stdout, stderr},
+			func(_ context.Context, logs io.Reader) error { return p.scanLogs(logs, markReady) })
 		waitErr := cmd.Wait()
 		p.mu.Lock()
 		p.exitErr = waitErr
 		p.mu.Unlock()
 		close(done)
+		// A log nobody read can have held a kill point, or a refused statement.
+		raise(readErr)
 	})
 
 	if err := p.waitReady(ctx, ready, done); err != nil {
@@ -449,7 +449,9 @@ func (p *Process) readyLog() string {
 	return executorReadyLog
 }
 
-func (p *Process) scanLogs(r io.Reader, markReady func()) {
+// scanLogs reads the log until the process closes it. After an error it still empties the
+// pipe, because a full one stops the process.
+func (p *Process) scanLogs(r io.Reader, markReady func()) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -472,6 +474,11 @@ func (p *Process) scanLogs(r io.Reader, markReady func()) {
 			markReady()
 		}
 	}
+	if err := sc.Err(); err != nil {
+		_, _ = io.Copy(io.Discard, r)
+		return fmt.Errorf("process %s: read its log: %w", p.spec.Name, err)
+	}
+	return nil
 }
 
 //nolint:cyclop,gocognit,gocyclo // crash harness: one scenario read top to bottom, proved only by the kill suite
@@ -489,8 +496,8 @@ func (p *Process) waitReady(ctx context.Context, ready, done <-chan struct{}) er
 		}
 	}
 	client := &http.Client{Timeout: time.Second}
-	tick := time.NewTicker(readyPoll)
-	defer tick.Stop()
+	poll := time.NewTicker(readyPoll)
+	defer poll.Stop()
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+"/health", http.NoBody)
 		if err != nil {
@@ -519,7 +526,7 @@ func (p *Process) waitReady(ctx context.Context, ready, done <-chan struct{}) er
 			return fmt.Errorf("process %s: exited before ready: %w", p.spec.Name, p.lastExitErr())
 		case <-ctx.Done():
 			return fmt.Errorf("process %s: not ready: %w", p.spec.Name, ctx.Err())
-		case <-tick.C:
+		case <-poll.C:
 		}
 	}
 }

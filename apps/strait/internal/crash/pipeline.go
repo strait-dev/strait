@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -178,7 +176,7 @@ func (s *Stack) ApproveStep(ctx context.Context, pipelineRunID, stepRef string) 
 // on the next tick.
 type Approver struct {
 	cancel context.CancelFunc
-	wg     conc.WaitGroup
+	wg     goroutines
 
 	mu       sync.Mutex
 	approved map[string]bool
@@ -197,7 +195,7 @@ func (s *Stack) StartApprover(ctx context.Context, interval time.Duration) *Appr
 	}
 	actx, cancel := context.WithCancel(ctx)
 	a := &Approver{cancel: cancel, approved: make(map[string]bool)}
-	a.wg.Go(func() {
+	a.wg.Go("approver", func() {
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
 		for {

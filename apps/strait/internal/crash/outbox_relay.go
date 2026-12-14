@@ -19,7 +19,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 
 	"strait/internal/domain"
 	"strait/internal/events"
@@ -453,13 +452,14 @@ func (s *Stack) watchLive(ctx context.Context, channel string) (*RelayFeed, erro
 	}
 	f := &RelayFeed{}
 	messages := sub.Channel(redis.WithChannelSize(feedBufferSize))
-	var readers conc.WaitGroup
-	readers.Go(func() {
+	var readers goroutines
+	readers.Go("live updates", func() {
 		for message := range messages {
 			var update struct {
 				ID string `json:"id"`
 			}
 			if err := json.Unmarshal([]byte(message.Payload), &update); err != nil {
+				s.tb.Errorf("crash harness: a live update on %s is not readable: %v", channel, err)
 				continue
 			}
 			f.mu.Lock()
@@ -693,7 +693,7 @@ func (s *Stack) RelayRow(ctx context.Context, eventID string) (RelayRow, error) 
 // RelayStream publishes one event at a time at a steady rate until Stop.
 type RelayStream struct {
 	cancel context.CancelFunc
-	wg     conc.WaitGroup
+	wg     goroutines
 
 	mu        sync.Mutex
 	committed map[string]time.Time
@@ -705,7 +705,7 @@ type RelayStream struct {
 func (p *RelayProject) StartStream(ctx context.Context, interval time.Duration) *RelayStream {
 	ctx, cancel := context.WithCancel(ctx)
 	st := &RelayStream{cancel: cancel, committed: map[string]time.Time{}}
-	st.wg.Go(func() {
+	st.wg.Go("event stream", func() {
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
 		for {

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/domain"
 )
@@ -76,26 +76,23 @@ func (s *Stack) ScheduleRuns(ctx context.Context, jobID string, due map[string]t
 	slices.Sort(keys)
 	var mu sync.Mutex
 	out := make(map[string]string, len(keys))
-	p := pool.New().WithContext(ctx).WithCancelOnError().WithFirstError().WithMaxGoroutines(scheduleConcurrency())
 	pace := time.NewTicker(time.Second / time.Duration(scheduleRate()))
 	defer pace.Stop()
-	for _, k := range keys {
+	err := tick.ForEach(ctx, tick.Limit(scheduleConcurrency()), "schedule run", keys, func(ctx context.Context, k string) error {
 		select {
 		case <-ctx.Done():
+			return ctx.Err()
 		case <-pace.C:
 		}
-		p.Go(func(ctx context.Context) error {
-			id, err := s.triggerAt(ctx, jobID, k, due[k])
-			if err != nil {
-				return err
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			out[k] = id
-			return nil
-		})
-	}
-	err := p.Wait()
+		id, err := s.triggerAt(ctx, jobID, k, due[k])
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		out[k] = id
+		return nil
+	})
 	return out, err
 }
 

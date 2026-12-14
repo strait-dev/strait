@@ -12,8 +12,6 @@ import (
 	"os"
 	"sync"
 	"time"
-
-	"github.com/sourcegraph/conc"
 )
 
 // Direction is one way, or both, between a client process and the server it dials.
@@ -47,7 +45,7 @@ const (
 type Partition struct {
 	listener net.Listener
 	target   string
-	wg       conc.WaitGroup
+	wg       goroutines
 	closed   chan struct{}
 	stop     sync.Once
 
@@ -99,7 +97,7 @@ func newPartition(ctx context.Context, target string) (*Partition, error) {
 		listener: l, target: target, closed: make(chan struct{}),
 		toServer: newWay(), toClient: newWay(), conns: make(map[net.Conn]struct{}),
 	}
-	p.wg.Go(p.acceptLoop)
+	p.wg.Go("accept", p.acceptLoop)
 	return p, nil
 }
 
@@ -163,7 +161,7 @@ func (p *Partition) acceptLoop() {
 			time.Sleep(acceptBackoff)
 			continue
 		}
-		p.wg.Go(func() { p.serve(client) })
+		p.wg.Go("connection", func() { p.serve(client) })
 	}
 }
 
@@ -193,9 +191,9 @@ func (p *Partition) serve(client net.Conn) {
 	var ended sync.Once
 	end := func() { ended.Do(func() { p.addOpen(-1) }) }
 	defer end()
-	var pipes conc.WaitGroup
-	pipes.Go(func() { p.carry(client, server, p.toServer, p.toClient, end) })
-	pipes.Go(func() { p.carry(server, client, p.toClient, p.toServer, end) })
+	var pipes goroutines
+	pipes.Go("to server", func() { p.carry(client, server, p.toServer, p.toClient, end) })
+	pipes.Go("to client", func() { p.carry(server, client, p.toClient, p.toServer, end) })
 	pipes.Wait()
 }
 
