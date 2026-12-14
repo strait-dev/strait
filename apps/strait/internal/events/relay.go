@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -17,6 +17,7 @@ import (
 	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 const (
@@ -151,10 +152,22 @@ func NewRelay(cfg Config) (*Relay, error) {
 // Run publishes until ctx is canceled. A pass cut short by the cancellation
 // rolls back, and its events are published by the next leader.
 func (r *Relay) Run(ctx context.Context) error {
-	var wg conc.WaitGroup
-	wg.Go(func() { r.monitor(ctx) })
+	beside := tick.Open(ctx, tick.NoLimit) // two loops at most
+	defer func() {
+		// Also after a panic of the loop below, which goes on to the caller once the others have
+		// stopped. They recover each pass and end only with the context, so their errors say nothing.
+		beside.Cancel()
+		_ = beside.Close(context.WithoutCancel(ctx))
+	}()
+	start := func(name string, loop func(context.Context)) {
+		beside.Go(name, func(ctx context.Context) (tick.None, error) {
+			loop(ctx)
+			return tick.None{}, nil
+		})
+	}
+	start("outbox monitor", r.monitor)
 	if r.cfg.Analytics != nil {
-		wg.Go(func() { r.export(ctx) })
+		start("outbox export", r.export)
 	}
 	for ctx.Err() == nil {
 		if err := r.session(ctx); err != nil && ctx.Err() == nil {
@@ -163,7 +176,6 @@ func (r *Relay) Run(ctx context.Context) error {
 		r.fence.Store(0)
 		sleep(ctx, r.cfg.PollInterval)
 	}
-	wg.Wait()
 	return nil
 }
 
@@ -811,7 +823,7 @@ func describe(err error) string {
 // that stopped publishing is still noticed.
 func (r *Relay) monitor(ctx context.Context) {
 	for sleep(ctx, monitorInterval) {
-		r.checkBacklog(ctx)
+		telemetry.RunRecovered("outbox monitor", func() { r.checkBacklog(ctx) })
 	}
 }
 

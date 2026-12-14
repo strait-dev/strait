@@ -5,10 +5,12 @@ package fanout
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
-	concpool "github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -75,10 +77,21 @@ func each(ctx context.Context, n int, write func(i int) error) []error {
 	if _, inTx := store.TxFromContext(ctx); inTx {
 		limit = 1
 	}
-	pool := concpool.New().WithMaxGoroutines(limit)
-	for i := range n {
-		pool.Go(func() { errs[i] = write(i) })
+	// A row is tried whatever happens to ctx or to another row, so the fan-out does not end with ctx
+	// and a row keeps its panic to itself until all were tried. write uses ctx itself.
+	var panicked atomic.Pointer[tick.PanicError]
+	_ = tick.ForEachIndex(context.WithoutCancel(ctx), tick.Limit(limit), "fanout row", n, func(ctx context.Context, i int) error {
+		_, err := tick.Try(ctx, "fanout row", func(context.Context) (tick.None, error) {
+			errs[i] = write(i)
+			return tick.None{}, nil
+		})
+		if p, ok := errors.AsType[*tick.PanicError](err); ok {
+			panicked.CompareAndSwap(nil, p)
+		}
+		return nil
+	})
+	if p := panicked.Load(); p != nil {
+		panic(p)
 	}
-	pool.Wait()
 	return errs
 }

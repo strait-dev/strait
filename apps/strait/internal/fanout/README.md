@@ -45,6 +45,8 @@ Writes `notification_deliveries` and `webhook_deliveries` through the store.
 - The rows of one call are written in no particular order. Each receiver has one of them, and a
   call returns before the next event's call starts, so a receiver's events stay in order.
 - Writing side by side on a request's transaction fails with `conn busy`, and the rows are lost.
+- The end of the caller's context stops no row from being tried, though the store may refuse it. A
+  write that panics raises the panic in the caller once every row was tried.
 - A row carries no key against a repeat: an event announced twice is queued twice.
 
 ## Testing

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/leonardomso/tick"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,4 +99,53 @@ func TestEVT325_NoReceiverWritesNothing(t *testing.T) {
 	rows := &slowStore{}
 	assert.Empty(t, Notifications(context.Background(), rows, nil))
 	assert.Empty(t, rows.written)
+}
+
+// refusingStore refuses a row whose context has ended, as the database does, and panics on one row.
+type refusingStore struct {
+	mu      sync.Mutex
+	tried   []string
+	cancel  context.CancelFunc
+	panicOn string
+}
+
+func (s *refusingStore) CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tried = append(s.tried, d.ChannelID)
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if d.ChannelID == s.panicOn {
+		panic("driver bug")
+	}
+	return ctx.Err()
+}
+
+func TestEVT325_EveryRowIsTriedAlsoAfterACancel(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	rows := &refusingStore{cancel: cancel}
+
+	errs := Notifications(ctx, rows, channels(10))
+
+	assert.Len(t, rows.tried, 10)
+	require.Len(t, errs, 10)
+	for i, err := range errs {
+		require.ErrorIs(t, err, context.Canceled, "row %d reports why it was not written", i)
+	}
+}
+
+func TestEVT325_ARowThatPanicsSkipsNoOther(t *testing.T) {
+	t.Parallel()
+	rows := &refusingStore{panicOn: "2"}
+
+	defer func() {
+		panicked, ok := recover().(*tick.PanicError)
+		require.True(t, ok, "the panic reaches the caller")
+		assert.Equal(t, "driver bug", panicked.Value)
+		assert.Len(t, rows.tried, 10)
+	}()
+	Notifications(t.Context(), rows, channels(10))
+	t.Fatal("the panic was swallowed")
 }
