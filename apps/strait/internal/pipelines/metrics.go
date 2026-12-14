@@ -26,6 +26,7 @@ type pipelineRuntimeMetrics struct {
 	deadLetters      metric.Int64Counter
 }
 
+//nolint:maintidx // one line per instrument; splitting the list would hide one that is missing
 func newPipelineMetrics() pipelineRuntimeMetrics {
 	meter := otel.Meter("strait/pipeline_runtime")
 	stepDuration, _ := meter.Float64Histogram(

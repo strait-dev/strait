@@ -126,6 +126,23 @@ func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
 	return total, err
 }
 
+// ReportUnhandled logs and counts the due timers of a kind this process does not
+// know. They stay in the table until a process that knows them leads.
+func (d *TimerDriver) ReportUnhandled(ctx context.Context) error {
+	found, err := d.queries.ListUnhandledTimers(ctx, d.kinds)
+	if err != nil {
+		return err
+	}
+	var total int64
+	for _, timers := range found {
+		total += timers.Count
+		d.logger.Error("due timers have a kind this process does not know and stay", "kind", timers.Kind,
+			"timers", timers.Count, "oldest_overdue", timers.Oldest)
+	}
+	pipelineMetrics.unhandledTimers.Record(ctx, total)
+	return nil
+}
+
 // fireOwned fires a batch of owner. An owner with nothing due costs one read.
 func (d *TimerDriver) fireOwned(ctx context.Context, owner TimerOwner) (int, error) {
 	kinds := owner.TimerKinds()
@@ -240,23 +257,6 @@ func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 			return
 		}
 	}
-}
-
-// ReportUnhandled logs and counts the due timers of a kind this process does not
-// know. They stay in the table until a process that knows them leads.
-func (d *TimerDriver) ReportUnhandled(ctx context.Context) error {
-	found, err := d.queries.ListUnhandledTimers(ctx, d.kinds)
-	if err != nil {
-		return err
-	}
-	var total int64
-	for _, timers := range found {
-		total += timers.Count
-		d.logger.Error("due timers have a kind this process does not know and stay", "kind", timers.Kind,
-			"timers", timers.Count, "oldest_overdue", timers.Oldest)
-	}
-	pipelineMetrics.unhandledTimers.Record(ctx, total)
-	return nil
 }
 
 // fire takes timers and applies them in one transaction, then reports them.
