@@ -134,7 +134,7 @@ func evaluateConditionResult(cond gjson.Result, stepStatuses map[string]domain.S
 		return evaluateAllOfCondition(cond, stepStatuses)
 	case "any_of":
 		return evaluateAnyOfCondition(cond, stepStatuses)
-	case "eq", "ne", "gt", conditionGTE, "lt", "lte", conditionContains, "in", conditionRegex:
+	case "eq", "ne", "gt", conditionGTE, "lt", conditionLTE, conditionContains, "in", conditionRegex:
 		return evaluateBinaryCondition(condType, cond, stepStatuses)
 	case "exists":
 		return evaluateExistsCondition(cond, stepStatuses)
@@ -309,7 +309,7 @@ func evaluateBinaryCondition(
 		return fmt.Sprint(left) == fmt.Sprint(right), nil
 	case "ne":
 		return fmt.Sprint(left) != fmt.Sprint(right), nil
-	case "gt", conditionGTE, "lt", "lte":
+	case "gt", conditionGTE, "lt", conditionLTE:
 		return evaluateNumericCondition(condType, left, right)
 	case conditionContains:
 		return strings.Contains(fmt.Sprint(left), fmt.Sprint(right)), nil

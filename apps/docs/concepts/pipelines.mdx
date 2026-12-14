@@ -120,12 +120,14 @@ Use conditions when a step should run only in some cases.
   "step_type": "approval",
   "depends_on": ["risk-check"],
   "condition": {
-    "type": "gt",
-    "left": "{{parent_outputs.risk-check.score}}",
-    "right": 80
+    "type": "step_status",
+    "step_ref": "risk-check",
+    "status": "failed"
   }
 }
 ```
+
+A condition compares values and the status of steps. It is checked when the pipeline is defined: an unknown `type`, a step the pipeline does not have, an operand of the wrong kind, or a `{{...}}` template is refused with a `400`.
 
 If the condition is false, the step is skipped. This applies to every step, the first ones included, so a pipeline whose steps are all skipped completes as soon as it is triggered.
 

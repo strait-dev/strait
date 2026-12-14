@@ -32,5 +32,6 @@ const (
 	// Operators of a step condition that more than one switch names.
 	conditionContains = "contains"
 	conditionGTE      = "gte"
+	conditionLTE      = "lte"
 	conditionRegex    = "regex"
 )

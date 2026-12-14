@@ -150,10 +150,11 @@ func (s *Server) validatePipelineSteps(ctx context.Context, steps []pipelineStep
 			return err
 		}
 	}
-	if !pipelines.Acyclic(pipelineStepsFromRequests(steps)) {
+	definition := pipelineStepsFromRequests(steps)
+	if !pipelines.Acyclic(definition) {
 		return errors.New("pipeline has circular dependencies")
 	}
-	return nil
+	return pipelines.ValidateConditions(definition)
 }
 
 func pipelineStepRefs(steps []pipelineStepRequest) (map[string]bool, error) {

@@ -410,3 +410,38 @@ func TestCondition_Regex_ValidPattern_PIPE040(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, got)
 }
+
+func TestPIPE032_BadConditionIsRefusedWhenDefined(t *testing.T) {
+	t.Parallel()
+	define := func(condition string) error {
+		return ValidateConditions([]domain.PipelineStep{
+			{StepRef: "a"}, {StepRef: "b", DependsOn: []string{"a"}, Condition: json.RawMessage(condition)},
+		})
+	}
+	for condition, want := range map[string]string{
+		`{"type":"cel","expr":"a == b"}`: "unknown condition type",
+		`"a && b"`:                       "must be an object",
+		`{"type":`:                       "not valid JSON",
+		`{"type":"step_status","step_ref":"gone","status":"completed"}`:   "does not have",
+		`{"type":"step_status","step_ref":"a","status":"done"}`:           "no step status",
+		`{"type":"step_status_in","step_ref":"a","statuses":"completed"}`: "array of statuses",
+		`{"type":"gt","left":"many","right":1}`:                           "numeric",
+		`{"type":"eq","left":1}`:                                          "requires right",
+		`{"type":"in","left":1,"right":2}`:                                "array",
+		`{"type":"regex","left":"x","right":"("}`:                         "invalid regex",
+		`{"type":"gt","left":"{{parent_outputs.a.score}}","right":80}`:    "template",
+		`{"type":"not"}`: "must be an object",
+		`{"type":"any_of","conditions":[{"type":"exists","operand":1},{"type":"maybe"}]}`: "unknown condition type",
+	} {
+		require.ErrorContains(t, define(condition), want, "PIPE-032 %s", condition)
+	}
+	for _, condition := range []string{
+		``,
+		`{"type":"step_status","step_ref":"a","status":"completed"}`,
+		`{"type":"gt","left":2,"right":{"value":1}}`,
+		`{"type":"not","condition":{"type":"in","left":{"step_ref":"a"},"right":{"value":["failed"]}}}`,
+		`{"type":"all_of","conditions":[{"type":"regex","left":{"step_ref":"a"},"right":"^a"},{"type":"exists","operand":{"step_ref":"a"}}]}`,
+	} {
+		require.NoError(t, define(condition), "PIPE-032 %s", condition)
+	}
+}
