@@ -32,6 +32,34 @@ type approvalAPI struct {
 	woken   *atomic.Int64
 }
 
+// countedRuns stands for the owner of the runs: it counts the runs it wakes.
+type countedRuns struct {
+	q     *store.Queries
+	woken *atomic.Int64
+}
+
+func (r countedRuns) InTx(ctx context.Context, fn func(context.Context, approvals.Tx) error) error {
+	return r.q.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		return fn(ctx, countedTx{q: q, woken: r.woken})
+	})
+}
+
+type countedTx struct {
+	q     *store.Queries
+	woken *atomic.Int64
+}
+
+func (t countedTx) Queries() *store.Queries { return t.q }
+
+func (t countedTx) LockRuns(ctx context.Context, runs []approvals.Run) ([]approvals.Run, error) {
+	return t.q.LockRunsOfApprovals(ctx, runs)
+}
+
+func (t countedTx) Wake(_ context.Context, outcomes []approvals.Outcome) error {
+	t.woken.Add(int64(len(outcomes)))
+	return nil
+}
+
 func newApprovalAPI(t *testing.T) approvalAPI {
 	t.Helper()
 	ctx := context.Background()
@@ -43,10 +71,7 @@ func newApprovalAPI(t *testing.T) approvalAPI {
 	queries.SetAuditSigningKey(key)
 
 	woken := &atomic.Int64{}
-	runs := approvals.NewPipelineRuns(queries, func(_ context.Context, _ *store.Queries, outcomes []approvals.Outcome) error {
-		woken.Add(int64(len(outcomes)))
-		return nil
-	})
+	runs := countedRuns{q: queries, woken: woken}
 	service, err := approvals.New(approvals.Config{
 		Permission: domain.ScopePipelinesWrite, Reads: queries, Runs: runs,
 		Channels: []approvals.Channel{approvals.Dashboard{}, approvals.Notifications{}}, CallerRecordsRefusals: true,

@@ -1160,7 +1160,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	// Deferred past sched.Stop, so a purge in flight keeps its connection.
 	defer closePurger()
-	approvalTimers, err := newApprovals(deps.timer.queries, false)
+	approvalTimers, err := newApprovals(deps.timer.queries, deps.timer.stepCallback, false)
 	if err != nil {
 		return err
 	}
@@ -1183,16 +1183,15 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	return nil
 }
 
-// newApprovals builds the approvals module on queries. Nothing asks for an
-// approval yet, so no waker is connected: an answer would be refused before it is
-// stored and not lost after. inRequest says the calls come inside the transaction
-// of a request, which a refusal rolls back.
-func newApprovals(queries *store.Queries, inRequest bool) (*approvals.Service, error) {
+// newApprovals builds the approvals module on queries. An answer and an expiry move the
+// pipeline runs of callback on, in their own transaction. inRequest says the calls come
+// inside the transaction of a request, which a refusal rolls back.
+func newApprovals(queries *store.Queries, callback *pipelines.StepCallback, inRequest bool) (*approvals.Service, error) {
 	service, err := approvals.New(approvals.Config{
 		Permission: domain.ScopePipelinesWrite,
 		Reads:      queries,
-		Runs:       approvals.NewPipelineRuns(queries, nil),
-		Channels:   []approvals.Channel{approvals.Dashboard{}, approvals.Notifications{}},
+		Runs:       callback.ApprovalRuns(),
+		Channels:   approvals.BuiltInChannels(),
 
 		CallerRecordsRefusals: inRequest,
 	})

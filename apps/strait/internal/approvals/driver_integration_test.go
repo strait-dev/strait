@@ -3,7 +3,6 @@
 package approvals_test
 
 import (
-	"context"
 	"log/slog"
 	"testing"
 	"time"
@@ -89,70 +88,5 @@ func TestTimerDriverFiresApprovals(t *testing.T) {
 		assert.Equal(t, 1, w.fireDriver(t))
 		assert.Equal(t, approvals.StateExpired, state(t, stuck))
 		assert.Equal(t, 1, wakes(t, stuck))
-	})
-}
-
-// pipelineRun adds a pipeline run to the project in the given status.
-func (w *world) pipelineRun(t *testing.T, status string) string {
-	t.Helper()
-	pipelineID, runID := newID(), newID()
-	execSQL(t, `INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1::uuid, $2, $1::uuid::text, $1::uuid::text)`, pipelineID, w.project)
-	execSQL(t, `INSERT INTO pipeline_runs (id, pipeline_id, project_id, status, triggered_by) VALUES ($1, $2, $3, $4, 'manual')`,
-		runID, pipelineID, w.project, status)
-	return runID
-}
-
-func TestPipelineRuns(t *testing.T) {
-	// asked is a world whose runs are pipeline runs, with one waiting approval.
-	asked := func(t *testing.T, wake approvals.Waker) (*world, *approvals.Service, *approvals.Approval) {
-		t.Helper()
-		w := newWorld(t)
-		w.route(t, nil)
-		runs := approvals.NewPipelineRuns(w.q, wake)
-		s, err := newService(w.q, runs)
-		require.NoError(t, err)
-		runID := w.pipelineRun(t, "running")
-		var a *approvals.Approval
-		require.NoError(t, runs.InTx(w.ctx(t), func(ctx context.Context, tx approvals.Tx) (err error) {
-			a, err = s.RequestStep(ctx, tx.Queries(), w.scope, approvals.StepRequest{StepRunID: newID(), RunID: runID, Approvers: []string{"ana"}})
-			return err
-		}))
-		return w, s, a
-	}
-
-	t.Run("APPR-036 the outcome of an answer is handed over in its transaction, once", func(t *testing.T) {
-		var woken []approvals.Outcome
-		w, s, a := asked(t, func(ctx context.Context, _ *store.Queries, outcomes []approvals.Outcome) error {
-			_, inTx := store.TxFromContext(ctx)
-			assert.True(t, inTx)
-			woken = append(woken, outcomes...)
-			return nil
-		})
-		_, err := s.Decide(w.ctx(t), w.scope, w.user("ana"), approve(a))
-		require.NoError(t, err)
-		require.Len(t, woken, 1)
-		assert.True(t, woken[0].Approved())
-		assert.Equal(t, a.RunID, woken[0].Approval.RunID)
-	})
-
-	t.Run("APPR-036 an answer is not stored while nothing can wake its run", func(t *testing.T) {
-		w, s, a := asked(t, nil)
-		_, err := s.Decide(w.ctx(t), w.scope, w.user("ana"), approve(a))
-		require.Error(t, err)
-		assert.Equal(t, approvals.StatePending, state(t, a))
-		assert.Zero(t, decisions(t, a))
-	})
-
-	t.Run("APPR-039 only runs of the named project that have not ended are open", func(t *testing.T) {
-		w, other := newWorld(t), newWorld(t)
-		open, ended, foreign := w.pipelineRun(t, "running"), w.pipelineRun(t, "canceled"), other.pipelineRun(t, "running")
-		require.NoError(t, approvals.NewPipelineRuns(w.q, nil).InTx(store.PlatformContext(t.Context(), store.PlatformPipeline),
-			func(ctx context.Context, tx approvals.Tx) error {
-				got, err := tx.LockRuns(ctx, []approvals.Run{
-					{ProjectID: w.project, RunID: open}, {ProjectID: w.project, RunID: ended}, {ProjectID: w.project, RunID: foreign},
-				})
-				assert.Equal(t, []approvals.Run{{ProjectID: w.project, RunID: open}}, got)
-				return err
-			}))
 	})
 }

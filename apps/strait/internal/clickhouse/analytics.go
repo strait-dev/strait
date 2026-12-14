@@ -268,7 +268,7 @@ func (s *AnalyticsStore) GetApprovalStats(ctx context.Context, projectID string,
 		SELECT
 			uniqExact(approval_id) AS total_requested,
 			uniqExactIf(approval_id, status = 'approved') AS total_approved,
-			uniqExactIf(approval_id, status = 'timed_out') AS total_timed_out,
+			uniqExactIf(approval_id, status IN ('expired', 'timed_out')) AS total_timed_out,
 			uniqExact(approval_id) - uniqExactIf(approval_id, status != 'pending') AS total_pending,
 			ifNotFinite(
 				avgIf(

@@ -24,7 +24,7 @@ const databaseText = `ERROR: relation "pipeline_step_runs" does not exist (SQLST
 func TestStepActionsTellARefusalFromAFailure(t *testing.T) {
 	t.Parallel()
 
-	for _, action := range []string{"approve", "skip", "force-complete"} {
+	for _, action := range []string{"skip", "force-complete"} {
 		for _, tt := range []struct {
 			name   string
 			err    error
@@ -36,7 +36,6 @@ func TestStepActionsTellARefusalFromAFailure(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 				callback := &mockPipelineTrigger{
-					approveStepFn:       func(context.Context, string, string, string) error { return tt.err },
 					skipStepFn:          func(context.Context, string, string, string) error { return tt.err },
 					forceCompleteStepFn: func(context.Context, string, string, json.RawMessage) error { return tt.err },
 				}

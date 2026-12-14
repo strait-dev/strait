@@ -20,6 +20,11 @@ func (g gridApprovals) Get(_ context.Context, scope store.TenantScope, _ access.
 	return nil, approvals.ErrApprovalNotFound
 }
 
+func (g gridApprovals) OfStep(_ context.Context, scope store.TenantScope, _, _ string) (string, error) {
+	g.record("GetApprovalOfStep", scope.ProjectID())
+	return "", approvals.ErrApprovalNotFound
+}
+
 func (g gridApprovals) List(_ context.Context, scope store.TenantScope, _ access.Actor, _ approvals.Filter) ([]approvals.View, error) {
 	g.record("ListApprovals", scope.ProjectID())
 	return nil, nil

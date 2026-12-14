@@ -64,10 +64,6 @@ func (baseReaperStore) GetStepRunByPipelineRunAndRef(_ context.Context, _, _ str
 	return nil, nil
 }
 
-func (baseReaperStore) UpdatePipelineStepApproval(_ context.Context, _ string, _ string, _ string, _ *time.Time, _ string) error {
-	return nil
-}
-
 func (baseReaperStore) UpdateRunStatus(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 	return nil
 }
@@ -216,10 +212,6 @@ func (baseReaperStore) AbandonAPIKeyRotation(context.Context, store.ProjectScope
 
 func (baseReaperStore) DisableAPIKeyAutoRotation(context.Context, string) error {
 	return nil
-}
-
-func (baseReaperStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.PipelineStepApproval, error) {
-	return nil, nil
 }
 
 func (baseReaperStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {
@@ -634,13 +626,6 @@ func (m *intMockPipelineCallback) OnStepFailed(ctx context.Context, pipelineRunI
 func (m *intMockPipelineCallback) ResumePipelineRun(ctx context.Context, pipelineRunID string) error {
 	if m.resumePipelineFn != nil {
 		return m.resumePipelineFn(ctx, pipelineRunID)
-	}
-	return nil
-}
-
-func (m *intMockPipelineCallback) ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error {
-	if m.approveStepFn != nil {
-		return m.approveStepFn(ctx, pipelineRunID, stepRef, approver)
 	}
 	return nil
 }

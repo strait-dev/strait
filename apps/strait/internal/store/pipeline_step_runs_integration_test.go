@@ -365,79 +365,6 @@ func TestListRunnableStepRunsByPipelineRun(t *testing.T) {
 	require.Empty(t, empty)
 }
 
-func TestGetCostGateDefaultAction(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	// Empty result for a nonexistent step run.
-	action, err := q.GetCostGateDefaultAction(ctx, newID())
-	require.NoError(t, err)
-	require.Empty(t, action)
-}
-
-func TestGetCostGateDefaultAction_UsesPipelineRunVersion(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-cost-gate-version-" + newID())
-	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
-		ProjectID: new(projectID),
-		Name:      new("pipeline-" + newID()),
-		Slug:      new("pipeline-slug-" + newID()),
-	})
-	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	stepRef := "cost-gate-version-" + newID()
-	step := domain.PipelineStep{ID: newID(), JobID: stepJob.ID, StepRef: stepRef}
-	for _, action := range []string{"reject", "approve"} {
-		step.CostGateDefaultAction = action
-		require.NoError(t, q.PublishPipeline(ctx, wf, []domain.PipelineStep{step}))
-	}
-
-	v1Run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
-		ProjectID: new(projectID),
-	})
-	v1Run.PipelineVersion = 2
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET pipeline_version = 2 WHERE id = $1`, v1Run.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"pin pipeline run to v1: %v", err)
-	}
-	v1StepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, v1Run.ID, step.ID, &testutil.PipelineStepRunOpts{
-		Status:  new(domain.StepWaiting),
-		StepRef: new(stepRef),
-	})
-
-	v2Run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
-		ProjectID: new(projectID),
-	})
-	v2Run.PipelineVersion = 3
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET pipeline_version = 3 WHERE id = $1`, v2Run.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"pin pipeline run to v2: %v", err)
-	}
-	v2StepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, v2Run.ID, step.ID, &testutil.PipelineStepRunOpts{
-		Status:  new(domain.StepWaiting),
-		StepRef: new(stepRef),
-	})
-
-	v1Action, err := q.GetCostGateDefaultAction(ctx, v1StepRun.ID)
-	require.NoError(t, err)
-	require.Equal(t, "reject",
-
-		v1Action,
-	)
-
-	v2Action, err := q.GetCostGateDefaultAction(ctx, v2StepRun.ID)
-	require.NoError(t, err)
-	require.Equal(t, "approve",
-
-		v2Action,
-	)
-}
-
 func TestListOrphanedStepRuns_Empty(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -467,4 +394,22 @@ func TestIncrementStepRunAttempt_NotFound(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, store.
 		ErrPipelineStepRunNotFound)
+}
+
+func TestGetStepRunByPipelineRunAndRef_LookupAndNotFound(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-step-run-by-ref"), domain.StepPending)
+
+	got, err := q.GetStepRunByPipelineRunAndRef(ctx, wfRun.ID, stepRun.StepRef)
+	require.NoError(t, err)
+	require.Equal(t, stepRun.
+		ID, got.
+		ID)
+
+	// Not found.
+	_, err = q.GetStepRunByPipelineRunAndRef(ctx, wfRun.ID, "nonexistent-ref")
+	require.ErrorIs(t, err, store.ErrPipelineStepRunNotFound)
 }

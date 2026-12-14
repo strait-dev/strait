@@ -101,7 +101,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		// pipeline dead letters
 		"pipeline_dead_letter.replayed",
 		// pipeline steps
-		"pipeline_step.approved", "pipeline_step.skipped",
+		"pipeline_step.skipped",
 		"pipeline_step.force_completed", "pipeline_step.retried",
 		// pipeline canary
 		"canary_deployment.created", "canary_deployment.updated",

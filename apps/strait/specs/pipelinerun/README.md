@@ -30,7 +30,7 @@ A pipeline run is a row of `runs` with kind `pipeline`. The engine reads and wri
 | `StepOk` | `checkPipelineCompletion`, `internal/pipelines/callback_progression.go`: the job run, event, sleep or approval ends and the step completes, which owes the run a completion check |
 | `FailEnd` | `handleFailedStep`, `failPipelineAndCancel`, `internal/pipelines/callback_retry.go`: the step's `on_failure` policy decides between failing the run (a running or paused one), skipping the dependents and continuing |
 | `JobFails` | `handleFailedStep`: the job run of a running step ends failed, timed out or canceled |
-| `WaitFails` | `TimerDriver.apply`, `internal/pipelines/timers.go` (`TimeOutApprovals`, `TimeOutEventWaits`), and the event trigger cancel in `internal/api/event_triggers.go`: the step run of a waiting step fails, a move of the step table |
+| `WaitFails` | `TimerDriver.apply`, `internal/pipelines/timers.go` (`TimeOutEventWaits`), the end of an approval (`resolveApprovals`, `internal/pipelines/approvals.go`), and the event trigger cancel in `internal/api/event_triggers.go`: the step run of a waiting step fails, a move of the step table |
 | `Check` | `checkPipelineCompletion`: with no open step left the run completes, or fails when a failed step blocks |
 | `Reconcile_` | `ReconcilePipelineRun`, `ListStalledPipelineRuns`, `internal/pipelines/callback_progression.go`, `internal/store/pipeline_runs.go`: the stalled-run pass closes a running run whose steps are all final |
 | `Pause` | `handlePausePipelineRun`, `internal/api/pipeline_runs.go` |

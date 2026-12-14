@@ -121,7 +121,6 @@ type PipelineCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 	OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error
 	OnStepFailed(ctx context.Context, pipelineRunID string, stepRunID string)
-	ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error
 	ResumePipelineRun(ctx context.Context, pipelineRunID string) error
 	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error)
 	UndoPipelineRun(ctx context.Context, pipelineRunID string) (*domain.PipelineRun, error)

@@ -18,6 +18,7 @@ import (
 type ApprovalService interface {
 	Get(ctx context.Context, scope store.TenantScope, actor access.Actor, approvalID string) (*approvals.View, error)
 	List(ctx context.Context, scope store.TenantScope, actor access.Actor, f approvals.Filter) ([]approvals.View, error)
+	OfStep(ctx context.Context, scope store.TenantScope, runID, stepRunID string) (string, error)
 	Decide(ctx context.Context, scope store.TenantScope, actor access.Actor, answer approvals.Answer) (*approvals.Decided, error)
 
 	Routes(ctx context.Context, scope store.ProjectScope, limit int, after string) ([]approvals.Route, error)
@@ -245,22 +246,35 @@ func (s *Server) handleDecideApproval(ctx context.Context, input *DecideApproval
 	if err != nil {
 		return nil, err
 	}
-	decided, err := s.approvals.Decide(ctx, scope, approvalActor(ctx), approvals.Answer{
+	decided, err := s.decideApproval(ctx, scope, approvals.Answer{
 		ApprovalID: input.ApprovalID, Verdict: approvals.Verdict(input.Body.Verdict), ReasonCode: input.Body.ReasonCode, Note: input.Body.Note,
 		IdempotencyKey: cmp.Or(input.XIdempotencyKey, input.IdempotencyKeyAlt),
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &DecideApprovalOutput{Body: &DecideApprovalResponse{Approval: decidedApproval(decided), Repeated: decided.Repeated}}, nil
+}
+
+// decideApproval gives the caller's answer and returns a refusal as a typed handler returns it.
+func (s *Server) decideApproval(ctx context.Context, scope store.TenantScope, answer approvals.Answer) (*approvals.Decided, error) {
+	decided, err := s.approvals.Decide(ctx, scope, approvalActor(ctx), answer)
 	if errors.Is(err, approvals.ErrNotApprover) {
 		// The refusal rolls the request's transaction back, so the module cannot keep
 		// this entry in it.
-		s.emitAuditEventAsync(ctx, domain.AuditActionApprovalDecisionRefused, resourceApproval, input.ApprovalID,
-			map[string]any{"verdict": input.Body.Verdict})
+		s.emitAuditEventAsync(ctx, domain.AuditActionApprovalDecisionRefused, resourceApproval, answer.ApprovalID,
+			map[string]any{"verdict": string(answer.Verdict)})
 	}
 	if err != nil {
 		return nil, approvalError(err, "failed to decide approval")
 	}
 	// The module wrote the entry of the answer, with the answer.
 	markRequestAudited(ctx)
-	body := &DecideApprovalResponse{Approval: approvalResponse(&decided.Approval, &decided.Decision), Repeated: decided.Repeated}
-	body.Approval.ReasonCodes = approvalReasonCodes(nil)
-	return &DecideApprovalOutput{Body: body}, nil
+	return decided, nil
+}
+
+func decidedApproval(decided *approvals.Decided) ApprovalResponse {
+	body := approvalResponse(&decided.Approval, &decided.Decision)
+	body.ReasonCodes = approvalReasonCodes(nil)
+	return body
 }

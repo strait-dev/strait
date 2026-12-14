@@ -52,7 +52,9 @@ func TestTenant(t *testing.T) {
 	t.Run("APPR-021 ending the runs of one project leaves the others", func(t *testing.T) {
 		mine, theirs := newWorld(t), newWorld(t)
 		a := theirs.step(t, nil)
-		require.NoError(t, mine.s.CancelRuns(mine.ctx(t), mine.q, mine.scope, []string{a.RunID}))
+		entries, err := mine.s.CancelRuns(mine.ctx(t), mine.q, mine.scope, []string{a.RunID})
+		require.NoError(t, err)
+		assert.Empty(t, entries)
 		assert.Equal(t, approvals.StatePending, state(t, a))
 	})
 

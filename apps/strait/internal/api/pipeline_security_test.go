@@ -3,13 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -71,30 +69,6 @@ func TestPipeline_VersionPublishConcurrent(t *testing.T) {
 	defer mu.Unlock()
 	require.GreaterOrEqual(t, version,
 		2)
-}
-
-// TestPipeline_StepApprovalWithoutPermission verifies that approving a pipeline
-// step without the pipeline callback configured returns a 503.
-func TestPipeline_StepApprovalWithoutPermission(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetPipelineRunFunc: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
-			return &domain.PipelineRun{
-				ID:        "wr-1",
-				ProjectID: "proj-1",
-				Status:    domain.WfStatusRunning,
-			}, nil
-		},
-	}
-	// No pipeline engine or callback set.
-	srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/step-a/approve", `{}`))
-	require.Equal(t, http.StatusServiceUnavailable,
-
-		w.
-			Code)
 }
 
 // TestPipeline_CancelRunningPipeline verifies that canceling an active pipeline
@@ -224,61 +198,6 @@ func TestPipeline_PayloadSchemaBypass(t *testing.T) {
 			_ = w.Code
 		})
 	}
-}
-
-// TestPipeline_ConcurrentApprovalDecision_PIPE117 fires concurrent approve requests for
-// the same step to verify at most one succeeds.
-func TestPipeline_ConcurrentApprovalDecision_PIPE117(t *testing.T) {
-	t.Parallel()
-
-	var approveCount atomic.Int64
-	ms := &APIStoreMock{
-		GetPipelineRunFunc: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
-			return &domain.PipelineRun{
-				ID:        "wr-appr",
-				ProjectID: "proj-1",
-				Status:    domain.WfStatusRunning,
-			}, nil
-		},
-		GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.PipelineStepRun, error) {
-			return &domain.PipelineStepRun{ID: "sr-1", StepRef: "step-a", Status: domain.StepCompleted}, nil
-		},
-		GetPipelineStepApprovalByStepRunIDFunc: func(_ context.Context, _ string) (*domain.PipelineStepApproval, error) {
-			return &domain.PipelineStepApproval{}, nil
-		},
-	}
-	wfCallback := &mockPipelineTrigger{
-		approveStepFn: func(_ context.Context, _, _, _ string) error {
-			count := approveCount.Add(1)
-			if count > 1 {
-				return errors.New("step already approved")
-			}
-			return nil
-		},
-	}
-	srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, wfCallback, wfCallback)
-
-	wg := tasks.New(t)
-	codes := make([]int, 5)
-	for i := range 5 {
-		wg.Go(func() {
-			w := httptest.NewRecorder()
-			req := authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-appr/steps/step-a/approve", `{}`)
-			req.Header.Set("X-Actor", "user-1")
-			srv.ServeHTTP(w, req)
-			codes[i] = w.Code
-		})
-	}
-	wg.Wait()
-
-	successes := 0
-	for _, code := range codes {
-		if code == http.StatusOK {
-			successes++
-		}
-	}
-	require.LessOrEqual(t, successes,
-		1)
 }
 
 // TestPipeline_TimelineQueryInjection passes adversarial query parameters to

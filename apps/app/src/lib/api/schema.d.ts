@@ -6002,7 +6002,20 @@ export type components = {
              * @example http://localhost:8080/schemas/ApprovePipelineStepRequest.json
              */
             readonly $schema?: string;
-            approver?: string;
+            /** @description Kept with the decision and left out of the audit log. */
+            note?: string;
+            /** @description One of the approve reason codes of the approval. approved_as_requested when empty. */
+            reason_code?: string;
+        };
+        ApprovePipelineStepResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/ApprovePipelineStepResponse.json
+             */
+            readonly $schema?: string;
+            approval: components["schemas"]["ApprovalResponse"];
+            step_run: components["schemas"]["PipelineStepRun"];
         };
         Assertion: {
             duration_under?: string;
@@ -8177,6 +8190,28 @@ export type components = {
             sub_pipeline_id?: string;
             /** Format: int64 */
             timeout_secs_override?: number;
+        };
+        PipelineStepRun: {
+            /** Format: int64 */
+            attempt: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            deps_completed: number;
+            /** Format: int64 */
+            deps_required: number;
+            error?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            id: string;
+            job_run_id?: string;
+            output?: unknown;
+            pipeline_run_id: string;
+            pipeline_step_id: string;
+            /** Format: date-time */
+            started_at?: string;
+            status: string;
+            step_ref: string;
         };
         Project: {
             /**
@@ -25709,7 +25744,10 @@ export interface operations {
     "approve-pipeline-step": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Idempotency-Key"?: string;
+                "Idempotency-Key"?: string;
+            };
             path: {
                 pipelineRunID: string;
                 stepRef: string;
@@ -25728,7 +25766,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ApprovePipelineStepResponse"];
                 };
             };
             /** @description Bad Request */

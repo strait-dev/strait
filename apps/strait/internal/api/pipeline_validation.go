@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
 	"strait/internal/pipelines"
@@ -253,6 +254,9 @@ func validatePipelineStepTypeFields(step pipelineStepRequest, stepType domain.Pi
 func checkApprovalStep(step pipelineStepRequest) error {
 	if len(step.ApprovalApprovers) == 0 {
 		return errors.New("approval steps require approval_approvers")
+	}
+	if err := approvals.CheckApprovers(step.ApprovalApprovers); err != nil {
+		return fmt.Errorf("approval_approvers: %w", err)
 	}
 	if step.ApprovalTimeoutSecs < 0 {
 		return errors.New("approval_timeout_secs must be >= 0")

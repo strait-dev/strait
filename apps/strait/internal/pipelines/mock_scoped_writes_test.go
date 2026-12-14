@@ -28,8 +28,9 @@ func (m *mockCallbackStore) UpdatePipelineRunStatusScoped(ctx context.Context, _
 	return m.UpdatePipelineRunStatus(ctx, id, from, to, fields)
 }
 
-func (m *mockCallbackStore) CancelNonTerminalStepRunsScoped(ctx context.Context, _ storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
-	return m.CancelNonTerminalStepRuns(ctx, pipelineRunID, finishedAt, reason)
+func (m *mockCallbackStore) CancelNonTerminalStepRunsScoped(ctx context.Context, _ storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (storepkg.CanceledSteps, error) {
+	steps, err := m.CancelNonTerminalStepRuns(ctx, pipelineRunID, finishedAt, reason)
+	return storepkg.CanceledSteps{Steps: steps}, err
 }
 
 func (m *mockEngineStore) ListPipelineEnvironmentIDs(ctx context.Context, scope storepkg.ProjectScope, pipelineID string, version int) ([]string, error) {
@@ -68,9 +69,5 @@ func (m *mockCallbackStore) ListCanceledStepJobIDsScoped(context.Context, storep
 }
 
 func (m *mockCallbackStore) CancelJobRunsByPipelineRunScoped(context.Context, storepkg.ProjectScope, string, time.Time, string) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockCallbackStore) CancelEventTriggersByPipelineRunScoped(context.Context, storepkg.TenantScope, string) (int64, error) {
 	return 0, nil
 }

@@ -33,7 +33,7 @@ Add a step with `type: "approval"` to your pipeline definition. The step pauses 
 |-------|------|----------|-------------|
 | `step_ref` | string | Yes | Unique name for the step |
 | `type` | string | Yes | Must be `"approval"` |
-| `approval_approvers` | string[] | Yes | Who can approve (at least one required) |
+| `approval_approvers` | string[] | Yes | Who can answer: user ids, or `role:` with a role id for everybody who holds the role |
 | `approval_timeout_secs` | int | No | Seconds before auto-expiry (omit for no timeout) |
 | `depends_on` | string[] | No | Steps that must complete first |
 
@@ -41,13 +41,13 @@ Approval steps do not require a `job_id`. They are pure control-flow gates.
 
 ## Approving or Rejecting
 
-When the pipeline reaches the approval step, call the approve endpoint:
+When the pipeline reaches the approval step, it creates an [approval](/concepts/approvals) that names the step. To approve it, call the approve endpoint of the step:
 
 ```bash
 curl -X POST http://localhost:8080/v1/pipeline-runs/{pipeline_run_id}/steps/{step_ref}/approve \
   -H "Authorization: Bearer strait_..." \
   -H "Content-Type: application/json" \
-  -d '{"approver": "alice"}'
+  -d '{"note": "Checked the release notes"}'
 ```
 
 ```typescript
@@ -56,20 +56,30 @@ await client.approvePipelineStep({
     pipelineRunID: "wfr_def456",
     stepRef: "prod-review",
   },
-  body: { approver: "alice" },
+  body: { note: "Checked the release notes" },
 });
 ```
 
-On success, the step completes and downstream steps start. The response includes the updated pipeline run, step run, and approval record with `status: "approved"` and `approved_by`.
+The answer is recorded for the person or the API key that makes the call, which needs the `pipelines:write` scope. `reason_code` and `note` are optional.
 
-To reject, call the same endpoint pattern with the reject action. A rejected step transitions to `failed` and the pipeline follows its normal failure handling.
+On success, the step completes and downstream steps start in the same commit. The response has the updated `step_run` and the `approval` with `state: "approved"`.
+
+| Status | Meaning |
+|--------|---------|
+| `403` | The caller lacks `pipelines:write`. |
+| `404` | The step waits for no approval, or the caller is not one of its approvers. |
+| `409` | The approval was already answered, expired, or canceled. |
+
+To reject, or to see what waits for you, use [the approvals API](/concepts/approvals). A rejected step becomes `failed` with the reason code in its error, and the pipeline follows its failure handling.
+
+Skipping or force-completing the step, or canceling the run, cancels the approval.
 
 ## Timeout Behavior
 
 If `approval_timeout_secs` is set and no one acts in time:
 
-1. The approval status is set to `rejected` with a timeout error.
-2. The step transitions to `failed`.
+1. The approval becomes `expired`.
+2. The step transitions to `failed` with the error `approval timed out`.
 3. The pipeline follows its configured failure handling (retry, skip dependents, or fail).
 
 <Tip>
@@ -78,13 +88,9 @@ Set timeouts for production pipelines. An approval that waits forever is a pipel
 
 ## Notifications
 
-When a step enters `waiting_for_approval`, Strait publishes a pipeline run webhook event. Wire this to your notification system:
+Every enabled notification channel of the environment is told when the step starts to wait, once more when half of the timeout has passed, and when the approval ends. To receive the same changes as webhooks, [subscribe to the approval events](/concepts/webhook-subscriptions).
 
-- **Slack**: Forward the webhook to a Slack incoming webhook URL.
-- **Email**: Route through your notification service.
-- **On-call tools**: Forward to your pager for time-sensitive approvals.
-
-Approval steps also create a parallel [event trigger](/concepts/event-triggers), so you can resolve them through the event API or monitor status via SSE streaming.
+An event cannot answer an approval. For a step that waits for a system and not for a person, use an [event step](/concepts/event-triggers).
 
 ## Multiple Approval Gates
 

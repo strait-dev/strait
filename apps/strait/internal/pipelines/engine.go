@@ -41,8 +41,9 @@ type PipelineEngine struct {
 	metrics         *telemetry.Metrics
 	stepsCache      *DefinitionCache
 	// callback is the step callback built on this engine, which progression copies.
-	callback *StepCallback
-	unbound  *PipelineEngine
+	callback  *StepCallback
+	approvals stepApprovals
+	unbound   *PipelineEngine
 }
 
 // EngineStore is what starting a pipeline run and its steps needs. Every method
@@ -53,9 +54,6 @@ type EngineStore interface {
 	// CreatePipelineRunBootstrap stores a running pipeline run with its step runs
 	// and takes one of the maxRunning places, all in one transaction.
 	CreatePipelineRunBootstrap(ctx context.Context, run *domain.PipelineRun, stepRuns []domain.PipelineStepRun, startedAt time.Time, maxRunning int) error
-	// MarkApprovalStepWaiting makes a step wait and creates the approval it waits
-	// for as one write, so a person can always decide a run that waits.
-	MarkApprovalStepWaiting(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.PipelineStepApproval) error
 	CheckPipelineStart(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (projectRunnable, environmentArchived bool, err error)
 	GetLatestPipelineCanary(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error)
 	GetPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (*domain.PipelineVersion, error)
@@ -65,8 +63,6 @@ type EngineStore interface {
 	CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error
 	CopyRunState(ctx context.Context, fromRunID, toRunID string) error
 	GetJobCostEstimateScoped(ctx context.Context, scope store.ProjectScope, jobID string) (*domain.JobCostEstimate, error)
-	ListEnabledNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error)
-	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 	StartStepRuns(ctx context.Context, stepRunIDs, jobRunIDs []string, startedAt time.Time) error
 }
 
@@ -92,6 +88,7 @@ func NewPipelineEngine(engineStore EngineStore, queue EngineQueue, logger *slog.
 		queue:           queue,
 		logger:          logger,
 		maxNestingDepth: DefaultMaxNestingDepth,
+		approvals:       builtInApprovals(),
 	}
 	// Until a step callback is built on the engine, it has one of its own.
 	NewStepCallback(engineStore, e, logger)

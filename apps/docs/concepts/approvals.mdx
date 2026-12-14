@@ -11,9 +11,7 @@ description: "Ask a person to say yes or no before something goes on, choose who
 
 An approval holds a run until somebody answers. It names what waits, who may decide, and how long they have. It ends once: `approved`, `rejected`, `expired` when nobody answered in time, or `canceled` when the run ended first.
 
-<Note>
-Approval steps of pipelines do not create these approvals yet. Answer them with the endpoint in [Pipeline Approvals](/guides/pipeline-approvals).
-</Note>
+An [approval step of a pipeline](/guides/pipeline-approvals) creates one, and so does a cost gate. Both are in the same list and take the same answers.
 
 ## Answer an approval
 

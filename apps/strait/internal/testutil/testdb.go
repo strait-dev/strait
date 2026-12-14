@@ -700,7 +700,6 @@ var cleanedTables = []string{
 	"approval_routes",
 	"approval_settings",
 	"pipeline_run_labels",
-	"pipeline_step_approvals",
 	"timers",
 	"pipeline_dead_letters",
 	"pipeline_step_runs",

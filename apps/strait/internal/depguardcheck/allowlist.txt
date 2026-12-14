@@ -56,5 +56,4 @@ internal/workers strait/internal/cache P4 workers
 internal/workers strait/internal/pubsub P4 workers
 internal/workers strait/internal/ratelimit P4 workers
 internal/pipelines strait/internal/cache P5 pipelines
-internal/pipelines strait/internal/fanout P5 pipelines
 internal/pipelines strait/internal/queue P5 pipelines

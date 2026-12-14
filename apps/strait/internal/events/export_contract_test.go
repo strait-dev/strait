@@ -71,10 +71,11 @@ func contractEvents(t *testing.T, project string) []namedEvent {
 				}
 			}
 		}
-		for _, topic := range []string{topicApprovalCreated, topicApprovalStateChanged} {
-			for _, state := range []string{"pending", "approved", "rejected"} {
-				approval := id("approval")
-				add(projectID, topic, "pipeline_step_approval", approval, map[string]any{"approval_id": approval, "state": state}, state)
+		for _, topic := range []string{store.TopicApprovalCreated, store.TopicApprovalStateChanged} {
+			for _, state := range []string{"pending", "approved", "rejected", "expired", "canceled"} {
+				step, action := id("approval"), id("approval-of-action")
+				add(projectID, topic, "approval", step, map[string]any{"approval_id": step, "step_run_id": "sr", "state": state}, state)
+				add(projectID, topic, "approval", action, map[string]any{"approval_id": action, "action_id": "act", "state": state}, state+" of an action")
 			}
 		}
 		for _, topic := range []string{topicEventWaitCreated, topicEventWaitChanged, "event_trigger.deleted"} {
@@ -90,7 +91,7 @@ func contractEvents(t *testing.T, project string) []namedEvent {
 	}
 	for _, topic := range []string{
 		topicRunStateChanged, topicPipelineRunStateChanged, topicStepRunStateChanged,
-		topicApprovalCreated, topicEventWaitChanged,
+		store.TopicApprovalCreated, topicEventWaitChanged,
 	} {
 		add(project, topic, "unreadable", id("unreadable"), map[string]any{}, "with an empty payload")
 		add(project, topic, "unreadable", id("unreadable"), map[string]any{}, "with a payload that is not an object")
@@ -234,8 +235,8 @@ func TestRelayExportBatch(t *testing.T) {
 			relayStepEvent(t, 2, project, step, "failed", true),
 			relayCapturedEvent(t, 3, project, topicEventWaitChanged, "event_trigger", "wait-2",
 				map[string]any{"event_trigger_id": "wait-2", "state": "received", "received_at": received}),
-			relayCapturedEvent(t, 4, project, topicApprovalCreated, "pipeline_step_approval", "approval", map[string]any{
-				"approval_id": "approval", "pipeline_run_id": "wfr", "step_run_id": "sr", "state": "pending", "requested_at": created,
+			relayCapturedEvent(t, 4, project, store.TopicApprovalCreated, "approval", "approval", map[string]any{
+				"approval_id": "approval", "run_id": "wfr", "step_run_id": "sr", "state": "pending", "requested_at": created,
 			}),
 			relayWaitEvent(t, 5, project, "wait-1"),
 			relayPipelineEvent(t, 6, project, pipelineRun, topicPipelineRunStateChanged, "running", "completed"),

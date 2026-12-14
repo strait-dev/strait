@@ -68,13 +68,10 @@ func newPipelineRunIsolationStore() *APIStoreMock {
 		UpdatePipelineRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.PipelineRunStatus, _ domain.PipelineRunStatus, _ map[string]any) error {
 			return nil
 		},
-		CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-			return 0, nil
+		CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (store.CanceledSteps, error) {
+			return store.CanceledSteps{}, nil
 		},
 		CancelJobRunsByPipelineRunScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-			return 0, nil
-		},
-		CancelEventTriggersByPipelineRunScopedFunc: func(_ context.Context, _ store.TenantScope, _ string) (int64, error) {
 			return 0, nil
 		},
 		MarkJobRunsPausedByPipelineRunFunc: func(_ context.Context, _ string) (int64, error) {
@@ -85,9 +82,6 @@ func newPipelineRunIsolationStore() *APIStoreMock {
 		},
 		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
-		},
-		GetPipelineStepApprovalByStepRunIDFunc: func(_ context.Context, _ string) (*domain.PipelineStepApproval, error) {
-			return &domain.PipelineStepApproval{ID: "approval-1"}, nil
 		},
 	}
 }

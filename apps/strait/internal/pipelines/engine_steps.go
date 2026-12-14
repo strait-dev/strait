@@ -8,14 +8,12 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
 	"time"
 
-	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
-	"strait/internal/fanout"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -23,22 +21,6 @@ import (
 
 // maxEventKeyLen is the longest event key a waiting step may render.
 const maxEventKeyLen = 512
-
-func pipelineApprovalID(stepRunID string) string {
-	return "approval:" + stepRunID
-}
-
-func pipelineApprovalEventKey(pipelineRunID, stepRef string) string {
-	return "approval:" + pipelineRunID + ":" + stepRef
-}
-
-func pipelineApprovalEventTriggerID(stepRunID string) string {
-	return "evt:approval:" + stepRunID
-}
-
-func pipelineCostGateApprovalID(stepRunID string) string {
-	return "costgate:" + stepRunID
-}
 
 func pipelineEventTriggerID(stepRunID string) string {
 	return "evt:" + stepRunID
@@ -120,25 +102,6 @@ func (e *PipelineEngine) waitFor(
 	return nil
 }
 
-// waitForApproval makes a step wait for a person to decide approval and tells
-// the project's notification channels once that is committed.
-func (e *PipelineEngine) waitForApproval(
-	ctx context.Context,
-	stepRun *domain.PipelineStepRun,
-	step *domain.PipelineStep,
-	wfRun *domain.PipelineRun,
-	approval *domain.PipelineStepApproval,
-) error {
-	err := e.waitFor(ctx, stepRun, step, wfRun, approval.RequestedAt, nil, func(ctx context.Context) error {
-		return e.store.MarkApprovalStepWaiting(ctx, stepRun.ID, approval.RequestedAt, approval)
-	})
-	if err != nil {
-		return err
-	}
-	e.notifyApprovalRequested(ctx, approval, stepRun, wfRun)
-	return nil
-}
-
 // waitSeconds is how long a wait stands: the default when none is set, and no
 // more than the longest allowed.
 func waitSeconds(configured int) int {
@@ -155,47 +118,13 @@ func (e *PipelineEngine) startApprovalStep(
 	wfRun *domain.PipelineRun,
 	now time.Time,
 ) error {
-	approval := &domain.PipelineStepApproval{
-		ID:                pipelineApprovalID(stepRun.ID),
-		PipelineRunID:     wfRun.ID,
-		PipelineStepRunID: stepRun.ID,
-		Approvers:         slices.Clone(step.ApprovalApprovers),
-		Status:            domain.ApprovalStatusPending,
-		RequestedAt:       now,
-	}
-	if step.ApprovalTimeoutSecs > 0 {
-		expiresAt := now.Add(time.Duration(step.ApprovalTimeoutSecs) * time.Second)
-		approval.ExpiresAt = &expiresAt
-	}
-	if err := e.waitForApproval(ctx, stepRun, step, wfRun, approval); err != nil {
-		return fmt.Errorf("mark approval step waiting: %w", err)
-	}
-
-	// An event trigger beside the approval lists it with the run's other waits.
-	// The approval stands without it.
-	timeoutSecs := waitSeconds(step.ApprovalTimeoutSecs)
-	environmentID, err := e.waitEnvironment(ctx, wfRun)
-	trigger := &domain.EventTrigger{
-		ID:                pipelineApprovalEventTriggerID(stepRun.ID),
-		EventKey:          pipelineApprovalEventKey(wfRun.ID, step.StepRef),
-		ProjectID:         wfRun.ProjectID,
-		EnvironmentID:     environmentID,
-		SourceType:        domain.EventSourcePipelineStep,
-		PipelineRunID:     wfRun.ID,
-		PipelineStepRunID: stepRun.ID,
-		Status:            domain.EventTriggerStatusWaiting,
-		TimeoutSecs:       timeoutSecs,
-		RequestedAt:       now,
-		ExpiresAt:         now.Add(time.Duration(timeoutSecs) * time.Second),
-	}
-	// A wait whose environment cannot be told is not written: it would sit in no environment.
-	if err == nil {
-		err = e.attempt(ctx, func(ctx context.Context, store EngineStore) error {
-			return store.CreateEventTrigger(ctx, trigger)
-		})
-	}
+	err := e.requestApproval(ctx, stepRun, step, wfRun, now, approvals.StepRequest{
+		Approvers: step.ApprovalApprovers,
+		Timeout:   time.Duration(step.ApprovalTimeoutSecs) * time.Second,
+		Summary:   "Approve step " + step.StepRef,
+	})
 	if err != nil {
-		e.logger.Warn("failed to create event trigger for approval step (non-fatal)", "step_ref", step.StepRef, "error", err)
+		return fmt.Errorf("request approval of step %s: %w", step.StepRef, err)
 	}
 	return nil
 }
@@ -222,18 +151,17 @@ func (e *PipelineEngine) holdAtCostGate(
 		return false, nil //nolint:nilerr // a job whose cost cannot be estimated passes the gate
 	}
 
-	expiresAt := now.Add(time.Duration(waitSeconds(step.CostGateTimeoutSecs)) * time.Second)
-	approval := &domain.PipelineStepApproval{
-		ID:                pipelineCostGateApprovalID(stepRun.ID),
-		PipelineRunID:     wfRun.ID,
-		PipelineStepRunID: stepRun.ID,
-		Approvers:         []string{},
-		Status:            domain.ApprovalStatusPending,
-		RequestedAt:       now,
-		ExpiresAt:         &expiresAt,
+	ask := approvals.StepRequest{
+		Timeout: time.Duration(waitSeconds(step.CostGateTimeoutSecs)) * time.Second,
+		Summary: fmt.Sprintf("Step %s is estimated to cost %d microusd, over its limit of %d",
+			step.StepRef, estimate.AvgCostMicrousd, step.CostGateThresholdMicrousd),
 	}
-	if err := e.waitForApproval(ctx, stepRun, step, wfRun, approval); err != nil {
-		return false, fmt.Errorf("mark cost gate step waiting: %w", err)
+	// Only a cost gate may pass because nobody answered. Its approval says so in the Record.
+	if step.CostGateDefaultAction == "approve" {
+		ask.TimeoutOutcome = approvals.TimeoutApprove
+	}
+	if err := e.requestApproval(ctx, stepRun, step, wfRun, now, ask); err != nil {
+		return false, fmt.Errorf("request approval at the cost gate of step %s: %w", step.StepRef, err)
 	}
 	e.logger.Info("cost gate triggered",
 		"pipeline_run_id", wfRun.ID,
@@ -396,32 +324,8 @@ func (e *PipelineEngine) markStarted(ctx context.Context, starts []jobStepStart,
 	}
 }
 
-// attempt runs a write whose failure must not fail the transition around it.
-// Inside one it runs on a savepoint, because a failed statement aborts the
-// transaction.
-func (e *PipelineEngine) attempt(ctx context.Context, fn func(context.Context, EngineStore) error) error {
-	if e.effects == nil {
-		return fn(ctx, e.store)
-	}
-	return e.store.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
-		return fn(ctx, q)
-	})
-}
-
 func (e *PipelineEngine) afterTransition(ctx context.Context, from, to domain.StepRunStatus) {
 	e.after(ctx, func(ctx context.Context) { recordPipelineStepTransition(ctx, string(from), string(to)) })
-}
-
-func (e *PipelineEngine) notifyApprovalRequested(
-	ctx context.Context,
-	approval *domain.PipelineStepApproval,
-	stepRun *domain.PipelineStepRun,
-	wfRun *domain.PipelineRun,
-) {
-	root := e.outside()
-	e.after(ctx, func(ctx context.Context) {
-		root.enqueueApprovalNotifications(ctx, approval, stepRun, wfRun)
-	})
 }
 
 // startSubPipelineStep triggers a child pipeline for a sub_pipeline step.
@@ -755,59 +659,4 @@ func cloneRaw(in json.RawMessage) json.RawMessage {
 	out := make(json.RawMessage, len(in))
 	copy(out, in)
 	return out
-}
-
-// enqueueApprovalNotification creates notification deliveries for all enabled
-// notification channels that hear of the pipeline run, for a given approval event.
-func (e *PipelineEngine) enqueueApprovalNotification(ctx context.Context, wfRun *domain.PipelineRun, eventType string, payload map[string]any) {
-	projectID := wfRun.ProjectID
-	scope, err := projectScopeOf(projectID)
-	if err != nil {
-		e.logger.Warn("failed to scope notification channels for approval", "project_id", projectID, "error", err)
-		return
-	}
-	channels, err := e.store.ListEnabledNotificationChannelsScoped(ctx, scope)
-	if err != nil {
-		e.logger.Warn("failed to list notification channels for approval", "project_id", projectID, "error", err)
-		return
-	}
-	channels = lo.Filter(channels, func(ch domain.NotificationChannel, _ int) bool { return ch.Receives(wfRun.EnvironmentID) })
-	if len(channels) == 0 {
-		return
-	}
-
-	payloadBytes, marshalErr := json.Marshal(payload)
-	if marshalErr != nil {
-		e.logger.Warn("failed to marshal approval notification payload", "error", marshalErr)
-		return
-	}
-
-	deliveries := lo.Map(channels, func(ch domain.NotificationChannel, _ int) domain.NotificationDelivery {
-		return domain.NotificationDelivery{ChannelID: ch.ID, ProjectID: projectID, EventType: eventType, Payload: payloadBytes}
-	})
-	for i, err := range fanout.Notifications(ctx, e.store, deliveries) {
-		if err != nil {
-			e.logger.Warn("failed to create notification delivery",
-				"channel_id", deliveries[i].ChannelID, "event_type", eventType, "error", err)
-		}
-	}
-}
-
-// enqueueApprovalNotifications creates notification deliveries for all enabled
-// notification channels in the project when an approval is requested.
-func (e *PipelineEngine) enqueueApprovalNotifications(
-	ctx context.Context,
-	approval *domain.PipelineStepApproval,
-	stepRun *domain.PipelineStepRun,
-	wfRun *domain.PipelineRun,
-) {
-	e.enqueueApprovalNotification(ctx, wfRun, domain.NotificationEventApprovalRequested, map[string]any{
-		keyApprovalID:    approval.ID,
-		keyPipelineRunID: wfRun.ID,
-		keyPipelineID:    wfRun.PipelineID,
-		keyStepRef:       stepRun.StepRef,
-		"approvers":      approval.Approvers,
-		"requested_at":   approval.RequestedAt,
-		keyExpiresAt:     approval.ExpiresAt,
-	})
 }

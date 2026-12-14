@@ -141,24 +141,6 @@ func planTimers(pending []Approval, open []Run, now time.Time) (ends []store.App
 	return ends, escalations
 }
 
-// CancelRuns cancels the approvals of runs that end. The caller ends the runs in
-// the transaction q is bound to and holds their locks. It wakes nothing. It
-// appends to the Record, so call it after the other locks of the transaction.
-func (s *Service) CancelRuns(ctx context.Context, q *store.Queries, scope store.ProjectScope, runIDs []string) error {
-	if len(runIDs) == 0 {
-		return nil
-	}
-	canceled, err := q.CancelApprovalsOfRuns(ctx, scope, runIDs, ReasonRunEnded)
-	if err != nil {
-		return err
-	}
-	var done effects
-	if err := done.ended(canceled); err != nil {
-		return err
-	}
-	return s.apply(ctx, q, nil, done)
-}
-
 // effects are what follows from approvals that changed without a person.
 type effects struct {
 	notices  []Notice
@@ -193,6 +175,11 @@ func (e *effects) ended(approvals []Approval) error {
 func (e *effects) escalated(approvals []Approval) error {
 	for i := range approvals {
 		a := &approvals[i]
+		// With nobody to escalate to, the same people are reminded and nothing else changes.
+		if len(a.EscalateTo) == 0 {
+			e.notices = append(e.notices, Notice{Event: domain.NotificationEventApprovalReminder, Approval: *a})
+			continue
+		}
 		written, err := entry(ActionEscalated, actorSystem, actorTypeSystem, a, map[string]any{
 			"escalate_to": a.EscalateTo, "expires_at": a.ExpiresAt,
 		})
@@ -210,7 +197,7 @@ func (s *Service) apply(ctx context.Context, q *store.Queries, wake func(context
 	if err := s.notify(ctx, q, done.notices); err != nil {
 		return err
 	}
-	if len(done.outcomes) > 0 && wake != nil {
+	if len(done.outcomes) > 0 {
 		if err := wake(ctx, done.outcomes); err != nil {
 			return fmt.Errorf("wake runs: %w", err)
 		}

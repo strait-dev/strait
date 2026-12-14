@@ -23,9 +23,8 @@ import (
 type runCloser interface {
 	LockPipelineRunTreesScoped(ctx context.Context, scope storepkg.ProjectScope, ids []string) ([]domain.PipelineRun, error)
 	UpdatePipelineRunStatusScoped(ctx context.Context, scope storepkg.ProjectScope, id string, from, to domain.PipelineRunStatus, fields map[string]any) error
-	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
+	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (storepkg.CanceledSteps, error)
 	CancelJobRunsByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
-	CancelEventTriggersByPipelineRunScoped(ctx context.Context, scope storepkg.TenantScope, pipelineRunID string) (int64, error)
 }
 
 // closedRun is a run closeRun closed, as it is now.
@@ -33,6 +32,8 @@ type closedRun struct {
 	run domain.PipelineRun
 	// requested is a run the caller named, not one ended with its parent.
 	requested bool
+	// askedPeople is a run with an approval that still waits, which reportClosedRun cancels.
+	askedPeople bool
 }
 
 // closeRun writes the end of run in the transaction of w, which holds the run.
@@ -54,17 +55,15 @@ func closeRun(ctx context.Context, w runCloser, run domain.PipelineRun, end doma
 	if reason == "" {
 		reason = end.Error
 	}
-	if _, err := w.CancelNonTerminalStepRunsScoped(ctx, scope, run.ID, now, reason); err != nil {
+	canceled, err := w.CancelNonTerminalStepRunsScoped(ctx, scope, run.ID, now, reason)
+	if err != nil {
 		return closedRun{}, fmt.Errorf("cancel steps of the pipeline run: %w", err)
 	}
 	if _, err := w.CancelJobRunsByPipelineRunScoped(ctx, scope, run.ID, now, reason); err != nil {
 		return closedRun{}, fmt.Errorf("cancel runs of the pipeline run: %w", err)
 	}
-	if _, err := w.CancelEventTriggersByPipelineRunScoped(ctx, scope, run.ID); err != nil {
-		return closedRun{}, fmt.Errorf("cancel waits of the pipeline run: %w", err)
-	}
 	run.Status, run.Error, run.FinishedAt = end.Status, end.Error, &now
-	return closedRun{run: run}, nil
+	return closedRun{run: run, askedPeople: canceled.AskedPeople}, nil
 }
 
 // closeRunTrees ends, in the transaction of w, the runs among ids that belong to
@@ -114,6 +113,11 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 // the same transaction.
 func (s *StepCallback) reportClosedRun(ctx context.Context, closed *closedRun) error {
 	s.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, -1) })
+	if closed.askedPeople {
+		if err := s.cancelRunApprovals(ctx, closed.run.ProjectID, closed.run.ID); err != nil {
+			return err
+		}
+	}
 	scope, err := projectScopeOf(closed.run.ProjectID)
 	if err != nil {
 		return err

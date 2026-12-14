@@ -4900,89 +4900,6 @@ func TestPipelineRunLabels_CRUD(t *testing.T) {
 	require.Empty(t, empty)
 }
 
-func TestPipelineStepApproval_CRUD(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-step-approval")
-	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-approval", Slug: "wf-approval-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreatePipeline(ctx, wf))
-
-	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "approval-step"}
-	require.NoError(t, testutil.AddPipelineStep(ctx, q,
-		step))
-
-	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreatePipelineRun(ctx,
-		wfRun))
-
-	stepRun := &domain.PipelineStepRun{ID: newID(), PipelineRunID: wfRun.ID, PipelineStepID: step.ID, StepRef: "approval-step", Status: domain.StepPending}
-	require.NoError(t, q.CreatePipelineStepRun(ctx, stepRun))
-
-	// Create approval
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	expires := now.Add(1 * time.Hour)
-	approval := &domain.PipelineStepApproval{
-		ID:                newID(),
-		PipelineRunID:     wfRun.ID,
-		PipelineStepRunID: stepRun.ID,
-		Approvers:         []string{"alice", "bob"},
-		Status:            "pending",
-		RequestedAt:       now,
-		ExpiresAt:         &expires,
-	}
-	require.NoError(t, q.CreatePipelineStepApproval(ctx,
-		approval))
-
-	// Get by step run ID
-	got, err := q.GetPipelineStepApprovalByStepRunID(ctx, stepRun.ID)
-	require.NoError(t, err)
-	require.Equal(t, approval.
-		ID, got.
-		ID)
-	require.Equal(t, "pending",
-
-		got.Status,
-	)
-	require.Len(t, got.Approvers,
-
-		2)
-
-	// Update approval
-	approvedAt := now.Add(5 * time.Minute)
-	require.NoError(t, q.UpdatePipelineStepApproval(ctx,
-		approval.ID, "approved",
-		"alice",
-
-		&approvedAt,
-		""),
-	)
-
-	updated, _ := q.GetPipelineStepApprovalByStepRunID(ctx, stepRun.ID)
-	require.Equal(t, "approved",
-
-		updated.
-			Status,
-	)
-	require.Equal(t, "alice",
-
-		updated.
-			ApprovedBy,
-	)
-	require.Error(t, q.UpdatePipelineStepApproval(ctx, newID(), "approved",
-		"bob", &approvedAt,
-		"",
-	))
-
-	// Update not found
-
-	missing, err := q.GetPipelineStepApprovalByStepRunID(ctx, newID())
-	require.NoError(t, err)
-	require.Nil(t, missing)
-}
-
 func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -9352,41 +9269,6 @@ func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
 	}
 	require.False(t, !seenStep ||
 		!seenJob,
-	)
-}
-
-func TestCancelEventTriggersByPipelineRun_WaitingOnly(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-event-trigger-cancel-wf-" + newID())
-	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
-	waiting := mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-cancel-wf-waiting-"+newID(), time.Now().UTC().Add(-time.Minute), nil)
-	receivedAt := time.Now().UTC().Add(-time.Minute)
-	received := mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-cancel-wf-received-"+newID(), time.Now().UTC().Add(-time.Minute), &receivedAt)
-
-	affected, err := q.CancelEventTriggersByPipelineRunScoped(ctx, scopedProject(projectID), wfRun.ID)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, affected)
-
-	gotWaiting, err := q.GetEventTriggerByEventKey(ctx, waiting.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, gotWaiting)
-	require.Equal(t, domain.
-		EventTriggerStatusCanceled,
-
-		gotWaiting.
-			Status)
-
-	gotReceived, err := q.GetEventTriggerByEventKey(ctx, received.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, gotReceived)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		gotReceived.
-			Status,
 	)
 }
 

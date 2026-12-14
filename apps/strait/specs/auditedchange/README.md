@@ -31,7 +31,7 @@ A rejected step and an automatic decision of a cost gate take the path of the ap
 
 | Action | Code |
 |---|---|
-| `Approve` | `approveStep`, `skipStep` and `recordApproval` (`pipeline/callback_progression.go`, `pipeline/callback.go`): `beforeCommit` appends the event as the last write of the transaction |
+| `Approve` | `write` (`approvals/decide.go`), and `skipStep` with `cancelStepApproval` (`pipelines/callback_progression.go`, `pipelines/approvals.go`): the event is appended as the last write of the transaction |
 | `Start` | `StartAPIKeyRotation` (`store/api_key_rotation.go`), one transaction on the locked old key |
 | `Deliver`, `DeliveryFails` | `notifyRotationWebhook` (`scheduler/api_key_rotation.go`) |
 | `Finish`, `FinishAnswerLost`, `FinishRefused` | `FinishAPIKeyRotation`, one transaction: the mark, then the event |

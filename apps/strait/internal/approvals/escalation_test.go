@@ -19,7 +19,7 @@ func TestDue(t *testing.T) {
 		want     step
 	}{
 		"APPR-009 no expiry":                          {Approval{}, stepNone},
-		"APPR-039 at the expiry":                      {Approval{ExpiresAt: at(0)}, stepExpire},
+		"APPR-038 APPR-039 at the expiry":             {Approval{ExpiresAt: at(0)}, stepExpire},
 		"APPR-039 a second before the expiry":         {Approval{ExpiresAt: at(time.Second)}, stepNone},
 		"APPR-042 a cost gate at its timeout":         {Approval{ExpiresAt: at(0), TimeoutOutcome: "approve"}, stepApprove},
 		"APPR-043 before the escalation":              {Approval{ExpiresAt: at(time.Hour), EscalateAt: at(time.Second)}, stepNone},

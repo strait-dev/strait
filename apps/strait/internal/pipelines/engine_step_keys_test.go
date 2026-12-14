@@ -16,26 +16,6 @@ func TestPipelineStepKeys_PIPE075(t *testing.T) {
 		want string
 	}{
 		{
-			name: "approval id",
-			got:  pipelineApprovalID("step-run-123"),
-			want: "approval:step-run-123",
-		},
-		{
-			name: "approval event key",
-			got:  pipelineApprovalEventKey("pipeline-run-456", "approve-invoice"),
-			want: "approval:pipeline-run-456:approve-invoice",
-		},
-		{
-			name: "approval event trigger id",
-			got:  pipelineApprovalEventTriggerID("step-run-123"),
-			want: "evt:approval:step-run-123",
-		},
-		{
-			name: "cost gate approval id",
-			got:  pipelineCostGateApprovalID("step-run-123"),
-			want: "costgate:step-run-123",
-		},
-		{
 			name: "event trigger id",
 			got:  pipelineEventTriggerID("step-run-123"),
 			want: "evt:step-run-123",
@@ -65,26 +45,6 @@ func BenchmarkPipelineStepKeys(b *testing.B) {
 	pipelineRunID := "pipeline-run-01JYQ7S5H2W8M9N3Q4R5T6V7WY"
 	stepRef := "approval-gate-for-regional-fulfillment"
 
-	b.Run("ApprovalID", func(b *testing.B) {
-		for b.Loop() {
-			pipelineStepKeySink = pipelineApprovalID(stepRunID)
-		}
-	})
-	b.Run("ApprovalEventKey", func(b *testing.B) {
-		for b.Loop() {
-			pipelineStepKeySink = pipelineApprovalEventKey(pipelineRunID, stepRef)
-		}
-	})
-	b.Run("ApprovalEventTriggerID", func(b *testing.B) {
-		for b.Loop() {
-			pipelineStepKeySink = pipelineApprovalEventTriggerID(stepRunID)
-		}
-	})
-	b.Run("CostGateApprovalID", func(b *testing.B) {
-		for b.Loop() {
-			pipelineStepKeySink = pipelineCostGateApprovalID(stepRunID)
-		}
-	})
 	b.Run("EventTriggerID", func(b *testing.B) {
 		for b.Loop() {
 			pipelineStepKeySink = pipelineEventTriggerID(stepRunID)

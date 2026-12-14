@@ -18,13 +18,6 @@ func (m *mockEngineStore) RunInTx(ctx context.Context, fn func(context.Context, 
 	return fn(ctx, nil)
 }
 
-func (m *mockEngineStore) MarkApprovalStepWaiting(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.PipelineStepApproval) error {
-	if err := m.UpdateStepRunStatus(ctx, stepRunID, domain.StepWaiting, map[string]any{"started_at": startedAt}); err != nil {
-		return err
-	}
-	return m.CreatePipelineStepApproval(ctx, approval)
-}
-
 func (m *mockCallbackStore) RunInTx(ctx context.Context, fn func(context.Context, *storepkg.Queries) error) error {
 	return fn(ctx, nil)
 }

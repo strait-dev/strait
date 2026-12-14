@@ -134,12 +134,8 @@ type effects struct {
 // its audit events. The append is the last write, and one for all projects: it locks the heads of
 // their chains until the commit, and whoever holds a head must not wait for another row.
 func (e *effects) beforeCommit(ctx context.Context) error {
-	// An index loop that re-reads the length: a call may append to e.last, and
-	// ranging over len(e.last) would leave what it adds unrun.
-	for i := 0; i < len(e.last); i++ { //nolint:intrange // e.last grows while it runs.
-		if err := e.last[i](ctx); err != nil {
-			return err
-		}
+	if err := e.runLast(ctx); err != nil {
+		return err
 	}
 	if len(e.audit) == 0 {
 		return nil
@@ -147,6 +143,19 @@ func (e *effects) beforeCommit(ctx context.Context) error {
 	if err := e.appender.AppendAuditEvents(ctx, e.audit...); err != nil {
 		return fmt.Errorf("append audit events: %w", err)
 	}
+	return nil
+}
+
+// runLast runs what the transition left for last, once.
+func (e *effects) runLast(ctx context.Context) error {
+	// An index loop that re-reads the length: a call may append to e.last, and
+	// ranging over len(e.last) would leave what it adds unrun.
+	for i := 0; i < len(e.last); i++ { //nolint:intrange // e.last grows while it runs.
+		if err := e.last[i](ctx); err != nil {
+			return err
+		}
+	}
+	e.last = nil
 	return nil
 }
 
@@ -173,6 +182,8 @@ func (e *effects) flush(ctx context.Context) {
 // inside a transaction holds the effects waiting for its commit.
 type transition struct {
 	effects *effects
+	// queries are bound to the transaction, nil outside one.
+	queries *storepkg.Queries
 }
 
 // after runs fn once the current transition commits, or now outside one. fn must
@@ -186,14 +197,17 @@ func (t transition) after(ctx context.Context, fn func(context.Context)) {
 	t.effects.run = append(t.effects.run, fn)
 }
 
-// record appends an audit event through appender when the current transition commits, in its
+// record appends audit events through appender when the current transition commits, in its
 // transaction, or at once outside one.
-func (t transition) record(ctx context.Context, appender auditAppender, event *domain.AuditEvent) error {
+func (t transition) record(ctx context.Context, appender auditAppender, events ...*domain.AuditEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
 	if t.effects == nil {
-		return appender.AppendAuditEvents(ctx, event)
+		return appender.AppendAuditEvents(ctx, events...)
 	}
 	t.effects.appender = appender
-	t.effects.audit = append(t.effects.audit, event)
+	t.effects.audit = append(t.effects.audit, events...)
 	return nil
 }
 
@@ -210,7 +224,7 @@ func transact(
 		// This runs again after a serialization failure or an unprepared route.
 		pending = &effects{}
 		txCtx = pending.leaseTokens(txCtx)
-		if err := fn(txCtx, q, transition{effects: pending}); err != nil {
+		if err := fn(txCtx, q, transition{effects: pending, queries: q}); err != nil {
 			return err
 		}
 		return pending.beforeCommit(txCtx)

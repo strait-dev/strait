@@ -292,7 +292,6 @@ var purgeSteps = []purgeStep{
 	purgeBigValues,
 
 	purgeRows("pipeline_step_decisions", purgeOfPipelineRun),
-	purgeRows("pipeline_step_approvals", purgeOfPipelineRun),
 	purgeRows("compensation_runs", purgeOfPipelineRun),
 	purgeRows("pipeline_run_labels", purgeOfPipelineRun),
 	purgeRows("pipeline_step_runs", purgeOfPipelineRun),

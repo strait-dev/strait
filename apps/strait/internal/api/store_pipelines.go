@@ -68,9 +68,6 @@ type PipelineRunStore interface {
 	ListTypicalStepTimes(ctx context.Context, scope store.TenantScope, pipelineID string) (map[string]time.Duration, error)
 	ListStepProgressScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string) ([]domain.PipelineStepRun, error)
 	ListRunCostsScoped(ctx context.Context, scope store.ProjectScope, runIDs []string) (map[string]int64, error)
-	GetPipelineStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.PipelineStepApproval, error)
-	UpdatePipelineStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
-	CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 	CancelJobRunsByPipelineRunScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 	LockPipelineRunLimits(ctx context.Context, scope store.ProjectScope, pipelineIDs []string) error
 	MarkJobRunsPausedByPipelineRun(ctx context.Context, pipelineRunID string) (int64, error)

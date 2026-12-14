@@ -160,10 +160,6 @@ func (m *mockSchedulerStore) GetStepRunByPipelineRunAndRef(ctx context.Context, 
 	return m.reaper.GetStepRunByPipelineRunAndRef(ctx, pipelineRunID, stepRef)
 }
 
-func (m *mockSchedulerStore) UpdatePipelineStepApproval(ctx context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error {
-	return m.reaper.UpdatePipelineStepApproval(ctx, id, status, approvedBy, approvedAt, errMsg)
-}
-
 func (m *mockSchedulerStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
 	return m.reaper.UpdateRunStatus(ctx, id, from, to, fields)
 }
@@ -663,10 +659,6 @@ func (*mockSchedulerStore) AbandonAPIKeyRotation(context.Context, store.ProjectS
 
 func (*mockSchedulerStore) DisableAPIKeyAutoRotation(context.Context, string) error {
 	return nil
-}
-
-func (*mockSchedulerStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.PipelineStepApproval, error) {
-	return nil, nil
 }
 
 func (*mockSchedulerStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {

@@ -577,7 +577,7 @@ func TestStepDependencyAndOutputQueries(t *testing.T) {
 	})
 }
 
-func TestStepRunMaintenanceAndCostGate(t *testing.T) {
+func TestStepRunMaintenance(t *testing.T) {
 	t.Parallel()
 
 	t.Run("summary and count helpers scan scalar results", func(t *testing.T) {
@@ -682,46 +682,5 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, int64(3), skipped)
 		require.Equal(t, 2, execs)
-	})
-
-	t.Run("cost gate default action handles missing rows and errors", func(t *testing.T) {
-		t.Parallel()
-
-		tests := []struct {
-			name      string
-			scanErr   error
-			action    string
-			want      string
-			wantError bool
-		}{
-			{name: "found", action: "skip", want: "skip"},
-			{name: "missing", scanErr: pgx.ErrNoRows},
-			{name: "error", scanErr: errors.New("query failed"), wantError: true},
-		}
-
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryRowFn: func(context.Context, string, ...any) pgx.Row {
-						return &mockRow{scanFn: func(dest ...any) error {
-							if tc.scanErr != nil {
-								return tc.scanErr
-							}
-							*mustBe[*string](dest[0]) = tc.action
-							return nil
-						}}
-					},
-				}
-				got, err := New(db).GetCostGateDefaultAction(context.Background(), "step-run-1")
-				if tc.wantError {
-					require.ErrorContains(t, err, "get cost gate default action")
-					return
-				}
-				require.NoError(t, err)
-				require.Equal(t, tc.want, got)
-			})
-		}
 	})
 }

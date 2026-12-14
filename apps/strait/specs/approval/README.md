@@ -3,7 +3,9 @@
 A run waits for a person: people who decide at once or twice, the expiry, one escalation, a cancel of the run, an approver
 who loses the right, lost replies and kills.
 
-The code is `internal/approvals` with its SQL in `internal/store` (`approvals*.go`).
+The code is `internal/approvals` with its SQL in `internal/store` (`approvals*.go`). For the approval of a pipeline
+step the run is the pipeline run, and it hears of the end when the step ends in the same transaction
+(`pipelines.StepCallback.ApprovalRuns`).
 
 ## Promises
 
@@ -46,7 +48,7 @@ The code is `internal/approvals` with its SQL in `internal/store` (`approvals*.g
 | `Decide` | `approvals.Service.Decide`, whose one statement is `store.Queries.DecideApproval` |
 | `Answer` | `approvals.Service.Decide` again, when `DecideApproval` changed no row: it reads `store.Queries.GetApprovalCase` and answers from the rules |
 | `Expire`, `Escalate` | `approvals.Service.FireTimers` with `store.Queries.EndApprovals` and `EscalateApprovals`, called for the timer driver by `approvals.Service.FireTaken` |
-| `Cancel` | `approvals.Service.CancelRuns` with `store.Queries.CancelApprovalsOfRuns` |
+| `Cancel` | `approvals.Requester.CancelRuns` with `store.Queries.CancelApprovalsOfRuns`, and `CancelStep` for a step an operator moves on |
 | `Rest`, `RestLost`, `Restart` | no code: the rest of an end in a later transaction, and a mark in memory, exist only in Broken configurations |
 | `Revoke` | a change of `project_member_roles`, `project_roles` or `approval_routes`; `store.Queries.HoldApprovalRights` makes it wait for a decision or come before it |
 | `GoOn` | the `approvals.Waker` of the owner of the runs, called through `approvals.Tx` |

@@ -106,7 +106,7 @@ func approvalEvents(topic, rows string) string {
 		       jsonb_strip_nulls(jsonb_build_object(
 		           'approval_id', a.id, 'project_id', a.project_id, 'run_id', a.run_id, 'action_id', a.action_id,
 		           'step_run_id', a.pipeline_step_run_id, 'state', a.state, 'reason_code', a.reason_code,
-		           'expires_at', a.expires_at))
+		           'expires_at', a.expires_at, 'requested_at', a.requested_at, 'decided_at', a.decided_at))
 		FROM ` + rows + ` a`
 }
 
@@ -173,12 +173,40 @@ func (q *Queries) CreateApproval(ctx context.Context, scope ProjectScope, r Appr
 	return &first, false, nil
 }
 
+func nilIfEmptyString(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
 // textArray keeps a nil list from being written as NULL.
 func textArray(v []string) []string {
 	if v == nil {
 		return []string{}
 	}
 	return v
+}
+
+// ApprovalIDOfStep returns the id of the approval a step of a run asked for, empty when there is none
+// in the scope.
+func (q *Queries) ApprovalIDOfStep(ctx context.Context, scope TenantScope, runID, stepRunID string) (string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ApprovalIDOfStep")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return "", fmt.Errorf("approval of step: %w", err)
+	}
+	args := sqlArgs{projectID, runID, stepRunID}
+	query := `SELECT id::text FROM approvals WHERE project_id = $1 AND run_id = $2 AND pipeline_step_run_id = $3` +
+		inEnvironment(&args, "environment_id", environmentID)
+	var id string
+	err = q.db.QueryRow(ctx, query, args...).Scan(&id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("approval of step: %w", err)
+	}
+	return id, nil
 }
 
 // ApprovalRun is the run an approval belongs to.
@@ -217,9 +245,10 @@ func (q *Queries) LockRunsOfApprovals(ctx context.Context, runs []ApprovalRun) (
 		projects[i], ids[i] = run.ProjectID, run.RunID
 	}
 	rows, err := q.db.Query(ctx, `
-		SELECT project_id::text, id::text, status FROM pipeline_runs
-		WHERE id = ANY($2::uuid[]) AND (project_id::text, id) IN (SELECT * FROM unnest($1::text[], $2::uuid[]))
-		ORDER BY id FOR NO KEY UPDATE`, projects, ids)
+		SELECT r.project_id::text, r.id::text, r.state FROM runs r
+		WHERE r.kind = 'pipeline' AND r.id = ANY($2::uuid[])
+		  AND (r.project_id::text, r.id) IN (SELECT * FROM unnest($1::text[], $2::uuid[]))
+		ORDER BY r.id FOR NO KEY UPDATE OF r`, projects, ids)
 	if err != nil {
 		return nil, fmt.Errorf("lock runs of approvals: %w", err)
 	}
@@ -314,6 +343,25 @@ func (q *Queries) CancelApprovalsOfRuns(ctx context.Context, scope ProjectScope,
 		SELECT `+approvalColumns+` FROM changed a ORDER BY a.id`, projectID, runIDs, reasonCode)
 }
 
+// CancelApprovalOfStep is CancelApprovalsOfRuns for the approval of one step of a run.
+func (q *Queries) CancelApprovalOfStep(ctx context.Context, scope ProjectScope, runID, stepRunID, reasonCode string) ([]Approval, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelApprovalOfStep")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("cancel approval of step: %w", err)
+	}
+	return q.changeApprovals(ctx, "cancel approval of step", `
+		WITH changed AS (
+			UPDATE approvals a SET state = 'canceled', reason_code = $4, decided_at = clock_timestamp()
+			WHERE a.project_id = $1 AND a.run_id = $2 AND a.pipeline_step_run_id = $3 AND a.state = 'pending'
+			RETURNING a.*
+		),
+		event AS (`+approvalEvents(TopicApprovalStateChanged, "changed")+`)
+		SELECT `+approvalColumns+` FROM changed a`, projectID, runID, stepRunID, reasonCode)
+}
+
 // deleteApprovalsOf returns expressions that delete the approvals of deleted runs, with the decisions
 // on them, for the statement that deletes the runs. deleted names the expression that returns the
 // deleted rows, with project_id and id. They add an index lookup for each run and no statement.
@@ -339,7 +387,8 @@ gone_decisions AS (
 }
 
 // EscalateApprovals marks those of the approvals that wait and were not escalated
-// yet, and announces each. It returns the ones it escalated.
+// yet, and announces each that has somebody to escalate to. It returns the ones it
+// marked.
 func (q *Queries) EscalateApprovals(ctx context.Context, system SystemScope, approvalIDs []string) ([]Approval, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.EscalateApprovals")
 	defer span.End()
@@ -353,7 +402,7 @@ func (q *Queries) EscalateApprovals(ctx context.Context, system SystemScope, app
 			WHERE a.id = ANY($1::uuid[]) AND a.state = 'pending' AND a.escalated_at IS NULL
 			RETURNING a.*
 		),
-		event AS (`+approvalEvents(TopicApprovalEscalated, "changed")+`)
+		event AS (`+approvalEvents(TopicApprovalEscalated, "changed")+` WHERE cardinality(a.escalate_to) > 0)
 		SELECT `+approvalColumns+` FROM changed a ORDER BY a.id`, approvalIDs)
 }
 

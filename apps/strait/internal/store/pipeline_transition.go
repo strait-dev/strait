@@ -170,13 +170,11 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockPipelineRunsOfTimers")
 	defer span.End()
 
-	var triggers, approvals, steps, jobRuns, pipelineRuns []string
+	var triggers, steps, jobRuns, pipelineRuns []string
 	for i := range timers {
 		switch id := timers[i].SubjectID; timers[i].Kind {
 		case TimerSleep, TimerEventTimeout:
 			triggers = append(triggers, id)
-		case TimerApprovalTimeout:
-			approvals = append(approvals, id)
 		case TimerStepAdvance:
 			steps = append(steps, id)
 		case TimerRunDeadline:
@@ -198,17 +196,15 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 		SELECT 1 FROM runs w WHERE w.kind = 'pipeline' AND w.id IN (
 			SELECT pipeline_run_id FROM event_triggers WHERE id = ANY($1::text[])
 			UNION ALL
-			SELECT pipeline_run_id FROM pipeline_step_approvals WHERE id = ANY($2::text[])
-			UNION ALL
-			SELECT pipeline_run_id FROM pipeline_step_runs WHERE id = ANY($3::uuid[])
+			SELECT pipeline_run_id FROM pipeline_step_runs WHERE id = ANY($2::uuid[])
 			UNION ALL
 			SELECT s.pipeline_run_id FROM runs r
 			JOIN pipeline_step_runs s ON s.id = r.pipeline_step_run_id
-			WHERE r.id = ANY($4::uuid[]) AND r.kind <> 'pipeline'
+			WHERE r.id = ANY($3::uuid[]) AND r.kind <> 'pipeline'
 			UNION ALL
-			SELECT unnest($5::uuid[])
+			SELECT unnest($4::uuid[])
 		)
-		ORDER BY w.id FOR NO KEY UPDATE OF w`, triggers, approvals, steps, jobRuns, pipelineRuns)
+		ORDER BY w.id FOR NO KEY UPDATE OF w`, triggers, steps, jobRuns, pipelineRuns)
 	if err != nil {
 		return fmt.Errorf("lock pipeline runs of timers: %w", err)
 	}

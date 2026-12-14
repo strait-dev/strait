@@ -6,36 +6,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
-
-	"strait/internal/domain"
 )
-
-// MarkApprovalStepWaiting puts an approval step in `waiting` and creates its
-// approval row in one transaction, so a run never waits on an approval that
-// does not exist.
-func (q *Queries) MarkApprovalStepWaiting(
-	ctx context.Context,
-	stepRunID string,
-	startedAt time.Time,
-	approval *domain.PipelineStepApproval,
-) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkApprovalStepWaiting")
-	defer span.End()
-
-	apply := func(txQ *Queries) error {
-		if err := txQ.UpdateStepRunStatus(ctx, stepRunID, domain.StepWaiting, map[string]any{fieldStartedAt: startedAt}); err != nil {
-			return fmt.Errorf("set approval step waiting: %w", err)
-		}
-		if err := txQ.CreatePipelineStepApproval(ctx, approval); err != nil {
-			return fmt.Errorf("create pipeline step approval: %w", err)
-		}
-		return nil
-	}
-	if _, ok := q.db.(TxBeginner); !ok {
-		return apply(q)
-	}
-	return q.withTx(ctx, apply)
-}
 
 // ApprovalStepMissingApproval is a step that waits with no approval row and no
 // event trigger, so nothing can ever settle it.
@@ -58,13 +29,14 @@ func (q *Queries) ListWaitingStepRunsWithoutWait(ctx context.Context, grace time
 	rows, err := q.db.Query(ctx, `
 		SELECT wsr.id, wsr.pipeline_run_id
 		FROM pipeline_step_runs wsr
-		JOIN pipeline_runs wr ON wr.id = wsr.pipeline_run_id
+		JOIN runs wr ON wr.id = wsr.pipeline_run_id AND wr.kind = 'pipeline'
 		WHERE wsr.status = 'waiting'
-		  AND wr.status = 'running'
+		  AND wr.state = 'running'
 		  AND wsr.started_at IS NOT NULL
 		  AND wsr.started_at < NOW() - make_interval(secs => $1)
 		  AND NOT EXISTS (
-		      SELECT 1 FROM pipeline_step_approvals wsa WHERE wsa.pipeline_step_run_id = wsr.id
+		      SELECT 1 FROM approvals a
+		      WHERE a.project_id = wr.project_id AND a.run_id = wr.id AND a.pipeline_step_run_id = wsr.id
 		  )
 		  AND NOT EXISTS (
 		      SELECT 1 FROM event_triggers et WHERE et.pipeline_step_run_id = wsr.id
@@ -94,11 +66,13 @@ func (q *Queries) ReopenWaitingStepRun(ctx context.Context, id string) (bool, er
 	defer span.End()
 
 	tag, err := q.db.Exec(ctx, `
-		UPDATE pipeline_step_runs
+		UPDATE pipeline_step_runs s
 		SET status = 'pending', started_at = NULL
-		WHERE id = $1
-		  AND status = 'waiting'
-		  AND NOT EXISTS (SELECT 1 FROM pipeline_step_approvals WHERE pipeline_step_run_id = $1)
+		WHERE s.id = $1
+		  AND s.status = 'waiting'
+		  AND NOT EXISTS (
+			SELECT 1 FROM runs r JOIN approvals a ON a.project_id = r.project_id AND a.run_id = r.id
+			WHERE r.id = s.pipeline_run_id AND r.kind = 'pipeline' AND a.pipeline_step_run_id = s.id)
 		  AND NOT EXISTS (SELECT 1 FROM event_triggers WHERE pipeline_step_run_id = $1)`, id)
 	if err != nil {
 		return false, fmt.Errorf("reopen waiting step run: %w", err)

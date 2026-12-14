@@ -128,6 +128,12 @@ func prepareRouteTimes(r Route) (Route, error) {
 	return r, nil
 }
 
+// CheckApprovers reports why a pipeline step cannot name the entries as its approvers.
+func CheckApprovers(entries []string) error {
+	_, err := checkApprovers(ErrInvalidRequest, entries)
+	return err
+}
+
 // checkApprovers returns the entries without repeats. The reserved entries stand
 // for everybody, so no caller may name them.
 func checkApprovers(kind error, entries []string) ([]string, error) {

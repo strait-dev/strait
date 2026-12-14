@@ -1,7 +1,6 @@
 package approvals
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -70,7 +69,14 @@ func (s *Service) RequestAction(ctx context.Context, q *store.Queries, scope sto
 	} else {
 		request.Approvers, request.ExpireAfter = []string{anyAdmin}, DefaultTimeout
 	}
-	return s.create(ctx, q, scope, request)
+	approval, asked, err := s.create(ctx, q, scope, request)
+	if err != nil || asked == nil {
+		return approval, err
+	}
+	if err := writeRecord(ctx, q, []*domain.AuditEvent{asked}); err != nil {
+		return nil, fmt.Errorf("request approval: %w", err)
+	}
+	return approval, nil
 }
 
 // routeTimes are the times of an approval, counted from the request. With outcome
@@ -80,33 +86,6 @@ func routeTimes(r Route) (expireAfter, escalateAfter time.Duration) {
 		return 2 * r.Timeout, r.Timeout
 	}
 	return r.Timeout, r.EscalateAfter
-}
-
-// RequestStep is RequestAction for a pipeline step. Every notification channel of
-// the environment is told.
-func (s *Service) RequestStep(ctx context.Context, q *store.Queries, scope store.ProjectScope, r StepRequest) (*Approval, error) {
-	if err := checkRequest(r.StepRunID, r.RunID, r.Summary); err != nil {
-		return nil, err
-	}
-	approvers, err := checkApprovers(ErrInvalidRequest, r.Approvers)
-	if err != nil {
-		return nil, err
-	}
-	if len(approvers) == 0 {
-		approvers = []string{anyMember}
-	}
-	outcome := cmp.Or(r.TimeoutOutcome, TimeoutReject)
-	if outcome != TimeoutReject && outcome != TimeoutApprove {
-		return nil, invalid(ErrInvalidRequest, "timeout outcome %q is not reject or approve", outcome)
-	}
-	if r.Timeout < 0 || r.Timeout > 0 && r.Timeout < time.Second {
-		return nil, invalid(ErrInvalidRequest, "timeout must be zero or at least a second")
-	}
-	return s.create(ctx, q, scope, store.ApprovalRequest{
-		EnvironmentID: r.EnvironmentID, RunID: r.RunID, StepRunID: r.StepRunID, Approvers: approvers,
-		ExpireAfter: r.Timeout, TimeoutOutcome: string(outcome),
-		RequestedBy: r.RequestedBy, OnBehalfOf: r.OnBehalfOf, Summary: r.Summary,
-	})
 }
 
 func checkRequest(subjectID, runID, summary string) error {
@@ -119,34 +98,6 @@ func checkRequest(subjectID, runID, summary string) error {
 		return invalid(ErrInvalidRequest, "summary is longer than %d bytes", maxSummary)
 	}
 	return nil
-}
-
-func (s *Service) create(ctx context.Context, q *store.Queries, scope store.ProjectScope, r store.ApprovalRequest) (*Approval, error) {
-	approval, created, err := q.CreateApproval(ctx, scope, r)
-	if err != nil {
-		return nil, fmt.Errorf("request approval: %w", err)
-	}
-	if !created {
-		return approval, nil
-	}
-	if err := s.notify(ctx, q, []Notice{{Event: domain.NotificationEventApprovalRequested, Approval: *approval}}); err != nil {
-		return nil, fmt.Errorf("request approval: %w", err)
-	}
-	actor, actorType := cmp.Or(approval.RequestedBy, actorSystem), actorTypeSystem
-	if approval.RequestedBy != "" {
-		actorType = requesterType(approval.RequestedBy)
-	}
-	asked, err := entry(ActionRequested, actor, actorType, approval, map[string]any{
-		"route_id": approval.RouteID, "approvers": approval.Approvers, "escalate_to": approval.EscalateTo,
-		"timeout_outcome": approval.TimeoutOutcome, "expires_at": approval.ExpiresAt, "on_behalf_of": approval.OnBehalfOf,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := writeRecord(ctx, q, []*domain.AuditEvent{asked}); err != nil {
-		return nil, fmt.Errorf("request approval: %w", err)
-	}
-	return approval, nil
 }
 
 // requesterType is the actor type of a stored actor id, whose prefix names the

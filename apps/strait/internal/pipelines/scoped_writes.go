@@ -51,10 +51,10 @@ func (s *StepCallback) setPipelineRunStatus(ctx context.Context, projectID, id s
 	return s.store.UpdatePipelineRunStatusScoped(ctx, scope, id, from, to, fields)
 }
 
-func (s *StepCallback) cancelNonTerminalStepRuns(ctx context.Context, projectID, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+func (s *StepCallback) cancelNonTerminalStepRuns(ctx context.Context, projectID, pipelineRunID string, finishedAt time.Time, reason string) (storepkg.CanceledSteps, error) {
 	scope, err := projectScopeOf(projectID)
 	if err != nil {
-		return 0, err
+		return storepkg.CanceledSteps{}, err
 	}
 	return s.store.CancelNonTerminalStepRunsScoped(ctx, scope, pipelineRunID, finishedAt, reason)
 }

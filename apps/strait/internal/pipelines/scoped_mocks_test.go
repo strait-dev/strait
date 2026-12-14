@@ -115,10 +115,6 @@ func (m *mockCallbackStore) GetStepRunByPipelineRunAndRefScoped(ctx context.Cont
 	return m.GetStepRunByPipelineRunAndRef(ctx, pipelineRunID, stepRef)
 }
 
-func (m *mockCallbackStore) GetPipelineStepApprovalByStepRunIDScoped(ctx context.Context, _ store.ProjectScope, stepRunID string) (*domain.PipelineStepApproval, error) {
-	return m.GetPipelineStepApprovalByStepRunID(ctx, stepRunID)
-}
-
 func (m *mockCallbackStore) GetPipelineRunsByParentScoped(ctx context.Context, _ store.ProjectScope, parentPipelineRunID string) ([]domain.PipelineRun, error) {
 	return m.GetPipelineRunsByParent(ctx, parentPipelineRunID)
 }

@@ -3,20 +3,20 @@
 Asks a person to say yes or no before something goes on, and waits for the answer. A pipeline step
 or a held action asks; the module picks who answers, tells them, takes the first valid answer, and
 ends the wait when the time is up or the run ends. The API lists and answers approvals and manages
-their routes and settings. Nothing in the server asks for an approval yet: pipeline approval steps
-still use `internal/pipelines`.
+their routes and settings. Approval steps and cost gates of pipelines ask today; no held action does
+yet.
 
 ## Interface
 
 `New(Config)` returns a `Service`:
 
-- `RequestAction(ctx, q, scope, request)` and `RequestStep(...)` create an approval in the caller's
-  transaction. Asking again for the same action or step returns the approval that exists.
+- `RequestAction(ctx, q, scope, request)` creates an approval in the caller's transaction. Asking
+  again for the same action returns the approval that exists.
 - `Decide(ctx, scope, actor, answer)` answers one. A repeat by the same person, with the same
   idempotency key or the same verdict, returns the first answer with `Repeated` set.
 - `FireTimers(ctx, tx, timers)` applies the timers that came due. `Handles(timer)` picks them.
   `TimerKinds` and `FireTaken` are the same for the timer driver (`pipelines.TimerOwner`).
-- `CancelRuns(ctx, q, scope, runIDs)` cancels the approvals of runs that end.
+- `OfStep(ctx, scope, runID, stepRunID)` names the approval of a pipeline step.
 - `Get(ctx, scope, actor, id)` and `List(ctx, scope, actor, filter)` return approvals as the actor
   sees them, with what they may answer now. An admin sees every approval. Others see those they may
   answer, asked for, are acted for in, or answered.
@@ -25,7 +25,12 @@ still use `internal/pipelines`.
   store a project's choices. Saving and archiving are also functions of the package, on given
   queries.
 
-`ReasonCodes` returns the built-in codes of a verdict.
+`NewRequester(channels...)` returns a `Requester`, the half of the module that `internal/pipelines`
+calls inside its own transaction. `RequestStep` asks for a step, `CancelRuns` cancels the approvals of
+runs that end, and `CancelStep` cancels the one of a step an operator moved on by hand. Each returns
+the Record entries of what it did, which the caller appends as the last write of its transaction.
+
+`CheckApprovers` refuses a list of approvers no step may name. `ReasonCodes` returns the built-in codes of a verdict.
 
 Errors: `ErrApprovalNotFound`, `ErrNotApprover`, `ErrAlreadyDecided`, `ErrExpired`,
 `ErrUnknownReasonCode`, `ErrInvalidEdit`, `ErrInvalidRoute`, `ErrInvalidRequest`,
@@ -39,16 +44,16 @@ and what each end writes.
 ## Seams
 
 - `Runs` and `Tx`: the owner of the runs, which gives the transaction, locks runs and wakes them.
-  `PipelineRuns` locks pipeline runs and hands the outcomes to a `Waker`. No waker is connected yet,
-  so an answer or an expiry of a waiting run is refused and the approval stays. The tests have a
-  fake that owns a table of runs.
+  `pipelines.StepCallback.ApprovalRuns` is the one of pipelines: it ends the step and starts what
+  follows in the transaction of the answer. The tests have a fake that owns a table of runs.
 - `Channel`: `Dashboard` takes answers and needs no message, `Notifications` sends notices to the
   notification channels of the project and takes none, and the tests have a fake that takes
   answers. Real.
 
 ## Edges
 
-Imports `access`, `record`, `store` and `domain`. Imported by `internal/api` and `cmd/strait`.
+Imports `access`, `record`, `store` and `domain`. Imported by `internal/api`, `internal/pipelines` and
+`cmd/strait`.
 
 ## Data
 
@@ -69,7 +74,9 @@ is in `internal/store` (`approvals*.go`).
 1. A request takes the most specific route: tool, then risk tier, then tag, then the highest
    priority, then the lowest id. With no route the project's admins answer. One statement writes the
    approval, its timers and its event. The expiry and the escalation are computed there, once, by
-   the database clock. A route with the timeout outcome `escalate` escalates at its timeout and
+   the database clock. A pipeline step names its approvers itself; with none, every member who may
+   approve can answer. It has no escalation list: at half of its timeout the channels are reminded once,
+   with `escalated_at` as the mark. A route with the timeout outcome `escalate` escalates at its timeout and
    expires at twice its timeout.
 2. An answer reads the approval together with the person's permissions, and checks the permission
    first: without it the refusal is the same whether or not the approval exists. Then one

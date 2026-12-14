@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,10 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/api"
+	"strait/internal/approvals"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pipelines"
-	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 )
@@ -109,7 +107,11 @@ func (r *pipelineRig) fireTimers(t *testing.T) {
 
 func fireDueTimers(t *testing.T, cb *pipelines.StepCallback) {
 	t.Helper()
-	_, err := pipelines.NewTimerDriver(testStore, cb, "", slog.Default()).FireDue(context.Background())
+	service, err := approvals.New(approvals.Config{
+		Permission: domain.ScopePipelinesWrite, Reads: testStore, Runs: cb.ApprovalRuns(), Channels: approvals.BuiltInChannels(),
+	})
+	require.NoError(t, err)
+	_, err = pipelines.NewTimerDriver(testStore, cb, "", slog.Default(), service).FireDue(context.Background())
 	assert.NoError(t, err)
 }
 
@@ -119,11 +121,11 @@ func expireApproval(t *testing.T, stepRunID, at string) {
 	t.Helper()
 	_, err := testEnv.DB.Pool.Exec(context.Background(), `
 		WITH moved AS (
-			UPDATE pipeline_step_approvals SET expires_at = `+at+` WHERE pipeline_step_run_id = $1
+			UPDATE approvals SET escalate_at = `+at+` - interval '1 minute', expires_at = `+at+` WHERE pipeline_step_run_id = $1
 			RETURNING id, expires_at
 		)
 		UPDATE timers t SET fire_at = m.expires_at FROM moved m
-		WHERE t.kind = 'approval_timeout' AND t.subject_id = m.id`, stepRunID)
+		WHERE t.kind = 'approval_expiry' AND t.subject_id = m.id::text`, stepRunID)
 	require.NoError(t, err)
 }
 
@@ -226,9 +228,10 @@ func TestPipelineRowsE2E(t *testing.T) {
 
 			rig.fireTimers(t)
 
-			approval, err := testStore.GetPipelineStepApprovalByStepRunID(context.Background(), g.ID)
-			require.NoError(t, err)
-			assert.Equal(t, "timed_out", approval.Status)
+			var state string
+			require.NoError(t, testEnv.DB.Pool.QueryRow(context.Background(),
+				`SELECT state FROM approvals WHERE pipeline_step_run_id = $1`, g.ID).Scan(&state))
+			assert.Equal(t, approvals.StateExpired, state)
 			g = stepRunByRef(t, runID, "G")
 			assert.Equal(t, domain.StepFailed, g.Status)
 			assert.Equal(t, "approval timed out", g.Error)
@@ -288,204 +291,6 @@ func TestPipelineRowsE2E(t *testing.T) {
 			assert.NotEmpty(t, stepRunByRef(t, id, "A").ID)
 		}
 		assert.Equal(t, 20, count)
-	})
-}
-
-// approvalGate creates a pipeline with an approval gate and one dependent job
-// step, triggers it, and returns the run id and the gate step run.
-func (r *pipelineRig) approvalGate(t *testing.T, projectID string, approvers []string, timeoutSecs int) (string, domain.PipelineStepRun) {
-	t.Helper()
-	job := wfCreateJob(t, r.srv, projectID, "After", "appr-job-"+newID())
-	wf := wfCreatePipeline(t, r.srv, projectID, "Gate", "appr-wf-"+newID(), []map[string]any{
-		{"step_ref": "G", "step_type": "approval", "approval_approvers": approvers, "approval_timeout_secs": timeoutSecs},
-		{"step_ref": "D", "job_id": asString(t, job, "id"), "depends_on": []string{"G"}},
-	})
-	run := wfTriggerPipeline(t, r.srv, asString(t, wf, "id"), projectID, nil, nil)
-	runID := asString(t, run, "id")
-	g := stepRunByRef(t, runID, "G")
-	require.Equal(t, domain.StepWaiting, g.Status)
-	return runID, g
-}
-
-func TestApprovalRowsE2E(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("APPR-028 approve and reject at the same moment end in exactly one decision", func(t *testing.T) {
-		mustCleanWf(t)
-		rig := newPipelineRig(t)
-		for round := range 8 {
-			projectID := testutil.ID("proj-a28-" + newID())
-			runID, g := rig.approvalGate(t, projectID, []string{"ann@example.com"}, 3600)
-
-			var wg sync.WaitGroup
-			errs := make([]error, 2)
-			start := make(chan struct{})
-			wg.Add(2)
-			go func() {
-				defer wg.Done()
-				<-start
-				errs[0] = rig.cb.ApproveStep(ctx, runID, "G", "ann@example.com")
-			}()
-			go func() {
-				defer wg.Done()
-				<-start
-				errs[1] = rig.cb.SkipStep(ctx, runID, "G", "not needed", "ann@example.com")
-			}()
-			close(start)
-			wg.Wait()
-
-			wins := 0
-			for _, e := range errs {
-				if e == nil {
-					wins++
-				}
-			}
-			require.Equal(t, 1, wins, "round %d: exactly one decision wins, got %v", round, errs)
-
-			approval, err := testStore.GetPipelineStepApprovalByStepRunID(ctx, g.ID)
-			require.NoError(t, err)
-			step := stepRunByRef(t, runID, "G")
-			if errs[0] == nil {
-				assert.Equal(t, domain.StepCompleted, step.Status, "round %d: approve won", round)
-				assert.Equal(t, domain.ApprovalStatusApproved, approval.Status, "round %d", round)
-			} else {
-				assert.Equal(t, domain.StepSkipped, step.Status, "round %d: the skip won", round)
-			}
-			d := stepRunByRef(t, runID, "D")
-			assert.Equal(t, 1, jobRunCount(t, d.ID), "round %d: the dependent runs once", round)
-		}
-	})
-
-	t.Run("APPR-029 approve at the moment of expiry ends approved or timed out, never both", func(t *testing.T) {
-		mustCleanWf(t)
-		rig := newPipelineRig(t)
-		for round := range 8 {
-			projectID := testutil.ID("proj-a29-" + newID())
-			runID, g := rig.approvalGate(t, projectID, []string{"ann@example.com"}, 3600)
-			expireApproval(t, g.ID, "NOW() - interval '1 second'")
-
-			var wg sync.WaitGroup
-			var approveErr error
-			start := make(chan struct{})
-			wg.Add(2)
-			go func() {
-				defer wg.Done()
-				<-start
-				approveErr = rig.cb.ApproveStep(ctx, runID, "G", "ann@example.com")
-			}()
-			go func() {
-				defer wg.Done()
-				<-start
-				rig.fireTimers(t)
-			}()
-			close(start)
-			wg.Wait()
-
-			approval, err := testStore.GetPipelineStepApprovalByStepRunID(ctx, g.ID)
-			require.NoError(t, err)
-			step := stepRunByRef(t, runID, "G")
-			switch approval.Status {
-			case domain.ApprovalStatusApproved:
-				require.NoError(t, approveErr, "round %d", round)
-				assert.Equal(t, domain.StepCompleted, step.Status, "round %d: the loser changed nothing", round)
-				assert.Empty(t, step.Error, "round %d", round)
-			case "timed_out":
-				require.Error(t, approveErr, "round %d: a late approval is refused", round)
-				assert.Equal(t, domain.StepFailed, step.Status, "round %d", round)
-				assert.Equal(t, "approval timed out", step.Error, "round %d", round)
-				assert.Empty(t, approval.ApprovedBy, "round %d: the loser recorded no approver", round)
-			default:
-				t.Fatalf("round %d: approval ended %q", round, approval.Status)
-			}
-		}
-	})
-
-	t.Run("APPR-037 one second before expiry the approval is still pending and its timer not due", func(t *testing.T) {
-		mustCleanWf(t)
-		rig := newPipelineRig(t)
-		_, g := rig.approvalGate(t, testutil.ID("proj-a37-"+newID()), []string{"ann@example.com"}, 3600)
-
-		assert.False(t, approvalTimerDueAt(t, g.ID, "NOW() + interval '1 second'"))
-		approval, err := testStore.GetPipelineStepApprovalByStepRunID(ctx, g.ID)
-		require.NoError(t, err)
-		assert.Equal(t, domain.ApprovalStatusPending, approval.Status)
-	})
-
-	t.Run("APPR-038 exactly at expiry the approval expires and the timeout applies once", func(t *testing.T) {
-		mustCleanWf(t)
-		rig := newPipelineRig(t)
-		runID, g := rig.approvalGate(t, testutil.ID("proj-a38-"+newID()), []string{"ann@example.com"}, 3600)
-
-		require.True(t, approvalTimerDueAt(t, g.ID, "NOW()"), "the boundary itself is due")
-
-		expireApproval(t, g.ID, "NOW()")
-		rig.fireTimers(t)
-		first := stepRunByRef(t, runID, "G")
-		require.Equal(t, domain.StepFailed, first.Status)
-		rig.fireTimers(t)
-
-		second := stepRunByRef(t, runID, "G")
-		assert.Equal(t, first.FinishedAt, second.FinishedAt, "a second pass does not apply the timeout again")
-		approval, err := testStore.GetPipelineStepApprovalByStepRunID(ctx, g.ID)
-		require.NoError(t, err)
-		assert.Equal(t, "timed_out", approval.Status)
-	})
-
-	t.Run("APPR-046 a 10 minute and a 7 day timeout put the reminder at the halfway point", func(t *testing.T) {
-		mustCleanWf(t)
-		rig := newPipelineRig(t)
-		cases := []struct {
-			name      string
-			timeout   time.Duration
-			elapsed   time.Duration
-			wantListe bool
-		}{
-			{"10 minutes before halfway", 10 * time.Minute, 4 * time.Minute, false},
-			{"10 minutes after halfway", 10 * time.Minute, 6 * time.Minute, true},
-			{"7 days before halfway", 7 * 24 * time.Hour, 83 * time.Hour, false},
-			{"7 days after halfway", 7 * 24 * time.Hour, 85 * time.Hour, true},
-		}
-		for _, tc := range cases {
-			_, g := rig.approvalGate(t, testutil.ID("proj-a46-"+newID()), []string{"ann@example.com"}, 3600)
-			_, err := testEnv.DB.Pool.Exec(ctx, `
-				UPDATE pipeline_step_approvals
-				SET requested_at = NOW() - make_interval(secs => $2),
-				    expires_at = NOW() - make_interval(secs => $2) + make_interval(secs => $3)
-				WHERE pipeline_step_run_id = $1`, g.ID, tc.elapsed.Seconds(), tc.timeout.Seconds())
-			require.NoError(t, err)
-
-			due, err := testStore.ListApprovalsPastReminderPoint(ctx)
-			require.NoError(t, err)
-			found := false
-			for _, a := range due {
-				if a.PipelineStepRunID == g.ID {
-					found = true
-				}
-			}
-			assert.Equal(t, tc.wantListe, found, tc.name)
-		}
-	})
-}
-
-// approvalTimerDueAt sets the approval timer to the given SQL instant and takes
-// what is due in the same transaction. NOW() is fixed for a transaction, so the
-// boundary is exact.
-func approvalTimerDueAt(t *testing.T, stepRunID, at string) bool {
-	t.Helper()
-	ctx := context.Background()
-	tx, err := testEnv.DB.Pool.Begin(ctx)
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback(ctx) }()
-	var approvalID string
-	require.NoError(t, tx.QueryRow(ctx, `
-		UPDATE timers SET fire_at = `+at+`
-		WHERE kind = 'approval_timeout'
-		  AND subject_id = (SELECT id FROM pipeline_step_approvals WHERE pipeline_step_run_id = $1)
-		RETURNING subject_id`, stepRunID).Scan(&approvalID))
-	due, err := store.New(tx).TakeDueTimers(ctx, []store.TimerKind{store.TimerApprovalTimeout}, 100)
-	require.NoError(t, err)
-	return slices.ContainsFunc(due, func(timer store.Timer) bool {
-		return timer.Kind == store.TimerApprovalTimeout && timer.SubjectID == approvalID
 	})
 }
 

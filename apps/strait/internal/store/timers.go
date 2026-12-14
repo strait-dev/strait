@@ -21,8 +21,6 @@ const (
 	TimerSleep TimerKind = "sleep"
 	// TimerEventTimeout times out an event wait. The subject is its event trigger.
 	TimerEventTimeout TimerKind = "event_timeout"
-	// TimerApprovalTimeout times out an approval. The subject is the approval.
-	TimerApprovalTimeout TimerKind = "approval_timeout"
 	// TimerRunDeadline ends a run whose run timeout passed. The subject is the run.
 	TimerRunDeadline TimerKind = "run_deadline"
 	// TimerPipelineTimeout ends a pipeline run whose timeout passed. The subject

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 	queries, ok := api.srv.store.(*store.Queries)
 	require.True(t, ok)
 	api.srv.budgetService = usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default())
-	runs := approvals.NewPipelineRuns(queries, func(context.Context, *store.Queries, []approvals.Outcome) error { return nil })
+	runs := countedRuns{q: queries, woken: &atomic.Int64{}}
 	service, err := approvals.New(approvals.Config{
 		Permission: domain.ScopePipelinesWrite, Reads: queries, Runs: runs, Channels: []approvals.Channel{approvals.Dashboard{}},
 		CallerRecordsRefusals: true,

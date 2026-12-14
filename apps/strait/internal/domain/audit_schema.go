@@ -482,10 +482,6 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	},
 
 	// Pipeline steps.
-	AuditActionPipelineStepApproved: {
-		Required:    []string{"pipeline_run_id", "step_ref", "approver"},
-		Description: "Pipeline approval gate approved.",
-	},
 	AuditActionPipelineStepSkipped: {
 		Required:    []string{"pipeline_run_id", "step_ref"},
 		Description: "Pipeline step skipped.",

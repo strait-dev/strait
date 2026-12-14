@@ -144,7 +144,6 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionPipelineRunBulkCancelled:        {"total": 5, "count": 5},
 	domain.AuditActionPipelineRunBulkReplayed:         {"total": 5, "count": 5},
 	domain.AuditActionPipelineRunCompensated:          {"pipeline_id": "wf-1"},
-	domain.AuditActionPipelineStepApproved:            {"pipeline_run_id": "wfr-1", "step_ref": "approve", "approver": "user-1"},
 	domain.AuditActionPipelineStepSkipped:             {"pipeline_run_id": "wfr-1", "step_ref": "skip-me"},
 	domain.AuditActionPipelineStepForceCompleted:      {"pipeline_run_id": "wfr-1", "step_ref": "stuck"},
 	domain.AuditActionPipelineStepRetried:             {"pipeline_run_id": "wfr-1", "step_ref": "flaky"},

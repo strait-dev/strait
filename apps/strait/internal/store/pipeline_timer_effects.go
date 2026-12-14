@@ -44,10 +44,6 @@ func (q *Queries) FinishSleeps(ctx context.Context, triggerIDs []string) ([]doma
 
 // TimeOutEventWaits times out the given event triggers that still wait, and fails
 // the pipeline steps behind them. It returns the triggers it timed out.
-//
-// The trigger that shadows a pending approval is left to the approval: the approval row says
-// whether it expires. One with a timeout comes due at the same instant and TimeOutApprovals
-// decides; one without waits until a person decides, however old the trigger is.
 func (q *Queries) TimeOutEventWaits(ctx context.Context, triggerIDs []string) ([]domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TimeOutEventWaits")
 	defer span.End()
@@ -56,10 +52,6 @@ func (q *Queries) TimeOutEventWaits(ctx context.Context, triggerIDs []string) ([
 		WITH fired AS (
 			UPDATE event_triggers t SET status = 'timed_out', error = 'event trigger timed out', updated_at = now()
 			WHERE t.id = ANY($1) AND t.status = 'waiting'
-			  AND NOT (t.id LIKE 'evt:approval:%' AND EXISTS (
-				SELECT 1 FROM pipeline_step_approvals a
-				WHERE a.pipeline_step_run_id = t.pipeline_step_run_id
-				  AND a.status = 'pending'))
 			RETURNING *
 		),
 		steps AS (
@@ -87,46 +79,4 @@ func (q *Queries) settleWaits(ctx context.Context, op, query string, ids []strin
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	return triggers, nil
-}
-
-// TimeOutApprovals times out the given approvals that are still pending, fails
-// their steps and closes the event triggers that shadow them. It returns the
-// approvals it timed out.
-func (q *Queries) TimeOutApprovals(ctx context.Context, approvalIDs []string) ([]domain.PipelineStepApproval, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.TimeOutApprovals")
-	defer span.End()
-
-	rows, err := q.db.Query(ctx, `
-		WITH fired AS (
-			UPDATE pipeline_step_approvals SET status = 'timed_out', error = 'approval timed out'
-			WHERE id = ANY($1) AND status = 'pending'
-			RETURNING *
-		),
-		steps AS (
-			UPDATE pipeline_step_runs s SET status = 'failed', finished_at = now(), error = 'approval timed out'
-			FROM fired f
-			WHERE s.id = f.pipeline_step_run_id AND s.status NOT IN ('completed', 'failed', 'skipped', 'canceled')
-		),
-		triggers AS (
-			UPDATE event_triggers t SET status = 'timed_out', error = 'approval timed out', updated_at = now()
-			FROM fired f
-			WHERE t.id = 'evt:approval:' || f.pipeline_step_run_id::text AND t.status = 'waiting'
-		)
-		SELECT id, pipeline_run_id, pipeline_step_run_id, approvers, status,
-		       approved_by, requested_at, approved_at, expires_at, error
-		FROM fired`, approvalIDs)
-	if err != nil {
-		return nil, fmt.Errorf("time out approvals: %w", err)
-	}
-	approvals, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.PipelineStepApproval, error) {
-		approval, scanErr := scanPipelineStepApproval(row)
-		if scanErr != nil {
-			return domain.PipelineStepApproval{}, scanErr
-		}
-		return *approval, nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("time out approvals: %w", err)
-	}
-	return approvals, nil
 }

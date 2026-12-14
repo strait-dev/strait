@@ -51,7 +51,6 @@ type mockReaperStore struct {
 	updateStepRunStatusFn                     func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
 	getRunFn                                  func(ctx context.Context, id string) (*domain.JobRun, error)
 	getStepRunByRunAndRefFn                   func(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error)
-	updatePipelineApprovalFn                  func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
 	resumeFromReceivedWaitFn                  func(ctx context.Context, triggerID, runID string) (bool, error)
@@ -448,13 +447,6 @@ func (m *mockReaperStore) GetStepRunByPipelineRunAndRef(ctx context.Context, pip
 	return nil, nil
 }
 
-func (m *mockReaperStore) UpdatePipelineStepApproval(ctx context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error {
-	if m.updatePipelineApprovalFn != nil {
-		return m.updatePipelineApprovalFn(ctx, id, status, approvedBy, approvedAt, errMsg)
-	}
-	return nil
-}
-
 func (m *mockReaperStore) UpdateEventTriggerStatus(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
 	if m.updateEventTriggerStatusFn != nil {
 		return m.updateEventTriggerStatusFn(ctx, id, status, responsePayload, receivedAt, errMsg)
@@ -560,7 +552,6 @@ type mockPipelineCallback struct {
 	onStepCompletedFn  func(ctx context.Context, pipelineRunID string, stepRunID string)
 	onStepFailedFn     func(ctx context.Context, pipelineRunID string, stepRunID string)
 	resumePipelineFn   func(ctx context.Context, pipelineRunID string) error
-	approveStepFn      func(ctx context.Context, pipelineRunID, stepRef, approver string) error
 	endRunsFn          func(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error)
 	reconcileFn        func(ctx context.Context, pipelineRunID string) error
 }
@@ -617,13 +608,6 @@ func (m *mockPipelineCallback) OnStepFailed(ctx context.Context, pipelineRunID, 
 func (m *mockPipelineCallback) ResumePipelineRun(ctx context.Context, pipelineRunID string) error {
 	if m.resumePipelineFn != nil {
 		return m.resumePipelineFn(ctx, pipelineRunID)
-	}
-	return nil
-}
-
-func (m *mockPipelineCallback) ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error {
-	if m.approveStepFn != nil {
-		return m.approveStepFn(ctx, pipelineRunID, stepRef, approver)
 	}
 	return nil
 }
@@ -696,10 +680,6 @@ func (*mockReaperStore) AbandonAPIKeyRotation(context.Context, store.ProjectScop
 
 func (*mockReaperStore) DisableAPIKeyAutoRotation(context.Context, string) error {
 	return nil
-}
-
-func (*mockReaperStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.PipelineStepApproval, error) {
-	return nil, nil
 }
 
 func (*mockReaperStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {

@@ -21,7 +21,7 @@
   {
     "name": "pipelines",
     "job": 4,
-    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBefore.*|TestPipelineTriggerKilledBeforeItsFirstStep|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency)$",
+    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBefore.*|TestPipelineTriggerKilledBeforeItsFirstStep|TestApprovalStepHeldAcrossCrashes|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency)$",
     "seconds": 591
   },
   {

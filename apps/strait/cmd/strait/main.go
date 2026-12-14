@@ -359,7 +359,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
 	cacheRegistry, cacheBus := newCacheBus(pub)
-	apiApprovals, err := newApprovals(paths.api.queries, true)
+	apiApprovals, err := newApprovals(paths.api.queries, apiPipelines.callback, true)
 	if err != nil {
 		return err
 	}

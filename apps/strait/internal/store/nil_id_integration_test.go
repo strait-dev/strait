@@ -116,8 +116,6 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		{"FindRecentRunByPayload", func() (any, error) {
 			return q.FindRecentRunByPayload(ctx, nilID, []byte(`{}`), time.Now().Add(-time.Hour))
 		}},
-		{"GetCostGateDefaultAction", func() (any, error) { return q.GetCostGateDefaultAction(ctx, nilID) }},
-		{"GetCostGateDefaultActionScoped", func() (any, error) { return q.GetCostGateDefaultActionScoped(ctx, p, nilID) }},
 		{"GetEventTriggerByJobRunID", func() (any, error) { return q.GetEventTriggerByJobRunID(ctx, nilID) }},
 		{"GetEventTriggerByStepRunID", func() (any, error) { return q.GetEventTriggerByStepRunID(ctx, nilID) }},
 		{"GetEventTriggerByStepRunIDScoped", func() (any, error) { return q.GetEventTriggerByStepRunIDScoped(ctx, p, nilID) }},
@@ -137,8 +135,6 @@ func TestNilIDIsNeverFound(t *testing.T) {
 			assert.False(t, found)
 			return owner, err
 		}},
-		{"GetPipelineStepApprovalByStepRunID", func() (any, error) { return q.GetPipelineStepApprovalByStepRunID(ctx, nilID) }},
-		{"GetPipelineStepApprovalByStepRunIDScoped", func() (any, error) { return q.GetPipelineStepApprovalByStepRunIDScoped(ctx, p, nilID) }},
 	}
 	for _, tc := range optional {
 		t.Run("DOM-012 "+tc.name+" has nothing", func(t *testing.T) {

@@ -66,13 +66,18 @@ func TestScopedEventTriggerWritesHoldTheProject(t *testing.T) {
 		mustCreatePipelineStepEventTrigger(t, ctx, q, owner.ProjectID(), wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting,
 			"evt-"+newID(), now, nil)
 
-		canceled, err := q.CancelEventTriggersByPipelineRunScoped(ctx, other, wfRun.ID)
-		require.NoError(t, err)
-		assert.Zero(t, canceled)
+		status := func() (status string) {
+			require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT status FROM event_triggers WHERE pipeline_step_run_id = $1`, stepRun.ID).Scan(&status))
+			return status
+		}
 
-		canceled, err = q.CancelEventTriggersByPipelineRunScoped(ctx, owner, wfRun.ID)
+		_, err := q.CancelNonTerminalStepRunsScoped(ctx, other, wfRun.ID, now, "stolen")
 		require.NoError(t, err)
-		assert.EqualValues(t, 1, canceled)
+		assert.Equal(t, domain.EventTriggerStatusWaiting, status())
+
+		_, err = q.CancelNonTerminalStepRunsScoped(ctx, owner, wfRun.ID, now, "the run ended")
+		require.NoError(t, err)
+		assert.Equal(t, domain.EventTriggerStatusCanceled, status())
 	})
 
 	t.Run("DB-009 a purge from another project removes nothing", func(t *testing.T) {

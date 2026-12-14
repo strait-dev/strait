@@ -88,7 +88,6 @@ func TestReceiveEventsAndCompleteSteps(t *testing.T) {
 		closed := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
 		finishedPipeline := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
 		endedStep := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
-		gated := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
 
 		_, err := testDB.Pool.Exec(ctx, `UPDATE event_triggers SET status = 'canceled' WHERE id = $1`, closed.wait.TriggerID)
 		require.NoError(t, err)
@@ -96,13 +95,9 @@ func TestReceiveEventsAndCompleteSteps(t *testing.T) {
 		require.NoError(t, err)
 		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_step_runs SET status = 'completed' WHERE id = $1`, endedStep.wait.StepRunID)
 		require.NoError(t, err)
-		require.NoError(t, q.CreatePipelineStepApproval(ctx, &domain.PipelineStepApproval{
-			ID: newID(), PipelineRunID: gated.wfRunID, PipelineStepRunID: gated.wait.StepRunID,
-			Approvers: []string{"someone"}, Status: "pending", RequestedAt: now,
-		}))
 
 		got, err := q.ReceiveEventsAndCompleteSteps(ctx, owner,
-			waits(closed, finishedPipeline, receivable, endedStep, gated), payload, now, "api-key:owner")
+			waits(closed, finishedPipeline, receivable, endedStep), payload, now, "api-key:owner")
 		require.NoError(t, err)
 
 		assert.Equal(t, waits(receivable), got)
@@ -112,9 +107,6 @@ func TestReceiveEventsAndCompleteSteps(t *testing.T) {
 			"the wait of a finished pipeline is not received")
 		assert.Equal(t, domain.EventTriggerStatusWaiting, readWaitRows(t, ctx, endedStep).Trigger,
 			"the wait of a step that ended is not received")
-		gate := readWaitRows(t, ctx, gated)
-		assert.Equal(t, domain.EventTriggerStatusWaiting, gate.Trigger, "an approval the event cannot give is not skipped")
-		assert.Equal(t, string(domain.StepWaiting), gate.Step)
 	})
 
 	t.Run("DB-008 another project receives none of the waits and changes nothing", func(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/samber/lo"
@@ -72,7 +71,7 @@ type CallbackStore interface {
 	ListRunnableStepRunsByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, limit int) ([]domain.PipelineStepRun, error)
 	ListRunningStepRunsByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, limit int) ([]domain.PipelineStepRun, error)
 	ListStepRunStatusesByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) (map[string]domain.StepRunStatus, error)
-	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
+	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (storepkg.CanceledSteps, error)
 	LockPipelineRunTreesScoped(ctx context.Context, scope storepkg.ProjectScope, ids []string) ([]domain.PipelineRun, error)
 	LockPipelineRunsOfJobRunsScoped(ctx context.Context, scope storepkg.TenantScope, jobRunIDs []string) error
 	LockPipelineRunsOfBulkCancelScoped(ctx context.Context, scope storepkg.TenantScope, f storepkg.BulkCancelFilter) error
@@ -81,18 +80,11 @@ type CallbackStore interface {
 	GetRunsByIDsScoped(ctx context.Context, scope storepkg.TenantScope, ids []string) (map[string]*domain.JobRun, error)
 	ListCanceledStepJobIDsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]string, error)
 	CancelJobRunsByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
-	CancelEventTriggersByPipelineRunScoped(ctx context.Context, scope storepkg.TenantScope, pipelineRunID string) (int64, error)
 	SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (int64, error)
 	GetStepOutputsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error)
 	ListStepsByPipelineVersionScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
 	GetPipelineScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.Pipeline, error)
 	GetStepRunByPipelineRunAndRefScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error)
-	CreatePipelineStepApproval(ctx context.Context, approval *domain.PipelineStepApproval) error
-	GetPipelineStepApprovalByStepRunIDScoped(ctx context.Context, scope storepkg.ProjectScope, stepRunID string) (*domain.PipelineStepApproval, error)
-	// GetPipelineStepApprovalByStepRunID is read by the timer that decides a cost gate, which finds the
-	// approval before it knows the project.
-	GetPipelineStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.PipelineStepApproval, error)
-	UpdatePipelineStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	// The dependency listener learns a job from a notification that names no project.
@@ -320,61 +312,6 @@ func (s *StepCallback) acceptsEmit(trigger *domain.EventTrigger, output json.Raw
 	return s.waitFilter(trigger.FilterExpr, output)
 }
 
-func approvalAuditActor(actor string) (actorID, actorType string) {
-	if actor == "" {
-		return actorSystem, actorSystem
-	}
-	if actor == actorSystem {
-		return actor, actorSystem
-	}
-	if strings.HasPrefix(actor, "system:") {
-		return actor, actorSystem
-	}
-	if strings.HasPrefix(actor, "apikey:") {
-		return actor, "api_key"
-	}
-	return actor, "user"
-}
-
-// recordApproval appends the audit event of a decided approval in the decision's own transaction, so
-// both are stored or neither is.
-func (s *StepCallback) recordApproval(
-	ctx context.Context,
-	wfRun *domain.PipelineRun,
-	stepRun *domain.PipelineStepRun,
-	approval *domain.PipelineStepApproval,
-	actor,
-	action,
-	decision,
-	reason string,
-) error {
-	details := map[string]any{
-		keyPipelineRunID: wfRun.ID,
-		keyPipelineID:    wfRun.PipelineID,
-		keyStepRef:       stepRun.StepRef,
-		keyStepRunID:     stepRun.ID,
-		keyDecision:      decision,
-	}
-	if reason != "" {
-		details["reason"] = reason
-	}
-	detailsJSON, err := json.Marshal(details)
-	if err != nil {
-		return fmt.Errorf("encode approval audit details: %w", err)
-	}
-
-	actorID, actorType := approvalAuditActor(actor)
-	return s.record(ctx, s.store, &domain.AuditEvent{
-		ProjectID:    wfRun.ProjectID,
-		ActorID:      actorID,
-		ActorType:    actorType,
-		Action:       action,
-		ResourceType: "pipeline_step_approval",
-		ResourceID:   approval.ID,
-		Details:      detailsJSON,
-	})
-}
-
 // finishJobStep records the end of the step that run executed and advances its
 // pipeline run.
 func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) error {
@@ -510,25 +447,9 @@ func (s *StepCallback) advanceEndedSteps(ctx context.Context, stepRunIDs []strin
 // steps there are. writtenBefore says that the end was written by something that did not record
 // the step's duration.
 func (s *StepCallback) advanceWrittenSteps(ctx context.Context, stepRunIDs []string, writtenBefore bool) error {
-	steps, err := s.store.ListPipelineStepRunsByIDs(ctx, stepRunIDs)
+	steps, contexts, err := s.lockWrittenSteps(ctx, stepRunIDs)
 	if err != nil {
-		return fmt.Errorf("get ended step runs: %w", err)
-	}
-	runIDs := lo.Uniq(lo.Map(steps, func(sr domain.PipelineStepRun, _ int) string { return sr.PipelineRunID }))
-	if len(runIDs) == 0 {
-		return nil
-	}
-	runs, err := s.store.LockPipelineRuns(ctx, runIDs)
-	if err != nil {
-		return fmt.Errorf("lock pipeline runs: %w", err)
-	}
-	contexts := make(map[string]*wfCtx, len(runs))
-	for i := range runs {
-		wc, err := s.wfCtxFor(ctx, &runs[i])
-		if err != nil {
-			return fmt.Errorf("load pipeline context: %w", err)
-		}
-		contexts[runs[i].ID] = wc
+		return err
 	}
 	finished := make([]finishedStep, 0, len(steps))
 	for i := range steps {
@@ -541,6 +462,32 @@ func (s *StepCallback) advanceWrittenSteps(ctx context.Context, stepRunIDs []str
 		})
 	}
 	return s.finishSteps(ctx, finished)
+}
+
+// lockWrittenSteps reads the steps, locks their pipeline runs and returns the context of each run by
+// its id. A run that is gone has none.
+func (s *StepCallback) lockWrittenSteps(ctx context.Context, stepRunIDs []string) ([]domain.PipelineStepRun, map[string]*wfCtx, error) {
+	steps, err := s.store.ListPipelineStepRunsByIDs(ctx, stepRunIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get ended step runs: %w", err)
+	}
+	runIDs := lo.Uniq(lo.Map(steps, func(sr domain.PipelineStepRun, _ int) string { return sr.PipelineRunID }))
+	if len(runIDs) == 0 {
+		return nil, nil, nil
+	}
+	runs, err := s.store.LockPipelineRuns(ctx, runIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock pipeline runs: %w", err)
+	}
+	contexts := make(map[string]*wfCtx, len(runs))
+	for i := range runs {
+		wc, err := s.wfCtxFor(ctx, &runs[i])
+		if err != nil {
+			return nil, nil, fmt.Errorf("load pipeline context: %w", err)
+		}
+		contexts[runs[i].ID] = wc
+	}
+	return steps, contexts, nil
 }
 
 func mapRunStatusToStepStatus(run *domain.JobRun) (status domain.StepRunStatus, updates map[string]any) {

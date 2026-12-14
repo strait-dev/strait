@@ -45,7 +45,6 @@ var (
 	ErrRunNotFound        = errors.New("run not found")
 	ErrRunConflict        = errors.New("run status update conflict")
 	ErrStepNotWaiting     = errors.New("pipeline step is not waiting for an event")
-	ErrStepAwaitsApproval = errors.New("pipeline step is waiting for an approval")
 	ErrRunLocked          = errors.New("run row locked by another transaction")
 	ErrPipelineNotFound   = errors.New("pipeline not found")
 	// ErrPipelineStepJobNotFound is a step of a new version that names a job that is not there.
@@ -327,9 +326,6 @@ type PipelineStepRunStore interface {
 	ListStepRunStatusesByPipelineRun(ctx context.Context, pipelineRunID string) (map[string]domain.StepRunStatus, error)
 	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
 	GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error)
-	CreatePipelineStepApproval(ctx context.Context, approval *domain.PipelineStepApproval) error
-	GetPipelineStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.PipelineStepApproval, error)
-	UpdatePipelineStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	IncrementStepRunAttempt(ctx context.Context, id string, newAttempt int) error
 	CreatePipelineStepDecision(ctx context.Context, d *domain.PipelineStepDecision) error
 	ListPipelineStepDecisions(ctx context.Context, pipelineRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error)

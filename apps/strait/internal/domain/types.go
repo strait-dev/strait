@@ -1131,13 +1131,6 @@ const (
 	PipelineStepTypeSleep        PipelineStepType = "sleep"
 )
 
-// ApprovalStatus constants for pipeline step approvals.
-const (
-	ApprovalStatusPending  = "pending"
-	ApprovalStatusApproved = "approved"
-	ApprovalStatusRejected = "rejected"
-)
-
 // EventTriggerStatus constants for event triggers.
 const (
 	EventTriggerStatusWaiting  = "waiting"
@@ -1587,19 +1580,6 @@ type PipelineDeadLetter struct {
 	Attempts      int       `json:"attempts"`
 	LastError     string    `json:"last_error"`
 	DeadAt        time.Time `json:"dead_at"`
-}
-
-type PipelineStepApproval struct {
-	ID                string     `json:"id"`
-	PipelineRunID     string     `json:"pipeline_run_id"`
-	PipelineStepRunID string     `json:"pipeline_step_run_id"`
-	Approvers         []string   `json:"approvers"`
-	Status            string     `json:"status"`
-	ApprovedBy        string     `json:"approved_by,omitempty"`
-	RequestedAt       time.Time  `json:"requested_at"`
-	ApprovedAt        *time.Time `json:"approved_at,omitempty"`
-	ExpiresAt         *time.Time `json:"expires_at,omitempty"`
-	Error             string     `json:"error,omitempty"`
 }
 
 type PipelineStepDecision struct {

@@ -1036,7 +1036,6 @@ linters:
             - "strait/internal/dispatch/workertask$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
-            - "strait/internal/fanout$"
             - "strait/internal/groupcommit$"
             - "strait/internal/pgtuning$"
             - "strait/internal/pipelines$"

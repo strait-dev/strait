@@ -64,12 +64,13 @@ type Tx interface {
 	Wake(ctx context.Context, outcomes []Outcome) error
 }
 
-// Service answers, ends and lists approvals. New makes one.
+// Service asks for, answers, ends and lists approvals. New makes one.
 type Service struct {
+	*Requester
+
 	permission string
 	reads      *store.Queries
 	runs       Runs
-	channels   []Channel
 	// callerRecords says the caller writes the Record entry of a refusal.
 	callerRecords bool
 }
@@ -94,36 +95,13 @@ func New(c Config) (*Service, error) {
 	if c.Permission == "" || c.Reads == nil || c.Runs == nil || len(c.Channels) == 0 {
 		return nil, errors.New("approvals: permission, reads, runs and channels are required")
 	}
+	requester, err := NewRequester(c.Channels...)
+	if err != nil {
+		return nil, err
+	}
 	return &Service{
-		permission: c.Permission, reads: c.Reads, runs: c.Runs, channels: append([]Channel(nil), c.Channels...),
-		callerRecords: c.CallerRecordsRefusals,
+		Requester: requester, permission: c.Permission, reads: c.Reads, runs: c.Runs, callerRecords: c.CallerRecordsRefusals,
 	}, nil
-}
-
-// notify tells every channel. The notices are grouped by project because a
-// channel writes under one scope.
-func (s *Service) notify(ctx context.Context, q *store.Queries, notices []Notice) error {
-	byProject := map[string][]Notice{}
-	var projects []string
-	for i := range notices {
-		id := notices[i].Approval.ProjectID
-		if _, ok := byProject[id]; !ok {
-			projects = append(projects, id)
-		}
-		byProject[id] = append(byProject[id], notices[i])
-	}
-	for _, id := range projects {
-		scope, err := store.NewProjectScope(id)
-		if err != nil {
-			return fmt.Errorf("notify: %w", err)
-		}
-		for _, channel := range s.channels {
-			if err := channel.Notify(ctx, q, scope, byProject[id]); err != nil {
-				return fmt.Errorf("notify channel %s: %w", channel.Name(), err)
-			}
-		}
-	}
-	return nil
 }
 
 // The Record actions of an approval.

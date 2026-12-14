@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/pipelines"
 	"strait/internal/queue"
@@ -30,6 +31,7 @@ type timerStack struct {
 	jobID   string
 
 	queue       *queue.PgQueQueue
+	approvals   *approvals.Service
 	callback    *pipelines.StepCallback
 	maxParallel int
 	// undoOnFailure makes the pipelines of run undo a failed run by themselves.
@@ -51,7 +53,12 @@ func newTimerStack(t *testing.T) *timerStack {
 	s.queue = q
 	engine, callback := newPipelineStack(s.queries, q, logger)
 	s.engine, s.callback = engine, callback
-	s.driver = pipelines.NewTimerDriver(s.queries, callback, db.Pool.Config().ConnString(), logger)
+	var err error
+	s.approvals, err = approvals.New(approvals.Config{
+		Permission: domain.ScopePipelinesWrite, Reads: s.queries, Runs: callback.ApprovalRuns(), Channels: approvals.BuiltInChannels(),
+	})
+	require.NoError(t, err)
+	s.driver = pipelines.NewTimerDriver(s.queries, callback, db.Pool.Config().ConnString(), logger, s.approvals)
 	return s
 }
 
@@ -111,21 +118,6 @@ func (s *timerStack) timers(t *testing.T) map[store.TimerKind][]float64 {
 	}
 	require.NoError(t, rows.Err())
 	return due
-}
-
-type approvalRow struct {
-	status, approvedBy, errorText string
-	approvedAt                    *time.Time
-}
-
-func (s *timerStack) approvalRow(t *testing.T, pipelineRunID string) approvalRow {
-	t.Helper()
-	var row approvalRow
-	require.NoError(t, s.db.Pool.QueryRow(context.Background(), `
-		SELECT status, COALESCE(approved_by, ''), COALESCE(error, ''), approved_at
-		FROM pipeline_step_approvals WHERE pipeline_run_id = $1`, pipelineRunID).
-		Scan(&row.status, &row.approvedBy, &row.errorText, &row.approvedAt))
-	return row
 }
 
 // fire makes the timers of the given kinds due and fires one batch.
@@ -191,53 +183,6 @@ func TestTimerDriver(t *testing.T) {
 		assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
 	})
 
-	t.Run("PIPE-119 APPR-084 an approval that times out fails its step as an approval timeout", func(t *testing.T) {
-		s := newTimerStack(t)
-		run := s.run(t, domain.PipelineStep{
-			StepRef: "ok", StepType: domain.PipelineStepTypeApproval,
-			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
-		})
-		require.Len(t, s.timers(t)[store.TimerApprovalTimeout], 1)
-
-		// The shadow event trigger comes due at the same instant. Alone it must
-		// leave the decision to the approval.
-		require.Equal(t, 1, s.fire(t, store.TimerEventTimeout))
-		assert.Equal(t, domain.StepWaiting, s.step(t, run.ID, "ok").Status)
-
-		require.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout))
-
-		step := s.step(t, run.ID, "ok")
-		assert.Equal(t, domain.StepFailed, step.Status)
-		assert.Equal(t, "approval timed out", step.Error)
-		assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
-		var waiting int
-		require.NoError(t, s.db.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM event_triggers WHERE pipeline_run_id = $1 AND status = 'waiting'`, run.ID).Scan(&waiting))
-		assert.Zero(t, waiting)
-	})
-
-	t.Run("APPR-009 an approval with no timeout keeps waiting when its shadow event trigger comes due", func(t *testing.T) {
-		s := newTimerStack(t)
-		run := s.run(t, domain.PipelineStep{
-			StepRef: "ok", StepType: domain.PipelineStepTypeApproval,
-			ApprovalApprovers: []string{"user:reviewer"},
-		})
-		assert.Empty(t, s.timers(t)[store.TimerApprovalTimeout], "the approval row has no expiry, so no timer ends it")
-
-		// The shadow event trigger carries the default event timeout. The approval row says it
-		// waits without end, so the trigger coming due must not fail the step.
-		s.fire(t, store.TimerEventTimeout)
-
-		step := s.step(t, run.ID, "ok")
-		assert.Equal(t, domain.StepWaiting, step.Status)
-		assert.Empty(t, step.Error)
-		assert.Equal(t, domain.WfStatusRunning, s.status(t, run.ID))
-		var pending int
-		require.NoError(t, s.db.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM pipeline_step_approvals WHERE pipeline_run_id = $1 AND status = 'pending'`, run.ID).Scan(&pending))
-		assert.Equal(t, 1, pending)
-	})
-
 	t.Run("PIPE-141 a pipeline run past its timeout ends timed_out with its open steps canceled", func(t *testing.T) {
 		s := newTimerStack(t)
 		wf := testutil.MustCreatePipeline(t, ctx, s.queries, &testutil.PipelineOpts{ProjectID: &s.project})
@@ -260,53 +205,6 @@ func TestTimerDriver(t *testing.T) {
 			run.ID).Scan(&canceledSteps, &canceledRuns))
 		assert.Equal(t, 1, canceledSteps)
 		assert.Equal(t, 1, canceledRuns)
-	})
-
-	for _, action := range []string{"approve", "reject"} {
-		t.Run("PIPE-121 a cost gate that times out with default action "+action, func(t *testing.T) {
-			s := newTimerStack(t)
-			run := s.run(t, domain.PipelineStep{
-				StepRef: "spend", StepType: domain.PipelineStepTypeJob,
-				CostGateThresholdMicrousd: 1, CostGateTimeoutSecs: 600, CostGateDefaultAction: action,
-			})
-			require.Equal(t, domain.StepWaiting, s.step(t, run.ID, "spend").Status)
-
-			require.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout))
-
-			approval, err := s.queries.GetPipelineStepApprovalByStepRunID(ctx, s.step(t, run.ID, "spend").ID)
-			require.NoError(t, err)
-			require.NotNil(t, approval)
-			step := s.step(t, run.ID, "spend")
-			if action == "approve" {
-				assert.Equal(t, domain.ApprovalStatusApproved, approval.Status)
-				assert.Equal(t, "system:cost-gate-timeout", approval.ApprovedBy)
-				assert.NotEqual(t, domain.StepFailed, step.Status)
-			} else {
-				assert.Equal(t, "timed_out", approval.Status)
-				assert.Equal(t, domain.StepFailed, step.Status)
-			}
-			assert.Empty(t, s.timers(t)[store.TimerApprovalTimeout])
-		})
-	}
-
-	t.Run("APPR-039 an expired approval sends one expired notice", func(t *testing.T) {
-		s := newTimerStack(t)
-		require.NoError(t, s.queries.CreateNotificationChannel(ctx, &domain.NotificationChannel{
-			ProjectID: s.project, ChannelType: "webhook", Name: "ops",
-			Config: []byte(`{"url":"https://example.com/hook"}`), Enabled: true,
-		}))
-		s.run(t, domain.PipelineStep{
-			StepRef: "ok", StepType: domain.PipelineStepTypeApproval,
-			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
-		})
-
-		require.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout))
-
-		var expired int
-		require.NoError(t, s.db.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM notification_deliveries WHERE project_id = $1 AND event_type = $2`,
-			s.project, domain.NotificationEventApprovalExpired).Scan(&expired))
-		assert.Equal(t, 1, expired)
 	})
 
 	for _, finished := range []bool{false, true} {
@@ -545,102 +443,6 @@ func TestTimerDriver(t *testing.T) {
 		assert.Equal(t, domain.StepRunning, next.Status)
 		assert.Equal(t, 1, s.jobRuns(t, next.ID))
 		assert.Empty(t, s.timers(t)[store.TimerSleep])
-	})
-
-	t.Run("APPR-029 an approve that races the expiry has one winner", func(t *testing.T) {
-		s := newTimerStack(t)
-		callback := pipelines.NewStepCallback(s.queries, s.engine, slog.New(slog.DiscardHandler))
-		for range 8 {
-			run := s.run(t, domain.PipelineStep{
-				StepRef: "ok", StepType: domain.PipelineStepTypeApproval,
-				ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
-			})
-			_, err := s.db.Pool.Exec(ctx, `UPDATE timers SET fire_at = now() WHERE kind = 'approval_timeout'`)
-			require.NoError(t, err)
-			wg := tasks.New(t)
-			wg.Go(func() { _ = callback.ApproveStep(ctx, run.ID, "ok", "user:reviewer") })
-			wg.Go(func() {
-				_, err := s.driver.FireDue(ctx)
-				assert.NoError(t, err)
-			})
-			wg.Wait()
-
-			step := s.step(t, run.ID, "ok")
-			approval, err := s.queries.GetPipelineStepApprovalByStepRunID(ctx, step.ID)
-			require.NoError(t, err)
-			require.NotNil(t, approval)
-			switch approval.Status {
-			case domain.ApprovalStatusApproved:
-				assert.Equal(t, domain.StepCompleted, step.Status)
-				assert.Equal(t, domain.WfStatusCompleted, s.status(t, run.ID))
-			default:
-				assert.Equal(t, "timed_out", approval.Status)
-				assert.Equal(t, domain.StepFailed, step.Status)
-				assert.Equal(t, domain.WfStatusFailed, s.status(t, run.ID))
-			}
-		}
-	})
-
-	// A person's approval locks the pipeline run and then the approval, so a
-	// timer that locked them the other way round would deadlock with it.
-	t.Run("APPR-029 an expiry takes the pipeline run before its approval", func(t *testing.T) {
-		s := newTimerStack(t)
-		run := s.run(t, domain.PipelineStep{
-			StepRef: "ok", StepType: domain.PipelineStepTypeApproval,
-			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
-		})
-		holder, err := s.db.Pool.Begin(ctx)
-		require.NoError(t, err)
-		defer func() { _ = holder.Rollback(ctx) }()
-		_, err = holder.Exec(ctx, `SELECT 1 FROM pipeline_runs WHERE id = $1 FOR NO KEY UPDATE`, run.ID)
-		require.NoError(t, err)
-
-		wg := tasks.New(t)
-		wg.Go(func() { assert.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout)) })
-		require.Eventually(t, func() bool {
-			var waiting bool
-			err := s.db.Pool.QueryRow(ctx, `
-				SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting)
-			return err == nil && waiting
-		}, 10*time.Second, 10*time.Millisecond, "the expiry waits for the pipeline run")
-
-		_, err = holder.Exec(ctx,
-			`SELECT 1 FROM pipeline_step_approvals WHERE pipeline_run_id = $1 FOR UPDATE NOWAIT`, run.ID)
-		assert.NoError(t, err, "the waiting expiry holds no approval")
-		require.NoError(t, holder.Rollback(ctx))
-		wg.Wait()
-
-		assert.Equal(t, domain.StepFailed, s.step(t, run.ID, "ok").Status)
-	})
-
-	t.Run("APPR-041 firing the timer of a rejected approval changes nothing", func(t *testing.T) {
-		s := newTimerStack(t)
-		require.NoError(t, s.queries.CreateNotificationChannel(ctx, &domain.NotificationChannel{
-			ProjectID: s.project, ChannelType: "webhook", Name: "ops",
-			Config: []byte(`{"url":"https://example.com/hook"}`), Enabled: true,
-		}))
-		run := s.run(t, domain.PipelineStep{
-			StepRef: "ok", StepType: domain.PipelineStepTypeApproval,
-			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
-		})
-		require.NoError(t, s.callback.SkipStep(ctx, run.ID, "ok", "not needed", "user:reviewer"))
-		decided := s.approvalRow(t, run.ID)
-		require.Equal(t, domain.ApprovalStatusRejected, decided.status)
-		step := s.step(t, run.ID, "ok")
-		status := s.status(t, run.ID)
-
-		require.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout), "the timer outlives the decision")
-
-		assert.Equal(t, decided, s.approvalRow(t, run.ID), "the decision stands")
-		assert.Equal(t, step, s.step(t, run.ID, "ok"))
-		assert.Equal(t, status, s.status(t, run.ID))
-		var expired int
-		require.NoError(t, s.db.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM notification_deliveries WHERE project_id = $1 AND event_type = $2`,
-			s.project, domain.NotificationEventApprovalExpired).Scan(&expired))
-		assert.Zero(t, expired, "no expired notice")
-		assert.Empty(t, s.timers(t)[store.TimerApprovalTimeout])
 	})
 
 	t.Run("RUNS-233 a run timed out by its timer cancels every unfinished run below it", func(t *testing.T) {

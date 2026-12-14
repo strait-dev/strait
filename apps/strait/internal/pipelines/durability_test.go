@@ -3,31 +3,15 @@ package pipelines
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 )
-
-// atomicApprovalStore puts an approval step in `waiting` and creates its
-// approval row in one call, the way the Postgres store does.
-type atomicApprovalStore struct {
-	*mockEngineStore
-
-	waited []string
-	err    error
-}
-
-func (s *atomicApprovalStore) MarkApprovalStepWaiting(_ context.Context, stepRunID string, _ time.Time, _ *domain.PipelineStepApproval) error {
-	s.waited = append(s.waited, stepRunID)
-	return s.err
-}
 
 func TestStepDurability(t *testing.T) {
 	t.Parallel()
@@ -54,57 +38,6 @@ func TestStepDurability(t *testing.T) {
 		err := cb.OnJobRunTerminal(context.Background(), &domain.JobRun{ID: "run-1", PipelineStepRunID: "sr-1", Status: domain.RunStateCompleted})
 
 		require.ErrorIs(t, err, boom)
-	})
-
-	t.Run("DUR-031 an approval step waits and gets its approval row in one write", func(t *testing.T) {
-		t.Parallel()
-		separateStatus := false
-		separateApproval := false
-		base := &mockEngineStore{
-			updateStepRunStatusFn: func(context.Context, string, domain.StepRunStatus, map[string]any) error {
-				separateStatus = true
-				return nil
-			},
-			createPipelineStepApprovalFn: func(context.Context, *domain.PipelineStepApproval) error {
-				separateApproval = true
-				return nil
-			},
-		}
-		st := &atomicApprovalStore{mockEngineStore: base}
-		engine := NewPipelineEngine(st, &mockEngineQueue{}, slog.Default())
-		stepRun := &domain.PipelineStepRun{ID: "sr-1", PipelineRunID: "wr-1", StepRef: "gate", Status: domain.StepPending}
-		step := &domain.PipelineStep{StepRef: "gate", StepType: domain.PipelineStepTypeApproval, ApprovalApprovers: []string{"a@example.com"}}
-		wfRun := &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", Payload: json.RawMessage(`{}`)}
-
-		require.NoError(t, engine.startStep(context.Background(), stepRun, step, wfRun, nil))
-
-		assert.Equal(t, []string{"sr-1"}, st.waited)
-		assert.False(t, separateStatus, "the waiting status is part of the single write")
-		assert.False(t, separateApproval, "the approval row is part of the single write")
-		assert.Equal(t, domain.StepWaiting, stepRun.Status)
-	})
-
-	t.Run("DUR-031 a failed approval write leaves the step unstarted and makes no trigger", func(t *testing.T) {
-		t.Parallel()
-		triggerCreated := false
-		base := &mockEngineStore{
-			createEventTriggerFn: func(context.Context, *domain.EventTrigger) error {
-				triggerCreated = true
-				return nil
-			},
-		}
-		boom := errors.New("connection lost")
-		st := &atomicApprovalStore{mockEngineStore: base, err: boom}
-		engine := NewPipelineEngine(st, &mockEngineQueue{}, slog.Default())
-		stepRun := &domain.PipelineStepRun{ID: "sr-1", PipelineRunID: "wr-1", StepRef: "gate", Status: domain.StepPending}
-		step := &domain.PipelineStep{StepRef: "gate", StepType: domain.PipelineStepTypeApproval}
-		wfRun := &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", Payload: json.RawMessage(`{}`)}
-
-		err := engine.startStep(context.Background(), stepRun, step, wfRun, nil)
-
-		require.ErrorIs(t, err, boom)
-		assert.Equal(t, domain.StepPending, stepRun.Status, "the in-memory step is not marked waiting")
-		assert.False(t, triggerCreated)
 	})
 
 	t.Run("DUR-005 reconcile advances a running run from every completed step and closes it", func(t *testing.T) {

@@ -245,22 +245,6 @@ func TestMutationCoverage_TopologicalAndDependentHelperBranches(t *testing.T) {
 	assert.ElementsMatch(t, []string{"a", "b", "c"}, dependents)
 }
 
-func TestMutationCoverage_ApprovalAuditActorBranches_APPR023(t *testing.T) {
-	t.Parallel()
-
-	id, actorType := approvalAuditActor("system:scheduler")
-	assert.Equal(t, "system:scheduler", id)
-	assert.Equal(t, "system", actorType)
-
-	id, actorType = approvalAuditActor("system")
-	assert.Equal(t, "system", id)
-	assert.Equal(t, "system", actorType)
-
-	id, actorType = approvalAuditActor("apikey:key-1")
-	assert.Equal(t, "apikey:key-1", id)
-	assert.Equal(t, "api_key", actorType)
-}
-
 func TestMutationCoverage_PipelineCompletionParentListErrors(t *testing.T) {
 	t.Parallel()
 

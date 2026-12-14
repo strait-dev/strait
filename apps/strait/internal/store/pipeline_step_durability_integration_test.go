@@ -91,55 +91,6 @@ func TestPipelineStepDurability(t *testing.T) {
 		assert.Zero(t, depsCompleted(t, ctx, q, join))
 	})
 
-	t.Run("DUR-031 an approval step waits only with its approval row", func(t *testing.T) {
-		mustClean(t, ctx)
-		_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-approval"), domain.StepPending)
-		now := time.Now().UTC()
-		approval := &domain.PipelineStepApproval{
-			ID:                "approval:" + stepRun.ID,
-			PipelineRunID:     wfRun.ID,
-			PipelineStepRunID: stepRun.ID,
-			Approvers:         []string{"user-a"},
-			Status:            domain.ApprovalStatusPending,
-			RequestedAt:       now,
-		}
-
-		require.NoError(t, q.MarkApprovalStepWaiting(ctx, stepRun.ID, now, approval))
-
-		assert.Equal(t, domain.StepWaiting, stepRunStatus(t, ctx, q, stepRun.ID))
-		got, err := q.GetPipelineStepApprovalByStepRunID(ctx, stepRun.ID)
-		require.NoError(t, err)
-		require.NotNil(t, got)
-		assert.Equal(t, domain.ApprovalStatusPending, got.Status)
-	})
-
-	t.Run("DUR-031 a failed approval write leaves the step unstarted", func(t *testing.T) {
-		mustClean(t, ctx)
-		_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-approval-rollback"), domain.StepPending)
-		now := time.Now().UTC()
-		approval := &domain.PipelineStepApproval{
-			ID:                "approval:" + stepRun.ID,
-			PipelineRunID:     wfRun.ID,
-			PipelineStepRunID: stepRun.ID,
-			Approvers:         []string{"user-a"},
-			Status:            domain.ApprovalStatusPending,
-			RequestedAt:       now,
-		}
-		// An approval with the same ID already exists for another step run, so
-		// the insert inside the write fails.
-		_, _, anotherStep := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-approval-other"), domain.StepWaiting)
-		other := *approval
-		other.PipelineRunID = anotherStep.PipelineRunID
-		other.PipelineStepRunID = anotherStep.ID
-		require.NoError(t, q.CreatePipelineStepApproval(ctx, &other))
-
-		err := q.MarkApprovalStepWaiting(ctx, stepRun.ID, now, approval)
-		require.Error(t, err)
-
-		assert.Equal(t, domain.StepPending, stepRunStatus(t, ctx, q, stepRun.ID),
-			"the status change rolls back with the failed approval row")
-	})
-
 	t.Run("DUR-031 a step waiting with no wait row is found and reopened", func(t *testing.T) {
 		mustClean(t, ctx)
 		_, _, lost := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-lost-wait"), domain.StepWaiting)
@@ -150,14 +101,10 @@ func TestPipelineStepDurability(t *testing.T) {
 		_, err = testDB.Pool.Exec(ctx,
 			`UPDATE pipeline_step_runs SET started_at = NOW() - interval '5 minutes' WHERE id = $1`, kept.ID)
 		require.NoError(t, err)
-		require.NoError(t, q.CreatePipelineStepApproval(ctx, &domain.PipelineStepApproval{
-			ID:                "approval:" + kept.ID,
-			PipelineRunID:     kept.PipelineRunID,
-			PipelineStepRunID: kept.ID,
-			Approvers:         []string{},
-			Status:            domain.ApprovalStatusPending,
-			RequestedAt:       time.Now().UTC(),
-		}))
+		_, err = testDB.Pool.Exec(ctx, `
+			INSERT INTO approvals (project_id, run_id, pipeline_step_run_id, approvers)
+			SELECT project_id, id, $2, '{}' FROM runs WHERE id = $1 AND kind = 'pipeline'`, kept.PipelineRunID, kept.ID)
+		require.NoError(t, err)
 
 		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'running'`)
 		require.NoError(t, err)

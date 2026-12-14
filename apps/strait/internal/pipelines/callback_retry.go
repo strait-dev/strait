@@ -44,8 +44,12 @@ func (s *StepCallback) failPipelineAndCancel(ctx context.Context, wfRun *domain.
 
 func (s *StepCallback) cancelRemainingSteps(ctx context.Context, projectID, pipelineRunID string) error {
 	now := time.Now()
-	if _, err := s.cancelNonTerminalStepRuns(ctx, projectID, pipelineRunID, now, ""); err != nil {
+	canceled, err := s.cancelNonTerminalStepRuns(ctx, projectID, pipelineRunID, now, "")
+	if err != nil {
 		return fmt.Errorf("cancel non-terminal step runs: %w", err)
+	}
+	if canceled.AskedPeople {
+		return s.cancelRunApprovals(ctx, projectID, pipelineRunID)
 	}
 	return nil
 }

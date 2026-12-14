@@ -474,7 +474,7 @@ func (q *Queries) ListOutboxStepErrors(ctx context.Context, system SystemScope, 
 	const query = `
 		SELECT s.id::text, w.project_id::text, s.error
 		FROM pipeline_step_runs s
-		JOIN pipeline_runs w ON w.id = s.pipeline_run_id
+		JOIN runs w ON w.id = s.pipeline_run_id AND w.kind = 'pipeline'
 		WHERE s.id = ANY($1::uuid[]) AND s.error <> ''`
 	rows, err := q.db.Query(ctx, query, stepRunIDs)
 	if err != nil {

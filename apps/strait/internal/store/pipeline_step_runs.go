@@ -801,20 +801,44 @@ func (q *Queries) CancelNonTerminalStepRuns(ctx context.Context, pipelineRunID s
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelNonTerminalStepRuns")
 	defer span.End()
 
-	return q.cancelNonTerminalStepRuns(ctx, pipelineRunID, finishedAt, reason, "")
+	tag, err := q.db.Exec(ctx, cancelStepRunsSQL, pipelineRunID, finishedAt, reason)
+	if err != nil {
+		return 0, fmt.Errorf("cancel non-terminal step runs: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
-// CancelNonTerminalStepRunsScoped is CancelNonTerminalStepRuns for a pipeline run of the project. A
-// pipeline run outside it has no step runs to cancel, so the answer is 0.
-func (q *Queries) CancelNonTerminalStepRunsScoped(ctx context.Context, scope ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+// CanceledSteps is what the end of a pipeline run canceled below it.
+type CanceledSteps struct {
+	Steps int64
+	// AskedPeople is true when an approval of the run still waits. The caller cancels it.
+	AskedPeople bool
+}
+
+// CancelNonTerminalStepRunsScoped is CancelNonTerminalStepRuns for a pipeline run of the project that
+// ends: it also cancels the waits of the run, in the same statement. A pipeline run outside the
+// project has nothing to cancel.
+func (q *Queries) CancelNonTerminalStepRunsScoped(ctx context.Context, scope ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (CanceledSteps, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelNonTerminalStepRunsScoped")
 	defer span.End()
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return 0, fmt.Errorf("cancel non-terminal step runs: %w", err)
+		return CanceledSteps{}, fmt.Errorf("cancel non-terminal step runs: %w", err)
 	}
-	return q.cancelNonTerminalStepRuns(ctx, pipelineRunID, finishedAt, reason, projectID)
+	var canceled CanceledSteps
+	if err := q.db.QueryRow(ctx, `
+		WITH steps AS (`+cancelStepRunsSQL+` AND `+stepRunOfProject("$1", "$4")+` RETURNING 1),
+		waits AS (
+			UPDATE event_triggers SET status = 'canceled', error = 'pipeline canceled'
+			WHERE pipeline_run_id = $1 AND status = 'waiting' AND project_id = $4
+		)
+		SELECT (SELECT count(*) FROM steps),
+		       EXISTS (SELECT 1 FROM approvals WHERE project_id = $4 AND run_id = $1 AND state = 'pending')`,
+		pipelineRunID, finishedAt, reason, projectID).Scan(&canceled.Steps, &canceled.AskedPeople); err != nil {
+		return CanceledSteps{}, fmt.Errorf("cancel non-terminal step runs: %w", err)
+	}
+	return canceled, nil
 }
 
 // stepRunOfProject holds a step run to a pipeline run of a live project. run names the pipeline run:
@@ -828,28 +852,14 @@ func stepRunOfProject(run, param string) string {
 		param + ` AND ` + liveProject(param)
 }
 
-func (q *Queries) cancelNonTerminalStepRuns(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
-	within := ""
-	args := []any{pipelineRunID, finishedAt, reason}
-	if projectID != "" {
-		within = " AND " + stepRunOfProject("$1", "$4")
-		args = append(args, projectID)
-	}
-	query := `
+const cancelStepRunsSQL = `
 		UPDATE pipeline_step_runs
 		SET status = 'canceled',
 		    advanced = true,
 		    finished_at = $2,
 		    error = NULLIF($3, '')
 		WHERE pipeline_run_id = $1
-		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')` + within
-
-	tag, err := q.db.Exec(ctx, query, args...)
-	if err != nil {
-		return 0, fmt.Errorf("cancel non-terminal step runs: %w", err)
-	}
-	return tag.RowsAffected(), nil
-}
+		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`
 
 func (q *Queries) SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SkipStepRunsByRefs")
@@ -917,50 +927,50 @@ func scanPipelineStepRun(scanner scanTarget) (*domain.PipelineStepRun, error) {
 	return &sr, nil
 }
 
-// GetCostGateDefaultAction looks up the cost_gate_default_action for a pipeline step
-// definition associated with the given step run ID. Returns empty string if not found.
-func (q *Queries) GetCostGateDefaultAction(ctx context.Context, stepRunID string) (string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostGateDefaultAction")
+func (q *Queries) GetStepRunByPipelineRunAndRef(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetStepRunByPipelineRunAndRef")
 	defer span.End()
 
-	return q.getCostGateDefaultAction(ctx, stepRunID, "")
+	query := `
+		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
+		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		FROM pipeline_step_runs
+		WHERE pipeline_run_id = $1 AND step_ref = $2`
+
+	stepRun, err := scanPipelineStepRun(q.db.QueryRow(ctx, query, pipelineRunID, stepRef))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrPipelineStepRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get step run by pipeline run and ref: %w", err)
+	}
+	return stepRun, nil
 }
 
-// GetCostGateDefaultActionScoped is GetCostGateDefaultAction for a step run of the project.
-func (q *Queries) GetCostGateDefaultActionScoped(ctx context.Context, scope ProjectScope, stepRunID string) (string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostGateDefaultActionScoped")
+// GetStepRunByPipelineRunAndRefScoped is GetStepRunByPipelineRunAndRef for a step run of a pipeline
+// run of the project. A step run of another project is not found, with the error of a missing row.
+func (q *Queries) GetStepRunByPipelineRunAndRefScoped(ctx context.Context, scope ProjectScope, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetStepRunByPipelineRunAndRefScoped")
 	defer span.End()
 
 	projectID, _, err := bindScope(scope)
 	if err != nil {
-		return "", fmt.Errorf("get cost gate default action: %w", err)
+		return nil, fmt.Errorf("get step run by pipeline run and ref: %w", err)
 	}
-	return q.getCostGateDefaultAction(ctx, stepRunID, projectID)
-}
-
-// getCostGateDefaultAction reads the default action of the step definition. A projectID holds the step
-// run to that project.
-func (q *Queries) getCostGateDefaultAction(ctx context.Context, stepRunID, projectID string) (string, error) {
-	args := sqlArgs{stepRunID}
 	query := `
-		SELECT COALESCE(s.step ->> 'cost_gate_default_action', '')
-		FROM pipeline_step_runs wsr
-		JOIN runs wr ON wr.id = wsr.pipeline_run_id AND wr.kind = 'pipeline'
-		` + stepOfRun("wr", "wsr") + `
-		WHERE wsr.id = $1`
-	if projectID != "" {
-		project := args.add(projectID)
-		query += " AND wr.project_id = " + project + " AND " + liveProject(project)
-	}
+		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
+		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		FROM pipeline_step_runs
+		WHERE pipeline_run_id = $1 AND step_ref = $2 AND ` + stepRunOfProject("", "$3")
 
-	var action string
-	if err := q.db.QueryRow(ctx, query, args...).Scan(&action); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", nil
-		}
-		return "", fmt.Errorf("get cost gate default action: %w", err)
+	stepRun, err := scanPipelineStepRun(q.db.QueryRow(ctx, query, pipelineRunID, stepRef, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrPipelineStepRunNotFound
 	}
-	return action, nil
+	if err != nil {
+		return nil, fmt.Errorf("get step run by pipeline run and ref: %w", err)
+	}
+	return stepRun, nil
 }
 
 // OrphanedStepRun is a pipeline step run whose associated job run has reached a terminal

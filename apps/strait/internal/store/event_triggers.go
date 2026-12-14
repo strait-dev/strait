@@ -560,27 +560,6 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 	return triggers, nil
 }
 
-// CancelEventTriggersByPipelineRunScoped cancels the waiting event triggers of a pipeline run
-// that are in the scope.
-func (q *Queries) CancelEventTriggersByPipelineRunScoped(ctx context.Context, scope TenantScope, pipelineRunID string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggersByPipelineRunScoped")
-	defer span.End()
-
-	q, projectID, environmentID, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return 0, fmt.Errorf("cancel event triggers for pipeline run: %w", err)
-	}
-	tag, err := q.db.Exec(ctx, `
-		UPDATE event_triggers
-		SET status = 'canceled', error = 'pipeline canceled'
-		WHERE pipeline_run_id = $1
-		  AND status = 'waiting' AND `+eventTriggerInScope(2), pipelineRunID, projectID, environmentID)
-	if err != nil {
-		return 0, fmt.Errorf("cancel event triggers for pipeline run: %w", err)
-	}
-	return tag.RowsAffected(), nil
-}
-
 // CancelEventTriggerByJobRun cancels any waiting event trigger for a given job run.
 func (q *Queries) CancelEventTriggerByJobRun(ctx context.Context, jobRunID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggerByJobRun")
@@ -826,11 +805,8 @@ func (e *RunNotWaitingError) Unwrap() error { return ErrRunConflict }
 // ReceiveEventAndCompleteStep marks the event wait of a pipeline step received and completes the
 // step with the payload, in one transaction under the pipeline run's row lock, which the paths that
 // advance a pipeline take before they write its steps and waits. It writes nothing and returns
-// ErrEventTriggerConflict when the wait has closed, ErrStepNotWaiting when the step or its pipeline
-// run has finished, or ErrStepAwaitsApproval for a step an approval has not let through: approving
-// takes a permission and an identity that sending an event does not.
-//
-//nolint:gocognit // One transaction under the pipeline run row lock.
+// ErrEventTriggerConflict when the wait has closed, or ErrStepNotWaiting when the step or its pipeline
+// run has finished.
 func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndCompleteStep")
 	defer span.End()
@@ -844,22 +820,17 @@ func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantS
 	}
 	return q.withTx(ctx, func(txQ *Queries) error {
 		var pipeline domain.PipelineRunStatus
-		var gated bool
 		err := txQ.db.QueryRow(ctx, `
-			SELECT w.status, EXISTS (
-				SELECT 1 FROM pipeline_step_approvals a WHERE a.pipeline_step_run_id = $1 AND a.status <> 'approved')
-			FROM pipeline_runs w
+			SELECT w.state
+			FROM runs w
 			WHERE w.id = (SELECT pipeline_run_id FROM pipeline_step_runs WHERE id = $1)
-			  AND w.project_id = $2
-			FOR NO KEY UPDATE OF w`, stepRunID, projectID).Scan(&pipeline, &gated)
+			  AND w.kind = 'pipeline' AND w.project_id = $2
+			FOR NO KEY UPDATE OF w`, stepRunID, projectID).Scan(&pipeline)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrStepNotWaiting
 		}
 		if err != nil {
 			return fmt.Errorf("lock pipeline run: %w", err)
-		}
-		if gated {
-			return ErrStepAwaitsApproval
 		}
 		if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
 			return fmt.Errorf("update trigger status: %w", err)
@@ -895,8 +866,7 @@ type EventStepWait struct {
 // locks committed. Two sends over overlapping runs take the locks in the same order and cannot
 // deadlock.
 //
-// A wait that has closed, whose step or pipeline run has finished, or whose step an approval has
-// not let through is left alone: it is not in the result, and the others are received. The result
+// A wait that has closed, or whose step or pipeline run has finished, is left alone: it is not in the result, and the others are received. The result
 // lists the waits it received, in the order of waits. It runs on one transaction, so the caller
 // that also advances the steps commits or rolls back both.
 //
@@ -938,8 +908,8 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 	var received []string
 	err = q.withTx(ctx, func(txQ *Queries) error {
 		if _, err := txQ.db.Exec(ctx, `
-			SELECT w.id FROM pipeline_runs w
-			WHERE w.project_id = $1
+			SELECT w.id FROM runs w
+			WHERE w.project_id = $1 AND w.kind = 'pipeline'
 			  AND w.id IN (SELECT s.pipeline_run_id FROM pipeline_step_runs s WHERE s.id = ANY($2::uuid[]))
 			ORDER BY w.id
 			FOR NO KEY UPDATE OF w`, projectID, stepRunIDs); err != nil {
@@ -953,12 +923,9 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 				SELECT w.trigger_id, w.step_run_id
 				FROM wanted w
 				JOIN pipeline_step_runs s ON s.id = w.step_run_id
-				JOIN pipeline_runs r ON r.id = s.pipeline_run_id AND r.project_id = $3
-				WHERE NOT (r.status = ANY($4::text[]))
+				JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline' AND r.project_id = $3
+				WHERE NOT (r.state = ANY($4::text[]))
 				  AND s.status NOT IN ('completed', 'failed', 'skipped', 'canceled')
-				  AND NOT EXISTS (
-					SELECT 1 FROM pipeline_step_approvals a
-					WHERE a.pipeline_step_run_id = s.id AND a.status <> 'approved')
 			), received AS (
 				UPDATE event_triggers t
 				SET status = 'received', response_payload = $5, received_at = $6, error = NULL, sent_by = $7

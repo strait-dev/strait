@@ -20,8 +20,8 @@ import (
 // AtApprovalDecision holds the commit of the transaction that approves a step.
 func AtApprovalDecision() RelayPoint {
 	return RelayPoint{
-		table: "pipeline_step_approvals", timing: triggerAfterUpdate, level: triggerRowLevel,
-		when: "WHEN (NEW.status = 'approved')", atCommit: true,
+		table: "approvals", timing: triggerAfterUpdate, level: triggerRowLevel,
+		when: "WHEN (NEW.state = 'approved')", atCommit: true,
 	}
 }
 

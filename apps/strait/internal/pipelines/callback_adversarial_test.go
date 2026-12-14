@@ -800,33 +800,6 @@ func TestMapRunStatusToStepStatus_FailedNoError(t *testing.T) {
 
 // 8. approvalAuditActor edge cases
 
-func TestApprovalAuditActor_EdgeCases(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name     string
-		actor    string
-		wantID   string
-		wantType string
-	}{
-		{"empty actor", "", "system", "system"},
-		{"system actor", "system", "system", "system"},
-		{"system prefixed", "system:auto", "system:auto", "system"},
-		{"apikey actor", "apikey:abc123", "apikey:abc123", "api_key"},
-		{"regular user", "user@example.com", "user@example.com", "user"},
-		{"unknown prefix", "oauth:token", "oauth:token", "user"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			id, typ := approvalAuditActor(tt.actor)
-			assert.Equal(t, tt.
-				wantID, id)
-			assert.Equal(t, tt.
-				wantType, typ)
-		})
-	}
-}
-
 // 9. effectiveResourceClass and hasResourceClassCapacity
 
 func TestEffectiveResourceClass_Adversarial_PIPE078(t *testing.T) {

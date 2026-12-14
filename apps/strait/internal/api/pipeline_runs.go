@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,13 +11,15 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/pipelines"
 	"strait/internal/store"
 )
 
 type approvePipelineStepRequest struct {
-	Approver string `json:"approver,omitempty"` // deprecated: ignored, approver is taken from auth context
+	ReasonCode string `json:"reason_code,omitempty" doc:"One of the approve reason codes of the approval. approved_as_requested when empty."`
+	Note       string `json:"note,omitempty" maxLength:"2000" doc:"Kept with the decision and left out of the audit log."`
 }
 
 type skipStepRequest struct {
@@ -313,54 +316,64 @@ func stepActionError(failed string, err error) error {
 	return internalError(failed, err)
 }
 
+// ApprovePipelineStepInput is the typed input for approving a pipeline step.
 type ApprovePipelineStepInput struct {
-	PipelineRunID string                     `path:"pipelineRunID"`
-	StepRef       string                     `path:"stepRef"`
-	Body          approvePipelineStepRequest `json:"body"`
+	PipelineRunID     string `path:"pipelineRunID"`
+	StepRef           string `path:"stepRef"`
+	XIdempotencyKey   string `header:"X-Idempotency-Key"`
+	IdempotencyKeyAlt string `header:"Idempotency-Key"`
+	Body              approvePipelineStepRequest
 }
-type ApprovePipelineStepOutput struct{ Body any }
 
+// ApprovePipelineStepResponse is the step and the approval that let it through.
+type ApprovePipelineStepResponse struct {
+	StepRun  *domain.PipelineStepRun `json:"step_run"`
+	Approval ApprovalResponse        `json:"approval"`
+}
+
+// ApprovePipelineStepOutput is the step and the approval that let it through.
+type ApprovePipelineStepOutput struct{ Body *ApprovePipelineStepResponse }
+
+// handleApprovePipelineStep approves the approval a step waits for. It is the decide route of
+// approvals for a caller that knows the step and not the approval, with the same rules.
 func (s *Server) handleApprovePipelineStep(ctx context.Context, input *ApprovePipelineStepInput) (*ApprovePipelineStepOutput, error) {
-	if s.pipelineCallback == nil {
-		return nil, huma.Error503ServiceUnavailable("pipeline callback unavailable")
+	scope, err := s.approvalRequest(ctx)
+	if err != nil {
+		return nil, err
 	}
-
 	run, err := s.ownedPipelineRunToAct(ctx, input.PipelineRunID)
 	if err != nil {
 		return nil, err
 	}
-	scope, err := requestProjectScope(run.ProjectID)
+	project, err := requestProjectScope(run.ProjectID)
 	if err != nil {
 		return nil, err
 	}
-
-	approver := actorFromContext(ctx)
-	if approver == "" {
-		return nil, huma.Error401Unauthorized("authenticated identity required")
+	stepRun, err := s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, project, run.ID, input.StepRef)
+	if errors.Is(err, store.ErrPipelineStepRunNotFound) {
+		return nil, huma.Error404NotFound("step run not found")
 	}
-
-	if err := s.pipelineCallback.ApproveStep(ctx, input.PipelineRunID, input.StepRef, approver); err != nil {
-		return nil, stepActionError("failed to approve pipeline step", err)
-	}
-
-	stepRun, err := s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, scope, input.PipelineRunID, input.StepRef)
 	if err != nil {
 		return nil, internalError("failed to fetch pipeline step run", err)
 	}
-	approval, err := s.pipelineRunStore().GetPipelineStepApprovalByStepRunID(ctx, stepRun.ID)
+	approvalID, err := s.approvals.OfStep(ctx, scope, run.ID, stepRun.ID)
 	if err != nil {
-		return nil, internalError("failed to fetch pipeline step approval", err)
+		return nil, approvalError(err, "failed to find the approval of the step")
 	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionPipelineStepApproved, "pipeline_step", stepRun.ID, map[string]any{
-		fieldPipelineRunID: input.PipelineRunID,
-		fieldStepRef:       input.StepRef,
-		"approver":         approver,
+	decided, err := s.decideApproval(ctx, scope, approvals.Answer{
+		ApprovalID: approvalID, Verdict: approvals.VerdictApprove,
+		ReasonCode: cmp.Or(input.Body.ReasonCode, approvals.ReasonAsRequested), Note: input.Body.Note,
+		IdempotencyKey: cmp.Or(input.XIdempotencyKey, input.IdempotencyKeyAlt),
 	})
-
-	return &ApprovePipelineStepOutput{Body: map[string]any{
-		fieldStepRun: stepRun,
-		"approval":   approval,
+	if err != nil {
+		return nil, err
+	}
+	stepRun, err = s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, project, run.ID, input.StepRef)
+	if err != nil {
+		return nil, internalError("failed to fetch pipeline step run", err)
+	}
+	return &ApprovePipelineStepOutput{Body: &ApprovePipelineStepResponse{
+		StepRun: stepRun, Approval: decidedApproval(decided),
 	}}, nil
 }
 

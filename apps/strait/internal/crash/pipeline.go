@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -138,6 +139,16 @@ func (s *Stack) ensureProject(ctx context.Context) error {
 	if err := store.New(s.DB).CreateProject(ctx, project); err != nil {
 		return fmt.Errorf("create project %s: %w", s.projectID, err)
 	}
+	// An approval is answered by a member whose role may approve.
+	if _, err := s.DB.Exec(ctx, `
+		WITH approvers AS (
+			INSERT INTO project_roles (id, project_id, name, permissions) VALUES ($1::uuid, $1, 'crash approvers', ARRAY[$3::text])
+			ON CONFLICT DO NOTHING RETURNING id
+		)
+		INSERT INTO project_member_roles (project_id, user_id, role_id) SELECT $1, $2, id FROM approvers`,
+		s.projectID, PipelineApprover, domain.ScopePipelinesWrite); err != nil {
+		return fmt.Errorf("add the approver to project %s: %w", s.projectID, err)
+	}
 	return nil
 }
 
@@ -241,9 +252,9 @@ func (s *Stack) waitingApprovals(ctx context.Context) ([]string, error) {
 		SELECT sr.pipeline_run_id
 		FROM pipeline_step_runs sr
 		JOIN pipeline_runs wr ON wr.id = sr.pipeline_run_id
-		JOIN pipeline_step_approvals a ON a.pipeline_step_run_id = sr.id
-		WHERE wr.project_id = $1 AND sr.step_ref = $2 AND sr.status = $3 AND a.status = $4`,
-		s.projectID, StepApprove, string(domain.StepWaiting), string(domain.ApprovalStatusPending))
+		JOIN approvals a ON a.project_id = $1 AND a.run_id = wr.id AND a.pipeline_step_run_id = sr.id
+		WHERE wr.project_id = $1 AND sr.step_ref = $2 AND sr.status = $3 AND a.state = $4`,
+		s.projectID, StepApprove, string(domain.StepWaiting), approvals.StatePending)
 	if err != nil {
 		return nil, fmt.Errorf("read waiting approvals: %w", err)
 	}
@@ -332,11 +343,11 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 		SELECT sr.id, sr.pipeline_run_id, sr.step_ref, sr.status, COALESCE(sr.job_run_id::text, ''),
 		       COALESCE(rs.state, ''), COALESCE(rs.attempt, 0),
 		       (SELECT count(*) FROM runs j WHERE j.project_id = $1 AND j.pipeline_step_run_id = sr.id AND j.kind <> 'pipeline'),
-		       COALESCE(a.status, ''), COALESCE(sr.output::text, ''), COALESCE(sr.error, '')
+		       COALESCE(a.state, ''), COALESCE(sr.output::text, ''), COALESCE(sr.error, '')
 		FROM pipeline_step_runs sr
 		JOIN pipeline_runs wr ON wr.id = sr.pipeline_run_id
 		LEFT JOIN runs rs ON rs.id = sr.job_run_id
-		LEFT JOIN pipeline_step_approvals a ON a.pipeline_step_run_id = sr.id
+		LEFT JOIN approvals a ON a.project_id = $1 AND a.run_id = wr.id AND a.pipeline_step_run_id = sr.id
 		WHERE wr.project_id = $1`, s.projectID)
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline step runs: %w", err)
@@ -622,7 +633,7 @@ func wrongSteps(p PipelineRunState) string {
 	}
 	st, ok := p.Steps[StepApprove]
 	switch {
-	case ok && (st.Status != domain.StepCompleted || st.Approval != string(domain.ApprovalStatusApproved)):
+	case ok && (st.Status != domain.StepCompleted || st.Approval != approvals.StateApproved):
 		wrong = append(wrong, fmt.Sprintf("%s=%s approval=%s", StepApprove, st.Status, st.Approval))
 	case !ok && p.ExpectsApproval:
 		wrong = append(wrong, StepApprove+" has no step run, but the pipeline has an approval step")

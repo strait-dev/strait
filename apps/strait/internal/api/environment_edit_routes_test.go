@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/access"
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -120,10 +122,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Pipelin
 		return ids, nil
 	}
 
-	f.engine.approveStepFn = func(_ context.Context, id, _, _ string) error {
-		f.record("approve " + id)
-		return nil
-	}
+	f.srv.approvals = recordedApprovals{record: f.record}
 	f.engine.skipStepFn = func(_ context.Context, id, _, _ string) error {
 		f.record("skip " + id)
 		return nil
@@ -133,6 +132,23 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Pipelin
 		return nil
 	}
 	return f
+}
+
+// recordedApprovals notes the run whose step is approved. Each run has one approval,
+// with the id of the run.
+type recordedApprovals struct {
+	ApprovalService
+
+	record func(string)
+}
+
+func (recordedApprovals) OfStep(_ context.Context, _ store.TenantScope, runID, _ string) (string, error) {
+	return runID, nil
+}
+
+func (r recordedApprovals) Decide(_ context.Context, _ store.TenantScope, _ access.Actor, answer approvals.Answer) (*approvals.Decided, error) {
+	r.record("approve " + answer.ApprovalID)
+	return &approvals.Decided{}, nil
 }
 
 func (f *envStartFixture) send(route envEditRoute) *httptest.ResponseRecorder {

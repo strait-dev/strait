@@ -3,10 +3,8 @@ package scheduler
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
 	mathrand "math/rand/v2"
 	"net/http"
 	"time"
@@ -19,7 +17,6 @@ import (
 	"strait/internal/crashpoint"
 	"strait/internal/deadletter"
 	"strait/internal/domain"
-	"strait/internal/fanout"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -72,8 +69,6 @@ type ReaperStore interface {
 	StepRepairStore
 	QueueDepthMonitorStore
 	AutoRotateAPIKeysStore
-	ApprovalReminderStore
-	ApprovalNotifierStore
 }
 
 var _ ReaperStore = (*store.Queries)(nil)
@@ -117,14 +112,6 @@ type PipelineCallback interface {
 	ReconcilePipelineRun(ctx context.Context, pipelineRunID string) error
 }
 
-// ApprovalNotifierStore sends approval lifecycle notifications.
-type ApprovalNotifierStore interface {
-	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
-	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	GetPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error)
-	ListEnabledNotificationChannelsByProjectIDs(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
-}
-
 // AdvisoryLocker attempts to acquire a PostgreSQL advisory lock.
 // Returns true if the lock was acquired (caller should run reaper),
 // false if another instance holds it.
@@ -135,11 +122,6 @@ type AdvisoryLocker interface {
 
 type AdvisoryLockRunner interface {
 	RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (bool, error)
-}
-
-// ApprovalReminderStore queries the approvals past their reminder point.
-type ApprovalReminderStore interface {
-	ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.PipelineStepApproval, error)
 }
 
 // stalledActionReconcile is the default handling of a stalled pipeline run.
@@ -168,7 +150,6 @@ type Reaper struct {
 	stalledAction              string
 	dlqAlertCooldown           map[string]time.Time
 	queueAlertCooldown         map[string]time.Time
-	reminderSent               map[string]time.Time
 	auditDLQReclaimBatch       int
 	auditDLQMaxAgeDays         int
 	auditDLQMaxReclaimAttempts int
@@ -218,7 +199,6 @@ func NewReaper(
 		stalledAction:         stalledActionReconcile,
 		dlqAlertCooldown:      make(map[string]time.Time),
 		queueAlertCooldown:    make(map[string]time.Time),
-		reminderSent:          make(map[string]time.Time),
 	}
 }
 
@@ -401,7 +381,6 @@ func (r *Reaper) recoverRuns(ctx context.Context) {
 }
 
 func (r *Reaper) repairPipelines(ctx context.Context) {
-	r.reapApprovalReminders(ctx)
 	r.reapInconsistentEventTriggers(ctx)
 	r.reapStalledPipelines(ctx)
 	r.reapOrphanedStepRuns(ctx)
@@ -462,154 +441,6 @@ func (r *Reaper) deleteAged(ctx context.Context, d agedDelete) {
 	r.recordDeleted(ctx, d.records, count)
 	if count > 0 {
 		slog.Info("deleted rows past retention", "records", d.records, "count", count, "before", before.UTC())
-	}
-}
-
-func (r *Reaper) reapApprovalReminders(ctx context.Context) {
-	// Clean stale entries from reminderSent once the approval has expired.
-	now := time.Now()
-	for id, expiresAt := range r.reminderSent {
-		if now.After(expiresAt) {
-			delete(r.reminderSent, id)
-		}
-	}
-
-	approvals, err := r.store.ListApprovalsPastReminderPoint(ctx)
-	if err != nil {
-		slog.Warn("failed to list approvals past reminder point", "error", err)
-		return
-	}
-	if len(approvals) == 0 {
-		return
-	}
-
-	pipelineRuns, projectIDs := r.approvalReminderRuns(ctx, approvals)
-	channelsByProject := make(map[string][]domain.NotificationChannel)
-	if len(projectIDs) > 0 {
-		bulkChannels, chBulkErr := r.store.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
-		if chBulkErr != nil {
-			slog.Warn("failed to bulk-list notification channels for approval reminders", "error", chBulkErr)
-		} else {
-			maps.Copy(channelsByProject, bulkChannels)
-		}
-	}
-
-	for i := range approvals {
-		approval := &approvals[i]
-		if _, sent := r.reminderSent[approval.ID]; sent {
-			continue
-		}
-		wfRun := pipelineRuns[approval.PipelineRunID]
-		if wfRun == nil {
-			continue
-		}
-		r.sendApprovalReminder(ctx, *approval, wfRun, channelsByProject, now)
-	}
-}
-
-// approvalReminderRuns reads the pipeline runs of the approvals still to be
-// reminded, and the projects of those runs. A run that cannot be read is left
-// out.
-func (r *Reaper) approvalReminderRuns(
-	ctx context.Context,
-	approvals []domain.PipelineStepApproval,
-) (pipelineRuns map[string]*domain.PipelineRun, projectIDs []string) {
-	pipelineRuns = make(map[string]*domain.PipelineRun)
-	projectIDs = make([]string, 0, len(approvals))
-	seenProjectIDs := make(map[string]struct{})
-	for i := range approvals {
-		approval := &approvals[i]
-		if _, sent := r.reminderSent[approval.ID]; sent {
-			continue
-		}
-
-		wfRun, ok := pipelineRuns[approval.PipelineRunID]
-		if !ok {
-			var wfErr error
-			wfRun, wfErr = r.store.GetPipelineRun(ctx, approval.PipelineRunID)
-			if wfErr != nil {
-				slog.Warn("failed to get pipeline run for approval reminder", "pipeline_run_id", approval.PipelineRunID, "error", wfErr)
-				continue
-			}
-			if wfRun == nil {
-				slog.Warn("failed to get pipeline run for approval reminder", "pipeline_run_id", approval.PipelineRunID)
-				continue
-			}
-			pipelineRuns[approval.PipelineRunID] = wfRun
-		}
-
-		if _, seen := seenProjectIDs[wfRun.ProjectID]; !seen {
-			seenProjectIDs[wfRun.ProjectID] = struct{}{}
-			projectIDs = append(projectIDs, wfRun.ProjectID)
-		}
-	}
-	return pipelineRuns, projectIDs
-}
-
-// approvalReminderPayload is the body of one approval reminder.
-func approvalReminderPayload(approval domain.PipelineStepApproval, wfRun *domain.PipelineRun) (json.RawMessage, error) {
-	var timeRemainingSecs float64
-	if approval.ExpiresAt != nil {
-		timeRemainingSecs = time.Until(*approval.ExpiresAt).Seconds()
-	}
-	return json.Marshal(struct {
-		ApprovalID        string  `json:"approval_id"`
-		PipelineRunID     string  `json:"pipeline_run_id"`
-		PipelineID        string  `json:"pipeline_id"`
-		StepRunID         string  `json:"step_run_id"`
-		TimeRemainingSecs float64 `json:"time_remaining_secs"`
-	}{
-		ApprovalID:        approval.ID,
-		PipelineRunID:     approval.PipelineRunID,
-		PipelineID:        wfRun.PipelineID,
-		StepRunID:         approval.PipelineStepRunID,
-		TimeRemainingSecs: timeRemainingSecs,
-	})
-}
-
-// sendApprovalReminder queues one reminder on each channel that receives the
-// run's environment and remembers the approval until it expires.
-func (r *Reaper) sendApprovalReminder(
-	ctx context.Context,
-	approval domain.PipelineStepApproval,
-	wfRun *domain.PipelineRun,
-	channelsByProject map[string][]domain.NotificationChannel,
-	now time.Time,
-) {
-	channels, ok := channelsByProject[wfRun.ProjectID]
-	if !ok {
-		var chErr error
-		channels, chErr = r.store.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
-		if chErr != nil {
-			slog.Warn("failed to list notification channels for approval reminder", "error", chErr)
-			return
-		}
-		channelsByProject[wfRun.ProjectID] = channels
-	}
-
-	payload, marshalErr := approvalReminderPayload(approval, wfRun)
-	if marshalErr != nil {
-		return
-	}
-
-	deliveries := lo.FilterMap(channels, func(ch domain.NotificationChannel, _ int) (domain.NotificationDelivery, bool) {
-		return domain.NotificationDelivery{
-			ChannelID: ch.ID,
-			ProjectID: wfRun.ProjectID,
-			EventType: domain.NotificationEventApprovalReminder,
-			Payload:   payload,
-		}, ch.Receives(wfRun.EnvironmentID)
-	})
-	for i, err := range fanout.Notifications(ctx, r.store, deliveries) {
-		if err != nil {
-			slog.Warn("failed to create approval reminder delivery", "channel_id", deliveries[i].ChannelID, "error", err)
-		}
-	}
-
-	if approval.ExpiresAt != nil {
-		r.reminderSent[approval.ID] = *approval.ExpiresAt
-	} else {
-		r.reminderSent[approval.ID] = now.Add(time.Hour)
 	}
 }
 

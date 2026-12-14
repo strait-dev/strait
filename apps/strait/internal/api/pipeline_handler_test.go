@@ -23,7 +23,6 @@ import (
 type mockPipelineTrigger struct {
 	triggerPipelineFn   func(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride) (*domain.PipelineRun, error)
 	retryPipelineRunFn  func(ctx context.Context, originalRunID string) (*domain.PipelineRun, error)
-	approveStepFn       func(ctx context.Context, pipelineRunID, stepRef, approver string) error
 	skipStepFn          func(ctx context.Context, pipelineRunID, stepRef, reason string) error
 	forceCompleteStepFn func(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error
 	resumePipelineFn    func(ctx context.Context, pipelineRunID string) error
@@ -48,13 +47,6 @@ func (m *mockPipelineTrigger) TriggerPipeline(ctx context.Context, pipelineID, p
 		return m.triggerPipelineFn(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides)
 	}
 	return nil, nil
-}
-
-func (m *mockPipelineTrigger) ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error {
-	if m.approveStepFn != nil {
-		return m.approveStepFn(ctx, pipelineRunID, stepRef, approver)
-	}
-	return nil
 }
 
 func (m *mockPipelineTrigger) SkipStep(ctx context.Context, pipelineRunID, stepRef, reason, _ string) error {
@@ -1401,106 +1393,6 @@ func TestHandleCancelPipelineRun(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest,
 
 			w.Code)
-	})
-}
-
-func TestHandleApprovePipelineStep_PIPE129(t *testing.T) {
-	t.Parallel()
-	t.Run("success publishes pipeline hook on status transition", func(t *testing.T) {
-		t.Parallel()
-		approved := false
-		getPipelineRunCalls := 0
-
-		cb := &mockPipelineTrigger{
-			approveStepFn: func(_ context.Context, pipelineRunID, stepRef, approver string) error {
-				require.False(t, pipelineRunID !=
-					"wr-1" ||
-					stepRef !=
-						"review" ||
-					approver != "user:alice",
-				)
-
-				approved = true
-				return nil
-			},
-		}
-
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				getPipelineRunCalls++
-				if getPipelineRunCalls == 1 {
-					return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusPaused}, nil
-				}
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusRunning}, nil
-			},
-			GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
-				require.False(t, pipelineRunID !=
-					"wr-1" ||
-					stepRef !=
-						"review",
-				)
-
-				return &domain.PipelineStepRun{ID: "sr-1", PipelineRunID: pipelineRunID, StepRef: stepRef, Status: domain.StepCompleted}, nil
-			},
-			GetPipelineStepApprovalByStepRunIDFunc: func(_ context.Context, stepRunID string) (*domain.PipelineStepApproval, error) {
-				require.Equal(t, "sr-1", stepRunID)
-
-				return &domain.PipelineStepApproval{ID: "ap-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: "approved", ApprovedBy: "user:alice"}, nil
-			},
-		}
-
-		pub := &mockPublisher{}
-
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, pub, cb, nil)
-		w := httptest.NewRecorder()
-		req := authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/approve", `{"approver":"alice"}`)
-		req.Header.Set("X-Actor-Id", "user:alice")
-		srv.ServeHTTP(w, req)
-		require.Equal(t, http.StatusOK,
-			w.Code)
-		require.True(
-			t, approved)
-	})
-
-	t.Run("success with same project context", func(t *testing.T) {
-		t.Parallel()
-		approved := false
-
-		cb := &mockPipelineTrigger{
-			approveStepFn: func(_ context.Context, pipelineRunID, stepRef, approver string) error {
-				require.False(t, pipelineRunID !=
-					"wr-1" ||
-					stepRef !=
-						"review" ||
-					approver != "user:alice",
-				)
-
-				approved = true
-				return nil
-			},
-		}
-
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ID: id, PipelineID: "wf-1", ProjectID: "proj-1", Status: domain.WfStatusRunning}, nil
-			},
-			GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
-				return &domain.PipelineStepRun{ID: "sr-1", PipelineRunID: pipelineRunID, StepRef: stepRef, Status: domain.StepCompleted}, nil
-			},
-			GetPipelineStepApprovalByStepRunIDFunc: func(_ context.Context, _ string) (*domain.PipelineStepApproval, error) {
-				return &domain.PipelineStepApproval{ID: "ap-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: "approved", ApprovedBy: "user:alice"}, nil
-			},
-		}
-
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		req := authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/approve", `{"approver":"alice"}`, "proj-1")
-		req.Header.Set("X-Actor-Id", "user:alice")
-		srv.ServeHTTP(w, req)
-		require.Equal(t, http.StatusOK,
-			w.Code)
-		require.True(
-			t, approved)
 	})
 }
 
@@ -3050,94 +2942,6 @@ func TestHandleRetryFromStep_ErrorPaths(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/a/replay-subtree", ""))
 		require.Equal(t, http.StatusServiceUnavailable, w.Code)
-	})
-}
-
-func TestHandleApprovePipelineStep_ErrorPaths(t *testing.T) {
-	t.Parallel()
-
-	t.Run("callback_unavailable", func(t *testing.T) {
-		t.Parallel()
-		srv := newPipelineTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
-		w := httptest.NewRecorder()
-		req := authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/approve", `{"approver":"alice"}`)
-		req.Header.Set("X-Actor-Id", "user:alice")
-		srv.ServeHTTP(w, req)
-		require.Equal(t, http.StatusServiceUnavailable,
-
-			w.Code)
-	})
-
-	t.Run("callback_error", func(t *testing.T) {
-		t.Parallel()
-		cb := &mockPipelineTrigger{
-			approveStepFn: func(_ context.Context, _, _, _ string) error {
-				return &pipelines.StepRefusedError{Reason: "approval rejected"}
-			},
-		}
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusPaused}, nil
-			},
-		}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		req := authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/approve", `{"approver":"alice"}`)
-		req.Header.Set("X-Actor-Id", "user:alice")
-		srv.ServeHTTP(w, req)
-		require.Equal(t, http.StatusBadRequest,
-
-			w.Code)
-	})
-
-	t.Run("cross_project_returns_not_found_without_callback", func(t *testing.T) {
-		t.Parallel()
-		callbackCalled := false
-		cb := &mockPipelineTrigger{
-			approveStepFn: func(_ context.Context, _, _, _ string) error {
-				callbackCalled = true
-				return nil
-			},
-		}
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ID: id, PipelineID: "wf-1", ProjectID: "proj-other", Status: domain.WfStatusRunning}, nil
-			},
-		}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		req := authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/approve", `{"approver":"alice"}`, "proj-1")
-		req.Header.Set("X-Actor-Id", "user:alice")
-		srv.ServeHTTP(w, req)
-		require.Equal(t, http.StatusNotFound,
-			w.
-				Code)
-		require.False(t, callbackCalled)
-	})
-
-	t.Run("pipeline_run_not_found_returns_not_found_without_callback", func(t *testing.T) {
-		t.Parallel()
-		callbackCalled := false
-		cb := &mockPipelineTrigger{
-			approveStepFn: func(_ context.Context, _, _, _ string) error {
-				callbackCalled = true
-				return nil
-			},
-		}
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
-				return nil, store.ErrPipelineRunNotFound
-			},
-		}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		req := authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/approve", `{"approver":"alice"}`, "proj-1")
-		req.Header.Set("X-Actor-Id", "user:alice")
-		srv.ServeHTTP(w, req)
-		require.Equal(t, http.StatusNotFound,
-			w.
-				Code)
-		require.False(t, callbackCalled)
 	})
 }
 

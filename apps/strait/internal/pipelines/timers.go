@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -30,16 +29,13 @@ const (
 
 	// pipelineTimedOut is the error of a pipeline run whose deadline passed.
 	pipelineTimedOut = "pipeline timed out"
-
-	costGateApprovalPrefix = "costgate:"
-	costGateTimeoutActor   = "system:cost-gate-timeout"
 )
 
 // timerKinds are the kinds apply knows. A timer that is of neither these nor the
 // kinds of an owner stays in the table and is reported: a process of an older version must not drop the timers of
 // a newer one.
 var timerKinds = []store.TimerKind{
-	store.TimerSleep, store.TimerEventTimeout, store.TimerApprovalTimeout,
+	store.TimerSleep, store.TimerEventTimeout,
 	store.TimerRunDeadline, store.TimerPipelineTimeout, store.TimerStepAdvance,
 	store.TimerUndo,
 }
@@ -281,7 +277,7 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 		if err := d.apply(ctx, q, taken, &fired); err != nil {
 			return err
 		}
-		bound, err := d.callback.bind(ctx, q, transition{effects: pending})
+		bound, err := d.callback.bind(ctx, q, transition{effects: pending, queries: q})
 		if err != nil {
 			return err
 		}
@@ -347,8 +343,6 @@ func (d *TimerDriver) recordFired(ctx context.Context, taken []store.Timer) {
 type firedTimers struct {
 	sleeps       []domain.EventTrigger
 	timedOutWait []domain.EventTrigger
-	approvals    []domain.PipelineStepApproval
-	autoApprove  []store.Timer
 	runs         []domain.JobRun
 	pipelines    []closedRun
 	stepAdvances []string
@@ -356,16 +350,9 @@ type firedTimers struct {
 }
 
 // apply runs the effects of taken on q, the transaction that deleted them.
-//
-//nolint:cyclop,gocognit,gocyclo,maintidx // Applies the taken timers in the transaction that took them.
 func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store.Timer, fired *firedTimers) error {
 	subjects := make(map[store.TimerKind][]string, len(taken))
-	var costGates []store.Timer
 	for _, timer := range taken {
-		if timer.Kind == store.TimerApprovalTimeout && strings.HasPrefix(timer.SubjectID, costGateApprovalPrefix) {
-			costGates = append(costGates, timer)
-			continue
-		}
 		subjects[timer.Kind] = append(subjects[timer.Kind], timer.SubjectID)
 	}
 	// A fixed order keeps two transactions from taking the same rows crosswise.
@@ -379,16 +366,6 @@ func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store
 	var err error
 	if ids := subjects[store.TimerSleep]; len(ids) > 0 {
 		if fired.sleeps, err = q.FinishSleeps(ctx, ids); err != nil {
-			return err
-		}
-	}
-	for _, timer := range costGates {
-		if err := d.expireCostGate(ctx, q, timer, fired, subjects); err != nil {
-			return err
-		}
-	}
-	if ids := subjects[store.TimerApprovalTimeout]; len(ids) > 0 {
-		if fired.approvals, err = q.TimeOutApprovals(ctx, ids); err != nil {
 			return err
 		}
 	}
@@ -447,22 +424,6 @@ func (d *TimerDriver) timeOutWaits(ctx context.Context, q *store.Queries, ids []
 		run.Status, run.FinishedAt = domain.RunStateTimedOut, &now
 		fired.runs = append(fired.runs, *run)
 	}
-	return nil
-}
-
-// expireCostGate approves a cost gate whose step says to approve on timeout, and
-// otherwise leaves it to time out with the other approvals.
-func (d *TimerDriver) expireCostGate(ctx context.Context, q *store.Queries, timer store.Timer, fired *firedTimers, subjects map[store.TimerKind][]string) error {
-	stepRunID := strings.TrimPrefix(timer.SubjectID, costGateApprovalPrefix)
-	action, err := q.GetCostGateDefaultAction(ctx, stepRunID)
-	if err != nil {
-		return fmt.Errorf("cost gate default action: %w", err)
-	}
-	if action == "approve" {
-		fired.autoApprove = append(fired.autoApprove, timer)
-		return nil
-	}
-	subjects[store.TimerApprovalTimeout] = append(subjects[store.TimerApprovalTimeout], timer.SubjectID)
 	return nil
 }
 
@@ -561,20 +522,12 @@ func (d *TimerDriver) advance(ctx context.Context, q *store.Queries, callback *S
 			ended = append(ended, trigger.PipelineStepRunID)
 		}
 	}
-	for i := range fired.approvals {
-		ended = append(ended, fired.approvals[i].PipelineStepRunID)
-	}
 	if err := callback.advanceEndedSteps(ctx, ended); err != nil {
 		return fmt.Errorf("advance ended steps: %w", err)
 	}
 	for _, stepRunID := range fired.stepAdvances {
 		if err := retryStepAdvance(ctx, q, callback, stepRunID); err != nil {
 			return fmt.Errorf("advance step again: %w", err)
-		}
-	}
-	for _, timer := range fired.autoApprove {
-		if err := approveCostGate(ctx, callback, strings.TrimPrefix(timer.SubjectID, costGateApprovalPrefix)); err != nil {
-			return fmt.Errorf("auto-approve cost gate on timeout: %w", err)
 		}
 	}
 	for i := range fired.runs {
@@ -595,7 +548,7 @@ func (d *TimerDriver) advance(ctx context.Context, q *store.Queries, callback *S
 	return nil
 }
 
-// report tells the world about the waits and approvals a committed batch ended.
+// report tells the world about the waits a committed batch ended.
 func (d *TimerDriver) report(ctx context.Context, fired *firedTimers) {
 	now := time.Now()
 	for i := range fired.sleeps {
@@ -603,9 +556,6 @@ func (d *TimerDriver) report(ctx context.Context, fired *firedTimers) {
 	}
 	for i := range fired.timedOutWait {
 		d.recordWait(ctx, &fired.timedOutWait[i], now)
-	}
-	for i := range fired.approvals {
-		d.approvalExpired(ctx, &fired.approvals[i], now)
 	}
 }
 
@@ -623,32 +573,4 @@ func (d *TimerDriver) recordWait(ctx context.Context, trigger *domain.EventTrigg
 		attrs = append(attrs, attribute.String("trigger_type", trigger.TriggerType))
 	}
 	d.callback.metrics.EventTriggerWaitDuration.Record(ctx, waited.Seconds(), metric.WithAttributes(attrs...))
-}
-
-func (d *TimerDriver) approvalExpired(ctx context.Context, approval *domain.PipelineStepApproval, now time.Time) {
-	run, err := d.queries.GetPipelineRun(ctx, approval.PipelineRunID)
-	if err != nil {
-		d.logger.Warn("failed to get pipeline run for approval notification", "pipeline_run_id", approval.PipelineRunID, "error", err)
-	} else {
-		d.callback.engine.enqueueApprovalNotification(ctx, run, domain.NotificationEventApprovalExpired, map[string]any{
-			keyApprovalID:    approval.ID,
-			keyPipelineRunID: approval.PipelineRunID,
-			keyPipelineID:    run.PipelineID,
-			keyStepRunID:     approval.PipelineStepRunID,
-			"expired_at":     now,
-		})
-	}
-}
-
-// approveCostGate does nothing for a gate somebody already decided.
-func approveCostGate(ctx context.Context, callback *StepCallback, stepRunID string) error {
-	approval, err := callback.store.GetPipelineStepApprovalByStepRunID(ctx, stepRunID)
-	if err != nil || approval == nil || approval.Status != domain.ApprovalStatusPending {
-		return err
-	}
-	stepRun, err := callback.store.GetPipelineStepRun(ctx, stepRunID)
-	if err != nil || stepRun == nil || stepRun.Status.IsTerminal() {
-		return err
-	}
-	return callback.ApproveStep(ctx, stepRun.PipelineRunID, stepRun.StepRef, costGateTimeoutActor)
 }

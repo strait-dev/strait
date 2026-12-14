@@ -61,7 +61,7 @@ func TestAllOrNothing(t *testing.T) {
 			elapse(t, a.ID, time.Hour)
 			require.ErrorIs(t, w.fire(t.Context(), a.ID), errBroken)
 			unchanged()
-			assert.Equal(t, 1, scan[int](t, `SELECT count(*) FROM timers WHERE subject_id = $1`, a.ID), "the timer is still there")
+			assert.Equal(t, 2, scan[int](t, `SELECT count(*) FROM timers WHERE subject_id = $1`, a.ID), "the timers of the reminder and the expiry are still there")
 
 			w.s, w.runs = healthy, runs
 			require.NoError(t, w.fire(t.Context(), a.ID))

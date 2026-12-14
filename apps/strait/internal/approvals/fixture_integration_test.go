@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -287,11 +288,21 @@ func (w *world) step(t *testing.T, change func(*approvals.StepRequest)) *approva
 		change(&r)
 	}
 	var a *approvals.Approval
-	require.NoError(t, w.runs.InTx(w.ctx(t), func(ctx context.Context, tx approvals.Tx) (err error) {
-		a, err = w.s.RequestStep(ctx, tx.Queries(), w.scope, r)
-		return err
+	require.NoError(t, w.runs.InTx(w.ctx(t), func(ctx context.Context, tx approvals.Tx) error {
+		asked, entry, err := w.s.RequestStep(ctx, tx.Queries(), w.scope, r)
+		a = asked
+		return appended(ctx, tx, err, entry)
 	}))
 	return a
+}
+
+// appended appends Record entries last in the transaction, as the owner of the runs does.
+func appended(ctx context.Context, tx approvals.Tx, err error, entries ...*domain.AuditEvent) error {
+	entries = slices.DeleteFunc(entries, func(e *domain.AuditEvent) bool { return e == nil })
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	return tx.Queries().AppendAuditEvents(ctx, entries...)
 }
 
 // inbox is what waits for the person's answer.
@@ -342,7 +353,8 @@ func (w *world) endRun(ctx context.Context, runID string) error {
 		if _, err := owned.Exec(ctx, `UPDATE approval_test_runs SET ended = true WHERE id = $1`, runID); err != nil {
 			return err
 		}
-		return w.s.CancelRuns(ctx, tx.Queries(), w.scope, []string{runID})
+		entries, err := w.s.CancelRuns(ctx, tx.Queries(), w.scope, []string{runID})
+		return appended(ctx, tx, err, entries...)
 	})
 }
 

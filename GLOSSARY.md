@@ -121,12 +121,11 @@ _In code today_: `undo_state` on the pipeline run and `internal/pipelines/undo.g
 still a `domain.CompensationRun`, and the API fields and routes still say compensation.
 
 **Approval**:
-A person's yes or no on one pipeline step that waits for it. The step stays open until an
-approver answers or the approval expires.
+A person's yes or no on one pipeline step or held action that waits for it. The run waits until
+an approver answers, the approval expires, or the run ends.
 _Avoid_: Review, sign-off
-_In code today_: `domain.PipelineStepApproval`, table `pipeline_step_approvals`, answered
-through `POST /v1/pipeline-runs/{id}/steps/{ref}/approve`. The approvals of `internal/approvals`
-(table `approvals`, `/v1/approvals`) replace it: they also cover held actions.
+_In code today_: `internal/approvals`, table `approvals`, answered through
+`POST /v1/approvals/{id}/decide` or, for a step, `POST /v1/pipeline-runs/{id}/steps/{ref}/approve`.
 
 **Approval route**:
 Who decides the approvals of one tool, one risk tier or one tag, and how long they have.
@@ -136,7 +135,7 @@ _In code today_: `approvals.Route`, table `approval_routes`, `/v1/approval-route
 **Approver**:
 A person allowed to answer an approval, named on the step.
 _Avoid_: Reviewer, signer
-_In code today_: the step's `approval_approvers` list; the actor comes from `X-Actor-Id`.
+_In code today_: the `approvers` of the approval, from the step's `approval_approvers` or from a route.
 
 **Audit event**:
 One entry in the Record: who did what to which thing, and when.

@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 	"unicode/utf8"
 
 	"go.opentelemetry.io/otel"
 	otelmetric "go.opentelemetry.io/otel/metric"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
 )
@@ -313,15 +313,6 @@ func appendJSONKey(dst []byte, key string) []byte {
 	return dst
 }
 
-func (s *StepCallback) ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error {
-	if approver == "" {
-		return refuseStep("approver is required")
-	}
-	return s.inRunTransition(ctx, pipelineRunID, func(ctx context.Context, s *StepCallback) error {
-		return s.approveStep(ctx, pipelineRunID, stepRef, approver)
-	})
-}
-
 // inRunTransition is inTransition holding the pipeline run's lock.
 func (s *StepCallback) inRunTransition(ctx context.Context, pipelineRunID string, fn func(context.Context, *StepCallback) error) error {
 	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
@@ -332,91 +323,6 @@ func (s *StepCallback) inRunTransition(ctx context.Context, pipelineRunID string
 	})
 }
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // Decides an approval and writes the fenced step move; the checks stay with the write.
-func (s *StepCallback) approveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error {
-	wc, wcErr := s.loadWfCtx(ctx, pipelineRunID)
-	if wcErr != nil {
-		return fmt.Errorf("load pipeline context: %w", wcErr)
-	}
-	scope, err := wc.scope()
-	if err != nil {
-		return err
-	}
-	stepRun, err := s.store.GetStepRunByPipelineRunAndRefScoped(ctx, scope, pipelineRunID, stepRef)
-	if errors.Is(err, storepkg.ErrPipelineStepRunNotFound) || (err == nil && stepRun == nil) {
-		return refuseStep("step run not found for %s", stepRef)
-	}
-	if err != nil {
-		return fmt.Errorf("get step run: %w", err)
-	}
-	if stepRun.Status.IsTerminal() {
-		return refuseStep("step %s is already in terminal state", stepRef)
-	}
-
-	approval, err := s.store.GetPipelineStepApprovalByStepRunIDScoped(ctx, scope, stepRun.ID)
-	if err != nil {
-		return fmt.Errorf("get pipeline step approval: %w", err)
-	}
-	if approval == nil {
-		return refuseStep("approval not found for step %s", stepRef)
-	}
-	if approval.Status != domain.ApprovalStatusPending {
-		return refuseStep("approval for step %s is already %s", stepRef, approval.Status)
-	}
-
-	// Empty approvers list means any authenticated user can approve (e.g. cost gates).
-	if len(approval.Approvers) > 0 && !slices.Contains(approval.Approvers, approver) {
-		return refuseStep("approver %s is not allowed for step %s", approver, stepRef)
-	}
-
-	now := time.Now()
-	if err := s.store.UpdatePipelineStepApproval(ctx, approval.ID, domain.ApprovalStatusApproved, approver, &now, ""); err != nil {
-		return fmt.Errorf("update approval: %w", stepMovedError(stepRef, err))
-	}
-	// The step moves from the status this call read. A skip, a timeout, or a
-	// second approval that moved it first makes this a conflict, not an
-	// overwrite, so the step's dependents are started once.
-	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepCompleted, map[string]any{fieldFinishedAt: now}); err != nil {
-		return fmt.Errorf("complete approval step run: %w", stepMovedError(stepRef, err))
-	}
-	previous, startedAt := stepRun.Status, stepRun.StartedAt
-	s.after(ctx, func(ctx context.Context) {
-		recordPipelineStepTransition(ctx, string(previous), string(domain.StepCompleted))
-		recordPipelineDurableWait(ctx, startedAt, now)
-	})
-
-	// Sync parallel event trigger (if exists), non-fatal.
-	trigger, getErr := s.store.GetEventTriggerByStepRunIDScoped(ctx, scope, stepRun.ID)
-	triggerWaiting := getErr == nil && trigger != nil && trigger.Status == domain.EventTriggerStatusWaiting
-	if triggerWaiting {
-		if syncErr := s.store.UpdateEventTriggerStatus(ctx, trigger.ID, domain.EventTriggerStatusReceived, nil, &now, ""); syncErr != nil {
-			s.logger.Warn("failed to sync event trigger for approval (non-fatal)", "step_run_id", stepRun.ID, "error", syncErr)
-		}
-	}
-
-	stepRun.Status = domain.StepCompleted
-	s.recordStepDuration(ctx, wc, *stepRun, now)
-
-	if err := s.recordApproval(ctx, wc.run, stepRun, approval, approver, "pipeline.step.approved", "approved", ""); err != nil {
-		return err
-	}
-
-	s.notifyApprovalDecided(ctx, wc.run, map[string]any{
-		keyApprovalID:    approval.ID,
-		keyDecision:      "approved",
-		keyPipelineRunID: wc.run.ID,
-		keyPipelineID:    wc.run.PipelineID,
-		keyStepRef:       stepRun.StepRef,
-		"approved_by":    approver,
-		"approved_at":    now,
-	})
-
-	if err := s.finishSteps(ctx, []finishedStep{{wc: wc, step: *stepRun, from: stepRun.Status}}); err != nil {
-		return fmt.Errorf("advance after approval for step %s: %w", stepRef, err)
-	}
-	return nil
-}
-
 func (s *StepCallback) recordStepDuration(ctx context.Context, wc *wfCtx, step domain.PipelineStepRun, finishedAt time.Time) {
 	kind := pipelineStepKind(wc, &step)
 	s.after(ctx, func(ctx context.Context) {
@@ -424,24 +330,13 @@ func (s *StepCallback) recordStepDuration(ctx context.Context, wc *wfCtx, step d
 	})
 }
 
-func (s *StepCallback) notifyApprovalDecided(ctx context.Context, wfRun *domain.PipelineRun, payload map[string]any) {
-	if s.engine == nil {
-		return
-	}
-	engine := s.engine.outside()
-	s.after(ctx, func(ctx context.Context) {
-		engine.enqueueApprovalNotification(ctx, wfRun, domain.NotificationEventApprovalCompleted, payload)
-	})
-}
-
-func (s *StepCallback) SkipStep(ctx context.Context, pipelineRunID, stepRef, reason, actor string) error {
+func (s *StepCallback) SkipStep(ctx context.Context, pipelineRunID, stepRef, reason, _ string) error {
 	return s.inRunTransition(ctx, pipelineRunID, func(ctx context.Context, s *StepCallback) error {
-		return s.skipStep(ctx, pipelineRunID, stepRef, reason, actor)
+		return s.skipStep(ctx, pipelineRunID, stepRef, reason)
 	})
 }
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // Writes a fenced step move and advances the run in one transition.
-func (s *StepCallback) skipStep(ctx context.Context, pipelineRunID, stepRef, reason, actor string) error {
+func (s *StepCallback) skipStep(ctx context.Context, pipelineRunID, stepRef, reason string) error {
 	wc, wcErr := s.loadWfCtx(ctx, pipelineRunID)
 	if wcErr != nil {
 		return fmt.Errorf("load pipeline context: %w", wcErr)
@@ -463,33 +358,8 @@ func (s *StepCallback) skipStep(ctx context.Context, pipelineRunID, stepRef, rea
 
 	now := time.Now()
 
-	// Reject any pending approval before marking the step as skipped: if the
-	// rejection fails the step stays as it was and the caller can retry.
-	approval, aprErr := s.store.GetPipelineStepApprovalByStepRunIDScoped(ctx, scope, stepRun.ID)
-	if aprErr != nil {
-		return fmt.Errorf("get pipeline step approval: %w", aprErr)
-	}
-	if approval != nil && approval.Status == domain.ApprovalStatusPending {
-		rejectedBy := actor
-		if rejectedBy == "" {
-			rejectedBy = "skip"
-		}
-		if updErr := s.store.UpdatePipelineStepApproval(ctx, approval.ID, domain.ApprovalStatusRejected, rejectedBy, &now, reason); updErr != nil {
-			return fmt.Errorf("reject approval on skip: %w", stepMovedError(stepRef, updErr))
-		}
-		if err := s.recordApproval(ctx, wc.run, stepRun, approval, actor, "pipeline.step.rejected", "rejected", reason); err != nil {
-			return err
-		}
-		s.notifyApprovalDecided(ctx, wc.run, map[string]any{
-			keyApprovalID:    approval.ID,
-			keyDecision:      "rejected",
-			keyPipelineRunID: wc.run.ID,
-			keyPipelineID:    wc.run.PipelineID,
-			keyStepRef:       stepRun.StepRef,
-			"rejected_by":    rejectedBy,
-			"rejected_at":    now,
-			"reason":         reason,
-		})
+	if err := s.cancelStepApproval(ctx, wc.run, stepRun, approvals.ReasonStepSkipped); err != nil {
+		return err
 	}
 
 	fields := map[string]any{fieldFinishedAt: now}
@@ -539,6 +409,9 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, pipelineRunID, ste
 	}
 
 	now := time.Now()
+	if err := s.cancelStepApproval(ctx, wc.run, stepRun, approvals.ReasonStepCompleted); err != nil {
+		return err
+	}
 	fields := map[string]any{fieldFinishedAt: now}
 	if len(result) > 0 {
 		fields["output"] = result

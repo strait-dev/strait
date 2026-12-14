@@ -157,7 +157,6 @@ const (
 	AuditActionPipelineRunCompensated     = "pipeline_run.compensated"
 
 	// Pipeline steps.
-	AuditActionPipelineStepApproved       = "pipeline_step.approved"
 	AuditActionPipelineStepSkipped        = "pipeline_step.skipped"
 	AuditActionPipelineStepForceCompleted = "pipeline_step.force_completed"
 	AuditActionPipelineStepRetried        = "pipeline_step.retried"
@@ -355,7 +354,6 @@ var allAuditActions = map[string]struct{}{
 	AuditActionPipelineRunBulkCancelled:        {},
 	AuditActionPipelineRunBulkReplayed:         {},
 	AuditActionPipelineRunCompensated:          {},
-	AuditActionPipelineStepApproved:            {},
 	AuditActionPipelineStepSkipped:             {},
 	AuditActionPipelineStepForceCompleted:      {},
 	AuditActionPipelineStepRetried:             {},

@@ -35,12 +35,12 @@ func TestWaitTimeoutMovesAreInTheStepTable(t *testing.T) {
 		s := newTimerStack(t)
 		run := s.run(t, domain.PipelineStep{
 			StepRef: "ok", StepType: domain.PipelineStepTypeApproval,
-			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{"user:reviewer"},
+			ApprovalTimeoutSecs: 600, ApprovalApprovers: []string{reviewer},
 		})
 		before := s.step(t, run.ID, "ok").Status
 		require.Equal(t, domain.StepWaiting, before)
 
-		require.Positive(t, s.fire(t, store.TimerApprovalTimeout))
+		s.expireApproval(t, run.ID)
 
 		after := s.step(t, run.ID, "ok").Status
 		assert.Equal(t, domain.StepFailed, after)

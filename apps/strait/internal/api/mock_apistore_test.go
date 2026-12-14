@@ -64,9 +64,6 @@ var _ APIStore = &APIStoreMock{}
 //			BulkReplayDeadLetterRunsFunc: func(ctx context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error) {
 //				panic("mock out the BulkReplayDeadLetterRuns method")
 //			},
-//			CancelEventTriggersByPipelineRunScopedFunc: func(ctx context.Context, scope store.TenantScope, pipelineRunID string) (int64, error) {
-//				panic("mock out the CancelEventTriggersByPipelineRunScoped method")
-//			},
 //			CleanupExpiredDeviceCodesFunc: func(ctx context.Context) (int64, error) {
 //				panic("mock out the CleanupExpiredDeviceCodes method")
 //			},
@@ -487,9 +484,6 @@ var _ APIStore = &APIStoreMock{}
 //			GetPipelineRunFunc: func(ctx context.Context, id string) (*domain.PipelineRun, error) {
 //				panic("mock out the GetPipelineRun method")
 //			},
-//			GetPipelineStepApprovalByStepRunIDFunc: func(ctx context.Context, stepRunID string) (*domain.PipelineStepApproval, error) {
-//				panic("mock out the GetPipelineStepApprovalByStepRunID method")
-//			},
 //			GetPipelineVersionByVersionIDFunc: func(ctx context.Context, pipelineID string, versionID string) (*domain.PipelineVersion, error) {
 //				panic("mock out the GetPipelineVersionByVersionID method")
 //			},
@@ -889,9 +883,6 @@ var _ APIStore = &APIStoreMock{}
 //			SavePipelineDraftFunc: func(ctx context.Context, scope store.ProjectScope, draft *domain.PipelineDraft) error {
 //				panic("mock out the SavePipelineDraft method")
 //			},
-//			UpdatePipelineStepApprovalFunc: func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error {
-//				panic("mock out the UpdatePipelineStepApproval method")
-//			},
 //			UpsertDebouncePendingFunc: func(ctx context.Context, d *domain.DebouncePending) error {
 //				panic("mock out the UpsertDebouncePending method")
 //			},
@@ -972,8 +963,6 @@ type APIStoreMock struct {
 	// CancelChildRunsByParentIDsFunc mocks the CancelChildRunsByParentIDs method.
 
 	// CancelEventTriggersByPipelineRunFunc mocks the CancelEventTriggersByPipelineRun method.
-	CancelEventTriggersByPipelineRunScopedFunc func(ctx context.Context, scope store.TenantScope, pipelineRunID string) (int64, error)
-
 	// CancelJobRunsByPipelineRunFunc mocks the CancelJobRunsByPipelineRun method.
 
 	// CancelNonTerminalStepRunsFunc mocks the CancelNonTerminalStepRuns method.
@@ -1398,9 +1387,6 @@ type APIStoreMock struct {
 	// GetPipelineRunFunc mocks the GetPipelineRun method.
 	GetPipelineRunFunc func(ctx context.Context, id string) (*domain.PipelineRun, error)
 
-	// GetPipelineStepApprovalByStepRunIDFunc mocks the GetPipelineStepApprovalByStepRunID method.
-	GetPipelineStepApprovalByStepRunIDFunc func(ctx context.Context, stepRunID string) (*domain.PipelineStepApproval, error)
-
 	// GetPipelineVersionByVersionIDFunc mocks the GetPipelineVersionByVersionID method.
 	GetPipelineVersionByVersionIDFunc func(ctx context.Context, pipelineID string, versionID string) (*domain.PipelineVersion, error)
 
@@ -1804,9 +1790,6 @@ type APIStoreMock struct {
 
 	// UpdatePipelineRunStatusFunc mocks the UpdatePipelineRunStatus method.
 
-	// UpdatePipelineStepApprovalFunc mocks the UpdatePipelineStepApproval method.
-	UpdatePipelineStepApprovalFunc func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
-
 	// UpsertDebouncePendingFunc mocks the UpsertDebouncePending method.
 	UpsertDebouncePendingFunc func(ctx context.Context, d *domain.DebouncePending) error
 
@@ -1843,7 +1826,7 @@ type APIStoreMock struct {
 
 	CancelJobRunsByPipelineRunScopedFunc func(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 
-	CancelNonTerminalStepRunsScopedFunc func(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
+	CancelNonTerminalStepRunsScopedFunc func(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (store.CanceledSteps, error)
 
 	UpdateStepRunStatusScopedFunc func(ctx context.Context, scope store.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
 
@@ -1994,15 +1977,6 @@ type APIStoreMock struct {
 			ProjectID string
 			// Limit is the limit argument value.
 			Limit int
-		}
-		// CancelEventTriggersByPipelineRunScoped holds details about calls to the CancelEventTriggersByPipelineRunScoped method.
-		CancelEventTriggersByPipelineRunScoped []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// PipelineRunID is the pipelineRunID argument value.
-			PipelineRunID string
 		}
 		// CleanupExpiredDeviceCodes holds details about calls to the CleanupExpiredDeviceCodes method.
 		CleanupExpiredDeviceCodes []struct {
@@ -3195,13 +3169,6 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// ID is the id argument value.
 			ID string
-		}
-		// GetPipelineStepApprovalByStepRunID holds details about calls to the GetPipelineStepApprovalByStepRunID method.
-		GetPipelineStepApprovalByStepRunID []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// StepRunID is the stepRunID argument value.
-			StepRunID string
 		}
 		// GetPipelineVersionByVersionID holds details about calls to the GetPipelineVersionByVersionID method.
 		GetPipelineVersionByVersionID []struct {
@@ -4604,21 +4571,6 @@ type APIStoreMock struct {
 			// Draft is the draft argument value.
 			Draft *domain.PipelineDraft
 		}
-		// UpdatePipelineStepApproval holds details about calls to the UpdatePipelineStepApproval method.
-		UpdatePipelineStepApproval []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// ID is the id argument value.
-			ID string
-			// Status is the status argument value.
-			Status string
-			// ApprovedBy is the approvedBy argument value.
-			ApprovedBy string
-			// ApprovedAt is the approvedAt argument value.
-			ApprovedAt *time.Time
-			// ErrMsg is the errMsg argument value.
-			ErrMsg string
-		}
 		// UpsertDebouncePending holds details about calls to the UpsertDebouncePending method.
 		UpsertDebouncePending []struct {
 			// Ctx is the ctx argument value.
@@ -4788,7 +4740,6 @@ type APIStoreMock struct {
 	lockBatchUpdateJobsEnabled                      sync.RWMutex
 	lockBulkCancelRunsScoped                        sync.RWMutex
 	lockBulkReplayDeadLetterRuns                    sync.RWMutex
-	lockCancelEventTriggersByPipelineRunScoped      sync.RWMutex
 	lockCleanupExpiredDeviceCodes                   sync.RWMutex
 	lockCompleteCanaryDeployment                    sync.RWMutex
 	lockCompleteIdempotencyKey                      sync.RWMutex
@@ -4929,7 +4880,6 @@ type APIStoreMock struct {
 	lockGetPipelineDraft                            sync.RWMutex
 	lockGetPipelinePolicyByProject                  sync.RWMutex
 	lockGetPipelineRun                              sync.RWMutex
-	lockGetPipelineStepApprovalByStepRunID          sync.RWMutex
 	lockGetPipelineVersionByVersionID               sync.RWMutex
 	lockHasOrgMembershipRecord                      sync.RWMutex
 	lockInsertBatchBufferItem                       sync.RWMutex
@@ -5063,7 +5013,6 @@ type APIStoreMock struct {
 	lockPublishPipeline                             sync.RWMutex
 	lockPublishPipelineDraft                        sync.RWMutex
 	lockSavePipelineDraft                           sync.RWMutex
-	lockUpdatePipelineStepApproval                  sync.RWMutex
 	lockUpsertDebouncePending                       sync.RWMutex
 	lockUpsertJobMemory                             sync.RWMutex
 	lockUpsertJobMemoryWithQuota                    sync.RWMutex
@@ -5674,50 +5623,6 @@ func (mock *APIStoreMock) BulkReplayDeadLetterRunsCalls() []struct {
 	mock.lockBulkReplayDeadLetterRuns.RLock()
 	calls = mock.calls.BulkReplayDeadLetterRuns
 	mock.lockBulkReplayDeadLetterRuns.RUnlock()
-	return calls
-}
-
-// CancelEventTriggersByPipelineRunScoped calls CancelEventTriggersByPipelineRunScopedFunc.
-func (mock *APIStoreMock) CancelEventTriggersByPipelineRunScoped(ctx context.Context, scope store.TenantScope, pipelineRunID string) (int64, error) {
-	callInfo := struct {
-		Ctx           context.Context
-		Scope         store.TenantScope
-		PipelineRunID string
-	}{
-		Ctx:           ctx,
-		Scope:         scope,
-		PipelineRunID: pipelineRunID,
-	}
-	mock.lockCancelEventTriggersByPipelineRunScoped.Lock()
-	mock.calls.CancelEventTriggersByPipelineRunScoped = append(mock.calls.CancelEventTriggersByPipelineRunScoped, callInfo)
-	mock.lockCancelEventTriggersByPipelineRunScoped.Unlock()
-	if mock.CancelEventTriggersByPipelineRunScopedFunc == nil {
-		var (
-			nOut   int64
-			errOut error
-		)
-		return nOut, errOut
-	}
-	return mock.CancelEventTriggersByPipelineRunScopedFunc(ctx, scope, pipelineRunID)
-}
-
-// CancelEventTriggersByPipelineRunScopedCalls gets all the calls that were made to CancelEventTriggersByPipelineRunScoped.
-// Check the length with:
-//
-//	len(mockedAPIStore.CancelEventTriggersByPipelineRunScopedCalls())
-func (mock *APIStoreMock) CancelEventTriggersByPipelineRunScopedCalls() []struct {
-	Ctx           context.Context
-	Scope         store.TenantScope
-	PipelineRunID string
-} {
-	var calls []struct {
-		Ctx           context.Context
-		Scope         store.TenantScope
-		PipelineRunID string
-	}
-	mock.lockCancelEventTriggersByPipelineRunScoped.RLock()
-	calls = mock.calls.CancelEventTriggersByPipelineRunScoped
-	mock.lockCancelEventTriggersByPipelineRunScoped.RUnlock()
 	return calls
 }
 
@@ -11695,46 +11600,6 @@ func (mock *APIStoreMock) GetPipelineRunCalls() []struct {
 	mock.lockGetPipelineRun.RLock()
 	calls = mock.calls.GetPipelineRun
 	mock.lockGetPipelineRun.RUnlock()
-	return calls
-}
-
-// GetPipelineStepApprovalByStepRunID calls GetPipelineStepApprovalByStepRunIDFunc.
-func (mock *APIStoreMock) GetPipelineStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.PipelineStepApproval, error) {
-	callInfo := struct {
-		Ctx       context.Context
-		StepRunID string
-	}{
-		Ctx:       ctx,
-		StepRunID: stepRunID,
-	}
-	mock.lockGetPipelineStepApprovalByStepRunID.Lock()
-	mock.calls.GetPipelineStepApprovalByStepRunID = append(mock.calls.GetPipelineStepApprovalByStepRunID, callInfo)
-	mock.lockGetPipelineStepApprovalByStepRunID.Unlock()
-	if mock.GetPipelineStepApprovalByStepRunIDFunc == nil {
-		var (
-			pipelineStepApprovalOut *domain.PipelineStepApproval
-			errOut                  error
-		)
-		return pipelineStepApprovalOut, errOut
-	}
-	return mock.GetPipelineStepApprovalByStepRunIDFunc(ctx, stepRunID)
-}
-
-// GetPipelineStepApprovalByStepRunIDCalls gets all the calls that were made to GetPipelineStepApprovalByStepRunID.
-// Check the length with:
-//
-//	len(mockedAPIStore.GetPipelineStepApprovalByStepRunIDCalls())
-func (mock *APIStoreMock) GetPipelineStepApprovalByStepRunIDCalls() []struct {
-	Ctx       context.Context
-	StepRunID string
-} {
-	var calls []struct {
-		Ctx       context.Context
-		StepRunID string
-	}
-	mock.lockGetPipelineStepApprovalByStepRunID.RLock()
-	calls = mock.calls.GetPipelineStepApprovalByStepRunID
-	mock.lockGetPipelineStepApprovalByStepRunID.RUnlock()
 	return calls
 }
 
@@ -17952,62 +17817,6 @@ func (mock *APIStoreMock) SavePipelineDraftCalls() []struct {
 	mock.lockSavePipelineDraft.RUnlock()
 	return calls
 }
-
-// UpdatePipelineStepApproval calls UpdatePipelineStepApprovalFunc.
-func (mock *APIStoreMock) UpdatePipelineStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error {
-	callInfo := struct {
-		Ctx        context.Context
-		ID         string
-		Status     string
-		ApprovedBy string
-		ApprovedAt *time.Time
-		ErrMsg     string
-	}{
-		Ctx:        ctx,
-		ID:         id,
-		Status:     status,
-		ApprovedBy: approvedBy,
-		ApprovedAt: approvedAt,
-		ErrMsg:     errMsg,
-	}
-	mock.lockUpdatePipelineStepApproval.Lock()
-	mock.calls.UpdatePipelineStepApproval = append(mock.calls.UpdatePipelineStepApproval, callInfo)
-	mock.lockUpdatePipelineStepApproval.Unlock()
-	if mock.UpdatePipelineStepApprovalFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.UpdatePipelineStepApprovalFunc(ctx, id, status, approvedBy, approvedAt, errMsg)
-}
-
-// UpdatePipelineStepApprovalCalls gets all the calls that were made to UpdatePipelineStepApproval.
-// Check the length with:
-//
-//	len(mockedAPIStore.UpdatePipelineStepApprovalCalls())
-func (mock *APIStoreMock) UpdatePipelineStepApprovalCalls() []struct {
-	Ctx        context.Context
-	ID         string
-	Status     string
-	ApprovedBy string
-	ApprovedAt *time.Time
-	ErrMsg     string
-} {
-	var calls []struct {
-		Ctx        context.Context
-		ID         string
-		Status     string
-		ApprovedBy string
-		ApprovedAt *time.Time
-		ErrMsg     string
-	}
-	mock.lockUpdatePipelineStepApproval.RLock()
-	calls = mock.calls.UpdatePipelineStepApproval
-	mock.lockUpdatePipelineStepApproval.RUnlock()
-	return calls
-}
-
 // UpsertDebouncePending calls UpsertDebouncePendingFunc.
 func (mock *APIStoreMock) UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error {
 	callInfo := struct {
@@ -18575,7 +18384,7 @@ func (mock *APIStoreMock) CancelJobRunsByPipelineRunScopedCalls() []struct {
 }
 
 // CancelNonTerminalStepRunsScoped calls CancelNonTerminalStepRunsScopedFunc.
-func (mock *APIStoreMock) CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+func (mock *APIStoreMock) CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (store.CanceledSteps, error) {
 	callInfo := struct {
 		Ctx           context.Context
 		Scope         store.ProjectScope
@@ -18594,7 +18403,7 @@ func (mock *APIStoreMock) CancelNonTerminalStepRunsScoped(ctx context.Context, s
 	mock.lockCancelNonTerminalStepRunsScoped.Unlock()
 	if mock.CancelNonTerminalStepRunsScopedFunc == nil {
 		var (
-			nOut   int64
+			nOut store.CanceledSteps
 			errOut error
 		)
 		return nOut, errOut

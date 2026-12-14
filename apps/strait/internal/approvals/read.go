@@ -57,6 +57,19 @@ func (f *Filter) check() error {
 	return nil
 }
 
+// OfStep returns the id of the approval a step of a run asked for. It says nothing
+// about the right to see or answer it, which the calls that take the id check.
+func (s *Service) OfStep(ctx context.Context, scope store.TenantScope, runID, stepRunID string) (string, error) {
+	id, err := s.reads.ApprovalIDOfStep(ctx, scope, runID, stepRunID)
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", ErrApprovalNotFound
+	}
+	return id, nil
+}
+
 // Get returns an approval the caller may see: one they may answer, asked for or
 // answered, and every one for an admin. Any other reads as missing.
 func (s *Service) Get(ctx context.Context, scope store.TenantScope, actor access.Actor, approvalID string) (*View, error) {

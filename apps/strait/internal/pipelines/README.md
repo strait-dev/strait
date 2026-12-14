@@ -12,9 +12,8 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   `RetryPipelineStep`, `ReplayPipelineSteps`), and each of them refuses with `ErrProjectNotRunnable` a project that does not exist, was deleted or is
   suspended.
 - `StepCallback` advances them. `OnJobRunTerminal`, `OnEventReceived`, `OnStepCompleted` and `OnStepFailed`
-  report that something ended; `ApproveStep`, `SkipStep`, `ForceCompleteStep` and `ResumePipelineRun` are a
-  person's decisions, and the first three return a `StepRefusedError` for what the step or its approval does
-  not allow, so that any other error is a failure; `UndoPipelineRun` starts the undo of a run on request;
+  report that something ended; `SkipStep`, `ForceCompleteStep` and `ResumePipelineRun` are a
+  person's decisions, and the first two return a `StepRefusedError` for what the step does not allow, so that any other error is a failure; `UndoPipelineRun` starts the undo of a run on request;
   `ReconcilePipelineRun` repairs a run that stopped moving.
   `ReceiveEvents` resumes the waits of many steps for one event send.
 - The step graph (`dag.go`) is the one reader of `depends_on` order: `ValidateDAG` checks a definition,
@@ -99,7 +98,7 @@ Imports `cache`, `crashpoint`, `domain`, `fanout`, `queue`, `store` and `telemet
 ## Data
 
 Owns the pipeline tables (`pipelines`, `pipeline_versions`,
-`pipeline_step_runs`, `pipeline_step_approvals`, `pipeline_step_decisions`, `pipeline_undo_waits`), `timers` and
+`pipeline_step_runs`, `pipeline_step_decisions`, `pipeline_undo_waits`), `timers` and
 `pipeline_dead_letters`, and the rows of `runs` with kind `pipeline`, whose state
 changes write their own events. Writes the job rows of `runs` through the queue and `event_triggers` for waits. Reads
 `job_dependencies`.
@@ -160,7 +159,7 @@ ping). It takes the due rows in batches of 500 (`timerBatchSize`), and the same 
 applies their effects and advances the pipeline runs they settle. It then sleeps until the next due time, at
 most `store.TimerIdleInterval` (1 s), or until the node that committed a timer due sooner wakes it through
 [wake](../wake/README.md). A batch that fails is fired in halves until the timer that fails stands alone. Kinds (`store.TimerKind`): `sleep`, `event_timeout`,
-`approval_timeout`, `run_deadline`, `pipeline_timeout` and `step_advance`. The leader takes only the kinds it
+`run_deadline`, `pipeline_timeout` and `step_advance`. The leader takes only the kinds it
 knows, and those of a `TimerOwner` (approvals), which brings its own transaction and whose timers never
 become dead letters. So a rollback does not lose the timers of a newer version. A due timer of another kind stays, and once
 a minute the leader logs it as an error and records how many there are in `strait_pipeline_unhandled_timers`.
@@ -200,7 +199,7 @@ are applied to that copy.
 - **A step starts only from `pending` or `waiting` with no `started_at`.** A start that finds the step started
   fails the whole transaction.
 - **A failing statement aborts the transaction.** Anything that may fail without failing the transition goes
-  through `after` or a savepoint (`attempt`). `RunInTx` runs its function again after a serialisation failure
+  through `after` or a savepoint. `RunInTx` runs its function again after a serialisation failure
   or a deadlock, so the function resets whatever it collects.
 - **A transaction uses one connection.** One that waited for a second would stall the pool while it holds rows
   the other connections wait for, so `runTransaction` rolls back on a queue route this process has not
@@ -211,10 +210,15 @@ are applied to that copy.
   nothing. The reaper's repair sweep (`ListOrphanedStepRuns`, `ScheduleStepRepairs` in `internal/scheduler`)
   reports job runs still unreported 10 s after they ended and gives other stalled steps a timer after 30 s. A
   step with a timer or dead letter belongs to that row; the sweep leaves it alone.
-- **`ReceiveEvents` skips** a wait that has closed, whose step or run has finished, or whose step waits for an
-  approval (an event does not pass an approval). Skipped waits are not in the result.
+- **`ReceiveEvents` skips** a wait that has closed, or whose step or run has finished. Skipped waits are not in
+  the result.
+- **Approvals belong to [approvals](../approvals/README.md)** (`approvals.go`). An approval step and a cost gate ask
+  it in the transaction that makes the step wait, and a run that ends, or a step an operator moves on by hand,
+  cancels its approval in the same transaction. `StepCallback.ApprovalRuns` is how an answer or an expiry comes
+  back: it locks the run, ends the step and starts what follows with the answer, in one commit. The Record entries
+  go last (`effects`), because the append holds the project's chain until the commit.
 - **Environment-scoped waits.** A wait records its environment when created: `waitEnvironment` for the
-  approval, event and sleep waits of a step, and the run's own environment for a wait made through the SDK. An
+  event and sleep waits of a step, and the run's own environment for a wait made through the SDK. An
   `event_emit_key` step wakes a wait only when the environment of its pipeline equals the one recorded
   (`emitReachesWait`). A pipeline has no environment of its own: it is in the environment of the jobs it can
   run (`Queries.ListPipelineEnvironmentIDs`), and one whose jobs span environments, or that runs no job, is in

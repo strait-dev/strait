@@ -25,6 +25,10 @@ const (
 	ReasonTimedOut              = "timed_out"
 	ReasonAutoApprovedOnTimeout = "auto_approved_on_timeout"
 	ReasonRunEnded              = "run_ended"
+	// ReasonStepSkipped and ReasonStepCompleted are for a pipeline step an operator
+	// moved on without an answer.
+	ReasonStepSkipped   = "step_skipped"
+	ReasonStepCompleted = "step_completed"
 )
 
 const maxProjectReasonCodes = 100
@@ -34,7 +38,9 @@ var (
 	rejectReasons  = []string{
 		ReasonNotNeeded, ReasonTooRisky, ReasonWrongInput, ReasonWrongTarget, ReasonAgainstPolicy, ReasonNeedsMoreInfo,
 	}
-	systemReasons = []string{ReasonTimedOut, ReasonAutoApprovedOnTimeout, ReasonRunEnded}
+	systemReasons = []string{
+		ReasonTimedOut, ReasonAutoApprovedOnTimeout, ReasonRunEnded, ReasonStepSkipped, ReasonStepCompleted,
+	}
 
 	reasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 )
