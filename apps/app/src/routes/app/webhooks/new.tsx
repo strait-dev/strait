@@ -59,7 +59,17 @@ const EVENTS = [
   {
     value: "pipeline.failed",
     label: "Pipeline failed",
-    description: "Fired when a pipeline run fails",
+    description: "Fired when a pipeline run fails, times out or is canceled",
+  },
+  {
+    value: "undo.completed",
+    label: "Undo completed",
+    description: "Fired when every undo job of a pipeline run completed",
+  },
+  {
+    value: "undo.failed",
+    label: "Undo failed",
+    description: "Fired when an undo job of a pipeline run failed",
   },
   {
     value: "slo.budget_warning",
