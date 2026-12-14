@@ -93,7 +93,7 @@ func TestScopedPipelineWritesHoldTheProject(t *testing.T) {
 
 		canceled, err = q.CancelNonTerminalStepRunsScoped(ctx, owner, wfRun.ID, now, "mine")
 		require.NoError(t, err)
-		assert.EqualValues(t, 1, canceled)
+		assert.Equal(t, store.CanceledSteps{Steps: 1}, canceled)
 		assert.Equal(t, domain.StepCanceled, stepRunStatus(t, stepRun.ID))
 	})
 
