@@ -80,6 +80,8 @@ which function or statement each action stands for.
 | [workflowselect](workflowselect/README.md) | the winner of `step.select` and `step.race`, and the keys of the steps in their branches; design of P5, before the code |
 | [workflowwait](workflowwait/README.md) | the waits of a workflow run: sleeps, events, child runs, several at once and a select, against early events, timers of an old leader and crashes; design of P5, before the code |
 | [workflowwaitlocks](workflowwaitlocks/README.md) | the lock order of saves, opens of waits, events, wakes and cancels of workflow runs: no deadlock; design of P5, before the code |
+| [stepretry](stepretry/README.md) | the tries of one workflow step: the count, the delay, the window, lost replies and dead calls; design of P5, before the code |
+| [workflowall](workflowall/README.md) | `step.all`: its limit, `failFast`, and the outcome and results a replay must give again; design of P5, before the code |
 | [batch-create](batch-create/README.md) | concurrent batch and single job creates: the order of the inserts and limit locks, slug conflicts, deadlock victims, and jobs of one batch chained to each other |
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of workflow runs and the run limit locks they hold until they commit |
