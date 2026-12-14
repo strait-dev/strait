@@ -686,3 +686,7 @@ func (*mockSchedulerStore) CreateNotificationDelivery(context.Context, *domain.N
 func (*mockSchedulerStore) GetPipelineRun(context.Context, string) (*domain.PipelineRun, error) {
 	return nil, nil
 }
+
+func (m *mockSchedulerStore) ListRetrySettingsOfSteps(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]*domain.PipelineStep, error) {
+	return m.reaper.ListRetrySettingsOfSteps(ctx, system, stepRunIDs)
+}

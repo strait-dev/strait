@@ -38,8 +38,10 @@ func (m *mockPollerStore) ActivateDueRuns(ctx context.Context, limit int) (int64
 
 // mockReaperStore implements ReaperStore for testing.
 type mockReaperStore struct {
-	dbNow time.Time
-	dbErr error
+	stepRetrySettings    map[string]*domain.PipelineStep
+	stepRetrySettingsErr error
+	dbNow                time.Time
+	dbErr                error
 
 	listStaleRunsFn                           func(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	listExpiredRunsFn                         func(ctx context.Context) ([]domain.JobRun, error)
@@ -376,6 +378,11 @@ func (m *mockReaperStore) GetJobsByIDs(ctx context.Context, _ store.SystemScope,
 		}
 	}
 	return jobs, nil
+}
+
+// ListRetrySettingsOfSteps answers with stepRetrySettings, so a step with none keeps the rules of its job.
+func (m *mockReaperStore) ListRetrySettingsOfSteps(context.Context, store.SystemScope, []string) (map[string]*domain.PipelineStep, error) {
+	return m.stepRetrySettings, m.stepRetrySettingsErr
 }
 
 func (m *mockReaperStore) ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error) {

@@ -213,6 +213,18 @@ func (p RetryPolicy) Delay(attempt int, random float64) time.Duration {
 	return delay + time.Duration((random*2-1)*spread)
 }
 
+// ForStep is the policy of a pipeline step that runs a job with policy p: what the step sets replaces
+// the job's. A step that sets any delay setting replaces the shape of the delays too.
+func (p RetryPolicy) ForStep(step *PipelineStep) RetryPolicy {
+	if step.RetryBackoff != "" || step.RetryInitialDelaySecs > 0 || step.RetryMaxDelaySecs > 0 {
+		p.Backoff = cmp.Or(step.RetryBackoff, RetryBackoffExponential)
+		p.DelaysSecs = nil
+	}
+	p.InitialDelaySecs = cmp.Or(step.RetryInitialDelaySecs, p.InitialDelaySecs)
+	p.MaxDelaySecs = cmp.Or(step.RetryMaxDelaySecs, p.MaxDelaySecs)
+	return p
+}
+
 func (p RetryPolicy) retryAfterCap() time.Duration {
 	if p.MaxDelaySecs > 0 {
 		return time.Duration(p.MaxDelaySecs) * time.Second

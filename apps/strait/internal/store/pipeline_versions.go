@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -427,4 +428,48 @@ func (q *Queries) getPipelineVersionByVersionID(ctx context.Context, pipelineID,
 		return nil, fmt.Errorf("get pipeline version by version_id: %w", err)
 	}
 	return &v, nil
+}
+
+// ListRetrySettingsOfSteps returns, by the id of the step run, what the steps of those step runs set
+// about the retries of their job runs. Only the retry fields are filled in. The reaper asks for the
+// steps of runs of many projects.
+func (q *Queries) ListRetrySettingsOfSteps(ctx context.Context, system SystemScope, stepRunIDs []string) (map[string]*domain.PipelineStep, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRetrySettingsOfSteps")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list retry settings of steps: %w", err)
+	}
+	settings := make(map[string]*domain.PipelineStep, len(stepRunIDs))
+	if len(stepRunIDs) == 0 {
+		return settings, nil
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT sr.id, wvs.step_ref, wvs.retry_max_attempts, wvs.retry_backoff, wvs.retry_initial_delay_secs, wvs.retry_max_delay_secs
+		FROM pipeline_step_runs sr
+		JOIN pipeline_runs w ON w.id = sr.pipeline_run_id
+		JOIN pipeline_versions wv ON wv.pipeline_id = w.pipeline_id AND wv.version = w.pipeline_version
+		JOIN pipeline_version_steps wvs ON wvs.pipeline_version_id = wv.id AND wvs.step_ref = sr.step_ref
+		WHERE sr.id = ANY($1::uuid[])`, stepRunIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list retry settings of steps: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var step domain.PipelineStep
+		var maxAttempts, initial, ceiling *int
+		var backoff *string
+		if err := rows.Scan(&id, &step.StepRef, &maxAttempts, &backoff, &initial, &ceiling); err != nil {
+			return nil, fmt.Errorf("list retry settings of steps: %w", err)
+		}
+		step.RetryMaxAttempts = lo.FromPtr(maxAttempts)
+		step.RetryBackoff = domain.RetryBackoffPolicy(lo.FromPtr(backoff))
+		step.RetryInitialDelaySecs, step.RetryMaxDelaySecs = lo.FromPtr(initial), lo.FromPtr(ceiling)
+		settings[id] = &step
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list retry settings of steps: %w", err)
+	}
+	return settings, nil
 }

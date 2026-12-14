@@ -28,6 +28,10 @@ type baseReaperStore struct{}
 
 func (baseReaperStore) DatabaseTime(context.Context) (time.Time, error) { return time.Now(), nil }
 
+func (baseReaperStore) ListRetrySettingsOfSteps(context.Context, store.SystemScope, []string) (map[string]*domain.PipelineStep, error) {
+	return nil, nil
+}
+
 func (baseReaperStore) ListDLQDepthByJob(context.Context) ([]store.DLQJobDepth, error) {
 	return nil, nil
 }

@@ -55,6 +55,38 @@ func TestReaper_RetryStaleRunUsesBackoffAndKeepsPipelineCallbackSilent(t *testin
 	require.False(t, callbackCalled)
 }
 
+// A crashed attempt of a pipeline step waits as long as a failed one: by the retry settings of the step.
+func TestReaper_RetryStaleRunOfAStepUsesTheStepsDelays(t *testing.T) {
+	t.Parallel()
+	reap := func(steps map[string]*domain.PipelineStep, stepsErr error) (fields map[string]any) {
+		run := domain.JobRun{ID: "run-1", JobID: "job-1", PipelineStepRunID: "sr-1", Status: domain.RunStateRunning, Attempt: 1}
+		store := &mockReaperStore{
+			stepRetrySettings: steps, stepRetrySettingsErr: stepsErr,
+			listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) { return []domain.JobRun{run}, nil },
+			getJobFn:        func(context.Context, string) (*domain.Job, error) { return &domain.Job{MaxAttempts: 3}, nil },
+			updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, got map[string]any) error {
+				fields = got
+				return nil
+			},
+		}
+		NewReaper(store, time.Second, time.Minute, 0, 0, false, nil).reapStale(context.Background())
+		return fields
+	}
+
+	t.Run("PIPE-099 the delay is the step's", func(t *testing.T) {
+		t.Parallel()
+		fields := reap(map[string]*domain.PipelineStep{"sr-1": {RetryBackoff: domain.RetryBackoffFixed, RetryInitialDelaySecs: 1000}}, nil)
+		retryAt, ok := fields["next_retry_at"].(time.Time)
+		require.True(t, ok)
+		assert.InDelta(t, 1000, time.Until(retryAt).Seconds(), 205, "1000 seconds, spread by 20 percent")
+	})
+
+	t.Run("PIPE-099 a step that cannot be read leaves its run for the next pass", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, reap(nil, assert.AnError))
+	})
+}
+
 func TestReaper_RetryStaleRunStopsWhenAttemptsExhausted(t *testing.T) {
 	t.Parallel()
 

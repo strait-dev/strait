@@ -111,6 +111,32 @@ func TestJobRetryRules(t *testing.T) {
 	assert.Equal(t, 9, rules.InitialDelaySecs)
 }
 
+func TestRetryPolicyForStep(t *testing.T) {
+	t.Parallel()
+	job := RetryPolicy{Backoff: RetryBackoffCustom, DelaysSecs: []int{7, 70}, MaxDelaySecs: 600, JitterPct: new(50)}
+	for _, tc := range []struct {
+		name   string
+		step   PipelineStep
+		delays []time.Duration
+	}{
+		{"a step that sets nothing keeps the job's delays", PipelineStep{RetryMaxAttempts: 5}, []time.Duration{7 * time.Second, 70 * time.Second}},
+		{"a backoff replaces the job's list", PipelineStep{RetryBackoff: RetryBackoffFixed}, []time.Duration{time.Second, time.Second}},
+		{"an initial delay alone doubles", PipelineStep{RetryInitialDelaySecs: 10}, []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second}},
+		{"a cap bounds it", PipelineStep{RetryInitialDelaySecs: 10, RetryMaxDelaySecs: 25}, []time.Duration{10 * time.Second, 20 * time.Second, 25 * time.Second}},
+		{"linear", PipelineStep{RetryBackoff: RetryBackoffLinear, RetryInitialDelaySecs: 4}, []time.Duration{4 * time.Second, 8 * time.Second, 12 * time.Second}},
+	} {
+		t.Run("PIPE-099 "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			policy := job.ForStep(&tc.step)
+			for i, want := range tc.delays {
+				assert.Equal(t, want, policy.Delay(i+1, 0.5), "attempt %d", i+1)
+				assert.Equal(t, want/2, policy.Delay(i+1, 0), "the jitter stays the job's, attempt %d", i+1)
+			}
+		})
+	}
+	assert.Equal(t, []int{7, 70}, job.DelaysSecs, "the job's policy is not changed")
+}
+
 func FuzzRetryPolicyDelay(f *testing.F) {
 	f.Add(1, 1, 0, "")
 	f.Add(-10, 0, 0, "linear")

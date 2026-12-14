@@ -85,17 +85,7 @@ func withStepSettings(policy executionPolicy, step *domain.PipelineStep) executi
 	if step.RetryMaxAttempts > 0 {
 		policy.maxAttempts = step.RetryMaxAttempts
 	}
-	// A step that sets any delay setting replaces the job's delay shape.
-	if step.RetryBackoff != "" || step.RetryInitialDelaySecs > 0 || step.RetryMaxDelaySecs > 0 {
-		policy.retry.Backoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
-		policy.retry.DelaysSecs = nil
-	}
-	if step.RetryInitialDelaySecs > 0 {
-		policy.retry.InitialDelaySecs = step.RetryInitialDelaySecs
-	}
-	if step.RetryMaxDelaySecs > 0 {
-		policy.retry.MaxDelaySecs = step.RetryMaxDelaySecs
-	}
+	policy.retry = policy.retry.ForStep(step)
 	if step.TimeoutSecsOverride > 0 {
 		policy.timeoutSecs = step.TimeoutSecsOverride
 	}

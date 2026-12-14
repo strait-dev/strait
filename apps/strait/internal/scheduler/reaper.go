@@ -63,6 +63,8 @@ type ReaperStore interface {
 	// GetJob and GetJobsByIDs read the jobs the retry decision of a stale run needs.
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetJobsByIDs(ctx context.Context, system store.SystemScope, ids []string) (map[string]*domain.Job, error)
+	// ListRetrySettingsOfSteps reads what the pipeline steps of stale runs set about their retries.
+	ListRetrySettingsOfSteps(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]*domain.PipelineStep, error)
 	ListStalledPipelineRuns(ctx context.Context, threshold time.Duration) ([]domain.PipelineRun, error)
 	// PurgeDeadAPIKeys deletes keys that stopped working before the cutoff.
 	PurgeDeadAPIKeys(ctx context.Context, cutoff time.Time, limit int) (int64, error)
@@ -804,6 +806,7 @@ func (r *Reaper) reapStale(ctx context.Context) {
 // them the runs.
 func (r *Reaper) judgeStaleRuns(ctx context.Context, runs []domain.JobRun) (moves []store.RunMove, moving []*domain.JobRun) {
 	jobs, unread := r.staleRunJobs(ctx, runs)
+	steps, stepsRead := r.staleRunSteps(ctx, runs)
 	moves = make([]store.RunMove, 0, len(runs))
 	moving = make([]*domain.JobRun, 0, len(runs))
 	var exhausted []*domain.JobRun
@@ -819,8 +822,8 @@ func (r *Reaper) judgeStaleRuns(ctx context.Context, runs []domain.JobRun) (move
 			exhausted = append(exhausted, run)
 			continue
 		}
-		rules := job.RetryRules()
-		if !clockRead && rules.ReadsClock() {
+		rules := staleRunRules(job, steps[run.PipelineStepRunID])
+		if run.PipelineStepRunID != "" && !stepsRead || !clockRead && rules.ReadsClock() {
 			continue
 		}
 		next := rules.Next(domain.FailedAttempt{
@@ -840,6 +843,14 @@ func (r *Reaper) judgeStaleRuns(ctx context.Context, runs []domain.JobRun) (move
 	moves = append(moves, r.crashStaleMoves(ctx, exhausted, endings)...)
 	moving = append(moving, exhausted...)
 	return moves, moving
+}
+
+// staleRunRules is the retry policy of a run of job, which step executes unless it is nil.
+func staleRunRules(job *domain.Job, step *domain.PipelineStep) domain.RetryPolicy {
+	if step == nil {
+		return job.RetryRules()
+	}
+	return job.RetryRules().ForStep(step)
 }
 
 // recordHeartbeatReclaim counts a run taken from a worker whose heartbeat stopped.
@@ -902,6 +913,23 @@ func (r *Reaper) staleRunJobs(ctx context.Context, runs []domain.JobRun) (jobs m
 		}
 	}
 	return jobs, unread
+}
+
+// staleRunSteps loads what the pipeline steps of runs set about retries, by step run. When they cannot be
+// read, ok is false and the runs of steps wait for the next pass: the job's own delays are not theirs.
+func (r *Reaper) staleRunSteps(ctx context.Context, runs []domain.JobRun) (steps map[string]*domain.PipelineStep, ok bool) {
+	ids := lo.FilterMap(runs, func(run domain.JobRun, _ int) (string, bool) {
+		return run.PipelineStepRunID, run.PipelineStepRunID != ""
+	})
+	if len(ids) == 0 {
+		return nil, true
+	}
+	steps, err := r.store.ListRetrySettingsOfSteps(ctx, store.NewSystemScope("stale_run_reaper"), ids)
+	if err != nil {
+		slog.Warn("failed to load the pipeline steps of stale runs; leaving their runs for the next pass", "steps", len(ids), "error", err)
+		return nil, false
+	}
+	return steps, true
 }
 
 // staleRunMove is a move of a run judged stale. It is fenced on the claim this
