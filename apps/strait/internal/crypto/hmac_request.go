@@ -1,9 +1,7 @@
 package crypto
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/hex"
 )
 
 // SignRequest returns the "v1=<hex>" signature of a request: HMAC-SHA256 over
@@ -15,22 +13,27 @@ func SignRequest(secret []byte, timestamp, runID string, body []byte) string {
 	if len(secret) == 0 {
 		return ""
 	}
-	sum := requestMAC(secret, timestamp, runID, body)
-	var sigHex hmacSignatureHex
-	hex.Encode(sigHex[:], sum[:])
-	return webhookV1SignatureHeader(sigHex)
+	return webhookV1SignatureHeader(requestMAC(secret, timestamp, runID, body))
 }
 
 func requestMAC(secret []byte, timestamp, runID string, body []byte) [sha256.Size]byte {
-	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(timestamp))
-	_, _ = mac.Write(hmacSigningSeparator)
+	s := hmacBegin(secret)
+	hmacWriteString(s, timestamp)
+	_, _ = s.hash.Write(hmacSigningSeparator)
 	if runID != "" {
-		_, _ = mac.Write([]byte(runID))
-		_, _ = mac.Write(hmacSigningSeparator)
+		hmacWriteString(s, runID)
+		_, _ = s.hash.Write(hmacSigningSeparator)
 	}
-	_, _ = mac.Write(body)
-	var sum [sha256.Size]byte
-	mac.Sum(sum[:0])
-	return sum
+	if len(body) > 0 {
+		_, _ = s.hash.Write(body)
+	}
+	return hmacEnd(s)
+}
+
+func bodyMAC(secret, body []byte) [sha256.Size]byte {
+	s := hmacBegin(secret)
+	if len(body) > 0 {
+		_, _ = s.hash.Write(body)
+	}
+	return hmacEnd(s)
 }
