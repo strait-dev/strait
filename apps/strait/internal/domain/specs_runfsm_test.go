@@ -165,12 +165,12 @@ func TestSpecsRunFSMMatchesDomain(t *testing.T) {
 		t.Parallel()
 		// The module writes none for the NULL the code holds as the empty string.
 		word := func(s UndoState) string {
-			if s == UndoStateNone {
+			if s == UndoNone {
 				return "none"
 			}
 			return string(s)
 		}
-		all := append(UndoStates(), UndoStateNone)
+		all := append(UndoStates(), UndoNone)
 		words := make([]string, 0, len(all))
 		code := map[[2]string]bool{}
 		for _, from := range all {

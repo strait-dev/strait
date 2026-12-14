@@ -160,7 +160,7 @@ created by Strait v1 is refused.
   and skips the update without an error. `run_attempt_close` joins the materialized `run_closing`; a new
   update or delete of that kind does the same, or reads `moved`.
 - **A query that finds runs by state names `index_state` too.** It reads `active` for queued and for running
-  runs and the state itself for every other, and the state indexes of `runs` name it instead of `state`, so a
+  runs, `pipeline_` and the state for a pipeline run and the state itself for every other, and the state indexes of `runs` name it instead of `state`, so a
   claim is a HOT update that writes no index. `state` stays in the query and decides. `internal/runstatelint`
   fails the test run for a query with `state` alone; one that another index serves says which in a
   `// state-ok: <reason>` comment above it. An index that names `state`, also in its predicate, makes every claim

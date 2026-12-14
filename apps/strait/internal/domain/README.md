@@ -18,7 +18,7 @@ runs become rows of `runs` next.
 | Public ids | `IDPrefix`, `EncodeID`, `ParseID`, `DecodeID`, `NewID`, `IDGenerator`, `IDTime`, `RetentionCutoffID` |
 | Run states | `RunStateName`, `TransitionRun`, `CheckRunMove`, `NextRunStates`, `RunClaimHeld` and the state predicates |
 | Run states by kind | `CheckRunMoveOf`, `TransitionRunOf`, `NextRunStatesOf`, `RunStatesOf`, `RunIndexState`. `CheckRunMove`, `TransitionRun` and `NextRunStates` are those of a job |
-| The undo of a pipeline run | `UndoState`, `CheckUndoMove`, `CheckRunUndo`, `UndoState.IsOpen`; `PipelineStatusOf`, `PipelineRunStatus.RunState` and `PipelineRunStatus.RunFilter` map state and undo to the words the API shows |
+| The undo of a pipeline run | `UndoState`, `CheckUndoMove`, `CheckRunUndo`, `UndoState.IsOpen` |
 | Failure reasons | `FailureReason`, `CheckRunFailureReason`, `CheckStepFailureReason`, `NeverRetry` |
 | Retries (used by `api`, `worker` and `scheduler`) | `RetryPolicy`, `RetryPolicy.Next`, `FailedAttempt`, `RetryDecision`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules`. `Next` reads no clock and draws no random number: the caller passes both, and a step can use it as a run does. |
 | Declared errors (used by `dispatch`, `workers`, `worker` and `store`) | `DeclaredError`, `NewDeclaredError`, `ParseDeclaredError`, `ErrInvalidDeclaredError`. The constructors refuse what Postgres would not store. |

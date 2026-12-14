@@ -104,6 +104,7 @@ var schemaTextReferences = map[string]bool{
 	"pipeline_versions.version_id":               true,
 	"pipelines.version_id":                       true,
 	"pipeline_runs.pipeline_version_id":          true,
+	"runs.pipeline_version_id":                   true,
 	"pipeline_version_steps.pipeline_version_id": true,
 	"webhook_deliveries.event_trigger_id":        true,
 	"project_member_roles.user_id":               true,

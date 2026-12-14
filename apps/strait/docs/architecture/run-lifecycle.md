@@ -69,7 +69,7 @@ A run is one row in `runs`, and `runs.state` is its state.
 
 | Table | Holds |
 |---|---|
-| `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. `index_state` is `state` with `queued` and `running` folded into `active`; Postgres computes it, and the state indexes name it (see [What an index costs a run](#what-an-index-costs-a-run)). |
+| `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. `index_state` is `state` with `queued` and `running` folded into `active`, or `pipeline_` and the state for a pipeline run; Postgres computes it, and the state indexes name it (see [What an index costs a run](#what-an-index-costs-a-run)). |
 | `run_attempts` | One row per attempt: the claim generation that opened it, its last heartbeat, the length of its lease, and its outcome. |
 | `run_slots` | One row per `running` run. Concurrency limits count these rows, and the counts of queued and of running runs start from them (see [Counting queued and running runs](#counting-queued-and-running-runs)). |
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
@@ -194,6 +194,12 @@ query that finds runs by state filters on both columns, `index_state` for the in
 the truth, or names in a `// state-ok:` comment the other index that finds its runs.
 [`internal/runstatelint`](../../internal/runstatelint/README.md) fails the test run for one that does
 neither.
+
+A pipeline run has values of its own (`pipeline_running`, `pipeline_paused` and so on), because no engine
+claims it and it holds no slot. So a search by `index_state` for queued, live or finished runs never
+finds one, and a pipeline statement names the `pipeline_` values, which small partial indexes serve.
+An index of `runs` must not name a column that a claim writes, such as `started_at`, in its key or its
+predicate: every claim would then write an entry in every index.
 
 ### Counting queued and running runs
 

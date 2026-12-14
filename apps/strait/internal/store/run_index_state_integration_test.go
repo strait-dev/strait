@@ -40,11 +40,7 @@ func TestRunIndexState_ListsEachStateAlone(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		want := string(state)
-		if state == domain.RunStateQueued || state == domain.RunStateRunning {
-			want = "active"
-		}
-		assert.Equal(t, want, indexState, state)
+		assert.Equal(t, domain.RunIndexState(domain.RunKindJob, state), indexState, state)
 	}
 
 	list := func(filter store.RunListFilter) []string {

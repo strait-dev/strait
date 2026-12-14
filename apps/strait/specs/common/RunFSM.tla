@@ -64,7 +64,7 @@ CodeFirstMoves == RunMoves \cup CodeFirstOnlyMoves
 CodeFirstStep(s, t) == s = t \/ <<s, t>> \in CodeFirstMoves
 
 \* internal/domain/run_kind_state.go, pipelineRunMoves and pipelineRunStates: a pipeline run is never
-\* claimed, so it never takes the other states (the check runs_pipeline_state_check).
+\* claimed, so it never takes the other states (the check runs_pipeline_check).
 PipelineStates == {"running", "paused", "completed", "failed", "timed_out", "canceled"}
 
 PipelineMoves == {
@@ -97,7 +97,7 @@ UndoMoves == {
 
 UndoStep(s, t) == s = t \/ <<s, t>> \in UndoMoves
 
-\* CheckRunUndo and the check runs_undo_run_check: the ends that can have an undo.
+\* CheckRunUndo and the check runs_pipeline_check: the ends that can have an undo.
 UndoneStates == {"failed", "timed_out", "canceled"}
 
 (***************************************************************************)

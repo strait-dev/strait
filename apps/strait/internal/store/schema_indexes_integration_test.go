@@ -24,7 +24,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_idempotency_keys_expires", "idx_job_memory_ttl", "idx_jobs_on_batch_window_secs_batch_max_size",
 		"idx_outbox_history_consumed_at", "idx_run_chains_due", "idx_run_cost_owed_owed_at",
 		"idx_run_parked_gated", "idx_runs_due", "idx_runs_expires", "idx_runs_held", "idx_runs_live",
-		"idx_runs_wake_due", "idx_schedules_next_fire_at", "idx_timers_fire_at", "idx_trigger_keys_expires",
+		"idx_runs_pipeline_open", "idx_runs_wake_due", "idx_schedules_next_fire_at", "idx_timers_fire_at", "idx_trigger_keys_expires",
 	},
 	// The run engine holds a run, job or batch id when it reads these, in some
 	// paths before it has read the project.
@@ -95,8 +95,8 @@ var schemaIndexesByProjectOnly = map[string][]string{
 		"idx_approval_routes_project", "idx_approvals_pending", "idx_batch_operations_project", "idx_billing_cost_events_project_created",
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
 		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
-		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_project_created", "idx_runs_project_state",
-		"idx_webhook_deliveries_project_created", "idx_pipeline_dead_letters_project",
+		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_pipeline_finished", "idx_runs_project_created",
+		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_pipeline_dead_letters_project",
 		"idx_pipeline_runs_project_created", "idx_pipeline_runs_project_status",
 	},
 	"read by the id of a run, job, pipeline or aggregate, which is in one environment": {
