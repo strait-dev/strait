@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 
 	"strait/internal/testutil"
 )
@@ -96,116 +96,116 @@ func (er *EnduranceRunner) Run(ctx context.Context, h *Harness) (*EnduranceResul
 	var spikeActive atomic.Bool
 	fastEchoJobID := h.ResolveJobID("loadtest-fast-echo")
 	slowProcessJobID := h.ResolveJobID("loadtest-slow-process")
-	var triggerWG conc.WaitGroup
+	var longRunCompleted, longRunFailed atomic.Int32
 	triggerSlots := make(chan struct{}, boundedLoadGeneratorCapacity(er.config.TargetRate*er.config.SpikeMultiple))
 
-	// Baseline load goroutine
-	var wg conc.WaitGroup
-	wg.Go(func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-
-			rate := er.config.TargetRate
-			if spikeActive.Load() {
-				rate *= er.config.SpikeMultiple
-			}
-
-			interval := time.Second / time.Duration(max(rate, 1))
-			timer := time.NewTimer(interval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-
-			startTrackedLoadtestTrigger(ctx, &triggerWG, triggerSlots, func(ctx context.Context) error {
-				return h.TriggerJob(ctx, testutil.ID("loadtest-project"), fastEchoJobID, map[string]any{
-					"timestamp": time.Now().UnixMilli(),
-				})
-			}, func() {
-				ops.Add(1)
-			}, func() {
-				errs.Add(1)
-			})
-		}
-	})
-
-	// Spike injection goroutine
-	if er.config.SpikeInterval > 0 {
-		wg.Go(func() {
-			ticker := time.NewTicker(er.config.SpikeInterval)
-			defer ticker.Stop()
+	err := runLoad(ctx, func(ctx context.Context, g *tick.Group) error {
+		// Baseline load goroutine
+		g.Go("baseline load", task(func() {
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case <-ticker.C:
-					spikeActive.Store(true)
-					result.SpikesInjected++
-					if !sleepWithContext(ctx, er.config.SpikeDuration) {
+				default:
+				}
+
+				rate := er.config.TargetRate
+				if spikeActive.Load() {
+					rate *= er.config.SpikeMultiple
+				}
+
+				interval := time.Second / time.Duration(max(rate, 1))
+				timer := time.NewTimer(interval)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+
+				startTrackedLoadtestTrigger(ctx, g, triggerSlots, func(ctx context.Context) error {
+					return h.TriggerJob(ctx, testutil.ID("loadtest-project"), fastEchoJobID, map[string]any{
+						"timestamp": time.Now().UnixMilli(),
+					})
+				}, func() {
+					ops.Add(1)
+				}, func() {
+					errs.Add(1)
+				})
+			}
+		}))
+
+		// Spike injection goroutine
+		if er.config.SpikeInterval > 0 {
+			g.Go("spikes", task(func() {
+				ticker := time.NewTicker(er.config.SpikeInterval)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						spikeActive.Store(true)
+						result.SpikesInjected++
+						if !sleepWithContext(ctx, er.config.SpikeDuration) {
+							spikeActive.Store(false)
+							return
+						}
 						spikeActive.Store(false)
-						return
-					}
-					spikeActive.Store(false)
-					// Allow 10 min recovery
-					if !sleepWithContext(ctx, 10*time.Minute) {
-						return
+						// Allow 10 min recovery
+						if !sleepWithContext(ctx, 10*time.Minute) {
+							return
+						}
 					}
 				}
-			}
-		})
-	}
-
-	// Long-running job goroutines
-	var longRunCompleted, longRunFailed atomic.Int32
-	for range er.config.LongRunJobs {
-		wg.Go(func() {
-			_, status, _, err := h.TriggerAndWait(ctx, testutil.ID("loadtest-project"), slowProcessJobID, map[string]any{
-				"work_duration": er.config.LongRunMinutes * 60,
-				"timestamp":     time.Now().UnixMilli(),
-			}, longRunWaitTimeout(er.config.LongRunMinutes))
-			recordLongRunOutcome(status, err, &longRunCompleted, &longRunFailed)
-		})
-	}
-
-	// Hourly alert check goroutine
-	wg.Go(func() {
-		hourTicker := time.NewTicker(1 * time.Hour)
-		defer hourTicker.Stop()
-
-		hour := 0
-		var prevSnapshot *MetricsSnapshot
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-hourTicker.C:
-				hour++
-				snapshots := h.Metrics.Snapshots()
-				if len(snapshots) == 0 {
-					continue
-				}
-				current := snapshots[len(snapshots)-1]
-
-				if prevSnapshot != nil {
-					newAlerts := er.checkThresholds(hour, prevSnapshot, &current)
-					for _, a := range newAlerts {
-						addAlert(a)
-					}
-				}
-				prevSnapshot = &current
-			}
+			}))
 		}
-	})
 
-	// Wait for completion
-	wg.Wait()
-	triggerWG.Wait()
+		// Long-running job goroutines
+		for range er.config.LongRunJobs {
+			g.Go("long run", task(func() {
+				_, status, _, err := h.TriggerAndWait(ctx, testutil.ID("loadtest-project"), slowProcessJobID, map[string]any{
+					"work_duration": er.config.LongRunMinutes * 60,
+					"timestamp":     time.Now().UnixMilli(),
+				}, longRunWaitTimeout(er.config.LongRunMinutes))
+				recordLongRunOutcome(status, err, &longRunCompleted, &longRunFailed)
+			}))
+		}
+
+		// Hourly alert check goroutine
+		g.Go("hourly check", task(func() {
+			hourTicker := time.NewTicker(1 * time.Hour)
+			defer hourTicker.Stop()
+
+			hour := 0
+			var prevSnapshot *MetricsSnapshot
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-hourTicker.C:
+					hour++
+					snapshots := h.Metrics.Snapshots()
+					if len(snapshots) == 0 {
+						continue
+					}
+					current := snapshots[len(snapshots)-1]
+
+					if prevSnapshot != nil {
+						newAlerts := er.checkThresholds(hour, prevSnapshot, &current)
+						for _, a := range newAlerts {
+							addAlert(a)
+						}
+					}
+					prevSnapshot = &current
+				}
+			}
+		}))
+		return nil
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("endurance load: %w", err)
+	}
 
 	result.TotalOperations = ops.Load()
 	result.TotalErrors = errs.Load()
@@ -320,8 +320,9 @@ func NewErrorInjector(h *Harness, projectID string, perMinute int) *ErrorInjecto
 	}
 }
 
-// Run starts injecting error scenarios until the context is cancelled.
-func (ei *ErrorInjector) Run(ctx context.Context) {
+// Run starts injecting error scenarios until the context is cancelled. It returns an error
+// only when the injector itself broke, so that it injected less than asked.
+func (ei *ErrorInjector) Run(ctx context.Context) error {
 	scenarios := []string{
 		"clean_exit", "exit_code_1", "oom", "infinite_loop",
 		"slow_death", "panic_after_checkpoint", "segfault",
@@ -333,25 +334,25 @@ func (ei *ErrorInjector) Run(ctx context.Context) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	errorJobID := ei.harness.ResolveJobID("loadtest-errors")
-	var triggerWG conc.WaitGroup
 	triggerSlots := make(chan struct{}, boundedLoadGeneratorCapacity(ei.perMinute))
-	defer triggerWG.Wait()
 
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			scenario := scenarios[rand.IntN(len(scenarios))]
-			startTrackedLoadtestTrigger(ctx, &triggerWG, triggerSlots, func(ctx context.Context) error {
-				return ei.harness.TriggerJob(ctx, ei.projectID, errorJobID, map[string]any{
-					"scenario": scenario,
-				})
-			}, func() {
-				ei.injected.Add(1)
-			}, nil)
+	return runLoad(ctx, func(ctx context.Context, g *tick.Group) error {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+				scenario := scenarios[rand.IntN(len(scenarios))]
+				startTrackedLoadtestTrigger(ctx, g, triggerSlots, func(ctx context.Context) error {
+					return ei.harness.TriggerJob(ctx, ei.projectID, errorJobID, map[string]any{
+						"scenario": scenario,
+					})
+				}, func() {
+					ei.injected.Add(1)
+				}, nil)
+			}
 		}
-	}
+	})
 }
 
 // Injected returns the total number of error scenarios injected.
@@ -382,7 +383,7 @@ func sleepWithContext(ctx context.Context, d time.Duration) bool {
 
 func startTrackedLoadtestTrigger(
 	ctx context.Context,
-	wg *conc.WaitGroup,
+	g *tick.Group,
 	slots chan struct{},
 	trigger func(context.Context) error,
 	onSuccess func(),
@@ -393,7 +394,7 @@ func startTrackedLoadtestTrigger(
 	case <-ctx.Done():
 		return false
 	}
-	wg.Go(func() {
+	g.Go("trigger", task(func() {
 		defer func() { <-slots }()
 		if err := trigger(ctx); err != nil {
 			if onError != nil {
@@ -404,6 +405,6 @@ func startTrackedLoadtestTrigger(
 		if onSuccess != nil {
 			onSuccess()
 		}
-	})
+	}))
 	return true
 }

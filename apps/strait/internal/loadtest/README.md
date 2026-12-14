@@ -167,6 +167,11 @@ make loadtest-chaos-stack-down
   reads `chaos.go` to keep it that way. Database faults stay in the test database.
 - `killAndRestart` starts the container with a context detached from the scenario's, so a
   canceled scenario still brings it back for the next one.
+- A load that loses a goroutine is not a result. Every generator starts its goroutines through
+  `runLoad` (`load.go`) or a tick scope and returns a panic as its error; a chaos scenario adds it
+  to its violations. The end of the context is how a load stops, so it is no error.
+- A generator at its full rate hands operations to workers that already run. One tick task for
+  each operation costs about six times as much.
 - The test server listens on port 9000 and falls back to an OS-assigned port when it is taken.
 
 ## Testing

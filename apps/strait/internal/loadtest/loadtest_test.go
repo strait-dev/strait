@@ -18,6 +18,7 @@ import (
 
 	"strait/internal/loadtest"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func envOrDefault(key, def string) string {
@@ -246,12 +247,14 @@ func TestProductionSimulation(t *testing.T) {
 	errorCtx, errorCancel := context.WithCancel(context.Background())
 	defer errorCancel()
 	errorInjector := loadtest.NewErrorInjector(h, loadtestProjectID, 50)
-	go errorInjector.Run(errorCtx)
+	injecting := tasks.New(t)
+	injecting.Go(func() { assert.NoError(t, errorInjector.Run(errorCtx)) })
 
 	result, err := sim.Run(context.Background())
 	require.NoError(t, err)
 
 	errorCancel()
+	injecting.Wait()
 
 	t.Logf("=== PRODUCTION SIMULATION RESULTS ===")
 	t.Logf("total runs: %d", result.TotalRuns)

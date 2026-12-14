@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -107,18 +107,20 @@ func (f *Fleet) Report() FleetReport { return f.recorder.take() }
 // Run connects the workers along the ramp and holds them until Stop or the end of ctx. A worker
 // that loses its stream connects again, as an SDK does.
 func (f *Fleet) Run(ctx context.Context) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
 	var conns []*grpc.ClientConn
 	defer func() {
 		for _, conn := range conns {
 			_ = conn.Close()
 		}
 	}()
-	var workers conc.WaitGroup
-	defer workers.Wait()
+	return runLoad(ctx, func(ctx context.Context, workers *tick.Group) error {
+		return f.ramp(ctx, workers, &conns)
+	})
+}
 
+// ramp starts the workers of this process one after the other. They share conns, which Run
+// closes after the last worker left.
+func (f *Fleet) ramp(ctx context.Context, workers *tick.Group, shared *[]*grpc.ClientConn) error {
 	ramp := ConnectRamp{Workers: f.cfg.Workers, Over: f.cfg.Ramp}
 	began := time.Now()
 	for position, index := 0, f.cfg.Share; index < f.cfg.Workers; position, index = position+1, index+f.cfg.Shares {
@@ -128,19 +130,18 @@ func (f *Fleet) Run(ctx context.Context) error {
 		if position%f.cfg.StreamsPerConn == 0 {
 			conn, err := f.dial()
 			if err != nil {
-				cancel()
 				return err
 			}
-			conns = append(conns, conn)
+			*shared = append(*shared, conn)
 		}
 		w := &fleetWorker{
 			fleet:  f,
-			client: workerv1.NewWorkerServiceClient(conns[len(conns)-1]),
+			client: workerv1.NewWorkerServiceClient((*shared)[len(*shared)-1]),
 			id:     FleetWorkerID(index),
 			key:    f.cfg.APIKeys[index%len(f.cfg.APIKeys)],
 			probed: f.cfg.Probed(index),
 		}
-		workers.Go(func() { w.run(ctx) })
+		workers.Go("fleet worker", func(context.Context) (tick.None, error) { return tick.None{}, w.run(ctx) })
 	}
 	return nil
 }
@@ -180,16 +181,20 @@ type fleetWorker struct {
 	probed bool
 }
 
-// run keeps the worker connected until the fleet stops.
-func (w *fleetWorker) run(ctx context.Context) {
+// run keeps the worker connected until the fleet stops. It returns an error only for a
+// goroutine that panicked; a lost stream is counted and connected again.
+func (w *fleetWorker) run(ctx context.Context) error {
 	backoff := fleetMinBackoff
 	for {
 		connected, err := w.session(ctx)
+		if _, panicked := errors.AsType[*tick.PanicError](err); panicked {
+			return err
+		}
 		select {
 		case <-w.fleet.stop:
-			return
+			return nil
 		case <-ctx.Done():
-			return
+			return nil
 		default:
 		}
 		if connected {
@@ -201,7 +206,7 @@ func (w *fleetWorker) run(ctx context.Context) {
 		// Half of the wait is random, so workers that lost their streams together do not all
 		// come back at once.
 		if !w.fleet.sleep(ctx, backoff/2+rand.N(backoff/2)) {
-			return
+			return nil
 		}
 		backoff = min(backoff*2, fleetMaxBackoff)
 	}
@@ -234,14 +239,20 @@ func (w *fleetWorker) session(ctx context.Context) (connected bool, err error) {
 	w.fleet.recorder.connected(time.Since(began))
 	defer w.fleet.recorder.left()
 
-	var loops conc.WaitGroup
-	defer loops.Wait()
-	defer cancel()
-	loops.Go(func() { w.beat(ctx, stream, &tokens) })
+	return true, runLoad(ctx, func(live context.Context, g *tick.Group) error {
+		// A failure of the group ends the stream, which is what the read waits for.
+		context.AfterFunc(live, cancel)
+		g.Go("heartbeats", task(func() { w.beat(live, stream, &tokens) }))
+		return w.receive(live, g, stream, &tokens)
+	})
+}
+
+// receive answers the assignments of one stream until the stream ends, and returns why it did.
+func (w *fleetWorker) receive(ctx context.Context, g *tick.Group, stream *fleetStream, tokens *protocol.TokenKeeper) error {
 	for {
-		msg, err := raw.Recv()
+		msg, err := stream.stream.Recv()
 		if err != nil {
-			return true, err
+			return err
 		}
 		received := time.Now()
 		tokens.Receive(msg, received)
@@ -254,7 +265,7 @@ func (w *fleetWorker) session(ctx context.Context) (connected bool, err error) {
 			w.answer(stream, assignment)
 			continue
 		}
-		loops.Go(func() {
+		g.Go("assignment", task(func() {
 			timer := time.NewTimer(w.fleet.cfg.Work)
 			defer timer.Stop()
 			select {
@@ -262,7 +273,7 @@ func (w *fleetWorker) session(ctx context.Context) (connected bool, err error) {
 				w.answer(stream, assignment)
 			case <-ctx.Done():
 			}
-		})
+		}))
 	}
 }
 

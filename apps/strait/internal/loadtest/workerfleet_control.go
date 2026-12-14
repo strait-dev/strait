@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 )
 
 // A fleet is several client processes, on this machine or on others, that one test drives. Each
@@ -85,16 +85,20 @@ func RunFleetClient(ctx context.Context, control, name string) error {
 	if err != nil {
 		return fmt.Errorf("connect to the fleet control at %s: %w", control, err)
 	}
+	return runLoad(ctx, func(ctx context.Context, g *tick.Group) error {
+		return serveFleetClient(ctx, g, conn, name)
+	})
+}
+
+// serveFleetClient follows the commands of the test until the conversation ends.
+func serveFleetClient(ctx context.Context, g *tick.Group, conn net.Conn, name string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var loops conc.WaitGroup
-	defer loops.Wait()
-	defer cancel()
 	// Closing the connection is what ends the read of the next command.
-	loops.Go(func() {
+	g.Go("close the connection", task(func() {
 		<-ctx.Done()
 		_ = conn.Close()
-	})
+	}))
 
 	c := &fleetClient{out: &lineWriter{enc: json.NewEncoder(conn)}}
 	if err := c.out.write(fleetAnswer{Name: name}); err != nil {
@@ -109,14 +113,14 @@ func RunFleetClient(ctx context.Context, control, name string) error {
 			}
 			return fmt.Errorf("the fleet control went away: %w", err)
 		}
-		if err := c.follow(ctx, cmd, &loops); err != nil {
+		if err := c.follow(ctx, cmd, g); err != nil {
 			return err
 		}
 	}
 }
 
 // follow carries out one command.
-func (c *fleetClient) follow(ctx context.Context, cmd fleetCommand, loops *conc.WaitGroup) error {
+func (c *fleetClient) follow(ctx context.Context, cmd fleetCommand, g *tick.Group) error {
 	if cmd.Ping != 0 {
 		return c.out.write(fleetAnswer{Pong: cmd.Ping, Clock: time.Now().UnixNano()})
 	}
@@ -130,7 +134,7 @@ func (c *fleetClient) follow(ctx context.Context, cmd fleetCommand, loops *conc.
 			return errors.Join(err, c.out.write(fleetAnswer{Error: err.Error()}))
 		}
 		c.fleet = fleet
-		loops.Go(func() { c.hold(ctx) })
+		g.Go("hold the fleet", task(func() { c.hold(ctx, g) }))
 	}
 	if cmd.Stop && c.fleet != nil {
 		c.fleet.Stop()
@@ -139,11 +143,10 @@ func (c *fleetClient) follow(ctx context.Context, cmd fleetCommand, loops *conc.
 }
 
 // hold runs the workers and reports until they have left.
-func (c *fleetClient) hold(ctx context.Context) {
+func (c *fleetClient) hold(ctx context.Context, g *tick.Group) {
 	ended := make(chan error, 1)
-	var run conc.WaitGroup
-	defer run.Wait()
-	run.Go(func() { ended <- c.fleet.Run(ctx) })
+	// Run returns a panic of a worker as an error, so the last report always comes.
+	g.Go("fleet", task(func() { ended <- c.fleet.Run(ctx) }))
 
 	ticker := time.NewTicker(fleetReportEvery)
 	defer ticker.Stop()
@@ -171,7 +174,7 @@ func (c *fleetClient) hold(ctx context.Context) {
 // FleetController drives the client processes of one fleet and adds up their reports.
 type FleetController struct {
 	listener net.Listener
-	loops    conc.WaitGroup
+	accept   *tick.Scope
 	cancel   context.CancelFunc
 
 	mu sync.Mutex
@@ -214,15 +217,10 @@ func (c *clockOffset) observe(sent, answered, now time.Time) {
 // NewFleetController accepts client processes on listener until Close.
 func NewFleetController(ctx context.Context, listener net.Listener) *FleetController {
 	ctx, cancel := context.WithCancel(ctx)
-	c := &FleetController{listener: listener, cancel: cancel}
-	c.loops.Go(func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			c.loops.Go(func() { c.serve(ctx, conn) })
-		}
+	c := &FleetController{listener: listener, cancel: cancel, accept: tick.Open(context.WithoutCancel(ctx), 1)}
+	c.accept.Go("accept clients", func(context.Context) (tick.None, error) {
+		c.fail(runLoad(ctx, func(_ context.Context, g *tick.Group) error { return c.acceptClients(ctx, g) }))
+		return tick.None{}, nil
 	})
 	return c
 }
@@ -234,7 +232,7 @@ func (c *FleetController) Addr() string { return c.listener.Addr().String() }
 func (c *FleetController) Close() {
 	c.cancel()
 	_ = c.listener.Close()
-	c.loops.Wait()
+	c.fail(c.accept.Close(context.Background()))
 }
 
 // ping compares the clocks, quickly at first so that the fleet can start.
@@ -352,18 +350,46 @@ func (c *FleetController) TakeBeats() []FleetBeat {
 	return beats
 }
 
+// acceptClients serves each client until Close. A conversation that panics is an error of
+// the fleet and ends no other one.
+func (c *FleetController) acceptClients(ctx context.Context, g *tick.Group) error {
+	for {
+		conn, err := c.listener.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("accept a fleet client: %w", err)
+		}
+		g.Go("client", task(func() {
+			c.fail(runLoad(ctx, func(ctx context.Context, g *tick.Group) error {
+				c.serve(ctx, g, conn)
+				return nil
+			}))
+		}))
+	}
+}
+
+// fail records what broke on this side, so that the test sees it at its next wait.
+func (c *FleetController) fail(err error) {
+	if err == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.errs = append(c.errs, fmt.Errorf("fleet controller: %w", err))
+}
+
 // serve is the conversation with one client.
-func (c *FleetController) serve(ctx context.Context, conn net.Conn) {
+func (c *FleetController) serve(ctx context.Context, g *tick.Group, conn net.Conn) {
 	ctx, cancel := context.WithCancel(ctx)
-	var loops conc.WaitGroup
-	defer loops.Wait()
 	defer cancel()
 
 	lines := json.NewDecoder(bufio.NewReader(conn))
-	loops.Go(func() {
+	g.Go("close the connection", task(func() {
 		<-ctx.Done()
 		_ = conn.Close()
-	})
+	}))
 	var hello fleetAnswer
 	if err := lines.Decode(&hello); err != nil {
 		return
@@ -376,7 +402,7 @@ func (c *FleetController) serve(ctx context.Context, conn net.Conn) {
 	}
 	c.clients = append(c.clients, member)
 	c.mu.Unlock()
-	loops.Go(func() { member.ping(ctx) })
+	g.Go("ping", task(func() { member.ping(ctx) }))
 
 	for {
 		var answer fleetAnswer

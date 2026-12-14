@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil/tasks"
@@ -20,12 +21,12 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 
 	concWG := tasks.New(t)
 	defer concWG.Wait()
-	wg := tasks.New(t)
+	load := tick.Open(t.Context(), tick.NoLimit)
 	slots := make(chan struct{}, 1)
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
 
-	ok := startTrackedLoadtestTrigger(context.Background(), wg, slots, func(context.Context) error {
+	ok := startTrackedLoadtestTrigger(context.Background(), load.Group(), slots, func(context.Context) error {
 		started <- struct{}{}
 		<-release
 		return nil
@@ -36,7 +37,7 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 
 	secondReturned := make(chan struct{})
 	concWG.Go(func() {
-		_ = startTrackedLoadtestTrigger(context.Background(), wg, slots, func(context.Context) error {
+		_ = startTrackedLoadtestTrigger(context.Background(), load.Group(), slots, func(context.Context) error {
 			started <- struct{}{}
 			return nil
 		}, nil, nil)
@@ -49,15 +50,15 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	// The second trigger joins wg once the first frees its slot, so wg is
-	// waited on only after that join.
+	// The second trigger joins the load once the first frees its slot, so the load
+	// closes only after that.
 	close(release)
 	select {
 	case <-secondReturned:
 	case <-time.After(time.Second):
 		require.Fail(t, "second trigger did not start after the first drained")
 	}
-	wg.Wait()
+	require.NoError(t, load.Close(t.Context()))
 }
 
 func TestSleepWithContextReturnsOnCancellation(t *testing.T) {
