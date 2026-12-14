@@ -69,7 +69,6 @@ var environmentUnread = map[string]string{
 	// checked against.
 	"canary_deployments":   "read and written under its job or pipeline",
 	"pipeline_versions":    "read under its pipeline",
-	"pipeline_snapshots":   "read under its pipeline or pipeline run",
 	"pipeline_simulations": "read under its pipeline",
 	"run_attempts":         "read under its run",
 	"job_memory":           "read with the token of a run of the job",

@@ -440,10 +440,10 @@ func TestCronScheduler_TriggerPipeline_CountRunningError(t *testing.T) {
 	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Pipeline{
-		ID:            "wf-count-err",
-		ProjectID:     "p1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+		ID:                "wf-count-err",
+		ProjectID:         "p1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
 	cs.triggerPipeline(context.Background(), wf)
 	require.EqualValues(t, 0,
@@ -485,10 +485,9 @@ func TestCronScheduler_TriggerPipeline_NoSkipPolicy(t *testing.T) {
 	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Pipeline{
-		ID:            "wf-no-skip",
-		ProjectID:     "p1",
-		Cron:          "* * * * *",
-		SkipIfRunning: false,
+		ID:        "wf-no-skip",
+		ProjectID: "p1",
+		Cron:      "* * * * *",
 	}
 	cs.triggerPipeline(context.Background(), wf)
 	require.EqualValues(t, 1,

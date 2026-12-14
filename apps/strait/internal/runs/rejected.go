@@ -35,6 +35,8 @@ func RejectionReason(err error) (reason string, ok bool) {
 		return "usage_limit", true
 	case errors.Is(err, domain.ErrPipelineRunLimit):
 		return "run_limit", true
+	case errors.Is(err, domain.ErrEnvironmentArchived):
+		return "environment_archived", true
 	case errors.Is(err, ErrLimitReached):
 		return "limit_reached", true
 	case errors.Is(err, domain.ErrIdempotencyConflict):

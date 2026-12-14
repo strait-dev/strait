@@ -1,10 +1,14 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
@@ -12,126 +16,119 @@ import (
 	"strait/internal/domain"
 )
 
-func pipelineVersionSnapshotID(pipelineID string, version int) string {
-	return fmt.Sprintf("%s:v%d", pipelineID, version)
+// insertPipelineVersion writes the version the pipeline row in from now has. definition is the SQL of its
+// document.
+func insertPipelineVersion(from, definition string) string {
+	return `
+			INSERT INTO pipeline_versions (
+				id, pipeline_id, version, project_id, environment_id, version_id,
+				backwards_compatible, created_by, updated_by, definition
+			)
+			SELECT w.id::text || ':v' || w.version, w.id, w.version, w.project_id, w.environment_id, w.version_id,
+			       w.backwards_compatible, COALESCE(w.created_by, ''), COALESCE(w.updated_by, ''),` + definition + `
+			FROM ` + from
 }
 
-//nolint:maintidx // The version row and its steps are written together.
-func (q *Queries) CreatePipelineVersionSnapshot(ctx context.Context, pipelineID string, version int) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreatePipelineVersionSnapshot")
-	defer span.End()
+// pipelineStepJobs is a CTE that locks the jobs at param, which the steps of a new version run. The
+// document has no foreign keys, so this is what keeps a job from going while a version that names it is
+// written; DeleteJob looks for such versions after it locked the job.
+func pipelineStepJobs(param string) string {
+	return `step_jobs AS MATERIALIZED (SELECT id FROM jobs WHERE id = ANY(` + param + `::uuid[]) ORDER BY id FOR KEY SHARE)`
+}
 
-	versionID := pipelineVersionSnapshotID(pipelineID, version)
+// pipelineStepJobsExist holds when every job of pipelineStepJobs is there.
+func pipelineStepJobsExist(param string) string {
+	return `(SELECT count(*) FROM step_jobs) = cardinality(` + param + `::uuid[])`
+}
 
-	insertVersion := `
-		INSERT INTO pipeline_versions (
-			id, pipeline_id, version, project_id, name, slug, description, enabled,
-			timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure,
-			version_id, created_by, updated_by, environment_id
-		)
-		SELECT $1, id, version, project_id, name, slug, description, enabled,
-		       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure,
-		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''), environment_id
-		FROM pipelines
-		WHERE id = $2 AND version = $3
-		ON CONFLICT (pipeline_id, version)
-		DO UPDATE SET
-			project_id = EXCLUDED.project_id,
-			name = EXCLUDED.name,
-			slug = EXCLUDED.slug,
-			description = EXCLUDED.description,
-			enabled = EXCLUDED.enabled,
-			timeout_secs = EXCLUDED.timeout_secs,
-			max_concurrent_runs = EXCLUDED.max_concurrent_runs,
-			max_parallel_steps = EXCLUDED.max_parallel_steps,
-			cron = EXCLUDED.cron,
-			cron_timezone = EXCLUDED.cron_timezone,
-			skip_if_running = EXCLUDED.skip_if_running,
-			undo_on_failure = EXCLUDED.undo_on_failure,
-			version_id = EXCLUDED.version_id,
-			created_by = EXCLUDED.created_by,
-			updated_by = EXCLUDED.updated_by`
+func jobsOfPipelineSteps(steps []domain.PipelineStep) []string {
+	ids := make([]string, 0, len(steps))
+	for i := range steps {
+		ids = append(ids, steps[i].JobID, steps[i].CompensationJobID)
+	}
+	return lo.Uniq(lo.Compact(ids))
+}
 
-	tag, err := q.db.Exec(ctx, insertVersion, versionID, pipelineID, version)
+// pipelineDocument is the JSON a version stores. It has no steps when steps is nil.
+func pipelineDocument(w *domain.Pipeline, steps []domain.PipelineStep) ([]byte, error) {
+	definition := w.Definition()
+	definition.Steps = steps
+	if steps == nil {
+		definition.Steps = []domain.PipelineStep{} // the statements that open the document read a list
+	}
+	doc, err := json.Marshal(definition)
 	if err != nil {
-		return fmt.Errorf("insert pipeline version snapshot: %w", err)
+		return nil, fmt.Errorf("marshal pipeline definition: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrPipelineNotFound
+	return doc, nil
+}
+
+// preparePipelineSteps fills in what a step of a new version must have.
+func preparePipelineSteps(pipelineID string, steps []domain.PipelineStep) error {
+	now := time.Now().UTC()
+	refs := make(map[string]struct{}, len(steps))
+	for i := range steps {
+		step := &steps[i]
+		if _, taken := refs[step.StepRef]; taken {
+			return fmt.Errorf("%w: %q", ErrPipelineStepRefTaken, step.StepRef)
+		}
+		refs[step.StepRef] = struct{}{}
+		step.PipelineID = pipelineID
+		fillPipelineStep(step, now)
 	}
-
-	if _, err := q.db.Exec(ctx, `DELETE FROM pipeline_version_steps WHERE pipeline_version_id = $1`, versionID); err != nil {
-		return fmt.Errorf("clear pipeline version steps: %w", err)
-	}
-
-	insertSteps := `
-		INSERT INTO pipeline_version_steps (
-			id, pipeline_version_id, job_id, step_ref, depends_on, condition, on_failure, payload,
-			step_type, approval_timeout_secs, approval_approvers,
-			retry_max_attempts, retry_backoff, retry_initial_delay_secs, retry_max_delay_secs,
-			timeout_secs_override, output_transform,
-			sub_pipeline_id, max_nesting_depth,
-			event_key, event_timeout_secs, event_notify_url, sleep_duration_secs, event_emit_key,
-			concurrency_key, resource_class,
-			cost_gate_threshold_microusd, cost_gate_timeout_secs, cost_gate_default_action,
-			expected_duration_secs, stage_notifications,
-			compensation_job_id, compensation_timeout_secs,
-			pipeline_step_id, event_filter_expr
-		)
-		SELECT
-			$1 || ':' || step_ref,
-			$1,
-			job_id,
-			step_ref,
-			depends_on,
-			condition,
-			on_failure,
-			payload,
-			step_type,
-			approval_timeout_secs,
-			approval_approvers,
-			retry_max_attempts,
-			retry_backoff,
-			retry_initial_delay_secs,
-			retry_max_delay_secs,
-			timeout_secs_override,
-			output_transform,
-			sub_pipeline_id,
-			max_nesting_depth,
-			event_key,
-			event_timeout_secs,
-			event_notify_url,
-			sleep_duration_secs,
-			event_emit_key,
-			concurrency_key,
-			resource_class,
-			cost_gate_threshold_microusd,
-			cost_gate_timeout_secs,
-			cost_gate_default_action,
-			expected_duration_secs,
-			stage_notifications,
-			compensation_job_id,
-			compensation_timeout_secs,
-			id,
-			event_filter_expr
-		FROM pipeline_steps
-		WHERE pipeline_id = $2`
-
-	if _, err := q.db.Exec(ctx, insertSteps, versionID, pipelineID); err != nil {
-		return fmt.Errorf("insert pipeline version steps snapshot: %w", err)
-	}
-
 	return nil
 }
 
+func fillPipelineStep(step *domain.PipelineStep, now time.Time) {
+	if step.ID == "" {
+		step.ID = uuid.Must(uuid.NewV7()).String()
+	}
+	// The document holds these as text, and statements look them up by their one spelling.
+	for _, id := range []*string{&step.JobID, &step.CompensationJobID, &step.SubPipelineID} {
+		if parsed, err := uuid.Parse(*id); err == nil {
+			*id = parsed.String()
+		}
+	}
+	step.OnFailure = cmp.Or(step.OnFailure, domain.FailPipeline)
+	step.StepType = step.StepType.OrJob()
+	step.RetryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
+	step.ResourceClass = cmp.Or(step.ResourceClass, "small")
+	if step.DependsOn == nil {
+		step.DependsOn = []string{}
+	}
+	if step.CreatedAt.IsZero() {
+		step.CreatedAt = now
+	}
+}
+
+// ListStepsByPipeline lists the steps of the current version of a pipeline.
+func (q *Queries) ListStepsByPipeline(ctx context.Context, pipelineID string) ([]domain.PipelineStep, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByPipeline")
+	defer span.End()
+
+	return q.listSteps(ctx, pipelineID, currentPipelineVersion, "")
+}
+
+// ListStepsByPipelineScoped is ListStepsByPipeline for a pipeline of the project. The steps of a
+// pipeline of another project are not listed.
+func (q *Queries) ListStepsByPipelineScoped(ctx context.Context, scope ProjectScope, pipelineID string) ([]domain.PipelineStep, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByPipelineScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list pipeline steps: %w", err)
+	}
+	return q.listSteps(ctx, pipelineID, currentPipelineVersion, projectID)
+}
+
 // ListStepsByPipelineVersion returns the steps one version holds, under the ids
-// that version's step runs name. It reads the snapshot alone: editing the
-// pipeline replaces the live step rows, which a pinned run never sees.
+// that version's step runs name.
 func (q *Queries) ListStepsByPipelineVersion(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByPipelineVersion")
 	defer span.End()
 
-	return q.listStepsByPipelineVersion(ctx, pipelineID, version, "")
+	return q.listSteps(ctx, pipelineID, version, "")
 }
 
 // ListStepsByPipelineVersionScoped is ListStepsByPipelineVersion for a version of a pipeline of
@@ -144,79 +141,35 @@ func (q *Queries) ListStepsByPipelineVersionScoped(ctx context.Context, scope Pr
 	if err != nil {
 		return nil, fmt.Errorf("list steps by pipeline version: %w", err)
 	}
-	return q.listStepsByPipelineVersion(ctx, pipelineID, version, projectID)
+	return q.listSteps(ctx, pipelineID, version, projectID)
 }
 
-// listStepsByPipelineVersion lists the steps of one version. A projectID holds the version to that
-// project.
-func (q *Queries) listStepsByPipelineVersion(ctx context.Context, pipelineID string, version int, projectID string) ([]domain.PipelineStep, error) {
-	within := ""
-	args := []any{pipelineID, version}
+// currentPipelineVersion stands for the version the pipeline row names.
+const currentPipelineVersion = 0
+
+// listSteps lists the steps of one version, in the order they were defined. A projectID holds the
+// pipeline to that project. A version that is not there has no steps.
+func (q *Queries) listSteps(ctx context.Context, pipelineID string, version int, projectID string) ([]domain.PipelineStep, error) {
+	args := sqlArgs{pipelineID}
+	query := `SELECT v.definition -> 'steps' FROM pipeline_versions v WHERE v.pipeline_id = $1 AND v.version = `
+	if version == currentPipelineVersion {
+		query += `(SELECT w.version FROM pipelines w WHERE w.id = $1)`
+	} else {
+		query += args.add(version)
+	}
 	if projectID != "" {
-		within = " AND wv.project_id = $3 AND " + liveProject("$3")
-		args = append(args, projectID)
-	}
-	query := `
-		SELECT
-			wvs.pipeline_step_id,
-			wv.pipeline_id,
-			wvs.job_id,
-			wvs.step_ref,
-			wvs.depends_on,
-			wvs.condition,
-			wvs.on_failure,
-			wvs.payload,
-			wvs.step_type,
-			wvs.approval_timeout_secs,
-			wvs.approval_approvers,
-			wvs.retry_max_attempts,
-			wvs.retry_backoff,
-			wvs.retry_initial_delay_secs,
-			wvs.retry_max_delay_secs,
-			wvs.timeout_secs_override,
-			wvs.output_transform,
-			wvs.sub_pipeline_id,
-			wvs.max_nesting_depth,
-			wvs.event_key,
-			wvs.event_timeout_secs,
-			wvs.event_notify_url,
-			wvs.event_filter_expr,
-			wvs.sleep_duration_secs,
-			wvs.event_emit_key,
-			wvs.concurrency_key,
-			wvs.resource_class,
-			wvs.cost_gate_threshold_microusd,
-			wvs.cost_gate_timeout_secs,
-			wvs.cost_gate_default_action,
-			wvs.expected_duration_secs,
-			wvs.stage_notifications,
-			wvs.compensation_job_id,
-			wvs.compensation_timeout_secs,
-			wvs.created_at
-		FROM pipeline_version_steps wvs
-		JOIN pipeline_versions wv ON wv.id = wvs.pipeline_version_id
-		WHERE wv.pipeline_id = $1 AND wv.version = $2` + within + `
-		ORDER BY wvs.created_at ASC`
-
-	rows, err := q.db.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list steps by pipeline version: %w", err)
-	}
-	defer rows.Close()
-
-	steps := make([]domain.PipelineStep, 0, 16)
-	for rows.Next() {
-		step, scanErr := scanPipelineStep(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list steps by pipeline version scan: %w", scanErr)
-		}
-		steps = append(steps, *step)
+		project := args.add(projectID)
+		query += " AND v.project_id = " + project + " AND " + liveProject(project)
 	}
 
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list steps by pipeline version rows: %w", err)
+	var steps []domain.PipelineStep
+	err := q.db.QueryRow(ctx, query, args...).Scan(&steps)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("list pipeline steps: %w", err)
 	}
-
+	if steps == nil {
+		steps = []domain.PipelineStep{}
+	}
 	return steps, nil
 }
 
@@ -257,7 +210,25 @@ func (q *Queries) countRunningPipelineRuns(ctx context.Context, pipelineID, proj
 	return count, nil
 }
 
-// ListPipelineVersions returns version snapshots for a pipeline, newest first.
+// pipelineVersionColumns is what scanPipelineVersion reads. The steps stay behind: ListStepsByPipelineVersion
+// reads them.
+const pipelineVersionColumns = `id, pipeline_id, version, project_id, definition - 'steps',
+		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''), created_at`
+
+func scanPipelineVersion(row scanTarget) (*domain.PipelineVersion, error) {
+	var v domain.PipelineVersion
+	var d domain.PipelineDefinition
+	if err := row.Scan(&v.ID, &v.PipelineID, &v.Version, &v.ProjectID, &d, &v.VersionID, &v.CreatedBy, &v.UpdatedBy, &v.CreatedAt); err != nil {
+		return nil, err
+	}
+	v.Name, v.Slug, v.Description, v.Enabled = d.Name, d.Slug, d.Description, d.Enabled
+	v.TimeoutSecs, v.MaxConcurrentRuns, v.MaxParallelSteps = d.TimeoutSecs, d.MaxConcurrentRuns, d.MaxParallelSteps
+	v.Cron, v.CronTimezone, v.CronOverlapPolicy = d.Cron, d.CronTimezone, d.CronOverlapPolicy
+	v.UndoOnFailure = d.UndoOnFailure
+	return &v, nil
+}
+
+// ListPipelineVersions returns the versions of a pipeline, newest first.
 func (q *Queries) ListPipelineVersions(ctx context.Context, pipelineID string, limit int) ([]domain.PipelineVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListPipelineVersions")
 	defer span.End()
@@ -286,12 +257,7 @@ func (q *Queries) listPipelineVersions(ctx context.Context, pipelineID string, l
 		args = append(args, projectID)
 	}
 	query := `
-		SELECT id, pipeline_id, version, project_id, name, slug,
-		       COALESCE(description, ''), enabled,
-		       timeout_secs, max_concurrent_runs, max_parallel_steps,
-		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running, undo_on_failure,
-		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''),
-		       created_at
+		SELECT ` + pipelineVersionColumns + `
 		FROM pipeline_versions
 		WHERE pipeline_id = $1` + within + `
 		ORDER BY version DESC
@@ -305,16 +271,11 @@ func (q *Queries) listPipelineVersions(ctx context.Context, pipelineID string, l
 
 	versions := make([]domain.PipelineVersion, 0, limit)
 	for rows.Next() {
-		var v domain.PipelineVersion
-		if err := rows.Scan(
-			&v.ID, &v.PipelineID, &v.Version, &v.ProjectID, &v.Name, &v.Slug,
-			&v.Description, &v.Enabled, &v.TimeoutSecs, &v.MaxConcurrentRuns,
-			&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning, &v.UndoOnFailure,
-			&v.VersionID, &v.CreatedBy, &v.UpdatedBy, &v.CreatedAt,
-		); err != nil {
+		v, err := scanPipelineVersion(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan pipeline version: %w", err)
 		}
-		versions = append(versions, v)
+		versions = append(versions, *v)
 	}
 
 	if err := rows.Err(); err != nil {
@@ -323,7 +284,7 @@ func (q *Queries) listPipelineVersions(ctx context.Context, pipelineID string, l
 	return versions, nil
 }
 
-// GetPipelineVersion retrieves a pipeline version snapshot by version number.
+// GetPipelineVersion retrieves a pipeline version by version number.
 func (q *Queries) GetPipelineVersion(ctx context.Context, pipelineID string, version int) (*domain.PipelineVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPipelineVersion")
 	defer span.End()
@@ -347,12 +308,7 @@ func (q *Queries) GetPipelineVersionScoped(ctx context.Context, scope ProjectSco
 func (q *Queries) getPipelineVersion(ctx context.Context, pipelineID string, version int, projectID string) (*domain.PipelineVersion, error) {
 	args := sqlArgs{pipelineID, version}
 	query := `
-		SELECT id, pipeline_id, version, project_id, name, slug,
-		       COALESCE(description, ''), enabled,
-		       timeout_secs, max_concurrent_runs, max_parallel_steps,
-		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running, undo_on_failure,
-		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''),
-		       created_at
+		SELECT ` + pipelineVersionColumns + `
 		FROM pipeline_versions
 		WHERE pipeline_id = $1 AND version = $2`
 	if projectID != "" {
@@ -360,20 +316,14 @@ func (q *Queries) getPipelineVersion(ctx context.Context, pipelineID string, ver
 		query += " AND project_id = " + project + " AND " + liveProject(project)
 	}
 
-	var v domain.PipelineVersion
-	err := q.db.QueryRow(ctx, query, args...).Scan(
-		&v.ID, &v.PipelineID, &v.Version, &v.ProjectID, &v.Name, &v.Slug,
-		&v.Description, &v.Enabled, &v.TimeoutSecs, &v.MaxConcurrentRuns,
-		&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning, &v.UndoOnFailure,
-		&v.VersionID, &v.CreatedBy, &v.UpdatedBy, &v.CreatedAt,
-	)
+	v, err := scanPipelineVersion(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrPipelineNotFound
 		}
 		return nil, fmt.Errorf("get pipeline version: %w", err)
 	}
-	return &v, nil
+	return v, nil
 }
 
 // GetPipelineVersionByVersionID retrieves a single pipeline version by its nanoid version_id.
@@ -406,29 +356,18 @@ func (q *Queries) getPipelineVersionByVersionID(ctx context.Context, pipelineID,
 		args = append(args, projectID)
 	}
 	query := `
-		SELECT id, pipeline_id, version, project_id, name, slug,
-		       COALESCE(description, ''), enabled,
-		       timeout_secs, max_concurrent_runs, max_parallel_steps,
-		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running, undo_on_failure,
-		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''),
-		       created_at
+		SELECT ` + pipelineVersionColumns + `
 		FROM pipeline_versions
 		WHERE pipeline_id = $1 AND version_id = $2` + within
 
-	var v domain.PipelineVersion
-	err := q.db.QueryRow(ctx, query, args...).Scan(
-		&v.ID, &v.PipelineID, &v.Version, &v.ProjectID, &v.Name, &v.Slug,
-		&v.Description, &v.Enabled, &v.TimeoutSecs, &v.MaxConcurrentRuns,
-		&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning, &v.UndoOnFailure,
-		&v.VersionID, &v.CreatedBy, &v.UpdatedBy, &v.CreatedAt,
-	)
+	v, err := scanPipelineVersion(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrPipelineVersionNotFound
 		}
 		return nil, fmt.Errorf("get pipeline version by version_id: %w", err)
 	}
-	return &v, nil
+	return v, nil
 }
 
 // ListRetrySettingsOfSteps returns, by the id of the step run, what the steps of those step runs set
@@ -446,11 +385,10 @@ func (q *Queries) ListRetrySettingsOfSteps(ctx context.Context, system SystemSco
 		return settings, nil
 	}
 	rows, err := q.db.Query(ctx, `
-		SELECT sr.id, wvs.step_ref, wvs.retry_max_attempts, wvs.retry_backoff, wvs.retry_initial_delay_secs, wvs.retry_max_delay_secs
+		SELECT sr.id, s.step
 		FROM pipeline_step_runs sr
-		JOIN pipeline_runs w ON w.id = sr.pipeline_run_id
-		JOIN pipeline_versions wv ON wv.pipeline_id = w.pipeline_id AND wv.version = w.pipeline_version
-		JOIN pipeline_version_steps wvs ON wvs.pipeline_version_id = wv.id AND wvs.step_ref = sr.step_ref
+		JOIN runs w ON w.id = sr.pipeline_run_id AND w.kind = 'pipeline'
+		`+stepOfRun("w", "sr")+`
 		WHERE sr.id = ANY($1::uuid[])`, stepRunIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list retry settings of steps: %w", err)
@@ -459,18 +397,24 @@ func (q *Queries) ListRetrySettingsOfSteps(ctx context.Context, system SystemSco
 	for rows.Next() {
 		var id string
 		var step domain.PipelineStep
-		var maxAttempts, initial, ceiling *int
-		var backoff *string
-		if err := rows.Scan(&id, &step.StepRef, &maxAttempts, &backoff, &initial, &ceiling); err != nil {
+		if err := rows.Scan(&id, &step); err != nil {
 			return nil, fmt.Errorf("list retry settings of steps: %w", err)
 		}
-		step.RetryMaxAttempts = lo.FromPtr(maxAttempts)
-		step.RetryBackoff = domain.RetryBackoffPolicy(lo.FromPtr(backoff))
-		step.RetryInitialDelaySecs, step.RetryMaxDelaySecs = lo.FromPtr(initial), lo.FromPtr(ceiling)
-		settings[id] = &step
+		settings[id] = &domain.PipelineStep{
+			StepRef:          step.StepRef,
+			RetryMaxAttempts: step.RetryMaxAttempts, RetryBackoff: step.RetryBackoff,
+			RetryInitialDelaySecs: step.RetryInitialDelaySecs, RetryMaxDelaySecs: step.RetryMaxDelaySecs,
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list retry settings of steps: %w", err)
 	}
 	return settings, nil
+}
+
+// stepOfRun joins, as s.step, the JSON of the step a step run executes: from the version its run is pinned
+// to. run is the alias of the pipeline run in runs, stepRun that of the step run.
+func stepOfRun(run, stepRun string) string {
+	return `JOIN pipeline_versions v ON v.pipeline_id = ` + run + `.definition_id AND v.version = ` + run + `.job_version
+		JOIN LATERAL jsonb_array_elements(v.definition -> 'steps') s(step) ON s.step ->> 'step_ref' = ` + stepRun + `.step_ref`
 }

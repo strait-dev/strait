@@ -31,8 +31,7 @@ func TestReaperFailsAStalledPipelineRunWhole_PIPE216(t *testing.T) {
 	define := func(step domain.PipelineStep) *domain.Pipeline {
 		wf := testutil.MustCreatePipeline(t, ctx, st, &testutil.PipelineOpts{ProjectID: &project})
 		step.PipelineID = wf.ID
-		require.NoError(t, st.CreatePipelineStep(ctx, &step))
-		require.NoError(t, st.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
+		require.NoError(t, testutil.AddPipelineStep(ctx, st, &step))
 		return wf
 	}
 	child := define(domain.PipelineStep{StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: "go"})

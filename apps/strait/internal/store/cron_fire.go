@@ -112,6 +112,35 @@ func (q *Queries) CronPipelineRunExists(ctx context.Context, projectID, pipeline
 	return exists, nil
 }
 
+// ListPipelineRunsReplacedByCronFire lists the open runs of a pipeline that are older than the run of the
+// fire, which cancel_running cancels.
+func (q *Queries) ListPipelineRunsReplacedByCronFire(ctx context.Context, scope ProjectScope, pipelineID, key string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListPipelineRunsReplacedByCronFire")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list replaced pipeline runs: %w", err)
+	}
+	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
+		SELECT o.id::text
+		FROM runs f
+		JOIN runs o ON o.kind = 'pipeline' AND o.definition_id = f.definition_id AND o.project_id = f.project_id
+			AND o.index_state IN `+pipelineRunOpenIndexStates+` AND (o.created_at, o.id) < (f.created_at, f.id)
+		WHERE f.kind = 'pipeline' AND f.definition_id = $1 AND f.project_id = $2 AND f.triggered_by = 'cron'
+		  AND f.tags ->> 'cron_fire_key' = $3
+		ORDER BY o.id`,
+		pipelineID, projectID, key)
+	if err != nil {
+		return nil, fmt.Errorf("list replaced pipeline runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list replaced pipeline runs: %w", err)
+	}
+	return ids, nil
+}
+
 // CancelRunsReplacedByCronFire cancels the job's other active runs, and every unfinished run
 // below them, for the cancel_running overlap policy. Inside a fire transaction it uses a
 // savepoint, so both cancels commit with the new run and a failed one still lets that run commit.

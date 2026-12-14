@@ -101,13 +101,12 @@ func TestTRIG004_ProjectMinimumIntervalHoldsOnEveryRouteThatSavesASchedule(t *te
 			GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 				return &store.ProjectQuota{MinScheduleIntervalSecs: 300}, nil
 			},
-			GetJobFunc:             func(_ context.Context, id string) (*domain.Job, error) { return job(id), nil },
-			CreateJobFunc:          func(context.Context, *domain.Job) error { write(); return nil },
-			UpdateJobFunc:          func(context.Context, store.TenantScope, *domain.Job) error { write(); return nil },
-			GetPipelineFunc:        func(_ context.Context, id string) (*domain.Pipeline, error) { return pipeline(id), nil },
-			CreatePipelineStepFunc: func(context.Context, *domain.PipelineStep) error { return nil },
-			CreatePipelineFunc:     func(context.Context, *domain.Pipeline) error { write(); return nil },
-			UpdatePipelineFunc:     func(context.Context, *domain.Pipeline) error { write(); return nil },
+			GetJobFunc:         func(_ context.Context, id string) (*domain.Job, error) { return job(id), nil },
+			CreateJobFunc:      func(context.Context, *domain.Job) error { write(); return nil },
+			UpdateJobFunc:      func(context.Context, store.TenantScope, *domain.Job) error { write(); return nil },
+			GetPipelineFunc:    func(_ context.Context, id string) (*domain.Pipeline, error) { return pipeline(id), nil },
+			CreatePipelineFunc: func(context.Context, *domain.Pipeline, ...domain.PipelineStep) error { write(); return nil },
+			UpdatePipelineFunc: func(context.Context, *domain.Pipeline) error { write(); return nil },
 			ListStepsByPipelineFunc: func(context.Context, string) ([]domain.PipelineStep, error) {
 				return nil, nil
 			},

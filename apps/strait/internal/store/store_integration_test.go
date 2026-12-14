@@ -3561,7 +3561,7 @@ func TestPipelineStep_CRUD(t *testing.T) {
 		Payload:       json.RawMessage(`{"batch":1}`),
 		ResourceClass: "medium",
 	}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
 	require.NotEmpty(t, step.ID)
 	require.False(t, step.CreatedAt.
@@ -3575,8 +3575,10 @@ func TestPipelineStep_CRUD(t *testing.T) {
 		step.ResourceClass,
 	)
 
-	got, err := q.GetPipelineStep(ctx, step.ID)
+	read, err := q.ListStepsByPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
+	require.Len(t, read, 1)
+	got := read[0]
 	require.False(t, got.ID !=
 		step.ID ||
 		got.
@@ -3609,7 +3611,7 @@ func TestPipelineStep_CRUD(t *testing.T) {
 		DependsOn:  []string{"extract"},
 		OnFailure:  domain.SkipDependents,
 	}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		dependent,
 	))
 
@@ -3621,18 +3623,11 @@ func TestPipelineStep_CRUD(t *testing.T) {
 		steps[1].ID !=
 			dependent.ID,
 	)
-	require.NoError(t, q.DeleteStepsByPipeline(ctx, pipeline.
-		ID))
+	require.NoError(t, q.PublishPipeline(ctx, pipeline, nil))
 
 	steps, err = q.ListStepsByPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
 	require.Empty(t, steps)
-
-	if _, err := q.GetPipelineStep(ctx, step.ID); !errors.Is(err, store.ErrPipelineStepNotFound) {
-		require.Failf(t, "test failure",
-
-			"GetPipelineStep() after delete error = %v, want ErrPipelineStepNotFound", err)
-	}
 
 	empty, err := q.ListStepsByPipeline(ctx, newID())
 	require.NoError(t, err)
@@ -3662,7 +3657,7 @@ func TestPipelineStepLookupScopesThroughParentPipelineUnderRLS(t *testing.T) {
 		StepRef:    "own",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepA))
 
 	jobB := mustCreateJob(t, ctx, q, projectB)
@@ -3680,37 +3675,24 @@ func TestPipelineStepLookupScopesThroughParentPipelineUnderRLS(t *testing.T) {
 		StepRef:    "foreign",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepB))
 
 	runAsProject(t, ctx, projectA, false, func(txq *store.Queries) {
-		own, err := txq.GetPipelineStep(ctx, stepA.ID)
+		own, err := txq.ListStepsByPipeline(ctx, pipelineA.ID)
 		require.NoError(t, err)
-		require.Equal(t, stepA.
-			ID,
-			own.ID,
-		)
-
-		if _, err := txq.GetPipelineStep(ctx, stepB.ID); !errors.Is(err, store.ErrPipelineStepNotFound) {
-			require.Failf(t, "test failure",
-
-				"GetPipelineStep(foreign) error = %v, want ErrPipelineStepNotFound", err)
-		}
+		require.Len(t, own, 1)
+		require.Equal(t, stepA.ID, own[0].ID)
 
 		foreignSteps, err := txq.ListStepsByPipeline(ctx, pipelineB.ID)
 		require.NoError(t, err)
 		require.Empty(t, foreignSteps)
-		require.NoError(t, txq.
-			DeleteStepsByPipeline(ctx, pipelineB.
-				ID))
+		require.ErrorIs(t, txq.PublishPipeline(ctx, pipelineB, nil), store.ErrPipelineNotFound)
 	})
 
-	foreignAfterDelete, err := q.GetPipelineStep(ctx, stepB.ID)
+	foreign, err := q.ListStepsByPipeline(ctx, pipelineB.ID)
 	require.NoError(t, err)
-	require.Equal(t, stepB.
-		ID,
-		foreignAfterDelete.
-			ID)
+	require.Len(t, foreign, 1, "a publish of another project changed nothing")
 }
 
 func TestPipelineRun_CRUD(t *testing.T) {
@@ -3945,7 +3927,7 @@ func TestPipelineStepRun_CRUD(t *testing.T) {
 		StepRef:    "s1",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
 
 	run := &domain.PipelineRun{
@@ -4073,7 +4055,7 @@ func TestPipelineStepRun_TargetedListings(t *testing.T) {
 		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "d", DependsOn: []string{"a"}},
 	}
 	for _, step := range steps {
-		require.NoError(t, q.CreatePipelineStep(ctx,
+		require.NoError(t, testutil.AddPipelineStep(ctx, q,
 			step))
 	}
 
@@ -4143,15 +4125,15 @@ func TestPipelineStepRun_GetOutputs(t *testing.T) {
 	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
 	stepA := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "a", DependsOn: []string{}}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepA))
 
 	stepB := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{}}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepB))
 
 	stepC := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "c", DependsOn: []string{}}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepC))
 
 	run := &domain.PipelineRun{
@@ -4929,7 +4911,7 @@ func TestPipelineStepApproval_CRUD(t *testing.T) {
 	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "approval-step"}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
 
 	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
@@ -5159,7 +5141,7 @@ func TestGetStepRunByPipelineRunAndRef(t *testing.T) {
 	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "my-step"}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
 
 	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
@@ -5372,7 +5354,7 @@ func TestIncrementStepRunAttempt(t *testing.T) {
 	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "inc-step"}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
 
 	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
@@ -5640,7 +5622,7 @@ func TestUpdateRunDebugMode(t *testing.T) {
 		ErrRunNotFound)
 }
 
-func TestCreatePipelineVersionSnapshot(t *testing.T) {
+func TestListStepsByPipelineVersion(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -5654,23 +5636,19 @@ func TestCreatePipelineVersionSnapshot(t *testing.T) {
 
 	// Add steps
 	step1 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-a"}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step1))
 
 	step2 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-b", DependsOn: []string{"step-a"}}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step2))
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
-		wf.ID, 1))
-
-	// Snapshot version 1
 
 	// List steps by version 1
 	steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, steps, 2)
 
-	// Verify step refs and that returned IDs map to canonical pipeline_steps IDs.
+	// Verify step refs and that returned IDs map to the IDs the steps were given.
 	refs := make(map[string]bool)
 	idByRef := make(map[string]string, len(steps))
 	for _, s := range steps {
@@ -5682,11 +5660,6 @@ func TestCreatePipelineVersionSnapshot(t *testing.T) {
 	require.False(t, idByRef["step-a"] != step1.
 		ID || idByRef["step-b"] !=
 		step2.ID)
-
-	// Snapshot nonexistent pipeline
-	err = q.CreatePipelineVersionSnapshot(ctx, newID(), 1)
-	require.ErrorIs(t, err, store.
-		ErrPipelineNotFound)
 }
 
 func TestListStepsByPipelineVersion_Empty(t *testing.T) {
@@ -5694,7 +5667,6 @@ func TestListStepsByPipelineVersion_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	// No snapshot exists for this pipeline/version
 	steps, err := q.ListStepsByPipelineVersion(ctx, newID(), 99)
 	require.NoError(t, err)
 	require.Empty(t, steps)
@@ -5713,10 +5685,8 @@ func TestPipelineVersionSnapshot_MultipleVersions(t *testing.T) {
 
 	// V1: one step
 	step1 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "only-step-v1"}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step1))
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
-		wf.ID, 1))
 
 	// Update pipeline to v2
 	wf.Name = "wf-multi-v2"
@@ -5727,10 +5697,8 @@ func TestPipelineVersionSnapshot_MultipleVersions(t *testing.T) {
 
 	// Add a second step for v2
 	step2 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "new-step-v2"}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step2))
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
-		wf.ID, 2))
 
 	// V1 should have 1 step
 	v1Steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
@@ -6141,10 +6109,8 @@ func TestPipelineVersionSnapshot(t *testing.T) {
 	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-version"}
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
-		wf.ID, 1))
 
 	steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
 	require.NoError(t, err)
@@ -8257,35 +8223,15 @@ func TestListPipelineVersions(t *testing.T) {
 	wf.CronTimezone = "UTC"
 
 	stepRef := "step-" + newID()
-	require.NoError(t, q.CreatePipelineStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		&domain.
 			PipelineStep{
 			ID: newID(), PipelineID: wf.
 				ID, JobID: job.ID, StepRef: stepRef,
 		}))
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
-		wf.ID, wf.Version,
-	))
-
-	v1VersionID := "wfv1-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_versions SET version_id = $3 WHERE pipeline_id = $1 AND version = $2`, wf.ID, 1, v1VersionID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set pipeline version_id v1 error = %v", err)
-	}
 
 	wf.Name = "wf-versions-v2"
 	require.NoError(t, q.UpdatePipeline(ctx, wf))
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
-		wf.ID, wf.Version,
-	))
-
-	v2VersionID := "wfv2-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_versions SET version_id = $3 WHERE pipeline_id = $1 AND version = $2`, wf.ID, 2, v2VersionID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set pipeline version_id v2 error = %v", err)
-	}
 
 	versions, err := q.ListPipelineVersions(ctx, wf.ID, 10)
 	require.NoError(t, err)
@@ -8313,16 +8259,6 @@ func TestGetPipelineVersionByVersionID(t *testing.T) {
 		require.Failf(t, "test failure",
 
 			"set pipeline cron fields error = %v", err)
-	}
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
-		wf.ID, wf.Version,
-	))
-
-	versionID := "wfid-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_versions SET version_id = $3 WHERE pipeline_id = $1 AND version = $2`, wf.ID, wf.Version, versionID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set pipeline version_id error = %v", err)
 	}
 
 	versions, err := q.ListPipelineVersions(ctx, wf.ID, 10)

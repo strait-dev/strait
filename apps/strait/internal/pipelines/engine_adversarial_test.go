@@ -3,7 +3,6 @@ package pipelines
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -393,68 +392,6 @@ func TestStepExecution_CostGateNegativeThreshold(t *testing.T) {
 	require.True(t, enqueued)
 }
 
-// TestSnapshotEnforcement_StaleVersion verifies that GetOrCreatePipelineSnapshot
-// is called during trigger and its result is stored in the pipeline run.
-func TestSnapshotEnforcement_StaleVersion(t *testing.T) {
-	t.Parallel()
-
-	snapshotCalled := false
-	ms := minimalPipelineStore("wf-1", "proj-1", singleJobStep())
-
-	// Replace the default GetOrCreatePipelineSnapshot with one that tracks calls.
-	origStore := ms
-	snapshotStore := &snapshotTrackingEngineStore{
-		mockEngineStore: origStore,
-		getOrCreatePipelineSnapshotFn: func(_ context.Context, wf *domain.Pipeline, _ []domain.PipelineStep) (*domain.PipelineSnapshot, error) {
-			snapshotCalled = true
-			return &domain.PipelineSnapshot{
-				ID:         "snap-v1",
-				PipelineID: wf.ID,
-				Version:    wf.Version,
-			}, nil
-		},
-	}
-
-	engine := NewPipelineEngine(snapshotStore, &mockEngineQueue{}, slog.Default())
-
-	run, err := engine.TriggerPipeline(
-		context.Background(), "wf-1", "proj-1",
-		json.RawMessage(`{}`), "manual", nil, nil,
-	)
-	require.NoError(t,
-		err)
-	require.True(t, snapshotCalled)
-	require.Equal(t, "snap-v1",
-		run.PipelineSnapshotID,
-	)
-}
-
-// TestSnapshotEnforcement_ConcurrentUpdate verifies that if
-// GetOrCreatePipelineSnapshot returns an error (simulating a concurrent
-// modification), TriggerPipeline propagates the error.
-func TestSnapshotEnforcement_ConcurrentUpdate(t *testing.T) {
-	t.Parallel()
-
-	ms := minimalPipelineStore("wf-1", "proj-1", singleJobStep())
-
-	snapshotStore := &snapshotTrackingEngineStore{
-		mockEngineStore: ms,
-		getOrCreatePipelineSnapshotFn: func(_ context.Context, _ *domain.Pipeline, _ []domain.PipelineStep) (*domain.PipelineSnapshot, error) {
-			return nil, errors.New("concurrent modification: version changed")
-		},
-	}
-
-	engine := NewPipelineEngine(snapshotStore, &mockEngineQueue{}, slog.Default())
-
-	_, err := engine.TriggerPipeline(
-		context.Background(), "wf-1", "proj-1",
-		json.RawMessage(`{}`), "manual", nil, nil,
-	)
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "create pipeline snapshot")
-}
-
 // FuzzPipelinePayload verifies that TriggerPipeline does not panic on
 // arbitrary payload bytes.
 func FuzzPipelinePayload(f *testing.F) {
@@ -501,22 +438,3 @@ func FuzzStepOverrides(f *testing.F) {
 		)
 	})
 }
-
-// snapshotTrackingEngineStore wraps mockEngineStore to override
-// GetOrCreatePipelineSnapshot with custom behavior.
-type snapshotTrackingEngineStore struct {
-	*mockEngineStore
-
-	getOrCreatePipelineSnapshotFn func(ctx context.Context, wf *domain.Pipeline, steps []domain.PipelineStep) (*domain.PipelineSnapshot, error)
-}
-
-// GetOrCreatePipelineSnapshot delegates to the custom function if set.
-func (s *snapshotTrackingEngineStore) GetOrCreatePipelineSnapshot(ctx context.Context, wf *domain.Pipeline, steps []domain.PipelineStep) (*domain.PipelineSnapshot, error) {
-	if s.getOrCreatePipelineSnapshotFn != nil {
-		return s.getOrCreatePipelineSnapshotFn(ctx, wf, steps)
-	}
-	return &domain.PipelineSnapshot{ID: "snap-default"}, nil
-}
-
-// Ensure snapshotTrackingEngineStore satisfies EngineStore.
-var _ EngineStore = (*snapshotTrackingEngineStore)(nil)

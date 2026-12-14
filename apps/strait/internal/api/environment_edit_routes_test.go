@@ -72,7 +72,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Pipelin
 	ms.ListStepsByPipelineFunc = func(context.Context, string) ([]domain.PipelineStep, error) {
 		return []domain.PipelineStep{{StepRef: "run", JobID: "job-staging"}}, nil
 	}
-	ms.CreatePipelineFunc = func(_ context.Context, wf *domain.Pipeline) error {
+	ms.CreatePipelineFunc = func(_ context.Context, wf *domain.Pipeline, _ ...domain.PipelineStep) error {
 		wf.ID = "new-pipeline"
 		f.record("create pipeline " + wf.Slug)
 		return nil
@@ -80,6 +80,9 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Pipelin
 	ms.UpdatePipelineFunc = func(_ context.Context, wf *domain.Pipeline) error {
 		f.record("update pipeline " + wf.ID)
 		return nil
+	}
+	ms.PublishPipelineFunc = func(ctx context.Context, wf *domain.Pipeline, _ []domain.PipelineStep) error {
+		return ms.UpdatePipelineFunc(ctx, wf)
 	}
 	ms.DeletePipelineFunc = func(_ context.Context, id string) error {
 		f.record("delete pipeline " + id)

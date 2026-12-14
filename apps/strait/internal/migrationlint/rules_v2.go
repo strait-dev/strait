@@ -40,7 +40,7 @@ var hotTables = tableSet(
 // retention deletes children first.
 var bigTables = tableSet(
 	"actions", "enqueue_outbox", "enqueue_outbox_history", "event_outbox", "events", "outbox", "pipeline_step_runs", "record_entries",
-	"run_attempts", "run_events", "runs", "timers", "webhook_deliveries", "pipeline_step_runs", "pipeline_steps",
+	"run_attempts", "run_events", "runs", "timers", "webhook_deliveries", "pipeline_step_runs",
 )
 
 func tableSet(names ...string) map[string]bool {

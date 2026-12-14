@@ -56,7 +56,6 @@ func TestIntegration_StepStartAfterLostRunningWrite(t *testing.T) {
 	wf := testutil.MustCreatePipeline(t, ctx, queries, &testutil.PipelineOpts{ProjectID: new(project)})
 	job := testutil.MustCreateJob(t, ctx, queries, &testutil.JobOpts{ProjectID: new(project)})
 	testutil.MustCreatePipelineStep(t, ctx, queries, wf.ID, &testutil.PipelineStepOpts{JobID: new(job.ID), StepRef: new("only")})
-	require.NoError(t, queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 
 	t.Run("DUR-032 a step that lost its running write starts one job run", func(t *testing.T) {
 		allow := refuseRunningWrite(t, db)
@@ -75,9 +74,10 @@ func TestIntegration_StepStartAfterLostRunningWrite(t *testing.T) {
 		stepRun := loadStepRun(t, ctx, queries, pipelineRunID)
 		wfRun, err := queries.GetPipelineRun(ctx, pipelineRunID)
 		require.NoError(t, err)
-		step, err := queries.GetPipelineStep(ctx, stepRun.PipelineStepID)
+		steps, err := queries.ListStepsByPipeline(ctx, wf.ID)
 		require.NoError(t, err)
-		require.NoError(t, NewPipelineEngine(queries, pgq, slog.Default()).startStep(ctx, stepRun, step, wfRun, nil))
+		require.Len(t, steps, 1)
+		require.NoError(t, NewPipelineEngine(queries, pgq, slog.Default()).startStep(ctx, stepRun, &steps[0], wfRun, nil))
 
 		var jobRuns int
 		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE pipeline_step_run_id = $1`, stepRunID).Scan(&jobRuns))

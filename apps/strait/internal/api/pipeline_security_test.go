@@ -40,7 +40,7 @@ func TestPipeline_VersionPublishConcurrent(t *testing.T) {
 				Version:   version,
 			}, nil
 		},
-		UpdatePipelineFunc: func(_ context.Context, wf *domain.Pipeline) error {
+		PublishPipelineFunc: func(_ context.Context, wf *domain.Pipeline, _ []domain.PipelineStep) error {
 			mu.Lock()
 			defer mu.Unlock()
 			version++
@@ -49,15 +49,6 @@ func TestPipeline_VersionPublishConcurrent(t *testing.T) {
 		},
 		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
-		},
-		CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
-		},
-		DeleteStepsByPipelineFunc: func(_ context.Context, _ string) error {
-			return nil
-		},
-		CreatePipelineStepFunc: func(_ context.Context, _ *domain.PipelineStep) error {
-			return nil
 		},
 		CountActivePipelineRunsByVersionFunc: func(_ context.Context, _ string, _ string) (int, error) {
 			return 0, nil

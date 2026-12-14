@@ -184,9 +184,8 @@ func (e chainingEnv) chain(t *testing.T, slug string, first, second *testutil.Pi
 	firstRef, secondRef := "first", "second"
 	first.StepRef, second.StepRef, second.DependsOn = &firstRef, &secondRef, []string{firstRef}
 	for _, opts := range []*testutil.PipelineStepOpts{first, second} {
-		require.NoError(t, e.queries.CreatePipelineStep(ctx, testutil.BuildPipelineStep(wf.ID, opts)))
+		require.NoError(t, testutil.AddPipelineStep(ctx, e.queries, testutil.BuildPipelineStep(wf.ID, opts)))
 	}
-	require.NoError(t, e.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	return wf
 }
 

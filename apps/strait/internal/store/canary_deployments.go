@@ -19,11 +19,36 @@ var ErrCanaryNotFound = domain.ErrCanaryNotFound
 // ErrCanaryAlreadyActive is returned when attempting to create a canary for a pipeline that already has one.
 var ErrCanaryAlreadyActive = errors.New("an active canary deployment already exists for this pipeline")
 
+// CreateCanaryDeployment starts a canary between two versions of a pipeline. New runs can then start with
+// either, so both are held to the rule against loops.
 func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error {
 	q = q.forRecord(ctx, canary.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateCanaryDeployment")
 	defer span.End()
 
+	var routed []domain.PipelineStep
+	for _, version := range []int{canary.SourceVersion, canary.TargetVersion} {
+		steps, err := q.listSteps(ctx, canary.PipelineID, version, "")
+		if err != nil {
+			return fmt.Errorf("create canary deployment: %w", err)
+		}
+		routed = append(routed, steps...)
+	}
+	if len(subPipelinesOf(routed)) == 0 {
+		return q.createCanaryDeployment(ctx, canary)
+	}
+	return q.withTxInheritKeys(ctx, func(tx *Queries) error {
+		if err := tx.lockPipelineGraph(ctx, canary.ProjectID, routed); err != nil {
+			return fmt.Errorf("create canary deployment: %w", err)
+		}
+		if err := tx.checkPipelineLoop(ctx, canary.ProjectID, canary.PipelineID, subPipelinesOf(routed)); err != nil {
+			return fmt.Errorf("create canary deployment: %w", err)
+		}
+		return tx.createCanaryDeployment(ctx, canary)
+	})
+}
+
+func (q *Queries) createCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error {
 	if canary.ID == "" {
 		canary.ID = uuid.Must(uuid.NewV7()).String()
 	}

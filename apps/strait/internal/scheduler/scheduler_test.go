@@ -58,6 +58,10 @@ func (m *mockSchedulerStore) NextScheduleDelay(ctx context.Context) (time.Durati
 	return m.cron.NextScheduleDelay(ctx)
 }
 
+func (m *mockSchedulerStore) ListPipelineRunsReplacedByCronFire(context.Context, store.ProjectScope, string, string) ([]string, error) {
+	return nil, nil
+}
+
 func (m *mockSchedulerStore) CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error) {
 	return m.cron.CountRunningPipelineRuns(ctx, pipelineID)
 }

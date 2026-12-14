@@ -93,9 +93,6 @@ func TestNilIDIsNeverFound(t *testing.T) {
 			return run, err
 		}},
 		{"GetPipelineScoped", store.ErrPipelineNotFound, func() (any, error) { return q.GetPipelineScoped(ctx, p, nilID) }},
-		{"GetPipelineSnapshot", store.ErrPipelineSnapshotNotFound, func() (any, error) { return q.GetPipelineSnapshot(ctx, project, nilID) }},
-		{"GetPipelineSnapshotScoped", store.ErrPipelineSnapshotNotFound, func() (any, error) { return q.GetPipelineSnapshotScoped(ctx, p, nilID) }},
-		{"GetPipelineStep", store.ErrPipelineStepNotFound, func() (any, error) { return q.GetPipelineStep(ctx, nilID) }},
 		{"GetPipelineStepRun", store.ErrPipelineStepRunNotFound, func() (any, error) { return q.GetPipelineStepRun(ctx, nilID) }},
 		{"GetPipelineStepRunScoped", store.ErrPipelineStepRunNotFound, func() (any, error) { return q.GetPipelineStepRunScoped(ctx, p, nilID) }},
 		{"GetPipelineVersion", store.ErrPipelineNotFound, func() (any, error) { return q.GetPipelineVersion(ctx, nilID, 1) }},

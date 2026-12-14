@@ -38,9 +38,8 @@ func TestIntegration_PlanOrderIsTheEngineStartOrder_PIPE209(t *testing.T) {
 			require.NoError(t, err)
 			for _, s := range graph {
 				s.PipelineID, s.StepType, s.JobID = wf.ID, domain.PipelineStepTypeJob, f.job.ID
-				require.NoError(t, f.q.CreatePipelineStep(ctx, &s))
+				require.NoError(t, testutil.AddPipelineStep(ctx, f.q, &s))
 			}
-			require.NoError(t, f.q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 
 			w := httptest.NewRecorder()
 			f.srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipelines/"+wf.ID+"/plan", `{}`, f.project))

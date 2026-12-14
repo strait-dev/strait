@@ -28,7 +28,6 @@ func TestPinnedPipelineVersionReadsItsOwnSteps(t *testing.T) {
 		return testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: new(job.ID), StepRef: new(ref)})
 	}
 	first := []*domain.PipelineStep{step("build"), step("publish")}
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	pinned := wf.Version
 
 	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
@@ -36,14 +35,13 @@ func TestPinnedPipelineVersionReadsItsOwnSteps(t *testing.T) {
 		testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, s.ID, &testutil.PipelineStepRunOpts{StepRef: new(s.StepRef)})
 	}
 
-	// The edit the API makes: replace the live rows and save the next version.
-	require.NoError(t, q.UpdatePipeline(ctx, wf))
-	require.Greater(t, wf.Version, pinned)
+	// The edit the API makes: the new steps are the next version.
+	next := []domain.PipelineStep{{JobID: job.ID, StepRef: "build"}}
 	t.Run("PIPE-022 a pipeline that has run can have its steps replaced", func(t *testing.T) {
-		require.NoError(t, q.DeleteStepsByPipeline(ctx, wf.ID))
+		require.NoError(t, q.PublishPipeline(ctx, wf, next))
+		require.Greater(t, wf.Version, pinned)
 	})
-	replaced := step("build")
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
+	replaced := next[0]
 
 	refs := func(steps []domain.PipelineStep) []string {
 		return lo.Map(steps, func(s domain.PipelineStep, _ int) string { return s.StepRef })

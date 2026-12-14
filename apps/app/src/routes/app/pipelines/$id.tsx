@@ -599,8 +599,8 @@ function PipelineDetailPage() {
               )}
               <ConfigRow
                 icon={RefreshIcon}
-                label="Skip if running"
-                value={pipeline.skip_if_running ? "Yes" : "No"}
+                label="Schedule overlap"
+                value={pipeline.cron_overlap_policy || "allow"}
               />
               <ConfigRow
                 icon={RefreshIcon}

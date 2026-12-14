@@ -151,10 +151,10 @@ func TestCronScheduler_TriggerPipeline_SkipIfRunning_ActiveRuns(t *testing.T) {
 	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Pipeline{
-		ID:            "wf-skip-active",
-		ProjectID:     "p1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+		ID:                "wf-skip-active",
+		ProjectID:         "p1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
 	cs.triggerPipeline(context.Background(), wf)
 	require.EqualValues(t, 0,

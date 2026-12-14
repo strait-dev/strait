@@ -302,10 +302,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("pipeline_simulations"),
 	purgeOwned("canary_deployments"),
 	purgeOwned("pipeline_policies"),
-	purgeRows("pipeline_version_steps", `t.pipeline_version_id IN (SELECT id FROM pipeline_versions WHERE project_id = $1)`),
 	purgeOwned("pipeline_versions"),
-	purgeOwned("pipeline_snapshots"),
-	purgeRows("pipeline_steps", `t.pipeline_id IN (SELECT id FROM pipelines WHERE project_id = $1)`),
 	purgeOwned("pipelines"),
 
 	purgeRows("outbox_claims", `t.outbox_id IN (SELECT id FROM enqueue_outbox WHERE project_id = $1)`),

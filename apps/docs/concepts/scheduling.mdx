@@ -139,25 +139,27 @@ The default is `allow`. The API refuses any other value.
 
 ## Pipeline Schedules
 
-Pipelines can also run on cron schedules. Use `skip_if_running` to avoid overlapping pipeline runs.
+Pipelines can also run on cron schedules, with the same time zones, catch-up and overlap policies as jobs. Use `cron_overlap_policy` to choose what happens while an earlier run is active.
 
 ```json
 {
   "cron": "0 2 * * *",
   "cron_timezone": "UTC",
-  "skip_if_running": true
+  "cron_overlap_policy": "skip"
 }
 ```
 
-This is useful for long-running pipelines where a second copy would produce duplicate work.
+`skip` is useful for long-running pipelines where a second copy would produce duplicate work. `cancel_running` starts the new run, also at `max_concurrent_runs`, and then cancels the older active runs of the pipeline with their step runs. The steps those runs completed are [undone](/concepts/compensating-transactions), as for every canceled run.
 
-`skip_if_running` applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again. A manual trigger or a retry of a pipeline run at the limit is refused with `409`.
+The scheduled run carries the tags `cron_scheduled_at` with its scheduled time and `cron_catch_up` when it stands for times that were missed.
+
+The overlap policy applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again. A manual trigger or a retry of a pipeline run at the limit is refused with `409`.
 
 Only the scheduler starts scheduled runs. A trigger request with `triggered_by: "cron"`, or with a tag key that starts with `cron_`, is refused with `400`.
 
 ## Skipped Times
 
-A scheduled time that starts no run because the overlap policy, `skip_if_running`, `max_concurrent_runs` or a project or job limit refuses it is not tried again. Strait records it as a `trigger.rejected` event with the job or pipeline and the reason.
+A scheduled time that starts no run because the overlap policy, `max_concurrent_runs`, an archived environment or a project or job limit refuses it is not tried again. Strait records it as a `trigger.rejected` event with the job or pipeline and the reason.
 
 ## Related
 

@@ -76,11 +76,12 @@ func (m *mockEngineStore) GetPipelineVersion(ctx context.Context, pipelineID str
 	return nil, nil
 }
 
-func (m *mockEngineStore) IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error) {
+func (m *mockEngineStore) CheckPipelineStart(ctx context.Context, scope store.ProjectScope, _ string, _ int) (runnable, archived bool, err error) {
 	if m.isProjectRunnableFn != nil {
-		return m.isProjectRunnableFn(ctx, scope.ProjectID())
+		runnable, err = m.isProjectRunnableFn(ctx, scope.ProjectID())
+		return runnable, false, err
 	}
-	return true, nil
+	return true, false, nil
 }
 
 func (m *mockEngineStore) ListStepsByPipelineVersion(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
@@ -184,14 +185,6 @@ func (m *mockEngineStore) GetPipelineRunsByParent(ctx context.Context, parentPip
 		return m.getPipelineRunsByParentFn(ctx, parentPipelineRunID)
 	}
 	return nil, nil
-}
-
-func (m *mockEngineStore) GetOrCreatePipelineSnapshot(_ context.Context, _ *domain.Pipeline, _ []domain.PipelineStep) (*domain.PipelineSnapshot, error) {
-	return &domain.PipelineSnapshot{ID: "snap-test"}, nil
-}
-
-func (m *mockEngineStore) GetPipelineSnapshotScoped(_ context.Context, _ store.ProjectScope, _ string) (*domain.PipelineSnapshot, error) {
-	return nil, store.ErrPipelineSnapshotNotFound
 }
 
 func (m *mockEngineStore) CopyRunState(_ context.Context, _, _ string) error {
@@ -826,87 +819,6 @@ func TestTriggerPipeline_AppliesActiveCanaryRouting(t *testing.T) {
 				"wf-v2")
 }
 
-func TestTriggerPipeline_SnapshotIDPopulated_PIPE053(t *testing.T) {
-	t.Parallel()
-
-	var capturedRun *domain.PipelineRun
-	ms := &mockEngineStore{
-		getPipelineFn: func(_ context.Context, id string) (*domain.Pipeline, error) {
-			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true, VersionID: "vid-1"}, nil
-		},
-		listStepsByPipelineVerFn: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
-			return []domain.PipelineStep{
-				{ID: "s1", JobID: "job-1", StepRef: "a"},
-			}, nil
-		},
-		createPipelineRunFn: func(_ context.Context, run *domain.PipelineRun) error {
-			capturedRun = run
-			run.ID = "wr-1"
-			return nil
-		},
-		updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
-			return nil
-		},
-		createPipelineStepRunFn: func(_ context.Context, sr *domain.PipelineStepRun) error {
-			sr.ID = "sr-" + sr.StepRef
-			return nil
-		},
-		updateStepRunStatusFn: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
-			return nil
-		},
-	}
-	mq := &mockEngineQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error { run.ID = "jr-1"; return nil }}
-
-	engine := NewPipelineEngine(ms, mq, slog.Default())
-	wfRun, err := engine.TriggerPipeline(context.Background(), "wf-1", "proj-1", nil, "manual", nil, nil)
-	require.NoError(
-		t, err)
-	assert.Equal(t,
-		"snap-test",
-		wfRun.PipelineSnapshotID,
-	)
-	assert.False(t,
-		capturedRun !=
-			nil && capturedRun.
-			PipelineSnapshotID !=
-			"snap-test",
-	)
-}
-
-func TestTriggerPipeline_SnapshotFailureIsFatal(t *testing.T) {
-	t.Parallel()
-
-	snapshotCalled := false
-	ms := &mockEngineStore{
-		getPipelineFn: func(_ context.Context, id string) (*domain.Pipeline, error) {
-			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true}, nil
-		},
-		listStepsByPipelineVerFn: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
-			return []domain.PipelineStep{{ID: "s1", JobID: "j1", StepRef: "a"}}, nil
-		},
-	}
-	// Override the mock snapshot to return an error.
-	origGetOrCreate := ms.GetOrCreatePipelineSnapshot
-	_ = origGetOrCreate
-
-	engine := NewPipelineEngine(&snapshotFailStore{mockEngineStore: ms}, &mockEngineQueue{}, slog.Default())
-	_, err := engine.TriggerPipeline(context.Background(), "wf-1", "proj-1", nil, "manual", nil, nil)
-	require.Error(t,
-		err)
-	assert.Contains(t, err.Error(), "create pipeline snapshot")
-
-	_ = snapshotCalled
-}
-
-// snapshotFailStore wraps mockEngineStore but fails GetOrCreatePipelineSnapshot.
-type snapshotFailStore struct {
-	*mockEngineStore
-}
-
-func (s *snapshotFailStore) GetOrCreatePipelineSnapshot(_ context.Context, _ *domain.Pipeline, _ []domain.PipelineStep) (*domain.PipelineSnapshot, error) {
-	return nil, errors.New("database connection failed")
-}
-
 func TestTriggerPipeline_NestingDepthExceeded(t *testing.T) {
 	t.Parallel()
 
@@ -1533,7 +1445,7 @@ func (m *mockCallbackStore) ListStepsByPipelineVersion(ctx context.Context, pipe
 	if m.listStepsByPipelineVerFn != nil {
 		return m.listStepsByPipelineVerFn(ctx, pipelineID, version)
 	}
-	return nil, nil
+	return []domain.PipelineStep{{ID: "unnamed", StepRef: "unnamed"}}, nil
 }
 
 func (m *mockCallbackStore) GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error) {
@@ -1616,10 +1528,6 @@ func (m *mockCallbackStore) AreJobDependenciesSatisfied(ctx context.Context, run
 		return m.areJobDependenciesSatisfiedFn(ctx, run)
 	}
 	return true, nil
-}
-
-func (m *mockCallbackStore) GetPipelineSnapshot(_ context.Context, _, _ string) (*domain.PipelineSnapshot, error) {
-	return nil, nil // Fallback to live table by default in tests.
 }
 
 func (m *mockCallbackStore) ListStepRunsWithCounts(ctx context.Context, _ store.ProjectScope, pipelineRunID string) ([]domain.PipelineStepRun, error) {

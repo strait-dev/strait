@@ -41,7 +41,7 @@ func fillPipelineDest(dest []any, id string, createdAt time.Time) {
 	*mustBe[*int](dest[9]) = 2
 	*mustBe[**string](dest[10]) = &cron
 	*mustBe[**string](dest[11]) = &cronTimezone
-	*mustBe[*bool](dest[12]) = true
+	*mustBe[*domain.CronOverlapPolicy](dest[12]) = domain.OverlapPolicySkip
 	*mustBe[*bool](dest[13]) = true
 	*mustBe[*[]byte](dest[14]) = []byte(`{"team":"platform"}`)
 	*mustBe[**string](dest[15]) = &versionID
@@ -66,7 +66,7 @@ func testPipeline() *domain.Pipeline {
 		MaxParallelSteps:    2,
 		Cron:                "*/5 * * * *",
 		CronTimezone:        "UTC",
-		SkipIfRunning:       true,
+		CronOverlapPolicy:   domain.OverlapPolicySkip,
 		UndoOnFailure:       true,
 		BackwardsCompatible: true,
 		CreatedBy:           "user-create",
@@ -111,7 +111,7 @@ func TestCreatePipeline(t *testing.T) {
 		require.Equal(t, 1, wf.Version)
 		require.Equal(t, createdAt, wf.CreatedAt)
 		require.Equal(t, 2, queryRows)
-		require.Len(t, insertArgs, 20)
+		require.Len(t, insertArgs, 22)
 		require.Empty(t, insertArgs[18], "a caller bound to no environment makes a project-wide pipeline")
 		require.Equal(t, "project-1", insertArgs[1])
 		require.JSONEq(t, `{"team":"platform"}`, string(mustBe[[]byte](insertArgs[12])))
@@ -406,8 +406,9 @@ func TestUpdatePipeline(t *testing.T) {
 		require.Equal(t, "version-new", wf.VersionID)
 		require.Len(t, statements, 2, "the row is locked before the update statement")
 		require.Contains(t, statements[0], "FOR UPDATE")
-		require.Contains(t, statements[1], "|| ':v' || version || '-pre'", "the snapshot is named from the locked row, not the caller copy")
-		require.Len(t, capturedArgs, 17)
+		require.Contains(t, statements[1], "w.id::text || ':v' || w.version", "the version is named from the locked row, not the caller copy")
+		require.Len(t, capturedArgs, 20)
+		require.Equal(t, true, capturedArgs[19], "an update keeps the steps")
 		require.NotEmpty(t, capturedArgs[12])
 		require.Equal(t, string(domain.VersionPolicyMinor), capturedArgs[14])
 		require.Equal(t, true, capturedArgs[16], "undo_on_failure")
@@ -594,7 +595,7 @@ func TestScanPipeline(t *testing.T) {
 			*mustBe[*int](dest[7]) = 300
 			*mustBe[*int](dest[8]) = 4
 			*mustBe[*int](dest[9]) = 2
-			*mustBe[*bool](dest[12]) = false
+			*mustBe[*domain.CronOverlapPolicy](dest[12]) = domain.OverlapPolicyAllow
 			*mustBe[*bool](dest[13]) = false
 			*mustBe[*bool](dest[17]) = false
 			*mustBe[*time.Time](dest[20]) = createdAt

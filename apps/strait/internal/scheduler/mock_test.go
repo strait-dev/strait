@@ -69,6 +69,7 @@ type mockCronStore struct {
 	listCronJobsFn           func(ctx context.Context) ([]domain.Job, error)
 	listCronPipelinesFn      func(ctx context.Context) ([]domain.Pipeline, error)
 	countRunningWfRunsFn     func(ctx context.Context, pipelineID string) (int, error)
+	replacedPipelineRunsFn   func(ctx context.Context, pipelineID, key string) ([]string, error)
 	countActiveRunsForJobFn  func(ctx context.Context, jobID string) (int, error)
 	cancelReplacedFn         func(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error)
 	getProjectQuotaFn        func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
@@ -95,6 +96,13 @@ func (m *mockCronStore) ListCronJobs(ctx context.Context, _ store.SystemScope) (
 func (m *mockCronStore) ListCronPipelines(ctx context.Context) ([]domain.Pipeline, error) {
 	if m.listCronPipelinesFn != nil {
 		return m.listCronPipelinesFn(ctx)
+	}
+	return nil, nil
+}
+
+func (m *mockCronStore) ListPipelineRunsReplacedByCronFire(ctx context.Context, _ store.ProjectScope, pipelineID, key string) ([]string, error) {
+	if m.replacedPipelineRunsFn != nil {
+		return m.replacedPipelineRunsFn(ctx, pipelineID, key)
 	}
 	return nil, nil
 }

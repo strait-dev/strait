@@ -48,7 +48,7 @@ For jobs, `version_policy` is always `pin`.
 
 ## Pipeline Versioning
 
-Pipelines use the same versioning model. Every `PATCH /v1/pipelines/{pipelineID}` that changes the pipeline or its steps increments the version and snapshots the previous step graph. A `PATCH` that sets the same values and the same steps changes nothing: it returns the current version and creates no new one. In-flight runs are never affected by later edits: each version keeps its own steps, and a run reads the steps of the version it is pinned to.
+Pipelines use the same versioning model. Every `PATCH /v1/pipelines/{pipelineID}` that changes the pipeline or its steps creates the next version, which holds the settings and the steps as one document. A `PATCH` that sets the same values and the same steps changes nothing: it returns the current version and creates no new one. In-flight runs are never affected by later edits: the database refuses every change of a version, and a run reads its steps only from the version it is pinned to.
 
 When you update a pipeline with active runs, the response tells you:
 
@@ -60,6 +60,15 @@ When you update a pipeline with active runs, the response tells you:
   "previous_version_id": "ver_xyz"
 }
 ```
+
+To prepare a change without creating a version, save it as a draft:
+
+- `PUT /v1/pipelines/{pipelineID}/draft`: save the fields to change, as in a `PATCH`, under `definition`. A draft may be incomplete.
+- `POST /v1/pipelines/{pipelineID}/draft/validate`: ask whether the draft could be published now, and why not.
+- `POST /v1/pipelines/{pipelineID}/draft/publish`: make the draft the next version.
+- `GET` and `DELETE /v1/pipelines/{pipelineID}/draft`: read or discard the draft.
+
+A pipeline has one draft, and runs never read it. Publishing writes the version and removes the draft in one step. A draft whose `base_version` is no longer the current version is refused with a `409`: save it again with the new `base_version`. When two people publish at once, one makes the version and the other gets a `409`, or a `404` because the draft is gone.
 
 To acknowledge a breaking update, set `breaking_change: true` in the request body. Strait records a `pipeline.updated_breaking` audit event.
 

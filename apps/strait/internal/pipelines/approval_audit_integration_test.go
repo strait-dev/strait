@@ -12,6 +12,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 )
 
@@ -98,10 +99,9 @@ func TestApprovalAudit(t *testing.T) {
 		s := newTimerStack(t)
 		run := s.run(t, approval)
 		step := s.step(t, run.ID, "ok")
-		_, err := s.db.Pool.Exec(ctx, `UPDATE pipeline_version_steps SET cost_gate_default_action = 'approve'`)
-		require.NoError(t, err)
+		testutil.MustEditPipelineVersion(t, ctx, s.db.Pool, run.PipelineID, 0, `jsonb_set(definition, '{steps,0,cost_gate_default_action}', '"approve"')`)
 		// Nobody is named as the approver of a gate.
-		_, err = s.db.Pool.Exec(ctx, `UPDATE pipeline_step_approvals SET approvers = '{}' WHERE pipeline_run_id = $1`, run.ID)
+		_, err := s.db.Pool.Exec(ctx, `UPDATE pipeline_step_approvals SET approvers = '{}' WHERE pipeline_run_id = $1`, run.ID)
 		require.NoError(t, err)
 		_, err = s.db.Pool.Exec(ctx, `
 			INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ($1, $2, $3, now() - interval '1 second')`,

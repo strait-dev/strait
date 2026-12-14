@@ -60,6 +60,9 @@ func (s *Server) handleCreateCanaryDeployment(ctx context.Context, input *Create
 		if errors.Is(err, store.ErrCanaryAlreadyActive) {
 			return nil, huma.Error409Conflict("an active canary deployment already exists for this pipeline")
 		}
+		if _, ok := errors.AsType[*store.PipelineLoopError](err); ok {
+			return nil, pipelineWriteError(err, wf.Slug, "failed to create canary deployment")
+		}
 		return nil, internalError("failed to create canary deployment", err)
 	}
 

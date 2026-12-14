@@ -162,7 +162,7 @@ func TestRUNS204_DroppedPipelineScheduleFireIsRecorded(t *testing.T) {
 		{
 			name: "RUNS-204 a pipeline skipped while a run is active records trigger.rejected", reason: "overlap_skip",
 			setup: func(t *testing.T, f trigCronFixture, wf *domain.Pipeline) {
-				wf.SkipIfRunning = true
+				wf.CronOverlapPolicy = domain.OverlapPolicySkip
 				require.NoError(t, f.st.CreatePipelineRun(ctx, &domain.PipelineRun{
 					ID: uuid.Must(uuid.NewV7()).String(), PipelineID: wf.ID, ProjectID: wf.ProjectID,
 					Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual,

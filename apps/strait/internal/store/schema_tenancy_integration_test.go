@@ -40,8 +40,8 @@ var schemaEnvironment = map[string]string{
 
 	"approval_decisions": "parent's", "event_export_dead": "parent's", "event_outbox": "parent's", "log_drain_cursors": "parent's",
 	"notification_deliveries": "parent's", "record_entries": "parent's", "pipeline_dead_letters": "parent's",
-	"pipeline_simulations": "parent's", "pipeline_snapshots": "parent's",
-	"pipeline_versions": "parent's",
+	"pipeline_simulations": "parent's",
+	"pipeline_versions":    "parent's",
 }
 
 // schemaProjectLevel is the tables whose rows belong to the whole project.
@@ -60,7 +60,6 @@ var schemaProjectOptional = []string{
 	// A device code exists before the approver picks a project.
 	"cli_device_codes",
 	// Reshaped with pipelines in phase 5.
-	"pipeline_snapshots",
 }
 
 // schemaTenancyClasses is each table's class as the tenancy page words it.

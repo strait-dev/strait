@@ -69,8 +69,8 @@ func scopedTenantCalls() []scopedCall {
 		{"DeleteProject", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
 			return q.DeleteProject(ctx, p)
 		}},
-		{"IsProjectRunnable", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
-			_, err := q.IsProjectRunnable(ctx, p)
+		{"CheckPipelineStart", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
+			_, _, err := q.CheckPipelineStart(ctx, p, "pipeline", 1)
 			return err
 		}},
 		{"CreateEnvironment", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {

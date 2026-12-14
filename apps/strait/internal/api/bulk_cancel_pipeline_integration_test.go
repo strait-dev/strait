@@ -22,10 +22,9 @@ func (f *pipelineRouteFixture) oneStepPipeline(t *testing.T) (pipelineRunID stri
 	t.Helper()
 	ctx := context.Background()
 	wf := testutil.MustCreatePipeline(t, ctx, f.q, &testutil.PipelineOpts{ProjectID: &f.project})
-	require.NoError(t, f.q.CreatePipelineStep(ctx, &domain.PipelineStep{
+	require.NoError(t, testutil.AddPipelineStep(ctx, f.q, &domain.PipelineStep{
 		PipelineID: wf.ID, StepRef: "work", StepType: domain.PipelineStepTypeJob, JobID: f.job.ID,
 	}))
-	require.NoError(t, f.q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	run, err := f.srv.pipelineEngine.TriggerPipeline(ctx, wf.ID, f.project, nil, domain.TriggerManual, nil, nil)
 	require.NoError(t, err)
 	work, err = f.q.GetStepRunByPipelineRunAndRef(ctx, run.ID, "work")

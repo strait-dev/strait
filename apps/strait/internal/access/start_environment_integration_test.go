@@ -42,8 +42,7 @@ func TestStoredStartEnvironment_ACC154_ACC159(t *testing.T) {
 		wf := &domain.Pipeline{ProjectID: project.ID, Name: slug, Slug: slug, Enabled: true, Version: 1}
 		require.NoError(t, f.q.CreatePipeline(ctx, wf))
 		step.PipelineID, step.StepRef, step.DependsOn = wf.ID, "run", []string{}
-		require.NoError(t, f.q.CreatePipelineStep(ctx, &step))
-		require.NoError(t, f.q.CreatePipelineVersionSnapshot(ctx, wf.ID, 1))
+		require.NoError(t, testutil.AddPipelineStep(ctx, f.q, &step))
 		return wf.ID
 	}
 	inside := pipeline("inside", domain.PipelineStep{JobID: local})

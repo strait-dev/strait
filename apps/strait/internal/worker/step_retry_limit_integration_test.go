@@ -47,11 +47,10 @@ func TestPIPE097_StepRetryMaxAttempts(t *testing.T) {
 		job := mustCreateJob(t, ctx, st, projectID, srv.URL+"/"+newID())
 		require.Equal(t, 3, job.MaxAttempts)
 		wf := testutil.MustCreatePipeline(t, ctx, st, &testutil.PipelineOpts{ProjectID: &projectID})
-		require.NoError(t, st.CreatePipelineStep(ctx, &domain.PipelineStep{
+		require.NoError(t, testutil.AddPipelineStep(ctx, st, &domain.PipelineStep{
 			PipelineID: wf.ID, JobID: job.ID, StepRef: "only", StepType: domain.PipelineStepTypeJob,
 			RetryMaxAttempts: retryMaxAttempts, RetryBackoff: domain.RetryBackoffFixed, RetryInitialDelaySecs: 3600,
 		}))
-		require.NoError(t, st.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 		wfRun, err := engine.TriggerPipeline(ctx, wf.ID, projectID, nil, domain.TriggerManual, nil, nil)
 		require.NoError(t, err)
 		var runID string

@@ -4,6 +4,7 @@
 package testutil
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -355,12 +356,80 @@ func BuildPipelineStep(pipelineID string, opts *PipelineStepOpts) *domain.Pipeli
 	return step
 }
 
+// AddPipelineStep adds a step to the current version of its pipeline, which nothing but a test may do: the
+// database keeps a version as it is. A product caller gives the steps to CreatePipeline or PublishPipeline.
+func AddPipelineStep(ctx context.Context, s store.Store, step *domain.PipelineStep) error {
+	db, ok := s.(interface {
+		WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
+	})
+	if !ok {
+		return fmt.Errorf("add pipeline step: %T has no transactions", s)
+	}
+	step.ID = cmp.Or(step.ID, uuid.Must(uuid.NewV7()).String())
+	step.OnFailure = cmp.Or(step.OnFailure, domain.FailPipeline)
+	step.StepType = step.StepType.OrJob()
+	step.RetryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
+	step.ResourceClass = cmp.Or(step.ResourceClass, "small")
+	if step.DependsOn == nil {
+		step.DependsOn = []string{}
+	}
+	if step.CreatedAt.IsZero() {
+		step.CreatedAt = time.Now().UTC()
+	}
+	doc, err := json.Marshal(step)
+	if err != nil {
+		return fmt.Errorf("add pipeline step: %w", err)
+	}
+	return db.WithTx(ctx, func(ctx context.Context, tx store.DBTX) error {
+		return EditPipelineVersion(ctx, tx, step.PipelineID, 0,
+			`jsonb_set(definition, '{steps}', COALESCE(NULLIF(definition -> 'steps', 'null'), '[]') || $3::jsonb)`, string(doc))
+	})
+}
+
+// EditPipelineVersion sets the document of a version to the SQL of definition, which reads args from $3.
+// Version 0 is the current one. tx is a transaction of a test database.
+func EditPipelineVersion(ctx context.Context, tx store.DBTX, pipelineID string, version int, definition string, args ...any) error {
+	if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		return fmt.Errorf("edit pipeline version: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE pipeline_versions v SET definition = `+definition+`
+		WHERE pipeline_id = $1
+		  AND version = COALESCE(NULLIF($2, 0), (SELECT w.version FROM pipelines w WHERE w.id = $1))`,
+		append([]any{pipelineID, version}, args...)...)
+	if err != nil {
+		return fmt.Errorf("edit pipeline version: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("edit pipeline version: pipeline %s has no version %d", pipelineID, version)
+	}
+	_, err = tx.Exec(ctx, `SET LOCAL session_replication_role = origin`)
+	return err
+}
+
+// MustEditPipelineVersion is EditPipelineVersion in a transaction of its own.
+func MustEditPipelineVersion(tb testing.TB, ctx context.Context, db store.TxBeginner, pipelineID string, version int, definition string, args ...any) {
+	tb.Helper()
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		tb.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := EditPipelineVersion(ctx, tx, pipelineID, version, definition, args...); err != nil {
+		tb.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		tb.Fatalf("commit: %v", err)
+	}
+}
+
 func MustCreatePipelineStep(tb testing.TB, ctx context.Context, s store.Store, pipelineID string, opts *PipelineStepOpts) *domain.PipelineStep {
 	tb.Helper()
 
 	step := BuildPipelineStep(pipelineID, opts)
-	if err := s.CreatePipelineStep(ctx, step); err != nil {
-		tb.Fatalf("CreatePipelineStep() error = %v", err)
+	if err := AddPipelineStep(ctx, s, step); err != nil {
+		tb.Fatalf("AddPipelineStep() error = %v", err)
 	}
 
 	return step

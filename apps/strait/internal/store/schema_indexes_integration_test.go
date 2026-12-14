@@ -66,7 +66,6 @@ var schemaIndexesNotByProject = map[string][]string{
 	},
 	"pipelines, reshaped in phase 5": {
 		"idx_pipeline_simulations_user",
-		"idx_pipeline_snapshots_wf_version_definition", "idx_pipeline_snapshots_pipeline_id",
 		"idx_pipeline_versions_pipeline_id", "idx_pipelines_enabled_cron", "idx_pipelines_tags",
 		"idx_pipelines_version_id", "pipeline_dead_letters_subject_key", "pipeline_versions_pipeline_id_version_key",
 	},

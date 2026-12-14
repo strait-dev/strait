@@ -47,7 +47,6 @@ func stClean(t *testing.T, ctx context.Context) {
 
 	for _, tbl := range []string{
 		"pipeline_step_decisions",
-		"pipeline_snapshots",
 		"endpoint_health_scores",
 		"job_slo_evaluations",
 		"job_slos",

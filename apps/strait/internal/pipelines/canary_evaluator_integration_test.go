@@ -64,9 +64,7 @@ func (e canaryEnv) start(t *testing.T, config *pipelines.AutoPromoteConfig) cana
 	wf := testutil.MustCreatePipeline(t, ctx, e.queries, &testutil.PipelineOpts{ProjectID: new(e.project)})
 	job := testutil.MustCreateJob(t, ctx, e.queries, &testutil.JobOpts{ProjectID: new(e.project)})
 	testutil.MustCreatePipelineStep(t, ctx, e.queries, wf.ID, &testutil.PipelineStepOpts{JobID: new(job.ID), StepRef: new("only")})
-	require.NoError(t, e.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	require.NoError(t, e.queries.UpdatePipeline(ctx, wf))
-	require.NoError(t, e.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	require.Equal(t, 2, wf.Version)
 
 	canary := &domain.CanaryDeployment{
@@ -212,7 +210,6 @@ func TestCanaryEvaluation(t *testing.T) {
 		wf, err := env.queries.GetPipeline(ctx, w.id)
 		require.NoError(t, err)
 		require.NoError(t, env.queries.UpdatePipeline(ctx, wf))
-		require.NoError(t, env.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 		assert.Equal(t, wf.Version, env.triggeredVersion(t, w), "an edit ends the rollback")
 	})
 

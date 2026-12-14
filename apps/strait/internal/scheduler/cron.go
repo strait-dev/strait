@@ -52,6 +52,8 @@ type CronStore interface {
 	// after a crash.
 	KeepCronFire(ctx context.Context, projectID, key string, ttl time.Duration) error
 	CronPipelineRunExists(ctx context.Context, projectID, pipelineID, key string) (bool, error)
+	// ListPipelineRunsReplacedByCronFire lists the open runs of the pipeline older than the run of the fire.
+	ListPipelineRunsReplacedByCronFire(ctx context.Context, scope store.ProjectScope, pipelineID, key string) ([]string, error)
 	CronFireKept(ctx context.Context, projectID, key string, lease time.Duration) (bool, error)
 }
 
@@ -280,12 +282,15 @@ func (cs *CronScheduler) startCronPipelineRun(ctx context.Context, pipeline doma
 		return false
 	}
 	if exists {
-		return decided()
+		// The scheduler that made the run may have stopped before it canceled the others.
+		return cs.cancelReplacedPipelineRuns(ctx, &pipeline, fireKey) && decided()
 	}
 
 	cs.recordCronDrift(ctx, fire)
 
-	if pipeline.SkipIfRunning || pipeline.MaxConcurrentRuns > 0 {
+	// cancel_running starts its run whatever is open: it cancels the open runs after.
+	skips := pipeline.CronOverlapPolicy == domain.OverlapPolicySkip
+	if skips || (pipeline.MaxConcurrentRuns > 0 && pipeline.CronOverlapPolicy != domain.OverlapPolicyCancelRunning) {
 		running, err := cs.store.CountRunningPipelineRuns(ctx, pipeline.ID)
 		if err != nil {
 			slog.Error("failed to count running pipeline runs", "pipeline_id", pipeline.ID, "error", err)
@@ -293,7 +298,7 @@ func (cs *CronScheduler) startCronPipelineRun(ctx context.Context, pipeline doma
 			return false
 		}
 		overLimit := pipeline.MaxConcurrentRuns > 0 && running >= pipeline.MaxConcurrentRuns
-		if overLimit || (pipeline.SkipIfRunning && running > 0) {
+		if overLimit || (skips && running > 0) {
 			slog.Info("skipping cron pipeline trigger because run is active", "pipeline_id", pipeline.ID, "running", running)
 			if overLimit {
 				return dropped(cronRejectReason(domain.ErrPipelineRunLimit))
@@ -315,20 +320,54 @@ func (cs *CronScheduler) startCronPipelineRun(ctx context.Context, pipeline doma
 			slog.Info("skipping cron pipeline trigger because run is active", "pipeline_id", pipeline.ID, "error", err)
 			return dropped(cronRejectReason(err))
 		}
-		if isCronAdmissionLimitError(err) {
-			slog.Info("skipping cron pipeline trigger: admission limit exceeded", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "error", err)
+		// A schedule of an archived environment lets its times pass: none is replayed when the environment is back.
+		if isCronAdmissionLimitError(err) || errors.Is(err, domain.ErrEnvironmentArchived) {
+			slog.Info("skipping cron pipeline trigger: not admitted", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "error", err)
 			return dropped(cronRejectReason(err))
 		}
 		slog.Error("failed to trigger cron pipeline", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "error", err)
 		cs.recordCronTrigger(ctx, cronStatusError)
 		return false
 	}
-	kept := decided()
+	kept := cs.cancelReplacedPipelineRuns(ctx, &pipeline, fireKey) && decided()
 	cs.recordCronTrigger(ctx, cronStatusSuccess)
 
 	slog.Info("cron pipeline triggered", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID,
 		"scheduled_at", fire.scheduledAt, "catch_up", fire.catchUp)
 	return kept
+}
+
+// cancelReplacedPipelineRuns applies cancel_running once the run of the fire is there: it cancels the open
+// runs of the pipeline that are older. It can run again after a crash, and a scheduler that fell behind
+// cancels no newer run. It reports whether the runs are canceled; if not, the fire is asked about again.
+func (cs *CronScheduler) cancelReplacedPipelineRuns(ctx context.Context, pipeline *domain.Pipeline, fireKey string) bool {
+	if pipeline.CronOverlapPolicy != domain.OverlapPolicyCancelRunning {
+		return true
+	}
+	if cs.pipelineCallback == nil {
+		slog.Error("cannot cancel replaced pipeline runs without a pipeline engine", "pipeline_id", pipeline.ID)
+		return true
+	}
+	scope, err := store.NewProjectScope(pipeline.ProjectID)
+	if err == nil {
+		var replaced []string
+		replaced, err = cs.store.ListPipelineRunsReplacedByCronFire(ctx, scope, pipeline.ID, fireKey)
+		if err == nil && len(replaced) > 0 {
+			replaced, err = cs.pipelineCallback.EndRuns(ctx, scope, replaced, domain.PipelineRunEnd{
+				Status: domain.WfStatusCanceled,
+				Error:  "canceled by cron overlap policy: cancel_running",
+				Reason: "parent pipeline canceled by cron overlap policy",
+			})
+		}
+		if err == nil && len(replaced) > 0 {
+			slog.Info("canceled active pipeline runs for cron fire", "pipeline_id", pipeline.ID, "canceled", len(replaced))
+		}
+	}
+	if err != nil {
+		slog.Error("failed to cancel pipeline runs for cron fire", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
+		return false
+	}
+	return true
 }
 
 // settleRefusedPipelineFire reports whether a fire that another claim holds is
@@ -348,7 +387,8 @@ func (cs *CronScheduler) settleRefusedPipelineFire(
 		return false
 	}
 	if exists {
-		return true
+		// The holder of the claim may have stopped before it canceled the older runs.
+		return cs.cancelReplacedPipelineRuns(ctx, &pipeline, fireKey)
 	}
 	kept, err := cs.store.CronFireKept(ctx, pipeline.ProjectID, fireKey, cronPipelineFireLease)
 	if err != nil {

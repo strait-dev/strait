@@ -24,9 +24,8 @@ func TestStepJobRunPayloadsKeepLargeIntegers(t *testing.T) {
 		first.Payload = json.RawMessage(`{"order":"{{items.0}}"}`)
 		for _, step := range []domain.PipelineStep{first, jobStep("second", "first")} {
 			step.PipelineID, step.JobID = wf.ID, s.jobID
-			require.NoError(t, s.queries.CreatePipelineStep(ctx, &step))
+			require.NoError(t, testutil.AddPipelineStep(ctx, s.queries, &step))
 		}
-		require.NoError(t, s.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 
 		run, err := s.engine.TriggerPipeline(ctx, wf.ID, s.project,
 			json.RawMessage(`{"items":[9007199254740993]}`), domain.TriggerManual, nil, nil)

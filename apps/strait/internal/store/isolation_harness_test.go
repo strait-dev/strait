@@ -121,7 +121,6 @@ var isolationUnscoped = map[string]string{
 
 	"pipeline_policies":    "phase 5",
 	"pipeline_simulations": "phase 5",
-	"pipeline_snapshots":   "phase 5",
 	"pipeline_undo_waits":  "read and written only with its pipeline run",
 	"pipeline_versions":    "phase 5",
 	"pipelines":            "phase 5",

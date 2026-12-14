@@ -609,6 +609,8 @@ func setupRLSTestRole(ctx context.Context, pool *pgxpool.Pool) error {
 		`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO strait_app`,
 		`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO strait_app`,
 		`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO strait_app`,
+		// EditPipelineVersion changes a version past the trigger that keeps it.
+		`GRANT SET ON PARAMETER session_replication_role TO strait_app`,
 		// The grant on all tables above would undo the append-only Record.
 		`SELECT record_restrict_role('strait_app')`,
 		`SELECT queue_grant_app_role('strait_app')`,
@@ -703,9 +705,7 @@ var cleanedTables = []string{
 	"pipeline_dead_letters",
 	"pipeline_step_runs",
 	"pipeline_undo_waits",
-	"pipeline_version_steps",
 	"pipeline_versions",
-	"pipeline_steps",
 	"pipelines",
 	"webhook_deliveries",
 	"webhook_subscriptions",

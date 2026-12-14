@@ -95,9 +95,6 @@ func FuzzUpdatePipelineRequest(f *testing.F) {
 		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
 		},
-		CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
-		},
 		CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 3, nil
 		},
@@ -193,9 +190,6 @@ func FuzzBreakingChangeDetectionLogic(f *testing.F) {
 			},
 			ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 				return nil, nil
-			},
-			CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-				return nil
 			},
 			CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 				return activeCount, nil

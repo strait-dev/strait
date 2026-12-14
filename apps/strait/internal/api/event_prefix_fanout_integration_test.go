@@ -229,13 +229,12 @@ func (h *fanoutHarness) newShape(t *testing.T, projectID string, job *domain.Job
 	wait.StepType = domain.PipelineStepTypeWaitForEvent
 	wait.EventKey = key + "-{{run}}"
 	wait.EventTimeoutSecs = 900
-	require.NoError(t, h.q.CreatePipelineStep(ctx, wait))
+	require.NoError(t, testutil.AddPipelineStep(ctx, h.q, wait))
 	if follows {
 		after := testutil.BuildPipelineStep(wf.ID, &testutil.PipelineStepOpts{JobID: &job.ID, DependsOn: []string{"wait"}})
 		after.StepRef = "after"
-		require.NoError(t, h.q.CreatePipelineStep(ctx, after))
+		require.NoError(t, testutil.AddPipelineStep(ctx, h.q, after))
 	}
-	require.NoError(t, h.q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	return fanoutShape{name: name, key: key, projectID: projectID, wf: wf, follows: follows}
 }
 

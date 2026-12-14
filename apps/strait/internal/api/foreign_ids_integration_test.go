@@ -31,7 +31,6 @@ func TestAForeignIDAnswersAsAMissingOne(t *testing.T) {
 		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
 		pipeline := testutil.MustCreatePipeline(t, ctx, api.admin, &testutil.PipelineOpts{ProjectID: &projectID})
 		testutil.MustCreatePipelineStep(t, ctx, api.admin, pipeline.ID, &testutil.PipelineStepOpts{JobID: &job.ID})
-		require.NoError(t, api.admin.CreatePipelineVersionSnapshot(ctx, pipeline.ID, pipeline.Version))
 		scope, err := store.NewProjectScope(projectID)
 		require.NoError(t, err)
 		group := &domain.JobGroup{ProjectID: projectID, Name: label, Slug: label}

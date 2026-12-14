@@ -64,7 +64,7 @@ func (q *Queries) StreamPipelinesScoped(ctx context.Context, scope TenantScope, 
 	args := sqlArgs{projectID}
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, cron_overlap_policy, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines
 		WHERE project_id = $1` + inEnvironment(&args, "environment_id", environmentID) + `
 		ORDER BY created_at ASC

@@ -523,6 +523,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 			name       string
 			exists     bool
 			active     int
+			used       bool
 			failRuns   bool
 			failExecAt int
 			finalTag   pgconn.CommandTag
@@ -531,6 +532,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 		}{
 			{name: "missing", wantIs: ErrJobNotFound},
 			{name: "active runs", exists: true, active: 1, wantIs: ErrJobHasActiveRuns},
+			{name: "step of a pipeline", exists: true, used: true, wantIs: ErrJobUsedByPipeline},
 			{name: "job runs error", exists: true, failRuns: true, wantErr: "delete job runs"},
 			{name: "versions error", exists: true, failExecAt: 1, wantErr: "delete job versions"},
 			{name: "dependencies error", exists: true, failExecAt: 2, wantErr: "delete job dependencies"},
@@ -555,6 +557,10 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 							}
 							if queryRows == 2 {
 								*mustBe[*int](dest[0]) = tc.active
+								return nil
+							}
+							if queryRows == 3 {
+								*mustBe[*bool](dest[0]) = tc.used
 								return nil
 							}
 							if tc.failRuns {

@@ -297,7 +297,7 @@ func TestTRIG033_CatchUpIsAnOrdinaryFire(t *testing.T) {
 			},
 		})
 		cs.now = fixedClock(missedNine)
-		cs.triggerPipeline(context.Background(), domain.Pipeline{ID: "wf-1", ProjectID: "proj-1", SkipIfRunning: true})
+		cs.triggerPipeline(context.Background(), domain.Pipeline{ID: "wf-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip})
 
 		assert.Zero(t, triggered)
 		assert.Empty(t, st.kept, "an undecided fire keeps only its short lease")

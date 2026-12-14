@@ -40,8 +40,11 @@ var (
 	// ErrPipelineDisabled is returned when a disabled pipeline is started or retried.
 	ErrPipelineDisabled = errors.New("pipeline is disabled")
 
+	// ErrEnvironmentArchived is returned when a pipeline would start jobs of an archived environment.
+	ErrEnvironmentArchived = errors.New("environment is archived")
+
 	// ErrPipelineRunLimit is returned when a pipeline already has as many running
-	// runs as max_concurrent_runs, or skip_if_running for a scheduled run, allows.
+	// runs as max_concurrent_runs, or the skip overlap policy for a scheduled run, allows.
 	ErrPipelineRunLimit = errors.New("pipeline run limit")
 
 	// ErrCanaryNotFound is returned when no active canary deployment exists.

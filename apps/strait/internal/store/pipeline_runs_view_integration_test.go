@@ -32,10 +32,9 @@ func newViewProject(t *testing.T, ctx context.Context, q *store.Queries) viewPro
 	t.Helper()
 	project := newID()
 	require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: project, OrgID: "org-" + project, Name: "view"}))
-	pipeline := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &project})
-	_, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET undo_on_failure = true WHERE id = $1`, pipeline.ID)
-	require.NoError(t, err)
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, pipeline.ID, pipeline.Version))
+	pipeline := testutil.BuildPipeline(&testutil.PipelineOpts{ProjectID: &project})
+	pipeline.UndoOnFailure = true
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 	job := mustCreateJob(t, ctx, q, project)
 	completed := domain.RunStateCompleted
 	run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed})
@@ -200,11 +199,10 @@ func TestPipelineRunReadsTheUndoSettingOfItsVersion(t *testing.T) {
 	q := mustStore(t)
 	p := newViewProject(t, ctx, q)
 	first := p.run(t, ctx, q, domain.WfStatusRunning)
-	_, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET undo_on_failure = false, version = version + 1 WHERE id = $1`, p.pipeline.ID)
-	require.NoError(t, err)
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, p.pipeline.ID, p.pipeline.Version+1))
+	p.pipeline.UndoOnFailure = false
+	require.NoError(t, q.UpdatePipeline(ctx, p.pipeline))
 	second := testutil.BuildPipelineRun(p.pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &p.id})
-	second.PipelineVersion = p.pipeline.Version + 1
+	second.PipelineVersion = p.pipeline.Version
 	require.NoError(t, q.CreatePipelineRun(ctx, second))
 
 	for id, want := range map[string]bool{first.ID: true, second.ID: false} {
@@ -310,7 +308,7 @@ func TestSweepsSeeEachPipelineRunOnce(t *testing.T) {
 
 	t.Run("DB-079 the purge takes steps before their run, in batches that stay bounded", func(t *testing.T) {
 		step := &domain.PipelineStep{PipelineID: p.pipeline.ID, StepRef: "a", StepType: domain.PipelineStepTypeSleep}
-		require.NoError(t, q.CreatePipelineStep(ctx, step))
+		require.NoError(t, testutil.AddPipelineStep(ctx, q, step))
 		for range 3 {
 			run := p.run(t, ctx, q, domain.WfStatusCompleted)
 			exec(t, `INSERT INTO pipeline_step_runs (pipeline_run_id, pipeline_step_id, step_ref) SELECT $1, $2, 's' || n FROM generate_series(1, 4) n`,

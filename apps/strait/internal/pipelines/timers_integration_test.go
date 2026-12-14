@@ -65,8 +65,7 @@ func (s *timerStack) run(t *testing.T, steps ...domain.PipelineStep) *domain.Pip
 		require.NoError(t, err)
 	}
 	if s.undoOnFailure {
-		_, err := s.db.Pool.Exec(ctx, `UPDATE pipelines SET undo_on_failure = true WHERE id = $1`, wf.ID)
-		require.NoError(t, err)
+		testutil.MustEditPipelineVersion(t, ctx, s.db.Pool, wf.ID, 0, `jsonb_set(definition, '{undo_on_failure}', 'true')`)
 	}
 	for i := range steps {
 		step := steps[i]
@@ -74,9 +73,8 @@ func (s *timerStack) run(t *testing.T, steps ...domain.PipelineStep) *domain.Pip
 		if step.StepType == domain.PipelineStepTypeJob && step.JobID == "" {
 			step.JobID = s.jobID
 		}
-		require.NoError(t, s.queries.CreatePipelineStep(ctx, &step))
+		require.NoError(t, testutil.AddPipelineStep(ctx, s.queries, &step))
 	}
-	require.NoError(t, s.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	run, err := s.engine.TriggerPipeline(ctx, wf.ID, s.project, nil, domain.TriggerManual, nil, nil)
 	require.NoError(t, err)
 	return run
@@ -246,7 +244,6 @@ func TestTimerDriver(t *testing.T) {
 		testutil.MustCreatePipelineStep(t, ctx, s.queries, wf.ID, &testutil.PipelineStepOpts{JobID: &s.jobID})
 		_, err := s.db.Pool.Exec(ctx, `UPDATE pipelines SET timeout_secs = 900 WHERE id = $1`, wf.ID)
 		require.NoError(t, err)
-		require.NoError(t, s.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 		run, err := s.engine.TriggerPipeline(ctx, wf.ID, s.project, nil, domain.TriggerManual, nil, nil)
 		require.NoError(t, err)
 		due := s.timers(t)

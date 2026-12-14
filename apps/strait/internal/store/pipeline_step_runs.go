@@ -255,8 +255,9 @@ func stepRunInEnvironment(param string) string {
 		AND (pipeline_step_runs.job_run_id IS NULL OR CASE
 			WHEN EXISTS (SELECT 1 FROM runs r WHERE r.id = pipeline_step_runs.job_run_id)
 			THEN EXISTS (SELECT 1 FROM runs r WHERE r.id = pipeline_step_runs.job_run_id AND r.environment_id = ` + param + `)
-			ELSE EXISTS (SELECT 1 FROM pipeline_steps s JOIN jobs j ON j.id = s.job_id
-				WHERE s.id = pipeline_step_runs.pipeline_step_id AND j.environment_id = ` + param + `)
+			ELSE EXISTS (SELECT 1 FROM runs w ` + stepOfRun("w", "pipeline_step_runs") + `
+				JOIN jobs j ON j.id = (s.step ->> 'job_id')::uuid
+				WHERE w.id = pipeline_step_runs.pipeline_run_id AND w.kind = 'pipeline' AND j.environment_id = ` + param + `)
 		END)`
 }
 
@@ -938,12 +939,10 @@ func (q *Queries) GetCostGateDefaultActionScoped(ctx context.Context, scope Proj
 func (q *Queries) getCostGateDefaultAction(ctx context.Context, stepRunID, projectID string) (string, error) {
 	args := sqlArgs{stepRunID}
 	query := `
-		SELECT COALESCE(wvs.cost_gate_default_action, '')
+		SELECT COALESCE(s.step ->> 'cost_gate_default_action', '')
 		FROM pipeline_step_runs wsr
-		JOIN pipeline_runs wr ON wr.id = wsr.pipeline_run_id
-		JOIN pipeline_version_steps wvs
-		  ON wvs.pipeline_version_id = wr.pipeline_id || ':v' || wr.pipeline_version
-		 AND wvs.step_ref = wsr.step_ref
+		JOIN runs wr ON wr.id = wsr.pipeline_run_id AND wr.kind = 'pipeline'
+		` + stepOfRun("wr", "wsr") + `
 		WHERE wsr.id = $1`
 	if projectID != "" {
 		project := args.add(projectID)

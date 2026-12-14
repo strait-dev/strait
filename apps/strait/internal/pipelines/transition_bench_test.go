@@ -83,7 +83,6 @@ func (h *stepBench) define(b *testing.B, refs []string, deps map[string][]string
 			JobID: &h.jobID, StepRef: &ref, DependsOn: deps[ref],
 		})
 	}
-	require.NoError(b, h.setup.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	return wf.ID
 }
 

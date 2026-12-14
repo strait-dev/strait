@@ -203,7 +203,8 @@ func TestRLSEveryPolicyBlocksCrossProjectWrites(t *testing.T) {
 			var granted bool
 			require.NoError(t, testDB.Pool.QueryRow(ctx,
 				`SELECT has_table_privilege('strait_app', $1, $2)`, seed.Table, verb).Scan(&granted))
-			if granted {
+			// A trigger refuses every change of a version, whoever makes it.
+			if granted && seed.Table != "pipeline_versions" {
 				assertChangesOnlyVisibleRows(t, ctx, change, owner)
 			}
 

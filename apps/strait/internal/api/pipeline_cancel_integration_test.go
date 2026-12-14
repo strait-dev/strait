@@ -23,8 +23,7 @@ func (f *pipelineRouteFixture) waitingChild(t *testing.T) (parentRunID, childRun
 	define := func(step domain.PipelineStep) *domain.Pipeline {
 		wf := testutil.MustCreatePipeline(t, ctx, f.q, &testutil.PipelineOpts{ProjectID: &f.project})
 		step.PipelineID = wf.ID
-		require.NoError(t, f.q.CreatePipelineStep(ctx, &step))
-		require.NoError(t, f.q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
+		require.NoError(t, testutil.AddPipelineStep(ctx, f.q, &step))
 		return wf
 	}
 	child := define(domain.PipelineStep{StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: testutil.ID("go")})

@@ -172,8 +172,7 @@ func TestWaitRecordsEnvironment(t *testing.T) {
 		require.NoError(t, s.db.Pool.QueryRow(ctx,
 			`SELECT COALESCE(t.environment_id::text, '') FROM event_triggers t
 			 JOIN pipeline_step_runs sr ON sr.id = t.pipeline_step_run_id
-			 JOIN pipeline_steps st ON st.id = sr.pipeline_step_id
-			 WHERE sr.pipeline_run_id = $1 AND st.step_ref = $2`, run.ID, ref).Scan(&env))
+			 WHERE sr.pipeline_run_id = $1 AND sr.step_ref = $2`, run.ID, ref).Scan(&env))
 		return env
 	}
 	waitStep := domain.PipelineStep{StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: "k", EventTimeoutSecs: 600}

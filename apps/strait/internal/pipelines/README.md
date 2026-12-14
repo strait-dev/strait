@@ -79,8 +79,8 @@ Facts a caller must know:
 
 ## Hides
 
-How a finished step is counted toward its dependents, which statements share a transaction, the snapshot
-cache, the order locks are taken in, the retry backoff, and the timer leader election.
+How a finished step is counted toward its dependents, which statements share a transaction, the
+definition cache, the order locks are taken in, the retry backoff, and the timer leader election.
 
 ## Seams
 
@@ -96,7 +96,7 @@ Imports `cache`, `crashpoint`, `domain`, `fanout`, `queue`, `store` and `telemet
 
 ## Data
 
-Owns the pipeline tables (`pipelines`, `pipeline_versions`, `pipeline_version_steps`, `pipeline_snapshots`,
+Owns the pipeline tables (`pipelines`, `pipeline_versions`,
 `pipeline_step_runs`, `pipeline_step_approvals`, `pipeline_step_decisions`, `pipeline_undo_waits`), `timers` and
 `pipeline_dead_letters`, and the rows of `runs` with kind `pipeline`, which it reads and writes through the
 view `pipeline_runs`. Writes the job rows of `runs` through the queue and `event_triggers` for waits. Reads
@@ -173,8 +173,9 @@ enqueue rate limit waits without using a retry. A timer's effect and the transit
 transaction, so a sleep or run timeout whose pipeline cannot advance is retried with it and ends as a dead
 letter with its effect not applied; the replay applies both.
 
-A pipeline definition is read from the run's snapshot, which never changes, and cached by project and
-snapshot id (`definition.go`).
+A pipeline definition is read from the version the run is pinned to, which the database never lets change,
+and cached by project, pipeline and version (`definition.go`). The step overrides of a run are its own and
+are applied to that copy.
 
 ## Invariants and gotchas
 

@@ -34,6 +34,9 @@ func (s *Server) handleDeleteJob(ctx context.Context, input *DeleteJobInput) (*s
 		if errors.Is(err, store.ErrJobHasActiveRuns) {
 			return nil, huma.Error409Conflict("job has active runs: cancel them first or wait for completion")
 		}
+		if errors.Is(err, store.ErrJobUsedByPipeline) {
+			return nil, huma.Error409Conflict("job is used by a step of a pipeline")
+		}
 		return nil, internalError("failed to delete job", err)
 	}
 	s.invalidateWorkerJobCache(ctx, input.JobID, time.Now().UnixNano())

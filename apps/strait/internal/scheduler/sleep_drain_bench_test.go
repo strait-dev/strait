@@ -37,10 +37,7 @@ func seedSleeps(b *testing.B, ctx context.Context, db *testutil.TestDB, n int) {
 	step := &domain.PipelineStep{
 		PipelineID: wf.ID, StepRef: "nap", StepType: domain.PipelineStepTypeSleep, SleepDurationSecs: 3600,
 	}
-	require.NoError(b, queries.CreatePipelineStep(ctx, step))
-	require.NoError(b, queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
-	snapshot, err := queries.GetOrCreatePipelineSnapshot(ctx, wf, []domain.PipelineStep{*step})
-	require.NoError(b, err)
+	require.NoError(b, testutil.AddPipelineStep(ctx, queries, step))
 
 	// The temporary table lives on one connection.
 	conn, err := db.Pool.Acquire(ctx)
@@ -52,9 +49,9 @@ func seedSleeps(b *testing.B, ctx context.Context, db *testutil.TestDB, n int) {
 	require.NoError(b, err)
 	defer func() { _, _ = conn.Exec(ctx, `DROP TABLE IF EXISTS bench_sleep`) }()
 	_, err = conn.Exec(ctx, `
-		INSERT INTO pipeline_runs (id, pipeline_id, project_id, status, pipeline_version, pipeline_snapshot_id, started_at)
-		SELECT run_id, $1, $2, 'running', $3, $4, now() FROM bench_sleep`,
-		wf.ID, project, wf.Version, snapshot.ID)
+		INSERT INTO pipeline_runs (id, pipeline_id, project_id, status, pipeline_version, started_at)
+		SELECT run_id, $1, $2, 'running', $3, now() FROM bench_sleep`,
+		wf.ID, project, wf.Version)
 	require.NoError(b, err)
 	_, err = conn.Exec(ctx, `
 		INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref, status, started_at)

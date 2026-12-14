@@ -106,21 +106,22 @@ func TestPipelineTrigger(t *testing.T) {
 		cases := []struct {
 			name        string
 			triggeredBy string
-			skip        bool
+			overlap     domain.CronOverlapPolicy
 			maxRuns     int
 			want        int
 		}{
 			{name: "no limit", triggeredBy: domain.TriggerManual},
 			{name: "max_concurrent_runs", triggeredBy: domain.TriggerManual, maxRuns: 2, want: 2},
-			{name: "skip_if_running on a schedule", triggeredBy: domain.TriggerCron, skip: true, maxRuns: 2, want: 1},
-			{name: "skip_if_running by hand", triggeredBy: domain.TriggerManual, skip: true},
+			{name: "skip on a schedule", triggeredBy: domain.TriggerCron, overlap: domain.OverlapPolicySkip, maxRuns: 2, want: 1},
+			{name: "skip by hand", triggeredBy: domain.TriggerManual, overlap: domain.OverlapPolicySkip},
+			{name: "cancel_running on a schedule", triggeredBy: domain.TriggerCron, overlap: domain.OverlapPolicyCancelRunning, maxRuns: 1},
 		}
 		for _, tc := range cases {
 			st := newStore(0, tc.maxRuns)
 			st.getPipelineFn = func(_ context.Context, id string) (*domain.Pipeline, error) {
 				return &domain.Pipeline{
 					ID: id, ProjectID: "proj-1", Enabled: true, Version: 1,
-					MaxConcurrentRuns: tc.maxRuns, SkipIfRunning: tc.skip,
+					MaxConcurrentRuns: tc.maxRuns, CronOverlapPolicy: tc.overlap,
 				}, nil
 			}
 			got := -1

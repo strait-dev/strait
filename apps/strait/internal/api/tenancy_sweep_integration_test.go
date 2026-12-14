@@ -84,7 +84,6 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 	// their version id.
 	for _, query := range []string{
 		`UPDATE job_versions SET version_id = gen_random_uuid()`,
-		`UPDATE pipeline_versions SET version_id = gen_random_uuid()`,
 	} {
 		_, err := api.db.Pool.Exec(ctx, query)
 		require.NoError(t, err, query)
@@ -321,7 +320,7 @@ func (s *tenancySweep) snapshot(t *testing.T) map[string]string {
 	for _, seed := range testutil.TenantSeeds {
 		where, args := ` WHERE t.project_id::text = $1`, []any{s.theirs}
 		switch seed.Table {
-		case "event_subscriptions", "pipeline_steps", "pipeline_version_steps", "job_slo_evaluations":
+		case "event_subscriptions", "job_slo_evaluations":
 			where, args = "", nil
 		case "event_outbox", "usage_daily", "usage_leases":
 			continue

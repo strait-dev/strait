@@ -11,6 +11,8 @@ import (
 
 // The OpenAPI tags that group the operations.
 const (
+	pathPipelineDraft = "/v1/pipelines/{pipelineID}/draft"
+
 	tagAnalytics         = "Analytics"
 	tagAPIKeys           = "API Keys"
 	tagApprovals         = "Approvals"
@@ -1402,6 +1404,36 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Summary: "List runs for a pipeline", Description: "Returns a paginated list of runs for a specific pipeline.",
 		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListPipelineRuns)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-draft", Method: http.MethodGet, Path: pathPipelineDraft,
+		Summary: "Get the draft of a pipeline", Description: "Returns the edit of a pipeline that is not yet a version. Runs never read it.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleGetPipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "save-pipeline-draft", Method: http.MethodPut, Path: pathPipelineDraft,
+		Summary: "Save the draft of a pipeline", Description: "Replaces the draft. It may be incomplete: the checks of a definition come when it is published, and no version is made before that.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleSavePipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "delete-pipeline-draft", Method: http.MethodDelete, Path: pathPipelineDraft,
+		Summary: "Discard the draft of a pipeline", Description: "Removes the draft. The current version stays as it is.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleDeletePipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "validate-pipeline-draft", Method: http.MethodPost, Path: pathPipelineDraft + "/validate",
+		Summary: "Validate the draft of a pipeline", Description: "Runs the checks of a publish and answers what it would refuse. Nothing is changed.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleValidatePipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "publish-pipeline-draft", Method: http.MethodPost, Path: pathPipelineDraft + "/publish",
+		Summary: "Publish the draft of a pipeline", Description: "Makes the draft the next version of the pipeline and removes it, in one step. Answers 409 when the pipeline has a newer version than the one the draft was made from, or when the draft was changed or published meanwhile.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
+	}, s.handlePublishPipelineDraft)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-pipeline-versions", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/versions",

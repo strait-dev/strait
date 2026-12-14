@@ -42,7 +42,7 @@ func pipelineDefinitionUnchanged(before, after *domain.Pipeline, requestedSteps 
 func pipelineSettings(wf *domain.Pipeline) [13]any {
 	return [13]any{
 		wf.Name, wf.Slug, wf.Description, wf.Enabled, wf.TimeoutSecs, wf.MaxConcurrentRuns, wf.MaxParallelSteps,
-		wf.Cron, wf.CronTimezone, wf.SkipIfRunning, wf.UndoOnFailure, wf.VersionPolicy, wf.BackwardsCompatible,
+		wf.Cron, wf.CronTimezone, wf.CronOverlapPolicy, wf.UndoOnFailure, wf.VersionPolicy, wf.BackwardsCompatible,
 	}
 }
 

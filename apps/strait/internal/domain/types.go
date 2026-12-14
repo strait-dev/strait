@@ -982,27 +982,27 @@ type JobVersion struct {
 	CreatedAt           time.Time         `json:"created_at"`
 }
 
-// PipelineVersion is a point-in-time snapshot of a pipeline.
+// PipelineVersion is one published definition of a pipeline. It never changes.
 type PipelineVersion struct {
-	ID                string    `json:"id"`
-	PipelineID        string    `json:"pipeline_id"`
-	Version           int       `json:"version"`
-	ProjectID         string    `json:"project_id"`
-	Name              string    `json:"name"`
-	Slug              string    `json:"slug"`
-	Description       string    `json:"description,omitempty"`
-	Enabled           bool      `json:"enabled"`
-	TimeoutSecs       int       `json:"timeout_secs"`
-	MaxConcurrentRuns int       `json:"max_concurrent_runs"`
-	MaxParallelSteps  int       `json:"max_parallel_steps"`
-	Cron              string    `json:"cron,omitempty"`
-	CronTimezone      string    `json:"cron_timezone,omitempty"`
-	SkipIfRunning     bool      `json:"skip_if_running,omitempty"`
-	UndoOnFailure     bool      `json:"undo_on_failure,omitempty"`
-	VersionID         string    `json:"version_id,omitempty"`
-	CreatedBy         string    `json:"created_by,omitempty"`
-	UpdatedBy         string    `json:"updated_by,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                string            `json:"id"`
+	PipelineID        string            `json:"pipeline_id"`
+	Version           int               `json:"version"`
+	ProjectID         string            `json:"project_id"`
+	Name              string            `json:"name"`
+	Slug              string            `json:"slug"`
+	Description       string            `json:"description,omitempty"`
+	Enabled           bool              `json:"enabled"`
+	TimeoutSecs       int               `json:"timeout_secs"`
+	MaxConcurrentRuns int               `json:"max_concurrent_runs"`
+	MaxParallelSteps  int               `json:"max_parallel_steps"`
+	Cron              string            `json:"cron,omitempty"`
+	CronTimezone      string            `json:"cron_timezone,omitempty"`
+	CronOverlapPolicy CronOverlapPolicy `json:"cron_overlap_policy"`
+	UndoOnFailure     bool              `json:"undo_on_failure,omitempty"`
+	VersionID         string            `json:"version_id,omitempty"`
+	CreatedBy         string            `json:"created_by,omitempty"`
+	UpdatedBy         string            `json:"updated_by,omitempty"`
+	CreatedAt         time.Time         `json:"created_at"`
 }
 
 type PipelinePolicy struct {
@@ -1343,7 +1343,7 @@ type Pipeline struct {
 	MaxParallelSteps  int               `json:"max_parallel_steps,omitempty"`
 	Cron              string            `json:"cron,omitempty"`
 	CronTimezone      string            `json:"cron_timezone,omitempty"`
-	SkipIfRunning     bool              `json:"skip_if_running,omitempty"`
+	CronOverlapPolicy CronOverlapPolicy `json:"cron_overlap_policy"`
 	// UndoOnFailure undoes the steps of a run that fails or times out without a request. A canceled
 	// run is always undone.
 	UndoOnFailure       bool          `json:"undo_on_failure,omitempty"`
@@ -1466,37 +1466,48 @@ type JobCostEstimate struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
-// PipelineSnapshot captures an immutable point-in-time pipeline definition
-// (metadata + all step fields) as JSONB. Used so in-flight runs are immune
-// to live pipeline_steps table changes.
-type PipelineSnapshot struct {
-	ID         string          `json:"id"`
-	PipelineID string          `json:"pipeline_id"`
-	VersionID  string          `json:"version_id,omitempty"`
-	Version    int             `json:"version"`
-	Definition json.RawMessage `json:"definition"`
-	CreatedAt  time.Time       `json:"created_at"`
-}
-
-// PipelineSnapshotDefinition is the serialized content of a PipelineSnapshot.Definition.
-type PipelineSnapshotDefinition struct {
-	Pipeline PipelineSnapshotMeta `json:"pipeline"`
-	Steps    []PipelineStep       `json:"steps"`
-}
-
-// PipelineSnapshotMeta holds the pipeline-level fields captured in the snapshot.
-type PipelineSnapshotMeta struct {
-	ID                string            `json:"id"`
-	ProjectID         string            `json:"project_id"`
+// PipelineDefinition is the document a pipeline version stores: the whole pipeline as a run executes it.
+// A stored one never changes.
+type PipelineDefinition struct {
 	Name              string            `json:"name"`
 	Slug              string            `json:"slug"`
-	Description       string            `json:"description,omitempty"`
-	Tags              map[string]string `json:"tags,omitempty"`
-	Version           int               `json:"version"`
-	VersionID         string            `json:"version_id,omitempty"`
-	TimeoutSecs       int               `json:"timeout_secs,omitempty"`
-	MaxConcurrentRuns int               `json:"max_concurrent_runs,omitempty"`
-	MaxParallelSteps  int               `json:"max_parallel_steps,omitempty"`
+	Description       string            `json:"description"`
+	Enabled           bool              `json:"enabled"`
+	TimeoutSecs       int               `json:"timeout_secs"`
+	MaxConcurrentRuns int               `json:"max_concurrent_runs"`
+	MaxParallelSteps  int               `json:"max_parallel_steps"`
+	Cron              string            `json:"cron"`
+	CronTimezone      string            `json:"cron_timezone"`
+	CronOverlapPolicy CronOverlapPolicy `json:"cron_overlap_policy"`
+	UndoOnFailure     bool              `json:"undo_on_failure"`
+	Steps             []PipelineStep    `json:"steps"`
+}
+
+// PipelineDraft is an edit of a pipeline that is not yet a version. Runs never read it.
+type PipelineDraft struct {
+	PipelineID string `json:"pipeline_id"`
+	// BaseVersion is the version the edit started from. A draft is published only over that version.
+	BaseVersion int             `json:"base_version"`
+	Definition  json.RawMessage `json:"definition"`
+	UpdatedBy   string          `json:"updated_by,omitempty"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+}
+
+// Definition is the settings of the pipeline as a version stores them, with no steps.
+func (w *Pipeline) Definition() PipelineDefinition {
+	return PipelineDefinition{
+		Name:              w.Name,
+		Slug:              w.Slug,
+		Description:       w.Description,
+		Enabled:           w.Enabled,
+		TimeoutSecs:       w.TimeoutSecs,
+		MaxConcurrentRuns: w.MaxConcurrentRuns,
+		MaxParallelSteps:  w.MaxParallelSteps,
+		Cron:              w.Cron,
+		CronTimezone:      w.CronTimezone,
+		CronOverlapPolicy: w.CronOverlapPolicy,
+		UndoOnFailure:     w.UndoOnFailure,
+	}
 }
 
 // PipelineRun represents an execution instance of a pipeline.
@@ -1526,11 +1537,13 @@ type PipelineRun struct {
 	RetryOfRunID     string          `json:"retry_of_run_id,omitempty"`
 	// WaitsForUndoOf is the run whose undo has to end before this retry starts. The run is held while
 	// it has no StartedAt.
-	WaitsForUndoOf       string            `json:"waits_for_undo_of,omitempty"`
-	ParentPipelineRunID  string            `json:"parent_pipeline_run_id,omitempty"`
-	ParentStepRunID      string            `json:"parent_step_run_id,omitempty"`
-	PipelineVersionID    string            `json:"pipeline_version_id,omitempty"`
-	PipelineSnapshotID   string            `json:"pipeline_snapshot_id,omitempty"`
+	WaitsForUndoOf      string `json:"waits_for_undo_of,omitempty"`
+	ParentPipelineRunID string `json:"parent_pipeline_run_id,omitempty"`
+	ParentStepRunID     string `json:"parent_step_run_id,omitempty"`
+	PipelineVersionID   string `json:"pipeline_version_id,omitempty"`
+	// StepOverrides are the steps the trigger turned on or off. The run executes its version with them
+	// applied.
+	StepOverrides        []StepOverride    `json:"step_overrides,omitempty"`
 	CreatedBy            string            `json:"created_by,omitempty"`
 	ExpectedCompletionAt *time.Time        `json:"expected_completion_at,omitempty"`
 	TraceContext         map[string]string `json:"trace_context,omitempty"`

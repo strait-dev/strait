@@ -51,8 +51,7 @@ func TestEventWaitFilterIsStored(t *testing.T) {
 		step.StepType = domain.PipelineStepTypeWaitForEvent
 		step.EventKey = "order:2"
 		step.EventFilterExpr = json.RawMessage(filter)
-		require.NoError(t, q.CreatePipelineStep(ctx, step))
-		require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
+		require.NoError(t, testutil.AddPipelineStep(ctx, q, step))
 
 		current, err := q.ListStepsByPipeline(ctx, wf.ID)
 		require.NoError(t, err)

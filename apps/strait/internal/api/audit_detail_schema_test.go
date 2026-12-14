@@ -131,6 +131,8 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionPipelineSimulationSaved:         {"pipeline_id": "wf-1", "mode": "dry_run"},
 	domain.AuditActionPipelineSimulationShared:        {"pipeline_id": "wf-1", "expires_at": "2026-01-02T00:00:00Z"},
 	domain.AuditActionPipelineSimulationShareRevoked:  {"pipeline_id": "wf-1"},
+	domain.AuditActionPipelineDraftSaved:              {"base_version": 1},
+	domain.AuditActionPipelineDraftDiscarded:          {"name": "p"},
 	domain.AuditActionPipelineCloned:                  {"source_pipeline_id": "wf-1", "new_name": "Pipeline Copy"},
 	domain.AuditActionPipelinesExported:               {"format": "ndjson", "project_id": "proj-1"},
 	domain.AuditActionPipelineRunCancelled:            {"pipeline_id": "wf-1"},

@@ -197,7 +197,6 @@ func TestStepRunTakesThePipelineDeadline(t *testing.T) {
 			require.NoError(t, err)
 			_, err = s.db.Pool.Exec(ctx, `UPDATE jobs SET run_timeout_secs = NULLIF($2, 0) WHERE id = $1`, s.jobID, tc.job)
 			require.NoError(t, err)
-			require.NoError(t, s.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 
 			run, err := s.engine.TriggerPipeline(ctx, wf.ID, s.project, nil, domain.TriggerManual, nil, nil)
 

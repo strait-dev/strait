@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -64,7 +65,7 @@ type createPipelineRequest struct {
 	MaxParallelSteps  int                   `json:"max_parallel_steps,omitempty"`
 	Cron              string                `json:"cron,omitempty"`
 	CronTimezone      string                `json:"cron_timezone,omitempty"`
-	SkipIfRunning     bool                  `json:"skip_if_running,omitempty"`
+	CronOverlapPolicy string                `json:"cron_overlap_policy,omitempty" validate:"omitempty,oneof=allow skip cancel_running"`
 	UndoOnFailure     bool                  `json:"undo_on_failure,omitempty"`
 	VersionPolicy     string                `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor"`
 	Steps             []pipelineStepRequest `json:"steps,omitempty"`
@@ -81,7 +82,7 @@ type updatePipelineRequest struct {
 	MaxParallelSteps    *int                   `json:"max_parallel_steps,omitempty"`
 	Cron                *string                `json:"cron,omitempty"`
 	CronTimezone        *string                `json:"cron_timezone,omitempty"`
-	SkipIfRunning       *bool                  `json:"skip_if_running,omitempty"`
+	CronOverlapPolicy   *string                `json:"cron_overlap_policy,omitempty" validate:"omitempty,oneof=allow skip cancel_running"`
 	UndoOnFailure       *bool                  `json:"undo_on_failure,omitempty"`
 	VersionPolicy       *string                `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor"`
 	BackwardsCompatible *bool                  `json:"backwards_compatible,omitempty"`
@@ -176,7 +177,7 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		MaxParallelSteps:  req.MaxParallelSteps,
 		Cron:              req.Cron,
 		CronTimezone:      req.CronTimezone,
-		SkipIfRunning:     req.SkipIfRunning,
+		CronOverlapPolicy: domain.CronOverlapPolicy(req.CronOverlapPolicy),
 		UndoOnFailure:     req.UndoOnFailure,
 		VersionPolicy:     domain.VersionPolicyPin,
 		CreatedBy:         actorFromContext(ctx),
@@ -199,41 +200,19 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		}
 	}
 
-	var steps []domain.PipelineStep
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.CreatePipeline(ctx, wf); err != nil {
-			return fmt.Errorf("create pipeline: %w", err)
-		}
-		for i := range candidateSteps {
-			candidateSteps[i].PipelineID = wf.ID
-			if err := txStore.CreatePipelineStep(ctx, &candidateSteps[i]); err != nil {
-				return fmt.Errorf("create pipeline step %q: %w", candidateSteps[i].StepRef, err)
-			}
-			steps = append(steps, candidateSteps[i])
-		}
-		if err := txStore.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version); err != nil {
-			return fmt.Errorf("create pipeline version snapshot: %w", err)
-		}
-		return nil
-	}); err != nil {
-		if errors.Is(err, store.ErrPipelineSlugConflict) {
-			return nil, pipelineSlugConflict(wf.Slug)
-		}
-		if _, ok := errors.AsType[huma.StatusError](err); ok {
-			return nil, err
-		}
-		return nil, internalError("failed to create pipeline", err)
+	if err := s.pipelineStore().CreatePipeline(ctx, wf, candidateSteps...); err != nil {
+		return nil, pipelineWriteError(err, wf.Slug, "failed to create pipeline")
 	}
 
 	s.emitAuditEvent(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionPipelineCreated, fieldPipeline, wf.ID, map[string]any{
 		fieldName:      wf.Name,
 		fieldSlug:      wf.Slug,
-		fieldStepCount: len(steps),
+		fieldStepCount: len(candidateSteps),
 		fieldEnabled:   wf.Enabled,
 		"cron":         wf.Cron,
 	})
 
-	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: steps}}, nil
+	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: candidateSteps}}, nil
 }
 
 type GetPipelineInput struct {
@@ -333,15 +312,8 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 	}
 
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
-	state := newUpdatePipelineState(wf)
-	if err := s.preparePipelineStepUpdate(ctx, state, req); err != nil {
-		return nil, err
-	}
-	if err := s.applyPipelineUpdate(ctx, state, req); err != nil {
+	state, err := s.preparePipelineUpdate(ctx, wf, req)
+	if err != nil {
 		return nil, err
 	}
 	unchanged, err := s.pipelineUpdateIsNoop(ctx, state, req)
@@ -369,6 +341,21 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 		return nil, err
 	}
 	return &UpdatePipelineOutput{Body: resp}, nil
+}
+
+// preparePipelineUpdate checks an edit of wf and applies its settings to wf. It writes nothing.
+func (s *Server) preparePipelineUpdate(ctx context.Context, wf *domain.Pipeline, req updatePipelineRequest) (*updatePipelineState, error) {
+	if err := s.validate.Struct(&req); err != nil {
+		return nil, newValidationError(err)
+	}
+	state := newUpdatePipelineState(wf)
+	if err := s.preparePipelineStepUpdate(ctx, state, req); err != nil {
+		return nil, err
+	}
+	if err := s.applyPipelineUpdate(ctx, state, req); err != nil {
+		return nil, err
+	}
+	return state, nil
 }
 
 type updatePipelineState struct {
@@ -440,6 +427,13 @@ func (s *Server) preparePipelineStepUpdate(ctx context.Context, state *updatePip
 	if err := s.ensurePipelineStepRefsNotRemoved(ctx, wf, *req.Steps); err != nil {
 		return err
 	}
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := s.pipelineStore().CheckPipelineLoop(ctx, scope, wf.ID, candidateSteps); err != nil {
+		return pipelineWriteError(err, wf.Slug, "failed to check the pipeline for loops")
+	}
 	state.candidateSteps = candidateSteps
 	return nil
 }
@@ -497,8 +491,8 @@ func (s *Server) applyPipelineUpdate(ctx context.Context, state *updatePipelineS
 	if req.CronTimezone != nil {
 		wf.CronTimezone = *req.CronTimezone
 	}
-	if req.SkipIfRunning != nil {
-		wf.SkipIfRunning = *req.SkipIfRunning
+	if req.CronOverlapPolicy != nil && *req.CronOverlapPolicy != "" {
+		wf.CronOverlapPolicy = domain.CronOverlapPolicy(*req.CronOverlapPolicy)
 	}
 	if req.UndoOnFailure != nil {
 		wf.UndoOnFailure = *req.UndoOnFailure
@@ -527,41 +521,42 @@ func (s *Server) applyPipelineUpdate(ctx context.Context, state *updatePipelineS
 	return nil
 }
 
-//nolint:gocognit // The tenant transaction of a pipeline update stays whole.
 func (s *Server) persistPipelineUpdate(ctx context.Context, state *updatePipelineState, req updatePipelineRequest) error {
 	wf := state.pipeline
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.UpdatePipeline(ctx, wf); err != nil {
-			return fmt.Errorf("update pipeline: %w", err)
-		}
-		if req.Steps != nil {
-			if err := txStore.DeleteStepsByPipeline(ctx, wf.ID); err != nil {
-				return fmt.Errorf("delete pipeline steps: %w", err)
-			}
-			for i := range state.candidateSteps {
-				state.candidateSteps[i].PipelineID = wf.ID
-				if err := txStore.CreatePipelineStep(ctx, &state.candidateSteps[i]); err != nil {
-					return fmt.Errorf("create pipeline step %q: %w", state.candidateSteps[i].StepRef, err)
-				}
-			}
-		}
-		if err := txStore.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version); err != nil {
-			return fmt.Errorf("create pipeline version snapshot: %w", err)
-		}
-		return nil
-	}); err != nil {
-		if errors.Is(err, store.ErrPipelineNotFound) {
-			return huma.Error404NotFound("pipeline not found")
-		}
-		if errors.Is(err, store.ErrPipelineSlugConflict) {
-			return pipelineSlugConflict(wf.Slug)
-		}
-		if _, ok := errors.AsType[huma.StatusError](err); ok {
-			return err
-		}
-		return internalError("failed to update pipeline", err)
+	var err error
+	if req.Steps == nil {
+		err = s.pipelineStore().UpdatePipeline(ctx, wf)
+	} else {
+		err = s.pipelineStore().PublishPipeline(ctx, wf, state.candidateSteps)
+	}
+	if err != nil {
+		return pipelineWriteError(err, wf.Slug, "failed to update pipeline")
 	}
 	return nil
+}
+
+// pipelineWriteError answers a pipeline version that could not be written.
+func pipelineWriteError(err error, slug, message string) error {
+	var loop *store.PipelineLoopError
+	switch {
+	case errors.Is(err, store.ErrPipelineNotFound):
+		return huma.Error404NotFound("pipeline not found")
+	case errors.Is(err, store.ErrPipelineSlugConflict):
+		return pipelineSlugConflict(slug)
+	case errors.Is(err, store.ErrPipelineStepJobNotFound):
+		return huma.Error400BadRequest("a step names a job that does not exist")
+	case errors.Is(err, store.ErrPipelineStepRefTaken):
+		return huma.Error400BadRequest(err.Error())
+	case errors.As(err, &loop):
+		return huma.Error400BadRequest(loop.Error())
+	case errors.Is(err, store.ErrPipelineDraftNotFound):
+		return huma.Error404NotFound("pipeline has no draft")
+	case errors.Is(err, store.ErrPipelineDraftChanged):
+		return huma.Error409Conflict("the draft was changed or published meanwhile")
+	case errors.Is(err, store.ErrPipelineDraftStale):
+		return huma.Error409Conflict("the pipeline has a newer version than the one the draft was made from: save the draft again with that version as base_version")
+	}
+	return internalError(message, err)
 }
 
 func (s *Server) updatedPipelineResponse(ctx context.Context, state *updatePipelineState, req updatePipelineRequest) (updatePipelineResponseBody, error) {
@@ -935,7 +930,7 @@ type ClonePipelineOutput struct {
 	Body pipelineResponse
 }
 
-//nolint:gocognit,gocyclo,maintidx,cyclop // The environment checks and the clone transaction stay together.
+//nolint:gocyclo,maintidx,cyclop // The environment checks and the clone transaction stay together.
 func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineInput) (*ClonePipelineOutput, error) {
 	sourceID := input.PipelineID
 
@@ -973,7 +968,7 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 		MaxParallelSteps:    sourceWf.MaxParallelSteps,
 		Cron:                sourceWf.Cron,
 		CronTimezone:        sourceWf.CronTimezone,
-		SkipIfRunning:       sourceWf.SkipIfRunning,
+		CronOverlapPolicy:   sourceWf.CronOverlapPolicy,
 		UndoOnFailure:       sourceWf.UndoOnFailure,
 		Tags:                sourceWf.Tags,
 		VersionPolicy:       sourceWf.VersionPolicy,
@@ -997,34 +992,14 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 		return nil, err
 	}
 
-	newSteps := make([]domain.PipelineStep, 0, len(sourceSteps))
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.CreatePipeline(ctx, newWf); err != nil {
-			return fmt.Errorf("create cloned pipeline: %w", err)
-		}
-		for i := range sourceSteps {
-			step := sourceSteps[i]
-			// The source step under a new identity, so that no field is left out.
-			step.ID = ""
-			step.PipelineID = newWf.ID
-			step.CreatedAt = time.Time{}
-			if err := txStore.CreatePipelineStep(ctx, &step); err != nil {
-				return fmt.Errorf("create cloned pipeline step %q: %w", step.StepRef, err)
-			}
-			newSteps = append(newSteps, step)
-		}
-		if err := txStore.CreatePipelineVersionSnapshot(ctx, newWf.ID, newWf.Version); err != nil {
-			return fmt.Errorf("snapshot cloned pipeline version: %w", err)
-		}
-		return nil
-	}); err != nil {
-		if errors.Is(err, store.ErrPipelineSlugConflict) {
-			return nil, pipelineSlugConflict(newSlug)
-		}
-		if _, ok := errors.AsType[huma.StatusError](err); ok {
-			return nil, err
-		}
-		return nil, internalError("failed to clone pipeline", err)
+	newSteps := slices.Clone(sourceSteps)
+	for i := range newSteps {
+		// The source step under a new identity, so that no field is left out.
+		newSteps[i].ID = ""
+		newSteps[i].CreatedAt = time.Time{}
+	}
+	if err := s.pipelineStore().CreatePipeline(ctx, newWf, newSteps...); err != nil {
+		return nil, pipelineWriteError(err, newSlug, "failed to clone pipeline")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionPipelineCloned, fieldPipeline, newWf.ID, map[string]any{

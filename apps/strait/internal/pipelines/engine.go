@@ -55,14 +55,13 @@ type EngineStore interface {
 	// MarkApprovalStepWaiting makes a step wait and creates the approval it waits
 	// for as one write, so a person can always decide a run that waits.
 	MarkApprovalStepWaiting(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.PipelineStepApproval) error
-	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
+	CheckPipelineStart(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (projectRunnable, environmentArchived bool, err error)
 	GetLatestPipelineCanary(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error)
 	GetPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (*domain.PipelineVersion, error)
 	// GetPipeline reads a pipeline for a trigger that names no project.
 	GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error)
 	CountRunningPipelineRunsScoped(ctx context.Context, scope store.ProjectScope, pipelineID string) (int, error)
 	CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error
-	GetOrCreatePipelineSnapshot(ctx context.Context, wf *domain.Pipeline, steps []domain.PipelineStep) (*domain.PipelineSnapshot, error)
 	CopyRunState(ctx context.Context, fromRunID, toRunID string) error
 	GetJobCostEstimateScoped(ctx context.Context, scope store.ProjectScope, jobID string) (*domain.JobCostEstimate, error)
 	ListEnabledNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error)
@@ -203,13 +202,14 @@ func (e *PipelineEngine) triggerPipelineInternal(
 		e.recordTrigger(ctx, triggerStatus)
 	}()
 
-	wf, projectID, skipIfRunning, err := e.loadRunnablePipeline(ctx, pipelineID, projectID)
+	wf, projectID, overlap, err := e.loadRunnablePipeline(ctx, pipelineID, projectID)
 	if err != nil {
 		triggerStatus = outcomeError
 		return nil, err
 	}
 
-	prepared, err := e.preparePipelineTrigger(ctx, wf, pipelineID, stepOverrides)
+	maxRunning := pipelineRunLimit(wf, triggeredBy, overlap)
+	prepared, err := e.preparePipelineTrigger(ctx, wf, pipelineID, stepOverrides, maxRunning)
 	if err != nil {
 		triggerStatus = outcomeError
 		return nil, err
@@ -226,7 +226,7 @@ func (e *PipelineEngine) triggerPipelineInternal(
 		parentPipelineRunID,
 		parentStepRunID,
 		extraTags,
-		pipelineRunLimit(wf, triggeredBy, skipIfRunning),
+		maxRunning,
 	)
 	if err != nil {
 		triggerStatus = outcomeError
@@ -242,8 +242,8 @@ func (e *PipelineEngine) triggerPipelineInternal(
 }
 
 type preparedPipelineTrigger struct {
-	steps    []domain.PipelineStep
-	snapshot *domain.PipelineSnapshot
+	steps     []domain.PipelineStep
+	overrides []domain.StepOverride
 }
 
 func (e *PipelineEngine) preparePipelineTrigger(
@@ -251,6 +251,7 @@ func (e *PipelineEngine) preparePipelineTrigger(
 	wf *domain.Pipeline,
 	pipelineID string,
 	stepOverrides []domain.StepOverride,
+	maxRunning int,
 ) (preparedPipelineTrigger, error) {
 	steps, err := e.listStepsByPipelineVersion(ctx, wf.ProjectID, pipelineID, wf.Version)
 	if err != nil {
@@ -265,22 +266,25 @@ func (e *PipelineEngine) preparePipelineTrigger(
 	if err := ValidateDAG(steps); err != nil {
 		return preparedPipelineTrigger{}, fmt.Errorf("validate pipeline dag: %w", err)
 	}
-	if err := e.enforcePipelineConcurrency(ctx, wf.ProjectID, pipelineID, wf.MaxConcurrentRuns); err != nil {
+	if err := e.enforcePipelineConcurrency(ctx, wf.ProjectID, pipelineID, maxRunning); err != nil {
 		return preparedPipelineTrigger{}, err
 	}
-
-	snapshot, err := e.store.GetOrCreatePipelineSnapshot(ctx, wf, steps)
-	if err != nil {
-		return preparedPipelineTrigger{}, fmt.Errorf("create pipeline snapshot: %w", err)
-	}
-	return preparedPipelineTrigger{steps: steps, snapshot: snapshot}, nil
+	return preparedPipelineTrigger{steps: steps, overrides: stepOverrides}, nil
 }
 
 // pipelineRunLimit is how many running runs of the pipeline refuse a new one, or
-// 0 for no limit. skip_if_running is a limit of one on scheduled runs.
-func pipelineRunLimit(wf *domain.Pipeline, triggeredBy string, skipIfRunning bool) int {
-	if skipIfRunning && triggeredBy == domain.TriggerCron {
-		return 1
+// 0 for no limit. The overlap policy decides it for a scheduled run: skip is a
+// limit of one, and cancel_running needs no place, since the scheduler cancels
+// the runs that hold them once the new one is there.
+func pipelineRunLimit(wf *domain.Pipeline, triggeredBy string, overlap domain.CronOverlapPolicy) int {
+	if triggeredBy == domain.TriggerCron {
+		switch overlap {
+		case domain.OverlapPolicySkip:
+			return 1
+		case domain.OverlapPolicyCancelRunning:
+			return 0
+		case domain.OverlapPolicyAllow:
+		}
 	}
 	return wf.MaxConcurrentRuns
 }
@@ -331,7 +335,7 @@ func (e *PipelineEngine) createRunnablePipelineRun(
 		triggeredBy,
 		parentPipelineRunID,
 		parentStepRunID,
-		prepared.snapshot,
+		prepared.overrides,
 		extraTags,
 	)
 	now := time.Now()
@@ -352,7 +356,7 @@ func (e *PipelineEngine) createRunnablePipelineRun(
 	return wfRun, stepRuns, nil
 }
 
-func (e *PipelineEngine) loadRunnablePipeline(ctx context.Context, pipelineID, projectID string) (loaded *domain.Pipeline, runProjectID string, overlapSkips bool, loadErr error) {
+func (e *PipelineEngine) loadRunnablePipeline(ctx context.Context, pipelineID, projectID string) (loaded *domain.Pipeline, runProjectID string, overlap domain.CronOverlapPolicy, loadErr error) {
 	var wf *domain.Pipeline
 	var err error
 	if projectID == "" {
@@ -360,51 +364,53 @@ func (e *PipelineEngine) loadRunnablePipeline(ctx context.Context, pipelineID, p
 	} else {
 		scope, scopeErr := projectScopeOf(projectID)
 		if scopeErr != nil {
-			return nil, "", false, scopeErr
+			return nil, "", "", scopeErr
 		}
 		wf, err = e.store.GetPipelineScoped(ctx, scope, pipelineID)
 	}
 	if err != nil {
-		return nil, "", false, fmt.Errorf("get pipeline: %w", err)
+		return nil, "", "", fmt.Errorf("get pipeline: %w", err)
 	}
 	if wf == nil {
-		return nil, "", false, fmt.Errorf("pipeline not found: %s", pipelineID)
+		return nil, "", "", fmt.Errorf("pipeline not found: %s", pipelineID)
 	}
 	if !wf.Enabled {
-		return nil, "", false, fmt.Errorf("%w: %s", domain.ErrPipelineDisabled, pipelineID)
+		return nil, "", "", fmt.Errorf("%w: %s", domain.ErrPipelineDisabled, pipelineID)
 	}
 
 	if projectID == "" {
 		projectID = wf.ProjectID
 	}
 	if wf.ProjectID != "" && projectID != wf.ProjectID {
-		return nil, "", false, fmt.Errorf("pipeline %s does not belong to project %s", pipelineID, projectID)
-	}
-	if err := e.requireRunnableProject(ctx, projectID); err != nil {
-		return nil, "", false, err
+		return nil, "", "", fmt.Errorf("pipeline %s does not belong to project %s", pipelineID, projectID)
 	}
 	// A schedule's overlap is judged on the live definition, the one the
 	// scheduler reads, not on a canary version routed to below.
-	skipIfRunning := wf.SkipIfRunning
+	overlap = wf.CronOverlapPolicy
 	if err := e.applyCanaryRouting(ctx, wf); err != nil {
-		return nil, "", false, err
+		return nil, "", "", err
 	}
-	return wf, projectID, skipIfRunning, nil
+	if err := e.checkStart(ctx, projectID, wf.ID, wf.Version); err != nil {
+		return nil, "", "", err
+	}
+	return wf, projectID, overlap, nil
 }
 
-// requireRunnableProject refuses with ErrProjectNotRunnable a project no new
-// pipeline run may start in.
-func (e *PipelineEngine) requireRunnableProject(ctx context.Context, projectID string) error {
+// checkStart refuses a new run of the version in a project no new pipeline run may start in, with
+// ErrProjectNotRunnable, and one that has a job in an archived environment, with ErrEnvironmentArchived.
+func (e *PipelineEngine) checkStart(ctx context.Context, projectID, pipelineID string, version int) error {
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return fmt.Errorf("check pipeline project execution state: %w", err)
+		return fmt.Errorf("check pipeline start: %w", err)
 	}
-	runnable, err := e.store.IsProjectRunnable(ctx, scope)
-	if err != nil {
-		return fmt.Errorf("check pipeline project execution state: %w", err)
-	}
-	if !runnable {
+	runnable, archived, err := e.store.CheckPipelineStart(ctx, scope, pipelineID, version)
+	switch {
+	case err != nil:
+		return fmt.Errorf("check pipeline start: %w", err)
+	case !runnable:
 		return fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
+	case archived:
+		return fmt.Errorf("%w: pipeline %s runs a job in it", domain.ErrEnvironmentArchived, pipelineID)
 	}
 	return nil
 }
@@ -418,7 +424,7 @@ func newPipelineRun(
 	triggeredBy string,
 	parentPipelineRunID string,
 	parentStepRunID string,
-	snapshot *domain.PipelineSnapshot,
+	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
 ) *domain.PipelineRun {
 	wfRun := &domain.PipelineRun{
@@ -430,7 +436,7 @@ func newPipelineRun(
 		TriggeredBy:         triggeredBy,
 		PipelineVersion:     wf.Version,
 		PipelineVersionID:   wf.VersionID,
-		PipelineSnapshotID:  pipelineSnapshotID(snapshot),
+		StepOverrides:       stepOverrides,
 		MaxParallelSteps:    wf.MaxParallelSteps,
 		Payload:             payload,
 		ParentPipelineRunID: parentPipelineRunID,
@@ -491,13 +497,6 @@ func pipelineTraceparent(spanCtx otelTrace.SpanContext) string {
 	out[53] = hexChars[flags>>4]
 	out[54] = hexChars[flags&0x0f]
 	return string(out[:])
-}
-
-func pipelineSnapshotID(snapshot *domain.PipelineSnapshot) string {
-	if snapshot == nil {
-		return ""
-	}
-	return snapshot.ID
 }
 
 func initialPipelineStepRuns(pipelineRunID string, steps []domain.PipelineStep) []domain.PipelineStepRun {
@@ -640,6 +639,6 @@ func applyPipelineVersion(wf *domain.Pipeline, version *domain.PipelineVersion) 
 	wf.MaxParallelSteps = version.MaxParallelSteps
 	wf.Cron = version.Cron
 	wf.CronTimezone = version.CronTimezone
-	wf.SkipIfRunning = version.SkipIfRunning
+	wf.CronOverlapPolicy = version.CronOverlapPolicy
 	wf.UndoOnFailure = version.UndoOnFailure
 }

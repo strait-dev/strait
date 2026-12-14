@@ -98,6 +98,10 @@ func TestPipelineNoChangeSave(t *testing.T) {
 				*updates++
 				return nil
 			},
+			PublishPipelineFunc: func(context.Context, *domain.Pipeline, []domain.PipelineStep) error {
+				*updates++
+				return nil
+			},
 		}
 		return newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 	}

@@ -376,58 +376,6 @@ func TestGetCostGateDefaultAction(t *testing.T) {
 	require.Empty(t, action)
 }
 
-func TestGetCostGateDefaultAction_UsesVersionSnapshot(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-cost-gate-snapshot-" + newID())
-	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
-		ProjectID: new(projectID),
-		Name:      new("pipeline-" + newID()),
-		Slug:      new("pipeline-slug-" + newID()),
-	})
-	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	stepRef := "cost-gate-" + newID()
-	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
-		JobID:   new(stepJob.ID),
-		StepRef: new(stepRef),
-	})
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE pipeline_steps
-		SET cost_gate_default_action = 'reject'
-		WHERE id = $1
-	`, step.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set snapshot cost gate action: %v", err)
-	}
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID,
-		1))
-
-	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
-	stepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{
-		Status:  new(domain.StepWaiting),
-		StepRef: new(stepRef),
-	})
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE pipeline_steps
-		SET cost_gate_default_action = 'approve'
-		WHERE id = $1
-	`, step.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"mutate live cost gate action: %v", err)
-	}
-
-	action, err := q.GetCostGateDefaultAction(ctx, stepRun.ID)
-	require.NoError(t, err)
-	require.Equal(t, "reject",
-
-		action,
-	)
-}
-
 func TestGetCostGateDefaultAction_UsesPipelineRunVersion(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -441,44 +389,17 @@ func TestGetCostGateDefaultAction_UsesPipelineRunVersion(t *testing.T) {
 	})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 	stepRef := "cost-gate-version-" + newID()
-	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
-		JobID:   new(stepJob.ID),
-		StepRef: new(stepRef),
-	})
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE pipeline_steps
-		SET cost_gate_default_action = 'reject'
-		WHERE id = $1
-	`, step.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set v1 cost gate action: %v", err)
+	step := domain.PipelineStep{ID: newID(), JobID: stepJob.ID, StepRef: stepRef}
+	for _, action := range []string{"reject", "approve"} {
+		step.CostGateDefaultAction = action
+		require.NoError(t, q.PublishPipeline(ctx, wf, []domain.PipelineStep{step}))
 	}
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID,
-		1))
-
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET version = 2 WHERE id = $1`, wf.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set pipeline version 2: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE pipeline_steps
-		SET cost_gate_default_action = 'approve'
-		WHERE id = $1
-	`, step.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set v2 cost gate action: %v", err)
-	}
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID,
-		2))
 
 	v1Run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-	v1Run.PipelineVersion = 1
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET pipeline_version = 1 WHERE id = $1`, v1Run.ID); err != nil {
+	v1Run.PipelineVersion = 2
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET pipeline_version = 2 WHERE id = $1`, v1Run.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"pin pipeline run to v1: %v", err)
@@ -491,8 +412,8 @@ func TestGetCostGateDefaultAction_UsesPipelineRunVersion(t *testing.T) {
 	v2Run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-	v2Run.PipelineVersion = 2
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET pipeline_version = 2 WHERE id = $1`, v2Run.ID); err != nil {
+	v2Run.PipelineVersion = 3
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET pipeline_version = 3 WHERE id = $1`, v2Run.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"pin pipeline run to v2: %v", err)

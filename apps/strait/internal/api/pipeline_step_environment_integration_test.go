@@ -45,7 +45,9 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 	// step gives the pipeline run a finished step whose job run is the job's.
 	step := func(ref, jobID, output string) string {
 		var stepID string
-		require.NoError(t, p.db.Pool.QueryRow(ctx, `SELECT id FROM pipeline_steps WHERE pipeline_id = $1 AND step_ref = $2`, pipeline, ref).Scan(&stepID))
+		require.NoError(t, p.db.Pool.QueryRow(ctx, `
+			SELECT s.step ->> 'id' FROM pipeline_versions v, jsonb_array_elements(v.definition -> 'steps') s(step)
+			WHERE v.pipeline_id = $1 AND s.step ->> 'step_ref' = $2`, pipeline, ref).Scan(&stepID))
 		stepRun := &domain.PipelineStepRun{
 			ID: testutil.ID("moved-step-" + ref), PipelineRunID: run.ID, PipelineStepID: stepID, StepRef: ref, Status: domain.StepPending,
 		}

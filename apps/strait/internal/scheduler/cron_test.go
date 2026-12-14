@@ -327,7 +327,7 @@ func TestCronScheduler_TriggerPipeline_SkipIfRunning(t *testing.T) {
 		},
 	})
 
-	cs.triggerPipeline(context.Background(), domain.Pipeline{ID: "wf-1", ProjectID: "proj-1", SkipIfRunning: true})
+	cs.triggerPipeline(context.Background(), domain.Pipeline{ID: "wf-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip})
 	require.False(t, triggered)
 }
 

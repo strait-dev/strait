@@ -194,7 +194,7 @@ func TestMutationCoverage_PipelineRunHelperBranches(t *testing.T) {
 		TimeoutSecs:      60,
 		Tags:             map[string]string{"env": "prod"},
 	}
-	snapshot := &domain.PipelineSnapshot{ID: "snap-1"}
+	overrides := []domain.StepOverride{{StepRef: "a"}}
 	run := newPipelineRun(
 		context.Background(),
 		wf,
@@ -204,12 +204,12 @@ func TestMutationCoverage_PipelineRunHelperBranches(t *testing.T) {
 		domain.TriggerManual,
 		"parent-run",
 		"parent-step",
-		snapshot,
+		overrides,
 		map[string]string{"request": "abc"},
 	)
 
 	require.NotNil(t, run.ExpiresAt)
-	assert.Equal(t, "snap-1", run.PipelineSnapshotID)
+	assert.Equal(t, overrides, run.StepOverrides)
 	assert.Equal(t, "parent-run", run.ParentPipelineRunID)
 	assert.Equal(t, "parent-step", run.ParentStepRunID)
 	assert.Equal(t, map[string]string{"env": "prod", "request": "abc"}, run.Tags)

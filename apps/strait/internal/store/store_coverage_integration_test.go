@@ -37,7 +37,6 @@ func covClean(t *testing.T, ctx context.Context) {
 	// Additional tables not covered by CleanTables.
 	for _, tbl := range []string{
 		"pipeline_step_decisions",
-		"pipeline_snapshots",
 		"endpoint_health_scores",
 		"job_slo_evaluations",
 		"job_slos",
@@ -104,54 +103,6 @@ func TestListPipelineRunLabels(t *testing.T) {
 
 		labels["env"],
 	)
-}
-
-func TestListPipelineSnapshotsByPipeline(t *testing.T) {
-	ctx := context.Background()
-	q := covStore(t)
-	covClean(t, ctx)
-
-	projectID := testutil.ID("proj-wf-snap-" + covID())
-	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
-		ProjectID: new(projectID),
-		Name:      new("wf-snap"),
-		Slug:      new("wf-snap-" + covID()),
-	})
-
-	// Create two snapshots with distinct version IDs.
-	steps := []domain.PipelineStep{
-		{ID: covID(), PipelineID: wf.ID, StepRef: "step-a", JobID: covID()},
-	}
-	wfCopy := *wf
-	wfCopy.VersionID = domain.NewVersionID()
-	snap1, err := q.GetOrCreatePipelineSnapshot(ctx, &wfCopy, steps)
-	require.NoError(t, err)
-
-	wfCopy2 := *wf
-	wfCopy2.VersionID = domain.NewVersionID()
-	snap2, err := q.GetOrCreatePipelineSnapshot(ctx, &wfCopy2, steps)
-	require.NoError(t, err)
-
-	snapshots, err := q.ListPipelineSnapshotsByPipeline(ctx, projectID, wf.ID, 10)
-	require.NoError(t, err)
-	require.Len(t, snapshots,
-
-		2)
-	require.Equal(t, snap2.
-		ID,
-		snapshots[0].ID)
-	require.Equal(t, snap1.
-		ID,
-		snapshots[1].ID)
-
-	// Newest first.
-
-	// Limit works.
-	limited, err := q.ListPipelineSnapshotsByPipeline(ctx, projectID, wf.ID, 1)
-	require.NoError(t, err)
-	require.Len(t, limited,
-
-		1)
 }
 
 func TestListPipelineStepDecisions(t *testing.T) {

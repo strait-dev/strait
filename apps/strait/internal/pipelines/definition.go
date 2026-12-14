@@ -3,6 +3,8 @@ package pipelines
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
 
 	straitcache "strait/internal/cache"
@@ -10,7 +12,7 @@ import (
 	storepkg "strait/internal/store"
 )
 
-// definition is the steps of one pipeline snapshot with the lookups every step
+// definition is the steps one run executes with the lookups every step
 // transition needs. It is shared between transitions and never changed.
 type definition struct {
 	steps      []domain.PipelineStep
@@ -33,54 +35,61 @@ func newDefinition(steps []domain.PipelineStep) *definition {
 	return d
 }
 
-// snapshotKey carries the project because a snapshot is read within one.
-type snapshotKey struct {
+// definitionKey names what a run executes: a version, which never changes, and the step overrides of
+// its trigger. It carries the project because a version is read within one.
+type definitionKey struct {
 	projectID  string
-	snapshotID string
+	pipelineID string
+	version    int
+	// overrides is the JSON of the step overrides, empty for a run without any.
+	overrides string
 }
 
-type snapshotCache = straitcache.Tier[snapshotKey, *definition]
+type definitionCache = straitcache.Tier[definitionKey, *definition]
 
-// snapshotCacheSteps bounds the cache by the steps it holds.
-const snapshotCacheSteps = 100_000
+// definitionCacheSteps bounds the cache by the steps it holds.
+const definitionCacheSteps = 100_000
 
-func newSnapshotCache() *snapshotCache {
-	return straitcache.NewTier[snapshotKey, *definition](straitcache.TierConfig[snapshotKey, *definition]{
-		Name:          "pipeline_snapshot_definition",
+func newDefinitionLookups() *definitionCache {
+	return straitcache.NewTier[definitionKey, *definition](straitcache.TierConfig[definitionKey, *definition]{
+		Name:          "pipeline_definition_lookups",
 		Consistency:   straitcache.Immutable,
-		MaximumWeight: snapshotCacheSteps,
-		Weigher: func(_ snapshotKey, d *definition) uint32 {
-			return uint32(max(1, min(len(d.steps), snapshotCacheSteps))) // #nosec G115 -- bounded above.
+		MaximumWeight: definitionCacheSteps,
+		Weigher: func(_ definitionKey, d *definition) uint32 {
+			return uint32(max(1, min(len(d.steps), definitionCacheSteps))) // #nosec G115 -- bounded above.
 		},
 		DisableL2: true,
 	})
 }
 
-// snapshotDefinition reads and parses a snapshot once: it never changes.
-func (s *StepCallback) snapshotDefinition(ctx context.Context, run *domain.PipelineRun) (*definition, error) {
-	load := func(ctx context.Context, key snapshotKey) (*definition, error) {
-		scope, err := projectScopeOf(key.projectID)
+// loadDefinition reads the steps of the version the run is pinned to. Nothing else can define them: a
+// version that cannot be read fails the caller.
+func (s *StepCallback) loadDefinition(ctx context.Context, run *domain.PipelineRun) (*definition, error) {
+	key := definitionKey{projectID: run.ProjectID, pipelineID: run.PipelineID, version: run.PipelineVersion}
+	if len(run.StepOverrides) > 0 {
+		overrides, err := json.Marshal(run.StepOverrides)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("marshal step overrides: %w", err)
 		}
-		snapshot, err := s.store.GetPipelineSnapshotScoped(ctx, scope, key.snapshotID)
-		if err != nil {
-			return nil, err
-		}
-		if snapshot == nil {
-			return nil, storepkg.ErrPipelineSnapshotNotFound
-		}
-		parsed, err := storepkg.ParseSnapshotDefinition(snapshot.Definition)
-		if err != nil {
-			return nil, err
-		}
-		return newDefinition(parsed.Steps), nil
+		key.overrides = string(overrides)
 	}
-	key := snapshotKey{projectID: run.ProjectID, snapshotID: run.PipelineSnapshotID}
-	if s.snapshots == nil {
+	load := func(ctx context.Context, key definitionKey) (*definition, error) {
+		steps, err := s.listStepsByPipelineVersion(ctx, key.projectID, key.pipelineID, key.version)
+		if err != nil {
+			return nil, fmt.Errorf("list steps by pipeline version: %w", err)
+		}
+		if len(steps) == 0 {
+			return nil, fmt.Errorf("steps of pipeline %s version %d: %w", key.pipelineID, key.version, storepkg.ErrPipelineVersionNotFound)
+		}
+		if steps, err = ApplyStepOverrides(steps, run.StepOverrides); err != nil {
+			return nil, fmt.Errorf("apply step overrides: %w", err)
+		}
+		return newDefinition(steps), nil
+	}
+	if s.definitions == nil {
 		return load(ctx, key)
 	}
-	return s.snapshots.Get(ctx, key, load)
+	return s.definitions.Get(ctx, key, load)
 }
 
 // sortStepRuns orders steps the way they are listed: by creation, then ref.

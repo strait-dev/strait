@@ -31,7 +31,6 @@ func fillPipelineRunDest(dest []any, id string, createdAt time.Time) {
 	parentStepRunID := "parent-step"
 	versionID := "version-1"
 	createdBy := "user-1"
-	snapshotID := "snapshot-1"
 	expectedCompletionAt := createdAt.Add(10 * time.Minute)
 
 	*mustBe[*string](dest[0]) = id
@@ -54,7 +53,7 @@ func fillPipelineRunDest(dest []any, id string, createdAt time.Time) {
 	*mustBe[**string](dest[17]) = &versionID
 	*mustBe[**string](dest[18]) = &createdBy
 	*mustBe[*[]byte](dest[19]) = []byte(`{"trace_id":"abc"}`)
-	*mustBe[**string](dest[20]) = &snapshotID
+	*mustBe[*[]byte](dest[20]) = []byte(`[{"step_ref":"a","enabled":false}]`)
 	*mustBe[**time.Time](dest[21]) = &expectedCompletionAt
 	*mustBe[*string](dest[22]) = "environment-1"
 	if len(dest) > 27 {
@@ -65,7 +64,7 @@ func fillPipelineRunDest(dest []any, id string, createdAt time.Time) {
 func TestCreatePipelineRun(t *testing.T) {
 	t.Parallel()
 
-	t.Run("sets defaults verifies snapshot and inserts encoded fields", func(t *testing.T) {
+	t.Run("sets defaults and inserts encoded fields", func(t *testing.T) {
 		t.Parallel()
 
 		createdAt := time.Now().UTC()
@@ -74,13 +73,6 @@ func TestCreatePipelineRun(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				queryRows++
-				if strings.Contains(sql, "pipeline_snapshots") {
-					require.Equal(t, []any{"snapshot-1"}, args)
-					return &mockRow{scanFn: func(dest ...any) error {
-						*mustBe[*bool](dest[0]) = true
-						return nil
-					}}
-				}
 				require.Contains(t, sql, "INSERT INTO pipeline_runs")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
@@ -90,12 +82,12 @@ func TestCreatePipelineRun(t *testing.T) {
 			},
 		}
 		run := &domain.PipelineRun{
-			PipelineID:         "pipeline-1",
-			ProjectID:          "project-1",
-			MaxParallelSteps:   4,
-			Tags:               map[string]string{"release": "v2"},
-			TraceContext:       map[string]string{"trace_id": "abc"},
-			PipelineSnapshotID: "snapshot-1",
+			PipelineID:       "pipeline-1",
+			ProjectID:        "project-1",
+			MaxParallelSteps: 4,
+			Tags:             map[string]string{"release": "v2"},
+			TraceContext:     map[string]string{"trace_id": "abc"},
+			StepOverrides:    []domain.StepOverride{{StepRef: "a"}},
 		}
 
 		require.NoError(t, New(db).CreatePipelineRun(context.Background(), run))
@@ -104,71 +96,28 @@ func TestCreatePipelineRun(t *testing.T) {
 		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
 		require.Equal(t, 1, run.PipelineVersion)
 		require.Equal(t, createdAt, run.CreatedAt)
-		require.Equal(t, 2, queryRows)
+		require.Equal(t, 1, queryRows)
 		require.Len(t, insertArgs, 24)
 		require.Equal(t, run.ID, insertArgs[0])
 		require.Equal(t, domain.WfStatusRunning, insertArgs[3])
 		require.JSONEq(t, `{"release":"v2"}`, string(mustBe[[]byte](insertArgs[15])))
 		require.JSONEq(t, `{"trace_id":"abc"}`, string(mustBe[[]byte](insertArgs[18])))
-		require.Equal(t, "snapshot-1", insertArgs[19])
+		require.JSONEq(t, `[{"step_ref":"a","enabled":false}]`, string(mustBe[[]byte](insertArgs[19])))
 	})
 
-	t.Run("rejects missing snapshot before insert", func(t *testing.T) {
+	t.Run("wraps an insert error", func(t *testing.T) {
 		t.Parallel()
 
+		insertErr := errors.New("insert failed")
 		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				require.Contains(t, sql, "pipeline_snapshots")
-				return &mockRow{scanFn: func(dest ...any) error {
-					*mustBe[*bool](dest[0]) = false
-					return nil
-				}}
+			queryRowFn: func(context.Context, string, ...any) pgx.Row {
+				return &mockRow{scanFn: func(...any) error { return insertErr }}
 			},
 		}
 
-		err := New(db).CreatePipelineRun(context.Background(), &domain.PipelineRun{PipelineSnapshotID: "missing"})
-		require.ErrorContains(t, err, `pipeline snapshot "missing" not found`)
-	})
-
-	t.Run("wraps snapshot verification and insert errors", func(t *testing.T) {
-		t.Parallel()
-
-		tests := []struct {
-			name     string
-			verify   bool
-			scanErr  error
-			wantText string
-		}{
-			{name: "verify", verify: true, scanErr: errors.New("verify failed"), wantText: "verify pipeline snapshot"},
-			{name: "insert", scanErr: errors.New("insert failed"), wantText: "create pipeline run snapshot_id"},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-						if strings.Contains(sql, "pipeline_snapshots") || tt.verify {
-							return &mockRow{scanFn: func(...any) error {
-								return tt.scanErr
-							}}
-						}
-						return &mockRow{scanFn: func(...any) error {
-							return tt.scanErr
-						}}
-					},
-				}
-				run := &domain.PipelineRun{}
-				if tt.verify {
-					run.PipelineSnapshotID = "snapshot-1"
-				}
-
-				err := New(db).CreatePipelineRun(context.Background(), run)
-				require.ErrorContains(t, err, tt.wantText)
-				require.ErrorContains(t, err, tt.scanErr.Error())
-			})
-		}
+		err := New(db).CreatePipelineRun(context.Background(), &domain.PipelineRun{})
+		require.ErrorContains(t, err, "create pipeline run")
+		require.ErrorIs(t, err, insertErr)
 	})
 }
 
@@ -216,7 +165,7 @@ func TestPipelineRunLookupsAndScan(t *testing.T) {
 		require.Equal(t, "parent-run", got.ParentPipelineRunID)
 		require.Equal(t, "parent-step", got.ParentStepRunID)
 		require.Equal(t, "version-1", got.PipelineVersionID)
-		require.Equal(t, "snapshot-1", got.PipelineSnapshotID)
+		require.Equal(t, []domain.StepOverride{{StepRef: "a"}}, got.StepOverrides)
 		require.Equal(t, "v2", got.Tags["release"])
 		require.Equal(t, "abc", got.TraceContext["trace_id"])
 		require.NotNil(t, got.ExpectedCompletionAt)
@@ -245,7 +194,7 @@ func TestPipelineRunLookupsAndScan(t *testing.T) {
 		require.Nil(t, got.Tags)
 		require.Nil(t, got.TraceContext)
 		require.Empty(t, got.PipelineVersionID)
-		require.Empty(t, got.PipelineSnapshotID)
+		require.Empty(t, got.StepOverrides)
 	})
 
 	t.Run("scan returns json decode errors", func(t *testing.T) {

@@ -97,7 +97,7 @@ Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 
 Reads `api_keys`, `canary_deployments`, `jobs`, `oidc_claim_mappings`, `org_former_members`,
 `org_members`, `project_member_roles`, `project_roles`, `resource_policies`,
-`revoked_sessions`, `tag_policies`, `pipelines`, and `pipeline_version_steps` through its
+`revoked_sessions`, `tag_policies`, `pipelines`, and `pipeline_versions` through its
 seams.
 
 ## How it works

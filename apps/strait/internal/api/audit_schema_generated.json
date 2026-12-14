@@ -705,7 +705,7 @@
     },
     "auth.internal_secret_bypass": {
       "type": "object",
-      "description": "Project-scoped handler entered via X-Internal-Secret without a project context. gate names the skipped check, caller is the sender identity (api-key:\u003cid\u003e or 'unknown'), handler names the entry point.",
+      "description": "Project-scoped handler entered via X-Internal-Secret without a project context. gate names the skipped check, caller is the sender identity (api-key:<id> or 'unknown'), handler names the entry point.",
       "properties": {
         "caller": {
           "type": "string",
@@ -2636,6 +2636,51 @@
     "pipeline.deleted": {
       "type": "object",
       "description": "Pipeline deleted.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.draft_discarded": {
+      "type": "object",
+      "description": "Draft of a pipeline discarded.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.draft_saved": {
+      "type": "object",
+      "description": "Draft of a pipeline saved. No version was made.",
+      "properties": {
+        "base_version": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "base_version"
+      ],
       "x-forbidden-keys": [
         "secret",
         "value",

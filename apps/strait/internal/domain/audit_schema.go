@@ -415,6 +415,13 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"source_pipeline_id", "new_name"},
 		Description: "Pipeline cloned from an existing definition.",
 	},
+	AuditActionPipelineDraftSaved: {
+		Required:    []string{"base_version"},
+		Description: "Draft of a pipeline saved. No version was made.",
+	},
+	AuditActionPipelineDraftDiscarded: {
+		Description: "Draft of a pipeline discarded.",
+	},
 	AuditActionPipelinesExported: {
 		Required:    []string{"format", "project_id"},
 		Description: "Pipeline definitions exported as a stream.",

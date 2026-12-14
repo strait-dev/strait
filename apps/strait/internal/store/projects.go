@@ -464,27 +464,3 @@ func (q *Queries) CountProjectsByOrg(ctx context.Context, org OrgScope) (int, er
 	}
 	return count, nil
 }
-
-// IsProjectRunnable reports whether a project is active and allowed to execute
-// scheduled or pipeline-triggered work.
-func (q *Queries) IsProjectRunnable(ctx context.Context, scope ProjectScope) (bool, error) {
-	projectID, _, err := bindScope(scope)
-	if err != nil {
-		return false, fmt.Errorf("check project runnable: %w", err)
-	}
-
-	var runnable bool
-	err = q.db.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1
-			FROM projects
-			WHERE id = $1
-			  AND deleted_at IS NULL
-			  AND suspended_at IS NULL
-		)
-	`, projectID).Scan(&runnable)
-	if err != nil {
-		return false, fmt.Errorf("check project runnable: %w", err)
-	}
-	return runnable, nil
-}

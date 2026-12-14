@@ -32,8 +32,7 @@ func TestPipelineUndoRows(t *testing.T) {
 		PipelineID: wf.ID, StepRef: "charge", StepType: domain.PipelineStepTypeJob, JobID: job.ID, CompensationJobID: job.ID,
 		RetryBackoff: domain.RetryBackoffFixed, RetryInitialDelaySecs: 30, RetryMaxDelaySecs: 90,
 	}
-	require.NoError(t, q.CreatePipelineStep(ctx, step))
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
+	require.NoError(t, testutil.AddPipelineStep(ctx, q, step))
 
 	newRun := func(t *testing.T, status domain.PipelineRunStatus) *domain.PipelineRun {
 		t.Helper()

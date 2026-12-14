@@ -15,8 +15,11 @@ import (
 	"strait/internal/domain"
 )
 
+// CreatePipeline writes a pipeline and its first version, with the given steps, in one statement. It
+// fills in the ids and defaults of steps.
+//
 //nolint:maintidx // One insert with a parameter per column.
-func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline) error {
+func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline, steps ...domain.PipelineStep) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreatePipeline")
 	defer span.End()
 
@@ -36,21 +39,37 @@ func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline) error 
 	if w.VersionPolicy == "" {
 		w.VersionPolicy = domain.VersionPolicyPin
 	}
+	if w.CronOverlapPolicy == "" {
+		w.CronOverlapPolicy = domain.OverlapPolicyAllow
+	}
 
 	tagsJSON, err := marshalTags(w.Tags)
 	if err != nil {
 		return fmt.Errorf("create pipeline: %w", err)
 	}
+	if err := preparePipelineSteps(w.ID, steps); err != nil {
+		return fmt.Errorf("create pipeline: %w", err)
+	}
+	definition, err := pipelineDocument(w, steps)
+	if err != nil {
+		return fmt.Errorf("create pipeline: %w", err)
+	}
 
 	query := `
-		INSERT INTO pipelines (
-			id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-			max_parallel_steps, cron, cron_timezone, skip_if_running,
-			tags, version_id, version_policy, backwards_compatible, created_by, updated_by, environment_id, undo_on_failure
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $9, $10, $11, $12,
-			$13::jsonb, $14, $15, $16, $17, $18, NULLIF($19::text, '')::uuid, $20)
-		RETURNING created_at, updated_at, version`
+		WITH ` + pipelineStepJobs("$21") + `,
+		created AS (
+			INSERT INTO pipelines (
+				id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+				max_parallel_steps, cron, cron_timezone, cron_overlap_policy,
+				tags, version_id, version_policy, backwards_compatible, created_by, updated_by, environment_id, undo_on_failure
+			)
+			SELECT $1, $2, $3, $4, $5, $6, 1, $7, $8, $9, $10, $11, $12,
+				$13::jsonb, $14, $15, $16, $17, $18, NULLIF($19::text, '')::uuid, $20
+			WHERE ` + pipelineStepJobsExist("$21") + `
+			RETURNING *
+		),
+		version AS (` + insertPipelineVersion("created w", "$22::jsonb") + `)
+		SELECT created_at, updated_at, version FROM created`
 
 	err = q.db.QueryRow(
 		ctx,
@@ -66,7 +85,7 @@ func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline) error 
 		w.MaxParallelSteps,
 		dbscan.NilIfEmptyString(w.Cron),
 		dbscan.NilIfEmptyString(w.CronTimezone),
-		w.SkipIfRunning,
+		string(w.CronOverlapPolicy),
 		tagsJSON,
 		w.VersionID,
 		string(w.VersionPolicy),
@@ -75,7 +94,12 @@ func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline) error 
 		dbscan.NilIfEmptyString(w.UpdatedBy),
 		callerEnvironment(ctx),
 		w.UndoOnFailure,
+		jobsOfPipelineSteps(steps),
+		definition,
 	).Scan(&w.CreatedAt, &w.UpdatedAt, &w.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("create pipeline: %w", ErrPipelineStepJobNotFound)
+	}
 	if err != nil {
 		return fmt.Errorf("create pipeline: %w", pipelineSlugError(err, w.Slug))
 	}
@@ -107,7 +131,7 @@ func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID st
 // pipelineSelect is the columns scanPipeline reads.
 const pipelineSelect = `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, cron_overlap_policy, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines`
 
 func (q *Queries) GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error) {
@@ -134,7 +158,7 @@ func (q *Queries) GetPipelineBySlug(ctx context.Context, projectID, slug string)
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, cron_overlap_policy, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines
 		WHERE project_id = $1 AND slug = $2`
 
@@ -162,7 +186,7 @@ func (q *Queries) ListPipelinesScoped(ctx context.Context, scope TenantScope, li
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, cron_overlap_policy, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
@@ -194,20 +218,45 @@ func (q *Queries) ListPipelinesScoped(ctx context.Context, scope TenantScope, li
 	return pipelines, nil
 }
 
+// UpdatePipeline writes the settings of w as the next version of the pipeline, with the steps of the
+// version before it.
 func (q *Queries) UpdatePipeline(ctx context.Context, w *domain.Pipeline) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdatePipeline")
 	defer span.End()
 
-	if _, ok := q.db.(TxBeginner); ok {
-		return q.withTx(ctx, func(tx *Queries) error {
-			return tx.updatePipelineLocked(ctx, w)
-		})
-	}
-	return q.updatePipelineLocked(ctx, w)
+	return q.publishPipeline(ctx, w, nil)
 }
 
-//nolint:maintidx // One transaction: lock, snapshot the old version, write the new one.
-func (q *Queries) updatePipelineLocked(ctx context.Context, w *domain.Pipeline) error {
+// PublishPipeline writes the settings of w and the given steps as the next version of the pipeline. It
+// fills in the ids and defaults of steps.
+func (q *Queries) PublishPipeline(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.PublishPipeline")
+	defer span.End()
+
+	if steps == nil {
+		steps = []domain.PipelineStep{}
+	}
+	return q.publishPipeline(ctx, w, steps)
+}
+
+// publishPipeline keeps the steps of the current version when steps is nil.
+func (q *Queries) publishPipeline(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error {
+	q = q.forRecord(ctx, w.ProjectID)
+	if err := preparePipelineSteps(w.ID, steps); err != nil {
+		return fmt.Errorf("update pipeline: %w", err)
+	}
+	return q.withTxInheritKeys(ctx, func(tx *Queries) error {
+		return tx.publishPipelineLocked(ctx, w, steps)
+	})
+}
+
+//nolint:maintidx // One statement with a parameter per column.
+func (q *Queries) publishPipelineLocked(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error {
+	if err := q.lockPipelineGraph(ctx, w.ProjectID, steps); err != nil {
+		return fmt.Errorf("update pipeline: %w", err)
+	}
+	// Two edits queue on the row. The statement below then starts after the first one committed, and
+	// numbers its version from the row, not from the caller's copy.
 	var locked bool
 	if err := q.db.QueryRow(ctx, `SELECT TRUE FROM pipelines WHERE id = $1 FOR UPDATE`, w.ID).Scan(&locked); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -215,52 +264,58 @@ func (q *Queries) updatePipelineLocked(ctx context.Context, w *domain.Pipeline) 
 		}
 		return fmt.Errorf("update pipeline lock: %w", err)
 	}
+	if err := q.checkPipelineLoop(ctx, w.ProjectID, w.ID, subPipelinesOf(steps)); err != nil {
+		return fmt.Errorf("update pipeline: %w", err)
+	}
 
 	newVersionID := domain.NewVersionID()
+	if w.CronOverlapPolicy == "" {
+		w.CronOverlapPolicy = domain.OverlapPolicyAllow
+	}
 
 	tagsJSON, err := marshalTags(w.Tags)
 	if err != nil {
 		return fmt.Errorf("update pipeline: %w", err)
 	}
+	definition, err := pipelineDocument(w, steps)
+	if err != nil {
+		return fmt.Errorf("update pipeline: %w", err)
+	}
 
-	// The snapshot is named from the row's version, not the caller's copy, and
-	// the row is locked before the statement starts. Two concurrent edits then
-	// queue on the row and each snapshots the version it actually replaces,
-	// instead of colliding on the snapshot key.
 	query := `
-		WITH snapshot AS (
-			INSERT INTO pipeline_versions (
-				id, pipeline_id, version, project_id, name, slug, description, enabled,
-				timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure,
-				backwards_compatible, created_by, updated_by, environment_id
-			)
-			SELECT id || ':v' || version || '-pre', id, version, project_id, name, slug, description, enabled,
-			       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure,
-			       backwards_compatible, created_by, updated_by, environment_id
-			FROM pipelines WHERE id = $11
-			ON CONFLICT DO NOTHING
-		)
-		UPDATE pipelines
-		SET name = $1,
-		    slug = $2,
-		    description = $3,
-		    enabled = $4,
-		    timeout_secs = $5,
-		    max_concurrent_runs = $6,
-		    max_parallel_steps = $7,
-		    cron = $8,
-		    cron_timezone = $9,
-		    skip_if_running = $10,
-		    tags = $12::jsonb,
-		    version_id = $13,
-		    updated_by = $14,
-		    version_policy = $15,
-		    backwards_compatible = $16,
-		    undo_on_failure = $17,
-		    version = version + 1,
-		    updated_at = NOW()
-		WHERE id = $11
-		RETURNING updated_at, version, version_id`
+		WITH ` + pipelineStepJobs("$18") + `,
+		kept AS (
+			SELECT v.definition -> 'steps' AS steps
+			FROM pipelines w JOIN pipeline_versions v ON v.pipeline_id = w.id AND v.version = w.version
+			WHERE w.id = $11
+		),
+		updated AS (
+			UPDATE pipelines
+			SET name = $1,
+			    slug = $2,
+			    description = $3,
+			    enabled = $4,
+			    timeout_secs = $5,
+			    max_concurrent_runs = $6,
+			    max_parallel_steps = $7,
+			    cron = $8,
+			    cron_timezone = $9,
+			    cron_overlap_policy = $10,
+			    tags = $12::jsonb,
+			    version_id = $13,
+			    updated_by = $14,
+			    version_policy = $15,
+			    backwards_compatible = $16,
+			    undo_on_failure = $17,
+			    version = version + 1,
+			    updated_at = NOW()
+			WHERE id = $11 AND ` + pipelineStepJobsExist("$18") + `
+			RETURNING *
+		),
+		version AS (` + insertPipelineVersion("updated w", `
+				CASE WHEN $20 THEN $19::jsonb || jsonb_build_object('steps', COALESCE((SELECT steps FROM kept), '[]'::jsonb))
+				     ELSE $19::jsonb END`) + `)
+		SELECT updated_at, version, version_id FROM updated`
 
 	err = q.db.QueryRow(
 		ctx,
@@ -274,7 +329,7 @@ func (q *Queries) updatePipelineLocked(ctx context.Context, w *domain.Pipeline) 
 		w.MaxParallelSteps,
 		dbscan.NilIfEmptyString(w.Cron),
 		dbscan.NilIfEmptyString(w.CronTimezone),
-		w.SkipIfRunning,
+		string(w.CronOverlapPolicy),
 		w.ID,
 		tagsJSON,
 		newVersionID,
@@ -282,10 +337,13 @@ func (q *Queries) updatePipelineLocked(ctx context.Context, w *domain.Pipeline) 
 		string(w.VersionPolicy),
 		w.BackwardsCompatible,
 		w.UndoOnFailure,
+		jobsOfPipelineSteps(steps),
+		definition,
+		steps == nil,
 	).Scan(&w.UpdatedAt, &w.Version, &w.VersionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrPipelineNotFound
+			return ErrPipelineStepJobNotFound
 		}
 		return fmt.Errorf("update pipeline: %w", pipelineSlugError(err, w.Slug))
 	}
@@ -380,7 +438,7 @@ func scanPipeline(scanner scanTarget) (*domain.Pipeline, error) {
 		&pipeline.MaxParallelSteps,
 		&cron,
 		&cronTimezone,
-		&pipeline.SkipIfRunning,
+		&pipeline.CronOverlapPolicy,
 		&pipeline.UndoOnFailure,
 		&tagsJSON,
 		&versionID,
@@ -421,7 +479,7 @@ func scanPipeline(scanner scanTarget) (*domain.Pipeline, error) {
 const cronPipelineColumns = `w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
 		       w.max_parallel_steps, w.cron,
 		       COALESCE(NULLIF(w.cron_timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = w.project_id)),
-		       w.skip_if_running, w.undo_on_failure, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at, COALESCE(w.environment_id::text, '')`
+		       w.cron_overlap_policy, w.undo_on_failure, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at, COALESCE(w.environment_id::text, '')`
 
 func (q *Queries) ListCronPipelines(ctx context.Context) ([]domain.Pipeline, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronPipelines")
@@ -478,7 +536,7 @@ func (q *Queries) ListPipelinesByTagScoped(ctx context.Context, scope TenantScop
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, cron_overlap_policy, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines
 		WHERE project_id = $1 AND ` + liveProject("$1")
 	return listTagged(ctx, q.db, taggedQuery[domain.Pipeline]{

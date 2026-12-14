@@ -41,17 +41,12 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 	if run.PipelineVersion == 0 {
 		run.PipelineVersion = 1
 	}
-	if run.PipelineSnapshotID != "" {
-		var snapshotExists bool
-		if err := q.db.QueryRow(
-			ctx,
-			`SELECT EXISTS (SELECT 1 FROM pipeline_snapshots WHERE id = $1)`,
-			run.PipelineSnapshotID,
-		).Scan(&snapshotExists); err != nil {
-			return fmt.Errorf("create pipeline run: verify pipeline snapshot %q: %w", run.PipelineSnapshotID, err)
-		}
-		if !snapshotExists {
-			return fmt.Errorf("create pipeline run: pipeline snapshot %q not found", run.PipelineSnapshotID)
+	var overridesJSON []byte
+	if len(run.StepOverrides) > 0 {
+		var marshalErr error
+		overridesJSON, marshalErr = json.Marshal(run.StepOverrides)
+		if marshalErr != nil {
+			return fmt.Errorf("create pipeline run: marshal step overrides: %w", marshalErr)
 		}
 	}
 
@@ -84,11 +79,11 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 				id, pipeline_id, project_id, status, triggered_by, payload,
 				pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
 				retry_of_run_id, parent_pipeline_run_id, parent_step_run_id,
-				tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id,
+				tags, pipeline_version_id, created_by, trace_context, step_overrides,
 				expected_completion_at, environment_id, failure_reason
 			)
 			SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14::uuid, $15::uuid,
-				$16::jsonb, $17, $18, $19::jsonb, $20, $21,
+				$16::jsonb, $17, $18, $19::jsonb, $20::jsonb, $21,
 				COALESCE(
 					pipeline.environment_id,
 					NULLIF($22::text, '')::uuid,
@@ -127,7 +122,7 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 		dbscan.NilIfEmptyString(run.PipelineVersionID),
 		dbscan.NilIfEmptyString(run.CreatedBy),
 		traceContextJSON,
-		dbscan.NilIfEmptyString(run.PipelineSnapshotID),
+		overridesJSON,
 		run.ExpectedCompletionAt,
 		callerEnvironment(ctx),
 		dbscan.NilIfEmptyString(run.WaitsForUndoOf),
@@ -141,7 +136,7 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == cronFireRunIndex {
 			return fmt.Errorf("create pipeline run: %w", domain.ErrCronFireAlreadyRun)
 		}
-		return fmt.Errorf("create pipeline run snapshot_id=%q: %w", run.PipelineSnapshotID, err)
+		return fmt.Errorf("create pipeline run: %w", err)
 	}
 
 	return nil
@@ -159,7 +154,7 @@ const (
 // pipelineRunColumns is what scanPipelineRun reads.
 const pipelineRunColumns = `id, pipeline_id, project_id, status, triggered_by, payload,
 	pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-	retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of`
+	retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, step_overrides, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of`
 
 // pipelineRunSelect reads the columns of scanPipelineRun.
 const pipelineRunSelect = `SELECT ` + pipelineRunColumns + `
@@ -578,7 +573,7 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 	var pipelineVersionID *string
 	var createdBy *string
 	var traceContextJSON []byte
-	var pipelineSnapshotID *string
+	var overridesJSON []byte
 	var expectedCompletionAt *time.Time
 	var undoState *domain.UndoState
 	var waitsForUndoOf *string
@@ -603,7 +598,7 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 		&pipelineVersionID,
 		&createdBy,
 		&traceContextJSON,
-		&pipelineSnapshotID,
+		&overridesJSON,
 		&expectedCompletionAt,
 		&run.EnvironmentID,
 		&undoState,
@@ -640,7 +635,11 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 			return nil, err
 		}
 	}
-	run.PipelineSnapshotID = lo.FromPtr(pipelineSnapshotID)
+	if len(overridesJSON) > 0 {
+		if err := json.Unmarshal(overridesJSON, &run.StepOverrides); err != nil {
+			return nil, fmt.Errorf("unmarshal step overrides: %w", err)
+		}
+	}
 	run.ExpectedCompletionAt = expectedCompletionAt
 	run.UndoState = lo.FromPtr(undoState)
 	run.WaitsForUndoOf = lo.FromPtr(waitsForUndoOf)

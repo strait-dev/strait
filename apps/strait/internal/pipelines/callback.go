@@ -27,7 +27,7 @@ type StepCallback struct {
 	metrics       *telemetry.Metrics
 	stepsCache    *DefinitionCache
 	waitFilter    WaitFilter
-	snapshots     *snapshotCache
+	definitions   *definitionCache
 	unbound       *StepCallback
 	jobDependents *jobDependents
 	handoffs      *handoffGroups
@@ -104,7 +104,6 @@ type CallbackStore interface {
 	GetEventTriggerByEventKeyScoped(ctx context.Context, scope storepkg.ProjectScope, eventKey string) (*domain.EventTrigger, error)
 	ListPipelineEnvironmentIDs(ctx context.Context, scope storepkg.ProjectScope, pipelineID string, version int) ([]string, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	GetPipelineSnapshotScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.PipelineSnapshot, error)
 }
 
 // undoStore is what the undo of a pipeline run reads and writes.
@@ -130,10 +129,10 @@ func NewStepCallback(store CallbackStore, engine *PipelineEngine, logger *slog.L
 	}
 
 	callback := &StepCallback{
-		store:     store,
-		engine:    engine,
-		logger:    logger,
-		snapshots: newSnapshotCache(),
+		store:       store,
+		engine:      engine,
+		logger:      logger,
+		definitions: newDefinitionLookups(),
 	}
 	if engine != nil {
 		engine.callback = callback
@@ -285,28 +284,6 @@ func (s *StepCallback) wfCtxFor(ctx context.Context, wfRun *domain.PipelineRun) 
 		return nil, err
 	}
 	return &wfCtx{run: wfRun, steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents}, nil
-}
-
-// loadDefinition reads step definitions from the snapshot when available,
-// falling back to the live pipeline_version_steps table for pre-snapshot runs.
-func (s *StepCallback) loadDefinition(ctx context.Context, wfRun *domain.PipelineRun) (*definition, error) {
-	if wfRun.PipelineSnapshotID != "" {
-		d, err := s.snapshotDefinition(ctx, wfRun)
-		switch {
-		case err == nil:
-			return d, nil
-		case !errors.Is(err, storepkg.ErrPipelineSnapshotNotFound):
-			s.logger.Warn("failed to load snapshot, falling back to live table",
-				"pipeline_run_id", wfRun.ID, "snapshot_id", wfRun.PipelineSnapshotID, "error", err)
-		}
-	}
-
-	// Fallback: read from live pipeline_version_steps table.
-	steps, err := s.listStepsByPipelineVersion(ctx, wfRun.ProjectID, wfRun.PipelineID, wfRun.PipelineVersion) //nolint:nilaway // A locked step comes with its run: lockStep returns both or neither.
-	if err != nil {
-		return nil, fmt.Errorf("list steps by pipeline version: %w", err)
-	}
-	return newDefinition(steps), nil
 }
 
 // listStepsByPipelineVersion reads the steps of a version of a pipeline of the project. The cache is

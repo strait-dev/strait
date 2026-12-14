@@ -114,7 +114,6 @@ func TestEndRunsReleasesJobDependents(t *testing.T) {
 			testutil.MustCreatePipelineStep(t, ctx, s.queries, wf.ID, &testutil.PipelineStepOpts{JobID: &s.jobID})
 			_, err := s.db.Pool.Exec(ctx, `UPDATE pipelines SET timeout_secs = 900 WHERE id = $1`, wf.ID)
 			require.NoError(t, err)
-			require.NoError(t, s.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 			run, err := s.engine.TriggerPipeline(ctx, wf.ID, s.project, nil, domain.TriggerManual, nil, nil)
 			require.NoError(t, err)
 			released, held := s.waitingOn(t, s.jobID, "any"), s.waitingOn(t, s.jobID, "completed")

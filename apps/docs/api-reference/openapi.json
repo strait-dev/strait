@@ -2764,6 +2764,9 @@
           "cron": {
             "type": "string"
           },
+          "cron_overlap_policy": {
+            "type": "string"
+          },
           "cron_timezone": {
             "type": "string"
           },
@@ -2786,9 +2789,6 @@
           },
           "project_id": {
             "type": "string"
-          },
-          "skip_if_running": {
-            "type": "boolean"
           },
           "slug": {
             "type": "string"
@@ -5870,6 +5870,80 @@
         ],
         "type": "object"
       },
+      "PipelineDraftResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/PipelineDraftResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "base_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "current_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/UpdatePipelineRequest"
+          },
+          "pipeline_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pipeline_id",
+          "base_version",
+          "current_version",
+          "definition",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "PipelineDraftValidation": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/PipelineDraftValidation.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "valid": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid",
+          "errors"
+        ],
+        "type": "object"
+      },
       "PipelineGraphResponse": {
         "additionalProperties": false,
         "properties": {
@@ -6023,6 +6097,9 @@
           "cron": {
             "type": "string"
           },
+          "cron_overlap_policy": {
+            "type": "string"
+          },
           "cron_timezone": {
             "type": "string"
           },
@@ -6051,9 +6128,6 @@
           },
           "project_id": {
             "type": "string"
-          },
-          "skip_if_running": {
-            "type": "boolean"
           },
           "slug": {
             "type": "string"
@@ -6111,6 +6185,7 @@
           "slug",
           "enabled",
           "version",
+          "cron_overlap_policy",
           "created_at",
           "updated_at"
         ],
@@ -6177,9 +6252,6 @@
           "pipeline_id": {
             "type": "string"
           },
-          "pipeline_snapshot_id": {
-            "type": "string"
-          },
           "pipeline_version": {
             "format": "int64",
             "type": "integer"
@@ -6207,6 +6279,15 @@
               "canceled"
             ],
             "type": "string"
+          },
+          "step_overrides": {
+            "items": {
+              "$ref": "#/components/schemas/StepOverride"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "tags": {
             "additionalProperties": {
@@ -8392,6 +8473,34 @@
         ],
         "type": "object"
       },
+      "SavePipelineDraftRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SavePipelineDraftRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "base_version": {
+            "description": "The version the edit started from. Absent keeps that of the saved draft, or takes the current version when there is no draft.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/UpdatePipelineRequest",
+            "description": "The fields to change, as in an update of the pipeline. An absent field keeps the value of the current version. It may be incomplete until the draft is published."
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "type": "object"
+      },
       "SelfGrantRoleRequest": {
         "additionalProperties": false,
         "properties": {
@@ -9973,6 +10082,9 @@
           "cron": {
             "type": "string"
           },
+          "cron_overlap_policy": {
+            "type": "string"
+          },
           "cron_timezone": {
             "type": "string"
           },
@@ -9992,9 +10104,6 @@
           },
           "name": {
             "type": "string"
-          },
-          "skip_if_running": {
-            "type": "boolean"
           },
           "slug": {
             "type": "string"
@@ -10053,6 +10162,9 @@
           "cron": {
             "type": "string"
           },
+          "cron_overlap_policy": {
+            "type": "string"
+          },
           "cron_timezone": {
             "type": "string"
           },
@@ -10084,9 +10196,6 @@
           },
           "project_id": {
             "type": "string"
-          },
-          "skip_if_running": {
-            "type": "boolean"
           },
           "slug": {
             "type": "string"
@@ -10144,6 +10253,7 @@
           "slug",
           "enabled",
           "version",
+          "cron_overlap_policy",
           "created_at",
           "updated_at"
         ],
@@ -33906,6 +34016,500 @@
           }
         ],
         "summary": "Clone a pipeline",
+        "tags": [
+          "Pipelines"
+        ]
+      }
+    },
+    "/v1/pipelines/{pipelineID}/draft": {
+      "delete": {
+        "description": "Removes the draft. The current version stays as it is.",
+        "operationId": "delete-pipeline-draft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Discard the draft of a pipeline",
+        "tags": [
+          "Pipelines"
+        ]
+      },
+      "get": {
+        "description": "Returns the edit of a pipeline that is not yet a version. Runs never read it.",
+        "operationId": "get-pipeline-draft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineDraftResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get the draft of a pipeline",
+        "tags": [
+          "Pipelines"
+        ]
+      },
+      "put": {
+        "description": "Replaces the draft. It may be incomplete: the checks of a definition come when it is published, and no version is made before that.",
+        "operationId": "save-pipeline-draft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavePipelineDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineDraftResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Save the draft of a pipeline",
+        "tags": [
+          "Pipelines"
+        ]
+      }
+    },
+    "/v1/pipelines/{pipelineID}/draft/publish": {
+      "post": {
+        "description": "Makes the draft the next version of the pipeline and removes it, in one step. Answers 409 when the pipeline has a newer version than the one the draft was made from, or when the draft was changed or published meanwhile.",
+        "operationId": "publish-pipeline-draft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatePipelineResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Publish the draft of a pipeline",
+        "tags": [
+          "Pipelines"
+        ]
+      }
+    },
+    "/v1/pipelines/{pipelineID}/draft/validate": {
+      "post": {
+        "description": "Runs the checks of a publish and answers what it would refuse. Nothing is changed.",
+        "operationId": "validate-pipeline-draft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineDraftValidation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Validate the draft of a pipeline",
         "tags": [
           "Pipelines"
         ]

@@ -92,6 +92,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		"pipeline.created", "pipeline.updated", "pipeline.updated_breaking",
 		"pipeline.deleted", "pipeline.triggered", "pipeline.dry_run",
 		"pipeline.plan_requested", "pipeline.cloned",
+		"pipeline.draft_saved", "pipeline.draft_discarded",
 		// pipeline runs
 		"pipeline_run.cancelled", "pipeline_run.paused", "pipeline_run.resumed",
 		"pipeline_run.retried", "pipeline_run.subtree_replayed",

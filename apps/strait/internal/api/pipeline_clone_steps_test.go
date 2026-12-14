@@ -36,15 +36,10 @@ func TestREST354_ClonePipelineKeepsEveryStepField(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline) error {
-			wf.ID = "wf-clone"
+		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline, steps ...domain.PipelineStep) error {
+			created = append(created, steps...)
 			return nil
 		},
-		CreatePipelineStepFunc: func(_ context.Context, step *domain.PipelineStep) error {
-			created = append(created, *step)
-			return nil
-		},
-		CreatePipelineVersionSnapshotFunc: func(context.Context, string, int) error { return nil },
 	}
 	srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 
@@ -53,7 +48,6 @@ func TestREST354_ClonePipelineKeepsEveryStepField(t *testing.T) {
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	require.Len(t, created, 1)
-	assert.Equal(t, "wf-clone", created[0].PipelineID)
 	assert.Empty(t, created[0].ID, "the store names the new step")
 	assert.Zero(t, created[0].CreatedAt)
 	diff := cmp.Diff(source, created[0], cmpopts.IgnoreFields(domain.PipelineStep{}, "ID", "PipelineID", "CreatedAt"))

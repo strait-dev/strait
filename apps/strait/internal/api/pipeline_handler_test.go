@@ -165,18 +165,12 @@ func TestHandleCreatePipeline_SuccessWithSteps(t *testing.T) {
 	createStepCalls := 0
 	expectedResourceClass := map[string]string{"s1": "small", "s2": "large"}
 	ms := &APIStoreMock{
-		CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline) error {
+		CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline, steps ...domain.PipelineStep) error {
 			wf.ID = "wf-1"
-			return nil
-		},
-		CreatePipelineStepFunc: func(_ context.Context, step *domain.PipelineStep) error {
-			createStepCalls++
-			require.Equal(t, "wf-1", step.
-				PipelineID,
-			)
-			require.Equal(t, step.ResourceClass,
-				expectedResourceClass[step.StepRef])
-
+			createStepCalls = len(steps)
+			for _, step := range steps {
+				require.Equal(t, expectedResourceClass[step.StepRef], step.ResourceClass)
+			}
 			return nil
 		},
 	}
@@ -215,7 +209,7 @@ func TestHandleCreatePipeline_InvalidStep_PIPE003(t *testing.T) {
 func TestHandleCreatePipeline_RejectsUnknownStepType(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
+		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline, _ ...domain.PipelineStep) error {
 			require.Fail(t,
 
 				"CreatePipeline must not be called for an unknown step_type")
@@ -238,7 +232,7 @@ func TestHandleCreatePipeline_CrossProjectBlockedBeforeCreate_PIPE031(t *testing
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
+		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline, _ ...domain.PipelineStep) error {
 			require.Fail(t,
 
 				"CreatePipeline must not be called for a cross-project body")
@@ -267,7 +261,7 @@ func TestHandleCreatePipeline_RejectsCrossProjectJobStep_PIPE019(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-2"}, nil
 		},
-		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
+		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline, _ ...domain.PipelineStep) error {
 			require.Fail(t,
 
 				"CreatePipeline must not be called for a cross-project job step")
@@ -307,7 +301,7 @@ func TestHandleCreatePipeline_PolicyViolation(t *testing.T) {
 	t.Parallel()
 	createCalled := false
 	ms := &APIStoreMock{
-		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
+		CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline, _ ...domain.PipelineStep) error {
 			createCalled = true
 			return nil
 		},
@@ -366,32 +360,19 @@ func TestHandleGetPipeline_NotFound(t *testing.T) {
 
 func TestHandleUpdatePipeline_SuccessWithStepReplacement(t *testing.T) {
 	t.Parallel()
-	deleteCalled := false
 	createStepCalls := 0
 	ms := &APIStoreMock{
 		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
 			return &domain.Pipeline{ProjectID: "proj-1", ID: id, Name: "old", Slug: "old", Enabled: true}, nil
 		},
-		UpdatePipelineFunc: func(_ context.Context, wf *domain.Pipeline) error {
+		PublishPipelineFunc: func(_ context.Context, wf *domain.Pipeline, steps []domain.PipelineStep) error {
+			createStepCalls = len(steps)
+			require.Equal(t, "medium", steps[0].ResourceClass)
 			require.False(t, wf.Name != "new" ||
 				wf.
 					Slug !=
 					"new-slug" ||
 				wf.Enabled)
-
-			return nil
-		},
-		DeleteStepsByPipelineFunc: func(_ context.Context, pipelineID string) error {
-			deleteCalled = true
-			require.Equal(t, "wf-1", pipelineID)
-
-			return nil
-		},
-		CreatePipelineStepFunc: func(_ context.Context, step *domain.PipelineStep) error {
-			createStepCalls++
-			require.Equal(t, "medium", step.
-				ResourceClass,
-			)
 
 			return nil
 		},
@@ -406,16 +387,12 @@ func TestHandleUpdatePipeline_SuccessWithStepReplacement(t *testing.T) {
 	srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/pipelines/wf-1", body))
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.True(
-		t, deleteCalled)
 	require.Equal(t, 1, createStepCalls)
 }
 
 func TestHandleUpdatePipeline_PolicyViolation(t *testing.T) {
 	t.Parallel()
 	updateCalled := false
-	deleteCalled := false
-	createStepCalled := false
 	ms := &APIStoreMock{
 		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
 			return &domain.Pipeline{ID: id, Name: "old", Slug: "old", ProjectID: "proj-1", Enabled: true}, nil
@@ -430,16 +407,8 @@ func TestHandleUpdatePipeline_PolicyViolation(t *testing.T) {
 				{PipelineID: pipelineID, StepRef: "child-b", DependsOn: []string{"root"}},
 			}, nil
 		},
-		UpdatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
+		PublishPipelineFunc: func(_ context.Context, _ *domain.Pipeline, _ []domain.PipelineStep) error {
 			updateCalled = true
-			return nil
-		},
-		DeleteStepsByPipelineFunc: func(_ context.Context, _ string) error {
-			deleteCalled = true
-			return nil
-		},
-		CreatePipelineStepFunc: func(_ context.Context, _ *domain.PipelineStep) error {
-			createStepCalled = true
 			return nil
 		},
 	}
@@ -455,9 +424,6 @@ func TestHandleUpdatePipeline_PolicyViolation(t *testing.T) {
 		t, w.Body.
 			String(), "max_fan_out")
 	require.False(t, updateCalled)
-	require.False(t, deleteCalled ||
-		createStepCalled,
-	)
 }
 
 func TestHandleUpdatePipeline_InvalidResourceClass(t *testing.T) {
@@ -507,9 +473,6 @@ func TestHandleUpdatePipeline_ActiveRunsReportedWithoutBreakingFlag_PIPE024(t *t
 		},
 		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
-		},
-		CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
 		},
 		CountActivePipelineRunsByVersionFunc: func(_ context.Context, pipelineID, versionID string) (int, error) {
 			require.False(t, pipelineID !=
@@ -564,9 +527,6 @@ func TestHandleUpdatePipeline_BreakingChangeEmitsAudit(t *testing.T) {
 		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
 		},
-		CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
-		},
 		CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 5, nil
 		},
@@ -608,9 +568,6 @@ func TestHandleUpdatePipeline_BreakingChangeFalseEmitsGenericAudit(t *testing.T)
 		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
 		},
-		CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
-		},
 		CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 5, nil
 		},
@@ -651,9 +608,6 @@ func TestHandleUpdatePipeline_NoActiveRunsEmitsGenericAudit(t *testing.T) {
 		},
 		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
-		},
-		CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
 		},
 		CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 0, nil
@@ -701,9 +655,6 @@ func TestHandleUpdatePipeline_FirstVersionSkipsActiveCheck(t *testing.T) {
 		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
 		},
-		CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
-		},
 		CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			countCalled = true
 			return 0, nil
@@ -739,9 +690,6 @@ func TestHandleUpdatePipeline_CountActiveRunsError(t *testing.T) {
 		},
 		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
-		},
-		CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
 		},
 		CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 0, errors.New("db connection lost")
@@ -2774,15 +2722,9 @@ func TestHandleCreatePipeline_SubPipelineValidation_PIPE020(t *testing.T) {
 		t.Parallel()
 		var capturedStep *domain.PipelineStep
 		ms := &APIStoreMock{
-			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline) error {
+			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline, steps ...domain.PipelineStep) error {
 				wf.ID = "wf-1"
-				return nil
-			},
-			CreatePipelineStepFunc: func(_ context.Context, step *domain.PipelineStep) error {
-				capturedStep = step
-				return nil
-			},
-			CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
+				capturedStep = &steps[0]
 				return nil
 			},
 		}
@@ -2904,7 +2846,6 @@ func TestHandleClonePipeline(t *testing.T) {
 	t.Run("success with defaults", func(t *testing.T) {
 		t.Parallel()
 		stepsCopied := 0
-		snapshotCreated := false
 		expectedResourceClass := map[string]string{"a": "large", "b": "medium"}
 		ms := &APIStoreMock{
 			GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
@@ -2925,8 +2866,12 @@ func TestHandleClonePipeline(t *testing.T) {
 					{ID: "step-b", PipelineID: pipelineID, JobID: "job-b", StepRef: "b", DependsOn: []string{"a"}, ResourceClass: "medium"},
 				}, nil
 			},
-			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline) error {
+			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline, steps ...domain.PipelineStep) error {
 				wf.ID = "wf-clone"
+				stepsCopied = len(steps)
+				for _, step := range steps {
+					require.Equal(t, expectedResourceClass[step.StepRef], step.ResourceClass)
+				}
 				require.Equal(t, "Original (copy)",
 					wf.Name,
 				)
@@ -2935,22 +2880,6 @@ func TestHandleClonePipeline(t *testing.T) {
 				)
 				require.Equal(t, 300, wf.TimeoutSecs)
 
-				return nil
-			},
-			CreatePipelineStepFunc: func(_ context.Context, step *domain.PipelineStep) error {
-				require.Equal(t, "wf-clone", step.
-					PipelineID,
-				)
-				require.Equal(t, step.ResourceClass,
-					expectedResourceClass[step.StepRef])
-
-				stepsCopied++
-				return nil
-			},
-			CreatePipelineVersionSnapshotFunc: func(_ context.Context, pipelineID string, _ int) error {
-				require.Equal(t, "wf-clone", pipelineID)
-
-				snapshotCreated = true
 				return nil
 			},
 		}
@@ -2962,9 +2891,6 @@ func TestHandleClonePipeline(t *testing.T) {
 			w.Code,
 		)
 		require.Equal(t, 2, stepsCopied)
-		require.True(
-			t, snapshotCreated,
-		)
 	})
 
 	t.Run("success with custom name and slug", func(t *testing.T) {
@@ -2976,7 +2902,7 @@ func TestHandleClonePipeline(t *testing.T) {
 			ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 				return []domain.PipelineStep{{ID: "s1", StepRef: "a", JobID: "j1"}}, nil
 			},
-			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline) error {
+			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline, _ ...domain.PipelineStep) error {
 				wf.ID = "wf-new"
 				require.Equal(t, "Custom Name",
 					wf.Name)
@@ -2985,12 +2911,6 @@ func TestHandleClonePipeline(t *testing.T) {
 				require.Equal(t, "proj-1", wf.
 					ProjectID)
 
-				return nil
-			},
-			CreatePipelineStepFunc: func(_ context.Context, _ *domain.PipelineStep) error {
-				return nil
-			},
-			CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
 				return nil
 			},
 		}
@@ -3016,7 +2936,7 @@ func TestHandleClonePipeline(t *testing.T) {
 					"ListStepsByPipeline must not run for cross-project clone target")
 				return nil, nil
 			},
-			CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
+			CreatePipelineFunc: func(_ context.Context, _ *domain.Pipeline, _ ...domain.PipelineStep) error {
 				require.Fail(t,
 
 					"CreatePipeline must not run for cross-project clone target")
@@ -3058,14 +2978,11 @@ func TestHandleClonePipeline(t *testing.T) {
 			ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 				return nil, nil
 			},
-			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline) error {
+			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline, _ ...domain.PipelineStep) error {
 				wf.ID = "wf-c"
 				require.Equal(t, "Wf (copy)",
 					wf.Name)
 
-				return nil
-			},
-			CreatePipelineVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
 				return nil
 			},
 		}
@@ -3683,22 +3600,10 @@ func TestHandleUpdatePipeline_RejectsUnknownStepType(t *testing.T) {
 		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
 			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Name: "wf", Slug: "wf"}, nil
 		},
-		UpdatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
+		PublishPipelineFunc: func(_ context.Context, _ *domain.Pipeline, _ []domain.PipelineStep) error {
 			require.Fail(t,
 
-				"UpdatePipeline must not be called for an unknown step_type")
-			return nil
-		},
-		DeleteStepsByPipelineFunc: func(_ context.Context, _ string) error {
-			require.Fail(t,
-
-				"DeleteStepsByPipeline must not be called for an unknown step_type")
-			return nil
-		},
-		CreatePipelineStepFunc: func(_ context.Context, _ *domain.PipelineStep) error {
-			require.Fail(t,
-
-				"CreatePipelineStep must not be called for an unknown step_type")
+				"PublishPipeline must not be called for an unknown step_type")
 			return nil
 		},
 	}

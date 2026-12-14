@@ -30,7 +30,7 @@ func TestPIPE097_NegativeStepRetryMaxAttemptsIsRefused(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code, body)
 	pipelineID := jsonField(t, body, "id")
 	stored := func() int {
-		return api.count(t, `SELECT count(*) FROM pipeline_steps WHERE retry_max_attempts < 0`) +
+		return api.count(t, `SELECT count(*) FROM pipeline_versions WHERE jsonb_path_exists(definition, '$.steps[*].retry_max_attempts ? (@ < 0)')`) +
 			api.count(t, `SELECT count(*) FROM pipelines WHERE project_id = $1`, projectID)
 	}
 
@@ -91,7 +91,7 @@ func TestPIPE203_StepRetryMaxAttemptsAboveTheRunBoundIsRefused(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), `retry_max_attempts must be \u003c= 100`)
 			assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM pipelines WHERE project_id = $1`, projectID), "nothing is written")
-			assert.Equal(t, 0, api.count(t, `SELECT count(*) FROM pipeline_steps WHERE retry_max_attempts > 100`))
+			assert.Equal(t, 0, api.count(t, `SELECT count(*) FROM pipeline_versions WHERE jsonb_path_exists(definition, '$.steps[*].retry_max_attempts ? (@ > 100)')`))
 		})
 	}
 }

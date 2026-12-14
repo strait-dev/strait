@@ -169,10 +169,10 @@ func TestCronScheduler_TriggerPipeline_AlreadyRunning_Skips(t *testing.T) {
 	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
 	wf := domain.Pipeline{
-		ID:            "wf-skip",
-		ProjectID:     "proj-1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+		ID:                "wf-skip",
+		ProjectID:         "proj-1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
 	cs.triggerPipeline(ctx, wf)
 	require.False(t, triggerCalled.
@@ -200,10 +200,10 @@ func TestCronScheduler_TriggerPipeline_CountError_Aborts(t *testing.T) {
 	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
 	wf := domain.Pipeline{
-		ID:            "wf-count-err",
-		ProjectID:     "proj-1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+		ID:                "wf-count-err",
+		ProjectID:         "proj-1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
 	cs.triggerPipeline(ctx, wf)
 	require.False(t, triggerCalled.
@@ -229,10 +229,10 @@ func TestCronScheduler_TriggerPipeline_TriggerError_NoPanic(t *testing.T) {
 	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
 	wf := domain.Pipeline{
-		ID:            "wf-fail",
-		ProjectID:     "proj-1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+		ID:                "wf-fail",
+		ProjectID:         "proj-1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
 	cs.triggerPipeline(ctx, wf) // should not panic
 }

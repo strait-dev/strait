@@ -28,10 +28,7 @@ func TestScopedPipelineReadsHoldTheProject(t *testing.T) {
 	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &projectID})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
 	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: &stepJob.ID})
-	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
-	versionID := "ver-" + newID()
-	_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_versions SET version_id = $2 WHERE pipeline_id = $1`, wf.ID, versionID)
-	require.NoError(t, err)
+	versionID := wf.VersionID
 
 	running := domain.WfStatusRunning
 	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: &projectID, Status: &running})

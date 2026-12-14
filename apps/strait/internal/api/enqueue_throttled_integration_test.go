@@ -25,8 +25,7 @@ func TestIntegration_EnqueueThrottledAnswers(t *testing.T) {
 
 	pipeline := testutil.MustCreatePipeline(t, ctx, h.q, &testutil.PipelineOpts{ProjectID: &projectID})
 	step := testutil.BuildPipelineStep(pipeline.ID, &testutil.PipelineStepOpts{JobID: &job.ID})
-	require.NoError(t, h.q.CreatePipelineStep(ctx, step))
-	require.NoError(t, h.q.CreatePipelineVersionSnapshot(ctx, pipeline.ID, pipeline.Version))
+	require.NoError(t, testutil.AddPipelineStep(ctx, h.q, step))
 	ended, err := h.engine.TriggerPipeline(ctx, pipeline.ID, projectID, nil, "test", nil, nil)
 	require.NoError(t, err)
 	_, err = h.db.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'failed', failure_reason = 'job_error', finished_at = now() WHERE id = $1`, ended.ID)

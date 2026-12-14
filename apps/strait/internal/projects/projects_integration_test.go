@@ -510,7 +510,6 @@ func (f serviceFixture) projectWithContent(t *testing.T, orgID, name string, run
 
 	pipeline, step, parentRun, parentStep, childRun := newID(), newID(), newID(), newID(), newID()
 	exec(`INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, pipeline, project.ID, pipeline)
-	exec(`INSERT INTO pipeline_steps (id, pipeline_id, step_ref) VALUES ($1, $2, 'a')`, step, pipeline)
 	exec(`INSERT INTO pipeline_runs (id, pipeline_id, project_id, status) VALUES ($1, $2, $3, 'completed')`, parentRun, pipeline, project.ID)
 	exec(`INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
 		parentStep, parentRun, step)

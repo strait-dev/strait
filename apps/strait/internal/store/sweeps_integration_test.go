@@ -233,7 +233,6 @@ func TestSweepWindows(t *testing.T) {
 		run := finishedKeyedRun(t, ctx, q, job, "step", 40*24*time.Hour)
 		pipeline, step, pipelineRun, stepRun := newID(), newID(), newID(), newID()
 		sweepExec(t, ctx, `INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, pipeline, job.ProjectID, pipeline)
-		sweepExec(t, ctx, `INSERT INTO pipeline_steps (id, pipeline_id, step_ref) VALUES ($1, $2, 'a')`, step, pipeline)
 		sweepExec(t, ctx, `INSERT INTO pipeline_runs (id, pipeline_id, project_id, status) VALUES ($1, $2, $3, 'running')`,
 			pipelineRun, pipeline, job.ProjectID)
 		sweepExec(t, ctx, `INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,

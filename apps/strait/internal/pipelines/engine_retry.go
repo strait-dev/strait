@@ -13,7 +13,6 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
@@ -64,33 +63,17 @@ func retryStepRuns(
 	return stepRuns
 }
 
-// retryDefinition returns the steps the original run executed and the snapshot
-// that holds them. A snapshot leaves out the steps the trigger disabled; a run
-// without one executed its version.
-func (e *PipelineEngine) retryDefinition(
-	ctx context.Context,
-	scope store.ProjectScope,
-	original *domain.PipelineRun,
-) ([]domain.PipelineStep, string, error) {
-	if original.PipelineSnapshotID != "" {
-		snapshot, err := e.store.GetPipelineSnapshotScoped(ctx, scope, original.PipelineSnapshotID)
-		switch {
-		case errors.Is(err, store.ErrPipelineSnapshotNotFound):
-		case err != nil:
-			return nil, "", fmt.Errorf("get pipeline snapshot: %w", err)
-		default:
-			parsed, err := store.ParseSnapshotDefinition(snapshot.Definition)
-			if err != nil {
-				return nil, "", fmt.Errorf("parse pipeline snapshot: %w", err)
-			}
-			return parsed.Steps, snapshot.ID, nil
-		}
-	}
+// retryDefinition returns the steps the original run executed: those of its version, less the ones its
+// trigger turned off.
+func (e *PipelineEngine) retryDefinition(ctx context.Context, original *domain.PipelineRun) ([]domain.PipelineStep, error) {
 	steps, err := e.listStepsByPipelineVersion(ctx, original.ProjectID, original.PipelineID, original.PipelineVersion)
 	if err != nil {
-		return nil, "", fmt.Errorf("list pipeline steps: %w", err)
+		return nil, fmt.Errorf("list pipeline steps: %w", err)
 	}
-	return steps, "", nil
+	if steps, err = ApplyStepOverrides(steps, original.StepOverrides); err != nil {
+		return nil, fmt.Errorf("apply step overrides: %w", err)
+	}
+	return steps, nil
 }
 
 // newRetryRun is a new run with the definition, tags, payload and trace of the
@@ -99,7 +82,6 @@ func newRetryRun(
 	ctx context.Context,
 	wf *domain.Pipeline,
 	original *domain.PipelineRun,
-	snapshotID string,
 ) *domain.PipelineRun {
 	then := *wf
 	then.Version = original.PipelineVersion
@@ -108,7 +90,7 @@ func newRetryRun(
 	then.UndoOnFailure = original.UndoOnFailure
 	then.Tags = nil
 	run := newPipelineRun(ctx, &then, original.PipelineID, original.ProjectID, cloneRaw(original.Payload),
-		domain.TriggerRetry, "", "", &domain.PipelineSnapshot{ID: snapshotID}, original.Tags)
+		domain.TriggerRetry, "", "", original.StepOverrides, original.Tags)
 	run.RetryOfRunID = original.ID
 	if len(original.TraceContext) > 0 {
 		run.TraceContext = maps.Clone(original.TraceContext)
@@ -246,11 +228,11 @@ func (e *PipelineEngine) retryRun(
 	if !wf.Enabled {
 		return nil, fmt.Errorf("%w: %s", domain.ErrPipelineDisabled, origRun.PipelineID)
 	}
-	if err := e.requireRunnableProject(ctx, origRun.ProjectID); err != nil {
+	if err := e.checkStart(ctx, origRun.ProjectID, origRun.PipelineID, origRun.PipelineVersion); err != nil {
 		return nil, err
 	}
 
-	steps, snapshotID, err := e.retryDefinition(ctx, scope, origRun)
+	steps, err := e.retryDefinition(ctx, origRun)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +270,7 @@ func (e *PipelineEngine) retryRun(
 		carried := lo.OmitByKeys(completed, refs)
 
 		now := time.Now()
-		wfRun = newRetryRun(ctx, wf, &original, snapshotID)
+		wfRun = newRetryRun(ctx, wf, &original)
 		wfRun.WaitsForUndoOf = waitsFor
 		stepRuns := retryStepRuns(wfRun.ID, steps, carried, now)
 		readyCount = lo.CountBy(stepRuns, func(sr domain.PipelineStepRun) bool { return sr.Status == domain.StepPending })

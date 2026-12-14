@@ -302,7 +302,8 @@ type PipelineRunState struct {
 func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT wr.id, wr.status, COALESCE(wr.payload->>'`+pipelineKeyField+`', ''), COALESCE(wr.error, ''),
-		       EXISTS (SELECT 1 FROM pipeline_steps ws WHERE ws.pipeline_id = wr.pipeline_id AND ws.step_type = $2)
+		       EXISTS (SELECT 1 FROM pipeline_versions v, jsonb_array_elements(v.definition -> 'steps') s(step)
+		               WHERE v.pipeline_id = wr.pipeline_id AND v.version = wr.pipeline_version AND s.step ->> 'step_type' = $2)
 		FROM pipeline_runs wr
 		WHERE wr.project_id = $1`, s.projectID, string(domain.PipelineStepTypeApproval))
 	if err != nil {

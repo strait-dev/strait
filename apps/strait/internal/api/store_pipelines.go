@@ -13,7 +13,7 @@ import (
 // PipelineStore is what the handlers of pipeline definitions, versions and policies
 // need.
 type PipelineStore interface {
-	CreatePipeline(ctx context.Context, w *domain.Pipeline) error
+	CreatePipeline(ctx context.Context, w *domain.Pipeline, steps ...domain.PipelineStep) error
 	GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error)
 	GetPipelineScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Pipeline, error)
 	GetPipelineBySlug(ctx context.Context, projectID, slug string) (*domain.Pipeline, error)
@@ -21,11 +21,14 @@ type PipelineStore interface {
 	ListPipelinesByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error)
 	UpdatePipeline(ctx context.Context, w *domain.Pipeline) error
 	DeletePipeline(ctx context.Context, id string) error
-	CreatePipelineVersionSnapshot(ctx context.Context, pipelineID string, version int) error
-	CreatePipelineStep(ctx context.Context, step *domain.PipelineStep) error
+	PublishPipeline(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error
+	CheckPipelineLoop(ctx context.Context, scope store.ProjectScope, pipelineID string, steps []domain.PipelineStep) error
+	GetPipelineDraft(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.PipelineDraft, error)
+	SavePipelineDraft(ctx context.Context, scope store.ProjectScope, draft *domain.PipelineDraft) error
+	DeletePipelineDraft(ctx context.Context, scope store.ProjectScope, pipelineID string) error
+	PublishPipelineDraft(ctx context.Context, draft *domain.PipelineDraft, w *domain.Pipeline, steps []domain.PipelineStep) error
 	ListStepsByPipelineScoped(ctx context.Context, scope store.ProjectScope, pipelineID string) ([]domain.PipelineStep, error)
 	ListStepsByPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
-	DeleteStepsByPipeline(ctx context.Context, pipelineID string) error
 	ListPipelineVersionsScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, limit int) ([]domain.PipelineVersion, error)
 	GetPipelineVersionByVersionIDScoped(ctx context.Context, scope store.ProjectScope, pipelineID, versionID string) (*domain.PipelineVersion, error)
 	ListActivePipelineVersionsScoped(ctx context.Context, scope store.ProjectScope, pipelineID string) ([]store.ActiveVersion, error)

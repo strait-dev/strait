@@ -145,11 +145,10 @@ func TestRetryPipelineRunIsAtomic(t *testing.T) {
 		wf := testutil.MustCreatePipeline(t, ctx, s.queries, &testutil.PipelineOpts{ProjectID: &s.project})
 		for _, step := range []domain.PipelineStep{jobStep("a"), jobStep("b", "a"), jobStep("skipped", "a")} {
 			step.PipelineID, step.JobID = wf.ID, s.jobID
-			require.NoError(t, s.queries.CreatePipelineStep(ctx, &step))
+			require.NoError(t, testutil.AddPipelineStep(ctx, s.queries, &step))
 		}
 		_, err := s.db.Pool.Exec(ctx, `UPDATE pipelines SET tags = '{"team":"billing"}' WHERE id = $1`, wf.ID)
 		require.NoError(t, err)
-		require.NoError(t, s.queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 
 		traced := otelTrace.ContextWithSpanContext(ctx, otelTrace.NewSpanContext(otelTrace.SpanContextConfig{
 			TraceID: otelTrace.TraceID{1}, SpanID: otelTrace.SpanID{2}, TraceFlags: otelTrace.FlagsSampled,
@@ -166,7 +165,7 @@ func TestRetryPipelineRunIsAtomic(t *testing.T) {
 
 		original, err := s.queries.GetPipelineRun(ctx, triggered.ID)
 		require.NoError(t, err)
-		require.NotEmpty(t, original.PipelineSnapshotID)
+		require.NotEmpty(t, original.StepOverrides)
 		require.NotEmpty(t, original.TraceContext)
 		_, err = s.db.Pool.Exec(ctx, `UPDATE pipelines SET tags = '{"team":"other"}' WHERE id = $1`, wf.ID)
 		require.NoError(t, err)
@@ -180,7 +179,7 @@ func TestRetryPipelineRunIsAtomic(t *testing.T) {
 		assert.Equal(t, original.Tags, retry.Tags)
 		assert.Equal(t, original.PipelineVersion, retry.PipelineVersion)
 		assert.Equal(t, original.PipelineVersionID, retry.PipelineVersionID)
-		assert.Equal(t, original.PipelineSnapshotID, retry.PipelineSnapshotID)
+		assert.Equal(t, original.StepOverrides, retry.StepOverrides)
 		assert.Equal(t, original.TraceContext, retry.TraceContext)
 		assert.JSONEq(t, `{"n":1}`, string(retry.Payload))
 

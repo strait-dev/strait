@@ -39,16 +39,27 @@ var (
 	ErrEnvironmentSlugTaken = errors.New("environment slug already in use in this project")
 	// ErrJobSecretExists means a secret with the same key already exists in the
 	// same project, environment, and job scope.
-	ErrJobSecretExists                  = errors.New("job secret already exists")
-	ErrJobSecretNotFound                = errors.New("job secret not found")
-	ErrAuditEventNotFound               = errors.New("audit event not found")
-	ErrRunNotFound                      = errors.New("run not found")
-	ErrRunConflict                      = errors.New("run status update conflict")
-	ErrStepNotWaiting                   = errors.New("pipeline step is not waiting for an event")
-	ErrStepAwaitsApproval               = errors.New("pipeline step is waiting for an approval")
-	ErrRunLocked                        = errors.New("run row locked by another transaction")
-	ErrPipelineNotFound                 = errors.New("pipeline not found")
-	ErrPipelineStepNotFound             = errors.New("pipeline step not found")
+	ErrJobSecretExists    = errors.New("job secret already exists")
+	ErrJobSecretNotFound  = errors.New("job secret not found")
+	ErrAuditEventNotFound = errors.New("audit event not found")
+	ErrRunNotFound        = errors.New("run not found")
+	ErrRunConflict        = errors.New("run status update conflict")
+	ErrStepNotWaiting     = errors.New("pipeline step is not waiting for an event")
+	ErrStepAwaitsApproval = errors.New("pipeline step is waiting for an approval")
+	ErrRunLocked          = errors.New("run row locked by another transaction")
+	ErrPipelineNotFound   = errors.New("pipeline not found")
+	// ErrPipelineStepJobNotFound is a step of a new version that names a job that is not there.
+	ErrPipelineStepJobNotFound = errors.New("a step names a job that does not exist")
+	// ErrPipelineStepRefTaken is a new version with two steps of one step_ref.
+	ErrPipelineStepRefTaken = errors.New("two steps have the same step_ref")
+	// ErrPipelineDraftNotFound is a pipeline with nothing to publish.
+	ErrPipelineDraftNotFound = errors.New("pipeline has no draft")
+	// ErrPipelineDraftChanged is a draft that was saved, published or discarded since it was read.
+	ErrPipelineDraftChanged = errors.New("pipeline draft has changed")
+	// ErrPipelineDraftStale is a draft made from a version that is no longer the current one.
+	ErrPipelineDraftStale = errors.New("pipeline draft is based on an older version")
+	// ErrJobUsedByPipeline is the delete of a job that a version of a pipeline runs.
+	ErrJobUsedByPipeline                = errors.New("job is used by a pipeline")
 	ErrPipelineRunNotFound              = errors.New("pipeline run not found")
 	ErrPipelineRunStatusConflict        = errors.New("update pipeline run status conflict")
 	ErrPipelineStepRunNotFound          = errors.New("pipeline step run not found")
@@ -71,7 +82,6 @@ var (
 	ErrJobSLONotFound                   = errors.New("slo not found")
 	ErrKnownActorNotFound               = errors.New("known actor not found")
 	ErrWorkerTaskNotFound               = errors.New("worker task not found")
-	ErrPipelineSnapshotNotFound         = errors.New("pipeline snapshot not found")
 	// ErrWebhookDeliveryNotRetriable is a delivery in scope whose status is neither failed nor dead.
 	ErrWebhookDeliveryNotRetriable = errors.New("webhook delivery not retriable")
 )
@@ -280,22 +290,19 @@ type JobVersionStore interface {
 }
 
 type PipelineStore interface {
-	CreatePipeline(ctx context.Context, w *domain.Pipeline) error
+	CreatePipeline(ctx context.Context, w *domain.Pipeline, steps ...domain.PipelineStep) error
 	GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error)
 	GetPipelineBySlug(ctx context.Context, projectID, slug string) (*domain.Pipeline, error)
 	ListPipelinesScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error)
 	UpdatePipeline(ctx context.Context, w *domain.Pipeline) error
-	CreatePipelineVersionSnapshot(ctx context.Context, pipelineID string, version int) error
+	PublishPipeline(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error
 	ListStepsByPipelineVersion(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error)
 	CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error)
 	DeletePipeline(ctx context.Context, id string) error
 }
 
 type PipelineStepStore interface {
-	CreatePipelineStep(ctx context.Context, step *domain.PipelineStep) error
 	ListStepsByPipeline(ctx context.Context, pipelineID string) ([]domain.PipelineStep, error)
-	GetPipelineStep(ctx context.Context, id string) (*domain.PipelineStep, error)
-	DeleteStepsByPipeline(ctx context.Context, pipelineID string) error
 }
 
 type PipelineRunStore interface {
@@ -426,7 +433,6 @@ type Store interface {
 	PipelineStepStore
 	PipelineRunStore
 	PipelineStepRunStore
-	PipelineSnapshotStore
 	EventTriggerStore
 	BatchOperationStore
 	DeploymentStore

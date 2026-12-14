@@ -15,7 +15,7 @@ Taken from [scheduling.mdx](../../../docs/concepts/scheduling.mdx) and the code:
 1. Each scheduled time creates at most one run, across leader changes and restarts.
 2. No scheduled time is lost: until the latest one is decided, the row still holds it, and after
    downtime one run is created for it (or an overlap policy decides against it).
-3. `skip` and `skip_if_running` create no run while another run of the schedule is active;
+3. `skip` creates no run while another run of the schedule is active;
    `cancel_running` replaces the active runs.
 
 The row holds `next_fire_at` (when to look next) and `pending_since` (set when a fire is put off).
@@ -95,5 +95,5 @@ rate limits and throttled enqueues (each is a decision that claims the time); ex
 expiry and cleanup of kept claims (25 hours or more); manual triggers beside a fire; root steps of a
 pipeline run starting after the run is written; several schedules in one batch, which share a
 transaction that is split into halves until the failing fire stands alone; `max_concurrent_runs` above one,
-which takes the same lock and count as `skip_if_running`. The model treats a count made after the
+which takes the same lock and count as `skip`. The model treats a count made after the
 lock as seeing every run committed under it, which is PostgreSQL at read committed.

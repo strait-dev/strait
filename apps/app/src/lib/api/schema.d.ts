@@ -3920,6 +3920,74 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/v1/pipelines/{pipelineID}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the draft of a pipeline
+         * @description Returns the edit of a pipeline that is not yet a version. Runs never read it.
+         */
+        get: operations["get-pipeline-draft"];
+        /**
+         * Save the draft of a pipeline
+         * @description Replaces the draft. It may be incomplete: the checks of a definition come when it is published, and no version is made before that.
+         */
+        put: operations["save-pipeline-draft"];
+        post?: never;
+        /**
+         * Discard the draft of a pipeline
+         * @description Removes the draft. The current version stays as it is.
+         */
+        delete: operations["delete-pipeline-draft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pipelines/{pipelineID}/draft/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish the draft of a pipeline
+         * @description Makes the draft the next version of the pipeline and removes it, in one step. Answers 409 when the pipeline has a newer version than the one the draft was made from, or when the draft was changed or published meanwhile.
+         */
+        post: operations["publish-pipeline-draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pipelines/{pipelineID}/draft/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate the draft of a pipeline
+         * @description Runs the checks of a publish and answers what it would refuse. Nothing is changed.
+         */
+        post: operations["validate-pipeline-draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pipelines/{pipelineID}/dry-run": {
         parameters: {
             query?: never;
@@ -6685,6 +6753,7 @@ export type components = {
              */
             readonly $schema?: string;
             cron?: string;
+            cron_overlap_policy?: string;
             cron_timezone?: string;
             description?: string;
             enabled?: boolean;
@@ -6694,7 +6763,6 @@ export type components = {
             max_parallel_steps?: number;
             name: string;
             project_id: string;
-            skip_if_running?: boolean;
             slug: string;
             steps?: components["schemas"]["PipelineStepRequest"][] | null;
             tags?: {
@@ -7803,6 +7871,33 @@ export type components = {
             project_id: string;
             subject_id: string;
         };
+        PipelineDraftResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/PipelineDraftResponse.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            base_version: number;
+            /** Format: int64 */
+            current_version: number;
+            definition: components["schemas"]["UpdatePipelineRequest"];
+            pipeline_id: string;
+            /** Format: date-time */
+            updated_at: string;
+            updated_by?: string;
+        };
+        PipelineDraftValidation: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/PipelineDraftValidation.json
+             */
+            readonly $schema?: string;
+            errors: string[] | null;
+            valid: boolean;
+        };
         PipelineGraphResponse: {
             /**
              * Format: uri
@@ -7858,6 +7953,7 @@ export type components = {
             created_at: string;
             created_by?: string;
             cron?: string;
+            cron_overlap_policy: string;
             cron_timezone?: string;
             description?: string;
             enabled: boolean;
@@ -7869,7 +7965,6 @@ export type components = {
             max_parallel_steps?: number;
             name: string;
             project_id: string;
-            skip_if_running?: boolean;
             slug: string;
             steps: components["schemas"]["PipelineStep"][] | null;
             tags?: {
@@ -7914,7 +8009,6 @@ export type components = {
             parent_step_run_id?: string;
             payload?: unknown;
             pipeline_id: string;
-            pipeline_snapshot_id?: string;
             /** Format: int64 */
             pipeline_version: number;
             pipeline_version_id?: string;
@@ -7924,6 +8018,7 @@ export type components = {
             started_at?: string;
             /** @enum {string} */
             status: "running" | "paused" | "completed" | "failed" | "timed_out" | "canceled";
+            step_overrides?: components["schemas"]["StepOverride"][] | null;
             tags?: {
                 [key: string]: string;
             };
@@ -8793,6 +8888,21 @@ export type components = {
             /** Format: int64 */
             timeout_secs?: number;
         };
+        SavePipelineDraftRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SavePipelineDraftRequest.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description The version the edit started from. Absent keeps that of the saved draft, or takes the current version when there is no draft.
+             */
+            base_version?: number;
+            /** @description The fields to change, as in an update of the pipeline. An absent field keeps the value of the current version. It may be incomplete until the draft is published. */
+            definition: components["schemas"]["UpdatePipelineRequest"];
+        };
         SelfGrantRoleRequest: {
             /**
              * Format: uri
@@ -9417,6 +9527,7 @@ export type components = {
             backwards_compatible?: boolean;
             breaking_change?: boolean;
             cron?: string;
+            cron_overlap_policy?: string;
             cron_timezone?: string;
             description?: string;
             enabled?: boolean;
@@ -9425,7 +9536,6 @@ export type components = {
             /** Format: int64 */
             max_parallel_steps?: number;
             name?: string;
-            skip_if_running?: boolean;
             slug?: string;
             steps?: components["schemas"]["PipelineStepRequest"][];
             tags?: {
@@ -9450,6 +9560,7 @@ export type components = {
             created_at: string;
             created_by?: string;
             cron?: string;
+            cron_overlap_policy: string;
             cron_timezone?: string;
             description?: string;
             enabled: boolean;
@@ -9462,7 +9573,6 @@ export type components = {
             name: string;
             previous_version_id?: string;
             project_id: string;
-            skip_if_running?: boolean;
             slug: string;
             steps: components["schemas"]["PipelineStep"][] | null;
             tags?: {
@@ -26999,6 +27109,397 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "get-pipeline-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineDraftResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "save-pipeline-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavePipelineDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineDraftResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "delete-pipeline-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "publish-pipeline-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatePipelineResponseBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "validate-pipeline-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineDraftValidation"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -74,9 +74,8 @@ func (f *pipelineRouteFixture) failedPipeline(t *testing.T) *domain.PipelineRun 
 		{PipelineID: wf.ID, StepRef: "work", StepType: domain.PipelineStepTypeJob, JobID: f.job.ID, DependsOn: []string{"first"}},
 		{PipelineID: wf.ID, StepRef: "after", StepType: domain.PipelineStepTypeJob, JobID: f.job.ID, DependsOn: []string{"work"}},
 	} {
-		require.NoError(t, f.q.CreatePipelineStep(ctx, &step))
+		require.NoError(t, testutil.AddPipelineStep(ctx, f.q, &step))
 	}
-	require.NoError(t, f.q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 	run, err := f.srv.pipelineEngine.TriggerPipeline(ctx, wf.ID, f.project, nil, domain.TriggerManual, nil, nil)
 	require.NoError(t, err)
 

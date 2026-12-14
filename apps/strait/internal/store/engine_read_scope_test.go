@@ -58,7 +58,6 @@ var engineUnscopedReads = map[string]string{
 	"worker.GetEndpointHealthScore":                         "reads no tenant row",
 	"worker.GetRun":                                         "bootstrap: the queue hands the worker a run id and the run names the project",
 	"pipelines.GetCostGateDefaultAction":                    "timer path: a cost gate deadline fires with a step run id before the run is loaded",
-	"pipelines.GetOrCreatePipelineSnapshot":                 "binds the project of the pipeline row it is given",
 	"pipelines.GetRun":                                      "bootstrap: the job run of a step or trigger names its project",
 	"pipelines.GetRunsByIDs":                                "timer path: job runs of due triggers, before their project is known",
 	"pipelines.GetPipeline":                                 "trigger with no project on the call (internal secret), read by id before the project is known",

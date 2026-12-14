@@ -31,7 +31,7 @@ time, so a new row lands at the end of its index.
 | Someone else issues the value | `organizations.external_ref`, `org_id` outside `projects` and `org_members`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `run_attempts.worker_id`, `known_actors.id`, idempotency and event keys |
 | A process names itself | `workers.gateway_id`, `worker_tasks.gateway_id` and `engine_id` |
 | The pipeline engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id`, `pipeline_step_approvals.id` |
-| A snapshot id is built from the pipeline id, version and step | `pipeline_versions.id`, `pipeline_version_steps.id` and `pipeline_version_id` |
+| A version id is built from the pipeline id and version | `pipeline_versions.id` |
 | Version ids are short random strings | `version_id`, `runs.version_id`, `runs.pipeline_version_id` |
 | One column names rows of several kinds | `resource_id`, audit `shard_id` |
 
@@ -54,8 +54,8 @@ the files and the rules for changing the schema.
 
 ## Project and environment
 
-Every tenant row has `project_id`, which is `NULL` only for an organization budget, a device code
-that is not approved yet, and a pipeline snapshot. A table is either project-level, its rows
+Every tenant row has `project_id`, which is `NULL` only for an organization budget and a device code
+that is not approved yet. A table is either project-level, its rows
 belonging to the whole project, or environment-level.
 
 An environment-level table has `environment_id`. `NULL` means the whole project: a project-wide
@@ -176,7 +176,6 @@ bound key.
 | `record_entries` | environment | parent's | The environment the action touched; `NULL` for a project action. |
 | `pipeline_dead_letters` | environment | parent's | The pipeline run of the failed step. |
 | `pipeline_simulations` | environment | parent's | The pipeline. |
-| `pipeline_snapshots` | environment | parent's | The pipeline. |
 | `pipeline_versions` | environment | parent's | The pipeline. |
 | `approval_settings` | project | none | Approval rules of the project. |
 | `audit_events_deadletter` | project | none | Entries on their way into the project Record. |

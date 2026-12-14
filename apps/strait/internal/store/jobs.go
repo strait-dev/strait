@@ -554,6 +554,8 @@ func (q *Queries) DeleteJob(ctx context.Context, scope TenantScope, id string) e
 // deleteJobTx deletes a job inside the caller's transaction. The locking read
 // is what holds the delete to the tenant: every later statement is keyed by the
 // id it matched.
+//
+//nolint:maintidx // The checks and the deletes they guard stay together under the lock of the job row.
 func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id string) error {
 	// Lock the job row first to prevent concurrent enqueues while we check and delete.
 	var exists bool
@@ -584,6 +586,10 @@ func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id 
 		return ErrJobHasActiveRuns
 	}
 
+	if err := q.checkJobUnused(ctx, projectID, id); err != nil {
+		return err
+	}
+
 	// Delete related data before removing the job (FK constraints).
 	var deletedRuns int64
 	// run-kinds: job. The statement names the job.
@@ -609,6 +615,25 @@ func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id 
 		return ErrJobNotFound
 	}
 
+	return nil
+}
+
+// checkJobUnused refuses a job that a version of a pipeline names. The version names it inside its
+// document, so no foreign key keeps the job. A version being written holds the job row the caller locked.
+func (q *Queries) checkJobUnused(ctx context.Context, projectID, id string) error {
+	var used bool
+	if err := q.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pipelines w JOIN pipeline_versions v ON v.pipeline_id = w.id
+			WHERE w.project_id = $2
+			  AND (v.definition @> jsonb_build_object('steps', jsonb_build_array(jsonb_build_object('job_id', ($1::uuid)::text)))
+			    OR v.definition @> jsonb_build_object('steps', jsonb_build_array(jsonb_build_object('compensation_job_id', ($1::uuid)::text)))))`,
+		id, projectID).Scan(&used); err != nil {
+		return fmt.Errorf("delete job check pipelines: %w", err)
+	}
+	if used {
+		return ErrJobUsedByPipeline
+	}
 	return nil
 }
 
