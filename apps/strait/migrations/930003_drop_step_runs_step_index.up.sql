@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_pipeline_step_runs_pipeline_step_id;

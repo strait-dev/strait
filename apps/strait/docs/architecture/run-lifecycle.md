@@ -182,9 +182,7 @@ The worker path drops two indexes of `worker_tasks`, which every task writes onc
 (`idx_worker_tasks_assignment` is served by the primary key, `idx_worker_tasks_project_worker` by the
 worker index, because a worker id is global). The pipeline path drops `idx_step_runs_pipeline_run_status`:
 every status filter names the pipeline run, whose few step runs the unique key on `(pipeline_run_id,
-step_ref)` finds, and without it finishing a step run is HOT. `idx_pipeline_step_runs_pipeline_step_id`
-is kept although the load never scans it: it is the index behind the foreign key to `pipeline_steps`,
-and deleting a step would scan every step run without it.
+step_ref)` finds, and without it finishing a step run is HOT.
 
 `index_state` is a stored generated column, so it cannot drift from `state`. An index on an expression
 over `state` would not do: Postgres counts it as naming `state`, and the claim is then not HOT. A
