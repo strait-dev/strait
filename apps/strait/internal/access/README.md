@@ -10,11 +10,14 @@ the API wires to the store and its caches.
   returns the `Actor` and the key row. It counts wrong keys against a `Lockout`.
 - `SessionAuthenticator.Authenticate(ctx, clientIP, token, projectID)` verifies a dashboard
   session token, refuses ended sessions, and admits the user to the project: `projectID`, or
-  the one the token names when that is empty. An `Actor` with no `RoleID` may only use the
-  routes that check an organization role; the caller enforces that.
+  the one the token names when that is empty. It scopes the role and membership lookups to that
+  project before the API applies the request database scope, so forced RLS sees their rows. An
+  `Actor` with no `RoleID` may only use the routes that check an organization role; the caller
+  enforces that.
 - `AuthenticateMachine(ctx, mappings, token, projectID)` admits a verified OIDC token that
-  holds no project role, with the scopes its claim mappings give. It refuses a subject that is
-  or was a member of the project's organization. `MappingScopes`, `MachineClaimAllowed`, and
+  holds no project role, with the scopes its claim mappings give. It scopes the mapping and
+  membership lookups to the project for the same reason. It refuses a subject that is or was a
+  member of the project's organization. `MappingScopes`, `MachineClaimAllowed`, and
   `MachineScopeAllowed` are the rules a new mapping is checked against.
 - `SessionVerifier` verifies the token alone, and `KeySet` fetches and caches an issuer's
   signing keys.

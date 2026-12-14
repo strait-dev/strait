@@ -179,6 +179,10 @@ func (a SessionAuthenticator) admit(ctx context.Context, session Session, projec
 	if err != nil {
 		return Actor{}, denyCause(ErrForbidden, noProjectAccess, err)
 	}
+	// Authentication runs before serveAuthenticated applies the final request
+	// scope; the role lookup must still name the project so forced RLS lets it
+	// see the membership row.
+	ctx = store.ProjectScopedContext(ctx, projectID)
 	membership, err := a.Store.GetOrgMembership(ctx, scope, session.UserID)
 	if errors.Is(err, store.ErrProjectNotFound) {
 		return Actor{}, denyCause(ErrForbidden, noProjectAccess, err)
