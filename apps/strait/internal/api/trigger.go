@@ -58,7 +58,9 @@ type TriggerJobInput struct {
 	Tracestate        string `header:"Tracestate" maxLength:"8192"`
 	SentryTrace       string `header:"Sentry-Trace" maxLength:"8192"`
 	Baggage           string `header:"Baggage" maxLength:"8192"`
-	Body              TriggerRequest
+	// The handler validates the request fields in validateTriggerJobInput,
+	// with the same bounds and error shape, so the generic validator skips it.
+	Body TriggerRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type TriggerJobOutput struct {
