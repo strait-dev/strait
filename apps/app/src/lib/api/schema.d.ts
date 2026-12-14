@@ -6404,6 +6404,14 @@ export type components = {
             /** Format: int64 */
             total_duration_ms: number;
         };
+        DeclaredError: {
+            data?: unknown;
+            message?: string;
+            retry?: boolean;
+            /** Format: int64 */
+            retry_after_ms?: number;
+            type: string;
+        };
         DeploymentVersion: {
             /**
              * Format: uri
@@ -6918,6 +6926,7 @@ export type components = {
             /** Format: date-time */
             deadline_at?: string;
             debug_mode: boolean;
+            declared_error?: components["schemas"]["DeclaredError"];
             error?: string;
             execution_mode?: string;
             execution_trace?: components["schemas"]["ExecutionTrace"];
@@ -6961,6 +6970,8 @@ export type components = {
             retry_initial_delay_secs?: number;
             /** Format: int64 */
             retry_max_delay_secs?: number;
+            /** Format: date-time */
+            retrying_since?: string;
             /** Format: int64 */
             run_timeout_secs_override?: number;
             /** Format: date-time */
@@ -7695,12 +7706,16 @@ export type components = {
             backoff?: string;
             delays_secs?: number[] | null;
             /** Format: int64 */
+            give_up_after_secs?: number;
+            /** Format: int64 */
             initial_delay_secs?: number;
             /** Format: int64 */
             jitter_pct?: number;
             /** Format: int64 */
             max_delay_secs?: number;
             retry_on?: string[] | null;
+            window_cron?: string;
+            window_timezone?: string;
         };
         RevokeSessionsRequest: {
             /**
@@ -7828,6 +7843,7 @@ export type components = {
                 /** Format: date-time */
                 deadline_at?: string;
                 debug_mode: boolean;
+                declared_error?: components["schemas"]["DeclaredError"];
                 error?: string;
                 execution_mode?: string;
                 /** Format: date-time */
@@ -7868,6 +7884,8 @@ export type components = {
                 retry_initial_delay_secs?: number;
                 /** Format: int64 */
                 retry_max_delay_secs?: number;
+                /** Format: date-time */
+                retrying_since?: string;
                 /** Format: int64 */
                 run_timeout_secs_override?: number;
                 /** Format: date-time */

@@ -1114,6 +1114,6 @@ func TestBuildAssignmentRunTokenExpiry(t *testing.T) {
 
 // buildAssignmentFor builds the assignment of a task as WorkerDispatch does.
 func buildAssignmentFor(d *WorkerDispatcher, run *domain.JobRun, job *domain.Job, taskID string) (*workerv1.TaskAssignment, error) {
-	call := callOf(run, job, "", time.Now())
+	call := callOf(context.Background(), run, job, "", time.Now())
 	return d.buildAssignment(run, job, &domain.WorkerTask{ID: taskID, Attempt: max(run.Attempt, 1), Call: &call})
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
@@ -23,6 +24,9 @@ type Options struct {
 	Attempt int
 	// Claim is the claim generation of the run, written into the run token.
 	Claim int64
+	// Deadline is when the attempt ends, on the clock of the database that also holds the run
+	// timeout. It is never after the run timeout. The zero time sends none.
+	Deadline time.Time
 	// Metadata is the run metadata; targets forward its trace context only.
 	Metadata map[string]string
 	// ResultSchema, when set, rejects an output that does not match it.
@@ -55,11 +59,15 @@ type Target interface {
 }
 
 // Call makes one attempt at target. It refuses a call without an idempotency
-// key and rejects an output the result schema does not accept. The caller bounds
+// key and one whose time is already up, both before anything is sent, and rejects an output the result schema does not accept. The caller bounds
 // the attempt with ctx: Call adds no timeout of its own.
 func Call(ctx context.Context, target Target, payload []byte, opts Options) (Result, error) {
 	if opts.Key == "" {
 		return Result{NotSent: true}, &SetupError{Permanent: true, Err: ErrMissingKey}
+	}
+
+	if err := ctx.Err(); errors.Is(err, context.DeadlineExceeded) {
+		return Result{NotSent: true, AttemptExpired: true}, &SetupError{Err: fmt.Errorf("%w: %w", ErrCallTimedOut, err)}
 	}
 
 	result, err := target.Send(ctx, payload, opts)

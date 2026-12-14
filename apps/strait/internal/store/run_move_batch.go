@@ -67,8 +67,8 @@ func RunClaim(ctx context.Context, runID string) int64 {
 }
 
 // runMoveFields maps a field a batch can write to its bit in the row's mask. A zero bit is a
-// field that needs none: the failure reason is written by every move, and the heartbeat belongs
-// to the attempt.
+// field that needs none: the failure reason is written by every move, a declared error by every
+// move that writes the error it belongs to, and the heartbeat belongs to the attempt.
 var runMoveFields = map[string]int32{
 	fieldAttempt:       1,
 	fieldResult:        2,
@@ -77,6 +77,8 @@ var runMoveFields = map[string]int32{
 	fieldFinishedAt:    16,
 	fieldNextRetryAt:   32,
 	fieldDispatchTrace: 64,
+	fieldRetryingSince: 128,
+	fieldDeclaredError: 0,
 	fieldFailureReason: 0,
 	"heartbeat_at":     0,
 }
@@ -111,12 +113,12 @@ func (q *Queries) MoveRuns(ctx context.Context, moves []RunMove) ([]error, error
 	for len(rows) > 0 {
 		seen := make(map[string]bool, len(rows))
 		var round, later []runMoveRow
-		for _, row := range rows {
-			if id := row.move.RunID; seen[id] {
-				later = append(later, row)
+		for i := range rows {
+			if id := rows[i].move.RunID; seen[id] {
+				later = append(later, rows[i])
 			} else {
 				seen[id] = true
-				round = append(round, row)
+				round = append(round, rows[i])
 			}
 		}
 		if err := q.moveRunRound(ctx, round, results); err != nil {
@@ -140,6 +142,8 @@ type runMoveRow struct {
 	finishedAt    *time.Time
 	nextRetryIn   *float64
 	trace         []byte
+	retryingSince *time.Time
+	declaredError []byte
 }
 
 // encodeRunMove checks a move before it joins a statement, so a bad one fails alone.
@@ -173,11 +177,7 @@ func (row *runMoveRow) set(key string, value any) error {
 	var err error
 	switch key {
 	case fieldAttempt:
-		attempt, ok := value.(int)
-		if !ok {
-			return fmt.Errorf("move field %s: want int, got %T", key, value)
-		}
-		row.attempt = new(int32(attempt)) //nolint:gosec // An attempt number is within the run's attempt budget.
+		return row.setAttempt(key, value)
 	case fieldResult:
 		return row.setResult(key, value)
 	case fieldError:
@@ -197,8 +197,37 @@ func (row *runMoveRow) set(key string, value any) error {
 		}
 	case fieldDispatchTrace:
 		return row.setTrace(key, value)
+	case fieldRetryingSince:
+		row.retryingSince, err = runMoveTime(key, value)
+	case fieldDeclaredError:
+		return row.setDeclaredError(key, value)
 	}
 	return err
+}
+
+func (row *runMoveRow) setAttempt(key string, value any) error {
+	attempt, ok := value.(int)
+	if !ok {
+		return fmt.Errorf("move field %s: want int, got %T", key, value)
+	}
+	row.attempt = new(int32(attempt)) //nolint:gosec // An attempt number is within the run's attempt budget.
+	return nil
+}
+
+func (row *runMoveRow) setDeclaredError(key string, value any) error {
+	declared, ok := value.(*domain.DeclaredError)
+	if !ok && value != nil {
+		return fmt.Errorf("move field %s: want a declared error, got %T", key, value)
+	}
+	if declared == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(declared)
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", key, err)
+	}
+	row.declaredError = encoded
+	return nil
 }
 
 func (row *runMoveRow) setResult(key string, value any) error {
@@ -272,6 +301,7 @@ const (
 		ord int, run_id uuid, from_state text, to_state text, claim bigint, check_silence boolean,
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
 		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, dispatch_trace jsonb,
+		retrying_since timestamptz, declared_error jsonb,
 		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text)
 	WHERE i.ord BETWEEN 0 AND 2147483647
 )`
@@ -304,6 +334,8 @@ const (
 	next_retry_at = CASE WHEN c.mask & 32 <> 0 THEN now() + make_interval(secs => c.next_retry_in)
 	                     WHEN c.to_final THEN NULL ELSE r.next_retry_at END,
 	dispatch_trace = CASE WHEN c.mask & 64 <> 0 THEN c.dispatch_trace ELSE r.dispatch_trace END,
+	retrying_since = CASE WHEN c.mask & 128 <> 0 THEN c.retrying_since ELSE r.retrying_since END,
+	declared_error = CASE WHEN c.mask & 4 <> 0 THEN c.declared_error ELSE r.declared_error END,
 	ready_generation = r.ready_generation + c.releases::int,
 	queued_at = CASE WHEN c.to_queued THEN now() ELSE r.queued_at END`
 )
@@ -484,6 +516,8 @@ type runMoveJSON struct {
 	FinishedAt    *time.Time      `json:"finished_at,omitempty"`
 	NextRetryIn   *float64        `json:"next_retry_in,omitempty"`
 	Trace         json.RawMessage `json:"dispatch_trace,omitempty"`
+	RetryingSince *time.Time      `json:"retrying_since,omitempty"`
+	DeclaredError json.RawMessage `json:"declared_error,omitempty"`
 	ToFinal       bool            `json:"to_final"`
 	ToRunning     bool            `json:"to_running"`
 	ToQueued      bool            `json:"to_queued"`
@@ -505,6 +539,7 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 			Mask: row.mask, Attempt: row.attempt, Result: row.result, Error: row.errorText,
 			FailureReason: row.failureReason, StartedAt: row.startedAt, FinishedAt: row.finishedAt,
 			NextRetryIn: row.nextRetryIn, Trace: row.trace,
+			RetryingSince: row.retryingSince, DeclaredError: row.declaredError,
 			ToFinal: move.To.IsFinal(), ToRunning: move.To == domain.RunStateRunning,
 			ToQueued: move.To == domain.RunStateQueued, Releases: releasesRunClaim(move.To),
 			Circuit: move.ClosedCircuit,
@@ -628,7 +663,8 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 		repeated, circuits []string
 		deliveries         runDeliveryRows
 	)
-	for _, row := range refused {
+	for i := range refused {
+		row := &refused[i]
 		move := row.move
 		at, found := current[uuid.MustParse(move.RunID).String()]
 		switch {

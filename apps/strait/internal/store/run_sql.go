@@ -322,7 +322,7 @@ func runColumns(r, heartbeat string, summary bool) string {
 		"job_version", "created_at", "pipeline_step_run_id", "dispatch_trace", "debug_mode",
 		"continued_from_run_id", "lineage_depth", fieldTags, "version_id", "created_by", "batch_id",
 		"concurrency_key", "dispatch_mode", "is_rollback", "replay_of_run_id", "max_attempts",
-		"deadline_at", "timeout_secs_override",
+		"deadline_at", "timeout_secs_override", fieldRetryingSince, fieldDeclaredError,
 	}
 	for i, column := range columns {
 		switch {

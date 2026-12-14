@@ -57,12 +57,13 @@ func boostPriority(current, boost int) int {
 
 // retryStatusFields carries the error of the spent attempt. A queued run has no
 // failure reason: only a run that ends failed or dead_letter records one.
-func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg string) map[string]any {
+func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg string, failedAt time.Time) map[string]any {
 	fields := map[string]any{
-		fieldAttempt:    run.Attempt + 1,
-		fieldError:      errMsg,
-		fieldStartedAt:  nil,
-		fieldFinishedAt: nil,
+		fieldAttempt:       run.Attempt + 1,
+		fieldError:         errMsg,
+		fieldStartedAt:     nil,
+		fieldFinishedAt:    nil,
+		fieldRetryingSince: run.FirstFailureStart(run.DatabaseTime(failedAt)),
 	}
 	if job.RetryPriorityBoost > 0 {
 		fields["priority"] = boostPriority(run.Priority, job.RetryPriorityBoost)
@@ -81,19 +82,27 @@ func terminalStatusFields(finishedAt time.Time, errMsg string, reason domain.Fai
 type timeoutRunTransition struct {
 	retry   bool
 	retryAt time.Time
+	errMsg  string
 	fields  map[string]any
 }
 
 func newTimeoutRunTransition(run *domain.JobRun, job *domain.Job, policy executionPolicy, finishedAt time.Time) timeoutRunTransition {
-	if run.Attempt < policy.maxAttempts {
+	next := policy.nextAttempt(run, domain.FailureReasonNone, 0, finishedAt)
+	if next.Retry() {
 		return timeoutRunTransition{
 			retry:   true,
-			retryAt: policy.nextRetryAt(run.Attempt),
-			fields:  retryStatusFields(run, job, executionTimedOutError),
+			retryAt: finishedAt.Add(next.Wait),
+			errMsg:  executionTimedOutError,
+			fields:  retryStatusFields(run, job, executionTimedOutError, finishedAt),
 		}
 	}
+	errMsg := executionTimedOutError
+	if next.Stop == domain.RetryStopTime {
+		errMsg = policy.retry.TimeUpError(errMsg)
+	}
 	return timeoutRunTransition{
-		fields: terminalStatusFields(finishedAt, executionTimedOutError, domain.FailureReasonJobError),
+		errMsg: errMsg,
+		fields: terminalStatusFields(finishedAt, errMsg, domain.FailureReasonJobError),
 	}
 }
 

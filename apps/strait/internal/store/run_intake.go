@@ -181,6 +181,18 @@ run_sources AS MATERIALIZED (
 const runInsertState = `(CASE WHEN NOT i.follows_schedule THEN i.state
 		WHEN i.scheduled_at > now() THEN 'scheduled' ELSE 'queued' END)`
 
+// runInsertDeadline is when the run's own run timeout passes, or NULL.
+const runInsertDeadline = `GREATEST(i.scheduled_at, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF(i.run_timeout_secs, 0), s.run_timeout_secs), 0))`
+
+// runInsertChildDeadline is runInsertDeadline for a statement that can hold a spawned child, whose
+// work is part of its parent's: the earlier of its own deadline and the parent's, where a NULL
+// sets no bound.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+const runInsertChildDeadline = `LEAST(` + runInsertDeadline + `,
+		CASE WHEN i.triggered_by = '` + string(domain.TriggerSpawn) + `'
+			THEN (SELECT p.deadline_at FROM runs p WHERE p.id = i.parent_run_id) END)`
+
 // A run that names no queue or execution mode, such as a pipeline step's, takes the job's. The run
 // timeout counts from the time the run is due. An attempt timeout of the run's own is held to its
 // version's, which a canary may have chosen after the caller's was checked; a pipeline's run keeps
@@ -201,7 +213,7 @@ const runInsertValues = `i.id, s.project_id, s.environment_id, s.definition_id, 
 	i.triggered_by, i.created_by, i.batch_id, i.is_rollback, i.idempotency_key, i.scheduled_at,
 	CASE WHEN ` + runInsertState + ` = 'queued' THEN now() END,
 	i.started_at, i.finished_at, GREATEST(i.scheduled_at, now()) + i.expires_in, now() + i.retry_in,
-	GREATEST(i.scheduled_at, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF(i.run_timeout_secs, 0), s.run_timeout_secs), 0)),
+	` + runInsertDeadline + `,
 	CASE WHEN i.triggered_by = '` + string(domain.TriggerPipeline) + `' THEN i.timeout_secs
 		ELSE LEAST(i.timeout_secs, s.timeout_secs) END`
 
@@ -310,15 +322,17 @@ const (
 var runInsertStatements = func() (statements [(runInsertKeyed | runInsertSpawned | runInsertRunning | runInsertLinked) + 1]runInsertStatement) {
 	for guards := range statements {
 		var where string
+		values := runInsertValues
 		if guards&runInsertKeyed != 0 {
 			where += runInsertIdempotencyGuard
 		}
 		if guards&runInsertSpawned != 0 {
 			where += runInsertParentDeadlineGuard
+			values = strings.Replace(values, runInsertDeadline, runInsertChildDeadline, 1)
 		}
 		body := func(one bool) string {
 			return "WITH " + runInsertSources(one) + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " +
-				runInsertValues + "\n\tFROM " + runInsertInput(one) +
+				values + "\n\tFROM " + runInsertInput(one) +
 				"\n\tJOIN run_sources s ON s.ord = i.source AND s.from_bucket <= i.canary_bucket AND i.canary_bucket < s.to_bucket" +
 				"\n\tWHERE true" + where + "\n\tRETURNING " + runInsertMoved + "\n)" + runInsertEffects(guards, one)
 		}

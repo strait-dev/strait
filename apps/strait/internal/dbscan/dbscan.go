@@ -3,6 +3,8 @@ package dbscan
 
 import (
 	"encoding/json"
+	"fmt"
+	"time"
 
 	"strait/internal/domain"
 )
@@ -21,6 +23,17 @@ func ScanRun(scanner Scanner) (*domain.JobRun, error) {
 // the final selected column.
 func ScanRunWithCacheVersion(scanner Scanner) (*domain.JobRun, error) {
 	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.CacheVersion} })
+}
+
+// ScanRunWithClock scans a job run row with the time of the database appended as the final
+// selected column, and takes the clock sample of the run from it.
+func ScanRunWithClock(scanner Scanner) (*domain.JobRun, error) {
+	run, err := scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.Clock.Database} })
+	if err != nil {
+		return nil, err
+	}
+	run.Clock.Process = time.Now()
+	return run, nil
 }
 
 // ScanClaimedRun scans a job run row a claim returned, with the claim
@@ -57,6 +70,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 	var executionMode *string
 	var isRollback bool
 	var replayOfRunID *string
+	var declaredError []byte
 	dest := []any{
 		&run.ID,
 		&run.JobID,
@@ -96,6 +110,8 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		&run.MaxAttempts,
 		&run.DeadlineAt,
 		&run.TimeoutSecsOverride,
+		&run.RetryingSince,
+		&declaredError,
 	}
 	if extra != nil {
 		dest = append(dest, extra(&run)...)
@@ -111,6 +127,11 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 	}
 	if result != nil {
 		run.Result = json.RawMessage(result)
+	}
+	if declaredError != nil {
+		if err := json.Unmarshal(declaredError, &run.DeclaredError); err != nil {
+			return nil, fmt.Errorf("unmarshal declared error: %w", err)
+		}
 	}
 	if metadata != nil {
 		if err := json.Unmarshal(metadata, &run.Metadata); err != nil {

@@ -216,11 +216,9 @@ func TestResolveExecutionPolicy_OverridesFromStep(t *testing.T) {
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{
-		maxAttempts:      3,
-		timeoutSecs:      30,
-		retryBackoff:     domain.RetryBackoffExponential,
-		retryInitialSecs: 1,
-		retryMaxSecs:     3600,
+		maxAttempts: 3,
+		timeoutSecs: 30,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffExponential, InitialDelaySecs: 1, MaxDelaySecs: 3600},
 	}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -228,11 +226,9 @@ func TestResolveExecutionPolicy_OverridesFromStep(t *testing.T) {
 		t, err)
 
 	testutil.AssertEqual(t, got, executionPolicy{
-		maxAttempts:      7,
-		timeoutSecs:      90,
-		retryBackoff:     domain.RetryBackoffFixed,
-		retryInitialSecs: 10,
-		retryMaxSecs:     300,
+		maxAttempts: 7,
+		timeoutSecs: 90,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffFixed, InitialDelaySecs: 10, MaxDelaySecs: 300},
 	}, cmp.AllowUnexported(executionPolicy{}))
 }
 
@@ -311,11 +307,9 @@ func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{
-		maxAttempts:      3,
-		timeoutSecs:      60,
-		retryBackoff:     domain.RetryBackoffExponential,
-		retryInitialSecs: 2,
-		retryMaxSecs:     1800,
+		maxAttempts: 3,
+		timeoutSecs: 60,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffExponential, InitialDelaySecs: 2, MaxDelaySecs: 1800},
 	}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -323,11 +317,9 @@ func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 		t, err)
 
 	testutil.AssertEqual(t, got, executionPolicy{
-		maxAttempts:      5,
-		timeoutSecs:      60,
-		retryBackoff:     domain.RetryBackoffExponential,
-		retryInitialSecs: 2,
-		retryMaxSecs:     1800,
+		maxAttempts: 5,
+		timeoutSecs: 60,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffExponential, InitialDelaySecs: 2, MaxDelaySecs: 1800},
 	}, cmp.AllowUnexported(executionPolicy{}))
 }
 

@@ -4,6 +4,8 @@ package store
 // step run. Callers pass them in a fields map.
 const (
 	fieldAttempt           = "attempt"
+	fieldRetryingSince     = "retrying_since"
+	fieldDeclaredError     = "declared_error"
 	fieldDebugMode         = "debug_mode"
 	fieldDispatchTrace     = "dispatch_trace"
 	fieldError             = "error"

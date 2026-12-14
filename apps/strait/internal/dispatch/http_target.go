@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"time"
@@ -24,6 +26,14 @@ const (
 	HeaderTimestamp = "X-Strait-Timestamp"
 	// HeaderRunToken carries the token the endpoint calls back with.
 	HeaderRunToken = "X-Run-Token"
+
+	// HeaderDeadline carries Options.Deadline in DeadlineFormat.
+	HeaderDeadline = "Strait-Deadline"
+	// DeadlineFormat is RFC 3339 in UTC, to the millisecond.
+	DeadlineFormat = "2006-01-02T15:04:05.000Z"
+
+	// DeclaredErrorContentType marks the body of an error answer as a domain.DeclaredError.
+	DeclaredErrorContentType = "application/vnd.strait.error+json"
 
 	// MaxResponseBytes is the largest answer an HTTP target may send. A longer
 	// one fails the attempt; it is never cut and stored.
@@ -102,6 +112,12 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 	req.Header.Set("X-Job-Id", opts.JobID)
 	req.Header.Set("X-Attempt", strconv.Itoa(opts.Attempt))
 	req.Header.Set(HeaderIdempotencyKey, opts.Key)
+	if opts.Deadline.IsZero() {
+		// No job secret may stand in for a deadline the call does not have.
+		req.Header.Del(HeaderDeadline)
+	} else {
+		req.Header.Set(HeaderDeadline, opts.Deadline.UTC().Format(DeadlineFormat))
+	}
 	req.Header.Set(HeaderRunToken, token)
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 	req.Header.Set(HeaderTimestamp, timestamp)
@@ -119,11 +135,16 @@ func readResponse(resp *http.Response) (Result, error) {
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return result, &TargetRejectedError{
+		rejected := &TargetRejectedError{
 			Status:     resp.StatusCode,
 			Body:       string(body[:min(len(body), MaxErrorBodyBytes)]),
 			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
+			Declared:   readDeclaredError(resp.Header, body),
 		}
+		if rejected.Declared != nil && rejected.Declared.RetryAfterMs > 0 {
+			rejected.RetryAfter = rejected.Declared.RetryAfter()
+		}
+		return result, rejected
 	}
 	if len(body) > MaxResponseBytes {
 		return result, &TargetRejectedError{Status: resp.StatusCode, Reason: ErrResponseTooLarge}
@@ -132,6 +153,21 @@ func readResponse(resp *http.Response) (Result, error) {
 		result.Output = NormalizeResult(body)
 	}
 	return result, nil
+}
+
+// readDeclaredError returns the typed error of an error answer, or nil. A document that cannot be
+// read declares nothing, so the status decides as it does for any other answer.
+func readDeclaredError(header http.Header, body []byte) *domain.DeclaredError {
+	mediaType, _, err := mime.ParseMediaType(header.Get("Content-Type"))
+	if err != nil || mediaType != DeclaredErrorContentType || len(body) > MaxResponseBytes {
+		return nil //nolint:nilerr // an answer of another type declares nothing
+	}
+	declared, err := domain.ParseDeclaredError(body)
+	if err != nil {
+		slog.Warn("endpoint answered with an unreadable declared error", "error", err)
+		return nil
+	}
+	return declared
 }
 
 func newReadError(err error) error {

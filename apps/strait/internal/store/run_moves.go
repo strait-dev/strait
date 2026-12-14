@@ -33,6 +33,8 @@ func (a *sqlArgs) add(value any) string {
 // The heartbeat belongs to the attempt, not to the run, so a status change ignores it.
 var runStatusColumns = map[string]string{
 	fieldAttempt:               fieldAttempt,
+	fieldRetryingSince:         fieldRetryingSince,
+	fieldDeclaredError:         fieldDeclaredError,
 	fieldPayload:               fieldPayload,
 	fieldResult:                fieldResult,
 	fieldError:                 fieldError,
@@ -98,6 +100,11 @@ func runStatusValue(key string, value any) (any, error) {
 		return marshalRunField(key, typed)
 	case domain.ExecutionTrace:
 		return marshalRunField(key, typed)
+	case *domain.DeclaredError:
+		if typed == nil {
+			return nil, nil //nolint:nilnil // A nil value is SQL NULL.
+		}
+		return marshalRunField(key, typed)
 	default:
 		return value, nil
 	}
@@ -139,6 +146,11 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 			return nil, err
 		}
 		sets = append(sets, set)
+	}
+	// The declared error belongs to the error text, so a text that comes without one clears it.
+	_, writesError := fields[fieldError]
+	if _, declares := fields[fieldDeclaredError]; writesError && !declares {
+		sets = append(sets, "declared_error = NULL")
 	}
 	return append(sets, runStateSets(args, to, fields)...), nil
 }
@@ -906,7 +918,8 @@ func (q *Queries) NextRunDelay(ctx context.Context) (time.Duration, bool, error)
 }
 
 // RescheduleRun changes the start time, and optionally the payload, of a run that has not
-// started. It returns ErrRunNotFound when there is no such run.
+// started. It returns ErrRunNotFound when there is no such run. The run timeout moves with the start,
+// and a spawned child never gets past its parent's.
 func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RescheduleRun")
 	defer span.End()
@@ -922,7 +935,9 @@ func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID st
 
 	query := `
 WITH candidates AS (
-	SELECT id, CASE WHEN $2::timestamptz <= now() THEN 'queued' ELSE 'scheduled' END AS target
+	SELECT id, CASE WHEN $2::timestamptz <= now() THEN 'queued' ELSE 'scheduled' END AS target,
+		CASE WHEN triggered_by = '` + string(domain.TriggerSpawn) + `'
+			THEN (SELECT p.deadline_at FROM runs p WHERE p.id = runs.parent_run_id) END AS parent_deadline
 	FROM runs
 	WHERE id = $1::uuid AND state IN ('scheduled', 'queued') AND started_at IS NULL
 	FOR UPDATE
@@ -932,7 +947,8 @@ moved AS (
 		state = c.target,
 		scheduled_at = $2::timestamptz,
 		expires_at = ` + runWindowFrom("GREATEST($2::timestamptz, now())") + `,
-		deadline_at = GREATEST($2::timestamptz, now()) + (r.deadline_at - GREATEST(r.scheduled_at, r.created_at)),
+		deadline_at = CASE WHEN r.deadline_at = c.parent_deadline THEN r.deadline_at
+			ELSE LEAST(GREATEST($2::timestamptz, now()) + (r.deadline_at - GREATEST(r.scheduled_at, r.created_at)), c.parent_deadline) END,
 		payload = COALESCE($3::jsonb, r.payload),
 		ready_generation = r.ready_generation + (c.target = 'queued' AND r.state <> 'queued')::int,
 		queued_at = CASE WHEN c.target = 'queued' AND r.state <> 'queued' THEN now() ELSE r.queued_at END

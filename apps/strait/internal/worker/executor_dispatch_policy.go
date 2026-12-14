@@ -16,16 +16,8 @@ func defaultExecutionPolicy(job *domain.Job) executionPolicy {
 	if rules.MaxDelaySecs == 0 && rules.Backoff != domain.RetryBackoffCustom {
 		rules.MaxDelaySecs = int(time.Hour / time.Second)
 	}
-	return executionPolicy{
-		maxAttempts:      job.MaxAttempts,
-		timeoutSecs:      job.TimeoutSecs,
-		retryBackoff:     rules.Backoff,
-		retryInitialSecs: cmp.Or(rules.InitialDelaySecs, 1),
-		retryMaxSecs:     rules.MaxDelaySecs,
-		retryDelaysSecs:  rules.DelaysSecs,
-		retryJitterPct:   rules.JitterPct,
-		retryOn:          rules.RetryOn,
-	}
+	rules.InitialDelaySecs = cmp.Or(rules.InitialDelaySecs, 1)
+	return executionPolicy{maxAttempts: job.MaxAttempts, timeoutSecs: job.TimeoutSecs, retry: rules}
 }
 
 // attemptTimeout is how long one call may take, in either execution mode.
@@ -95,14 +87,14 @@ func withStepSettings(policy executionPolicy, step *domain.PipelineStep) executi
 	}
 	// A step that sets any delay setting replaces the job's delay shape.
 	if step.RetryBackoff != "" || step.RetryInitialDelaySecs > 0 || step.RetryMaxDelaySecs > 0 {
-		policy.retryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
-		policy.retryDelaysSecs = nil
+		policy.retry.Backoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
+		policy.retry.DelaysSecs = nil
 	}
 	if step.RetryInitialDelaySecs > 0 {
-		policy.retryInitialSecs = step.RetryInitialDelaySecs
+		policy.retry.InitialDelaySecs = step.RetryInitialDelaySecs
 	}
 	if step.RetryMaxDelaySecs > 0 {
-		policy.retryMaxSecs = step.RetryMaxDelaySecs
+		policy.retry.MaxDelaySecs = step.RetryMaxDelaySecs
 	}
 	if step.TimeoutSecsOverride > 0 {
 		policy.timeoutSecs = step.TimeoutSecsOverride

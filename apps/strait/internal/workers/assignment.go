@@ -1,13 +1,16 @@
 package workers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
@@ -29,7 +32,7 @@ const maxAssignmentBytes = protocol.MaxServerMessageBytes - 16
 
 // callOf is what the process that holds the worker's stream needs from the one that claimed the
 // run, whether they are the same or not.
-func callOf(run *domain.JobRun, job *domain.Job, key string, now time.Time) domain.WorkerCall {
+func callOf(ctx context.Context, run *domain.JobRun, job *domain.Job, key string, now time.Time) domain.WorkerCall {
 	return domain.WorkerCall{
 		JobSlug:        job.Slug,
 		Queue:          job.Queue,
@@ -39,7 +42,33 @@ func callOf(run *domain.JobRun, job *domain.Job, key string, now time.Time) doma
 		Deadline:       now.Add(time.Duration(assignmentTimeoutSecs(run, job, now)) * time.Second),
 		TokenExpiresAt: domain.RunTokenExpiry(run, job.TimeoutSecs, now),
 		IdempotencyKey: key,
+		EndsAt:         CallDeadlineFromContext(ctx),
+		Trace:          traceContext(run.Metadata),
 	}
+}
+
+// traceHeaders names the trace context of a run the way an HTTP call does, by the metadata key
+// that holds it.
+var traceHeaders = map[string]string{
+	domain.RunMetadataTraceParent:   "traceparent",
+	domain.RunMetadataTraceState:    "tracestate",
+	domain.RunMetadataSentryTrace:   sentry.SentryTraceHeader,
+	domain.RunMetadataSentryBaggage: sentry.SentryBaggageHeader,
+}
+
+// traceContext is the trace context in the metadata of a run. No other metadata leaves with a
+// call.
+func traceContext(metadata map[string]string) map[string]string {
+	var trace map[string]string
+	for key, header := range traceHeaders {
+		if value := metadata[key]; value != "" {
+			if trace == nil {
+				trace = make(map[string]string, len(traceHeaders))
+			}
+			trace[header] = value
+		}
+	}
+	return trace
 }
 
 // assignmentSigner builds the message that gives a task to a worker. The process that holds the
@@ -63,6 +92,10 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 		IdempotencyKey: call.IdempotencyKey,
 
 		ClaimGeneration: call.Claim,
+		Metadata:        call.Trace,
+	}
+	if !call.EndsAt.IsZero() {
+		a.Deadline = timestamppb.New(call.EndsAt)
 	}
 
 	// The worker's SDK authenticates its calls about the run with this token. A task is never

@@ -68,7 +68,7 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 
 	// Trigger on_failure job/pipeline if configured.
 	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, executionTimedOutError)
+		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, transition.errMsg)
 	}
 }
 

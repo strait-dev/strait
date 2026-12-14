@@ -90,7 +90,7 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 		return nil, nil, err
 	}
 
-	target, opts, err := e.httpCall(job.EndpointURL, job, run, buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint))
+	target, opts, err := e.httpCall(tracedCtx, job.EndpointURL, job, run, buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint))
 	if err != nil {
 		return nil, nil, err
 	}

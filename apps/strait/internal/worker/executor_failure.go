@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -21,7 +22,14 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 		fieldFailureReason: string(reason),
 		fieldMaxAttempts:   policy.maxAttempts,
 	})
-	e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalFailure)
+	declared, _ := errors.AsType[*domain.DeclaredError](err)
+	if isExpectedEnd(declared) {
+		// The target did its work and said how it ended, so the answer counts for its health and
+		// closes its circuit.
+		e.recordSuccessfulDispatchSignals(ctx, job, successfulRunTransition{execDur: runningTime(run, time.Now())})
+	} else {
+		e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalFailure)
+	}
 
 	e.logger.Warn(
 		"run failed",
@@ -64,16 +72,20 @@ func (e *Executor) endFailedRun(
 	errMsg, reason := transition.errMsg, transition.reason
 	fields := transition.fields
 	run.FinishedAt = &now
-	targetStatus := e.deadLetterTarget(ctx, run, fields)
-	eventType := EventDeadLettered
-	if targetStatus != domain.RunStateDeadLetter {
+	targetStatus, eventType := domain.RunStateFailed, EventFailed
+	if !transition.expected {
+		targetStatus, eventType = e.deadLetterTarget(ctx, run, fields), EventDeadLettered
+	}
+	if !transition.expected && targetStatus != domain.RunStateDeadLetter {
 		eventType = EventSystemFailed
 	}
 	e.addExecutionTraceField(fields, targetStatus, execTrace)
 	run.Status = targetStatus
 	run.FailureReason = reason
 
-	e.captureExhaustedFailure(run, errMsg, policy.maxAttempts)
+	if !transition.expected {
+		e.captureExhaustedFailure(run, errMsg, policy.maxAttempts)
+	}
 
 	updateErr := e.completeRunWithWebhook(ctx, run, job, targetStatus, fields)
 	if updateErr != nil {
@@ -95,6 +107,14 @@ func (e *Executor) endFailedRun(
 		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, errMsg)
 	}
 	return true
+}
+
+// runningTime is how long the attempt of the run has run at now, a time of this process.
+func runningTime(run *domain.JobRun, now time.Time) time.Duration {
+	if run.StartedAt == nil {
+		return 0
+	}
+	return max(run.DatabaseTime(now).Sub(*run.StartedAt), 0)
 }
 
 // captureExhaustedFailure reports a failed run with no attempt left, which already

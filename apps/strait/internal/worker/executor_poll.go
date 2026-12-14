@@ -123,6 +123,10 @@ func (e *Executor) claimRuns(ctx context.Context, available int, start time.Time
 func (e *Executor) submitClaimed(ctx context.Context, runs []domain.JobRun, claimedAt time.Time) {
 	for i := range runs {
 		run := runs[i]
+		if run.StartedAt != nil {
+			// The claim stamped the start with the clock of the database.
+			run.Clock = domain.ClockSample{Database: *run.StartedAt, Process: claimedAt}
+		}
 		e.logger.Debug(
 			"dequeued run",
 			"run_id", run.ID,

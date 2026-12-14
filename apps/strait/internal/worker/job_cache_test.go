@@ -659,7 +659,7 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 			t, err)
 		require.Equal(t, 8, got.maxAttempts)
 		require.Equal(t, 42, got.timeoutSecs)
-		require.Equal(t, 4, got.retryInitialSecs)
+		require.Equal(t, 4, got.retry.InitialDelaySecs)
 	}
 	require.EqualValues(t, 2, stepRunCalls.
 		Load())

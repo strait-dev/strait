@@ -44,7 +44,7 @@ func TestHTTPCallRunTokenExpiry(t *testing.T) {
 			job := &domain.Job{ID: "job-1", TimeoutSecs: int(jobTimeout / time.Second)}
 			run.ID, run.JobID, run.Attempt, run.ClaimGeneration = "run-1", job.ID, 1, 1
 
-			target, _, err := executor.httpCall("https://example.com", job, &run, nil)
+			target, _, err := executor.httpCall(context.Background(), "https://example.com", job, &run, nil)
 			require.NoError(t, err)
 
 			metered, ok := target.(meteredTarget)

@@ -2899,6 +2899,29 @@
         ],
         "type": "object"
       },
+      "DeclaredError": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {},
+          "message": {
+            "type": "string"
+          },
+          "retry": {
+            "type": "boolean"
+          },
+          "retry_after_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
       "DeploymentVersion": {
         "additionalProperties": false,
         "properties": {
@@ -4249,6 +4272,9 @@
           "debug_mode": {
             "type": "boolean"
           },
+          "declared_error": {
+            "$ref": "#/components/schemas/DeclaredError"
+          },
           "error": {
             "type": "string"
           },
@@ -4353,6 +4379,10 @@
           "retry_max_delay_secs": {
             "format": "int64",
             "type": "integer"
+          },
+          "retrying_since": {
+            "format": "date-time",
+            "type": "string"
           },
           "run_timeout_secs_override": {
             "format": "int64",
@@ -6350,6 +6380,10 @@
               "null"
             ]
           },
+          "give_up_after_secs": {
+            "format": "int64",
+            "type": "integer"
+          },
           "initial_delay_secs": {
             "format": "int64",
             "type": "integer"
@@ -6370,6 +6404,12 @@
               "array",
               "null"
             ]
+          },
+          "window_cron": {
+            "type": "string"
+          },
+          "window_timezone": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -6680,6 +6720,9 @@
                 "debug_mode": {
                   "type": "boolean"
                 },
+                "declared_error": {
+                  "$ref": "#/components/schemas/DeclaredError"
+                },
                 "error": {
                   "type": "string"
                 },
@@ -6779,6 +6822,10 @@
                 "retry_max_delay_secs": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "retrying_since": {
+                  "format": "date-time",
+                  "type": "string"
                 },
                 "run_timeout_secs_override": {
                   "format": "int64",

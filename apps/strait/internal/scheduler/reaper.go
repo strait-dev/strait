@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -745,7 +746,6 @@ func (r *Reaper) reapOldEventTriggers(ctx context.Context) {
 	})
 }
 
-//nolint:gocognit,maintidx // lease recovery stays whole: the moves and their results are matched by index
 func (r *Reaper) reapStale(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapStale")
 	defer span.End()
@@ -762,24 +762,7 @@ func (r *Reaper) reapStale(ctx context.Context) {
 		return
 	}
 
-	jobs, unread := r.staleRunJobs(ctx, runs)
-	moves := make([]store.RunMove, 0, len(runs))
-	moving := make([]*domain.JobRun, 0, len(runs))
-	var exhausted []*domain.JobRun
-	for i := range runs {
-		run := &runs[i]
-		if unread[run.JobID] {
-			continue
-		}
-		job := jobs[run.JobID]
-		if job == nil || run.Attempt >= run.AttemptBudget(job.MaxAttempts) || !job.RetryRules().Allows(domain.FailureReasonCrash) {
-			exhausted = append(exhausted, run)
-			continue
-		}
-		moves, moving = append(moves, requeueStaleMove(run, job)), append(moving, run)
-	}
-	moves = append(moves, r.crashStaleMoves(ctx, exhausted)...)
-	moving = append(moving, exhausted...)
+	moves, moving := r.judgeStaleRuns(ctx, runs)
 
 	crashpoint.Hit(crashpoint.SchedulerBeforeStaleMoves)
 	results := r.moveRuns(ctx, operation, moves)
@@ -817,11 +800,74 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	r.notifyEndedRuns(store.WithRunClaims(ctx, claims), ended)
 }
 
+// judgeStaleRuns returns the move of every stale run that can be judged in this pass, and parallel to
+// them the runs.
+func (r *Reaper) judgeStaleRuns(ctx context.Context, runs []domain.JobRun) (moves []store.RunMove, moving []*domain.JobRun) {
+	jobs, unread := r.staleRunJobs(ctx, runs)
+	moves = make([]store.RunMove, 0, len(runs))
+	moving = make([]*domain.JobRun, 0, len(runs))
+	var exhausted []*domain.JobRun
+	endings := make(map[string]string)
+	now, clockRead := r.staleRetryClock(ctx, jobs)
+	for i := range runs {
+		run := &runs[i]
+		if unread[run.JobID] {
+			continue
+		}
+		job := jobs[run.JobID]
+		if job == nil {
+			exhausted = append(exhausted, run)
+			continue
+		}
+		rules := job.RetryRules()
+		if !clockRead && rules.ReadsClock() {
+			continue
+		}
+		next := rules.Next(domain.FailedAttempt{
+			Attempt: run.Attempt, MaxAttempts: run.AttemptBudget(job.MaxAttempts), Reason: domain.FailureReasonCrash,
+			Now: now, FirstStartedAt: run.FirstFailureStart(now),
+			Random: mathrand.Float64(), //nolint:gosec // retry jitter needs no cryptographic randomness
+		})
+		if !next.Retry() {
+			if next.Stop == domain.RetryStopTime {
+				endings[run.ID] = rules.TimeUpError(heartbeatLostError)
+			}
+			exhausted = append(exhausted, run)
+			continue
+		}
+		moves, moving = append(moves, requeueStaleMove(run, next.Wait, now)), append(moving, run)
+	}
+	moves = append(moves, r.crashStaleMoves(ctx, exhausted, endings)...)
+	moving = append(moving, exhausted...)
+	return moves, moving
+}
+
 // recordHeartbeatReclaim counts a run taken from a worker whose heartbeat stopped.
 func recordHeartbeatReclaim(ctx context.Context) {
 	if m, err := queue.Metrics(); err == nil {
 		m.HeartbeatReclaims.Add(ctx, 1)
 	}
+}
+
+// heartbeatLostError is the error of a run whose last attempt lost its heartbeat.
+const heartbeatLostError = "heartbeat lost"
+
+// staleRetryClock returns the time the retry decisions of a pass are made at. A policy with a time
+// window or a limit on the time spent needs the clock of the database; when that cannot be read,
+// ok is false and the runs under such a policy wait for the next pass.
+func (r *Reaper) staleRetryClock(ctx context.Context, jobs map[string]*domain.Job) (now time.Time, ok bool) {
+	for _, job := range jobs {
+		if job == nil || !job.RetryRules().ReadsClock() {
+			continue
+		}
+		now, err := r.store.DatabaseTime(ctx)
+		if err != nil {
+			slog.Warn("failed to read the database clock; leaving stale runs whose retry policy needs it for the next pass", "error", err)
+			return time.Now(), false
+		}
+		return now, true
+	}
+	return time.Now(), true
 }
 
 // staleRunJobs loads the jobs of runs. A job that no longer exists has no
@@ -874,20 +920,22 @@ func staleRunMove(run *domain.JobRun, to domain.RunStateName, fields map[string]
 
 // requeueStaleMove requeues the run and sets its retry time in one write, so a
 // crash cannot leave one without the other.
-func requeueStaleMove(run *domain.JobRun, job *domain.Job) store.RunMove {
+func requeueStaleMove(run *domain.JobRun, wait time.Duration, now time.Time) store.RunMove {
 	return staleRunMove(run, domain.RunStateQueued, map[string]any{
 		"attempt":          run.Attempt + 1,
 		"started_at":       nil,
 		runFieldFinishedAt: nil,
-		"next_retry_at":    time.Now().Add(job.RetryRules().Delay(run.Attempt, mathrand.Float64())), //nolint:gosec // retry jitter needs no cryptographic randomness
+		"next_retry_at":    time.Now().Add(wait),
+		"retrying_since":   run.FirstFailureStart(now),
 		runFieldError:      "heartbeat lost; retry scheduled",
 	})
 }
 
 // crashStaleMoves ends the runs that lost their heartbeat on their last
 // attempt. A run the dead-letter cap turns away ends failed, with the overflow
-// stated in its error.
-func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []store.RunMove {
+// stated in its error. errMsgs holds, by run id, the error of a run that ends for another reason than its
+// attempts.
+func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun, errMsgs map[string]string) []store.RunMove {
 	if len(runs) == 0 {
 		return nil
 	}
@@ -906,7 +954,7 @@ func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []s
 	now := time.Now()
 	moves := make([]store.RunMove, len(runs))
 	for i, run := range runs {
-		target, errMsg := domain.RunStateDeadLetter, "heartbeat lost"
+		target, errMsg := domain.RunStateDeadLetter, cmp.Or(errMsgs[run.ID], heartbeatLostError)
 		if i < len(admitted) && !admitted[i] {
 			target, errMsg = deadletter.TurnedAway(errMsg)
 		}

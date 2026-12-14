@@ -41,7 +41,7 @@ func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (
 	run.Payload = payload
 	run.Attempt = opts.Attempt
 
-	task, err := t.Workers.WorkerDispatch(workers.WithIdempotencyKey(ctx, opts.Key), &run, t.Job)
+	task, err := t.Workers.WorkerDispatch(workers.WithCall(ctx, opts.Key, opts.Deadline), &run, t.Job)
 	if err != nil {
 		return Result{}, workerError(err)
 	}
@@ -52,10 +52,19 @@ func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (
 
 	result := Result{WorkerTask: task}
 	if !task.Succeeded() {
-		return result, &TargetRejectedError{Message: task.FailureMessage()}
+		return result, TaskFailure(*task)
 	}
 	result.Output = task.Output
 	return result, nil
+}
+
+// TaskFailure is the error of a task that did not succeed.
+func TaskFailure(task workertask.Result) *TargetRejectedError {
+	rejected := &TargetRejectedError{Message: task.FailureMessage(), Declared: task.DeclaredError()}
+	if rejected.Declared != nil {
+		rejected.RetryAfter = rejected.Declared.RetryAfter()
+	}
+	return rejected
 }
 
 func workerError(err error) error {

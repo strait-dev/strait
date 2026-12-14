@@ -138,10 +138,8 @@ func TestTimeoutRunTransition_Retry(t *testing.T) {
 		RetryPriorityBoost: 2,
 	}
 	policy := executionPolicy{
-		maxAttempts:      3,
-		retryBackoff:     domain.RetryBackoffFixed,
-		retryInitialSecs: 1,
-		retryMaxSecs:     30,
+		maxAttempts: 3,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffFixed, InitialDelaySecs: 1, MaxDelaySecs: 30},
 	}
 
 	before := time.Now()
@@ -230,10 +228,8 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 		PoisonPillThreshold: &threshold,
 	}
 	policy := executionPolicy{
-		maxAttempts:      3,
-		retryBackoff:     domain.RetryBackoffFixed,
-		retryInitialSecs: 1,
-		retryMaxSecs:     30,
+		maxAttempts: 3,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffFixed, InitialDelaySecs: 1, MaxDelaySecs: 30},
 	}
 
 	before := time.Now()

@@ -618,17 +618,20 @@ func TestRecoverStaleWorkerTasksSpendsTheRunsAttemptBudget(t *testing.T) {
 
 	for name, tc := range map[string]struct {
 		jobAttempts, runAttempts int
+		retryPolicy              *domain.RetryPolicy
 		want                     domain.RunStateName
 	}{
 		"the run allows more than its job":  {jobAttempts: 1, runAttempts: 3, want: domain.RunStateQueued},
 		"the run allows fewer than its job": {jobAttempts: 3, runAttempts: 1, want: domain.RunStateRunning},
+		"RUNS-106 a window is the reaper's": {jobAttempts: 3, runAttempts: 3, retryPolicy: &domain.RetryPolicy{WindowCron: "* 2 * * *"}, want: domain.RunStateRunning},
+		"RUNS-107 a limit is the reaper's":  {jobAttempts: 3, runAttempts: 3, retryPolicy: &domain.RetryPolicy{GiveUpAfterSecs: 60}, want: domain.RunStateRunning},
 	} {
 		t.Run(name, func(t *testing.T) {
 			projectID := testutil.ID("proj-" + name)
 			workerID := "worker-" + name
 			require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-budget", Name: name}))
 			job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
-			_, err := env.DB.Pool.Exec(ctx, `UPDATE jobs SET max_attempts = $2 WHERE id = $1`, job.ID, tc.jobAttempts)
+			_, err := env.DB.Pool.Exec(ctx, `UPDATE jobs SET max_attempts = $2, retry_policy = $3 WHERE id = $1`, job.ID, tc.jobAttempts, tc.retryPolicy)
 			require.NoError(t, err)
 			require.NoError(t, q.RegisterWorker(ctx, &domain.Worker{
 				ID: workerID, ProjectID: projectID, QueueName: "default", Hostname: "host", Version: "1.0",
@@ -652,6 +655,7 @@ func TestRecoverStaleWorkerTasksSpendsTheRunsAttemptBudget(t *testing.T) {
 			got, err := q.GetRun(ctx, run.ID)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got.Status)
+			assert.Equal(t, tc.want == domain.RunStateQueued, got.RetryingSince != nil, "RUNS-107 a requeued run knows when its retries began")
 		})
 	}
 }

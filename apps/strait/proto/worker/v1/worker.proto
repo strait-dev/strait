@@ -137,6 +137,7 @@ message InFlightTask {
   ValueRef output_ref = 8;
   int64 claim_generation = 9;
   int64 duration_ms = 10;
+  DeclaredError declared_error = 11;
 }
 
 // TaskAssignment is one call. Most calls are attempts of a plain job, so every field that only some
@@ -168,6 +169,9 @@ message TaskAssignment {
   repeated SavedResult saved_results = 16;
   // Set in place of payload_json when the payload is too large to be sent inline.
   ValueRef payload_ref = 17;
+  // When the attempt ends, or the run when that is sooner. It is the Strait-Deadline of an HTTP call.
+  // timeout_ms is the same span counted from the moment the gateway sent the assignment.
+  google.protobuf.Timestamp deadline = 18;
 }
 
 // RunKind is what the worker runs for a call.
@@ -217,6 +221,21 @@ message TaskResult {
   ValueRef output_ref = 9;
   // The claim_generation of the assignment.
   int64 claim_generation = 10;
+  // The typed error a failed result failed with. It decides over failure_reason.
+  DeclaredError declared_error = 11;
+}
+
+// An error the handler gave a type and said whether to retry.
+message DeclaredError {
+  // Letters, digits and _ . : -, starting with a letter, at most 128 of them.
+  string type = 1;
+  string message = 2;
+  // False ends the run as failed at once. Unset means true: the run follows its retry policy.
+  optional bool retry = 3;
+  // The shortest time before the next attempt.
+  int64 retry_after_ms = 4;
+  // Any JSON value.
+  bytes data_json = 5;
 }
 
 // FailureReason is a reason a worker may give. The other reasons a run can fail for are decided by

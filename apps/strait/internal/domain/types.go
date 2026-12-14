@@ -447,26 +447,31 @@ type JobRun struct {
 	Tags      map[string]string `json:"tags,omitempty"`
 	// Status is omitted only by a value built without one, which no read from
 	// the database does; the empty state cannot be encoded.
-	Status            RunStateName      `json:"status,omitempty" required:"true" enum:"scheduled,queued,running,waiting,paused,completed,failed,timed_out,expired,canceled,dead_letter"`
-	Attempt           int               `json:"attempt"`
-	Payload           json.RawMessage   `json:"payload,omitempty"`
-	Result            json.RawMessage   `json:"result,omitempty"`
-	Metadata          map[string]string `json:"metadata,omitempty"`
-	Error             string            `json:"error,omitempty"`
-	FailureReason     FailureReason     `json:"failure_reason,omitempty" enum:"job_error,system_error,crash,non_retryable,unreachable,code_changed"`
-	TriggeredBy       string            `json:"triggered_by"`
-	ScheduledAt       *time.Time        `json:"scheduled_at,omitempty"`
-	StartedAt         *time.Time        `json:"started_at,omitempty"`
-	FinishedAt        *time.Time        `json:"finished_at,omitempty"`
-	HeartbeatAt       *time.Time        `json:"heartbeat_at,omitempty"`
-	NextRetryAt       *time.Time        `json:"next_retry_at,omitempty"`
-	ExpiresAt         *time.Time        `json:"expires_at,omitempty"`
-	ParentRunID       string            `json:"parent_run_id,omitempty"`
-	Priority          int               `json:"priority"`
-	IdempotencyKey    string            `json:"idempotency_key,omitempty"`
-	JobVersion        int               `json:"job_version"`
-	JobVersionID      string            `json:"job_version_id,omitempty"`
-	PipelineStepRunID string            `json:"pipeline_step_run_id,omitempty"`
+	Status        RunStateName      `json:"status,omitempty" required:"true" enum:"scheduled,queued,running,waiting,paused,completed,failed,timed_out,expired,canceled,dead_letter"`
+	Attempt       int               `json:"attempt"`
+	Payload       json.RawMessage   `json:"payload,omitempty"`
+	Result        json.RawMessage   `json:"result,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
+	Error         string            `json:"error,omitempty"`
+	FailureReason FailureReason     `json:"failure_reason,omitempty" enum:"job_error,system_error,crash,non_retryable,unreachable,code_changed"`
+	TriggeredBy   string            `json:"triggered_by"`
+	ScheduledAt   *time.Time        `json:"scheduled_at,omitempty"`
+	StartedAt     *time.Time        `json:"started_at,omitempty"`
+	FinishedAt    *time.Time        `json:"finished_at,omitempty"`
+	HeartbeatAt   *time.Time        `json:"heartbeat_at,omitempty"`
+	NextRetryAt   *time.Time        `json:"next_retry_at,omitempty"`
+	// RetryingSince is when the first attempt that failed started. Nil until a retry.
+	RetryingSince *time.Time `json:"retrying_since,omitempty"`
+	// DeclaredError is the typed error the customer's code ended the last attempt with, if it
+	// declared one.
+	DeclaredError     *DeclaredError `json:"declared_error,omitempty"`
+	ExpiresAt         *time.Time     `json:"expires_at,omitempty"`
+	ParentRunID       string         `json:"parent_run_id,omitempty"`
+	Priority          int            `json:"priority"`
+	IdempotencyKey    string         `json:"idempotency_key,omitempty"`
+	JobVersion        int            `json:"job_version"`
+	JobVersionID      string         `json:"job_version_id,omitempty"`
+	PipelineStepRunID string         `json:"pipeline_step_run_id,omitempty"`
 	// MaxAttempts is the attempt budget stored on the run when it was created.
 	MaxAttempts int `json:"max_attempts,omitempty"`
 	// MaxAttemptsOverride sets MaxAttempts on a new run in place of the job's value.
@@ -514,6 +519,46 @@ type JobRun struct {
 	// database's clock: since it was queued, became due or got room at its limit, whichever was
 	// last. Zero for a run that was not read by a claim.
 	QueueWait time.Duration `json:"-"`
+	// Clock is one moment on both clocks, taken when the run was read. It is zero for a run whose
+	// reader took none.
+	Clock ClockSample `json:"-"`
+}
+
+// ClockSample is one moment on the clock of the database and on the clock of this process, which
+// may be apart.
+type ClockSample struct {
+	Database, Process time.Time
+}
+
+// DatabaseTime turns at, a time on the clock of this process, into one on the clock of the
+// database. A run without a clock sample gets at back.
+func (r *JobRun) DatabaseTime(at time.Time) time.Time {
+	if r == nil || r.Clock.Process.IsZero() {
+		return at
+	}
+	return r.Clock.Database.Add(at.Sub(r.Clock.Process))
+}
+
+// FirstFailureStart is when the first attempt of the run that failed started, for a run whose
+// current attempt failed at now. Both are on the clock of the database.
+func (r *JobRun) FirstFailureStart(now time.Time) time.Time {
+	switch {
+	case r.RetryingSince != nil:
+		return *r.RetryingSince
+	case r.StartedAt != nil:
+		return *r.StartedAt
+	default:
+		return now
+	}
+}
+
+// TimeLeft is how long after now, a time of this process, the run timeout passes. It is false
+// for a run without one.
+func (r *JobRun) TimeLeft(now time.Time) (time.Duration, bool) {
+	if r == nil || r.DeadlineAt == nil {
+		return 0, false
+	}
+	return r.DeadlineAt.Sub(r.DatabaseTime(now)), true
 }
 
 // AttemptBudget is the number of attempts the run may make. Every stored run carries its own, so
@@ -525,19 +570,19 @@ func (r *JobRun) AttemptBudget(jobMaxAttempts int) int {
 	return max(jobMaxAttempts, 1)
 }
 
-// PastDeadline reports whether the run timeout has passed at now.
+// PastDeadline reports whether the run timeout has passed at now, a time of this process.
 func (r *JobRun) PastDeadline(now time.Time) bool {
-	return r != nil && r.DeadlineAt != nil && !now.Before(*r.DeadlineAt)
+	left, bounded := r.TimeLeft(now)
+	return bounded && left <= 0
 }
 
-// AttemptDeadline is when an attempt that starts at now and may take timeout is cut off. The
-// run timeout ends it sooner.
+// AttemptDeadline is when an attempt that starts at now and may take timeout is cut off, on the
+// clock of this process, as now is. The run timeout ends it sooner.
 func (r *JobRun) AttemptDeadline(now time.Time, timeout time.Duration) time.Time {
-	deadline := now.Add(timeout)
-	if r.DeadlineAt != nil && r.DeadlineAt.Before(deadline) {
-		return *r.DeadlineAt
+	if left, bounded := r.TimeLeft(now); bounded && left < timeout {
+		return now.Add(left)
 	}
-	return deadline
+	return now.Add(timeout)
 }
 
 type BatchOperation struct {
@@ -1711,6 +1756,11 @@ type WorkerCall struct {
 	// TokenExpiresAt is when the run token ends.
 	TokenExpiresAt time.Time `json:"token_expires_at"`
 	IdempotencyKey string    `json:"idempotency_key"`
+	// EndsAt is the deadline the worker is told, on the clock of the database that also holds the
+	// run timeout. Deadline is the same moment on the clock of the engine.
+	EndsAt time.Time `json:"ends_at,omitzero"`
+	// Trace is the trace context of the run, by header name.
+	Trace map[string]string `json:"trace,omitempty"`
 }
 
 // WorkerTaskResult is the durable TaskResult payload accepted from the worker

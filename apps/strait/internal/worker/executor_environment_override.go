@@ -29,7 +29,9 @@ func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *do
 		e.logger.Warn("failed to resolve environment variables", "run_id", run.ID, "environment_id", job.EnvironmentID, "error", err)
 		return nil
 	}
-	override, _, err := e.store.LookupResolvedEnvironmentVariable(ctx, scope, job.EnvironmentID, endpointOverrideVariable)
+	readCtx, cancel := runContext(ctx, run)
+	defer cancel()
+	override, _, err := e.store.LookupResolvedEnvironmentVariable(readCtx, scope, job.EnvironmentID, endpointOverrideVariable)
 	if errors.Is(err, store.ErrValueNotOpened) {
 		return newSetupError(false, "resolve environment %s variables: %w", job.EnvironmentID, err)
 	}

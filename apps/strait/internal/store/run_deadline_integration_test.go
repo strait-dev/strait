@@ -237,6 +237,66 @@ func TestRunsPastTheirRunTimeout(t *testing.T) {
 	})
 }
 
+func TestChildRunDeadline(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-child-deadline"))
+
+	newRun := func(t *testing.T, timeoutSecs int, parentID string, trigger string) *domain.JobRun {
+		t.Helper()
+		run := baseRun(job, newID())
+		run.RunTimeoutSecsOverride = timeoutSecs
+		if parentID != "" {
+			run.ParentRunID = parentID
+			run.TriggeredBy = trigger
+		}
+		require.NoError(t, q.CreateRun(ctx, run))
+		got, err := q.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		return got
+	}
+	scope, err := store.NewProjectScope(job.ProjectID)
+	require.NoError(t, err)
+	parent := newRun(t, 600, "", "")
+	require.NotNil(t, parent.DeadlineAt)
+
+	t.Run("RUNS-230 a child with a later deadline gets its parent's", func(t *testing.T) {
+		child := newRun(t, 3600, parent.ID, domain.TriggerSpawn)
+		require.NotNil(t, child.DeadlineAt)
+		assert.True(t, child.DeadlineAt.Equal(*parent.DeadlineAt))
+	})
+	t.Run("RUNS-230 a child without a run timeout gets its parent's deadline", func(t *testing.T) {
+		child := newRun(t, 0, parent.ID, domain.TriggerSpawn)
+		require.NotNil(t, child.DeadlineAt)
+		assert.True(t, child.DeadlineAt.Equal(*parent.DeadlineAt))
+	})
+	t.Run("RUNS-231 a child keeps its own earlier deadline", func(t *testing.T) {
+		child := newRun(t, 60, parent.ID, domain.TriggerSpawn)
+		require.NotNil(t, child.DeadlineAt)
+		assert.True(t, child.DeadlineAt.Before(*parent.DeadlineAt))
+	})
+	t.Run("a child of a parent without a deadline keeps its own", func(t *testing.T) {
+		free := newRun(t, 0, "", "")
+		require.Nil(t, free.DeadlineAt)
+		assert.NotNil(t, newRun(t, 60, free.ID, domain.TriggerSpawn).DeadlineAt)
+		assert.Nil(t, newRun(t, 0, free.ID, domain.TriggerSpawn).DeadlineAt)
+	})
+	t.Run("a run chained on the outcome of another is not part of its work", func(t *testing.T) {
+		assert.Nil(t, newRun(t, 0, parent.ID, domain.TriggerJobCompletion).DeadlineAt)
+	})
+	t.Run("RUNS-230 a child that is rescheduled does not get past its parent's deadline", func(t *testing.T) {
+		for name, timeoutSecs := range map[string]int{"inherited": 0, "its own": 500} {
+			child := newRun(t, timeoutSecs, parent.ID, domain.TriggerSpawn)
+			require.NoError(t, q.RescheduleRun(ctx, scope, child.ID, parent.DeadlineAt.Add(-time.Minute), nil), name)
+			got, err := q.GetRun(ctx, child.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got.DeadlineAt, name)
+			assert.True(t, got.DeadlineAt.Equal(*parent.DeadlineAt), name)
+		}
+	})
+}
+
 func TestRecordLateRunResult(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

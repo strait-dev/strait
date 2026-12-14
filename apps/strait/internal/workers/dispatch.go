@@ -345,7 +345,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	}
 
 	// The row says which claim of the run the worker answers, for whoever applies a late answer.
-	call := callOf(run, job, key, time.Now())
+	call := callOf(ctx, run, job, key, time.Now())
 	// Insert worker_tasks record so the reaper can pick it up if the
 	// worker disconnects without reporting a result.
 	attempt := run.Attempt

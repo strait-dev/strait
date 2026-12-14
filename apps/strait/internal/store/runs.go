@@ -136,8 +136,8 @@ func (q *Queries) GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRun")
 	defer span.End()
 
-	query := `SELECT ` + runSelectColumns() + ` FROM runs r WHERE r.id = $1`
-	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, query, id))
+	query := `SELECT ` + runSelectColumns() + `, now() FROM runs r WHERE r.id = $1`
+	run, err := dbscan.ScanRunWithClock(q.db.QueryRow(ctx, query, id))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrRunNotFound

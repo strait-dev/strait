@@ -81,10 +81,15 @@ type TargetRejectedError struct {
 	RetryAfter time.Duration
 	// Reason refines the status; ErrResponseTooLarge or nil.
 	Reason error
+	// Declared is the typed error the customer's code answered with, or nil. It decides over the
+	// status.
+	Declared *domain.DeclaredError
 }
 
 func (e *TargetRejectedError) Error() string {
 	switch {
+	case e.Declared != nil:
+		return e.Declared.Error()
 	case e.Reason != nil:
 		return fmt.Sprintf("endpoint returned %d: %s", e.Status, e.Reason.Error())
 	case e.Status != 0:
@@ -97,6 +102,9 @@ func (e *TargetRejectedError) Error() string {
 // Unwrap exposes the reason and, for HTTP, the equivalent domain.EndpointError.
 func (e *TargetRejectedError) Unwrap() []error {
 	var causes []error
+	if e.Declared != nil {
+		causes = append(causes, e.Declared)
+	}
 	if e.Reason != nil {
 		causes = append(causes, e.Reason)
 	}
@@ -106,10 +114,14 @@ func (e *TargetRejectedError) Unwrap() []error {
 	return causes
 }
 
-// Retryable reports whether another attempt can change the answer. A redirect
+// Retryable reports whether another attempt can change the answer. A declared error says so
+// itself. A redirect
 // is never followed and an oversize answer repeats itself, so neither is
 // retried; among client errors only 408, 425 and 429 ask to be tried again.
 func (e *TargetRejectedError) Retryable() bool {
+	if e.Declared != nil {
+		return e.Declared.Retries()
+	}
 	if e.Reason != nil {
 		return false
 	}

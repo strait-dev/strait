@@ -72,7 +72,7 @@ func TestRunsRetryRows(t *testing.T) {
 		job := testJob("http://localhost", 3, 30)
 		policy := executionPolicy{
 			maxAttempts: 3, timeoutSecs: 30,
-			retryBackoff: domain.RetryBackoffExponential, retryInitialSecs: 5, retryMaxSecs: 3600,
+			retry: domain.RetryPolicy{Backoff: domain.RetryBackoffExponential, InitialDelaySecs: 5, MaxDelaySecs: 3600},
 		}
 		before := time.Now()
 		exec.handleFailure(context.Background(), run, job, policy,
