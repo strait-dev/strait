@@ -18,7 +18,9 @@ each process, an optional shared L2 in Redis, and a bus that tells other nodes w
 - `Registry`: maps a bus namespace to a `NamespaceHandler`. `Handle` applies one message;
   `FlushLocal` flushes every handler.
 - `Bus`: `PublishInvalidate`, `PublishUpdate`, `PublishInvalidations` (many entries in one round
-  trip, in their order), and `Run`, which blocks until its context ends.
+  trip, in their order), and `Run`, which blocks until its context ends. Publish returns the
+  publisher's error after recording the fail-open metric, so callers can log it or keep a barrier
+  check from reporting success.
 - `ProjectEntries`: removes a whole project's entries of one namespace from Redis and keeps older ones
   out (`ClearProject`), and indexes the entries by project (`Index`, `Unindex`).
 - `LoadOnce`: one load for the callers that ask for a key while it runs, for caches outside a `Tier`.

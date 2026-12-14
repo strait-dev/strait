@@ -560,7 +560,7 @@ func (r *Relay) settle(ctx context.Context, events []*batchEvent, started time.T
 			err = apart(e)
 		case e.fansOut():
 			// The event's rows went in with everyone's, so its span covers that.
-			endFannedOutDelivery(ctx, e, started)
+			endFannedOutDelivery(ctx, e, err, started)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -577,12 +577,12 @@ func (r *Relay) settle(ctx context.Context, events []*batchEvent, started time.T
 
 // endFannedOutDelivery closes the span of an event whose rows went in with the
 // batch, recording the batch's error when that event failed.
-func endFannedOutDelivery(ctx context.Context, e *batchEvent, started time.Time) {
+func endFannedOutDelivery(ctx context.Context, e *batchEvent, err error, started time.Time) {
 	_, span := otel.Tracer("strait").Start(publisherTrace(ctx, e.event), deliverSpanName,
 		trace.WithSpanKind(trace.SpanKindConsumer), trace.WithTimestamp(started))
-	if e.err != nil {
-		span.RecordError(e.err)
-		span.SetStatus(codes.Error, e.err.Error())
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 	}
 	span.End()
 }

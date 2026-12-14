@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
 	"strait/internal/pubsub"
 )
 
@@ -398,6 +399,35 @@ func TestBus_SubscribeFailureFailsOpen(t *testing.T) {
 
 	require.NoError(t, bus.Run(ctx, NewRegistry(RegistryConfig{Origin: "node-a"})))
 	require.Error(t, ctx.Err(), "Run returned while the node was still up")
+}
+
+type failingBusPublisher struct {
+	err error
+}
+
+func (f failingBusPublisher) Publish(context.Context, string, []byte) error { return f.err }
+
+func (f failingBusPublisher) PublishBatch(context.Context, []pubsub.PubSubMessage) error {
+	return f.err
+}
+
+func (f failingBusPublisher) Subscribe(context.Context, string) (*pubsub.Subscription, error) {
+	return nil, f.err
+}
+
+func (f failingBusPublisher) Close() error { return nil }
+
+func TestBus_PublishPropagatesPublisherFailure(t *testing.T) {
+	t.Parallel()
+
+	errDown := errors.New("redis publisher down")
+	bus := NewBus(failingBusPublisher{err: errDown}, BusConfig{Origin: "node-a"})
+
+	require.ErrorIs(t, bus.PublishInvalidate(t.Context(), "jobs", "job-1", 2), errDown)
+	require.ErrorIs(t, bus.PublishUpdate(t.Context(), "jobs", "job-1", 2, json.RawMessage(`{}`)), errDown)
+	require.ErrorIs(t, bus.PublishInvalidations(t.Context(), []domain.CacheInvalidation{
+		{Namespace: "jobs", Key: "job-1", Version: 2},
+	}), errDown)
 }
 
 func TestBus_ClosedSubscriptionStopsWithoutPanic(t *testing.T) {
