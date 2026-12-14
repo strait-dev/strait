@@ -31,10 +31,11 @@ type Executor struct {
 	httpClient  *http.Client
 	// endpointGuard is the deployment's outbound guard, for the URLs the executor
 	// chooses itself.
-	endpointGuard  httputil.Guard
-	pollInterval   time.Duration
-	wakePollGap    time.Duration
-	wakePollGapMax time.Duration
+	endpointGuard      httputil.Guard
+	endpointRequireTLS bool
+	pollInterval       time.Duration
+	wakePollGap        time.Duration
+	wakePollGapMax     time.Duration
 	// lastClaimed is how many runs the last poll claimed.
 	lastClaimed                  atomic.Int64
 	heartbeat                    *HeartbeatSender

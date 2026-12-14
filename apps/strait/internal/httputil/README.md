@@ -34,6 +34,9 @@ it; nothing outbound to a customer address bypasses it.
   goes and a stored override cannot skip the API port policy.
 - `Guard.ValidateHTTPS(ctx, raw)`: `Validate` for a URL that must be https and use a public port unless
   the operator allowlist admits the destination itself (the rotation webhook of an API key).
+- `Guard.WithRequireTLS(true)` adds the https requirement to `Validate`, `ValidateViaList`,
+  `ValidateWritten` and `ValidateWrittenWithPortList`; `URLIsHTTPS` checks the scheme and host without a
+  lookup, for senders that recheck a stored destination.
 - `CheckPublicPort(port)`: the ports a URL a project chose may name on a public destination.
 - `ParsePrivateAllowlist(entries)` and `PrivateAllowlist`: the operator list of private destinations, for
   log drains only (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`). The list takes host names, IPs, and CIDRs.

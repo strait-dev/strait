@@ -455,6 +455,7 @@ func newEventNotifier(p *process) *webhook.DeliveryWorker {
 		webhook.WithHostConcurrency(cfg.WebhookHostConcurrency),
 		webhook.WithChExporter(p.analytics),
 		webhook.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
+		webhook.WithRequireTLS(cfg.WebhookRequireTLS),
 		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),
 		webhook.WithBatchByURL(cfg.WebhookBatchEnabled),
 		webhook.WithMaxBatchSize(cfg.WebhookMaxBatchSize),
@@ -515,7 +516,7 @@ func forwardWakes(ctx context.Context, wakes <-chan struct{}, wakeWorker func())
 }
 
 func startNotificationWorker(g *serviceGroup, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
-	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints)
+	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.WebhookRequireTLS)
 	httpClient := &http.Client{
 		Timeout:   15 * time.Second,
 		Transport: httputil.NewExternalTransport(guard),
@@ -1509,6 +1510,7 @@ func buildExecutorConfig(
 		ExecutionTraceMode:      cfg.ExecutionTraceMode,
 		AdaptiveTimeoutEnabled:  cfg.AdaptiveTimeoutEnabled,
 		AllowPrivateEndpoints:   cfg.AllowPrivateEndpoints,
+		EndpointRequireTLS:      cfg.EndpointRequireTLS,
 		WebhookMaxAttempts:      cfg.WebhookMaxAttempts,
 		JobCacheTTL:             cfg.JobCacheTTL,
 		VersionCacheTTL:         cfg.VersionCacheTTL,

@@ -51,3 +51,13 @@ func TestValidateWrittenWithPortList(t *testing.T) {
 	require.Error(t, Strict().ValidateWrittenWithPortList("https://example.com:22/jobs"))
 	require.NoError(t, AllowPrivate(true).ValidateWrittenWithPortList("http://localhost:22/jobs"))
 }
+
+func TestGuardWithRequireTLSRefusesPlaintextDestinations(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, Strict().WithRequireTLS(true).ValidateWritten("https://example.com/jobs"))
+	require.Error(t, Strict().WithRequireTLS(true).ValidateWritten("http://93.184.216.34/jobs"))
+	require.NoError(t, Strict().ValidateWritten("http://93.184.216.34/jobs"))
+	require.True(t, URLIsHTTPS("https://example.com/hook"))
+	require.False(t, URLIsHTTPS("http://example.com/hook"))
+	require.False(t, URLIsHTTPS("https:///missing-host"))
+}

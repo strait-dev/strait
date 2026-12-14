@@ -120,8 +120,26 @@ func SetLookupHostForTest(fn func(string) ([]string, error)) func() {
 // a customer-chosen URL gets. No Guard reaches a metadata or link-local address
 // (metadataNets) or a metadata name. A Guard is a small value; copy it freely.
 type Guard struct {
-	allow *PrivateAllowlist
+	allow      *PrivateAllowlist
+	requireTLS bool
 }
+
+// WithRequireTLS makes the guard refuse plaintext http URLs as well as its
+// private-destination rules. It applies wherever Validate or ValidateWritten
+// is called, including send-time checks on stored destinations.
+func (g Guard) WithRequireTLS(require bool) Guard {
+	g.requireTLS = require
+	return g
+}
+
+// URLIsHTTPS reports whether rawURL is a syntactically valid https URL with a
+// host. It performs no DNS lookup or destination policy check.
+func URLIsHTTPS(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	return err == nil && u.Scheme == schemeHTTPS && u.Host != ""
+}
+
+const schemeHTTPS = "https"
 
 // Strict is the Guard that reaches no private destination.
 func Strict() Guard { return Guard{} }
@@ -564,7 +582,7 @@ func (g Guard) Validate(ctx context.Context, rawURL string) error {
 // these. One public answer is enough for the rules to apply, since it may be the
 // one dialed.
 func (g Guard) ValidateViaList(ctx context.Context, rawURL string) (viaList bool, err error) {
-	return validateExternalURL(ctx, rawURL, g.allow)
+	return validateExternalURL(ctx, rawURL, g.allow, g.requireTLS)
 }
 
 // ValidateWritten is Validate for a caller that dials through
@@ -573,7 +591,7 @@ func (g Guard) ValidateViaList(ctx context.Context, rawURL string) (viaList bool
 // the addresses a name answers with, so a name server that fails or is slow does
 // not change what the caller decides.
 func (g Guard) ValidateWritten(rawURL string) error {
-	_, _, err := judgeWritten(rawURL, g.allow)
+	_, _, err := judgeWritten(rawURL, g.allow, g.requireTLS)
 	return err
 }
 
@@ -582,7 +600,7 @@ func (g Guard) ValidateWritten(rawURL string) error {
 // deployment that allows private destinations keeps any port, matching
 // validateWithPortList.
 func (g Guard) ValidateWrittenWithPortList(rawURL string) error {
-	_, literal, err := judgeWritten(rawURL, g.allow)
+	_, literal, err := judgeWritten(rawURL, g.allow, g.requireTLS)
 	if err != nil {
 		return err
 	}
@@ -600,7 +618,7 @@ func (g Guard) ValidateWrittenWithPortList(rawURL string) error {
 // host, and the address when the host is an IP literal.
 //
 //nolint:cyclop,gocyclo // address guard: every refusal stays on one ordered path, restructuring it is a security review
-func judgeWritten(rawURL string, allow *PrivateAllowlist) (host string, literal net.IP, err error) {
+func judgeWritten(rawURL string, allow *PrivateAllowlist, requireTLS bool) (host string, literal net.IP, err error) {
 	if rawURL == "" {
 		return "", nil, errors.New("URL must not be empty")
 	}
@@ -610,8 +628,11 @@ func judgeWritten(rawURL string, allow *PrivateAllowlist) (host string, literal 
 		return "", nil, fmt.Errorf("invalid URL: %w", err)
 	}
 
-	if u.Scheme != "http" && u.Scheme != "https" {
+	if u.Scheme != "http" && u.Scheme != schemeHTTPS {
 		return "", nil, fmt.Errorf("URL scheme must be http or https, got %q", u.Scheme)
+	}
+	if requireTLS && u.Scheme != schemeHTTPS {
+		return "", nil, errors.New("URL must use https")
 	}
 
 	if u.Host == "" {
@@ -647,8 +668,8 @@ func judgeWritten(rawURL string, allow *PrivateAllowlist) (host string, literal 
 	return host, literal, nil
 }
 
-func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllowlist) (viaList bool, err error) {
-	host, literal, err := judgeWritten(rawURL, allow)
+func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllowlist, requireTLS bool) (viaList bool, err error) {
+	host, literal, err := judgeWritten(rawURL, allow, requireTLS)
 	if err != nil {
 		return false, err
 	}
@@ -695,7 +716,7 @@ func (g Guard) ValidateHTTPS(ctx context.Context, rawURL string) error {
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
-	if u.Scheme != "https" {
+	if u.Scheme != schemeHTTPS {
 		return errors.New("URL must use https")
 	}
 	viaList, err := g.ValidateViaList(ctx, rawURL)

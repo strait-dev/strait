@@ -144,3 +144,15 @@ func TestWorkflowStepRunTokenExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPCallRefusesPlaintextWhenEndpointRequireTLS(t *testing.T) {
+	t.Parallel()
+	job := testJob("http://example.com/hook", 1, 30)
+	run := testRun(1)
+	executor := &Executor{jwtSigningKey: testRunTokenKey, endpointRequireTLS: true}
+
+	_, _, err := executor.httpCall(job.EndpointURL, job, run, nil)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ENDPOINT_REQUIRE_TLS")
+}

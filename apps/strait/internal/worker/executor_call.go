@@ -8,6 +8,7 @@ import (
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 // runCallOptions returns what every call for run carries. The idempotency key
@@ -40,6 +41,9 @@ func (e *Executor) httpCall(
 		return nil, dispatch.Options{}, err
 	}
 	opts.ResultSchema = job.ResultSchema
+	if e.endpointRequireTLS && !httputil.URLIsHTTPS(endpointURL) {
+		return nil, dispatch.Options{}, newSetupError(true, "endpoint URL must use https when ENDPOINT_REQUIRE_TLS is enabled")
+	}
 
 	signingSecret, err := e.endpointSigningSecret(job)
 	if err != nil {

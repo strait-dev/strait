@@ -41,6 +41,7 @@ type ExecutorConfig struct {
 	ExecutorHTTPTimeout        time.Duration
 	ExecutorIdleConnTimeout    time.Duration
 	AllowPrivateEndpoints      bool
+	EndpointRequireTLS         bool
 	AdaptiveTimeoutEnabled     bool
 	WebhookMaxAttempts         int
 	TerminalRetryTimeout       time.Duration
@@ -180,7 +181,8 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		store:                    cfg.Store,
 		calls:                    newCallRecorder(cfg.Store),
 		httpClient:               httpClient,
-		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints),
+		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.EndpointRequireTLS),
+		endpointRequireTLS:       cfg.EndpointRequireTLS,
 		pollInterval:             cfg.PollInterval,
 		wakePollGap:              cfg.WakePollGap,
 		wakePollGapMax:           cfg.WakePollGapMax,

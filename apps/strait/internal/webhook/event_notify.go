@@ -112,6 +112,7 @@ type DeliveryWorker struct {
 	batchByURL            bool
 	maxBatchSize          int
 	allowPrivateEndpoints bool
+	requireTLS            bool
 	httpTimeout           time.Duration
 	httpIdleConnTimeout   time.Duration
 	httpMaxIdleConns      int
@@ -198,6 +199,14 @@ func WithAllowPrivateEndpoints(allow bool) DeliveryWorkerOption {
 	return func(w *DeliveryWorker) {
 		w.allowPrivateEndpoints = allow
 		w.rebuildHTTPClient()
+	}
+}
+
+// WithRequireTLS refuses stored http destinations at send time when the
+// deployment requires https.
+func WithRequireTLS(require bool) DeliveryWorkerOption {
+	return func(w *DeliveryWorker) {
+		w.requireTLS = require
 	}
 }
 
@@ -466,6 +475,15 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 	}()
 
 	if blocked := n.checkBatchCircuitBreaker(ctx, webhookURL, deliveries, now, span); blocked {
+		return
+	}
+	if n.requireTLS && !httputil.URLIsHTTPS(webhookURL) {
+		n.releaseCircuit(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
+		errMsg := "webhook URL must use https"
+		for i := range deliveries {
+			n.recordFailure(ctx, &deliveries[i], now, false, errMsg)
+		}
+		span.SetStatus(codes.Error, errMsg)
 		return
 	}
 
@@ -1000,6 +1018,13 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 	now time.Time,
 	span trace.Span,
 ) (preparedDeliveryRequest, bool) {
+	if n.requireTLS && !httputil.URLIsHTTPS(d.WebhookURL) {
+		n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
+		errMsg := "webhook URL must use https"
+		n.recordFailure(ctx, d, now, false, errMsg)
+		span.SetStatus(codes.Error, errMsg)
+		return preparedDeliveryRequest{}, false
+	}
 	body := webhookDeliveryPayload(d)
 	if !n.recordAndValidatePayloadSize(ctx, d, body, now, span) {
 		return preparedDeliveryRequest{}, false

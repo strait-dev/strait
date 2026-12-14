@@ -29,7 +29,8 @@ off the call path, also from the pass over late results that one process at a ti
 ## Hides
 
 How a poll sizes its claim, the order guards run in, the retry and snooze arithmetic, how completions are
-batched, and the lifecycle event fan-out.
+batched, and the lifecycle event fan-out. The endpoint guard, the environment `ENDPOINT_URL` override and
+`httpCall` all enforce `ENDPOINT_REQUIRE_TLS` when the deployment requires https.
 
 ## Seams
 
