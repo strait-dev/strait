@@ -550,7 +550,7 @@ func startNotificationWorker(g *serviceGroup, cfg *config.Config, queries *store
 		notifWorker.Start(ctx)
 		<-ctx.Done()
 		slog.Info("stopping notification worker")
-		notifWorker.Stop()
+		notifWorker.Stop() //nolint:contextcheck // ctx has ended, and the grace period of the worker ends its sends
 		slog.Info("notification worker stopped")
 		return nil
 	})

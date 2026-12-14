@@ -249,9 +249,9 @@ func (g gatewayStack) killBeforeDelivery(ctx context.Context, t *testing.T, cloc
 		g.checkWorkerRuns(ctx, t, accepted, workers...)
 		for runID, attempt := range g.attemptsOf(ctx, t, undelivered) {
 			assert.Equal(t, 1, attempt, "run %s spent an attempt on a call nobody got", runID)
-			tasks := tasksFor(runID, workers...)
-			if assert.Len(t, tasks, 1, "calls of run %s", runID) {
-				assert.Equal(t, g.addrs[1], tasks[0].Gateway)
+			sent := tasksFor(runID, workers...)
+			if assert.Len(t, sent, 1, "calls of run %s", runID) {
+				assert.Equal(t, g.addrs[1], sent[0].Gateway)
 			}
 		}
 		rows, err := g.taskRows(ctx, undelivered)
