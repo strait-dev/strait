@@ -197,7 +197,7 @@ func (s *Server) validateWorkflowStepFields(ctx context.Context, step workflowSt
 		return err
 	}
 	if step.EventNotifyURL != "" {
-		if err := s.validateURL(ctx, step.EventNotifyURL); err != nil {
+		if err := s.validateWebhookURL(ctx, step.EventNotifyURL); err != nil {
 			return fmt.Errorf("step %s has invalid event_notify_url: %w", step.StepRef, err)
 		}
 	}

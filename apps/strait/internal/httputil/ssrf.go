@@ -166,7 +166,7 @@ func safeDialContext(
 	dial func(context.Context, string, string) (net.Conn, error),
 ) func(context.Context, string, string) (net.Conn, error) {
 	dialChecked := func(ctx context.Context, network string, ip net.IP, port string) (net.Conn, error) {
-		if !allow.allowsAll() && !allow.IsEmpty() && !isPrivateIP(ip) && CheckPublicPort(port) != nil {
+		if !allow.allowsAll() && !isPrivateIP(ip) && CheckPublicPort(port) != nil {
 			return nil, errors.New("ssrf: blocked port for a public destination")
 		}
 		return dial(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -686,8 +686,10 @@ func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllow
 	return allPrivate || anyPort, nil
 }
 
-// ValidateHTTPS is Validate for a URL that must use https because the request
-// carries a secret, such as the rotation webhook of an API key.
+// ValidateHTTPS is Validate with the https scheme required and the public
+// webhook port list applied, for a URL that carries a secret, such as the
+// rotation webhook of an API key. A destination admitted only through the
+// operator allowlist keeps its own port.
 func (g Guard) ValidateHTTPS(ctx context.Context, rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -696,7 +698,11 @@ func (g Guard) ValidateHTTPS(ctx context.Context, rawURL string) error {
 	if u.Scheme != "https" {
 		return errors.New("URL must use https")
 	}
-	return g.Validate(ctx, rawURL)
+	viaList, err := g.ValidateViaList(ctx, rawURL)
+	if err != nil || viaList {
+		return err
+	}
+	return CheckPublicPort(u.Port())
 }
 
 // CheckPublicPort refuses a port that a URL a project chose may not name on a

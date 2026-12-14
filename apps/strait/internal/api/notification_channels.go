@@ -69,7 +69,7 @@ func (s *Server) validateNotificationChannelConfig(ctx context.Context, channelT
 		if parsed.WebhookURL == "" {
 			return errors.New("webhook_url is required in config")
 		}
-		return s.validateURL(ctx, parsed.WebhookURL)
+		return s.validateWebhookURL(ctx, parsed.WebhookURL)
 	case domain.ChannelTypeWebhook:
 		var parsed webhookChannelConfig
 		if err := json.Unmarshal(config, &parsed); err != nil {
@@ -78,7 +78,7 @@ func (s *Server) validateNotificationChannelConfig(ctx context.Context, channelT
 		if parsed.URL == "" {
 			return errors.New("url is required in config")
 		}
-		return s.validateURL(ctx, parsed.URL)
+		return s.validateWebhookURL(ctx, parsed.URL)
 	default:
 		return fmt.Errorf("unsupported channel type: %s", channelType)
 	}

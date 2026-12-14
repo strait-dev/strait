@@ -50,3 +50,30 @@ func TestEVT282_DialHoldsAPublicAnswerToThePortList(t *testing.T) {
 		assert.Empty(t, dial(t, public, public+":6379"))
 	})
 }
+
+//nolint:paralleltest // changes the package variable lookupHost
+func TestEVT282_StrictDialAndHTTPSValidationEnforceThePublicPortList(t *testing.T) {
+	const public = "93.184.216.34"
+	setLookup(t, func(string) ([]string, error) { return []string{public}, nil })
+
+	t.Run("EVT-282 a strict guard refuses an unlisted public port at dial", func(t *testing.T) {
+		for _, address := range []string{public + ":6379", "public.example:6379"} {
+			rec := &dialRecorder{}
+			_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", address)
+			require.Error(t, err, address)
+			assert.Empty(t, rec.addrs(), address)
+		}
+	})
+
+	t.Run("EVT-282 a strict guard dials an allowed public port", func(t *testing.T) {
+		rec := &dialRecorder{}
+		_, err := safeDialContext(nil, rec.dial)(context.Background(), "tcp", public+":8443")
+		require.Error(t, err)
+		assert.Equal(t, []string{public + ":8443"}, rec.addrs())
+	})
+
+	t.Run("EVT-282 ValidateHTTPS refuses an unlisted public port", func(t *testing.T) {
+		require.Error(t, Strict().ValidateHTTPS(context.Background(), "https://"+public+":6379/hook"))
+		require.NoError(t, Strict().ValidateHTTPS(context.Background(), "https://"+public+":8443/hook"))
+	})
+}

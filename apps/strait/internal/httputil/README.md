@@ -15,10 +15,10 @@ it; nothing outbound to a customer address bypasses it.
   `Allowing(list)` also lets an operator list through.
 - `NewExternalTransport(guard)`: an HTTP transport that resolves the host itself, refuses every private
   answer the guard does not allow, and dials the vetted IP literal. `AllowPrivate(true)` tries each
-  vetted answer until one connects, as a plain dialer would. With a list (`Allowing`), it also
-  holds a public destination to `CheckPublicPort`, because a listed name that was saved on any port can
-  answer a public address later. It sets no proxy, so `HTTP_PROXY`
-  never reroutes a call around the guard, and requires TLS 1.2 or newer.
+  vetted answer until one connects, as a plain dialer would. Every guard except `AllowPrivate(true)` also
+  holds a public destination to `CheckPublicPort` at dial time, because a name saved while resolving
+  privately can resolve publicly later and a strict sender has no allowlist to skip the port list. It sets
+  no proxy, so `HTTP_PROXY` never reroutes a call around the guard, and requires TLS 1.2 or newer.
 - `Guard.Validate(ctx, raw)` and `Guard.ValidateViaList(ctx, raw)`: refuse an empty URL, a scheme other
   than http and https, a missing host, internal host names and their subdomains, ambiguous IP spellings
   (octal, short and integer forms), private IP literals, and names that resolve to private addresses. The
@@ -32,8 +32,8 @@ it; nothing outbound to a customer address bypasses it.
   destination to `CheckPublicPort` and leaving a private destination's port alone. The executor uses
   the port-list form for the `ENDPOINT_URL` override, so a failed lookup never changes where a run
   goes and a stored override cannot skip the API port policy.
-- `Guard.ValidateHTTPS(ctx, raw)`: `Validate` for a URL that must be https because the request carries a
-  secret (the rotation webhook of an API key).
+- `Guard.ValidateHTTPS(ctx, raw)`: `Validate` for a URL that must be https and use a public port unless
+  the operator allowlist admits the destination itself (the rotation webhook of an API key).
 - `CheckPublicPort(port)`: the ports a URL a project chose may name on a public destination.
 - `ParsePrivateAllowlist(entries)` and `PrivateAllowlist`: the operator list of private destinations, for
   log drains only (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`). The list takes host names, IPs, and CIDRs.
