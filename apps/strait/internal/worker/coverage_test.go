@@ -62,7 +62,7 @@ func TestNotifyWorkflowCallback_Success(t *testing.T) {
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-99", JobID: "job-1"}
 
 	e.notifyWorkflowCallback(context.Background(), run)
-	e.callbackWG.Wait()
+	require.NoError(t, e.callbackWG.Wait(context.Background()))
 	require.EqualValues(t, 1, cb.calls.Load())
 	require.Equal(t,
 		"run-99", capturedRunID,
@@ -81,7 +81,7 @@ func TestNotifyWorkflowCallback_Error(t *testing.T) {
 
 	// Should not panic, should log error.
 	e.notifyWorkflowCallback(context.Background(), run)
-	e.callbackWG.Wait()
+	require.NoError(t, e.callbackWG.Wait(context.Background()))
 	require.EqualValues(t, 1, cb.calls.Load())
 }
 

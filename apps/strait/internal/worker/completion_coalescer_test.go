@@ -85,10 +85,10 @@ func (m *fakeMover) sizes() []int {
 }
 
 // submitAll submits one move per id at once and returns each caller's result.
-func submitAll(t testing.TB, c *completionCoalescer, ids ...string) []error {
-	t.Helper()
+func submitAll(tb testing.TB, c *completionCoalescer, ids ...string) []error {
+	tb.Helper()
 	results := make([]error, len(ids))
-	wg := tasks.New(t)
+	wg := tasks.New(tb)
 	for i, id := range ids {
 		wg.Go(func() { results[i] = c.submit(context.Background(), store.RunMove{RunID: id}) })
 	}

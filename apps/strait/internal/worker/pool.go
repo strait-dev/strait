@@ -3,23 +3,24 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"math"
 	"sync/atomic"
-	"time"
 
-	"github.com/alitto/pond/v2"
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/pool"
 )
 
-// Pool manages a fixed number of concurrent worker goroutines backed by
-// github.com/alitto/pond/v2. It provides the same Submit/Shutdown interface
-// as the previous semaphore-based pool plus observability methods for
-// running workers, waiting tasks, and throughput counters.
+// Pool runs the calls of the executor, at most concurrency at once. The rest wait in a queue.
+// It never cancels a call: one that is under way at a customer, or still in the queue, goes on
+// after a Shutdown that ran out of time.
 type Pool struct {
-	inner       pond.Pool
+	inner       *pool.Pool
 	concurrency int
-	// taken is the tasks submitted and not yet returned. pond's own counters still include a
+	// taken is the tasks submitted and not yet returned. The counters of inner still include a
 	// task while its last deferred call runs, so they cannot say when a slot is free.
 	taken atomic.Int64
+	// stopped is set before inner closes. A task that comes later is in no counter.
+	stopped atomic.Bool
 }
 
 // PoolOption configures optional pool behaviour.
@@ -30,11 +31,14 @@ type poolConfig struct {
 }
 
 // WithQueueSize sets a bounded task queue for backpressure. When the queue
-// is full, Submit blocks until a slot opens or the context is canceled.
+// is full, Submit blocks until a slot opens or the pool stops.
 // A value ≤ 0 means unbounded (the default).
 func WithQueueSize(n int) PoolOption {
 	return func(c *poolConfig) { c.queueSize = n }
 }
+
+// unboundedQueue is a queue that is never full. It takes memory only for the tasks in it.
+const unboundedQueue = math.MaxInt
 
 // NewPool creates a pool with the given concurrency limit and options.
 func NewPool(concurrency int, opts ...PoolOption) *Pool {
@@ -47,13 +51,13 @@ func NewPool(concurrency int, opts ...PoolOption) *Pool {
 		o(&cfg)
 	}
 
-	var pondOpts []pond.Option
+	queue := unboundedQueue
 	if cfg.queueSize > 0 {
-		pondOpts = append(pondOpts, pond.WithQueueSize(cfg.queueSize))
+		queue = cfg.queueSize
 	}
 
 	return &Pool{
-		inner:       pond.NewPool(concurrency, pondOpts...),
+		inner:       pool.New("run dispatch", pool.Policy{Workers: concurrency, Queue: queue}),
 		concurrency: concurrency,
 	}
 }
@@ -88,73 +92,55 @@ func (p *Pool) Available() int {
 
 // RunningWorkers returns the current number of goroutines executing tasks.
 func (p *Pool) RunningWorkers() int64 {
-	return p.inner.RunningWorkers()
+	return int64(p.inner.Stats().Running)
 }
 
 // WaitingTasks returns the number of tasks waiting in the queue.
 func (p *Pool) WaitingTasks() uint64 {
-	return p.inner.WaitingTasks()
+	return counted(int64(p.inner.Stats().Queued))
 }
 
-// SubmittedTasks returns the total number of tasks submitted to the pool.
+// SubmittedTasks returns the total number of tasks submitted to the pool, also of those
+// dropped because it stopped while their Submit waited.
 func (p *Pool) SubmittedTasks() uint64 {
-	return p.inner.SubmittedTasks()
+	stats := p.inner.Stats()
+	return counted(stats.Accepted + stats.Refused)
 }
 
 // CompletedTasks returns the total number of tasks that have finished
 // (successfully or with failure).
 func (p *Pool) CompletedTasks() uint64 {
-	return p.inner.CompletedTasks()
+	stats := p.inner.Stats()
+	return counted(stats.Completed + stats.Failed)
 }
 
 // SuccessfulTasks returns the total number of tasks that completed without error.
 func (p *Pool) SuccessfulTasks() uint64 {
-	return p.inner.SuccessfulTasks()
+	return counted(p.inner.Stats().Completed)
 }
 
 // FailedTasks returns the total number of tasks that panicked or returned an error.
 func (p *Pool) FailedTasks() uint64 {
-	return p.inner.FailedTasks()
+	return counted(p.inner.Stats().Failed)
 }
 
 // DroppedTasks returns the total number of tasks that were dropped because
 // the pool was stopped before they could be executed.
 func (p *Pool) DroppedTasks() uint64 {
-	return p.inner.DroppedTasks()
+	stats := p.inner.Stats()
+	return counted(stats.Dropped + stats.Refused)
 }
 
-// poolStopGrace is how long a shutdown whose context ended waits for the tasks
-// still in the pool before it returns without them. Stop cancels none of them:
-// it refuses new tasks, and the pool goes on to run everything it has queued.
-const poolStopGrace = 500 * time.Millisecond
+// counted is a count of the pool, which is never below 0.
+func counted(n int64) uint64 { return uint64(max(n, 0)) }
 
-// Shutdown waits for all in-flight work to complete. If ctx is canceled
-// before all workers finish, it returns ctx.Err(). This prevents graceful
-// shutdown from blocking indefinitely on stuck HTTP dispatches.
+// Shutdown refuses new work and waits for the tasks in the pool, also those in its queue. If
+// ctx ends first, it returns at once with an error that matches ctx.Err(), so a customer call
+// that hangs cannot hold a shutdown. It cancels nothing: the tasks go on until the process
+// ends. It can be called more than once.
 func (p *Pool) Shutdown(ctx context.Context) error {
-	done := make(chan struct{})
-	var wg conc.WaitGroup
-	wg.Go(func() {
-		p.inner.StopAndWait()
-		close(done)
-	})
-
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		p.inner.Stop()
-
-		timer := time.NewTimer(poolStopGrace)
-		defer timer.Stop()
-		select {
-		case <-done:
-		case <-timer.C:
-			slog.Warn("pool: timed out waiting for StopAndWait goroutine after Stop")
-		}
-
-		return ctx.Err()
-	}
+	p.stopped.Store(true)
+	return p.inner.Drain(ctx)
 }
 
 // submit is Submit with a call made once fn's slot is free, so work claimed from there sees it.
@@ -167,7 +153,12 @@ func (p *Pool) submit(ctx context.Context, fn, freed func()) {
 	}
 	// A stopped pool drops the task and leaves its slot taken, which no claim reads by then.
 	p.taken.Add(1)
-	p.inner.Submit(func() {
+	if p.stopped.Load() {
+		slog.Warn("pool: work dropped, pool stopped before submit")
+		return
+	}
+	// The task outlives ctx: a claimed run in the queue has to start.
+	p.inner.Go(context.WithoutCancel(ctx), func(context.Context) (tick.None, error) {
 		defer func() {
 			p.taken.Add(-1)
 			if freed != nil {
@@ -175,6 +166,7 @@ func (p *Pool) submit(ctx context.Context, fn, freed func()) {
 			}
 		}()
 		fn()
+		return tick.None{}, nil
 	})
 }
 
@@ -197,5 +189,6 @@ func (p *Pool) snapshot() (running, idle int) {
 
 // busy reports whether a submitted task has yet to finish.
 func (p *Pool) busy() bool {
-	return p.inner.SubmittedTasks() > p.inner.CompletedTasks()
+	stats := p.inner.Stats()
+	return stats.Accepted > stats.Completed+stats.Failed+stats.Dropped
 }

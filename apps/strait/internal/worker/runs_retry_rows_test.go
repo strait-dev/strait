@@ -346,13 +346,13 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		retried := testRun(1)
 		retried.Status = domain.RunStateRunning
 		exec.handleFailure(context.Background(), retried, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 		assert.EqualValues(t, 0, recorder.calls.Load(), "a retried attempt records no run cost")
 
 		final := testRun(2)
 		final.Status = domain.RunStateRunning
 		exec.handleFailure(context.Background(), final, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 		assert.EqualValues(t, 1, recorder.calls.Load(), "the terminal move records run cost once")
 	})
 
@@ -369,7 +369,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		exec.deadLetterCap = deadletter.NewCap(queue, deadletter.Limits{MaxPerJob: 1, Policy: deadletter.Reject}, nil)
 
 		exec.handleFailure(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		require.Equal(t, domain.RunStateFailed, run.Status)
 		assert.EqualValues(t, 1, recorder.calls.Load())
@@ -387,7 +387,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		run.DeadlineAt = &passed
 
 		exec.handleTimeout(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, nil)
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateTimedOut)
 		assert.EqualValues(t, 1, recorder.calls.Load())
@@ -408,7 +408,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		final := testRun(2)
 		final.Status = domain.RunStateRunning
 		handled := exec.handleFailure(context.Background(), final, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
-		exec.costRecordWG.Wait()
+		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		assert.False(t, handled)
 		assert.EqualValues(t, 0, recorder.calls.Load())

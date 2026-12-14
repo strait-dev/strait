@@ -16,7 +16,7 @@ import (
 )
 
 // TestExecutor_HeartbeatTrackedForShutdown verifies that the heartbeat
-// goroutine is tracked by pollWG so Shutdown waits for it to exit.
+// goroutine is in the background scope, so Shutdown waits for it to exit.
 func TestExecutor_HeartbeatTrackedForShutdown(t *testing.T) {
 	t.Parallel()
 
@@ -46,7 +46,7 @@ func TestExecutor_HeartbeatTrackedForShutdown(t *testing.T) {
 	require.NoError(
 		t, e.Shutdown(shutCtx))
 
-	// If we reach here, pollWG.Wait() completed, meaning the heartbeat
+	// If we reach here, the drain of the scope completed, meaning the heartbeat
 	// goroutine was properly tracked and exited.
 }
 
