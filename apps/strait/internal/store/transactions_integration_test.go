@@ -352,12 +352,12 @@ func TestDB044BootstrapIsOneUnit(t *testing.T) {
 		run := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
 		okRow := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("first")})
 		dupID := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("second")})
-		// The third row reuses the second row's primary key, so its insert fails after two rows were written.
+		// The third row reuses the second row's primary key, so the statement fails with two rows written.
 		clash := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{ID: new(dupID.ID), StepRef: new("third")})
 
 		err := q.CreatePipelineRunBootstrap(ctx, run, []domain.PipelineStepRun{*okRow, *dupID, *clash}, time.Now().UTC(), 0)
 		require.Error(t, err)
-		require.ErrorContains(t, err, "create pipeline step run bootstrap third")
+		require.ErrorContains(t, err, "pipeline_step_runs_pkey")
 
 		_, getErr := q.GetPipelineRun(ctx, run.ID)
 		require.ErrorIs(t, getErr, store.ErrPipelineRunNotFound, "the run row is rolled back with its step rows")

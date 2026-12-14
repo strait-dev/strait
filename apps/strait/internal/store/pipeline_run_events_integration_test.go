@@ -145,7 +145,7 @@ func TestRetentionTakesAPipelineRunAfterItsMembers(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, p.id)
 	completed := domain.RunStateCompleted
 	step := &domain.PipelineStep{PipelineID: p.pipeline.ID, StepRef: "a", StepType: domain.PipelineStepTypeSleep}
-	require.NoError(t, q.CreatePipelineStep(ctx, step))
+	require.NoError(t, testutil.AddPipelineStep(ctx, q, step))
 	member, undo := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed}),
 		testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed})
 	parent, child := p.run(t, ctx, q, domain.WfStatusCompleted), p.run(t, ctx, q, domain.WfStatusCompleted)

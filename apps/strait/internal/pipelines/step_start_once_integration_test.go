@@ -6,7 +6,6 @@ import (
 	"context"
 	"log/slog"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -55,29 +54,35 @@ func TestIntegration_StepStartAfterLostRunningWrite(t *testing.T) {
 	require.NoError(t, queries.CreateProject(ctx, &domain.Project{ID: project, OrgID: "org-start-once", Name: "start once"}))
 	wf := testutil.MustCreatePipeline(t, ctx, queries, &testutil.PipelineOpts{ProjectID: new(project)})
 	job := testutil.MustCreateJob(t, ctx, queries, &testutil.JobOpts{ProjectID: new(project)})
-	testutil.MustCreatePipelineStep(t, ctx, queries, wf.ID, &testutil.PipelineStepOpts{JobID: new(job.ID), StepRef: new("only")})
+	step := testutil.MustCreatePipelineStep(t, ctx, queries, wf.ID, &testutil.PipelineStepOpts{JobID: new(job.ID), StepRef: new("only")})
+	engine := NewPipelineEngine(queries, pgq, slog.Default())
+
+	t.Run("DUR-032 a trigger that lost the running write of its first step leaves no run", func(t *testing.T) {
+		allow := refuseRunningWrite(t, db)
+		_, err := engine.TriggerPipeline(ctx, wf.ID, project, nil, "manual", nil, nil)
+		require.Error(t, err, "the caller sees the lost write")
+		allow()
+
+		var runs int
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE project_id = $1`, project).Scan(&runs))
+		assert.Zero(t, runs, "the caller was told that nothing started")
+	})
 
 	t.Run("DUR-032 a step that lost its running write starts one job run", func(t *testing.T) {
+		wfRun := testutil.MustCreatePipelineRun(t, ctx, queries, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(project)})
+		stepRunID := testutil.MustCreatePipelineStepRun(t, ctx, queries, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: &step.StepRef}).ID
+		start := func(stepRun *domain.PipelineStepRun) error {
+			return engine.inTransition(ctx, func(ctx context.Context, e *PipelineEngine) error {
+				return e.startStep(ctx, stepRun, step, wfRun, nil)
+			})
+		}
 		allow := refuseRunningWrite(t, db)
-		_, err := NewPipelineEngine(queries, pgq, slog.Default()).TriggerPipeline(ctx, wf.ID, project, nil, "manual", nil, nil)
-		require.Error(t, err, "the starter saw the lost write")
-
-		var stepRunID, pipelineRunID string
-		require.NoError(t, db.Pool.QueryRow(ctx,
-			`SELECT id, pipeline_run_id FROM pipeline_step_runs ORDER BY created_at DESC LIMIT 1`).Scan(&stepRunID, &pipelineRunID))
+		require.Error(t, start(loadStepRun(t, ctx, queries, wfRun.ID)), "the starter saw the lost write")
 		allow()
 		// The lost write rolled the start back, so the step run is still unstarted for the next caller.
-		var startedAt *time.Time
-		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT started_at FROM pipeline_step_runs WHERE id = $1`, stepRunID).Scan(&startedAt))
-		require.Nil(t, startedAt, "the failed start left the step run unstarted")
-
-		stepRun := loadStepRun(t, ctx, queries, pipelineRunID)
-		wfRun, err := queries.GetPipelineRun(ctx, pipelineRunID)
-		require.NoError(t, err)
-		steps, err := queries.ListStepsByPipeline(ctx, wf.ID)
-		require.NoError(t, err)
-		require.Len(t, steps, 1)
-		require.NoError(t, NewPipelineEngine(queries, pgq, slog.Default()).startStep(ctx, stepRun, &steps[0], wfRun, nil))
+		stepRun := loadStepRun(t, ctx, queries, wfRun.ID)
+		require.Nil(t, stepRun.StartedAt, "the failed start left the step run unstarted")
+		require.NoError(t, start(stepRun))
 
 		var jobRuns int
 		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE pipeline_step_run_id = $1`, stepRunID).Scan(&jobRuns))
