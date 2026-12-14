@@ -135,10 +135,6 @@ func (m *mockCallbackStore) GetPipelineSnapshotScoped(ctx context.Context, scope
 	return m.GetPipelineSnapshot(ctx, scope.ProjectID(), id)
 }
 
-func (m *mockStageNotifierStore) ListEnabledNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error) {
-	return m.ListEnabledNotificationChannels(ctx, scope.ProjectID())
-}
-
 func (m *mockCallbackStore) GetPipelineStepCompletionSummaryScoped(ctx context.Context, _ store.ProjectScope, pipelineRunID string) (store.PipelineStepCompletionSummary, error) {
 	return m.GetPipelineStepCompletionSummary(ctx, pipelineRunID)
 }

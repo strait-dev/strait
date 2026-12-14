@@ -47,35 +47,3 @@ func TestApprovalNotificationStaysInItsEnvironment(t *testing.T) {
 		})
 	}
 }
-
-// A step's stage notifications reach the channels that hear of its pipeline run.
-func TestStageNotificationStaysInItsEnvironment(t *testing.T) {
-	t.Parallel()
-
-	var deliveries []*domain.NotificationDelivery
-	ms := &mockEngineStore{
-		listEnabledNotificationChannelsFn: func(string) ([]domain.NotificationChannel, error) {
-			return []domain.NotificationChannel{
-				{ID: "project-wide"},
-				{ID: "staging", EnvironmentID: "env-staging"},
-				{ID: "production", EnvironmentID: "env-production"},
-			}, nil
-		},
-		createNotificationDeliveryFn: func(d *domain.NotificationDelivery) error {
-			deliveries = append(deliveries, d)
-			return nil
-		},
-	}
-
-	t.Run("DB-050 a production run's step", func(t *testing.T) {
-		t.Parallel()
-		NewStageNotifier(ms, slog.Default()).NotifyStepTransition(context.Background(),
-			&domain.PipelineStep{StepRef: "ship", StageNotifications: []byte(`{"on_complete":true}`)},
-			&domain.PipelineStepRun{ID: "step-run-1"},
-			&domain.PipelineRun{ID: "run-1", ProjectID: "proj-1", EnvironmentID: "env-production"},
-			domain.StepCompleted)
-
-		assert.ElementsMatch(t, []string{"project-wide", "production"},
-			lo.Map(deliveries, func(d *domain.NotificationDelivery, _ int) string { return d.ChannelID }))
-	})
-}

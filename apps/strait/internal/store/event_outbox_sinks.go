@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -251,6 +252,60 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		return fmt.Errorf("create webhook deliveries: %w", err)
 	}
 	return nil
+}
+
+// OutboxStepStage is what the definition of a step asks to tell channels about it,
+// with the project and the environment of its pipeline run.
+type OutboxStepStage struct {
+	ProjectID     string
+	EnvironmentID string
+	Config        json.RawMessage
+}
+
+// ListOutboxStepStages returns the stage notifications of the step runs whose
+// definition has any, as their runs' pipeline version defines them.
+func (q *Queries) ListOutboxStepStages(ctx context.Context, system SystemScope, stepRunIDs []string) (map[string]OutboxStepStage, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxStepStages")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list outbox step stages: %w", err)
+	}
+	stepRunIDs = outboxRunIDs(stepRunIDs)
+	stages := make(map[string]OutboxStepStage)
+	if len(stepRunIDs) == 0 {
+		return stages, nil
+	}
+	// run-kinds: pipeline. A step run belongs to a pipeline run.
+	const query = `
+		SELECT s.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), v.stage_notifications
+		FROM pipeline_step_runs s
+		JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline'
+		JOIN pipeline_version_steps v
+		  ON v.pipeline_version_id = r.definition_id || ':v' || r.job_version AND v.step_ref = s.step_ref
+		WHERE s.id = ANY($1::uuid[]) AND v.stage_notifications IS NOT NULL`
+	rows, err := q.db.Query(ctx, query, stepRunIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox step stages: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id     string
+			stage  OutboxStepStage
+			config []byte
+		)
+		if err := rows.Scan(&id, &stage.ProjectID, &stage.EnvironmentID, &config); err != nil {
+			return nil, fmt.Errorf("scan outbox step stage: %w", err)
+		}
+		stage.Config = config
+		stages[id] = stage
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list outbox step stages: %w", err)
+	}
+	return stages, nil
 }
 
 // CreateOutboxNotificationDeliveries writes the deliveries in one statement,

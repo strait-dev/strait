@@ -28,6 +28,8 @@ type batchEvent struct {
 	pipeline *pipelineRunPayload
 	// approval is set for an approval that was asked for, escalated or ended.
 	approval *approvalNews
+	// stage is set for a pipeline step reaching a state its definition can ask to tell.
+	stage *pipelineStepPayload
 	// waitID is set for an event wait being created.
 	waitID string
 	// stale is set for an event that makes a cached value stale.
@@ -69,6 +71,9 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 	if news, ok := decodeApprovalNews(event); ok {
 		e.approval = &news
 	}
+	if step, ok := decodeStage(event); ok {
+		e.stage = &step
+	}
 	if id, ok := decodeNewWait(event); ok {
 		e.waitID = id
 	}
@@ -93,7 +98,7 @@ func (e *batchEvent) finished() bool {
 // mayDeliver reports whether a subscription, a channel or a log drain could ask
 // for the event.
 func (e *batchEvent) mayDeliver() bool {
-	if e.approval != nil {
+	if e.approval != nil || e.stage != nil {
 		return true
 	}
 	if e.pipeline != nil {
@@ -149,6 +154,10 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 	if err != nil {
 		return nil, err
 	}
+	stages, err := listStages(ctx, tx, events)
+	if err != nil {
+		return nil, err
+	}
 	waits, err := listWaits(ctx, tx, createdWaits(events))
 	if err != nil {
 		return nil, err
@@ -170,6 +179,8 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 			e.err = r.buildPipeline(e, due)
 		case e.approval != nil:
 			e.err = r.buildApproval(e, due)
+		case e.stage != nil:
+			e.err = r.buildStage(e, stages[e.stage.StepRunID], due)
 		case e.waitID != "":
 			e.err = r.buildWait(e, waits[e.waitID], due)
 		}
@@ -212,6 +223,10 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 		}
 		if e.approval != nil {
 			e.hooks = approvalHooks(hooks[e.event.ProjectID], e.approval.eventType)
+			continue
+		}
+		if e.stage != nil {
+			e.channels = channels[e.event.ProjectID]
 			continue
 		}
 		_, logDrained := drained[e.event.ProjectID]

@@ -32,6 +32,7 @@ type Store interface {
 	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs, withResult []string, withCosts bool) (map[string]store.OutboxRunDetail, error)
 	ListOutboxRunEvents(ctx context.Context, system store.SystemScope, runIDs []string, after store.OutboxRunEvent, limit int) ([]store.OutboxRunEvent, error)
 	ListOutboxStepErrors(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepError, error)
+	ListOutboxStepStages(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepStage, error)
 	ListOutboxEventWaits(ctx context.Context, system store.SystemScope, triggerIDs []string) (map[string]store.OutboxEventWait, error)
 	CreateOutboxWebhookDeliveries(ctx context.Context, system store.SystemScope, deliveries []store.OutboxWebhookDelivery) error
 	CreateOutboxNotificationDeliveries(ctx context.Context, system store.SystemScope, deliveries []domain.NotificationDelivery) error
