@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/testutil"
 )
@@ -18,6 +19,13 @@ import (
 // schemaStateColumns is every state column with a CHECK, with the domain values
 // the CHECK must list. Adding a value on one side only fails the test.
 var schemaStateColumns = map[string][]string{
+	"approval_routes.timeout_outcome": stateNames([]approvals.TimeoutOutcome{approvals.TimeoutReject, approvals.TimeoutEscalate}),
+	"approvals.state": stateNames([]string{
+		approvals.StatePending, approvals.StateApproved, approvals.StateRejected, approvals.StateExpired, approvals.StateCanceled,
+	}),
+	"approvals.timeout_outcome": stateNames([]approvals.TimeoutOutcome{approvals.TimeoutReject, approvals.TimeoutApprove}),
+	// Only the statements of internal/store/bigvalue.go and internal/bigvalue name these.
+	"big_values.state":             {"deleting", "stored", "uploading", "used"},
 	"canary_deployments.status":    stateNames(domain.CanaryStatuses()),
 	"cli_device_codes.status":      stateNames(domain.DeviceCodeStatuses()),
 	"connections.state":            stateNames(domain.ConnectionStates()),

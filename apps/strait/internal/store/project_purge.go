@@ -281,7 +281,13 @@ var purgeSteps = []purgeStep{
 	purgeOwned("cost_holds"),
 	purgeOwned("cost_reservations"),
 	purgeOwned("run_cost_owed"),
+	// The timer leader and a decision lock approvals in id order.
+	purgeOwned("approval_decisions"),
+	purgeOrdered("approvals", "id"),
+	purgeOwned("approval_routes"),
+	purgeOwned("approval_settings"),
 	purgeRuns,
+	purgeBigValues,
 
 	purgeRows("pipeline_step_decisions", purgeOfPipelineRun),
 	purgeRows("pipeline_step_approvals", purgeOfPipelineRun),

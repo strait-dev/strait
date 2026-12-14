@@ -18,7 +18,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"cli_device_codes_device_code_key", "cli_device_codes_user_code_key", "idx_api_keys_key_hash",
 	},
 	"a queue, relay, timer or retention scan across projects": {
-		"idx_api_keys_grace_expires_at", "idx_batch_buffer_created", "idx_cli_device_codes_expires_at",
+		"idx_api_keys_grace_expires_at", "idx_batch_buffer_created", "idx_big_values_sweep_after", "idx_cli_device_codes_expires_at",
 		"idx_connections_revoked", "idx_debounce_pending_fire", "idx_enqueue_outbox_unconsumed",
 		"idx_event_outbox_failed", "idx_event_outbox_pending", "idx_event_outbox_unexported",
 		"idx_idempotency_keys_expires", "idx_job_memory_ttl", "idx_jobs_on_batch_window_secs_batch_max_size",
@@ -92,7 +92,7 @@ var schemaIndexesNotByProject = map[string][]string{
 // column the read below asks for.
 var schemaIndexesByProjectOnly = map[string][]string{
 	"a project-wide caller pages or ranges over the project's rows": {
-		"idx_batch_operations_project", "idx_billing_cost_events_project_created",
+		"idx_approval_routes_project", "idx_approvals_pending", "idx_batch_operations_project", "idx_billing_cost_events_project_created",
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
 		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
 		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_project_created", "idx_runs_project_state",

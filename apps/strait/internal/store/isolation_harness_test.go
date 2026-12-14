@@ -86,6 +86,10 @@ var isolationScoped = map[string]isolationCase{
 	"project_rate_limits": isolationProjectRateLimit,
 
 	"pipeline_dead_letters": isolationPipelineDeadLetter,
+
+	"approval_routes":   isolationApprovalRoute,
+	"approval_settings": isolationApprovalSettings,
+	"approvals":         isolationApproval,
 }
 
 var isolationUnscoped = map[string]string{
@@ -94,6 +98,11 @@ var isolationUnscoped = map[string]string{
 	// No store query reads or writes a hold. The retention trim reads the holds
 	// of the chain it trims.
 	"record_legal_holds": "phase G",
+	// Read and written only with the approval they belong to.
+	"approval_decisions": "driven by internal/approvals",
+	// Every statement takes a store.ValueOwner, which names the run as well as the project.
+	"big_values":     "driven by internal/bigvalue",
+	"big_value_refs": "driven by internal/bigvalue",
 	// Written by a trigger on projects and read only by the system sweeps.
 	"project_tombstones": "no tenant data",
 

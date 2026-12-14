@@ -40,6 +40,7 @@ type environmentRow struct {
 type environmentCase func(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow
 
 var environmentDriven = map[string]environmentCase{
+	"approvals":               environmentApproval,
 	"batch_operations":        environmentBatchOperation,
 	"deployment_versions":     environmentDeploymentVersion,
 	"jobs":                    environmentJob,
@@ -77,6 +78,8 @@ var environmentUnread = map[string]string{
 	"billing_cost_events":    "usage and analytics are project-wide",
 	"cost_holds":             "cost budgets and holds are project-wide",
 	"cost_reservations":      "cost budgets and holds are project-wide",
+	"approval_decisions":     "read and written with its approval",
+	"approval_routes":        "approval routes are project-wide",
 	"enqueue_outbox":         "no route reads it",
 	"enqueue_outbox_history": "no route reads it",
 	"job_stats_hourly":       "analytics is project-wide",

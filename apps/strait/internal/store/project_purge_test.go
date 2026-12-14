@@ -16,16 +16,17 @@ import (
 )
 
 // purgeKeptTables are the project tables the purge leaves: the Record with what
-// verifies and completes it, which PurgeRecordBatch removes, and the tombstone
-// that lets it.
+// verifies and completes it, which PurgeRecordBatch removes, the tombstone that lets
+// it, and the rows of large values, which the sweep deletes after their objects.
 var purgeKeptTables = []string{
-	"audit_events_deadletter", "audit_signing_keys", "project_tombstones",
+	"audit_events_deadletter", "audit_signing_keys", "big_values", "project_tombstones",
 	"record_checkpoints", "record_entries", "record_heads", "record_legal_holds",
 }
 
 var (
 	purgeDeletedTable = regexp.MustCompile(`DELETE FROM ([a-z_]+)`)
 	purgeCreatedTable = regexp.MustCompile(`(?s)CREATE TABLE ([a-z_0-9]+) \((.*?)\n\)`)
+	purgeRenamedTable = regexp.MustCompile(`(?m)^ALTER TABLE ([a-z_0-9]+) RENAME TO ([a-z_0-9]+);`)
 	purgeProjectCol   = regexp.MustCompile(`(?m)^\s+project_id\s`)
 )
 
@@ -67,6 +68,11 @@ func TestPurgeCoversEveryProjectTable(t *testing.T) {
 		for _, m := range purgeCreatedTable.FindAllStringSubmatch(string(body), -1) {
 			if purgeProjectCol.MatchString(m[2]) {
 				owned = append(owned, m[1])
+			}
+		}
+		for _, m := range purgeRenamedTable.FindAllStringSubmatch(string(body), -1) {
+			if i := slices.Index(owned, m[1]); i >= 0 {
+				owned[i] = m[2]
 			}
 		}
 	}

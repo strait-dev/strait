@@ -69,7 +69,7 @@ var sourceGuards = []guard{
 	{dir: "internal/scheduler", tests: []string{"TestTRIG034_EveryLeaderLockIsInTheLivenessTable"}},
 	{dir: "internal/skiplocklint", tests: []string{"TestRepositoryUsesOnlyTheAllowList"}},
 	{dir: "internal/store", tests: []string{
-		"TestBigValuePlacement", "TestDB087EveryPoolGoesThroughNewPoolConfig", "TestEngineUnscopedReadsAreListed",
+		"TestDB087EveryPoolGoesThroughNewPoolConfig", "TestEngineUnscopedReadsAreListed",
 		"TestPlatformAccessIsListed", "TestRUNS146_EveryRunWriterHasACostDecision",
 		"TestRequestCodeCannotReachSystemAccess",
 		"TestTRIG034_SessionAdvisoryLocksAreTakenOnlyWhereTheSessionIsKeptAlive",

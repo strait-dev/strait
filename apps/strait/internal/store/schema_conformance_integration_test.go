@@ -15,6 +15,8 @@ import (
 // Tables keyed by what they describe. They have no id of their own.
 var schemaNaturalKeys = map[string]string{
 	"anomaly_settings":           "org_id",
+	"approval_settings":          "project_id",
+	"big_value_refs":             "project_id,owner_kind,owner_id,value_id",
 	"audit_signing_keys":         "project_id,rotation_epoch",
 	"billing_cost_events":        "idempotency_key",
 	"cache_namespace_versions":   "namespace,cache_key",
