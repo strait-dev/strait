@@ -214,13 +214,85 @@ func (r *templatePayloadRenderer) renderStringToken(start, end int) bool {
 	b := r.payload
 	inner := b[start+1 : end-1]
 	if bytes.IndexByte(inner, '\\') < 0 {
-		return r.renderStringValueToken(string(inner), start, end)
+		return r.renderRawStringValueToken(inner, start, end)
 	}
 	var value string
 	if err := json.Unmarshal(b[start:end], &value); err != nil {
 		return false
 	}
 	return r.renderStringValueToken(value, start, end)
+}
+
+func (r *templatePayloadRenderer) renderRawStringValueToken(inner []byte, start, end int) bool {
+	open, tokenEnd, name, ok := nextTemplateVarBytes(inner, 0)
+	if !ok {
+		return true
+	}
+	if open == 0 && tokenEnd == len(inner) {
+		return r.replaceWholeRawVariable(inner, name, start, end)
+	}
+	return r.replaceEmbeddedRawVariables(inner, start, end, open, tokenEnd, name)
+}
+
+func (r *templatePayloadRenderer) replaceWholeRawVariable(inner, name []byte, start, end int) bool {
+	val, found := resolveVarBytes(r.vars, name)
+	if !found {
+		return true
+	}
+	if renderedString, isString := val.(string); isString {
+		if equalBytesString(inner, renderedString) {
+			return true
+		}
+		r.beginChange(len(renderedString) + 16)
+		r.out = append(r.out, r.payload[r.copied:start]...)
+		r.out = appendJSONQuoted(r.out, renderedString)
+		r.copied = end
+		return true
+	}
+	encoded, err := json.Marshal(val)
+	if err != nil {
+		return false
+	}
+	return r.commitEncoded(encoded, start, end)
+}
+
+func (r *templatePayloadRenderer) replaceEmbeddedRawVariables(inner []byte, start, end, open, tokenEnd int, name []byte) bool {
+	started := false
+	last := 0
+	for {
+		val, found := r.memo.lookupMapBytes(name, r.vars)
+		if !started {
+			if found {
+				started = true
+				r.beginChange(len(inner) + len(val) + 16)
+				r.out = append(r.out, r.payload[r.copied:start]...)
+				r.out = append(r.out, '"')
+				r.out = appendJSONEscaped(r.out, inner[last:open])
+				r.out = appendJSONEscaped(r.out, val)
+				last = tokenEnd
+			}
+		} else {
+			r.out = appendJSONEscaped(r.out, inner[last:open])
+			if found {
+				r.out = appendJSONEscaped(r.out, val)
+			} else {
+				r.out = appendJSONEscaped(r.out, inner[open:tokenEnd])
+			}
+			last = tokenEnd
+		}
+		var ok bool
+		open, tokenEnd, name, ok = nextTemplateVarBytes(inner, tokenEnd)
+		if !ok {
+			break
+		}
+	}
+	if !started {
+		return true
+	}
+	r.out = appendJSONEscaped(r.out, inner[last:])
+	r.out = append(r.out, '"')
+	r.copied = end
+	return true
 }
 
 func (r *templatePayloadRenderer) renderStringValueToken(value string, start, end int) bool {
@@ -303,10 +375,14 @@ var jsonHexDigits = "0123456789abcdef"
 
 // appendJSONQuoted appends s as a JSON string using the same escapes the
 // standard encoder emits for HTML-sensitive characters.
-//
-//nolint:gocyclo,cyclop // one switch case per JSON escape class
 func appendJSONQuoted[T ~string | ~[]byte](dst []byte, s T) []byte {
 	dst = append(dst, '"')
+	dst = appendJSONEscaped(dst, s)
+	return append(dst, '"')
+}
+
+//nolint:gocyclo,cyclop // one switch case per JSON escape class
+func appendJSONEscaped[T ~string | ~[]byte](dst []byte, s T) []byte {
 	start := 0
 	for i := range len(s) {
 		c := s[i]
@@ -336,8 +412,7 @@ func appendJSONQuoted[T ~string | ~[]byte](dst []byte, s T) []byte {
 		}
 		start = i + 1
 	}
-	dst = append(dst, s[start:]...)
-	return append(dst, '"')
+	return append(dst, s[start:]...)
 }
 
 func templateStringCandidate(raw []byte) bool {
@@ -533,6 +608,21 @@ func (m *placeholderMemo) lookupMap(name string, vars map[string]any) (string, b
 	return val, found
 }
 
+func (m *placeholderMemo) lookupMapBytes(name []byte, vars map[string]any) (string, bool) {
+	for i := range m.count {
+		if equalBytesString(name, m.names[i]) {
+			return m.values[i], m.found[i]
+		}
+	}
+	var val string
+	found := false
+	if v, ok := resolveVarBytes(vars, name); ok {
+		val, found = stringify(v), true
+	}
+	m.store(string(name), val, found)
+	return val, found
+}
+
 func (m *placeholderMemo) cached(name string) (value string, found, ok bool) {
 	for i := range m.count {
 		if m.names[i] == name {
@@ -573,6 +663,61 @@ func resolveVar(vars map[string]any, name string) (any, bool) {
 		}
 	}
 	return current, true
+}
+
+//nolint:gocognit,gocyclo,cyclop // the map and array path walk stays in one loop
+func resolveVarBytes(vars map[string]any, name []byte) (any, bool) {
+	var current any = vars
+	start := 0
+	for i := 0; i <= len(name); i++ {
+		if i != len(name) && name[i] != '.' {
+			continue
+		}
+		part := name[start:i]
+		start = i + 1
+		switch node := current.(type) {
+		case map[string]any:
+			value, ok := node[string(part)]
+			if !ok {
+				return nil, false
+			}
+			current = value
+		case []any:
+			if len(part) == 0 {
+				return nil, false
+			}
+			index := 0
+			for _, c := range part {
+				if c < '0' || c > '9' {
+					return nil, false
+				}
+				next := index*10 + int(c-'0')
+				if next < index {
+					return nil, false
+				}
+				index = next
+			}
+			if index >= len(node) {
+				return nil, false
+			}
+			current = node[index]
+		default:
+			return nil, false
+		}
+	}
+	return current, true
+}
+
+func equalBytesString(b []byte, s string) bool {
+	if len(b) != len(s) {
+		return false
+	}
+	for i := range b {
+		if b[i] != s[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func stringifyJSONResult(v gjson.Result) string {
