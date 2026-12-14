@@ -35,6 +35,7 @@ func startOps(p *process) error {
 		MetricsHandler: p.metricsHandler,
 		RedisClient:    p.redis,
 		Version:        version,
+		TaskHook:       p.taskHook,
 	}))
 	if err != nil {
 		return err

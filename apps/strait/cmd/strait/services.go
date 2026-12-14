@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/multitracer"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -277,7 +278,7 @@ func connectProbeDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Poo
 
 // connectRedis creates and verifies the required Redis client for pub/sub.
 // It retries with exponential backoff up to 5 times on transient failures.
-func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *redis.Client, error) {
+func connectRedis(ctx context.Context, cfg *config.Config, taskHook *tick.Hook) (pubsub.Publisher, *redis.Client, error) {
 	rdb, err := pubsub.NewRedisClient(cfg.RedisURL, cfg.RedisSentinelMaster, cfg.RedisSentinelAddrs, pubsub.RedisPoolOptions{
 		PoolSize:        cfg.RedisPoolSize,
 		MinIdleConns:    cfg.RedisMinIdleConns,
@@ -319,7 +320,7 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 			Cooldown:           cfg.RedisBreakerCooldown,
 			Connections:        rdb.Options().PoolSize,
 		}))
-		pub := pubsub.NewRedisPublisher(rdb)
+		pub := pubsub.NewRedisPublisher(rdb, pubsub.WithTaskHook(taskHook))
 		return pub, rdb, nil
 	}
 
@@ -632,6 +633,7 @@ type apiServerDeps struct {
 	cacheBus           *straitcache.Bus
 	metricsHandler     http.Handler
 	metrics            *telemetry.Metrics
+	taskHook           *tick.Hook
 	stepCallback       *workflow.StepCallback
 	workflowEngine     *workflow.WorkflowEngine
 	healthRegistry     *health.Registry
@@ -709,6 +711,7 @@ func startAPIServer(deps apiServerDeps) {
 		PubSub:               deps.publisher,
 		MetricsHandler:       deps.metricsHandler,
 		Metrics:              deps.metrics,
+		TaskHook:             deps.taskHook,
 		HealthRegistry:       deps.healthRegistry,
 		WorkflowCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback),
 		WorkflowEngine:       deps.workflowEngine,

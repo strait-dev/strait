@@ -268,7 +268,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		DefaultRefillPerSec: cfg.BackpressureDefaultRefillPerSec,
 		LocalLeaseSize:      cfg.BackpressureLocalLeaseSize,
 	}, cfg.BackpressureEnabled)
-	pub, rdb, err := connectRedis(ctx, cfg)
+	pub, rdb, err := connectRedis(ctx, cfg, taskHook)
 	if err != nil {
 		return err
 	}
@@ -371,6 +371,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		cacheBus:           cacheBus,
 		metricsHandler:     metricsHandler,
 		metrics:            metrics,
+		taskHook:           taskHook,
 		stepCallback:       apiWorkflows.callback,
 		workflowEngine:     apiWorkflows.engine,
 		healthRegistry:     healthReg,
@@ -426,6 +427,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		analytics:      chExporter,
 		metrics:        metrics,
 		metricsHandler: metricsHandler,
+		taskHook:       taskHook,
 		health:         healthReg,
 		httpAPI:        apiDeps,
 		runtime:        workerDeps,

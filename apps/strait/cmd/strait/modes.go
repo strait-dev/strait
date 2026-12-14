@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
 
 	"strait/internal/api"
@@ -45,6 +46,7 @@ type process struct {
 
 	metrics        *telemetry.Metrics
 	metricsHandler http.Handler
+	taskHook       *tick.Hook
 	health         *health.Registry
 
 	httpAPI apiServerDeps
