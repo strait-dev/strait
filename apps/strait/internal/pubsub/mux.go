@@ -12,10 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 
 	"strait/internal/redisadapter"
+	"strait/internal/telemetry"
 )
 
 // The node holds one pattern subscription for each of these groups and routes
@@ -50,6 +51,7 @@ var (
 type mux struct {
 	client         *redis.Client
 	healthInterval time.Duration
+	taskHook       *tick.Hook
 
 	mu     sync.Mutex
 	closed bool
@@ -58,8 +60,8 @@ type mux struct {
 	conns map[string]*patternConn
 }
 
-func newMux(client *redis.Client, healthInterval time.Duration) *mux {
-	return &mux{client: client, healthInterval: healthInterval, conns: map[string]*patternConn{}}
+func newMux(client *redis.Client, o redisOptions) *mux {
+	return &mux{client: client, healthInterval: o.healthInterval, taskHook: o.taskHook, conns: map[string]*patternConn{}}
 }
 
 func matchesAny(patterns []string, channel string) bool {
@@ -121,7 +123,7 @@ func (m *mux) attach(channel string) (*patternConn, *ring, error) {
 	}
 	conn := m.conns[name]
 	if conn == nil {
-		conn = newPatternConn(m.client, name, patterns, channels, m.healthInterval)
+		conn = m.newPatternConn(name, patterns, channels)
 		m.conns[name] = conn
 	}
 	r := conn.add(channel)
@@ -130,6 +132,8 @@ func (m *mux) attach(channel string) (*patternConn, *ring, error) {
 
 // detach removes a ring. A connection for a single channel ends with its last
 // subscriber; the pattern connections stay for the life of the process.
+//
+//nolint:contextcheck,nolintlint // the subscriber has gone, and the wait for its connection must not end with it.
 func (m *mux) detach(conn *patternConn, r *ring) {
 	m.mu.Lock()
 	empty := conn.remove(r)
@@ -163,8 +167,7 @@ type patternConn struct {
 	channels       []string
 	healthInterval time.Duration
 
-	cancel context.CancelFunc
-	wg     conc.WaitGroup
+	loops *tick.Scope
 
 	mu    sync.RWMutex
 	rings map[string]map[*ring]struct{}
@@ -173,25 +176,30 @@ type patternConn struct {
 	up    bool
 }
 
-func newPatternConn(client *redis.Client, name string, patterns, channels []string, healthInterval time.Duration) *patternConn {
-	ctx, cancel := context.WithCancel(context.Background())
+func (m *mux) newPatternConn(name string, patterns, channels []string) *patternConn {
 	c := &patternConn{
-		client:         client,
+		client:         m.client,
 		name:           name,
 		patterns:       patterns,
 		channels:       channels,
-		healthInterval: healthInterval,
-		cancel:         cancel,
+		healthInterval: m.healthInterval,
+		loops:          tick.Open(tick.WithHook(context.Background(), m.taskHook), 1),
 		rings:          map[string]map[*ring]struct{}{},
 		ready:          make(chan struct{}),
 	}
-	c.wg.Go(func() { c.supervise(ctx) })
+	c.loops.Go("redis-subscription", func(ctx context.Context) (tick.None, error) {
+		c.supervise(ctx)
+		return tick.None{}, nil
+	})
 	return c
 }
 
+// stop ends the subscription and waits for it. A second call is safe.
 func (c *patternConn) stop() {
-	c.cancel()
-	c.wg.Wait()
+	c.loops.Cancel()
+	if err := c.loops.Close(context.Background()); err != nil {
+		slog.Error("redis subscription failed", "group", c.name, "error", err)
+	}
 }
 
 // supervise keeps a subscription open until ctx ends. Any failure ends that
@@ -201,7 +209,7 @@ func (c *patternConn) supervise(ctx context.Context) {
 	delay := minReconnectDelay
 	lost := false
 	for ctx.Err() == nil {
-		confirmed, err := c.receive(ctx)
+		confirmed, err := c.receiveRecovered(ctx)
 		c.markDown() //nolint:contextcheck // the down mark is recorded after the receive context failed
 		if ctx.Err() != nil {
 			return
@@ -222,6 +230,19 @@ func (c *patternConn) supervise(ctx context.Context) {
 		}
 		delay = min(2*delay, maxReconnectDelay)
 	}
+}
+
+// errReceivePanicked is the failure of a subscription that panicked. The panic value
+// stays in the log.
+var errReceivePanicked = errors.New("subscription panicked")
+
+// receiveRecovered is receive, with a panic as one more way for a connection to fail:
+// the subscribers of the group get a new subscription and learn of the gap.
+func (c *patternConn) receiveRecovered(ctx context.Context) (confirmed bool, err error) {
+	if telemetry.RunRecovered("redis subscription", func() { confirmed, err = c.receive(ctx) }) {
+		return false, errReceivePanicked
+	}
+	return confirmed, err
 }
 
 // receive subscribes and routes messages until the connection fails. The first
