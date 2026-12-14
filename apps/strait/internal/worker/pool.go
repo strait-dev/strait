@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"sync/atomic"
+	"time"
 
 	"github.com/leonardomso/tick"
 	"github.com/leonardomso/tick/pool"
@@ -134,13 +135,26 @@ func (p *Pool) DroppedTasks() uint64 {
 // counted is a count of the pool, which is never below 0.
 func counted(n int64) uint64 { return uint64(max(n, 0)) }
 
+// poolStopGrace is how long a Shutdown whose time is over still waits, so a run that has just
+// ended can save its result and is not left to the recovery of its lease.
+const poolStopGrace = 500 * time.Millisecond
+
 // Shutdown refuses new work and waits for the tasks in the pool, also those in its queue. If
-// ctx ends first, it returns at once with an error that matches ctx.Err(), so a customer call
-// that hangs cannot hold a shutdown. It cancels nothing: the tasks go on until the process
-// ends. It can be called more than once.
+// ctx ends first, it waits at most poolStopGrace more and returns an error that matches
+// ctx.Err(), so a customer call that hangs cannot hold a shutdown. It cancels nothing: the
+// tasks go on until the process ends. It can be called more than once.
 func (p *Pool) Shutdown(ctx context.Context) error {
 	p.stopped.Store(true)
-	return p.inner.Drain(ctx)
+	err := p.inner.Drain(ctx)
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	grace, stop := context.WithTimeout(context.WithoutCancel(ctx), poolStopGrace)
+	defer stop()
+	if graceErr := p.inner.Drain(grace); graceErr != nil {
+		slog.Warn("pool: tasks still running after shutdown", "error", graceErr)
+	}
+	return err
 }
 
 // submit is Submit with a call made once fn's slot is free, so work claimed from there sees it.
