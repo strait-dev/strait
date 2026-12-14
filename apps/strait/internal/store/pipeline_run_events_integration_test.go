@@ -35,7 +35,7 @@ func TestEveryPipelineRunWriterWritesOneEventPerMove(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
-	p := newViewProject(t, ctx, q)
+	p := newKindProject(t, ctx, q)
 	failed := map[string]any{"finished_at": time.Now(), "failure_reason": domain.FailureReasonJobError}
 
 	t.Run("PIPE-191 create, move and a lost move", func(t *testing.T) {
@@ -97,7 +97,7 @@ func TestPipelineRunEventCarriesItsRun(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
-	p := newViewProject(t, ctx, q)
+	p := newKindProject(t, ctx, q)
 	run := p.run(t, ctx, q, domain.WfStatusRunning)
 	require.NoError(t, q.UpdatePipelineRunStatusScoped(ctx, p.scope, run.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
 		"finished_at": time.Now(), "failure_reason": domain.FailureReasonJobError,
@@ -122,7 +122,7 @@ func TestRetentionTakesAPipelineRunAfterItsMembers(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
-	p := newViewProject(t, ctx, q)
+	p := newKindProject(t, ctx, q)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		_, err := testDB.Pool.Exec(ctx, query, args...)
@@ -191,7 +191,7 @@ func TestPipelineTriggerKeyIsTakenOverFromAnEndedRun(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
-	p := newViewProject(t, ctx, q)
+	p := newKindProject(t, ctx, q)
 	holder := p.run(t, ctx, q, domain.WfStatusRunning)
 	key := store.TriggerKey{ProjectID: p.id, Kind: store.TriggerKeyPipeline, DefinitionID: p.pipeline.ID, Key: "k"}
 	heldBy, err := store.ClaimTriggerKey(ctx, testDB.Pool, key, holder.ID)
