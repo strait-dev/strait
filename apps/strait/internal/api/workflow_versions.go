@@ -97,7 +97,10 @@ func (s *Server) handleListWorkflowVersionSteps(ctx context.Context, input *List
 	if err != nil {
 		return nil, internalError("failed to list workflow version steps", err)
 	}
-	return &ListWorkflowVersionStepsOutput{Body: steps}, nil
+	if err := s.requireStepsEnvironment(ctx, steps); err != nil {
+		return nil, err
+	}
+	return &ListWorkflowVersionStepsOutput{Body: redactedWorkflowSteps(steps)}, nil
 }
 
 type WorkflowVersionDiffInput struct {
@@ -121,6 +124,12 @@ func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowV
 	}
 	fromSteps, toSteps, err := s.diffedVersionSteps(ctx, scope, input)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireStepsEnvironment(ctx, fromSteps); err != nil {
+		return nil, err
+	}
+	if err := s.requireStepsEnvironment(ctx, toSteps); err != nil {
 		return nil, err
 	}
 	fromRefs, toRefs := stepRefSet(fromSteps), stepRefSet(toSteps)

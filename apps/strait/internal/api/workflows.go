@@ -230,7 +230,7 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		"cron":         wf.Cron,
 	})
 
-	return &CreateWorkflowOutput{Body: workflowResponse{Workflow: wf, Steps: steps}}, nil
+	return &CreateWorkflowOutput{Body: workflowResponse{Workflow: wf, Steps: redactedWorkflowSteps(steps)}}, nil
 }
 
 type GetWorkflowInput struct {
@@ -255,7 +255,7 @@ func (s *Server) handleGetWorkflow(ctx context.Context, input *GetWorkflowInput)
 		return nil, internalError("failed to list workflow steps", err)
 	}
 
-	return &GetWorkflowOutput{Body: workflowResponse{Workflow: wf, Steps: steps}}, nil
+	return &GetWorkflowOutput{Body: workflowResponse{Workflow: wf, Steps: redactedWorkflowSteps(steps)}}, nil
 }
 
 type ListWorkflowsInput struct {
@@ -355,7 +355,7 @@ func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflow
 			return nil, internalError("failed to list workflow steps", err)
 		}
 		wf.UpdatedBy = state.before.UpdatedBy
-		return &UpdateWorkflowOutput{Body: updateWorkflowResponseBody{Workflow: wf, Steps: steps}}, nil
+		return &UpdateWorkflowOutput{Body: updateWorkflowResponseBody{Workflow: wf, Steps: redactedWorkflowSteps(steps)}}, nil
 	}
 	if err := s.persistWorkflowUpdate(ctx, state, req); err != nil {
 		return nil, err
@@ -569,7 +569,7 @@ func (s *Server) updatedWorkflowResponse(ctx context.Context, state *updateWorkf
 		return updateWorkflowResponseBody{}, internalError("failed to list workflow steps", err)
 	}
 
-	resp := updateWorkflowResponseBody{Workflow: wf, Steps: steps}
+	resp := updateWorkflowResponseBody{Workflow: wf, Steps: redactedWorkflowSteps(steps)}
 	s.emitWorkflowUpdatedAudit(ctx, state, req, &resp)
 	return resp, nil
 }
@@ -717,6 +717,9 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		}
 		if errors.Is(err, workflow.ErrNoSteps) {
 			return nil, huma.Error409Conflict("workflow has no steps")
+		}
+		if errors.Is(err, domain.ErrWorkflowPolicyViolation) {
+			return nil, huma.Error409Conflict(err.Error())
 		}
 		return nil, internalError("failed to trigger workflow", fmt.Errorf("workflow %s: %w", workflowID, err))
 	}
@@ -985,6 +988,9 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 	if err := s.requireStepsEnvironment(ctx, sourceSteps); err != nil {
 		return nil, err
 	}
+	if err := s.validateWorkflowPolicy(ctx, newWf.ProjectID, sourceSteps); err != nil {
+		return nil, workflowPolicyError(err, http.StatusBadRequest)
+	}
 	// The source may predate the project's minimum interval.
 	if err := s.checkProjectScheduleInterval(ctx, newWf.ProjectID, newWf.Cron); err != nil {
 		return nil, err
@@ -1027,7 +1033,7 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		fieldStepCount:       len(newSteps),
 	})
 
-	return &CloneWorkflowOutput{Body: workflowResponse{Workflow: newWf, Steps: newSteps}}, nil
+	return &CloneWorkflowOutput{Body: workflowResponse{Workflow: newWf, Steps: redactedWorkflowSteps(newSteps)}}, nil
 }
 
 type GetActiveVersionsInput struct {

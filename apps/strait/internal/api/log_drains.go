@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/logdrain"
 	"strait/internal/store"
 	"strait/internal/usage"
@@ -146,6 +147,7 @@ func redactLogDrainAuth(d *domain.LogDrain) *domain.LogDrain {
 		return nil
 	}
 	out := *d
+	out.EndpointURL = httputil.RedactURLForLog(d.EndpointURL)
 	if len(d.AuthConfig) > 0 {
 		out.AuthConfig = make(map[string]string, len(d.AuthConfig))
 		for k := range d.AuthConfig {

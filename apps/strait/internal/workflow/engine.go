@@ -58,6 +58,7 @@ type EngineStore interface {
 	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
 	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
 	GetWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) (*domain.WorkflowVersion, error)
+	GetWorkflowPolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error)
 	// GetWorkflow reads a workflow for a trigger that names no project.
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	CountRunningWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, workflowID string) (int, error)
@@ -246,6 +247,23 @@ type preparedWorkflowTrigger struct {
 	snapshot *domain.WorkflowSnapshot
 }
 
+// checkWorkflowPolicy applies the project's current policy to the effective
+// steps of a trigger, after canary routing and trigger-time overrides.
+func (e *WorkflowEngine) checkWorkflowPolicy(ctx context.Context, projectID string, steps []domain.WorkflowStep) error {
+	scope, err := projectScopeOf(projectID)
+	if err != nil {
+		return fmt.Errorf("load workflow policy: %w", err)
+	}
+	policy, err := e.store.GetWorkflowPolicyByProjectScoped(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("load workflow policy: %w", err)
+	}
+	if err := policy.CheckSteps(steps); err != nil {
+		return fmt.Errorf("workflow policy: %w", err)
+	}
+	return nil
+}
+
 func (e *WorkflowEngine) prepareWorkflowTrigger(
 	ctx context.Context,
 	wf *domain.Workflow,
@@ -264,6 +282,9 @@ func (e *WorkflowEngine) prepareWorkflowTrigger(
 	}
 	if err := ValidateDAG(steps); err != nil {
 		return preparedWorkflowTrigger{}, fmt.Errorf("validate workflow dag: %w", err)
+	}
+	if err := e.checkWorkflowPolicy(ctx, wf.ProjectID, steps); err != nil {
+		return preparedWorkflowTrigger{}, err
 	}
 	if err := e.enforceWorkflowConcurrency(ctx, wf.ProjectID, workflowID, wf.MaxConcurrentRuns); err != nil {
 		return preparedWorkflowTrigger{}, err

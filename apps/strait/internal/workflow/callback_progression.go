@@ -458,6 +458,9 @@ func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, rea
 		return fmt.Errorf("get workflow step approval: %w", aprErr)
 	}
 	if approval != nil && approval.Status == domain.ApprovalStatusPending {
+		if len(approval.Approvers) > 0 && !slices.Contains(approval.Approvers, actor) {
+			return refuseStep("actor %s is not an allowed approver for step %s", actor, stepRef)
+		}
 		rejectedBy := actor
 		if rejectedBy == "" {
 			rejectedBy = "skip"
@@ -525,6 +528,9 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, ste
 	if !isPendingOrWaitingStepStatus(stepRun.Status) {
 		return refuseStep("cannot force-complete step in %s status", stepRun.Status)
 	}
+	if err := s.refuseApprovalForceComplete(ctx, scope, stepRun.ID, stepRef); err != nil {
+		return err
+	}
 
 	now := time.Now()
 	fields := map[string]any{fieldFinishedAt: now}
@@ -544,6 +550,17 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, ste
 
 	if err := s.finishSteps(ctx, []finishedStep{{wc: wc, step: *stepRun, from: stepRun.Status}}); err != nil {
 		return fmt.Errorf("advance after force-complete: %w", err)
+	}
+	return nil
+}
+
+func (s *StepCallback) refuseApprovalForceComplete(ctx context.Context, scope storepkg.ProjectScope, stepRunID, stepRef string) error {
+	approval, err := s.store.GetWorkflowStepApprovalByStepRunIDScoped(ctx, scope, stepRunID)
+	if err != nil {
+		return fmt.Errorf("get workflow step approval: %w", err)
+	}
+	if approval != nil {
+		return refuseStep("cannot force-complete approval step %s; approve it instead", stepRef)
 	}
 	return nil
 }

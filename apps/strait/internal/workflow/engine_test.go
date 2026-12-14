@@ -35,6 +35,7 @@ type mockEngineStore struct {
 	getWorkflowFn                     func(ctx context.Context, id string) (*domain.Workflow, error)
 	getLatestWorkflowCanaryFn         func(ctx context.Context, workflowID string) (*domain.CanaryDeployment, error)
 	getWorkflowVersionFn              func(ctx context.Context, workflowID string, version int) (*domain.WorkflowVersion, error)
+	getWorkflowPolicyFn               func(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error)
 	listStepsByWorkflowVerFn          func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
 	countRunningWorkflowRunsFn        func(ctx context.Context, workflowID string) (int, error)
 	createWorkflowRunFn               func(ctx context.Context, run *domain.WorkflowRun) error
@@ -72,6 +73,13 @@ func (m *mockEngineStore) GetLatestWorkflowCanary(ctx context.Context, _ store.P
 func (m *mockEngineStore) GetWorkflowVersion(ctx context.Context, workflowID string, version int) (*domain.WorkflowVersion, error) {
 	if m.getWorkflowVersionFn != nil {
 		return m.getWorkflowVersionFn(ctx, workflowID, version)
+	}
+	return nil, nil
+}
+
+func (m *mockEngineStore) GetWorkflowPolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error) {
+	if m.getWorkflowPolicyFn != nil {
+		return m.getWorkflowPolicyFn(ctx, scope)
 	}
 	return nil, nil
 }

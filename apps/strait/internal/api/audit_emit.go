@@ -281,7 +281,7 @@ func (s *Server) commitAuditEvent(
 				"resource_id", ev.ResourceID,
 				fieldProjectID, ev.ProjectID,
 				"actor_id", ev.ActorID,
-				"details", string(ev.Details),
+				"details", string(store.RedactAuditDetails(ev.Details)),
 				"panic", r,
 				"stack", string(debug.Stack()))
 			s.countAuditDropped("panic")

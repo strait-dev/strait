@@ -117,7 +117,7 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 	}
 	if trigger.Status != domain.EventTriggerStatusWaiting {
 		if trigger.Status == domain.EventTriggerStatusReceived && payloadsMatch(trigger.ResponsePayload, req.Payload) {
-			return &SendEventOutput{Body: trigger}, nil
+			return &SendEventOutput{Body: redactedEventTrigger(trigger)}, nil
 		}
 		return nil, huma.Error409Conflict("event trigger is not in waiting state")
 	}
@@ -132,7 +132,7 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 	if err := s.deliverEventToWait(ctx, trigger, req.Payload, eventKey); err != nil {
 		return nil, err
 	}
-	return &SendEventOutput{Body: trigger}, nil
+	return &SendEventOutput{Body: redactedEventTrigger(trigger)}, nil
 }
 
 // deliverEventToWait hands the payload to a waiting event trigger and records the
@@ -301,7 +301,7 @@ func (s *Server) handleGetEventTrigger(ctx context.Context, input *GetEventTrigg
 	if err != nil {
 		return nil, err
 	}
-	return &GetEventTriggerOutput{Body: trigger}, nil
+	return &GetEventTriggerOutput{Body: redactedEventTrigger(trigger)}, nil
 }
 
 type CancelEventTriggerInput struct {
@@ -372,7 +372,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 		fieldEventKey: input.EventKey,
 		"source_type": trigger.SourceType,
 	})
-	return &CancelEventTriggerOutput{Body: trigger}, nil
+	return &CancelEventTriggerOutput{Body: redactedEventTrigger(trigger)}, nil
 }
 
 type ListEventTriggersInput struct {
@@ -403,7 +403,7 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 	if err != nil {
 		return nil, internalError("failed to list event triggers", err)
 	}
-	return &ListEventTriggersOutput{Body: paginatedResult(triggers, limit, func(t domain.EventTrigger) string {
+	return &ListEventTriggersOutput{Body: paginatedResult(redactedEventTriggers(triggers), limit, func(t domain.EventTrigger) string {
 		return rowCursor(t.RequestedAt, t.ID)
 	})}, nil
 }
@@ -637,7 +637,7 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 		"trigger_count":  len(resolved),
 		fieldPayloadSize: len(req.Payload),
 	})
-	return &SendEventByPrefixOutput{Body: map[string]any{"resolved": len(resolved), "triggers": resolved}}, nil
+	return &SendEventByPrefixOutput{Body: map[string]any{"resolved": len(resolved), "triggers": redactedEventTriggers(resolved)}}, nil
 }
 
 // eventBatchReceiver is a workflow callback that resumes many event waits of workflow steps in a

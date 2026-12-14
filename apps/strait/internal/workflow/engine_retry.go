@@ -166,6 +166,9 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	if err := ValidateDAG(steps); err != nil {
 		return nil, fmt.Errorf("validate workflow dag: %w", err)
 	}
+	if err := e.checkWorkflowPolicy(ctx, origRun.ProjectID, steps); err != nil {
+		return nil, err
+	}
 
 	origStepRuns, err := e.store.ListStepRunsByWorkflowRunScoped(ctx, scope, originalRunID, maxStepRunsListed, nil)
 	if err != nil {

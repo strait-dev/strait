@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
 	"strait/internal/store"
 	"strait/internal/webhook"
 )
@@ -366,6 +367,9 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
+	}
+	if err := eventfilter.Validate(req.FilterExpr); err != nil {
+		return nil, huma.Error400BadRequest("filter_expr rejected: " + err.Error())
 	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {

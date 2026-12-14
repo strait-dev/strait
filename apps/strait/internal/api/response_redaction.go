@@ -1,0 +1,60 @@
+package api
+
+import (
+	"strait/internal/domain"
+	"strait/internal/httputil"
+)
+
+// redactedWorkflowSteps returns a shallow copy with outbound callback URLs
+// reduced to scheme and host, matching webhook delivery responses.
+func redactedWorkflowSteps(steps []domain.WorkflowStep) []domain.WorkflowStep {
+	if len(steps) == 0 {
+		return steps
+	}
+	out := make([]domain.WorkflowStep, len(steps))
+	copy(out, steps)
+	for i := range out {
+		out[i].EventNotifyURL = httputil.RedactURLForLog(out[i].EventNotifyURL)
+	}
+	return out
+}
+
+func redactedEventTrigger(trigger *domain.EventTrigger) *domain.EventTrigger {
+	if trigger == nil {
+		return nil
+	}
+	out := *trigger
+	out.NotifyURL = httputil.RedactURLForLog(out.NotifyURL)
+	return &out
+}
+
+func redactedEventTriggers(triggers []domain.EventTrigger) []domain.EventTrigger {
+	if triggers == nil {
+		return nil
+	}
+	out := make([]domain.EventTrigger, len(triggers))
+	for i := range triggers {
+		out[i] = *redactedEventTrigger(&triggers[i])
+	}
+	return out
+}
+
+func redactedWebhookSubscription(sub *domain.WebhookSubscription) *domain.WebhookSubscription {
+	if sub == nil {
+		return nil
+	}
+	out := *sub
+	out.WebhookURL = httputil.RedactURLForLog(out.WebhookURL)
+	return &out
+}
+
+func redactedWebhookSubscriptions(subs []domain.WebhookSubscription) []domain.WebhookSubscription {
+	if subs == nil {
+		return nil
+	}
+	out := make([]domain.WebhookSubscription, len(subs))
+	for i := range subs {
+		out[i] = *redactedWebhookSubscription(&subs[i])
+	}
+	return out
+}
