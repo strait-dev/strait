@@ -14,6 +14,7 @@ approval steps still use `internal/pipelines`.
 - `Decide(ctx, scope, actor, answer)` answers one. A repeat by the same person, with the same
   idempotency key or the same verdict, returns the first answer with `Repeated` set.
 - `FireTimers(ctx, tx, timers)` applies the timers that came due. `Handles(timer)` picks them.
+  `TimerKinds` and `FireTaken` are the same for the timer driver (`pipelines.TimerOwner`).
 - `CancelRuns(ctx, q, scope, runIDs)` cancels the approvals of runs that end.
 - `Inbox(ctx, scope, actor, limit, before)` lists what a person may answer, newest first.
 
@@ -32,14 +33,16 @@ and what each end writes.
 ## Seams
 
 - `Runs` and `Tx`: the owner of the runs, which gives the transaction, locks runs and wakes them.
-  The tests hold the one adapter today; pipelines will be the first real one.
+  `PipelineRuns` locks pipeline runs and hands the outcomes to a `Waker`. No waker is connected yet,
+  so an answer or an expiry of a waiting run is refused and the approval stays. The tests have a
+  fake that owns a table of runs.
 - `Channel`: `Dashboard` takes answers and needs no message, `Notifications` sends notices to the
   notification channels of the project and takes none, and the tests have a fake that takes
   answers. Real.
 
 ## Edges
 
-Imports `access`, `record`, `store` and `domain`. Imported by nothing yet.
+Imports `access`, `record`, `store` and `domain`. Imported by `cmd/strait`.
 
 ## Data
 
@@ -67,7 +70,7 @@ is in `internal/store` (`approvals*.go`).
    the route, reads the permission again, and stores the answer in one statement that checks that
    the approval waits, its time has not passed and the person is an approver. It writes the
    notices, wakes the run, and appends to the Record last.
-3. The timer driver calls `FireTimers` in the transaction that took the timers. It locks the runs,
+3. The timer driver calls `FireTaken`, which takes the timers and applies them in one transaction. It locks the runs,
    then the approvals, and does what the times in the rows ask for: expire, approve (a cost gate
    only), or escalate.
 4. A run that ends cancels its approvals in its own transaction.
@@ -81,8 +84,9 @@ States: `pending` moves once to `approved`, `rejected`, `expired` or `canceled`.
   circle.
 - `Tx.Wake` is called once per approval, in the transaction that ends it, and not for a canceled
   one.
-- The timer driver deletes a timer whose kind it does not know. Connect `FireTimers` to it before
-  anything creates an approval, or approvals never expire.
+- The timer driver fires approval timers in a transaction of their own, so they never share locks
+  with those of pipelines. A timer that fails is delayed, up to five minutes at a time, for as long
+  as it fails: a dead letter would leave an approval that never ends.
 - Nobody answers from the expiry on, whatever the timeout does, even when the timer is late. How
   late it is then decides nothing.
 - The right to decide is read from the tables, not from a cache, in the transaction of the answer,

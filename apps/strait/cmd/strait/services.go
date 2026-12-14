@@ -24,6 +24,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/api"
+	"strait/internal/approvals"
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -1155,9 +1156,13 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	// Deferred past sched.Stop, so a purge in flight keeps its connection.
 	defer closePurger()
+	approvalTimers, err := newApprovals(deps.timer.queries)
+	if err != nil {
+		return err
+	}
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
-		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default())),
+		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers)),
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
@@ -1177,6 +1182,22 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	slog.Info("shutting down scheduler")
 	sched.Stop() //nolint:contextcheck // shutdown runs after ctx is cancelled
 	return nil
+}
+
+// newApprovals builds the approvals module on queries. Nothing asks for an
+// approval yet, so no waker is connected: an answer would be refused before it is
+// stored and not lost after.
+func newApprovals(queries *store.Queries) (*approvals.Service, error) {
+	service, err := approvals.New(approvals.Config{
+		Permission: domain.ScopePipelinesWrite,
+		Reads:      queries,
+		Runs:       approvals.NewPipelineRuns(queries, nil),
+		Channels:   []approvals.Channel{approvals.Dashboard{}, approvals.Notifications{}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("approvals: %w", err)
+	}
+	return service, nil
 }
 
 // newRetention builds the background deletes of the scheduler.

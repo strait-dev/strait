@@ -32,8 +32,8 @@ const (
 	costGateTimeoutActor   = "system:cost-gate-timeout"
 )
 
-// timerKinds are the kinds apply knows. A timer of any other kind stays in the
-// table and is reported: a process of an older version must not drop the timers of
+// timerKinds are the kinds apply knows. A timer that is of neither these nor the
+// kinds of an owner stays in the table and is reported: a process of an older version must not drop the timers of
 // a newer one.
 var timerKinds = []store.TimerKind{
 	store.TimerSleep, store.TimerEventTimeout, store.TimerApprovalTimeout,
@@ -52,16 +52,42 @@ type TimerDriver struct {
 	sessionURL string
 	logger     *slog.Logger
 	batch      int
+	owners     []TimerOwner
+	// kinds are every kind the driver or an owner fires.
+	kinds []store.TimerKind
+}
+
+// TakeTimers takes timers out of the table in the transaction q is bound to.
+type TakeTimers func(ctx context.Context, q *store.Queries) ([]store.Timer, error)
+
+// TimerOwner is a module whose timers the driver fires beside its own. The driver
+// decides when, and what happens to a timer that fails; the owner brings the
+// transaction, so its locks keep their own order.
+type TimerOwner interface {
+	// TimerKinds are the kinds the owner fires.
+	TimerKinds() []store.TimerKind
+	// FireTaken calls take and applies what it returns in one transaction. It
+	// returns the timers of the last try, also with an error.
+	FireTaken(ctx context.Context, take func(context.Context, *store.Queries) ([]store.Timer, error)) ([]store.Timer, error)
 }
 
 // NewTimerDriver returns a driver that hands finished steps to callback.
 // sessionURL must reach PostgreSQL without a transaction-mode pooler: the leader
 // holds its lock and listens on one session there.
-func NewTimerDriver(queries *store.Queries, callback *StepCallback, sessionURL string, logger *slog.Logger) *TimerDriver {
+func NewTimerDriver(
+	queries *store.Queries, callback *StepCallback, sessionURL string, logger *slog.Logger, owners ...TimerOwner,
+) *TimerDriver {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &TimerDriver{queries: queries, callback: callback, sessionURL: sessionURL, logger: logger, batch: timerBatchSize}
+	kinds := slices.Clone(timerKinds)
+	for _, owner := range owners {
+		kinds = append(kinds, owner.TimerKinds()...)
+	}
+	return &TimerDriver{
+		queries: queries, callback: callback, sessionURL: sessionURL, logger: logger, batch: timerBatchSize,
+		owners: slices.Clone(owners), kinds: kinds,
+	}
 }
 
 // Run leads when it can and fires timers until ctx ends.
@@ -84,17 +110,46 @@ func (d *TimerDriver) Run(ctx context.Context) {
 	}
 }
 
-// FireDue fires one batch of due timers and returns how many it took. When the
-// batch's transaction fails, the batch is fired in halves until the timer that
-// cannot be applied stands alone, so it delays only itself.
+// FireDue fires one batch of due timers, and one of each owner that has some, and
+// returns how many it took. When the transaction of a batch fails, the batch is
+// fired in halves until the timer that cannot be applied stands alone, so it
+// delays only itself.
 func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "pipeline.FireDueTimers")
 	defer span.End()
 
+	total, err := d.fireBatch(ctx, timerKinds, d.fire)
+	for _, owner := range d.owners {
+		taken, ownerErr := d.fireOwned(ctx, owner)
+		total, err = total+taken, errors.Join(err, ownerErr)
+	}
+	return total, err
+}
+
+// fireOwned fires a batch of owner. An owner with nothing due costs one read.
+func (d *TimerDriver) fireOwned(ctx context.Context, owner TimerOwner) (int, error) {
+	kinds := owner.TimerKinds()
+	delay, waits, err := d.queries.NextTimerDelay(ctx, kinds)
+	if err != nil || !waits || delay > 0 {
+		return 0, err
+	}
+	return d.fireBatch(ctx, kinds, func(ctx context.Context, take TakeTimers) error {
+		taken, err := owner.FireTaken(ctx, take)
+		if err == nil {
+			d.recordFired(context.WithoutCancel(ctx), taken)
+		}
+		return err
+	})
+}
+
+// firing takes timers and applies them in one transaction.
+type firing func(ctx context.Context, take TakeTimers) error
+
+func (d *TimerDriver) fireBatch(ctx context.Context, kinds []store.TimerKind, fire firing) (int, error) {
 	var taken []store.Timer
-	err := d.fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
+	err := fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
 		var err error
-		taken, err = q.TakeDueTimers(ctx, timerKinds, d.batch)
+		taken, err = q.TakeDueTimers(ctx, kinds, d.batch)
 		return taken, err
 	})
 	if err == nil {
@@ -106,7 +161,7 @@ func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
 	if len(taken) == 0 || ctx.Err() != nil {
 		return 0, fmt.Errorf("fire due timers: %w", err)
 	}
-	d.fireApart(ctx, taken, err)
+	d.fireApart(ctx, fire, taken, err)
 	return len(taken), nil
 }
 
@@ -114,9 +169,9 @@ func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
 // until a timer that was refused stands alone. One such timer among n costs
 // about 2 log n transactions and not n. A timer alone is fired once more before
 // the failure counts, because what failed it may be a write that raced it.
-func (d *TimerDriver) fireApart(ctx context.Context, timers []store.Timer, cause error) {
+func (d *TimerDriver) fireApart(ctx context.Context, fire firing, timers []store.Timer, cause error) {
 	if len(timers) == 1 {
-		if err := d.fireNamed(ctx, timers); err != nil && ctx.Err() == nil {
+		if err := fireNamed(ctx, fire, timers); err != nil && ctx.Err() == nil {
 			d.failed(ctx, timers[0], err)
 		}
 		return
@@ -124,18 +179,18 @@ func (d *TimerDriver) fireApart(ctx context.Context, timers []store.Timer, cause
 	d.logger.Warn("timer batch failed, firing it in halves", "timers", len(timers), "error", cause)
 	half := len(timers) / 2
 	for _, part := range [][]store.Timer{timers[:half], timers[half:]} {
-		err := d.fireNamed(ctx, part)
+		err := fireNamed(ctx, fire, part)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			d.fireApart(ctx, part, err)
+			d.fireApart(ctx, fire, part, err)
 		}
 	}
 }
 
-func (d *TimerDriver) fireNamed(ctx context.Context, timers []store.Timer) error {
-	return d.fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
+func fireNamed(ctx context.Context, fire firing, timers []store.Timer) error {
+	return fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
 		return q.TakeTimers(ctx, timers)
 	})
 }
@@ -168,7 +223,7 @@ func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 		}
 		wait := store.TimerIdleInterval
 		if err == nil {
-			delay, ok, nextErr := d.queries.NextTimerDelay(ctx, timerKinds)
+			delay, ok, nextErr := d.queries.NextTimerDelay(ctx, d.kinds)
 			switch {
 			case nextErr != nil:
 				d.logger.Warn("reading the next timer failed", "error", nextErr)
@@ -190,7 +245,7 @@ func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 // ReportUnhandled logs and counts the due timers of a kind this process does not
 // know. They stay in the table until a process that knows them leads.
 func (d *TimerDriver) ReportUnhandled(ctx context.Context) error {
-	found, err := d.queries.ListUnhandledTimers(ctx, timerKinds)
+	found, err := d.queries.ListUnhandledTimers(ctx, d.kinds)
 	if err != nil {
 		return err
 	}
@@ -205,7 +260,7 @@ func (d *TimerDriver) ReportUnhandled(ctx context.Context) error {
 }
 
 // fire takes timers and applies them in one transaction, then reports them.
-func (d *TimerDriver) fire(ctx context.Context, take func(context.Context, *store.Queries) ([]store.Timer, error)) error {
+func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 	var taken []store.Timer
 	var fired firedTimers
 	var pending *effects
@@ -248,14 +303,15 @@ func (d *TimerDriver) fire(ctx context.Context, take func(context.Context, *stor
 }
 
 // failed delays a timer that could not be applied, or makes it a dead letter
-// when its last retry is used up.
+// when its last retry is used up. Dead letters are about pipelines, so the timer
+// of an owner is delayed for as long as it fails.
 func (d *TimerDriver) failed(ctx context.Context, due store.Timer, cause error) {
 	failures, delay := retryAfter(due.Attempts, cause)
 	d.logger.Error("firing timer failed", "kind", due.Kind, "subject_id", due.SubjectID,
 		"project_id", due.ProjectID, "attempt", due.Attempts+failures, "error", cause)
 	kind := attribute.String("kind", string(due.Kind))
 	pipelineMetrics.timersFired.Add(ctx, 1, metric.WithAttributes(kind, attribute.String("outcome", "error")))
-	if due.Attempts+failures <= maxRetries {
+	if due.Attempts+failures <= maxRetries || !slices.Contains(timerKinds, due.Kind) {
 		if err := d.queries.DelayTimer(ctx, due.Kind, due.SubjectID, failures, cause.Error(), delay); err != nil {
 			d.logger.Error("delaying failed timer", "kind", due.Kind, "subject_id", due.SubjectID, "error", err)
 		}

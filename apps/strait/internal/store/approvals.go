@@ -8,18 +8,18 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
-// The kinds of timer an approval has. They are not TimerKind constants until the
-// timer driver handles them: it drops a timer whose kind it does not know, so
-// nothing may create an approval before it does.
+// The kinds of timer an approval has. The approvals module fires them.
 const (
 	// TimerApprovalExpiry ends an approval nobody answered. The subject is the
 	// approval.
-	TimerApprovalExpiry = "approval_expiry"
+	TimerApprovalExpiry TimerKind = "approval_expiry"
 	// TimerApprovalEscalation tells the escalation list of an approval that still
 	// waits. The subject is the approval.
-	TimerApprovalEscalation = "approval_escalation"
+	TimerApprovalEscalation TimerKind = "approval_escalation"
 )
 
 // ErrApprovalMissing means the scope holds no approval with the id.
@@ -130,7 +130,7 @@ var createApprovalSQL = `
 	),
 	armed AS (` + timerInsert(`SELECT t.kind, a.id::text, a.project_id, a.environment_id, t.fire_at
 		FROM created a,
-		     LATERAL (VALUES ('`+TimerApprovalExpiry+`', a.expires_at), ('`+TimerApprovalEscalation+`', a.escalate_at)) AS t(kind, fire_at)
+		     LATERAL (VALUES ('`+string(TimerApprovalExpiry)+`', a.expires_at), ('`+string(TimerApprovalEscalation)+`', a.escalate_at)) AS t(kind, fire_at)
 		WHERE t.fire_at IS NOT NULL`) + `),
 	event AS (` + approvalEvents(TopicApprovalCreated, "created") + `)
 	SELECT ` + approvalColumns + ` FROM created a`
@@ -204,6 +204,37 @@ func (q *Queries) RunsOfApprovals(ctx context.Context, system SystemScope, appro
 		return nil, fmt.Errorf("runs of approvals: %w", err)
 	}
 	return runs, nil
+}
+
+// LockRunsOfApprovals locks the pipeline runs until the transaction ends, in id
+// order as LockPipelineRuns does, and returns those that have not ended.
+func (q *Queries) LockRunsOfApprovals(ctx context.Context, runs []ApprovalRun) ([]ApprovalRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockRunsOfApprovals")
+	defer span.End()
+
+	projects, ids := make([]string, len(runs)), make([]string, len(runs))
+	for i, run := range runs {
+		projects[i], ids[i] = run.ProjectID, run.RunID
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT project_id::text, id::text, status FROM pipeline_runs
+		WHERE id = ANY($2::uuid[]) AND (project_id::text, id) IN (SELECT * FROM unnest($1::text[], $2::uuid[]))
+		ORDER BY id FOR NO KEY UPDATE`, projects, ids)
+	if err != nil {
+		return nil, fmt.Errorf("lock runs of approvals: %w", err)
+	}
+	var open []ApprovalRun
+	var run ApprovalRun
+	var status domain.PipelineRunStatus
+	if _, err := pgx.ForEachRow(rows, []any{&run.ProjectID, &run.RunID, &status}, func() error {
+		if !status.IsTerminal() {
+			open = append(open, run)
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("lock runs of approvals: %w", err)
+	}
+	return open, nil
 }
 
 // LockPendingApprovals locks those of the approvals that still wait, in id order,

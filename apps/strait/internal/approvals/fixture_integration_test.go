@@ -4,6 +4,7 @@ package approvals_test
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"testing"
@@ -22,6 +23,8 @@ import (
 )
 
 var approvalsDB *testutil.TestDB
+
+var errStuck = errors.New("the run cannot go on")
 
 func TestMain(m *testing.M) {
 	if url := os.Getenv(crashChildEnv); url != "" {
@@ -79,6 +82,8 @@ type testRuns struct {
 	lock func()
 	// wake, when set, runs before the wake is written.
 	wake func() error
+	// failWakeOf is a run that cannot be woken.
+	failWakeOf string
 	// commit, when set, runs after everything else and before the commit.
 	commit func() error
 }
@@ -136,6 +141,9 @@ func (t testTx) Wake(ctx context.Context, outcomes []approvals.Outcome) error {
 		}
 	}
 	for _, outcome := range outcomes {
+		if outcome.Approval.RunID == t.runs.failWakeOf {
+			return errStuck
+		}
 		if _, err := t.tx.Exec(ctx, `UPDATE approval_test_runs SET wakes = wakes + 1, outcome = $2 WHERE id = $1`,
 			outcome.Approval.RunID, outcome.Approval.State); err != nil {
 			return err
@@ -163,7 +171,7 @@ func (w *world) join(t *testing.T, person, permission string) (roleID string) {
 	return roleID
 }
 
-func newService(q *store.Queries, runs testRuns, channels ...approvals.Channel) (*approvals.Service, error) {
+func newService(q *store.Queries, runs approvals.Runs, channels ...approvals.Channel) (*approvals.Service, error) {
 	if len(channels) == 0 {
 		channels = []approvals.Channel{approvals.Dashboard{}, approvals.Notifications{}}
 	}

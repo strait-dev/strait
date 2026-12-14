@@ -18,6 +18,27 @@ func Handles(t store.Timer) bool {
 	return t.Kind == store.TimerApprovalExpiry || t.Kind == store.TimerApprovalEscalation
 }
 
+// TimerKinds are the kinds of timer FireTaken fires.
+func (s *Service) TimerKinds() []store.TimerKind {
+	return []store.TimerKind{store.TimerApprovalExpiry, store.TimerApprovalEscalation}
+}
+
+// FireTaken takes timers and applies them in one transaction of the owner of the
+// runs. It returns the timers of the last try, also with an error, so the timer
+// driver can tell which of them failed.
+func (s *Service) FireTaken(
+	ctx context.Context, take func(context.Context, *store.Queries) ([]store.Timer, error),
+) ([]store.Timer, error) {
+	var taken []store.Timer
+	err := s.runs.InTx(ctx, func(ctx context.Context, tx Tx) (err error) {
+		if taken, err = take(ctx, tx.Queries()); err != nil {
+			return err
+		}
+		return s.FireTimers(ctx, tx, taken)
+	})
+	return taken, err
+}
+
 // step is what the clock asks of an approval that waits.
 type step int
 
