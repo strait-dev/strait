@@ -11,6 +11,40 @@ import (
 	"strait/internal/domain"
 )
 
+func expectedFrom(steps []domain.PipelineStep, start time.Time) *time.Time {
+	return expectedAfterDone(steps, nil, start)
+}
+
+func expectedAfterDone(steps []domain.PipelineStep, done map[string]bool, now time.Time) *time.Time {
+	stepRuns := make([]domain.PipelineStepRun, 0, len(done))
+	for ref := range done {
+		stepRuns = append(stepRuns, domain.PipelineStepRun{StepRef: ref, Status: domain.StepCompleted})
+	}
+	return ExpectedCompletion(&domain.PipelineRun{Status: domain.WfStatusRunning}, steps, stepRuns, nil, now)
+}
+
+// TestExpectedCompletion_PastRuns_PIPE189: what past runs took wins over the
+// definition, and a running step only adds the time it has left.
+func TestExpectedCompletion_PastRuns_PIPE189(t *testing.T) {
+	t.Parallel()
+	steps := []domain.PipelineStep{
+		{StepRef: "a", ExpectedDurationSecs: 100},
+		{StepRef: "b", DependsOn: []string{"a"}, ExpectedDurationSecs: 7},
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	typical := map[string]time.Duration{"a": 10 * time.Second}
+	started := now.Add(-4 * time.Second)
+	run := &domain.PipelineRun{Status: domain.WfStatusRunning}
+	stepRuns := []domain.PipelineStepRun{{StepRef: "a", Status: domain.StepRunning, StartedAt: &started}}
+
+	got := ExpectedCompletion(run, steps, stepRuns, typical, now)
+	require.NotNil(t, got)
+	assert.Equal(t, now.Add(13*time.Second), *got)
+
+	run.Status = domain.WfStatusCompleted
+	assert.Nil(t, ExpectedCompletion(run, steps, stepRuns, typical, now), "a run that ended expects nothing")
+}
+
 func TestExpectedCompletion_LinearDAG_PIPE188(t *testing.T) {
 	t.Parallel()
 	steps := []domain.PipelineStep{
@@ -20,7 +54,7 @@ func TestExpectedCompletion_LinearDAG_PIPE188(t *testing.T) {
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(60 * time.Second)
@@ -39,7 +73,7 @@ func TestExpectedCompletion_ParallelDAG(t *testing.T) {
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(25 * time.Second)
@@ -59,7 +93,7 @@ func TestExpectedCompletion_DiamondDAG(t *testing.T) {
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(30 * time.Second)
@@ -79,7 +113,7 @@ func TestExpectedCompletion_Recalculation_PIPE189(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 15, 0, time.UTC)
 	completed := map[string]bool{"a": true}
 
-	got := RecalculateExpectedCompletion(steps, completed, now)
+	got := expectedAfterDone(steps, completed, now)
 	require.NotNil(t, got)
 
 	// Remaining: b(20) -> c(30) = 50s from now.
@@ -97,7 +131,7 @@ func TestExpectedCompletion_NoExpectedDurations(t *testing.T) {
 	}
 
 	start := time.Now()
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	assert.Nil(t, got)
 }
 
@@ -110,7 +144,7 @@ func TestExpectedCompletion_MixedDurations(t *testing.T) {
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(10 * time.Second)
@@ -121,7 +155,7 @@ func TestExpectedCompletion_MixedDurations(t *testing.T) {
 
 func TestExpectedCompletion_EmptySteps(t *testing.T) {
 	t.Parallel()
-	got := CalculateExpectedCompletion(nil, time.Now())
+	got := expectedFrom(nil, time.Now())
 	assert.Nil(t, got)
 }
 
@@ -132,7 +166,7 @@ func TestExpectedCompletion_SingleStep(t *testing.T) {
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(42 * time.Second)
@@ -149,7 +183,7 @@ func TestExpectedCompletion_DuplicateDependencyRefs(t *testing.T) {
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(30 * time.Second)
@@ -167,7 +201,7 @@ func TestExpectedCompletion_IndependentStepsUseLongestDuration(t *testing.T) {
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(30 * time.Second)
@@ -185,7 +219,7 @@ func TestExpectedCompletion_UnknownDependencyDoesNotBlockKnownRoots(t *testing.T
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(15 * time.Second)
@@ -202,7 +236,7 @@ func TestRecalculateExpectedCompletion_AllCompleted(t *testing.T) {
 	}
 
 	completed := map[string]bool{"a": true, "b": true}
-	got := RecalculateExpectedCompletion(steps, completed, time.Now())
+	got := expectedAfterDone(steps, completed, time.Now())
 	assert.Nil(t, got)
 }
 
@@ -216,7 +250,7 @@ func TestRecalculateExpectedCompletion_CompletedParentsUnblockRemainingDAG(t *te
 
 	now := time.Date(2026, 1, 1, 0, 0, 5, 0, time.UTC)
 	completed := map[string]bool{"a": true}
-	got := RecalculateExpectedCompletion(steps, completed, now)
+	got := expectedAfterDone(steps, completed, now)
 	require.NotNil(t, got)
 
 	want := now.Add(20 * time.Second)
@@ -234,7 +268,7 @@ func TestRecalculateExpectedCompletion_DuplicateRemainingDependencyRefs(t *testi
 	}
 
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := RecalculateExpectedCompletion(steps, nil, now)
+	got := expectedAfterDone(steps, nil, now)
 	require.NotNil(t, got)
 
 	want := now.Add(35 * time.Second)
@@ -252,7 +286,7 @@ func TestExpectedCompletion_UnorderedDefinitionsUseTopologicalFallback(t *testin
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(60 * time.Second)
@@ -270,7 +304,7 @@ func TestRecalculateExpectedCompletion_LargeCompletedPrefix(t *testing.T) {
 	}
 
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := RecalculateExpectedCompletion(steps, completed, now)
+	got := expectedAfterDone(steps, completed, now)
 	require.NotNil(t, got)
 
 	want := now.Add(400 * time.Second)
@@ -287,7 +321,7 @@ func TestRecalculateExpectedCompletion_NonPrefixCompletionUsesFallback(t *testin
 	}
 
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := RecalculateExpectedCompletion(steps, completed, now)
+	got := expectedAfterDone(steps, completed, now)
 	require.NotNil(t, got)
 
 	want := now.Add(3 * time.Second)
@@ -328,7 +362,7 @@ func FuzzExpectedCompletionCalculation_PIPE190(f *testing.F) {
 		}
 
 		// Must never panic.
-		_ = CalculateExpectedCompletion(steps, time.Now())
+		_ = expectedFrom(steps, time.Now())
 	})
 }
 
@@ -356,7 +390,7 @@ func TestExpectedCompletion_MaxIntDuration(t *testing.T) {
 	}
 
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 	assert.False(t,
 		got.Before(start),
@@ -374,7 +408,7 @@ func TestExpectedCompletion_ZeroDuration(t *testing.T) {
 
 	// All zero durations, has steps with ExpectedDurationSecs but all are 0.
 	// hasAny check looks for > 0, so this should return nil.
-	got := CalculateExpectedCompletion(steps, time.Now())
+	got := expectedFrom(steps, time.Now())
 	assert.Nil(t, got)
 }
 
@@ -383,7 +417,7 @@ func TestExpectedCompletion_1000StepPipeline(t *testing.T) {
 	steps := expectedCompletionChain(1000)
 
 	start := time.Now()
-	got := CalculateExpectedCompletion(steps, start)
+	got := expectedFrom(steps, start)
 	require.NotNil(t, got)
 
 	want := start.Add(1000 * time.Second)
@@ -398,7 +432,7 @@ func BenchmarkCalculateExpectedCompletion(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = CalculateExpectedCompletion(steps, start)
+		_ = expectedFrom(steps, start)
 	}
 }
 
@@ -408,7 +442,7 @@ func BenchmarkCalculateExpectedCompletion_Chain1000(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		got := CalculateExpectedCompletion(steps, start)
+		got := expectedFrom(steps, start)
 		if got == nil {
 			b.Fatal("expected non-nil result")
 		}
@@ -425,7 +459,7 @@ func BenchmarkRecalculateExpectedCompletion_PartialChain100(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = RecalculateExpectedCompletion(steps, completed, now)
+		_ = expectedAfterDone(steps, completed, now)
 	}
 }
 
@@ -439,7 +473,7 @@ func BenchmarkRecalculateExpectedCompletion_PartialChain1000(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		got := RecalculateExpectedCompletion(steps, completed, now)
+		got := expectedAfterDone(steps, completed, now)
 		if got == nil {
 			b.Fatal("expected non-nil result")
 		}

@@ -1,6 +1,7 @@
 package pipelines
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -21,7 +22,7 @@ func TestSimulate_DryRun_LinearDAG_PIPE166(t *testing.T) {
 	}
 	req := &SimulateRequest{Mode: SimModeDryRun}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 	require.Len(t, result.ExecutionPlan,
 
@@ -52,7 +53,7 @@ func TestSimulate_DryRun_ParallelBranches(t *testing.T) {
 	}
 	req := &SimulateRequest{Mode: SimModeDryRun}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 
 	// b and c should be in the same parallel group.
@@ -74,11 +75,11 @@ func TestSimulate_DryRun_ConditionalBranch(t *testing.T) {
 	t.Parallel()
 	steps := []domain.PipelineStep{
 		{StepRef: "a", StepType: "job"},
-		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}, Condition: json.RawMessage(`{"op":"eq","left":"status","right":"ok"}`)},
+		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}, Condition: json.RawMessage(`{"type":"step_status","step_ref":"a","status":"completed"}`)},
 	}
 	req := &SimulateRequest{Mode: SimModeDryRun}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 	assert.True(t, result.
 		ConditionResults["b"])
@@ -90,17 +91,18 @@ func TestSimulate_DryRun_NonLinearConditionalBranches(t *testing.T) {
 	t.Parallel()
 	steps := []domain.PipelineStep{
 		{StepRef: "a", StepType: "job"},
-		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}, Condition: json.RawMessage(`{"op":"eq","left":"status","right":"ok"}`)},
-		{StepRef: "c", StepType: "job", DependsOn: []string{"a"}, Condition: json.RawMessage(`{"op":"exists","path":"payload.id"}`)},
+		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}, Condition: json.RawMessage(`{"type":"step_status","step_ref":"a","status":"completed"}`)},
+		{StepRef: "c", StepType: "job", DependsOn: []string{"a"}, Condition: json.RawMessage(`{"type":"step_status","step_ref":"a","status":"failed"}`)},
 	}
 	req := &SimulateRequest{Mode: SimModeDryRun}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"b": true, "c": true}, result.ConditionResults)
+	assert.Equal(t, map[string]bool{"b": true, "c": false}, result.ConditionResults)
 	require.Len(t, result.ExecutionPlan, 3)
-	assert.NotNil(t, result.ExecutionPlan[1].ConditionMet)
-	assert.NotNil(t, result.ExecutionPlan[2].ConditionMet)
+	assert.Equal(t, map[string]domain.StepRunStatus{
+		"a": domain.StepCompleted, "b": domain.StepCompleted, "c": domain.StepSkipped,
+	}, simulatedStatuses(result))
 }
 
 func TestSimulate_CostEstimation_PIPE167(t *testing.T) {
@@ -115,7 +117,7 @@ func TestSimulate_CostEstimation_PIPE167(t *testing.T) {
 	}
 	req := &SimulateRequest{Mode: SimModeDryRun}
 
-	result, err := SimulatePipeline(steps, req, costs)
+	result, err := SimulatePipeline(context.Background(), steps, req, costs)
 	require.NoError(t, err)
 	assert.EqualValues(t, 3500, result.
 		EstimatedCost,
@@ -134,7 +136,7 @@ func TestSimulate_FailureInjection_SingleStep_PIPE168(t *testing.T) {
 		FailureInjection: map[string]string{"b": "simulated failure"},
 	}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 	require.Len(t, result.FailurePaths,
 
@@ -144,7 +146,7 @@ func TestSimulate_FailureInjection_SingleStep_PIPE168(t *testing.T) {
 	assert.Equal(t, "simulated failure",
 
 		result.
-			FailurePaths[0].InjectedFailure)
+			FailurePaths[0].Error)
 }
 
 func TestSimulate_FailureInjection_WithCompensation(t *testing.T) {
@@ -156,17 +158,54 @@ func TestSimulate_FailureInjection_WithCompensation(t *testing.T) {
 	req := &SimulateRequest{
 		Mode:             SimModeFailureInjection,
 		FailureInjection: map[string]string{"b": "boom"},
+		UndoOnFailure:    true,
 	}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 
-	// Step a should show it would compensate.
-	for _, s := range result.ExecutionPlan {
-		assert.False(t, s.StepRef ==
-			"a" &&
-			!s.WouldCompensate,
-		)
+	assert.Equal(t, domain.WfStatusFailed, result.Status)
+	assert.Equal(t, []string{"a"}, result.UndoOrder)
+	assert.True(t, result.ExecutionPlan[0].WouldCompensate)
+	assert.False(t, result.ExecutionPlan[1].WouldCompensate, "a failed step with no undo job is not taken back")
+}
+
+func simulatedStatuses(result *SimulationResult) map[string]domain.StepRunStatus {
+	statuses := make(map[string]domain.StepRunStatus, len(result.ExecutionPlan))
+	for _, step := range result.ExecutionPlan {
+		statuses[step.StepRef] = step.Status
+	}
+	return statuses
+}
+
+func TestSimulate_FailurePolicy_PIPE168(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		policy domain.FailurePolicy
+		run    domain.PipelineRunStatus
+		after  domain.StepRunStatus
+		other  domain.StepRunStatus
+	}{
+		{policy: domain.FailPipeline, run: domain.WfStatusFailed, after: domain.StepCanceled, other: domain.StepCanceled},
+		{policy: domain.SkipDependents, run: domain.WfStatusFailed, after: domain.StepSkipped, other: domain.StepCompleted},
+		{policy: domain.Continue, run: domain.WfStatusCompleted, after: domain.StepCompleted, other: domain.StepCompleted},
+	} {
+		t.Run(string(tc.policy), func(t *testing.T) {
+			t.Parallel()
+			steps := []domain.PipelineStep{
+				{StepRef: "bad", OnFailure: tc.policy, ExpectedDurationSecs: 1},
+				{StepRef: "after", DependsOn: []string{"bad"}, ExpectedDurationSecs: 1},
+				{StepRef: "other", ExpectedDurationSecs: 5},
+			}
+			result, err := SimulatePipeline(t.Context(), steps, &SimulateRequest{
+				Mode: SimModeFailureInjection, FailureInjection: map[string]string{"bad": "boom"},
+			}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tc.run, result.Status)
+			assert.Equal(t, map[string]domain.StepRunStatus{
+				"bad": domain.StepFailed, "after": tc.after, "other": tc.other,
+			}, simulatedStatuses(result))
+		})
 	}
 }
 
@@ -179,7 +218,7 @@ func TestSimulate_DAGVisualizationData(t *testing.T) {
 	}
 	req := &SimulateRequest{Mode: SimModeDryRun}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 	assert.Len(t, result.DAG.
 		Nodes,
@@ -196,7 +235,7 @@ func TestSimulate_EmptyPayload_PIPE170(t *testing.T) {
 	}
 	req := &SimulateRequest{Mode: SimModeDryRun, Payload: nil}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 	require.Len(t, result.ExecutionPlan,
 
@@ -206,14 +245,14 @@ func TestSimulate_EmptyPayload_PIPE170(t *testing.T) {
 func TestSimulate_NilRequest(t *testing.T) {
 	t.Parallel()
 	steps := []domain.PipelineStep{{StepRef: "a"}}
-	_, err := SimulatePipeline(steps, nil, nil)
+	_, err := SimulatePipeline(context.Background(), steps, nil, nil)
 	assert.Error(t, err)
 }
 
 func TestSimulate_NoSteps(t *testing.T) {
 	t.Parallel()
 	req := &SimulateRequest{Mode: SimModeDryRun}
-	_, err := SimulatePipeline(nil, req, nil)
+	_, err := SimulatePipeline(context.Background(), nil, req, nil)
 	assert.Error(t, err)
 }
 
@@ -233,7 +272,7 @@ func BenchmarkSimulatePipeline_Chain100(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		result, err := SimulatePipeline(steps, req, nil)
+		result, err := SimulatePipeline(context.Background(), steps, req, nil)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -259,7 +298,7 @@ func BenchmarkSimulatePipeline_Chain1000(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		result, err := SimulatePipeline(steps, req, nil)
+		result, err := SimulatePipeline(context.Background(), steps, req, nil)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -381,7 +420,7 @@ func FuzzSimulate_RandomPayloads(f *testing.F) {
 			Payload: payload,
 		}
 		// Must never panic.
-		_, _ = SimulatePipeline(steps, req, nil)
+		_, _ = SimulatePipeline(context.Background(), steps, req, nil)
 	})
 }
 
@@ -400,7 +439,7 @@ func FuzzSimulate_RandomFailureInjection(f *testing.F) {
 			FailureInjection: map[string]string{stepRef: errMsg},
 		}
 		// Must never panic.
-		_, _ = SimulatePipeline(steps, req, nil)
+		_, _ = SimulatePipeline(context.Background(), steps, req, nil)
 	})
 }
 
@@ -421,7 +460,7 @@ func TestSimulate_100StepDAG(t *testing.T) {
 	}
 	req := &SimulateRequest{Mode: SimModeDryRun}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 	assert.Len(t, result.ExecutionPlan,
 
@@ -434,7 +473,7 @@ func TestSimulate_5MBPayload(t *testing.T) {
 	steps := []domain.PipelineStep{{StepRef: "a", StepType: "job"}}
 	req := &SimulateRequest{Mode: SimModeDryRun, Payload: largePayload}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 	assert.Len(t, result.ExecutionPlan,
 
@@ -445,7 +484,7 @@ func TestSimulate_FailureInjectionMultipleSteps(t *testing.T) {
 	t.Parallel()
 	steps := []domain.PipelineStep{
 		{StepRef: "a", StepType: "job"},
-		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},
+		{StepRef: "b", StepType: "job", DependsOn: []string{"a"}, OnFailure: domain.Continue},
 		{StepRef: "c", StepType: "job", DependsOn: []string{"a"}},
 		{StepRef: "d", StepType: "job", DependsOn: []string{"b", "c"}},
 	}
@@ -457,7 +496,7 @@ func TestSimulate_FailureInjectionMultipleSteps(t *testing.T) {
 		},
 	}
 
-	result, err := SimulatePipeline(steps, req, nil)
+	result, err := SimulatePipeline(context.Background(), steps, req, nil)
 	require.NoError(t, err)
 	assert.Len(t, result.FailurePaths,
 
@@ -471,7 +510,7 @@ func TestSimulate_ModePreservedInResult(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
 			req := &SimulateRequest{Mode: mode}
-			result, err := SimulatePipeline(steps, req, nil)
+			result, err := SimulatePipeline(context.Background(), steps, req, nil)
 			require.NoError(t, err)
 			assert.Equal(t, mode, result.
 				Mode,

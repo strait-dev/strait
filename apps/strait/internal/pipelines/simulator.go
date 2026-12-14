@@ -1,11 +1,18 @@
 package pipelines
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
+
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 // SimulationMode defines the type of simulation.
@@ -25,37 +32,67 @@ const (
 
 // SimulateRequest is the input for a pipeline simulation.
 type SimulateRequest struct {
-	PipelineID       string            `json:"pipeline_id"`
-	Payload          json.RawMessage   `json:"payload,omitempty"`
-	Mode             SimulationMode    `json:"mode"`
-	FailureInjection map[string]string `json:"failure_injection,omitempty"` // step_ref -> error message
+	// Payload is checked to be JSON and nothing more: no condition reads it.
+	Payload json.RawMessage `json:"payload,omitempty"`
+	Mode    SimulationMode  `json:"mode"`
+	// FailureInjection names the steps that fail, with the error of each.
+	FailureInjection map[string]string `json:"failure_injection,omitempty"`
+
+	// MaxParallelSteps and UndoOnFailure are those of the pipeline.
+	MaxParallelSteps int  `json:"-"`
+	UndoOnFailure    bool `json:"-"`
+	// Typical is how long past runs took for each step. A step it does not have
+	// takes its expected duration.
+	Typical map[string]time.Duration `json:"-"`
+	// Outcome decides how a step that starts ends. Nil ends each one as completed.
+	Outcome func(ctx context.Context, step *domain.PipelineStep) StepOutcome `json:"-"`
+}
+
+// StepOutcome is how a simulated step ends.
+type StepOutcome struct {
+	Took   time.Duration
+	Output json.RawMessage
+	// Error is set for a step that fails.
+	Error string
 }
 
 // SimulationResult is the output of a pipeline simulation.
 type SimulationResult struct {
-	ExecutionPlan     []SimulatedStep `json:"execution_plan"`
-	DAG               SimulationDAG   `json:"dag"`
-	EstimatedDuration int             `json:"estimated_duration_secs"`
-	EstimatedCost     int64           `json:"estimated_cost_microusd"`
-	ConditionResults  map[string]bool `json:"condition_results,omitempty"`
-	FailurePaths      []SimulatedStep `json:"failure_paths,omitempty"`
-	Mode              SimulationMode  `json:"mode"`
+	// Status is how the run would end.
+	Status            domain.PipelineRunStatus `json:"status"`
+	ExecutionPlan     []SimulatedStep          `json:"execution_plan"`
+	DAG               SimulationDAG            `json:"dag"`
+	EstimatedDuration int                      `json:"estimated_duration_secs"`
+	EstimatedCost     int64                    `json:"estimated_cost_microusd"`
+	ConditionResults  map[string]bool          `json:"condition_results,omitempty"`
+	FailurePaths      []SimulatedStep          `json:"failure_paths,omitempty"`
+	// UndoOrder lists the steps the undo would take back, in its order.
+	UndoOrder []string       `json:"undo_order,omitempty"`
+	Mode      SimulationMode `json:"mode"`
+
+	took    time.Duration
+	outputs map[string]json.RawMessage
 }
 
-// SimulatedStep represents a step in the simulation execution plan.
+// SimulatedStep is one step of the trace.
 type SimulatedStep struct {
-	StepRef           string          `json:"step_ref"`
-	StepType          string          `json:"step_type"`
-	Order             int             `json:"order"`
-	ParallelGroup     int             `json:"parallel_group"`
-	DependsOn         []string        `json:"depends_on,omitempty"`
-	EstimatedDuration int             `json:"estimated_duration_secs"`
-	EstimatedCost     int64           `json:"estimated_cost_microusd,omitempty"`
-	ConditionMet      *bool           `json:"condition_met,omitempty"`
-	InjectedFailure   string          `json:"injected_failure,omitempty"`
-	WouldCompensate   bool            `json:"would_compensate,omitempty"`
-	CompensationJobID string          `json:"compensation_job_id,omitempty"`
-	Payload           json.RawMessage `json:"payload,omitempty"`
+	StepRef  string               `json:"step_ref"`
+	StepType string               `json:"step_type"`
+	Status   domain.StepRunStatus `json:"status"`
+	// Order is the place in which the run decided about the step, from 1.
+	Order             int      `json:"order"`
+	ParallelGroup     int      `json:"parallel_group"`
+	DependsOn         []string `json:"depends_on,omitempty"`
+	StartsAtMs        int64    `json:"starts_at_ms"`
+	EndsAtMs          int64    `json:"ends_at_ms"`
+	EstimatedDuration int      `json:"estimated_duration_secs"`
+	EstimatedCost     int64    `json:"estimated_cost_microusd,omitempty"`
+	ConditionMet      *bool    `json:"condition_met,omitempty"`
+	// Error is why the step fails.
+	Error string `json:"error,omitempty"`
+	// WouldCompensate says that the undo of the run takes the step back.
+	WouldCompensate   bool   `json:"would_compensate,omitempty"`
+	CompensationJobID string `json:"compensation_job_id,omitempty"`
 }
 
 // SimulationDAG contains the DAG structure for visualization.
@@ -78,8 +115,15 @@ type DAGEdge struct {
 	To   string `json:"to"`
 }
 
-// SimulatePipeline performs a dry-run simulation of a pipeline.
+// maxSimulatedStep bounds the time of one step, so that no sum of them overflows.
+const maxSimulatedStep = 366 * 24 * time.Hour
+
+// SimulatePipeline plays a run of the steps in memory, on a clock of its own. What
+// starts, what is held back or skipped, what a failure does and what an undo takes
+// back are decided by the functions the engine decides with. It stores and calls
+// nothing.
 func SimulatePipeline(
+	ctx context.Context,
 	steps []domain.PipelineStep,
 	req *SimulateRequest,
 	costEstimates map[string]int64,
@@ -87,122 +131,284 @@ func SimulatePipeline(
 	if req == nil {
 		return nil, errors.New("simulation request is nil")
 	}
-	if len(steps) == 0 {
-		return nil, errors.New("pipeline has no steps")
+	if err := ValidateDAG(steps); err != nil {
+		return nil, err
 	}
+	sim := newSimulation(steps, req)
+	if err := sim.play(ctx); err != nil {
+		return nil, err
+	}
+	return sim.result(costEstimates), nil
+}
 
-	graph := newStepGraph(steps)
-	order := graph.topoOrder()
+// simulation is a pipeline run in memory.
+type simulation struct {
+	req  *SimulateRequest
+	wc   *wfCtx
+	runs []domain.PipelineStepRun
+	// byRef and statuses are the step runs and their statuses by step ref.
+	byRef    map[string]*domain.PipelineStepRun
+	statuses map[string]domain.StepRunStatus
+	clock    time.Duration
+	running  []simulatedEnd
+	failed   []string
+	trace    []SimulatedStep
+	traced   map[string]int
+	outputs  map[string]json.RawMessage
+}
 
-	// Assign parallel groups and calculate critical-path duration in one
-	// dependency pass over the topological order.
-	groups, totalDuration := calculateSimulationTimings(steps, order, graph.index)
+// simulatedEnd is the end of a running step.
+type simulatedEnd struct {
+	ref     string
+	at      time.Duration
+	outcome StepOutcome
+}
 
-	// Build execution plan.
-	plan := make([]SimulatedStep, 0, len(order))
-	var failurePaths []SimulatedStep
-	var conditionResults map[string]bool
-	var totalCost int64
+func newSimulation(steps []domain.PipelineStep, req *SimulateRequest) *simulation {
+	d := newDefinition(steps)
+	sim := &simulation{
+		req: req,
+		wc: &wfCtx{
+			run: &domain.PipelineRun{
+				Status: domain.WfStatusRunning, MaxParallelSteps: req.MaxParallelSteps, UndoOnFailure: req.UndoOnFailure,
+			},
+			steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents,
+		},
+		runs:     initialPipelineStepRuns("", steps),
+		byRef:    make(map[string]*domain.PipelineStepRun, len(steps)),
+		statuses: make(map[string]domain.StepRunStatus, len(steps)),
+		traced:   make(map[string]int, len(steps)),
+		outputs:  make(map[string]json.RawMessage),
+	}
+	sortStepRuns(sim.runs)
+	for i := range sim.runs {
+		sim.byRef[sim.runs[i].StepRef] = &sim.runs[i]
+		sim.statuses[sim.runs[i].StepRef] = sim.runs[i].Status
+	}
+	return sim
+}
 
-	for i, stepIdx := range order {
-		step := &steps[stepIdx]
-		simStep := simulateStep(step, i+1, groups[stepIdx], costEstimates)
-		totalCost += simStep.EstimatedCost
-
-		if simStep.ConditionMet != nil {
-			if conditionResults == nil {
-				conditionResults = make(map[string]bool)
+// play starts the first steps and ends one step at a time until the run is final.
+func (s *simulation) play(ctx context.Context) error {
+	if err := s.startReady(ctx); err != nil {
+		return err
+	}
+	for len(s.running) > 0 {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("simulation stopped: %w", err)
+		}
+		next := s.running[0]
+		s.running = s.running[1:]
+		s.clock = next.at
+		if next.outcome.Error != "" {
+			if s.fail(next) {
+				return nil
 			}
-			conditionResults[step.StepRef] = *simStep.ConditionMet
+		} else {
+			s.outputs[next.ref] = next.outcome.Output
+			s.finish(next.ref, domain.StepCompleted)
 		}
-
-		if errMsg, injected := req.FailureInjection[step.StepRef]; injected {
-			simStep.InjectedFailure = errMsg
-			failurePaths = append(failurePaths, simStep)
+		if err := s.startReady(ctx); err != nil {
+			return err
 		}
-
-		plan = append(plan, simStep)
 	}
-
-	// Build DAG.
-	dag := buildSimulationDAG(steps, groups)
-
-	return &SimulationResult{
-		ExecutionPlan:     plan,
-		DAG:               dag,
-		EstimatedDuration: totalDuration,
-		EstimatedCost:     totalCost,
-		ConditionResults:  conditionResults,
-		FailurePaths:      failurePaths,
-		Mode:              req.Mode,
-	}, nil
+	if stuck, ok := lo.Find(s.runs, func(sr domain.PipelineStepRun) bool { return !sr.Status.IsTerminal() }); ok {
+		return fmt.Errorf("step %s never becomes ready", stuck.StepRef)
+	}
+	s.wc.run.Status = lo.Ternary(hasBlockingFailedStep(s.wc.steps, s.failed), domain.WfStatusFailed, domain.WfStatusCompleted)
+	return nil
 }
 
-// simulateStep plans one step at its place in the order.
-func simulateStep(step *domain.PipelineStep, order, group int, costEstimates map[string]int64) SimulatedStep {
-	simStep := SimulatedStep{
-		StepRef:           step.StepRef,
-		StepType:          string(step.StepType),
-		Order:             order,
-		ParallelGroup:     group,
-		DependsOn:         step.DependsOn,
-		EstimatedDuration: step.ExpectedDurationSecs,
+// fail ends a step as failed and applies its failure policy. It reports whether the
+// run ended with it.
+func (s *simulation) fail(end simulatedEnd) bool {
+	s.failed = append(s.failed, end.ref)
+	s.finish(end.ref, domain.StepFailed)
+	s.trace[s.traced[end.ref]].Error = end.outcome.Error
+	switch s.wc.stepByRef[end.ref].OnFailure {
+	case domain.Continue:
+	case domain.SkipDependents:
+		for _, ref := range descendants(s.wc.dependents, end.ref) {
+			if sr := s.byRef[ref]; !sr.Status.IsTerminal() && sr.Status != domain.StepRunning {
+				s.settle(sr, domain.StepSkipped)
+			}
+		}
+	default:
+		s.wc.run.Status = domain.WfStatusFailed
+		for i := range s.runs {
+			if !s.runs[i].Status.IsTerminal() {
+				s.settle(&s.runs[i], domain.StepCanceled)
+			}
+		}
+		return true
 	}
-
-	if simStep.StepType == "" {
-		simStep.StepType = string(domain.PipelineStepTypeJob)
-	}
-
-	if step.JobID != "" {
-		simStep.EstimatedCost = costEstimates[step.JobID]
-	}
-
-	// A dry run assumes every condition passes.
-	if len(step.Condition) > 0 {
-		met := true
-		simStep.ConditionMet = &met
-	}
-
-	if step.CompensationJobID != "" {
-		simStep.WouldCompensate = true
-		simStep.CompensationJobID = step.CompensationJobID
-	}
-	return simStep
+	return false
 }
 
-func calculateSimulationTimings(
-	steps []domain.PipelineStep,
-	order []int,
-	stepIndex map[string]int,
-) (depthGroups []int, longestSecs int) {
-	groups := make([]int, len(steps))
-	durationByStep := make([]int, len(steps))
-	maxDuration := 0
-	for _, stepIdx := range order {
-		step := &steps[stepIdx]
-		maxParentDepth := -1
-		parentDuration := 0
-		for _, dep := range step.DependsOn {
-			depIdx, ok := stepIndex[dep]
-			if !ok {
+// finish ends a step and counts it toward its dependents.
+func (s *simulation) finish(ref string, status domain.StepRunStatus) {
+	s.settle(s.byRef[ref], status)
+	for _, dependent := range s.wc.countedBy(ref, status) {
+		sr := s.byRef[dependent]
+		sr.DepsCompleted = min(sr.DepsRequired, sr.DepsCompleted+1)
+	}
+}
+
+// settle gives a step its final status in the trace.
+func (s *simulation) settle(sr *domain.PipelineStepRun, status domain.StepRunStatus) {
+	sr.Status = status
+	s.statuses[sr.StepRef] = status
+	s.traceOf(sr.StepRef).Status = status
+	s.traceOf(sr.StepRef).EndsAtMs = s.clock.Milliseconds()
+}
+
+// traceOf is the step in the trace, added at its end the first time.
+func (s *simulation) traceOf(ref string) *SimulatedStep {
+	at, ok := s.traced[ref]
+	if !ok {
+		step := s.wc.stepByRef[ref]
+		at = len(s.trace)
+		s.traced[ref] = at
+		s.trace = append(s.trace, SimulatedStep{
+			StepRef: ref, StepType: simulatedType(&step), Order: at + 1, DependsOn: step.DependsOn,
+			CompensationJobID: step.CompensationJobID, StartsAtMs: s.clock.Milliseconds(),
+		})
+	}
+	return &s.trace[at]
+}
+
+// startReady starts every ready step the limits and the conditions allow, and again
+// after a condition skipped some, because a skipped step counts for its dependents.
+func (s *simulation) startReady(ctx context.Context) error {
+	for {
+		limits := newStepLimits(s.wc, lo.Map(s.running, func(end simulatedEnd, _ int) string { return end.ref }))
+		var skipped []string
+		for i := range s.runs {
+			sr := &s.runs[i]
+			if sr.Status.IsTerminal() || sr.Status == domain.StepRunning || sr.DepsCompleted < sr.DepsRequired {
 				continue
 			}
-			if groups[depIdx] > maxParentDepth {
-				maxParentDepth = groups[depIdx]
+			step := s.wc.stepByRef[sr.StepRef]
+			if held, _ := limits.blocked(&step); held != "" {
+				continue
 			}
-			if durationByStep[depIdx] > parentDuration {
-				parentDuration = durationByStep[depIdx]
+			allowed, err := EvaluateCondition(step.Condition, s.statuses)
+			if err != nil {
+				return fmt.Errorf("evaluate condition for step %s: %w", step.StepRef, err)
 			}
+			if len(step.Condition) > 0 {
+				s.traceOf(step.StepRef).ConditionMet = &allowed
+			}
+			if !allowed {
+				// Its dependents hear of it once this round is over, as in the engine.
+				s.settle(sr, domain.StepSkipped)
+				skipped = append(skipped, step.StepRef)
+				continue
+			}
+			s.start(ctx, sr, &step)
+			limits.add(&step)
 		}
-
-		groups[stepIdx] = maxParentDepth + 1
-		durationByStep[stepIdx] = parentDuration + step.ExpectedDurationSecs
-		if durationByStep[stepIdx] > maxDuration {
-			maxDuration = durationByStep[stepIdx]
+		if len(skipped) == 0 {
+			return nil
+		}
+		for _, ref := range skipped {
+			s.finish(ref, domain.StepSkipped)
 		}
 	}
+}
 
-	return groups, maxDuration
+func (s *simulation) start(ctx context.Context, sr *domain.PipelineStepRun, step *domain.PipelineStep) {
+	sr.Status = domain.StepRunning
+	s.statuses[step.StepRef] = domain.StepRunning
+	outcome := StepOutcome{Took: simulatedDuration(step, s.req.Typical)}
+	if message, ok := s.req.FailureInjection[step.StepRef]; ok {
+		outcome.Error = lo.CoalesceOrEmpty(message, "injected failure")
+	} else if s.req.Outcome != nil {
+		outcome = s.req.Outcome(ctx, step)
+	}
+	end := simulatedEnd{ref: step.StepRef, at: s.clock + min(max(outcome.Took, 0), maxSimulatedStep), outcome: outcome}
+	s.traceOf(step.StepRef).EstimatedDuration = int((end.at - s.clock) / time.Second)
+	at, _ := slices.BinarySearchFunc(s.running, end, func(a, b simulatedEnd) int {
+		return cmp.Or(cmp.Compare(a.at, b.at), cmp.Compare(a.ref, b.ref))
+	})
+	s.running = slices.Insert(s.running, at, end)
+}
+
+// simulatedDuration is how long a step takes: what a sleep says, what past runs
+// took, or what the definition expects.
+func simulatedDuration(step *domain.PipelineStep, typical map[string]time.Duration) time.Duration {
+	if step.StepType == domain.PipelineStepTypeSleep {
+		return clampedSeconds(lo.Ternary(step.SleepDurationSecs > 0, step.SleepDurationSecs, domain.DefaultSleepDurationSecs))
+	}
+	return stepDuration(step, typical)
+}
+
+func simulatedType(step *domain.PipelineStep) string {
+	return lo.CoalesceOrEmpty(string(step.StepType), string(domain.PipelineStepTypeJob))
+}
+
+// undoPlan is what the undo of the simulated run takes back.
+func (s *simulation) undoPlan() *UndoPlan {
+	if s.wc.run.Status != domain.WfStatusFailed || !s.req.UndoOnFailure {
+		return &UndoPlan{}
+	}
+	work := lo.Map(s.trace, func(one SimulatedStep, _ int) storepkg.UndoStepWork {
+		left := storepkg.UndoStepWork{StepRef: one.StepRef, Status: one.Status, Started: s.startedInTrace(one)}
+		if one.Status == domain.StepFailed {
+			left.State, left.FailureReason = domain.RunStateFailed, domain.FailureReasonJobError
+		}
+		return left
+	})
+	return NewUndoPlan(s.wc.run, s.wc.steps, work)
+}
+
+// startedInTrace reports whether the step had started. One that a failure canceled
+// while it ran is still among the running ones.
+func (s *simulation) startedInTrace(one SimulatedStep) bool {
+	return one.Status == domain.StepCompleted || one.Status == domain.StepFailed ||
+		slices.ContainsFunc(s.running, func(end simulatedEnd) bool { return end.ref == one.StepRef })
+}
+
+func (s *simulation) result(costEstimates map[string]int64) *SimulationResult {
+	groups := parallelGroups(s.wc.steps)
+	result := &SimulationResult{
+		Status: s.wc.run.Status, ExecutionPlan: s.trace, DAG: buildSimulationDAG(s.wc.steps, groups),
+		EstimatedDuration: int(s.clock / time.Second), Mode: s.req.Mode, took: s.clock, outputs: s.outputs,
+	}
+	for _, undone := range s.undoPlan().Steps {
+		result.UndoOrder = append(result.UndoOrder, undone.StepRef)
+		s.traceOf(undone.StepRef).WouldCompensate = true
+	}
+	for i := range s.trace {
+		one := &s.trace[i]
+		one.ParallelGroup = groups[s.wc.stepIndex[one.StepRef]]
+		if s.startedInTrace(*one) {
+			one.EstimatedCost = costEstimates[s.wc.stepByRef[one.StepRef].JobID]
+			result.EstimatedCost += one.EstimatedCost
+		}
+		if one.ConditionMet != nil {
+			if result.ConditionResults == nil {
+				result.ConditionResults = make(map[string]bool)
+			}
+			result.ConditionResults[one.StepRef] = *one.ConditionMet
+		}
+		if one.Status == domain.StepFailed {
+			result.FailurePaths = append(result.FailurePaths, *one)
+		}
+	}
+	return result
+}
+
+// parallelGroups is how many steps come before each step on its longest path.
+func parallelGroups(steps []domain.PipelineStep) []int {
+	g := newStepGraph(steps)
+	groups := make([]int, len(steps))
+	for _, i := range g.topoOrder() {
+		for _, child := range g.children[i] {
+			groups[child] = max(groups[child], groups[i]+1)
+		}
+	}
+	return groups
 }
 
 func buildSimulationDAG(steps []domain.PipelineStep, groups []int) SimulationDAG {
@@ -218,14 +424,10 @@ func buildSimulationDAG(steps []domain.PipelineStep, groups []int) SimulationDAG
 
 	for i := range steps {
 		s := &steps[i]
-		stepType := string(s.StepType)
-		if stepType == "" {
-			stepType = string(domain.PipelineStepTypeJob)
-		}
 		dag.Nodes[i] = DAGNode{
 			ID:       s.StepRef,
 			StepRef:  s.StepRef,
-			StepType: stepType,
+			StepType: simulatedType(s),
 			Group:    groups[i],
 		}
 		for _, dep := range s.DependsOn {
@@ -248,6 +450,9 @@ func ValidateSimulateRequest(req *SimulateRequest, steps []domain.PipelineStep) 
 		return fmt.Errorf("invalid simulation mode: %s", req.Mode)
 	}
 
+	if len(req.FailureInjection) > 0 && req.Mode != SimModeFailureInjection {
+		return fmt.Errorf("failure_injection needs the mode %s", SimModeFailureInjection)
+	}
 	return checkInjectedSteps(req.FailureInjection, steps)
 }
 

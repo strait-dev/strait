@@ -20,7 +20,7 @@ func compensationRefs(t *testing.T, steps []domain.PipelineStep) []string {
 
 func simulatedOrder(t *testing.T, steps []domain.PipelineStep) []string {
 	t.Helper()
-	result, err := SimulatePipeline(steps, &SimulateRequest{Mode: SimModeDryRun}, nil)
+	result, err := SimulatePipeline(t.Context(), steps, &SimulateRequest{Mode: SimModeDryRun}, nil)
 	require.NoError(t, err)
 	refs := make([]string, len(result.ExecutionPlan))
 	for i := range result.ExecutionPlan {

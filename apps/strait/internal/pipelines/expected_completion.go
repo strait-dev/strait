@@ -9,46 +9,71 @@ import (
 	"strait/internal/domain"
 )
 
-// CalculateExpectedCompletion computes the expected completion time for a pipeline run
-// based on the critical path (longest path) through the DAG using step expected durations.
-// Returns nil if no steps have expected durations configured. A step that depends
-// on a step the list does not have never starts, so it adds nothing of its own.
-func CalculateExpectedCompletion(steps []domain.PipelineStep, startTime time.Time) *time.Time {
-	g := newStepGraph(steps)
-	return expectedAfter(g, g.blockedWaits(), startTime)
+// stepDuration is how long a step is expected to take: what past runs took when
+// typical knows it, and what the definition expects otherwise.
+func stepDuration(step *domain.PipelineStep, typical map[string]time.Duration) time.Duration {
+	if took, ok := typical[step.StepRef]; ok {
+		return min(max(took, 0), maxSimulatedStep)
+	}
+	return clampedSeconds(step.ExpectedDurationSecs)
 }
 
-// RecalculateExpectedCompletion updates the expected completion based on actual progress.
-// It uses the remaining steps' expected durations plus the current time.
-func RecalculateExpectedCompletion(
+func clampedSeconds(secs int) time.Duration {
+	return time.Duration(min(max(secs, 0), int(maxSimulatedStep/time.Second))) * time.Second
+}
+
+// ExpectedCompletion is when a running pipeline run should end: now plus the longest
+// path through the steps that have not ended, less what a running step has already
+// used. It is nil for a run that is not running, and when nothing is known about the
+// time its steps take.
+func ExpectedCompletion(
+	run *domain.PipelineRun,
 	steps []domain.PipelineStep,
-	completedRefs map[string]bool,
+	stepRuns []domain.PipelineStepRun,
+	typical map[string]time.Duration,
 	now time.Time,
 ) *time.Time {
-	// A completed dependency is not among the remaining steps, so it delays none.
-	g := newStepGraph(lo.Reject(steps, func(step domain.PipelineStep, _ int) bool { return completedRefs[step.StepRef] }))
-	return expectedAfter(g, g.waits, now)
-}
-
-// expectedAfter is from plus the longest chain of expected durations through the
-// graph, or nil when that chain takes no time. waits counts what each step waits
-// for, and a step on a cycle is not followed.
-func expectedAfter(g *stepGraph, waits []int, from time.Time) *time.Time {
-	// finish is when each step ends, in seconds from the start of the chain.
-	finish := make([]int, len(g.steps))
-	for i, n := range waits {
-		if n == 0 {
-			finish[i] = g.steps[i].ExpectedDurationSecs
+	if run.Status != domain.WfStatusRunning || run.Held() {
+		return nil
+	}
+	byRef := lo.KeyBy(stepRuns, func(sr domain.PipelineStepRun) string { return sr.StepRef })
+	// A step that ended is not among the remaining ones, so it delays none. One that
+	// can never start, behind a dependency no step has, is left out too.
+	startable := newStepGraph(steps).topoOrder()
+	remaining := make([]domain.PipelineStep, 0, len(startable))
+	for _, i := range startable {
+		if sr, ok := byRef[steps[i].StepRef]; !ok || !sr.Status.IsTerminal() {
+			remaining = append(remaining, steps[i])
 		}
 	}
-	for _, i := range g.walk(slices.Clone(waits), false) {
+	g := newStepGraph(remaining)
+	return expectedAfter(g, now, func(step *domain.PipelineStep) time.Duration {
+		took := stepDuration(step, typical)
+		if sr, ok := byRef[step.StepRef]; ok && sr.StartedAt != nil {
+			return max(took-max(now.Sub(*sr.StartedAt), 0), 0)
+		}
+		return took
+	})
+}
+
+// expectedAfter is from plus the longest chain of durations through the graph, or
+// nil when that chain takes no time. A step on a cycle is not followed.
+func expectedAfter(g *stepGraph, from time.Time, took func(*domain.PipelineStep) time.Duration) *time.Time {
+	// finish is when each step ends, from the start of the chain.
+	finish := make([]time.Duration, len(g.steps))
+	for i, n := range g.waits {
+		if n == 0 {
+			finish[i] = took(&g.steps[i])
+		}
+	}
+	for _, i := range g.walk(slices.Clone(g.waits), false) {
 		for _, child := range g.children[i] {
-			finish[child] = max(finish[child], finish[i]+g.steps[child].ExpectedDurationSecs)
+			finish[child] = max(finish[child], finish[i]+took(&g.steps[child]))
 		}
 	}
 	if len(finish) == 0 || slices.Max(finish) <= 0 {
 		return nil
 	}
-	expected := from.Add(time.Duration(slices.Max(finish)) * time.Second)
+	expected := from.Add(slices.Max(finish))
 	return &expected
 }

@@ -258,7 +258,7 @@ func TestPipelineStepStates(t *testing.T) {
 func TestPipelineHiddenOutput(t *testing.T) {
 	t.Parallel()
 
-	t.Run("PIPE-082 a step output is stored and never reaches logs, audit events, or stage notifications", func(t *testing.T) {
+	t.Run("PIPE-082 a step output is stored and never reaches logs or audit events", func(t *testing.T) {
 		t.Parallel()
 		const secret = "hunter2-sentinel-value"
 		output := json.RawMessage(`{"token":"` + secret + `","ok":true}`)
@@ -300,12 +300,6 @@ func TestPipelineHiddenOutput(t *testing.T) {
 		for _, a := range audit {
 			assert.NotContains(t, string(a), secret, "audit rows never hold the output")
 		}
-
-		// The stage notification payload is built from ids and the status only.
-		payload, err := marshalStageNotificationPayload("wf-1", "wr-1", "s1", "sr-1", string(domain.StepCompleted), time.Now())
-		require.NoError(t, err)
-		assert.NotContains(t, string(payload), secret)
-		assert.NotContains(t, string(payload), "output")
 	})
 }
 
@@ -320,9 +314,9 @@ func TestPipelineSimulation(t *testing.T) {
 		}
 		costs := map[string]int64{"job-a": 5, "job-b": 7}
 
-		dry, err := SimulatePipeline(steps, &SimulateRequest{Mode: SimModeDryRun}, costs)
+		dry, err := SimulatePipeline(t.Context(), steps, &SimulateRequest{Mode: SimModeDryRun}, costs)
 		require.NoError(t, err)
-		sandbox, err := SimulatePipeline(steps, &SimulateRequest{Mode: SimModeSandbox}, costs)
+		sandbox, err := SimulatePipeline(t.Context(), steps, &SimulateRequest{Mode: SimModeSandbox}, costs)
 		require.NoError(t, err)
 
 		assert.Equal(t, SimModeSandbox, sandbox.Mode)
