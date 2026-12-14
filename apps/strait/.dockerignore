@@ -40,3 +40,16 @@ coverage.out
 
 # Deployment configs (not needed in build)
 docker-compose.yml
+
+
+# Secret and key material that must never enter a build context or layer.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.crt
+.strait/
+secrets/

@@ -32,7 +32,10 @@ func TestComposeRuntimeContract(t *testing.T) {
 	// A self-hosted stack must not start on the development secrets the base file
 	// defaults to.
 	selfhost := readRepoFile(t, "../../../../docker-compose.selfhost.yml")
-	for _, name := range []string{"INTERNAL_SECRET", "JWT_SIGNING_KEY", "ENCRYPTION_KEY"} {
+	for _, name := range []string{
+		"INTERNAL_SECRET", "JWT_SIGNING_KEY", "ENCRYPTION_KEY", "SECRET_ENCRYPTION_KEY",
+		"POSTGRES_PASSWORD", "BETTER_AUTH_SECRET",
+	} {
 		requireContains(t, selfhost, name+": ${"+name+":?run ./packages/scripts/selfhost-init.sh}")
 	}
 	requireContains(t, selfhost, "OPERATOR_ALERT_WEBHOOK_URL: ${OPERATOR_ALERT_WEBHOOK_URL:-}")
