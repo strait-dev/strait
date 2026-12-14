@@ -18,14 +18,8 @@ The tables are the shared modules `RunFSM.tla` and `StepRunFSM.tla` in [common](
 compared with the Go code. The model has two steps, `a` and `b`, and `b` depends on `a`. Every write
 the engine makes to one of the three states is a step here.
 
-The model is ahead of the code in three places, until pipeline runs are rows of `runs`:
-
-- `pipeline_runs.status` still holds `pending` and the three words of an undo. `PipelineStatusOf` and
-  `PipelineRunStatus.RunState` (`internal/domain/undo_state.go`) map them.
-- The retry and replay routes reopen a failed run (`ReopenSteps`,
-  `internal/pipelines/callback_reopen.go`). `PipelineRunBrokenRetryReopens.cfg` is that behavior. The
-  routes have to make a new linked run instead.
-- A cancel of a run that compensates makes it `canceled`. That is `PipelineRunBrokenCancelUndo.cfg`.
+A pipeline run is a row of `runs` with kind `pipeline`. The engine reads and writes it through the view
+`pipeline_runs`, whose `status` is `runs.state`.
 
 ## What each action stands for
 

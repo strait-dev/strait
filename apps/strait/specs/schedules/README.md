@@ -72,7 +72,7 @@ minutes; up to 1 process death, 1 failed call and 1 lost leader session. Livenes
 | `Advance`, `JobClaim`, `JobCount`, `JobCommit` | one transaction: `MoveSchedules`, `ClaimCronFires` and `fireJobsInTx`, `internal/scheduler/cron_batch.go` |
 | `Fault`, `Defer` | the fire transaction rolls back and `MoveSchedules` puts the schedule off with `pending_since`, a compare-and-set on `next_fire_at` |
 | `WfClaim`, `WfRefused`, `WfExists`, `WfCount`, `WfKeep` | `startCronPipelineRun` and `settleRefusedPipelineFire`, `internal/scheduler/cron.go` |
-| `WfTrigger` | `TriggerPipeline`; `CreatePipelineRunBootstrap`, `internal/store/pipeline_runs.go`; `idx_pipeline_runs_cron_fire_key` |
+| `WfTrigger` | `TriggerPipeline`; `CreatePipelineRunBootstrap`, `internal/store/pipeline_runs.go`; `idx_runs_pipeline_cron_fire` |
 | `WfAdvance` | `MoveSchedules` after the fire is decided |
 | `Finish` | an active run reaches a final state |
 

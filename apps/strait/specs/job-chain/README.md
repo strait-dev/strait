@@ -23,7 +23,7 @@ long a start stalls, so that the relay starts the chain while the first start is
 | `End` | the statement that moves a run to a final state: the `run_chain` effect of `RunMoveEffects`, `runChainEffect` in `internal/store/run_chains.go` |
 | `ClaimAndCreate` | `runs.Chain.Enqueue`: the key `chain:<run id>` is claimed in the transaction that inserts the chained job run |
 | `Claim` | `runs.Chain.TriggerPipeline`: `ClaimTriggerKey` commits, taking over a claim that names no run |
-| `Create` | `pipelines.PipelineEngine.TriggerPipeline` creating the run, then `SetTriggerKeyRun` naming it on the key. `Queries.CreatePipelineRun` refuses a second run of the same source run with `domain.ErrChainAlreadyStarted` (`idx_pipeline_runs_chain_source`) |
+| `Create` | `pipelines.PipelineEngine.TriggerPipeline` creating the run, then `SetTriggerKeyRun` naming it on the key. `Queries.CreatePipelineRun` refuses a second run of the same source run with `domain.ErrChainAlreadyStarted` (`idx_runs_pipeline_chain_source`) |
 | `InlineFinish` | `OnCompleteTrigger.finish`, which calls `Queries.FinishRunChain` |
 | `Crash` | the worker process dying: the intent held only in memory is gone |
 | `RelayFinish` | `ChainingCallback.ChainRun` finishing the row through `OnCompleteTrigger.finish` |

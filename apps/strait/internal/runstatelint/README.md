@@ -73,7 +73,7 @@ The kinds are those of `domain.RunKind`, or `all` for a statement that is right 
 for one that is added later. The reason is required.
 
 "It finds runs by index_state." holds because a kind that jobs code must not see, such as a pipeline
-run, gets values of `index_state` of its own before its rows are in `runs`.
+run, has values of `index_state` of its own.
 
 ### The allow-list
 
@@ -93,8 +93,9 @@ it the comment, then lower or remove its entry.
   running program joins, unless the condition names the alias `r`. The plan tests in
   `internal/store` (`TestRunStateQueriesUseTheirIndex`) cover the queries that matter most.
 
-- `CheckKinds` trusts the comment. It does not see a condition that only the running program adds, or
-  SQL inside a database function.
+- `CheckKinds` trusts the comment. It does not see a condition that only the running program adds,
+  SQL inside a database function, or a statement on `pipeline_runs`, a view on the pipeline runs of
+  `runs` that can reach no other kind.
 
 ## Testing
 

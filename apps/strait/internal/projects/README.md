@@ -86,7 +86,7 @@ Imports `internal/crypto`, `internal/domain`, `internal/store`. Imported by `int
 
 Owns `organizations`, `org_members`, `org_former_members`, `projects`, `project_settings`, `environments`,
 `secrets`, and `connections`. The SQL lives in `internal/store`. Deleting a project reads
-`job_runs` and `pipeline_runs` and disables the project's jobs and pipelines; archiving an
+`runs`, job and pipeline runs alike, and disables the project's jobs and pipelines; archiving an
 environment pauses its jobs. The purge deletes every table of a project and then, with a purge
 role connection, its Record
 ([retention and purge](../../docs/architecture/data-and-tenancy.md#retention-and-purge)).

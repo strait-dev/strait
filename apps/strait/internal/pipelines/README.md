@@ -89,8 +89,9 @@ Imports `cache`, `crashpoint`, `domain`, `fanout`, `queue`, `store` and `telemet
 ## Data
 
 Owns the pipeline tables (`pipelines`, `pipeline_versions`, `pipeline_version_steps`, `pipeline_snapshots`,
-`pipeline_runs`, `pipeline_step_runs`, `pipeline_step_approvals`, `pipeline_step_decisions`), `timers` and
-`pipeline_dead_letters`. Writes `runs` through the queue and `event_triggers` for waits. Reads
+`pipeline_step_runs`, `pipeline_step_approvals`, `pipeline_step_decisions`, `pipeline_undo_waits`), `timers` and
+`pipeline_dead_letters`, and the rows of `runs` with kind `pipeline`, which it reads and writes through the
+view `pipeline_runs`. Writes the job rows of `runs` through the queue and `event_triggers` for waits. Reads
 `job_dependencies`.
 
 `pipeline_step_runs.deps_completed` is the number of dependencies counted so far and

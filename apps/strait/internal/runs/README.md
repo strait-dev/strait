@@ -77,7 +77,7 @@ A caller must know:
   and the row stays until a start finishes it. Keep the key `chain:<run_id>`: it is what lets the
   inline start and the relay both try without creating two runs. The takeover also lets a start
   that stalls past the relay's grace meet the relay's start, so two starts can both reach the
-  engine; `idx_pipeline_runs_chain_source` lets only one create the run, and the other returns as
+  engine; `idx_runs_pipeline_chain_source` lets only one create the run, and the other returns as
   a repeat (`domain.ErrChainAlreadyStarted`). A chained job needs no such index: its key and its
   run are written in one transaction.
 - An error from `Chain` that wraps `domain.ErrChainRefused` is a refusal: the project's pipeline
