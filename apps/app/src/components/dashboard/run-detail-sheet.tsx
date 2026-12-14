@@ -34,6 +34,7 @@ import { StatusBadge } from "@strait/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
+import { RunValue } from "@/components/dashboard/run-value";
 import type {
   DisplayStatus,
   JobRun,
@@ -75,15 +76,6 @@ function formatDuration(start: string | null, end: string | null): string {
     return `${(ms / 1000).toFixed(1)}s`;
   }
   return `${(ms / 60_000).toFixed(1)}m`;
-}
-
-function formatPayload(detail: JobRun | undefined): string {
-  if (!detail) {
-    return "Loading payload";
-  }
-  return detail.payload
-    ? JSON.stringify(detail.payload, null, 2)
-    : "No payload";
 }
 
 const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
@@ -249,23 +241,27 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
             <AccordionItem value="payload">
               <AccordionTrigger>Payload</AccordionTrigger>
               <AccordionContent>
-                <CodeBlock
-                  code={formatPayload(detail)}
-                  language="json"
-                  maxHeight={200}
-                  wrap
-                />
+                {detail ? (
+                  <RunValue
+                    empty="No payload"
+                    maxHeight={200}
+                    name="payload"
+                    run={detail}
+                  />
+                ) : (
+                  "Loading payload"
+                )}
               </AccordionContent>
             </AccordionItem>
-            {detail?.result != null && (
+            {detail && (detail.result != null || detail.result_ref) && (
               <AccordionItem value="result">
                 <AccordionTrigger>Result</AccordionTrigger>
                 <AccordionContent>
-                  <CodeBlock
-                    code={JSON.stringify(detail.result, null, 2)}
-                    language="json"
+                  <RunValue
+                    empty="No result"
                     maxHeight={200}
-                    wrap
+                    name="result"
+                    run={detail}
                   />
                 </AccordionContent>
               </AccordionItem>

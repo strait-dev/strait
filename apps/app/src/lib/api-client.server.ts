@@ -20,7 +20,8 @@ function getApiBaseUrl(): string {
 }
 
 type RequestMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
-type ResponseType = "json" | "text" | "arraybuffer";
+/** `stream` gives the `Response` itself, with its body unread. */
+type ResponseType = "json" | "text" | "arraybuffer" | "stream";
 
 export type ApiClientErrorReason =
   | "missing_secret"
@@ -270,6 +271,10 @@ function responseBodyEffect<T>(
   method: RequestMethod,
   responseType: ResponseType
 ): Effect.Effect<T, ApiClientError> {
+  if (responseType === "stream") {
+    return Effect.succeed(response as T);
+  }
+
   if (response.status === 204) {
     return Effect.succeed({} as T);
   }

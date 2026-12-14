@@ -32,6 +32,7 @@ import {
   Coins01Icon,
   Copy01Icon,
   Delete02Icon,
+  Download01Icon,
   File01Icon,
   GitBranchIcon,
   Globe02Icon,
@@ -126,3 +127,4 @@ export const LinkSquareIcon = _LinkSquare01Icon;
 export const SparklesIcon = _SparklesIcon;
 export const UnfoldMoreIcon = _UnfoldMoreIcon;
 export const UsersAltIcon = UserMultipleIcon;
+export const DownloadIcon = Download01Icon;
