@@ -99,7 +99,9 @@ States: `pending` moves once to `approved`, `rejected`, `expired` or `canceled`.
   before and is seen, or waits for the answer. The scopes of a key are those of its request.
 - A waiting approval keeps its approvers and times when its route is edited. Somebody the route no
   longer names cannot answer from that moment, and somebody it adds cannot answer the old ones. If
-  an edit removes every approver, only the timeout or the end of the run can end it.
+  an edit leaves nobody who can answer now, the admins of the project can, until somebody can again,
+  for example after the escalation. A person counts by id and by role, so a route that names the
+  same approver in the other way still has one.
 - An approval with no expiry ends only with an answer or with its run.
 - The refusal of a person who is no approver reads exactly as a missing approval, and matches both
   `ErrNotApprover` and `ErrApprovalNotFound`. The attempt is in the Record, which takes a write, so

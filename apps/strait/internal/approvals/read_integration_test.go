@@ -4,6 +4,7 @@ package approvals_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -118,5 +119,99 @@ func TestRead(t *testing.T) {
 		require.ErrorIs(t, err, approvals.ErrApprovalNotFound)
 		_, err = mine.s.Get(t.Context(), theirs.scope, mine.user("root"), a.ID)
 		require.ErrorIs(t, err, approvals.ErrApprovalNotFound)
+	})
+}
+
+func TestRouteLeftNobody(t *testing.T) {
+	// edited is an approval for ana and bo whose route then names approvers.
+	edited := func(t *testing.T, approvers ...string) (*world, *approvals.Approval) {
+		t.Helper()
+		w := newWorld(t)
+		route := w.route(t, nil)
+		a := w.action(t)
+		route.Approvers = approvers
+		_, err := approvals.SaveRoute(w.ctx(t), w.q, w.scope, *route)
+		require.NoError(t, err)
+		return w, a
+	}
+
+	t.Run("APPR-008 admins decide an approval whose route was edited until nobody was left", func(t *testing.T) {
+		w, a := edited(t, "cy")
+		for _, person := range []string{"ana", "cy", "viewer"} {
+			_, err := w.s.Decide(t.Context(), w.scope, w.user(person), approve(a))
+			require.Error(t, err, person)
+			waiting, err := w.inbox(t, person, 0, "")
+			require.NoError(t, err)
+			assert.Empty(t, waiting, person)
+		}
+		waiting, err := w.inbox(t, "root", 0, "")
+		require.NoError(t, err)
+		assert.Len(t, waiting, 1)
+		_, err = w.s.Decide(t.Context(), w.scope, w.user("root"), approve(a))
+		require.NoError(t, err)
+		assert.Equal(t, 1, wakes(t, a))
+	})
+
+	t.Run("APPR-008 admins stay out while one approver is left", func(t *testing.T) {
+		w, a := edited(t, "bo", "cy")
+		_, err := w.s.Decide(t.Context(), w.scope, w.user("root"), approve(a))
+		require.ErrorIs(t, err, approvals.ErrNotApprover)
+	})
+
+	t.Run("APPR-008 an approver the route names by role is still left", func(t *testing.T) {
+		w := newWorld(t)
+		role := w.join(t, "ana", domain.ScopePipelinesWrite)
+		route := w.route(t, nil)
+		a := w.action(t)
+		route.Approvers = []string{"role:" + role}
+		_, err := approvals.SaveRoute(w.ctx(t), w.q, w.scope, *route)
+		require.NoError(t, err)
+		_, err = w.s.Decide(t.Context(), w.scope, w.user("root"), approve(a))
+		require.ErrorIs(t, err, approvals.ErrNotApprover)
+		_, err = w.s.Decide(t.Context(), w.scope, w.user("ana"), approve(a))
+		require.NoError(t, err)
+	})
+
+	t.Run("APPR-031 the escalation list takes over from the admins", func(t *testing.T) {
+		w := newWorld(t)
+		route := w.route(t, func(r *approvals.Route) {
+			r.EscalateTo, r.EscalateAfter = []string{"bo"}, 30*time.Minute
+			r.Approvers = []string{"ana"}
+		})
+		a := w.action(t)
+		route.Approvers = []string{"cy"}
+		_, err := approvals.SaveRoute(w.ctx(t), w.q, w.scope, *route)
+		require.NoError(t, err)
+		view, err := w.s.Get(t.Context(), w.scope, w.user("root"), a.ID)
+		require.NoError(t, err)
+		assert.True(t, view.CanApprove, "nobody can answer before the escalation")
+		elapse(t, a.ID, 30*time.Minute)
+		require.NoError(t, w.fire(t.Context(), a.ID))
+		_, err = w.s.Decide(t.Context(), w.scope, w.user("root"), approve(a))
+		require.ErrorIs(t, err, approvals.ErrNotApprover)
+		_, err = w.s.Decide(t.Context(), w.scope, w.user("bo"), approve(a))
+		require.NoError(t, err)
+	})
+
+	t.Run("APPR-020 an admin who loses the role while answering is refused", func(t *testing.T) {
+		w, a := edited(t, "cy")
+		runs := w.runs
+		runs.lock = func() { w.join(t, "root", domain.ScopePipelinesWrite) }
+		w.onRuns(t, runs)
+		_, err := w.s.Decide(t.Context(), w.scope, w.user("root"), approve(a))
+		require.ErrorIs(t, err, approvals.ErrNotApprover)
+		assert.Equal(t, approvals.StatePending, state(t, a))
+	})
+
+	t.Run("APPR-020 a person who loses the permission while answering is refused", func(t *testing.T) {
+		w := newWorld(t)
+		w.route(t, nil)
+		a := w.action(t)
+		runs := w.runs
+		runs.lock = func() { w.join(t, "ana", "runs:read") }
+		w.onRuns(t, runs)
+		_, err := w.s.Decide(t.Context(), w.scope, w.user("ana"), approve(a))
+		require.ErrorIs(t, err, access.ErrForbidden)
+		assert.Equal(t, approvals.StatePending, state(t, a))
 	})
 }

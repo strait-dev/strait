@@ -66,7 +66,8 @@ The code is `internal/approvals` with its SQL in `internal/store` (`approvals*.g
 
 ## Left out
 
-Two decisions for one approval (M2), an edit before the approval, and the delivery of notices, which the outbox does.
+Who the approvers are: when an edit of the route leaves nobody, the admins are, and the model knows only a person who may or may not
+decide. Two decisions for one approval (M2), an edit before the approval, and the delivery of notices, which the outbox does.
 
 ## Run
 

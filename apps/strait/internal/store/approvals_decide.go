@@ -93,11 +93,21 @@ const (
 	// decide from that moment.
 	approvalRouteNames = `(r.approvers || r.escalate_to)`
 
-	// approvalVoterIsEligible says the voter may answer the approval a.
+	// approvalRouteLeftNobody says no one can be both a decider of the approval a
+	// and named by its route r: the route was edited until nobody was left. A
+	// member counts by id and by role, because the two lists may name one person
+	// in different ways.
+	approvalRouteLeftNobody = `(NOT ` + approvalDeciders + ` && ` + approvalRouteNames + ` AND NOT EXISTS (
+		SELECT 1 FROM project_member_roles m, LATERAL (SELECT ARRAY[m.user_id, '` + ApprovalRolePrefix + `' || m.role_id::text] AS names) AS k
+		WHERE m.project_id = a.project_id AND k.names && ` + approvalDeciders + ` AND k.names && ` + approvalRouteNames + `))`
+
+	// approvalVoterIsEligible says the voter may answer the approval a. When its
+	// route left nobody who can, the admins of the project may.
 	approvalVoterIsEligible = `((SELECT allowed FROM voter) AND CASE WHEN a.route_id IS NULL
 		THEN ` + approvalDeciders + ` && (SELECT keys FROM voter)
-		ELSE EXISTS (SELECT 1 FROM approval_routes r WHERE r.id = a.route_id AND r.project_id = a.project_id AND
-			` + approvalDeciders + ` && (SELECT keys FROM voter) AND ` + approvalRouteNames + ` && (SELECT keys FROM voter))
+		ELSE EXISTS (SELECT 1 FROM approval_routes r WHERE r.id = a.route_id AND r.project_id = a.project_id AND (
+			` + approvalDeciders + ` && (SELECT keys FROM voter) AND ` + approvalRouteNames + ` && (SELECT keys FROM voter)
+			OR '` + ApprovalAnyAdmin + `' = ANY((SELECT keys FROM voter)::text[]) AND ` + approvalRouteLeftNobody + `))
 		END)`
 
 	// approvalLapsed says the time to answer has passed, by the clock and not by
