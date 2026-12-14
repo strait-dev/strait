@@ -84,13 +84,16 @@ which function or statement each action stands for.
 | [workflowall](workflowall/README.md) | `step.all`: its limit, `failFast`, and the outcome and results a replay must give again; design of P5, before the code |
 | [workflowversion](workflowversion/README.md) | code that changes under a workflow run: the mismatch check, `step.patched`, a version that is gone, `hold`, and the replay of a dead letter; design of P5, before the code |
 | [workflowcleanup](workflowcleanup/README.md) | the cleanups of `step.defer`: the run that carries them out, its start after the last call, the order, and kills; design of P5, before the code |
+| [approval](approval/README.md) | one approval: people who decide at once, expiry, escalation, a cancel of its run, and the Record entry of its end; design of P5, before the code |
+| [bigvalue](bigvalue/README.md) | values in object storage: the reservation, the upload, the save, the sweep of orphans and the delete with the last owner; design of P5, before the code |
+| [undo](undo/README.md) | the undo run of a pipeline run: its start, its order, steps that never answered, a cancel and a retry; design of P5, before the code |
 | [batch-create](batch-create/README.md) | concurrent batch and single job creates: the order of the inserts and limit locks, slug conflicts, deadlock victims, and jobs of one batch chained to each other |
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of workflow runs and the run limit locks they hold until they commit |
 | [subscription-cap](subscription-cap/README.md) | concurrent subscribes to the event sources of a project against the `subscriptions_per_source` limit |
 | [auditedchange](auditedchange/README.md) | a workflow approval and an automatic API key rotation against the audit event of each: a crash, an outage or a lost answer between the steps, and rotation passes that overlap |
 | [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, events held through an outage and a chain another writer holds, shutdown and crashes |
-| [groupcommit](groupcommit/README.md) | calls that share one statement: one batch for each item, the turn passed on after a panic, and an answer for every caller |
+| [groupcommit](groupcommit/README.md) | calls that share one statement: one batch for each item, the turn passed on after a panic, an answer for every caller, and refusals and repeats of single items |
 | [common](common/README.md) | not a model: the run, workflow run, step run and journal step state machines and the failure-reason rule, every one taken from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
 | [steptransition](steptransition/README.md) | one workflow run: step transitions, timers, kills between transactions, retries and the dead letter |
