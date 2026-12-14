@@ -53,7 +53,14 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if err != nil {
 		return nil, s.completeRunError(ctx, runID, err)
 	}
-	s.notifyWorkflowOfCompletion(ctx, runID, run)
+	completedRun := *run
+	completedRun.Status = domain.RunStateCompleted
+	completedRun.FailureReason = ""
+	completedRun.FinishedAt = &now
+	if len(req.Result) > 0 {
+		completedRun.Result = req.Result
+	}
+	s.notifyWorkflowOfCompletion(ctx, runID, &completedRun)
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, internalError("failed to get updated run", err)
@@ -98,9 +105,7 @@ func (s *Server) notifyWorkflowOfCompletion(ctx context.Context, runID string, r
 	if s.workflowCallback == nil {
 		return
 	}
-	completedRun := *run
-	completedRun.Status = domain.RunStateCompleted
-	if err := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
+	if err := s.workflowCallback.OnJobRunTerminal(ctx, run); err != nil {
 		slog.ErrorContext(ctx, "workflow callback failed", fieldRunID, runID, fieldError, err)
 	}
 }
@@ -146,6 +151,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		failedRun.Status = domain.RunStateFailed
 		failedRun.Error = req.Error
 		failedRun.FailureReason = domain.FailureReasonJobError
+		failedRun.FinishedAt = &now
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
 			slog.ErrorContext(ctx, "workflow callback failed", fieldRunID, runID, fieldError, cbErr)
 		}

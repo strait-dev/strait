@@ -55,6 +55,7 @@ func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job
 
 	// Children go first, so the job chained on this failure below is not one of them.
 	e.cancelDescendants(ctx, run)
+	applyTerminalRunFields(run, domain.RunStateTimedOut, fields)
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, domain.RunStateTimedOut, execTrace))
 	e.notifyWorkflowCallback(ctx, run)

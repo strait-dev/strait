@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -181,18 +180,6 @@ func newTerminalRunCompletion(run *domain.JobRun, job *domain.Job, to domain.Run
 
 func runForTerminalWebhook(run *domain.JobRun, status domain.RunStateName, fields map[string]any) *domain.JobRun {
 	webhookRun := *run
-	webhookRun.Status = status
-	if result, ok := fields["result"].(json.RawMessage); ok {
-		webhookRun.Result = result
-	}
-	if errMsg, ok := fields[fieldError].(string); ok {
-		webhookRun.Error = errMsg
-	}
-	if reason, ok := fields[fieldFailureReason].(domain.FailureReason); ok {
-		webhookRun.FailureReason = reason
-	}
-	if finishedAt, ok := fields[fieldFinishedAt].(time.Time); ok {
-		webhookRun.FinishedAt = &finishedAt
-	}
+	applyTerminalRunFields(&webhookRun, status, fields)
 	return &webhookRun
 }

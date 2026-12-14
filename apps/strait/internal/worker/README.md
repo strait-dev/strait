@@ -124,11 +124,12 @@ debt, and `usage.RunCostRecorder.SweepOwed` records it. The semantics are in [us
 
 The cost record and the workflow callback of a finished run each go to an `afterRunWork`: at most
 `afterRunLimit` (4) of each run at once, so a burst of finished runs cannot take every connection of the
-dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue with no bound:
-adding to it never blocks and never drops, also for a callback that ends another run. A panic in one is
-logged with its stack and the others still run. The bounds of 30 s start when the work starts, not when it
-is queued. The pool under it is never drained, because a late worker result can still finish a run during
-the shutdown; `Wait` is what a shutdown uses.
+dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue bounded by
+`afterRunQueueLimit` (256): adding to it never blocks, also for a callback that ends another run, and work
+past the bound is refused and logged instead of growing memory without limit. A panic in one is logged with
+its stack and the others still run. The bounds of 30 s start when the work starts, not when it is queued.
+The pool under it is never drained, because a late worker result can still finish a run during the
+shutdown; `Wait` is what a shutdown uses.
 
 ### Reads before a dispatch
 

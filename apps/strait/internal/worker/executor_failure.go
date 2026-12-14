@@ -91,6 +91,7 @@ func (e *Executor) endFailedRun(
 		e.recordLateResult(ctx, run, updateErr, lateResult{Status: string(domain.RunStateFailed), Error: errMsg})
 		return false
 	}
+	applyTerminalRunFields(run, targetStatus, fields)
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(eventType, run, job, targetStatus, execTrace))
 	e.notifyWorkflowCallback(ctx, run)

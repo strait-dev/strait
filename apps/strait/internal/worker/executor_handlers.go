@@ -46,6 +46,7 @@ func (e *Executor) handleSuccessWithStats(
 		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateCompleted), Result: result})
 		return false
 	}
+	applyTerminalRunFields(run, transition.to, transition.fields)
 	e.recordTerminalRunCost(ctx, job, run)
 	e.recordSuccessfulDispatchSignals(ctx, job, transition)
 

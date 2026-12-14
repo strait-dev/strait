@@ -78,6 +78,7 @@ func (e *Executor) finishTimedOutRun(
 		)
 		return
 	}
+	applyTerminalRunFields(run, targetStatus, fields)
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, targetStatus, execTrace))
 	e.notifyWorkflowCallback(ctx, run)

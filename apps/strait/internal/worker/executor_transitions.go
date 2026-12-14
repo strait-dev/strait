@@ -78,6 +78,26 @@ func terminalStatusFields(finishedAt time.Time, errMsg string, reason domain.Fai
 	}
 }
 
+// applyTerminalRunFields updates run in memory from the fields its terminal
+// move carries, once that move has committed, so every post-run consumer sees
+// the outcome that was stored instead of the stale running snapshot.
+func applyTerminalRunFields(run *domain.JobRun, status domain.RunStateName, fields map[string]any) {
+	run.Status = status
+	if result, ok := fields["result"].(json.RawMessage); ok {
+		run.Result = result
+	}
+	if errMsg, ok := fields[fieldError].(string); ok {
+		run.Error = errMsg
+	}
+	run.FailureReason = ""
+	if reason, ok := fields[fieldFailureReason].(domain.FailureReason); ok {
+		run.FailureReason = reason
+	}
+	if finishedAt, ok := fields[fieldFinishedAt].(time.Time); ok {
+		run.FinishedAt = &finishedAt
+	}
+}
+
 type timeoutRunTransition struct {
 	retry   bool
 	retryAt time.Time

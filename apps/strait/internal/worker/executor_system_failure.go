@@ -40,8 +40,7 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 		)
 		return
 	}
-	run.Status = transition.to
-	run.FailureReason = domain.FailureReasonSystemError
+	applyTerminalRunFields(run, transition.to, transition.fields)
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
 	e.notifyWorkflowCallback(ctx, run)
 	// No webhook for system failures - job may not be available.

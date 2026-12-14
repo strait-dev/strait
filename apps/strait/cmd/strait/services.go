@@ -788,9 +788,15 @@ func shutdownAPIServer(srv apiLifecycle, httpServer httpShutdowner, timeout time
 	srv.EndStreams()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), timeout)
 	defer shutdownCancel()
-	err := httpServer.Shutdown(shutdownCtx)
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		// Requests are still in flight past the drain budget. Closing the handler
+		// now would stop the audit drainer, caches and background pool under
+		// them, so leave it open and report the timeout to the caller.
+		slog.Warn("api shutdown timed out with requests still in flight; handler left open", "error", err)
+		return err
+	}
 	srv.Close()
-	return err
+	return nil
 }
 
 // buildAuditSIEMDrain returns the forwarder of Record entries to the SIEM
