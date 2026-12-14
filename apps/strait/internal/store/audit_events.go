@@ -52,6 +52,22 @@ func (q *Queries) AppendAuditEvents(ctx context.Context, events ...*domain.Audit
 	return nil
 }
 
+// AppendAuditEventsWithCommit is AppendAuditEvents for the last write of a
+// transaction that must fail when the append does. In the transaction of a request
+// the entries travel with the commit, so the chain is locked for two round trips.
+// Their errors come from the commit, and a caller that goes on after a failed
+// append must not use it.
+func (q *Queries) AppendAuditEventsWithCommit(ctx context.Context, events ...*domain.AuditEvent) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.AppendAuditEventsWithCommit",
+		trace.WithAttributes(attribute.Int("record.entries", len(events))))
+	defer span.End()
+
+	if err := q.appendRecordEntriesAs(ctx, events, recordAppend{announce: true, withCommit: true}); err != nil {
+		return fmt.Errorf("append audit events: %w", err)
+	}
+	return nil
+}
+
 // AppendAuditEventsUnannounced is AppendAuditEvents without the record.appended
 // outbox event. The caller takes over the event's one job, which is to carry the
 // stored entries to the log drain, and so must hand the filled-in entries to the
@@ -62,7 +78,7 @@ func (q *Queries) AppendAuditEventsUnannounced(ctx context.Context, events ...*d
 		trace.WithAttributes(attribute.Int("record.entries", len(events))))
 	defer span.End()
 
-	if err := q.appendRecordEntriesAnnounced(ctx, events, false); err != nil {
+	if err := q.appendRecordEntriesAs(ctx, events, recordAppend{}); err != nil {
 		return fmt.Errorf("append audit events: %w", err)
 	}
 	return nil

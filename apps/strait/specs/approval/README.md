@@ -3,7 +3,7 @@
 A run waits for a person: people who decide at once or twice, the expiry, one escalation, a cancel of the run, an approver
 who loses the right, lost replies and kills.
 
-The model came before the code (P5-18). Ticket P5-15 fills in the Go names.
+The code is `internal/approvals` with its SQL in `internal/store` (`approvals*.go`).
 
 ## Promises
 
@@ -41,12 +41,16 @@ The model came before the code (P5-18). Ticket P5-15 fills in the Go names.
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
-| `Decide`, `Answer` | a person decides; the answer when there is nothing left to decide |
-| `Expire`, `Escalate`, `Cancel` | the timers of the approval, and the cancel of its run |
-| `Rest`, `RestLost`, `Restart` | the rest of an end in a later transaction, and a mark in memory; only in Broken configurations |
-| `Revoke`, `GoOn`, `Tick` | a person loses the right, the run goes on, and time |
+| `Decide` | `approvals.Service.Decide`, whose one statement is `store.Queries.DecideApproval` |
+| `Answer` | `approvals.Service.Decide` again, when `DecideApproval` changed no row: it reads `store.Queries.GetApprovalCase` and answers from the rules |
+| `Expire`, `Escalate` | `approvals.Service.FireTimers` with `store.Queries.EndApprovals` and `EscalateApprovals`, called for the timer driver by `approvals.Service.FireTaken` |
+| `Cancel` | `approvals.Service.CancelRuns` with `store.Queries.CancelApprovalsOfRuns` |
+| `Rest`, `RestLost`, `Restart` | no code: the rest of an end in a later transaction, and a mark in memory, exist only in Broken configurations |
+| `Revoke` | a change of `project_member_roles`, `project_roles` or `approval_routes`; `store.Queries.HoldApprovalRights` makes it wait for a decision or come before it |
+| `GoOn` | the `approvals.Waker` of the owner of the runs, called through `approvals.Tx` |
+| `Tick` | the clock of the database |
 
 ## Configurations
 

@@ -32,7 +32,7 @@ const (
 	anyMember = reservedPrefix + "member"
 	// anyAdmin is every person whose role holds all permissions. An action no
 	// route matches waits for them.
-	anyAdmin = reservedPrefix + "admin"
+	anyAdmin = store.ApprovalAnyAdmin
 )
 
 // TimeoutOutcome is what happens to an approval nobody answered in time.

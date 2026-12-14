@@ -132,6 +132,12 @@ func insertOutboxEvents(ctx context.Context, tx outboxExecutor, events []OutboxE
 	if len(events) == 0 {
 		return nil
 	}
+	insert := outboxInsert(events)
+	return insert.check(tx.Exec(ctx, insert.SQL, insert.Args...))
+}
+
+// outboxInsert is the statement that writes events, at least one.
+func outboxInsert(events []OutboxEvent) Deferred {
 	var (
 		ids            = make([]string, len(events))
 		projects       = make([]string, len(events))
@@ -161,10 +167,11 @@ func insertOutboxEvents(ctx context.Context, tx outboxExecutor, events []OutboxE
 		     WITH ORDINALITY AS e(id, project_id, environment_id, topic, aggregate_type, aggregate_id, payload, trace_context, position)
 		ORDER BY e.position
 		ON CONFLICT DO NOTHING`
-	if _, err := tx.Exec(ctx, query, ids, projects, environments, topics, aggregateTypes, aggregateIDs, payloads, traces); err != nil {
-		return fmt.Errorf("insert outbox events: %w", err)
+	return Deferred{
+		SQL:    query,
+		Args:   []any{ids, projects, environments, topics, aggregateTypes, aggregateIDs, payloads, traces},
+		Failed: func(err error) error { return fmt.Errorf("insert outbox events: %w", err) },
 	}
-	return nil
 }
 
 // AcquireOutboxFence raises the relay fence and returns the new value. It waits

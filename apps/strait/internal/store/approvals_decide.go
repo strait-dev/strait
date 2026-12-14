@@ -8,11 +8,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // ApprovalRolePrefix starts an approver entry that names a project role instead
 // of one person.
 const ApprovalRolePrefix = "role:"
+
+// ApprovalAnyAdmin is the approver entry of every person whose role holds all
+// permissions.
+const ApprovalAnyAdmin = "any:admin"
 
 // ApprovalVoter is the person, key or machine that answers an approval.
 type ApprovalVoter struct {
@@ -21,6 +27,9 @@ type ApprovalVoter struct {
 	// Keys are the approver entries the actor matches beside those of its project
 	// roles, which the statements read themselves.
 	Keys []string
+	// Permission is what the role of a person must grant for an answer. It is
+	// empty for an actor that is no person: its scopes came with the request.
+	Permission string
 }
 
 // ApprovalDecision is the answer stored for an approval.
@@ -40,6 +49,11 @@ type ApprovalDecision struct {
 // ApprovalCase is what the rules about one answer need to know.
 type ApprovalCase struct {
 	Approval Approval
+	// Permissions are those the role of the voter grants now, nil for none.
+	Permissions []string
+	// Involved says the voter is an admin, asked for the approval, is the person
+	// the run acts for, or answered it.
+	Involved bool
 	// Eligible says the voter is one of the approvers now.
 	Eligible bool
 	// Lapsed says the time to answer has passed, whether or not the timer that
@@ -52,34 +66,99 @@ type ApprovalCase struct {
 	ReasonCodes       []string
 }
 
-// approvalVoterCTE is the approver entries of the voter: $1 is the project, $2
-// the actor and $3 the keys the caller worked out.
-const approvalVoterCTE = `voter AS MATERIALIZED (
-		SELECT $3::text[] || ARRAY(
-			SELECT '` + ApprovalRolePrefix + `' || m.role_id::text FROM project_member_roles m
-			WHERE m.project_id = $1 AND m.user_id = $2) AS keys
+// approvalVoterCTE is what the statements know about the voter: $1 is the project,
+// $2 the actor, $3 the keys the caller worked out and $4 the permission a person
+// needs. It is read with the rows it decides about, so it is as new as they are.
+var approvalVoterCTE = memberRoleTreeCTE + `,
+	granted AS MATERIALIZED (
+		SELECT ARRAY(SELECT DISTINCT p FROM role_tree, unnest(permissions) AS p ORDER BY p) AS permissions
+	),
+	voter AS MATERIALIZED (
+		SELECT g.permissions, '` + domain.ScopeAll + `' = ANY(g.permissions) AS is_admin,
+		       $4::text IS NULL OR g.permissions && ARRAY[$4::text, '` + domain.ScopeAll + `'] AS allowed,
+		       $3::text[] || ARRAY(
+		           SELECT '` + ApprovalRolePrefix + `' || m.role_id::text FROM project_member_roles m
+		           WHERE m.project_id = $1 AND m.user_id = $2)
+		       || CASE WHEN $4::text IS NOT NULL AND '` + domain.ScopeAll + `' = ANY(g.permissions)
+		               THEN ARRAY['` + ApprovalAnyAdmin + `'] ELSE '{}' END AS keys
+		FROM granted g
 	)`
 
 const (
-	// approvalListsVoter says the approval a names the voter: from the start for
-	// an approver, and after the escalation for the escalation list.
-	approvalListsVoter = `(a.approvers && (SELECT keys FROM voter)
-		OR a.escalated_at IS NOT NULL AND a.escalate_to && (SELECT keys FROM voter))`
-	// approvalRouteListsVoter says the route r still names the voter. An approval
-	// keeps the approvers it started with, but a person removed from its route
-	// cannot decide from that moment.
-	approvalRouteListsVoter = `(r.approvers && (SELECT keys FROM voter) OR r.escalate_to && (SELECT keys FROM voter))`
+	// approvalDeciders are the entries that may answer the approval a now: its
+	// approvers, and after the escalation its escalation list.
+	approvalDeciders = `(a.approvers || CASE WHEN a.escalated_at IS NULL THEN '{}' ELSE a.escalate_to END)`
+	// approvalRouteNames are the entries the route r names now. An approval keeps
+	// the approvers it started with, but a person removed from its route cannot
+	// decide from that moment.
+	approvalRouteNames = `(r.approvers || r.escalate_to)`
 
-	approvalVoterIsEligible = `(` + approvalListsVoter + ` AND (a.route_id IS NULL OR EXISTS (
-		SELECT 1 FROM approval_routes r WHERE r.id = a.route_id AND r.project_id = a.project_id AND ` + approvalRouteListsVoter + `)))`
+	// approvalVoterIsEligible says the voter may answer the approval a.
+	approvalVoterIsEligible = `((SELECT allowed FROM voter) AND CASE WHEN a.route_id IS NULL
+		THEN ` + approvalDeciders + ` && (SELECT keys FROM voter)
+		ELSE EXISTS (SELECT 1 FROM approval_routes r WHERE r.id = a.route_id AND r.project_id = a.project_id AND
+			` + approvalDeciders + ` && (SELECT keys FROM voter) AND ` + approvalRouteNames + ` && (SELECT keys FROM voter))
+		END)`
 
 	// approvalLapsed says the time to answer has passed, by the clock and not by
 	// the timer, which may be late.
 	approvalLapsed = `(a.expires_at IS NOT NULL AND a.expires_at <= clock_timestamp())`
 )
 
-// GetApprovalCase reads one approval for the voter's answer. It returns
-// ErrApprovalMissing when the scope does not hold the approval.
+// args are the parameters of approvalVoterCTE. A statement adds its own.
+func (v ApprovalVoter) args(projectID string) sqlArgs {
+	return sqlArgs{projectID, v.ActorID, textArray(v.Keys), nilIfEmptyString(v.Permission)}
+}
+
+// approvalIsInvolved says the voter has to do with the approval a beyond being
+// asked: see ApprovalCase.Involved.
+const approvalIsInvolved = `COALESCE((SELECT is_admin FROM voter) OR a.requested_by = $2 OR a.on_behalf_of = $2 OR d.decided_by = $2, FALSE)`
+
+var approvalCaseSelect = `
+	SELECT (SELECT permissions FROM voter), ` + approvalIsInvolved + `, ` + approvalVoterIsEligible + `, ` + approvalLapsed + `,
+	       COALESCE(s.allow_self_approval, FALSE), COALESCE(s.reason_codes, '{}'),
+	       COALESCE(d.id::text, ''), COALESCE(d.decided_by, ''), COALESCE(d.decided_by_type, ''), COALESCE(d.decision, ''),
+	       COALESCE(d.reason_code, ''), COALESCE(d.note, ''), COALESCE(d.channel, ''), COALESCE(d.idempotency_key, ''),
+	       COALESCE(d.created_at, a.requested_at), ` + approvalColumns + `
+	FROM approvals a
+	LEFT JOIN approval_settings s ON s.project_id = a.project_id
+	LEFT JOIN approval_decisions d ON d.project_id = a.project_id AND d.approval_id = a.id
+	WHERE a.project_id = $1 AND ` + liveProject("$1")
+
+func scanApprovalCase(row pgx.CollectableRow) (ApprovalCase, error) {
+	var c ApprovalCase
+	var d ApprovalDecision
+	if err := row.Scan(append([]any{
+		&c.Permissions, &c.Involved, &c.Eligible, &c.Lapsed, &c.AllowSelfApproval, &c.ReasonCodes,
+		&d.ID, &d.ActorID, &d.ActorType, &d.Decision, &d.ReasonCode, &d.Note, &d.Channel, &d.IdempotencyKey, &d.CreatedAt,
+	}, approvalTargets(&c.Approval)...)...); err != nil {
+		return ApprovalCase{}, err
+	}
+	if len(c.Permissions) == 0 {
+		c.Permissions = nil
+	}
+	if d.ID != "" {
+		d.ApprovalID = c.Approval.ID
+		c.Decision = &d
+	}
+	return c, nil
+}
+
+func (q *Queries) readApprovalCases(ctx context.Context, what, where string, args sqlArgs) ([]ApprovalCase, error) {
+	rows, err := q.db.Query(ctx, `WITH RECURSIVE `+approvalVoterCTE+approvalCaseSelect+where, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	cases, err := pgx.CollectRows(rows, scanApprovalCase)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	return cases, nil
+}
+
+// GetApprovalCase reads one approval and what the voter may do about it, in one
+// statement. It returns ErrApprovalMissing when the scope does not hold the
+// approval.
 func (q *Queries) GetApprovalCase(ctx context.Context, scope TenantScope, approvalID string, voter ApprovalVoter) (*ApprovalCase, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetApprovalCase")
 	defer span.End()
@@ -88,36 +167,16 @@ func (q *Queries) GetApprovalCase(ctx context.Context, scope TenantScope, approv
 	if err != nil {
 		return nil, fmt.Errorf("get approval: %w", err)
 	}
-	args := sqlArgs{projectID, voter.ActorID, textArray(voter.Keys), approvalID}
-	query := `
-		WITH ` + approvalVoterCTE + `
-		SELECT ` + approvalVoterIsEligible + `, ` + approvalLapsed + `,
-		       COALESCE(s.allow_self_approval, FALSE), COALESCE(s.reason_codes, '{}'),
-		       COALESCE(d.id::text, ''), COALESCE(d.decided_by, ''), COALESCE(d.decided_by_type, ''), COALESCE(d.decision, ''),
-		       COALESCE(d.reason_code, ''), COALESCE(d.note, ''), COALESCE(d.channel, ''), COALESCE(d.idempotency_key, ''),
-		       COALESCE(d.created_at, a.requested_at), ` + approvalColumns + `
-		FROM approvals a
-		LEFT JOIN approval_settings s ON s.project_id = a.project_id
-		LEFT JOIN approval_decisions d ON d.project_id = a.project_id AND d.approval_id = a.id
-		WHERE a.id = $4 AND a.project_id = $1` + inEnvironment(&args, "a.environment_id", environmentID) + ` AND ` + liveProject("$1")
-
-	var c ApprovalCase
-	var d ApprovalDecision
-	err = q.db.QueryRow(ctx, query, args...).Scan(append([]any{
-		&c.Eligible, &c.Lapsed, &c.AllowSelfApproval, &c.ReasonCodes,
-		&d.ID, &d.ActorID, &d.ActorType, &d.Decision, &d.ReasonCode, &d.Note, &d.Channel, &d.IdempotencyKey, &d.CreatedAt,
-	}, approvalTargets(&c.Approval)...)...)
-	if errors.Is(err, pgx.ErrNoRows) {
+	args := voter.args(projectID)
+	where := " AND a.id = " + args.add(approvalID) + inEnvironment(&args, "a.environment_id", environmentID)
+	cases, err := q.readApprovalCases(ctx, "get approval", where, args)
+	if err != nil {
+		return nil, err
+	}
+	if len(cases) == 0 {
 		return nil, ErrApprovalMissing
 	}
-	if err != nil {
-		return nil, fmt.Errorf("get approval: %w", err)
-	}
-	if d.ID != "" {
-		d.ApprovalID = c.Approval.ID
-		c.Decision = &d
-	}
-	return &c, nil
+	return &cases[0], nil
 }
 
 // HoldApprovalRights keeps the role of the person and the route from changing until
@@ -133,23 +192,23 @@ func (q *Queries) HoldApprovalRights(ctx context.Context, scope TenantScope, use
 	if err != nil {
 		return fmt.Errorf("hold approval rights: %w", err)
 	}
-	if _, err := q.db.Exec(ctx, `
+	return Defer(ctx, q.db, Deferred{SQL: `
 		WITH member AS MATERIALIZED (
 			SELECT 1 FROM project_member_roles WHERE project_id = $1 AND user_id = $2 FOR SHARE
 		),
 		route AS MATERIALIZED (
 			SELECT 1 FROM approval_routes WHERE project_id = $1 AND id = $3::uuid FOR SHARE
 		)
-		SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM route)`, projectID, userID, nilIfEmptyString(routeID)); err != nil {
-		return fmt.Errorf("hold approval rights: %w", err)
-	}
-	return nil
+		SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM route)`,
+		Args:   []any{projectID, userID, nilIfEmptyString(routeID)},
+		Failed: func(err error) error { return fmt.Errorf("hold approval rights: %w", err) },
+	})
 }
 
 // DecideApproval stores the voter's answer, moves the approval to state and
 // announces it, all in one statement. It reports false, and changes nothing, when
 // the approval no longer waits, its time has passed, or the voter is not one of
-// its approvers.
+// its approvers or has lost the permission.
 func (q *Queries) DecideApproval(
 	ctx context.Context, scope TenantScope, voter ApprovalVoter, state string, d ApprovalDecision,
 ) (*Approval, *ApprovalDecision, bool, error) {
@@ -160,22 +219,20 @@ func (q *Queries) DecideApproval(
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("decide approval: %w", err)
 	}
-	args := sqlArgs{
-		projectID, voter.ActorID, textArray(voter.Keys), d.ApprovalID, state, d.ReasonCode,
-		d.ActorType, d.Decision, d.Note, d.Channel, d.IdempotencyKey,
-	}
+	args := append(voter.args(projectID), d.ApprovalID, state, d.ReasonCode,
+		d.ActorType, d.Decision, d.Note, d.Channel, d.IdempotencyKey)
 	query := `
-		WITH ` + approvalVoterCTE + `,
+		WITH RECURSIVE ` + approvalVoterCTE + `,
 		changed AS (
-			UPDATE approvals a SET state = $5, reason_code = $6, decided_at = clock_timestamp()
-			WHERE a.id = $4 AND a.project_id = $1` + inEnvironment(&args, "a.environment_id", environmentID) + `
+			UPDATE approvals a SET state = $6, reason_code = $7, decided_at = clock_timestamp()
+			WHERE a.id = $5 AND a.project_id = $1` + inEnvironment(&args, "a.environment_id", environmentID) + `
 			  AND a.state = 'pending' AND NOT ` + approvalLapsed + ` AND ` + approvalVoterIsEligible + ` AND ` + liveProject("$1") + `
 			RETURNING a.*
 		),
 		decision AS (
 			INSERT INTO approval_decisions (project_id, environment_id, approval_id, decided_by, decided_by_type, decision,
 				reason_code, note, channel, idempotency_key, created_at)
-			SELECT a.project_id, a.environment_id, a.id, $2, $7, $8, $6, $9, $10, $11, a.decided_at FROM changed a
+			SELECT a.project_id, a.environment_id, a.id, $2, $8, $9, $7, $10, $11, $12, a.decided_at FROM changed a
 			RETURNING id, created_at
 		),
 		event AS (` + approvalEvents(TopicApprovalStateChanged, "changed") + `)
@@ -193,40 +250,51 @@ func (q *Queries) DecideApproval(
 	return &a, &d, true, nil
 }
 
-// ListApprovalsForVoter returns the approvals that wait for the voter's answer,
-// newest first. before is the id the last page ended with, or empty.
-func (q *Queries) ListApprovalsForVoter(ctx context.Context, scope TenantScope, voter ApprovalVoter, limit int, before string) ([]Approval, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListApprovalsForVoter")
+// ApprovalFilter picks the approvals ListApprovals returns.
+type ApprovalFilter struct {
+	// State is one state, or empty for every one.
+	State string
+	// Waiting keeps those the voter can answer now.
+	Waiting bool
+	// StepsOnly leaves out the approvals of held actions, which take a person.
+	StepsOnly bool
+	// All is for a voter who may see every approval of the project. Others see
+	// those they may answer and those they are involved in.
+	All bool
+	// Before is the id the last page ended with, or empty.
+	Before string
+	Limit  int
+}
+
+// ListApprovals returns the approvals the voter may see, newest first.
+func (q *Queries) ListApprovals(ctx context.Context, scope TenantScope, voter ApprovalVoter, f ApprovalFilter) ([]ApprovalCase, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListApprovals")
 	defer span.End()
 
 	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list approvals: %w", err)
 	}
-	args := sqlArgs{projectID, voter.ActorID, textArray(voter.Keys), limit}
-	page := inEnvironment(&args, "a.environment_id", environmentID)
-	if before != "" {
-		page += " AND a.id < " + args.add(before)
+	args := voter.args(projectID)
+	where := inEnvironment(&args, "a.environment_id", environmentID)
+	switch {
+	case f.Waiting:
+		where += ` AND a.state = 'pending' AND NOT ` + approvalLapsed + ` AND ` + approvalVoterIsEligible
+	case !f.All:
+		where += ` AND (` + approvalIsInvolved + ` OR ` + approvalVoterIsEligible + `)`
 	}
-	// The routes that name the voter are read once. An archived route still has
-	// approvals that wait.
-	rows, err := q.db.Query(ctx, `
-		WITH `+approvalVoterCTE+`,
-		mine AS MATERIALIZED (
-			SELECT ARRAY(SELECT r.id FROM approval_routes r WHERE r.project_id = $1 AND `+approvalRouteListsVoter+`) AS routes
-		)
-		SELECT `+approvalColumns+`
-		FROM approvals a
-		WHERE a.project_id = $1 AND a.state = 'pending' AND `+approvalListsVoter+`
-		  AND (a.route_id IS NULL OR a.route_id = ANY((SELECT routes FROM mine)::uuid[]))
-		  AND NOT `+approvalLapsed+` AND `+liveProject("$1")+page+`
-		ORDER BY a.id DESC LIMIT $4`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list approvals: %w", err)
+	if f.State == "pending" {
+		// Written out, so that the index of the pending ones serves every plan.
+		where += ` AND a.state = 'pending'`
+	} else if f.State != "" {
+		where += ` AND a.state = ` + args.add(f.State)
 	}
-	listed, err := pgx.CollectRows(rows, scanApproval)
-	if err != nil {
-		return nil, fmt.Errorf("list approvals: %w", err)
+	if f.StepsOnly {
+		where += ` AND a.action_id IS NULL`
 	}
-	return listed, nil
+	if f.Before != "" {
+		where += ` AND a.id < ` + args.add(f.Before)
+	}
+	where += ` ORDER BY a.id DESC LIMIT ` + args.add(f.Limit)
+	return q.readApprovalCases(ctx, "list approvals", where, args)
 }

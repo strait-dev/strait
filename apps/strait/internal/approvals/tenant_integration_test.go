@@ -32,7 +32,7 @@ func TestTenant(t *testing.T) {
 
 		_, err := mine.s.Decide(t.Context(), theirs.scope, mine.user("root"), approve(a))
 		require.ErrorIs(t, err, access.ErrForbidden)
-		waiting, err := mine.s.Inbox(t.Context(), mine.scope, mine.user("root"), 0, "")
+		waiting, err := mine.inbox(t, "root", 0, "")
 		require.NoError(t, err)
 		assert.Empty(t, waiting)
 	})

@@ -105,7 +105,7 @@ func TestRouting(t *testing.T) {
 		_, err = w.s.Decide(t.Context(), w.scope, w.user("cy"), approve(a))
 		require.ErrorIs(t, err, approvals.ErrNotApprover, "cy was added after the request")
 		for person, want := range map[string]int{"ana": 0, "bo": 1, "cy": 0} {
-			waiting, err := w.s.Inbox(t.Context(), w.scope, w.user(person), 0, "")
+			waiting, err := w.inbox(t, person, 0, "")
 			require.NoError(t, err)
 			assert.Len(t, waiting, want, person)
 		}

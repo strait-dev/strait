@@ -43,7 +43,7 @@ func TestChannelContract(t *testing.T) {
 			w.route(t, nil)
 			yes, no := w.action(t), w.action(t)
 
-			waiting, err := w.s.Inbox(t.Context(), w.scope, w.user("ana"), 0, "")
+			waiting, err := w.inbox(t, "ana", 0, "")
 			require.NoError(t, err)
 			require.Len(t, waiting, 2)
 			assert.Equal(t, []string{no.ID, yes.ID}, []string{waiting[0].ID, waiting[1].ID}, "newest first")
@@ -61,7 +61,7 @@ func TestChannelContract(t *testing.T) {
 			edit.Channel, edit.Verdict = channel.Name(), approvals.VerdictEditThenApprove
 			_, err = w.s.Decide(t.Context(), w.scope, w.user("bo"), edit)
 			require.ErrorIs(t, err, approvals.ErrAlreadyDecided)
-			waiting, err = w.s.Inbox(t.Context(), w.scope, w.user("ana"), 0, "")
+			waiting, err = w.inbox(t, "ana", 0, "")
 			require.NoError(t, err)
 			assert.Empty(t, waiting)
 		})
@@ -81,7 +81,7 @@ func TestInbox(t *testing.T) {
 		var got []string
 		before := ""
 		for {
-			page, err := w.s.Inbox(t.Context(), w.scope, w.user("ana"), 2, before)
+			page, err := w.inbox(t, "ana", 2, before)
 			require.NoError(t, err)
 			if len(page) == 0 {
 				break
@@ -108,7 +108,7 @@ func TestNotifications(t *testing.T) {
 		w.route(t, func(r *approvals.Route) { r.ChannelIDs = []string{two, one, newWorld(t).channel(t, "")} })
 		a := w.action(t)
 		assert.Equal(t, []string{one, two}, deliveries(t, a))
-		waiting, err := w.s.Inbox(t.Context(), w.scope, w.user("ana"), 0, "")
+		waiting, err := w.inbox(t, "ana", 0, "")
 		require.NoError(t, err)
 		assert.Len(t, waiting, 1)
 	})
@@ -160,7 +160,7 @@ func TestNotifications(t *testing.T) {
 		w.route(t, nil)
 		a := w.action(t)
 		assert.Empty(t, deliveries(t, a))
-		waiting, err := w.s.Inbox(t.Context(), w.scope, w.user("ana"), 0, "")
+		waiting, err := w.inbox(t, "ana", 0, "")
 		require.NoError(t, err)
 		assert.Len(t, waiting, 1)
 	})

@@ -70,9 +70,10 @@ type Service struct {
 	reads      *store.Queries
 	runs       Runs
 	channels   []Channel
+	refused    func(ctx context.Context, entry *domain.AuditEvent) error
 }
 
-// Config is what New needs. Every field is required.
+// Config is what New needs. Every field but RecordRefusal is required.
 type Config struct {
 	// Permission is the permission an answer takes.
 	Permission string
@@ -81,6 +82,10 @@ type Config struct {
 	Runs  Runs
 	// Channels are told about every approval.
 	Channels []Channel
+	// RecordRefusal writes the Record entry of an answer by somebody who may not
+	// give it. Without it the entry is written in a transaction of the runs, which a
+	// caller whose own transaction ends with the refusal would lose.
+	RecordRefusal func(ctx context.Context, entry *domain.AuditEvent) error
 }
 
 // New returns a Service.
@@ -90,6 +95,7 @@ func New(c Config) (*Service, error) {
 	}
 	return &Service{
 		permission: c.Permission, reads: c.Reads, runs: c.Runs, channels: append([]Channel(nil), c.Channels...),
+		refused: c.RecordRefusal,
 	}, nil
 }
 
@@ -168,5 +174,5 @@ func writeRecord(ctx context.Context, q *store.Queries, entries []*domain.AuditE
 	if len(entries) == 0 {
 		return nil
 	}
-	return record.Append(ctx, q, entries...)
+	return record.AppendWithCommit(ctx, q, entries...)
 }

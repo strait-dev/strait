@@ -16,7 +16,9 @@ approval steps still use `internal/pipelines`.
 - `FireTimers(ctx, tx, timers)` applies the timers that came due. `Handles(timer)` picks them.
   `TimerKinds` and `FireTaken` are the same for the timer driver (`pipelines.TimerOwner`).
 - `CancelRuns(ctx, q, scope, runIDs)` cancels the approvals of runs that end.
-- `Inbox(ctx, scope, actor, limit, before)` lists what a person may answer, newest first.
+- `Get(ctx, scope, actor, id)` and `List(ctx, scope, actor, filter)` return approvals as the actor
+  sees them, with what they may answer now. An admin sees every approval. Others see those they may
+  answer, asked for, are acted for in, or answered.
 
 `SaveRoute`, `ArchiveRoute` and `SaveSettings` check and store a project's choices. `ReasonCodes`
 returns the built-in codes of a verdict.
@@ -65,11 +67,14 @@ is in `internal/store` (`approvals*.go`).
    approval, its timers and its event. The expiry and the escalation are computed there, once, by
    the database clock. A route with the timeout outcome `escalate` escalates at its timeout and
    expires at twice its timeout.
-2. An answer checks the permission before it reads anything about the approval, then reads the
-   approval and applies the rules. Then one transaction locks the run, holds the person's role and
-   the route, reads the permission again, and stores the answer in one statement that checks that
-   the approval waits, its time has not passed and the person is an approver. It writes the
-   notices, wakes the run, and appends to the Record last.
+2. An answer reads the approval together with the person's permissions, and checks the permission
+   first: without it the refusal is the same whether or not the approval exists. Then one
+   transaction locks the run, holds the person's role and the route, and stores the answer in one
+   statement that checks that the approval waits, its time has not passed, and the person still has
+   the permission and is an approver. It writes the notices, wakes the run, and appends to the
+   Record last. In the transaction of a request this is seven round trips, one of them the wake
+   (`TestDecideRoundTrips`): statements nobody reads an answer of travel with the next one or with
+   the commit.
 3. The timer driver calls `FireTaken`, which takes the timers and applies them in one transaction. It locks the runs,
    then the approvals, and does what the times in the rows ask for: expire, approve (a cost gate
    only), or escalate.

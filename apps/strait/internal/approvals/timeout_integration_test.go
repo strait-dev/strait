@@ -39,7 +39,7 @@ func TestTimeout(t *testing.T) {
 		_, err := w.s.Decide(t.Context(), w.scope, w.user("ana"), approve(a))
 		require.ErrorIs(t, err, approvals.ErrExpired, "before the timer fired")
 		assert.Equal(t, approvals.StatePending, state(t, a))
-		waiting, err := w.s.Inbox(t.Context(), w.scope, w.user("ana"), 0, "")
+		waiting, err := w.inbox(t, "ana", 0, "")
 		require.NoError(t, err)
 		assert.Empty(t, waiting)
 

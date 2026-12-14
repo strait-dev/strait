@@ -63,20 +63,17 @@ func (s *Service) Decide(ctx context.Context, scope store.TenantScope, actor acc
 	if err := s.checkAnswer(&answer); err != nil {
 		return nil, err
 	}
-	voter, scope, err := s.voter(ctx, s.reads, scope, actor)
+	voter, scope, err := s.voter(ctx, scope, actor)
 	if err != nil {
 		return nil, err
 	}
 	ctx = store.ProjectScopedContext(ctx, scope.ProjectID())
-	if uuid.Validate(answer.ApprovalID) != nil {
-		return nil, ErrApprovalNotFound
-	}
 
 	c, stands, err := s.judge(ctx, scope, actor, voter, answer)
 	if err != nil || stands != nil {
 		return stands, err
 	}
-	decided, err := s.write(ctx, scope, actor, answer, c.Approval)
+	decided, err := s.write(ctx, scope, actor, voter, answer, c.Approval)
 	if !errors.Is(err, errAnswerLost) {
 		return decided, err
 	}
@@ -108,10 +105,11 @@ func (s *Service) checkAnswer(a *Answer) error {
 	return nil
 }
 
-// voter checks the approve permission, before anything is read about the
-// approval, and returns the approver entries the actor matches. The scope is
-// narrowed to the environment of an environment-bound key.
-func (s *Service) voter(ctx context.Context, q *store.Queries, scope store.TenantScope, actor access.Actor) (store.ApprovalVoter, store.TenantScope, error) {
+// voter returns what the statements need to know about the actor. It refuses
+// everybody who can be refused without a read; the permissions of a person are
+// read with the approval, and authorize checks them. The scope is narrowed to the
+// environment of an environment-bound key.
+func (s *Service) voter(ctx context.Context, scope store.TenantScope, actor access.Actor) (store.ApprovalVoter, store.TenantScope, error) {
 	none := store.ApprovalVoter{}
 	if scope == nil || scope.ProjectID() == "" {
 		return none, nil, store.ErrMissingScope
@@ -121,44 +119,44 @@ func (s *Service) voter(ctx context.Context, q *store.Queries, scope store.Tenan
 	if actor.ID == "" || actor.Kind == access.KindRunToken || actor.Kind == access.KindSSEToken {
 		return none, nil, ErrNotApprover
 	}
-	roles := &rolesInTables{q: q}
-	if err := access.Authorize(ctx, roles, actor, access.Request{Permission: s.permission, ProjectID: scope.ProjectID()}); err != nil {
-		return none, nil, fmt.Errorf("decide approval: %w", err)
+	// What no role could allow is refused here: another project, a key without the
+	// scope, a person whose session may not use the permission.
+	if err := s.authorize(ctx, scope, actor, []string{domain.ScopeAll}); err != nil {
+		return none, nil, err
+	}
+	voter := store.ApprovalVoter{ActorID: actor.ID, Keys: []string{actor.ID, anyMember}}
+	if actor.Kind == access.KindUser {
+		voter.Permission = s.permission
 	}
 	scope, err := actorScope(scope, actor)
 	if err != nil {
 		return none, nil, fmt.Errorf("decide approval: %w", err)
 	}
-	keys := []string{actor.ID, anyMember}
-	if slices.Contains(roles.granted, domain.ScopeAll) {
-		keys = append(keys, anyAdmin)
+	return voter, scope, nil
+}
+
+// authorize checks the approve permission. granted is what the role of a person
+// grants now, read from the tables: a cache would let somebody decide after they
+// were removed.
+func (s *Service) authorize(ctx context.Context, scope store.TenantScope, actor access.Actor, granted []string) error {
+	request := access.Request{Permission: s.permission, ProjectID: scope.ProjectID()}
+	if err := access.Authorize(ctx, roleNow(granted), actor, request); err != nil {
+		return fmt.Errorf("decide approval: %w", err)
 	}
-	return store.ApprovalVoter{ActorID: actor.ID, Keys: keys}, scope, nil
+	return nil
 }
 
-// rolesInTables reads what a person was granted as it is now. A cache would let
-// somebody decide after they were removed.
-type rolesInTables struct {
-	q *store.Queries
-	// granted is what the last read found, nil for an actor who is no person.
-	granted []string
-}
+// roleNow are the permissions that were read together with an approval.
+type roleNow []string
 
-var _ access.Permissions = (*rolesInTables)(nil)
+var _ access.Permissions = roleNow(nil)
 
 // RolePermissions implements access.Permissions.
-func (r *rolesInTables) RolePermissions(ctx context.Context, projectID, userID string) ([]string, error) {
-	scope, err := store.NewProjectScope(projectID)
-	if err != nil {
-		return nil, err
-	}
-	r.granted, err = r.q.GetUserPermissionsScoped(store.ProjectScopedContext(ctx, projectID), scope, userID)
-	return r.granted, err
-}
+func (r roleNow) RolePermissions(context.Context, string, string) ([]string, error) { return r, nil }
 
 // PolicyAllows implements access.Permissions. A policy names one resource, and the
 // approve permission is asked for the whole project.
-func (*rolesInTables) PolicyAllows(context.Context, string, string, string, access.Resource) bool {
+func (roleNow) PolicyAllows(context.Context, string, string, string, access.Resource) bool {
 	return false
 }
 
@@ -177,18 +175,46 @@ func actorScope(scope store.TenantScope, actor access.Actor) (store.TenantScope,
 	return bound, nil
 }
 
-// judge reads the approval and applies the rules. It returns the answer that
+// look reads the approval and what the person's role grants. Somebody without the
+// permission gets the same refusal whether or not the approval exists.
+func (s *Service) look(
+	ctx context.Context, scope store.TenantScope, actor access.Actor, voter store.ApprovalVoter, approvalID string,
+) (*store.ApprovalCase, error) {
+	c, err := (*store.ApprovalCase)(nil), store.ErrApprovalMissing
+	if uuid.Validate(approvalID) == nil {
+		c, err = s.reads.GetApprovalCase(ctx, scope, approvalID, voter)
+	}
+	if err == nil {
+		return c, s.authorize(ctx, scope, actor, c.Permissions)
+	}
+	if !errors.Is(err, store.ErrApprovalMissing) {
+		return nil, fmt.Errorf("read approval: %w", err)
+	}
+	if actor.Kind == access.KindUser {
+		project, err := store.NewProjectScope(scope.ProjectID())
+		if err != nil {
+			return nil, err
+		}
+		granted, err := s.reads.GetUserPermissionsScoped(ctx, project, actor.ID)
+		if err != nil {
+			return nil, fmt.Errorf("read permissions: %w", err)
+		}
+		if err := s.authorize(ctx, scope, actor, granted); err != nil {
+			return nil, err
+		}
+	}
+	return nil, ErrApprovalNotFound
+}
+
+// judge looks at the approval and applies the rules. It returns the answer that
 // stands when the caller is repeating it, and records an attempt by somebody who
 // may not decide.
 func (s *Service) judge(
 	ctx context.Context, scope store.TenantScope, actor access.Actor, voter store.ApprovalVoter, answer Answer,
 ) (*store.ApprovalCase, *Decided, error) {
-	c, err := s.reads.GetApprovalCase(ctx, scope, answer.ApprovalID, voter)
-	if errors.Is(err, store.ErrApprovalMissing) {
-		return nil, nil, ErrApprovalNotFound
-	}
+	c, err := s.look(ctx, scope, actor, voter, answer.ApprovalID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("decide approval: %w", err)
+		return nil, nil, err
 	}
 	repeated, err := rule(c, actor, answer)
 	if errors.Is(err, ErrNotApprover) {
@@ -212,9 +238,7 @@ func rule(c *store.ApprovalCase, actor access.Actor, answer Answer) (repeated bo
 	if d := c.Decision; d != nil && d.ActorID == actor.ID && repeats(d, answer) {
 		return true, nil
 	}
-	// A held action needs a person. A pipeline step takes a key or a machine that
-	// has the permission.
-	if !c.Eligible || c.Approval.ActionID != "" && actor.Kind != access.KindUser {
+	if !mayAnswer(c, actor) {
 		return false, hiddenRefusalError{}
 	}
 	if err := checkWaiting(c); err != nil {
@@ -223,15 +247,23 @@ func rule(c *store.ApprovalCase, actor access.Actor, answer Answer) (repeated bo
 	if answer.Verdict == VerdictEditThenApprove {
 		return false, invalid(ErrInvalidEdit, "this approval has no input to edit")
 	}
-	if answer.Verdict == VerdictApprove && !c.AllowSelfApproval && isOwn(&c.Approval, actor) {
+	if answer.Verdict == VerdictApprove && !mayApprove(c, actor) {
 		return false, invalid(ErrNotApprover, "you cannot approve what you asked for")
 	}
 	return false, checkReason(answer.Verdict, answer.ReasonCode, c.ReasonCodes)
 }
 
-// isOwn says the actor asked for the approval, or is the person the run acts for.
-func isOwn(a *Approval, actor access.Actor) bool {
-	return actor.ID == a.RequestedBy || actor.ID == a.OnBehalfOf
+// mayAnswer says the actor is an approver now. A held action needs a person. A
+// pipeline step takes a key or a machine that has the permission.
+func mayAnswer(c *store.ApprovalCase, actor access.Actor) bool {
+	return c.Eligible && (c.Approval.ActionID == "" || actor.Kind == access.KindUser)
+}
+
+// mayApprove says an approver may approve, and not only reject: they did not ask
+// for the approval and are not the person the run acts for, or the project allows
+// that.
+func mayApprove(c *store.ApprovalCase, actor access.Actor) bool {
+	return c.AllowSelfApproval || actor.ID != c.Approval.RequestedBy && actor.ID != c.Approval.OnBehalfOf
 }
 
 func repeats(d *Decision, answer Answer) bool {
@@ -259,7 +291,7 @@ func checkWaiting(c *store.ApprovalCase) error {
 var errAnswerLost = errors.New("approval ended before the answer was written")
 
 func (s *Service) write(
-	ctx context.Context, scope store.TenantScope, actor access.Actor, answer Answer, asked Approval,
+	ctx context.Context, scope store.TenantScope, actor access.Actor, voter store.ApprovalVoter, answer Answer, asked Approval,
 ) (*Decided, error) {
 	var decided *Decided
 	err := s.runs.InTx(ctx, func(ctx context.Context, tx Tx) error {
@@ -272,9 +304,12 @@ func (s *Service) write(
 			return errAnswerLost
 		}
 		q := tx.Queries()
-		voter, scope, err := s.heldVoter(ctx, q, scope, actor, asked.RouteID)
-		if err != nil {
-			return err
+		// What the next statement reads about the right to decide cannot change until
+		// the transaction ends.
+		if actor.Kind == access.KindUser {
+			if err := q.HoldApprovalRights(ctx, scope, actor.ID, asked.RouteID); err != nil {
+				return err
+			}
 		}
 		state := StateApproved
 		if answer.Verdict == VerdictReject {
@@ -303,19 +338,6 @@ func (s *Service) write(
 	return decided, nil
 }
 
-// heldVoter is voter in the transaction of the answer: what it reads about a
-// person cannot change until the transaction ends.
-func (s *Service) heldVoter(
-	ctx context.Context, q *store.Queries, scope store.TenantScope, actor access.Actor, routeID string,
-) (store.ApprovalVoter, store.TenantScope, error) {
-	if actor.Kind == access.KindUser {
-		if err := q.HoldApprovalRights(ctx, scope, actor.ID, routeID); err != nil {
-			return store.ApprovalVoter{}, nil, err
-		}
-	}
-	return s.voter(ctx, q, scope, actor)
-}
-
 func answered(d *Decided) (effects, error) {
 	action := ActionApproved
 	if d.Approval.State == StateRejected {
@@ -339,34 +361,11 @@ func (s *Service) recordRefusal(ctx context.Context, actor access.Actor, a *Appr
 	if err != nil {
 		return err
 	}
+	if s.refused != nil {
+		return s.refused(ctx, refused)
+	}
 	return s.runs.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		again := *refused
 		return writeRecord(ctx, tx.Queries(), []*domain.AuditEvent{&again})
 	})
-}
-
-const maxInboxPage = 100
-
-// Inbox returns the approvals that wait for the person's answer, newest first.
-// before is the id the last page ended with, or empty.
-func (s *Service) Inbox(ctx context.Context, scope store.TenantScope, actor access.Actor, limit int, before string) ([]Approval, error) {
-	if actor.Kind != access.KindUser {
-		return nil, ErrNotApprover
-	}
-	if before != "" && uuid.Validate(before) != nil {
-		return nil, invalid(ErrInvalidRequest, "%q is not a page position", before)
-	}
-	voter, scope, err := s.voter(ctx, s.reads, scope, actor)
-	if err != nil {
-		return nil, err
-	}
-	if limit <= 0 || limit > maxInboxPage {
-		limit = maxInboxPage
-	}
-	ctx = store.ProjectScopedContext(ctx, scope.ProjectID())
-	waiting, err := s.reads.ListApprovalsForVoter(ctx, scope, voter, limit, before)
-	if err != nil {
-		return nil, fmt.Errorf("inbox: %w", err)
-	}
-	return waiting, nil
 }

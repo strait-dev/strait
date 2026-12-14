@@ -312,9 +312,13 @@ type lockedHead struct {
 func (q *Queries) lockRecordHeads(ctx context.Context, projects, dataProjects, data []string) (map[string]lockedHead, error) {
 	// A pool with no lock_timeout would let an append wait for a head for as long
 	// as another transaction holds it.
-	if _, err := q.db.Exec(ctx, `
-		SELECT set_config('lock_timeout', $1, true) WHERE current_setting('lock_timeout') = '0'`, recordHeadLockTimeout); err != nil {
-		return nil, fmt.Errorf("bound record head lock: %w", err)
+	if err := Defer(ctx, q.db, Deferred{
+		SQL: `
+		SELECT set_config('lock_timeout', $1, true) WHERE current_setting('lock_timeout') = '0'`,
+		Args:   []any{recordHeadLockTimeout},
+		Failed: func(err error) error { return fmt.Errorf("bound record head lock: %w", err) },
+	}); err != nil {
+		return nil, err
 	}
 	heads, err := q.selectRecordHeadsForUpdate(ctx, projects, dataProjects, data)
 	if err != nil || len(heads) == len(projects) {
@@ -495,15 +499,31 @@ func (q *Queries) prepareRecordEntry(ev *domain.AuditEvent) (recordEntry, error)
 // the caller's transaction or in one of its own. The head locks are taken here,
 // after the data is prepared, and the events are filled in only on success.
 func (q *Queries) appendRecordEntries(ctx context.Context, events []*domain.AuditEvent) error {
-	return q.appendRecordEntriesAnnounced(ctx, events, true)
+	return q.appendRecordEntriesAs(ctx, events, recordAppend{announce: true})
 }
 
-// appendRecordEntriesAnnounced is appendRecordEntries with a choice of whether the
-// append writes its record.appended events. Only a caller that hands the stored
-// entries to the log drain itself may leave them out.
+// recordAppend is how an append writes.
+type recordAppend struct {
+	// announce writes the record.appended events. Only a caller that hands the
+	// stored entries to the log drain itself may leave them out.
+	announce bool
+	// withCommit keeps the writes back until the next statement or the commit of a
+	// request's transaction. A write that fails then fails the transaction and not
+	// the append.
+	withCommit bool
+}
+
+func (how recordAppend) write(ctx context.Context, db DBTX, stmt Deferred) error {
+	if how.withCommit {
+		return Defer(ctx, db, stmt)
+	}
+	return stmt.check(db.Exec(ctx, stmt.SQL, stmt.Args...))
+}
+
+// appendRecordEntriesAs is appendRecordEntries with a choice of how it writes.
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // One transaction whose chain locks, hashes and inserts must stay in this order.
-func (q *Queries) appendRecordEntriesAnnounced(ctx context.Context, events []*domain.AuditEvent, announce bool) error {
+func (q *Queries) appendRecordEntriesAs(ctx context.Context, events []*domain.AuditEvent, how recordAppend) error {
 	if len(events) == 0 {
 		return nil
 	}
@@ -572,14 +592,14 @@ func (q *Queries) appendRecordEntriesAnnounced(ctx context.Context, events []*do
 			tails[p] = tail
 		}
 
-		if err := tx.insertRecordEntries(ctx, ordered); err != nil {
+		if err := tx.insertRecordEntries(ctx, how, ordered); err != nil {
 			return err
 		}
-		if err := tx.moveRecordHeads(ctx, projects, tails); err != nil {
+		if err := tx.moveRecordHeads(ctx, how, projects, tails); err != nil {
 			return err
 		}
-		if announce {
-			if err := tx.publishRecordAppends(ctx, ordered); err != nil {
+		if how.announce {
+			if err := tx.publishRecordAppends(ctx, how, ordered); err != nil {
 				return err
 			}
 		}
@@ -616,28 +636,25 @@ func insertRecordError(err error) error {
 }
 
 // insertRecordEntry writes one entry with no array parameters.
-func (q *Queries) insertRecordEntry(ctx context.Context, e *recordEntry) error {
-	if _, err := q.db.Exec(ctx, `
-		INSERT INTO record_entries (`+recordInsertColumns+`) VALUES (
+func (q *Queries) insertRecordEntry(ctx context.Context, how recordAppend, e *recordEntry) error {
+	return how.write(ctx, q.db, Deferred{SQL: `
+		INSERT INTO record_entries (` + recordInsertColumns + `) VALUES (
 			$1::uuid, $2::uuid, NULLIF($3, '')::uuid, $4, $5, $6, NULLIF($7, '')::uuid, NULLIF($8, '')::uuid,
 			$9, $10, $11, $12, $13, $14::jsonb, $15,
 			$16, $17, $18, $19, $20,
 			$21, $22, $23, $24, $25
-		)`,
+		)`, Args: []any{
 		e.ID, e.ProjectID, e.EnvironmentID, e.Seq, e.Kind, e.Action, e.RunID, e.ActionID,
 		e.SubjectType, e.SubjectID, e.ActorType, e.ActorID, e.ReasonCode, e.Data, e.DataHash,
 		e.PrevHash, e.EntryHash, e.Signature, e.KeyEpoch, e.SchemaVersion,
 		e.RemoteIP, e.UserAgent, e.RequestID, e.TraceID, e.CreatedAt,
-	); err != nil {
-		return insertRecordError(err)
-	}
-	return nil
+	}, Failed: insertRecordError})
 }
 
 // insertRecordEntries writes the entries in one statement.
-func (q *Queries) insertRecordEntries(ctx context.Context, entries []*recordEntry) error {
+func (q *Queries) insertRecordEntries(ctx context.Context, how recordAppend, entries []*recordEntry) error {
 	if len(entries) == 1 {
-		return q.insertRecordEntry(ctx, entries[0])
+		return q.insertRecordEntry(ctx, how, entries[0])
 	}
 	n := len(entries)
 	var (
@@ -679,45 +696,37 @@ func (q *Queries) insertRecordEntries(ctx context.Context, entries []*recordEntr
 			$16::text[], $17::text[], $18::text[], $19::int[], $20::int[],
 			$21::text[], $22::text[], $23::text[], $24::text[], $25::timestamptz[]
 		) AS e(` + recordInsertColumns + `)`
-	if _, err := q.db.Exec(ctx, query,
+	return how.write(ctx, q.db, Deferred{SQL: query, Args: []any{
 		ids, projects, environments, seqs, kinds, actions, runs, actionIDs,
 		subjectTypes, subjectIDs, actorTypes, actorIDs, reasons, data, dataHashes,
 		prevHashes, hashes, signatures, keyEpochs, schemaVersions,
 		remoteIPs, userAgents, requestIDs, traceIDs, createdAts,
-	); err != nil {
-		return insertRecordError(err)
-	}
-	return nil
+	}, Failed: insertRecordError})
 }
 
 // moveRecordHeads sets each locked head to the new tail of its chain.
-func (q *Queries) moveRecordHeads(ctx context.Context, projects []string, tails []RecordHead) error {
+func (q *Queries) moveRecordHeads(ctx context.Context, how recordAppend, projects []string, tails []RecordHead) error {
+	failed := func(err error) error { return fmt.Errorf("move record heads: %w", err) }
 	if len(projects) == 1 {
-		if _, err := q.db.Exec(ctx, `
+		return how.write(ctx, q.db, Deferred{SQL: `
 			UPDATE record_heads SET last_seq = $2, last_hash = $3, updated_at = now()
-			WHERE project_id = $1::uuid`, projects[0], tails[0].Seq, tails[0].Hash); err != nil {
-			return fmt.Errorf("move record heads: %w", err)
-		}
-		return nil
+			WHERE project_id = $1::uuid`, Args: []any{projects[0], tails[0].Seq, tails[0].Hash}, Failed: failed})
 	}
 	seqs := make([]int64, len(tails))
 	hashes := make([]string, len(tails))
 	for i, tail := range tails {
 		seqs[i], hashes[i] = tail.Seq, tail.Hash
 	}
-	if _, err := q.db.Exec(ctx, `
+	return how.write(ctx, q.db, Deferred{SQL: `
 		UPDATE record_heads h SET last_seq = t.last_seq, last_hash = t.last_hash, updated_at = now()
 		FROM unnest($1::uuid[], $2::bigint[], $3::text[]) AS t(project_id, last_seq, last_hash)
-		WHERE h.project_id = t.project_id`, projects, seqs, hashes); err != nil {
-		return fmt.Errorf("move record heads: %w", err)
-	}
-	return nil
+		WHERE h.project_id = t.project_id`, Args: []any{projects, seqs, hashes}, Failed: failed})
 }
 
 // publishRecordAppends writes, in the appending transaction, one outbox event per
 // chain that names the new entries, which carries them to the log drain. entries
 // are grouped by chain and in seq order.
-func (q *Queries) publishRecordAppends(ctx context.Context, entries []*recordEntry) error {
+func (q *Queries) publishRecordAppends(ctx context.Context, how recordAppend, entries []*recordEntry) error {
 	carrier := propagation.MapCarrier{}
 	propagation.TraceContext{}.Inject(ctx, carrier)
 
@@ -751,7 +760,7 @@ func (q *Queries) publishRecordAppends(ctx context.Context, entries []*recordEnt
 		})
 		start = end
 	}
-	return insertOutboxEvents(ctx, q.db, events)
+	return how.write(ctx, q.db, outboxInsert(events))
 }
 
 // GetRecordHead returns the tail of the project's chain.

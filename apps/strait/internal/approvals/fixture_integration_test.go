@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/access"
@@ -291,6 +292,18 @@ func (w *world) step(t *testing.T, change func(*approvals.StepRequest)) *approva
 		return err
 	}))
 	return a
+}
+
+// inbox is what waits for the person's answer.
+func (w *world) inbox(t *testing.T, person string, limit int, before string) ([]approvals.Approval, error) {
+	t.Helper()
+	views, err := w.s.List(t.Context(), w.scope, w.user(person), approvals.Filter{Waiting: true, Limit: limit, Before: before})
+	var waiting []approvals.Approval
+	for i := range views {
+		assert.True(t, views[i].CanReject)
+		waiting = append(waiting, views[i].Approval)
+	}
+	return waiting, err
 }
 
 func approve(a *approvals.Approval) approvals.Answer {

@@ -120,7 +120,8 @@ var unscopedStatements = map[string][]string{
 		"UpdateLogDrain", "UserHasProjectAccess", "VerifyAuditChain", "VerifyAuditChainIncremental",
 	},
 	"writes records that name their own project": {
-		"AppendAuditEvents", "AppendAuditEventsUnannounced", "AssignMemberRole", "ClaimCronFires", "ClaimJobKeys",
+		"AppendAuditEvents", "AppendAuditEventsUnannounced", "AppendAuditEventsWithCommit", "AssignMemberRole", "ClaimCronFires",
+		"ClaimJobKeys",
 		"ClaimTriggerKey", "CreateAPIKey", "CreateAuditEventDeadletter", "CreateBatchOperation",
 		"CreateCanaryDeployment", "CreateDeploymentVersion", "CreateEventSource", "CreateEventTrigger",
 		"CreateJob", "CreateJobWithinLimit", "CreateJobSLO", "CreateLogDrain", "CreateNotificationChannel",
