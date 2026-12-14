@@ -143,7 +143,7 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 		s := newScheduler(50 * time.Millisecond)
 		release, running := make(chan struct{}), make(chan struct{})
 		var attempts atomic.Int32
-		s.tracker.track(t.Context(), &s.wg, "stuck_after_panic", func(context.Context) {
+		s.tracker.track(t.Context(), "stuck_after_panic", func(context.Context) {
 			if attempts.Add(1) == 1 {
 				panic("transient")
 			}
@@ -155,7 +155,7 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 		inTime := stopped(wg, s)
 		close(release)
 		wg.Wait()
-		s.wg.Wait()
+		waitForComponents(t, &s.tracker)
 		restore()
 
 		assert.True(t, inTime, "Stop waited past its deadline")
@@ -174,7 +174,7 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 		defer cancel()
 		var attempts atomic.Int32
 		running := make(chan struct{})
-		s.tracker.track(ctx, &s.wg, "ends_after_panic", func(c context.Context) {
+		s.tracker.track(ctx, "ends_after_panic", func(c context.Context) {
 			if attempts.Add(1) == 1 {
 				panic("transient")
 			}
@@ -182,16 +182,11 @@ func TestSchedulerStopAfterAComponentRestarted(t *testing.T) {
 			<-c.Done()
 		})
 		<-running
-		select {
-		case <-s.tracker.items[0].done:
-			t.Error("the component counts as ended while it runs")
-		default:
-		}
 
 		cancel()
 		inTime := stopped(wg, s)
 		wg.Wait()
-		s.wg.Wait()
+		waitForComponents(t, &s.tracker)
 		restore()
 
 		assert.True(t, inTime)

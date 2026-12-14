@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,7 +12,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
@@ -55,14 +56,6 @@ type schedulerCheckInContext struct {
 	component string
 }
 
-// safeGo wraps a goroutine with panic recovery and the restart policy of
-// safeGoWithContext.
-func safeGo(wg *conc.WaitGroup, name string, fn func()) {
-	safeGoWithContext(context.Background(), sentrySchedulerMetadata{}, wg, name, func(context.Context) {
-		fn()
-	})
-}
-
 type sentrySchedulerMetadata struct {
 	mode                 string
 	region               string
@@ -71,7 +64,8 @@ type sentrySchedulerMetadata struct {
 	checkInMonitorPrefix string
 }
 
-// safeGoWithContext runs fn in the wait group and survives its panics.
+// superviseComponent runs fn and survives its panics. It returns when the component has ended
+// for good: fn returned, ctx is over, or no restart is left.
 //
 // A panic is logged with its stack, reported to Sentry and counted, and the
 // component starts again after a doubling backoff. Every scheduler component is
@@ -82,13 +76,6 @@ type sentrySchedulerMetadata struct {
 // window is not passing through a bad row: its state or the code is broken, so
 // the process exits and the process manager replaces it. A shutdown during the
 // backoff ends the component without a restart.
-func safeGoWithContext(ctx context.Context, meta sentrySchedulerMetadata, wg *conc.WaitGroup, name string, fn func(context.Context)) {
-	wg.Go(func() { superviseComponent(ctx, meta, name, fn) })
-}
-
-// superviseComponent runs fn under the restart policy of safeGoWithContext. It
-// returns when the component has ended for good: fn returned, ctx is over, or no
-// restart is left.
 func superviseComponent(ctx context.Context, meta sentrySchedulerMetadata, name string, fn func(context.Context)) {
 	policy := componentRestartPolicy
 	var panics []time.Time
@@ -363,53 +350,54 @@ func applySchedulerSentryScope(scope *sentry.Scope, meta sentrySchedulerMetadata
 	})
 }
 
-// componentTracker records per-component done channels so Stop can wait on
-// each one with an individual deadline.
+// componentTracker owns the running components. Its zero value is ready to use.
 type componentTracker struct {
 	mu     sync.Mutex
-	items  []componentHandle
+	scope  *tick.Scope // nil until the first component
 	sentry sentrySchedulerMetadata
 }
 
-type componentHandle struct {
-	name string
-	done chan struct{}
-}
-
-// track launches fn with panic recovery and restarts, and registers a done
-// channel for it so Stop can enforce a shutdown deadline. The channel closes once,
-// when the component has ended for good: between a panic and the restart it is
-// still running for Stop.
-func (t *componentTracker) track(ctx context.Context, wg *conc.WaitGroup, name string, fn func(context.Context)) {
-	done := make(chan struct{})
+// track launches fn with panic recovery and restarts. The component ends with the context of the
+// first call, or at stop. Between a panic and the restart it is still running for stop.
+func (t *componentTracker) track(ctx context.Context, name string, fn func(context.Context)) {
 	t.mu.Lock()
-	t.items = append(t.items, componentHandle{name: name, done: done})
-	t.mu.Unlock()
-	wg.Go(func() {
-		defer close(done)
-		superviseComponent(ctx, t.sentry, name, fn)
+	defer t.mu.Unlock()
+	if t.scope == nil {
+		t.scope = tick.Open(ctx, tick.NoLimit)
+	}
+	meta := t.sentry
+	t.scope.Go(name, func(ctx context.Context) (tick.None, error) {
+		// A failed task would cancel the other components. The supervisor already settles every
+		// panic of fn, so what escapes it ends this component only.
+		telemetry.RunRecovered(name, func() { superviseComponent(ctx, meta, name, fn) })
+		return tick.None{}, nil
 	})
 }
 
-// waitWithTimeout blocks until every tracked component finishes or the single
-// shared deadline elapses. Components still running past the deadline are logged
-// at Error and counted on strait.scheduler.shutdown_timeouts_total. It returns
-// how many there were.
-//
-// One deadline covers every wait, so the total is about timeout however many
-// components are slow, which keeps the scheduler inside the shutdown deadline.
-// The deadline is a context because its Done channel stays closed: every wait
-// after it elapses returns at once.
-func (t *componentTracker) waitWithTimeout(parent context.Context, timeout time.Duration) int {
+// stop cancels the components and waits until every one has ended or timeout has passed. It logs
+// each one that still runs at the deadline at Error, counts it on
+// strait.scheduler.shutdown_timeouts_total, and returns how many there were. Those run on.
+func (t *componentTracker) stop(parent context.Context, timeout time.Duration) int {
 	t.mu.Lock()
-	handles := make([]componentHandle, len(t.items))
-	copy(handles, t.items)
+	scope := t.scope
 	t.mu.Unlock()
-
+	if scope == nil {
+		return 0
+	}
 	if timeout <= 0 {
 		timeout = defaultComponentShutdownTimeout
 	}
-	if len(handles) == 0 {
+
+	scope.Cancel()
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	err := scope.Drain(ctx)
+	unfinished, ok := errors.AsType[*tick.UnfinishedError](err)
+	if !ok {
+		// A component that the end of the context kept from starting is a normal stop.
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("scheduler components did not stop cleanly", "error", err)
+		}
 		return 0
 	}
 
@@ -417,37 +405,20 @@ func (t *componentTracker) waitWithTimeout(parent context.Context, timeout time.
 	if m, err := queue.Metrics(); err == nil {
 		qm = m
 	}
-
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	for _, h := range handles {
-		select {
-		case <-h.done:
-		case <-ctx.Done():
-		}
-	}
-
-	timedOut := 0
-	for _, h := range handles {
-		select {
-		case <-h.done:
-			continue
-		default:
-		}
-		timedOut++
+	for _, name := range unfinished.Running {
 		slog.Error("scheduler component exceeded shutdown deadline",
-			componentKey, h.name,
+			componentKey, name,
 			"timeout", timeout,
 		)
 		if qm != nil && qm.SchedulerShutdownTimeouts != nil {
 			// parent, not ctx: ctx is already over, and an exporter may drop
 			// what is recorded on a cancelled context.
 			qm.SchedulerShutdownTimeouts.Add(parent, 1, metric.WithAttributes(
-				attribute.String(componentKey, h.name),
+				attribute.String(componentKey, name),
 			))
 		}
 	}
-	return timedOut
+	return len(unfinished.Running)
 }
 
 const defaultComponentShutdownTimeout = 15 * time.Second

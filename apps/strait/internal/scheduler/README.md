@@ -11,9 +11,10 @@ and dispatched by `internal/worker`.
 
 - `New(ctx, cfg, store, queue, wfCallback, wfTrigger, opts...) *Scheduler` and `Scheduler.Start`
   and `Stop`. Every loop is a `schedulerComponent` in `components.go`; `trackComponents` runs each in
-  a goroutine with panic capture, restarts, and a bounded shutdown
+  a task of one `tick.Scope`, with panic capture, restarts, and a bounded shutdown
   (`SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT`). A component that panicked and started again is still
   running for `Stop`, which names it when it is not done at the deadline.
+  `Stop` cancels the components and returns at the deadline, also while one of them ignores that.
 - `Job`: one periodic pass, with its name, interval, advisory lock and pass. `Job.Run` ticks,
   checks in with Sentry and logs a failed pass; `Job.RunOnce` makes one pass. A job with a `Next`
   passes sooner than its interval when that names work due earlier. A component gives its
@@ -131,6 +132,9 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
 - A loop that does work outside its lock is a bug: every pass runs inside the `fn` handed to the
   lock runner, on the context it provides, which is canceled when the session is lost. Take no new
   session lock outside `RunWithAdvisoryLock`; a test fails for it.
+- A fan-out of one pass goes through `fanOut` (`fan_out.go`): every item is tried, also after a cancel or a
+  panic of another item, and the panic is raised again at the end, so it still counts against the restarts of
+  the component.
 - The reaper only moves a run it saw stale, fenced on the claim generation it read. A run that
   moved on first answers `ErrRunConflict` and is skipped, not an error.
 - `DelayedPoller` has one leader (`store.LeadDueRuns`, a session with its own lock). It releases due

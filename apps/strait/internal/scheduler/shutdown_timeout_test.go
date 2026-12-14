@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"strait/internal/testutil/tasks"
 )
 
 // TestComponentTracker_WaitWithTimeout exercises the table-driven fast-exit,
@@ -65,16 +63,15 @@ func TestComponentTracker_WaitWithTimeout(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			wg := tasks.New(t)
 			var tracker componentTracker
 
 			for i, fn := range tc.components {
 				name := tc.name + "-" + string(rune('a'+i))
-				tracker.track(context.Background(), wg, name, func(context.Context) { fn() })
+				startComponent(context.Background(), &tracker, name, func(context.Context) { fn() })
 			}
 
 			start := time.Now()
-			got := tracker.waitWithTimeout(context.Background(), tc.timeout)
+			got := tracker.stop(context.Background(), tc.timeout)
 			elapsed := time.Since(start)
 			require.Equal(t, tc.
 				wantTimedOut,
@@ -85,9 +82,11 @@ func TestComponentTracker_WaitWithTimeout(t *testing.T) {
 			maxAllowed := tc.timeout + 150*time.Millisecond
 			require.LessOrEqual(t, elapsed, maxAllowed)
 
-			// Always wait for the aggregate WaitGroup so no goroutines leak
-			// into the next subtest or the test harness.
-			wg.Wait()
+			// Wait for every component, so no goroutines leak into the next
+			// subtest or the test harness.
+			if len(tc.components) > 0 {
+				waitForComponents(t, &tracker)
+			}
 		})
 	}
 }
@@ -98,25 +97,17 @@ func TestComponentTracker_DefaultShutdownTimeout(t *testing.T) {
 	require.Equal(t, 15*time.Second, defaultComponentShutdownTimeout)
 }
 
-// TestComponentTracker_TrackCountsInvocations verifies track actually registers
-// each component and that the fn body runs.
-func TestComponentTracker_TrackCountsInvocations(t *testing.T) {
+// TestComponentTracker_TrackRunsEachComponent verifies that each tracked
+// component runs once, also when several share a name.
+func TestComponentTracker_TrackRunsEachComponent(t *testing.T) {
 	t.Parallel()
-	wg := tasks.New(t)
 	var tracker componentTracker
 	var ran atomic.Int32
 
 	for range 5 {
-		tracker.track(context.Background(), wg, "worker", func(context.Context) { ran.Add(1) })
+		tracker.track(context.Background(), "worker", func(context.Context) { ran.Add(1) })
 	}
 
-	wg.Wait()
-	require.EqualValues(t, 5,
-		ran.Load())
-
-	tracker.mu.Lock()
-	items := len(tracker.items)
-	tracker.mu.Unlock()
-	require.Equal(t, 5,
-		items)
+	waitForComponents(t, &tracker)
+	require.EqualValues(t, 5, ran.Load())
 }

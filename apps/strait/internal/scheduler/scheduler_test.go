@@ -488,16 +488,7 @@ func TestScheduler_TrackComponents_SkipsInvalidComponents(t *testing.T) {
 	}
 
 	cancel()
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		require.Fail(t, "tracked component did not stop")
-	}
+	require.Zero(t, s.tracker.stop(context.Background(), time.Second), "tracked component did not stop")
 }
 
 func schedulerComponentNames(components []schedulerComponent) map[string]bool {
