@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/leonardomso/tick"
 )
 
 // ErrLockSessionLost means the session that holds an advisory lock stopped
@@ -92,10 +94,42 @@ func releaseSessionLock(ctx context.Context, conn *pgxpool.Conn, lockID int64) e
 	return nil
 }
 
+// errLockWatcherFailed ends the work of a holder whose session nobody pings any more:
+// the server will end that session and give the lock to another holder.
+var errLockWatcherFailed = fmt.Errorf("%w: its watcher failed", ErrLockSessionLost)
+
+// watchBeside runs watchLockSession on a goroutine of its own, beside the work of the
+// holder, and calls lost when the session is gone. The returned function ends the
+// watcher and waits for it. The work stays on the goroutine of its caller, so a panic
+// in it goes straight up.
+func watchBeside(ctx context.Context, conn *pgxpool.Conn, live LockSessionLiveness, lost context.CancelCauseFunc) (stop func()) {
+	done := make(chan struct{})
+	// A ping must not fail because the caller canceled.
+	watcher := tick.Open(context.WithoutCancel(ctx), 1)
+	watcher.Go("lock-session-watcher", func(context.Context) (tick.None, error) {
+		cause := errLockWatcherFailed // unless the watcher returns
+		defer func() {
+			if cause != nil {
+				lost(cause)
+			}
+		}()
+		cause = watchLockSession(done, conn, live)
+		return tick.None{}, nil
+	})
+	return func() {
+		close(done)
+		if err := watcher.Close(context.WithoutCancel(ctx)); err != nil {
+			slog.ErrorContext(ctx, "watcher of a leader lock session failed", "error", err)
+		}
+	}
+}
+
 // watchLockSession pings conn every PingInterval until stop closes, and returns
 // ErrLockSessionLost when a ping fails or takes longer than PingTimeout. A ping in
 // flight is never interrupted by stop: canceling a statement closes the
 // connection, and with it the lock.
+//
+//nolint:contextcheck,nolintlint // canceling a ping closes the connection, so a ping has its own timeout.
 func watchLockSession(stop <-chan struct{}, conn *pgxpool.Conn, live LockSessionLiveness) error {
 	ticker := time.NewTicker(live.PingInterval)
 	defer ticker.Stop()
