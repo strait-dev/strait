@@ -64,7 +64,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/event-sources" \
   --data @apps/docs/examples/requests/create-event-source.json | jq
 ```
 
-Use `signature_algorithm` when the sender supports signatures. If you set `signature_header` or `signature_secret`, Strait requires `signature_algorithm`.
+Use `signature_algorithm` when the sender supports signatures. It requires both `signature_header` and `signature_secret`, and either of those requires `signature_algorithm`; create and update refuse a partial signature configuration. Replay protection for `stripe-v1` covers the full timestamp tolerance in both directions.
 
 Expected result: the response includes an event source ID.
 

@@ -89,11 +89,11 @@ func sentryHTTPContextTags(r *http.Request, meta sentryHTTPMetadata) map[telemet
 		meta.region,
 		meta.version,
 	)
-	tags[telemetry.TagMethod] = r.Method
+	tags[telemetry.TagMethod] = normalizeRequestMethod(r.Method)
 	if route := chiRoutePattern(r); route != "" {
 		tags[telemetry.TagRoute] = route
-	} else if r.URL != nil {
-		tags[telemetry.TagRoute] = r.URL.Path
+	} else {
+		tags[telemetry.TagRoute] = unmatchedRoute
 	}
 	if requestID := requestIDFromContext(ctx); requestID != "" {
 		tags[telemetry.TagRequestID] = requestID

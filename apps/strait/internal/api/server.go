@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	scalar "github.com/MarceloPetrucio/go-scalar-api-reference"
@@ -256,6 +257,7 @@ type Server struct {
 	version                    string
 	startedAt                  time.Time
 	authClock                  func() time.Time
+	successLogCounter          atomic.Uint64
 	cachedOpenAPISpec          []byte
 	cachedOpenAPISpecGzip      []byte
 
@@ -1001,10 +1003,26 @@ func (s *Server) validateLogDrainURL(ctx context.Context, rawURL string) error {
 	return validateWithPortList(ctx, rawURL, s.logDrainGuard())
 }
 
-// validateURLWithTLS validates a webhook receiver, which may listen on any port.
+// validateURLWithTLS validates a webhook receiver: it must pass the SSRF guard,
+// use https when TLS is required, and name a public webhook port unless the
+// operator allowlist admits the destination itself.
 func (s *Server) validateURLWithTLS(ctx context.Context, rawURL string, requireTLS bool) error {
-	_, err := validateOutboundURL(ctx, rawURL, s.outboundGuard(), requireTLS)
-	return err
+	viaList, err := validateOutboundURL(ctx, rawURL, s.outboundGuard(), requireTLS)
+	if err != nil || viaList {
+		return err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	return httputil.CheckPublicPort(u.Port())
+}
+
+// validateWebhookURL validates any URL a webhook-shaped destination registers,
+// applying WEBHOOK_REQUIRE_TLS when the operator enabled it.
+func (s *Server) validateWebhookURL(ctx context.Context, rawURL string) error {
+	requireTLS := s.config != nil && s.config.WebhookRequireTLS
+	return s.validateURLWithTLS(ctx, rawURL, requireTLS)
 }
 
 func validateWithPortList(ctx context.Context, rawURL string, guard httputil.Guard) error {

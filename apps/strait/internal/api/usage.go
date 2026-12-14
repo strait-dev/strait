@@ -345,7 +345,10 @@ func (s *Server) handleUpdateAnomalyConfig(ctx context.Context, input *UpdateAno
 		auditCtx = auditContextInOrg(ctx, org)
 	}
 	if err := s.anomalyService.SetAnomalyConfig(ctx, orgID, input.Body.Warning, input.Body.Critical, input.Body.MinAmount); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		if errors.Is(err, insights.ErrAnomalyConfigInvalid) {
+			return nil, huma.Error400BadRequest(strings.TrimPrefix(err.Error(), insights.ErrAnomalyConfigInvalid.Error()+": "))
+		}
+		return nil, internalError("failed to update anomaly config", err)
 	}
 	details := map[string]any{
 		"warning_threshold":  input.Body.Warning,

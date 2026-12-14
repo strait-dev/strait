@@ -105,6 +105,9 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 		return nil, huma.Error400BadRequest(errMsg)
 	}
 	req := input.Body
+	if err := validatePayloadSize(req.Payload); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
 	trigger, err := s.ownedEventTrigger(ctx, eventKey, "send_event.project_match", "handleSendEvent")
 	if err != nil {
 		return nil, err

@@ -71,6 +71,10 @@ const attrRequestID = "strait.request_id"
 const (
 	auditUserAgentMaxBytes        = 2048
 	successRequestLogSampleModulo = 100
+	requestLogMaxPathBytes        = 1024
+	requestLogMaxQueryBytes       = 2048
+	requestLogMaxUserAgentBytes   = 512
+	requestLogMaxMethodBytes      = 32
 )
 
 // apiVersion is the current API version returned in response headers.
@@ -140,7 +144,9 @@ func lacksJSONContentType(r *http.Request) bool {
 	}
 	ct := r.Header.Get("Content-Type")
 	if ct == "" {
-		return r.ContentLength > 0
+		// A chunked request has ContentLength -1, so a missing Content-Type must
+		// not pass as a bodyless request.
+		return r.ContentLength != 0
 	}
 	mt, _, _ := strings.Cut(ct, ";")
 	return strings.TrimSpace(mt) != mediaTypeJSON
@@ -667,7 +673,12 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 				respondError(w, r, http.StatusServiceUnavailable, "service unavailable")
 				return
 			}
-			hasAccess, accessErr := s.roleStore().UserHasProjectAccess(ctx, claims.Subject, projectID)
+			// Authentication runs before serveAuthenticated applies the final
+			// request scope. The role and machine-mapping lookups need the
+			// project scope now so forced RLS can see their rows.
+			projectCtx := store.ProjectScopedContext(ctx, projectID)
+			projectCtx = context.WithValue(projectCtx, ctxProjectIDKey, projectID)
+			hasAccess, accessErr := s.roleStore().UserHasProjectAccess(projectCtx, claims.Subject, projectID)
 			if accessErr != nil {
 				slog.WarnContext(r.Context(), "failed to check project access", "user", claims.Subject, "project", projectID, fieldError, accessErr)
 				respondError(w, r, http.StatusForbidden, "unable to verify project access")
@@ -675,10 +686,10 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 			}
 			if !hasAccess {
 				// No project role: this is a machine, if the project maps it.
-				s.serveMachine(next, w, r.WithContext(ctx), token, claims, projectID)
+				s.serveMachine(next, w, r.WithContext(projectCtx), token, claims, projectID)
 				return
 			}
-			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+			ctx = projectCtx
 		}
 
 		s.syncKnownActor(ctx, claims.Subject, claims.Email, claims.Name)
@@ -794,7 +805,10 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 
 		status := ww.Status()
 		requestID := chimw.GetReqID(r.Context())
-		if !shouldLogRequest(status, requestID) {
+		if status < http.StatusBadRequest && isOperationalHealthPath(r.URL.Path) {
+			return
+		}
+		if !s.shouldLogRequest(status) {
 			return
 		}
 
@@ -803,21 +817,21 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 			route = unmatchedRoute
 		}
 		attrs := []slog.Attr{
-			slog.String(fieldMethod, r.Method),
-			slog.String(fieldPath, r.URL.Path),
+			slog.String(fieldMethod, boundedLogString(r.Method, requestLogMaxMethodBytes)),
+			slog.String(fieldPath, boundedLogString(r.URL.Path, requestLogMaxPathBytes)),
 			slog.String("route", route),
 			slog.Int(fieldStatus, ww.Status()),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.Int("bytes", ww.BytesWritten()),
 			slog.String("remote_addr", r.RemoteAddr),
 			slog.String("client_ip", clientIPFromRequest(r, s.trustedProxies)),
-			slog.String("user_agent", r.UserAgent()),
+			slog.String("user_agent", boundedLogString(r.UserAgent(), requestLogMaxUserAgentBytes)),
 			slog.String(fieldRequestID, requestID),
 		}
 
 		// Include sanitized query parameters (omit auth-related keys).
 		if rawQuery := r.URL.RawQuery; rawQuery != "" {
-			attrs = append(attrs, slog.Any("query", sanitizeQuery(r.URL.Query())))
+			attrs = append(attrs, slog.Any("query", boundedLogString(sanitizeQuery(r.URL.Query()), requestLogMaxQueryBytes)))
 		}
 
 		// Include Content-Length when present (useful for POST/PUT sizing).
@@ -837,30 +851,25 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 	})
 }
 
-func shouldLogRequest(status int, requestID string) bool {
+// shouldLogRequest samples successful requests by a server-side counter, so a
+// caller-chosen X-Request-Id cannot force its own requests into the log.
+func (s *Server) shouldLogRequest(status int) bool {
 	if status >= http.StatusBadRequest {
 		return true
 	}
 	if successRequestLogSampleModulo <= 1 {
 		return true
 	}
-	if requestID == "" {
-		return false
-	}
-	return fnv32aString(requestID)%successRequestLogSampleModulo == 0
+	return s.successLogCounter.Add(1)%uint64(successRequestLogSampleModulo) == 0
 }
 
-func fnv32aString(s string) uint32 {
-	const (
-		offset32 = 2166136261
-		prime32  = 16777619
-	)
-	h := uint32(offset32)
-	for i := range len(s) {
-		h ^= uint32(s[i])
-		h *= prime32
+// boundedLogString keeps attacker-controlled request metadata from amplifying
+// log volume through a single request.
+func boundedLogString(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
 	}
-	return h
+	return value[:maxBytes] + "..."
 }
 
 func (s *Server) requestMetrics(next http.Handler) http.Handler {
