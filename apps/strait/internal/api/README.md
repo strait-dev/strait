@@ -13,7 +13,8 @@ builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine`
   are assembled in `routes.go`.
 - `NewOpsHandler(OpsHandlerDeps)` (`ops.go`): `/livez`, `/readyz` and `/metrics` for a process with no HTTP API.
   `SetReady` opens readiness, `Drain` refuses it for good. `/metrics` asks for the internal secret with the
-  same lockout as here.
+  same lockout as here; a health probe that presents a wrong `X-Internal-Secret` counts toward that
+  lockout, while a probe with no secret stays public and outside the global rate limit.
 - `TypedHandler[I, O](s, status, handler)` wraps a handler `func(ctx, *I) (*O, error)`, and
   `RegisterTypedOp` in `huma_registry.go` registers the same function for OpenAPI, so the spec is
   derived from the real input and output types. A route without an entry in the registry is missing from

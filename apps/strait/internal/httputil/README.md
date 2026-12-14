@@ -27,9 +27,11 @@ it; nothing outbound to a customer address bypasses it.
   URL can reach was admitted only because of the list, so a caller can skip its port list for it; a name
   with one public answer does not count. `AllowPrivate(true)` checks the scheme, the IP spelling, and the
   metadata rules, keeps no port list, and accepts a name that does not resolve yet.
-- `Guard.ValidateWritten(raw)`: the checks of `Validate` that need no lookup (scheme, host name, IP
-  spelling, IP literal), for a caller that dials through `NewExternalTransport` of the same guard. The
-  executor uses it for the `ENDPOINT_URL` override, so a failed lookup never changes where a run goes.
+- `Guard.ValidateWritten(raw)` and `Guard.ValidateWrittenWithPortList(raw)`: the checks of `Validate`
+  that need no lookup (scheme, host name, IP spelling, IP literal), the second also holding a public
+  destination to `CheckPublicPort` and leaving a private destination's port alone. The executor uses
+  the port-list form for the `ENDPOINT_URL` override, so a failed lookup never changes where a run
+  goes and a stored override cannot skip the API port policy.
 - `Guard.ValidateHTTPS(ctx, raw)`: `Validate` for a URL that must be https because the request carries a
   secret (the rotation webhook of an API key).
 - `CheckPublicPort(port)`: the ports a URL a project chose may name on a public destination.

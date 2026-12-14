@@ -1,6 +1,9 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 const (
 	securityHeaderXContentTypeOptions = "X-Content-Type-Options"
@@ -103,5 +106,20 @@ func (s *Server) requestIsHTTPS(r *http.Request) bool {
 		return false
 	}
 
-	return r.Header.Get("X-Forwarded-Proto") == "https"
+	return forwardedProto(r) == "https"
+}
+
+// forwardedProto returns the rightmost X-Forwarded-Proto value across every
+// header line and comma-separated hop. A proxy that appends its own line after
+// an attacker-supplied one would otherwise let the attacker choose the scheme.
+func forwardedProto(r *http.Request) string {
+	rightmost := ""
+	for _, line := range r.Header.Values("X-Forwarded-Proto") {
+		for part := range strings.SplitSeq(line, ",") {
+			if value := strings.TrimSpace(part); value != "" {
+				rightmost = strings.ToLower(value)
+			}
+		}
+	}
+	return rightmost
 }

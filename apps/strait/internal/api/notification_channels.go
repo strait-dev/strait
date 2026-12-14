@@ -30,47 +30,58 @@ func (s *Server) validateNotificationChannel(ctx context.Context, channelType st
 	return s.validateNotificationChannelConfig(ctx, channelType, config)
 }
 
-func validateEmailChannelConfig(parsed map[string]any) error {
-	raw, ok := parsed["to"]
-	if !ok {
+type emailChannelConfig struct {
+	To string `json:"to"`
+}
+
+type incomingWebhookChannelConfig struct {
+	WebhookURL string `json:"webhook_url"`
+}
+
+type webhookChannelConfig struct {
+	URL string `json:"url"`
+}
+
+func validateEmailChannelConfig(config json.RawMessage) error {
+	var parsed emailChannelConfig
+	if err := json.Unmarshal(config, &parsed); err != nil {
+		return fmt.Errorf("invalid config JSON: %w", err)
+	}
+	if parsed.To == "" {
 		return errors.New("to is required in config")
 	}
-	to, ok := raw.(string)
-	if !ok || to == "" {
-		return errors.New("to must be a non-empty string")
-	}
-	addr, err := mail.ParseAddress(to)
-	if err != nil || addr.Address != to {
+	addr, err := mail.ParseAddress(parsed.To)
+	if err != nil || addr.Address != parsed.To {
 		return errors.New("to must be a plain email address")
 	}
 	return nil
 }
 
 func (s *Server) validateNotificationChannelConfig(ctx context.Context, channelType string, config json.RawMessage) error {
-	var parsed map[string]any
-	if err := json.Unmarshal(config, &parsed); err != nil {
-		return fmt.Errorf("invalid config JSON: %w", err)
-	}
-	var urlField string
 	switch channelType {
 	case domain.ChannelTypeEmail:
-		return validateEmailChannelConfig(parsed)
+		return validateEmailChannelConfig(config)
 	case domain.ChannelTypeSlack, domain.ChannelTypeDiscord:
-		urlField = "webhook_url"
+		var parsed incomingWebhookChannelConfig
+		if err := json.Unmarshal(config, &parsed); err != nil {
+			return fmt.Errorf("invalid config JSON: %w", err)
+		}
+		if parsed.WebhookURL == "" {
+			return errors.New("webhook_url is required in config")
+		}
+		return s.validateURL(ctx, parsed.WebhookURL)
 	case domain.ChannelTypeWebhook:
-		urlField = "url"
+		var parsed webhookChannelConfig
+		if err := json.Unmarshal(config, &parsed); err != nil {
+			return fmt.Errorf("invalid config JSON: %w", err)
+		}
+		if parsed.URL == "" {
+			return errors.New("url is required in config")
+		}
+		return s.validateURL(ctx, parsed.URL)
 	default:
 		return fmt.Errorf("unsupported channel type: %s", channelType)
 	}
-	rawURL, ok := parsed[urlField]
-	if !ok {
-		return fmt.Errorf("%s is required in config", urlField)
-	}
-	urlStr, ok := rawURL.(string)
-	if !ok || urlStr == "" {
-		return fmt.Errorf("%s must be a non-empty string", urlField)
-	}
-	return s.validateURL(ctx, urlStr)
 }
 
 type CreateNotificationChannelRequest struct {

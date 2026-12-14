@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -772,8 +773,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	// Detailed subsystem checks are only exposed to authenticated internal callers.
 	// The public endpoint returns a minimal status to prevent infrastructure fingerprinting.
-	secret := r.Header.Get("X-Internal-Secret")
-	isInternal := secret != "" && crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
+	isInternal, refused := s.internalHealthCaller(w, r)
+	if refused {
+		return
+	}
 
 	// Liveness reads the newest sample and nothing else: a slow or absent
 	// dependency must never get the process restarted.
@@ -803,9 +806,10 @@ func (s *Server) handleHealthReady(w http.ResponseWriter, r *http.Request) {
 	// The public endpoint returns a minimal {status} body so an
 	// unauthenticated probe cannot fingerprint our infrastructure or
 	// learn which dependency is currently degraded.
-	secret := r.Header.Get("X-Internal-Secret")
-	isInternal := secret != "" && s.config != nil && s.config.InternalSecret != "" &&
-		crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
+	isInternal, refused := s.internalHealthCaller(w, r)
+	if refused {
+		return
+	}
 
 	if s.healthSampler == nil {
 		respondJSON(w, http.StatusOK, map[string]string{fieldStatus: "ready"})
@@ -827,6 +831,41 @@ func (s *Server) handleHealthReady(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respondJSON(w, http.StatusOK, map[string]string{fieldStatus: "ready"})
+}
+
+// internalHealthCaller authenticates an optional internal-secret health probe.
+// A request without a secret stays public and unthrottled so load-balancer
+// probes keep working. A wrong secret counts toward the internal-secret lockout
+// just like /metrics and pprof, and once locked out the probe is refused.
+func (s *Server) internalHealthCaller(w http.ResponseWriter, r *http.Request) (isInternal, refused bool) {
+	secret := r.Header.Get("X-Internal-Secret")
+	if secret == "" || s.config == nil || s.config.InternalSecret == "" {
+		return false, false
+	}
+	clientIP := clientIPFromRequest(r, s.trustedProxies)
+	var check ratelimit.AuthCheck
+	if s.authLimiter != nil {
+		check = s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
+		if check.Blocked {
+			recordAuthDecision(r.Context(), fieldInternalSecret, "throttled")
+			recordAuthRateLimitThrottled(r.Context(), fieldInternalSecret)
+			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
+			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
+			return false, true
+		}
+	}
+	if !crypto.ConstantTimeEqualString(secret, s.config.InternalSecret) {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
+		}
+		recordAuthDecision(r.Context(), fieldInternalSecret, fieldFailure)
+		return false, false
+	}
+	if s.authLimiter != nil {
+		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret, check)
+	}
+	recordAuthDecision(r.Context(), fieldInternalSecret, fieldSuccess)
+	return true, false
 }
 
 func respondJSON(w http.ResponseWriter, status int, data any) {

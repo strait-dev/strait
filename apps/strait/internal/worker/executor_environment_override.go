@@ -40,7 +40,7 @@ func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *do
 	if override == "" {
 		return nil
 	}
-	if err := e.endpointGuard.ValidateWritten(override); err != nil {
+	if err := e.endpointGuard.ValidateWrittenWithPortList(override); err != nil {
 		e.logger.Warn("environment ENDPOINT_URL failed SSRF validation",
 			"run_id", run.ID,
 			"environment_id", job.EnvironmentID,

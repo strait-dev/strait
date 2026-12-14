@@ -77,9 +77,10 @@ func TestEnvironmentOverrideFollowsTheDeploymentGuard(t *testing.T) {
 	t.Run("SEC-097 a strict deployment ignores an override the guard refuses", func(t *testing.T) {
 		t.Parallel()
 		for name, override := range map[string]func(string, string) string{
-			"loopback literal": func(u, _ string) string { return u },
-			"localhost":        func(u, _ string) string { return strings.Replace(u, "127.0.0.1", "localhost", 1) },
-			"decimal address":  func(_, port string) string { return "http://2130706433:" + port },
+			"loopback literal":       func(u, _ string) string { return u },
+			"localhost":              func(u, _ string) string { return strings.Replace(u, "127.0.0.1", "localhost", 1) },
+			"decimal address":        func(_, port string) string { return "http://2130706433:" + port },
+			"disallowed public port": func(_, _ string) string { return "http://example.com:22" },
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()

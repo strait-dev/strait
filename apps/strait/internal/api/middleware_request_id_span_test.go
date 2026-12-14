@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
@@ -77,6 +78,39 @@ func TestAttachAuditContext_RequestIDOnSpan_REST134(t *testing.T) {
 	}
 	require.True(
 		t, found)
+}
+
+func TestSanitizeRequestIDReplacesInvalidClientValues(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		in        string
+		want      string
+		preserved bool
+	}{
+		"safe value is preserved": {in: "req-123_abc.def:1/2", want: "req-123_abc.def:1/2", preserved: true},
+		"newline is replaced":     {in: "req-1\r\nX-Forged: 1"},
+		"overlong is replaced":    {in: strings.Repeat("a", requestIDMaxLength+1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var got string
+			handler := sanitizeRequestID(chimw.RequestID(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got = chimw.GetReqID(r.Context())
+			})))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			r.Header.Set(chimw.RequestIDHeader, tc.in)
+			handler.ServeHTTP(httptest.NewRecorder(), r)
+			require.NotEmpty(t, got)
+			if tc.preserved {
+				assert.Equal(t, tc.want, got)
+				return
+			}
+			assert.NotEqual(t, tc.in, got)
+			assert.LessOrEqual(t, len(got), requestIDMaxLength)
+			assert.True(t, validRequestID(got), "a fresh server id must be valid")
+		})
+	}
 }
 
 // TestAttachAuditContext_AttrKeyIsVendorNamespaced is the regression test for

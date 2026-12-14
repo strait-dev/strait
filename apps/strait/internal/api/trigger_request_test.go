@@ -107,6 +107,24 @@ func BenchmarkCanonicalizePayload(b *testing.B) {
 	}
 }
 
+func TestCanonicalizePayloadRejectsExcessiveNesting(t *testing.T) {
+	t.Parallel()
+
+	deep := make([]byte, 0, maxTriggerPayloadJSONDepth*2+2)
+	deep = append(deep, []byte(`{"a":`)...)
+	for range maxTriggerPayloadJSONDepth {
+		deep = append(deep, '[')
+	}
+	for range maxTriggerPayloadJSONDepth {
+		deep = append(deep, ']')
+	}
+	deep = append(deep, '}')
+
+	_, _, err := canonicalizePayload(json.RawMessage(deep))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "nests deeper")
+}
+
 func TestCanonicalizePayloadEmptyUsesDefaultObject(t *testing.T) {
 	t.Parallel()
 

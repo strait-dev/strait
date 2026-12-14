@@ -82,6 +82,7 @@ func (s *Server) routes() chi.Router {
 	r.NotFound(notFoundHandler)
 	r.MethodNotAllowed(methodNotAllowedHandler(mux))
 
+	r.Use(sanitizeRequestID)
 	r.Use(chimw.RequestID)
 	r.Use(otelchi.Middleware("strait", otelchi.WithChiRoutes(mux)))
 	r.Use(s.attachAuditContext)

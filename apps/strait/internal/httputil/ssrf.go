@@ -577,6 +577,25 @@ func (g Guard) ValidateWritten(rawURL string) error {
 	return err
 }
 
+// ValidateWrittenWithPortList is ValidateWritten for a caller whose URL is held
+// to the public webhook and endpoint port list, like the API write path. A
+// deployment that allows private destinations keeps any port, matching
+// validateWithPortList.
+func (g Guard) ValidateWrittenWithPortList(rawURL string) error {
+	_, literal, err := judgeWritten(rawURL, g.allow)
+	if err != nil {
+		return err
+	}
+	if g.allow.allowsAll() || (literal != nil && isPrivateIP(literal)) {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	return CheckPublicPort(u.Port())
+}
+
 // judgeWritten applies the checks that need no lookup. It returns the normalized
 // host, and the address when the host is an IP literal.
 //

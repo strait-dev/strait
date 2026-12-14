@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -85,6 +86,29 @@ func requireOrgScopedRead(ctx context.Context, orgID string) error {
 // organization. Call it only after requireOrgScopedRead has passed.
 func organizationReadContext(ctx context.Context) context.Context {
 	return store.PlatformContext(ctx, store.PlatformOrganization)
+}
+
+const maxUsageFilenameOrgChars = 64
+
+// usageExportFilename keeps the org id out of the header grammar: only safe
+// filename characters survive, and the result is bounded.
+func usageExportFilename(orgID string) string {
+	var safe strings.Builder
+	for _, r := range orgID {
+		if safe.Len() >= maxUsageFilenameOrgChars {
+			break
+		}
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			safe.WriteRune(r)
+		default:
+			safe.WriteByte('_')
+		}
+	}
+	if safe.Len() == 0 {
+		return "usage_export.csv"
+	}
+	return "usage_" + safe.String() + ".csv"
 }
 
 const maxUsageDateRange = 370 * 24 * time.Hour
@@ -217,7 +241,7 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 			return nil, internalError("failed to export usage", csvErr)
 		}
 		w.Header().Set("Content-Type", "text/csv")
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=usage_%s.csv", orgID))
+		w.Header().Set("Content-Disposition", "attachment; filename="+usageExportFilename(orgID))
 		w.WriteHeader(http.StatusOK)
 		w.Write(csvData) //nolint:errcheck,gosec // The response is committed; a failed write means the client left.
 	default:

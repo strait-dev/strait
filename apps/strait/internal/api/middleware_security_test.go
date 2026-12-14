@@ -173,6 +173,17 @@ func TestRequestIsHTTPS(t *testing.T) {
 			r.Header.Set("X-Forwarded-Proto", "http")
 			return r
 		}(), false},
+		{"X-Forwarded-Proto rightmost of several lines", withProxy, func() *http.Request {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			r.Header.Add("X-Forwarded-Proto", "https")
+			r.Header.Add("X-Forwarded-Proto", "http")
+			return r
+		}(), false},
+		{"X-Forwarded-Proto rightmost of comma list", withProxy, func() *http.Request {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			r.Header.Set("X-Forwarded-Proto", "https, http")
+			return r
+		}(), false},
 	}
 
 	for _, tt := range tests {

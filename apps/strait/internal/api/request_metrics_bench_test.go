@@ -93,6 +93,11 @@ func TestRequestMetricsRecordsBoundedRouteAndMethod(t *testing.T) {
 	unmatched := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/not-a-route/secret-value", nil)
 	handler.ServeHTTP(&headerOnlyWriter{header: make(http.Header)}, unmatched)
 
+	oddMethod := httptest.NewRequestWithContext(t.Context(), "X-Spoof-1", "/not-a-route", nil)
+	handler.ServeHTTP(&headerOnlyWriter{header: make(http.Header)}, oddMethod)
+	otherOddMethod := httptest.NewRequestWithContext(t.Context(), "X-Spoof-2", "/not-a-route", nil)
+	handler.ServeHTTP(&headerOnlyWriter{header: make(http.Header)}, otherOddMethod)
+
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(context.Background(), &rm))
 	type pointKey struct {
@@ -117,5 +122,6 @@ func TestRequestMetricsRecordsBoundedRouteAndMethod(t *testing.T) {
 	assert.Equal(t, map[pointKey]uint64{
 		{method: "GET", route: "/v1/jobs/{jobID}", status: 404}: 1,
 		{method: "POST", route: "unmatched", status: 404}:       1,
+		{method: "OTHER", route: "unmatched", status: 404}:      2,
 	}, counts)
 }

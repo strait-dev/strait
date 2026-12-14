@@ -42,7 +42,7 @@ func TestExecutor_EnvironmentOverride_Success_DISP015(t *testing.T) {
 	require.NoError(
 		t, err)
 
-	overrideURL := "http://example.com" + ":" + overrideParsed.Port()
+	overrideURL := "http://example.com:8080"
 
 	transport := overrideServer.Client().Transport.(*http.Transport).Clone()
 	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -101,11 +101,7 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint_DISP016(t 
 	}))
 	defer originalServer.Close()
 
-	overrideParsed, err := url.Parse(overrideServer.URL)
-	require.NoError(
-		t, err)
-
-	overrideURL := "http://example.com" + ":" + overrideParsed.Port()
+	overrideURL := "http://example.com:8080"
 
 	store := &mockExecutorStore{}
 	store.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {

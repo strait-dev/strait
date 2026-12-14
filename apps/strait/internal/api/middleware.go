@@ -160,7 +160,7 @@ func realIP(r *http.Request, trustedProxies []net.IPNet) string {
 	if len(trustedProxies) == 0 {
 		return remote
 	}
-	xff := r.Header.Get("X-Forwarded-For")
+	xff := strings.Join(r.Header.Values("X-Forwarded-For"), ", ")
 	if xff == "" {
 		return remote
 	}
@@ -180,6 +180,11 @@ func realIP(r *http.Request, trustedProxies []net.IPNet) string {
 		candidate := strings.TrimSpace(raw)
 		if candidate == "" {
 			continue
+		}
+		if net.ParseIP(candidate) == nil {
+			// A malformed hop cannot name a client. Fall back to the peer
+			// instead of trusting an earlier, attacker-supplied line.
+			return remote
 		}
 		if ipInNets(candidate, trustedProxies) {
 			continue
@@ -336,6 +341,36 @@ func traceIDFromContext(ctx context.Context) string {
 		return v
 	}
 	return ""
+}
+
+const requestIDMaxLength = 128
+
+// sanitizeRequestID drops a client-supplied request id that is too long or
+// carries characters outside the bounded correlation-id alphabet, so chi
+// generates a fresh server id instead.
+func sanitizeRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if raw := r.Header.Get(chimw.RequestIDHeader); raw != "" && !validRequestID(raw) {
+			r.Header.Del(chimw.RequestIDHeader)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func validRequestID(id string) bool {
+	if id == "" || len(id) > requestIDMaxLength {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.', c == '_', c == ':', c == '/', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // attachAuditContext middleware stamps the request context with the

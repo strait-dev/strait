@@ -219,6 +219,14 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 	if job.EndpointURL == "" {
 		return nil, huma.Error400BadRequest("job has no endpoint_url configured")
 	}
+	if err := s.validateEndpointURL(ctx, job.EndpointURL); err != nil {
+		slog.Warn("job endpoint verify: stored endpoint_url failed validation",
+			fieldJobID, input.JobID,
+			"endpoint_url", httputil.RedactURLForLog(job.EndpointURL),
+			fieldError, err,
+		)
+		return nil, huma.Error400BadRequest("endpoint_url failed validation")
+	}
 
 	testPayload := []byte(`{"type":"endpoint.test"}`)
 	ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
