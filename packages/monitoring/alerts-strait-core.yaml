@@ -128,6 +128,20 @@ groups:
           summary: "Event triggers are timing out"
           description: "Events are not being received before their timeout. Check event producers."
 
+      # Background tasks. The second part finds the first failure of a process, whose series starts at 1.
+      - alert: StraitBackgroundTaskFailed
+        expr: |
+          increase(strait_background_task_failures_total[15m]) > 0
+          or
+          (strait_background_task_failures_total > 0 unless strait_background_task_failures_total offset 15m)
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A background task failed and nothing handled it"
+          runbook_url: https://docs.strait.dev/operations/background-task-failures
+          description: "A background task panicked, lost an error or ignored its stop ({{ $labels.kind }}). The log of the process names the task."
+
       # Notification delivery
       - alert: StraitNotificationDeliveryFailures
         expr: sum(rate(strait_notification_deliveries_total{status="error"}[10m])) > 0

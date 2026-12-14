@@ -710,6 +710,27 @@ groups:
             events arrive. Check producer delivery, event keys, trigger
             expiration policy, and event wait dashboard panels.
 
+      # The second part finds the first failure of a process: its series starts at 1, which increase()
+      # does not see.
+      - alert: StraitBackgroundTaskFailed
+        expr: |
+          increase(strait_background_task_failures_total[15m]) > 0
+          or
+          (strait_background_task_failures_total > 0 unless strait_background_task_failures_total offset 15m)
+        for: 0m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: A background task failed and nothing handled it
+          runbook_url: https://docs.strait.dev/operations/background-task-failures
+          description: |
+            A background task of a process ended with a panic, returned an error
+            that nothing read, or went on after it was told to stop
+            ({{ $labels.kind }}). The work of that task can be missing until the
+            process restarts. The log of the process names the task.
+
   - name: strait.audit
     interval: 30s
     rules:
