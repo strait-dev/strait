@@ -940,7 +940,8 @@ func (q *Queries) NextRunDelay(ctx context.Context) (time.Duration, bool, error)
 
 // RescheduleRun changes the start time, and optionally the payload, of a run that has not
 // started. It returns ErrRunNotFound when there is no such run. The run timeout moves with the start,
-// and a spawned child never gets past its parent's.
+// and a spawned child never gets past its parent's. A new payload takes the place of a stored one, whose
+// value stays until the run is deleted.
 func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RescheduleRun")
 	defer span.End()
@@ -974,6 +975,7 @@ moved AS (
 		deadline_at = CASE WHEN r.deadline_at = c.parent_deadline THEN r.deadline_at
 			ELSE LEAST(GREATEST($2::timestamptz, now()) + (r.deadline_at - GREATEST(r.scheduled_at, r.created_at)), c.parent_deadline) END,
 		payload = COALESCE($3::jsonb, r.payload),
+		payload_ref = CASE WHEN $3::jsonb IS NULL THEN r.payload_ref END,
 		ready_generation = r.ready_generation + (c.target = 'queued' AND r.state <> 'queued')::int,
 		queued_at = CASE WHEN c.target = 'queued' AND r.state <> 'queued' THEN now() ELSE r.queued_at END
 	FROM candidates c

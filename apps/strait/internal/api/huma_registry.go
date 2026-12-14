@@ -268,14 +268,14 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "trigger-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/trigger",
-		Summary: "Trigger a job", Description: "Triggers immediate execution of a job.",
-		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Summary: "Trigger a job", Description: "Triggers immediate execution of a job. With object storage, a payload over 256 KB and up to 10 MB is stored as a large value and the run holds payload_ref; a larger one answers 413.",
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 413, 429, 500, 503},
 	}, s.handleTriggerJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-trigger-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/trigger/bulk",
-		Summary: "Bulk trigger a job", Description: "Triggers multiple executions of a job with different payloads.",
-		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Summary: "Bulk trigger a job", Description: "Triggers multiple executions of a job with different payloads. With object storage, each payload over 256 KB is stored as a large value. The whole request keeps the size limit of every request, 1 MB by default.",
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 413, 429, 500, 503},
 	}, s.handleBulkTriggerJob)
 
 	RegisterTypedOp(api, OpMeta{

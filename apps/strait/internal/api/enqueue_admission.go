@@ -120,10 +120,11 @@ func isSingleTriggerRequest(r *http.Request) bool {
 //
 // A caller without the permission to trigger takes nothing: the request goes on
 // to be refused, and a key that may not trigger cannot spend the bucket of a
-// project that may. A token the request does not spend is not given back.
+// project that may. A trigger with a large payload took its token before it stored
+// the payload. A token the request does not spend is not given back.
 func (s *Server) admitEnqueueBeforeTx(w http.ResponseWriter, r *http.Request, projectID string) (context.Context, bool) {
 	ctx := r.Context()
-	if s.enqueueAdmitter == nil || !isSingleTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
+	if s.enqueueAdmitter == nil || ctx.Value(enqueueAdmittedKey{}) != nil || !isSingleTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
 		return ctx, true
 	}
 	admitCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)

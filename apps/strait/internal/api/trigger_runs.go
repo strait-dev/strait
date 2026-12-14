@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/deadletter"
+	"strait/internal/domain"
 	"strait/internal/runs"
 	"strait/internal/store"
 )
@@ -44,6 +46,9 @@ func triggerRunsAPIError(err error) error {
 	case errors.As(err, &invalid) && invalid.Reason == runs.ReasonJobPaused:
 		return triggerRefusal(http.StatusConflict, ErrorCodeConflict,
 			"job is paused -- resume it before triggering new runs", invalid.Reason)
+	case errors.As(err, &invalid) && invalid.Reason == runs.ReasonPayloadTooLarge:
+		return triggerRefusal(http.StatusRequestEntityTooLarge, ErrorCodeBadRequest,
+			fmt.Sprintf("the payload is over the limit of %d bytes", domain.MaxValueSize), invalid.Reason)
 	case errors.Is(err, runs.ErrDeadLetterFull):
 		return triggerRefusal(http.StatusConflict, ErrorCodeConflict,
 			"dead letter queue is full -- replay or purge dead-lettered runs before triggering new ones", "dead_letter_full")

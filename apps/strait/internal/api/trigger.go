@@ -68,6 +68,10 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 		return nil, err
 	}
 
+	if large := largePayloadOf(ctx, 0); large != nil {
+		req.Payload = large.document
+	}
+
 	if req.DryRun {
 		return s.handleTriggerDryRun(ctx, job.ID, req)
 	}
@@ -99,6 +103,9 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 func (s *Server) absorbTrigger(ctx context.Context, input *TriggerJobInput, state *triggerRequestState) (*TriggerJobOutput, bool, error) {
 	if output, err := s.triggerDedupOutput(ctx, state); err != nil || output != nil {
 		return output, true, err
+	}
+	if large := state.large; large != nil && (large.ref == nil || state.job.DebounceWindowSecs > 0 || state.job.BatchWindowSecs > 0) {
+		return nil, true, errTriggerMoved()
 	}
 	if output, handled, err := s.handleDebounceTrigger(ctx, state); err != nil || handled {
 		return output, true, err

@@ -160,6 +160,9 @@ func (s *Server) routes() chi.Router {
 		)
 	}
 
+	triggerLimit := rateLimit(triggerRateLimitRequests, triggerRateLimitWindow)
+	bulkTriggerLimit := rateLimit(bulkTriggerRateLimit, time.Minute)
+
 	// Initialize Huma API for auto-generated OpenAPI documentation.
 	// Registration is expensive (257 operations via reflection) so we do it
 	// once per process via sync.Once. The spec is identical for every server
@@ -303,6 +306,7 @@ func (s *Server) routes() chi.Router {
 		r.Use(requireJSONContentType)
 		r.Use(s.projectRateLimit)
 		r.Use(s.usageHeaders)
+		r.Use(s.storeLargePayloads(triggerLimit, bulkTriggerLimit))
 		r.Use(s.rlsTxMiddleware)
 		r.Use(requestTimeoutMiddleware(requestTimeout))
 		r.Use(s.refuseUnwritableProject)
@@ -356,8 +360,8 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetJob))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateJob))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteJob))
-				r.With(s.requirePermission(domain.ScopeJobsTrigger), s.idempotencyMiddleware, rateLimit(triggerRateLimitRequests, triggerRateLimitWindow)).Post("/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerJob))
-				r.With(s.requirePermission(domain.ScopeJobsTrigger), rateLimit(bulkTriggerRateLimit, time.Minute)).Post("/trigger/bulk", TypedHandler(s, http.StatusCreated, s.handleBulkTriggerJob))
+				r.With(s.requirePermission(domain.ScopeJobsTrigger), s.idempotencyMiddleware, unlessCounted(triggerLimit)).Post("/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerJob))
+				r.With(s.requirePermission(domain.ScopeJobsTrigger), unlessCounted(bulkTriggerLimit)).Post("/trigger/bulk", TypedHandler(s, http.StatusCreated, s.handleBulkTriggerJob))
 				r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/dependencies", TypedHandler(s, http.StatusCreated, s.handleCreateJobDependency))
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/dependencies", TypedHandler(s, http.StatusOK, s.handleListJobDependencies))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Delete("/dependencies/{depID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteJobDependency))

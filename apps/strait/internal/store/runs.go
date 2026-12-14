@@ -192,6 +192,34 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	return run, nil
 }
 
+// FindRecentRunByPayloadHash is FindRecentRunByPayload for a payload in object storage. Runs are compared
+// by the hex SHA-256 of the stored bytes.
+func (q *Queries) FindRecentRunByPayloadHash(ctx context.Context, scope ProjectScope, jobID, sha256 string, since time.Time) (*domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.FindRecentRunByPayloadHash")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("find recent run by payload hash: %w", err)
+	}
+	// run-kinds: job. The statement names the job.
+	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, `SELECT `+runSelectColumns()+`
+		FROM runs r
+		WHERE r.definition_id = $1 AND r.project_id = $2
+		  AND r.payload_ref->>'sha256' = $3
+		  AND r.created_at >= $4
+		  AND r.environment_id IS NOT DISTINCT FROM (SELECT j.environment_id FROM jobs j WHERE j.id = $1)
+		ORDER BY r.created_at DESC
+		LIMIT 1`, jobID, projectID, sha256, since))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find recent run by payload hash: %w", err)
+	}
+	return run, nil
+}
+
 // run-kinds: job. The statement names the job.
 const countRunsForJobSinceSQL = `SELECT count(*) FROM runs WHERE definition_id = $1 AND created_at >= $2`
 

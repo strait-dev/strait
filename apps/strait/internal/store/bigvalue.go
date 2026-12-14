@@ -30,8 +30,6 @@ var (
 	// ErrInvalidValueOwner means an owner has no known kind, or an id that is not
 	// a canonical UUID.
 	ErrInvalidValueOwner = errors.New("big value owner needs a kind, a project id and an id")
-
-	errBatchPayloadRef = errors.New("a batch of runs cannot hold a payload reference")
 )
 
 // BigValueLimitError means a run has uploaded as many values, or as many bytes, as

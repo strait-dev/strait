@@ -221,6 +221,7 @@ type Server struct {
 	pipelineEngine             PipelineTrigger
 	txPool                     store.TxBeginner
 	values                     RunValues
+	largeTriggers              largeTriggerSlots
 	actorSyncer                ActorSyncer
 	actorSyncs                 store.Cooldown
 	validate                   *validator.Validate

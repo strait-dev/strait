@@ -79,7 +79,7 @@ func (s *Server) newTriggerRun(base triggerRunBase, state *triggerRequestState) 
 		metadata[dependencyKeyMetadata] = dependencyKey
 	}
 
-	return runs.NewRun(job, runs.Spec{
+	run := runs.NewRun(job, runs.Spec{
 		Run: domain.JobRun{
 			Tags:           req.Tags,
 			Payload:        state.payload,
@@ -101,7 +101,9 @@ func (s *Server) newTriggerRun(base triggerRunBase, state *triggerRequestState) 
 		TTL:         triggerTTL(req),
 		DefaultTTL:  s.defaultRunTTL(),
 		Now:         base.now,
-	}), nil
+	})
+	state.large.apply(run)
+	return run, nil
 }
 
 type immediateTriggerResult struct {

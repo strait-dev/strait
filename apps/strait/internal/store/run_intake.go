@@ -712,9 +712,6 @@ func InsertRuns(ctx context.Context, db DBTX, runs []*domain.JobRun) error {
 	if len(runs) == 0 {
 		return nil
 	}
-	if slices.ContainsFunc(runs, func(run *domain.JobRun) bool { return run.PayloadRef != nil }) {
-		return errBatchPayloadRef
-	}
 	guards, columns, err := prepareRunInserts(runs)
 	if err != nil {
 		return err
@@ -753,6 +750,19 @@ func InsertRuns(ctx context.Context, db DBTX, runs []*domain.JobRun) error {
 	for _, run := range runs {
 		if _, missing := byID[strings.ToLower(run.ID)]; missing {
 			return runInsertRefusal(ctx, db, run)
+		}
+	}
+	return attachRunPayloads(ctx, db, runs)
+}
+
+// attachRunPayloads makes each run with a stored payload an owner of it. Runs without one take no statement.
+func attachRunPayloads(ctx context.Context, db DBTX, runs []*domain.JobRun) error {
+	for _, run := range runs {
+		if run.PayloadRef == nil {
+			continue
+		}
+		if err := attachRunPayload(ctx, db, run); err != nil {
+			return err
 		}
 	}
 	return nil
