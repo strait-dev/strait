@@ -325,8 +325,9 @@ func TestReactDoctorKeepsToTheDashboard(t *testing.T) {
 		for _, m := range granted {
 			writes = append(writes, m[1])
 		}
-		assert.Equal(t, []string{"pull-requests", "statuses"}, writes)
+		assert.Empty(t, writes, "the workflow runs PR-controlled code with read-only permissions")
 		assert.Contains(t, doctor, "\npermissions:\n  contents: read\n\n")
+		assert.Contains(t, doctor, "\n      pull-requests: read\n")
 	})
 }
 
