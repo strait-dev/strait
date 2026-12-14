@@ -182,11 +182,40 @@ func appendCanonicalJSON(dst []byte, value gjson.Result) ([]byte, error) {
 }
 
 func appendCanonicalJSONObject(dst []byte, object gjson.Result) ([]byte, error) {
-	members := make([]canonicalJSONMember, 0, 2)
+	// Most objects have zero or one member. Handle that without building a
+	// member slice or sort closure.
+	var (
+		firstKey   string
+		firstValue gjson.Result
+		members    []canonicalJSONMember
+		count      int
+	)
 	object.ForEach(func(key, value gjson.Result) bool {
-		members = append(members, canonicalJSONMember{key: key.Str, value: value})
+		if count == 0 {
+			firstKey, firstValue = key.Str, value
+		} else if count == 1 {
+			members = make([]canonicalJSONMember, 0, 4)
+			members = append(members, canonicalJSONMember{key: firstKey, value: firstValue})
+			members = append(members, canonicalJSONMember{key: key.Str, value: value})
+		} else {
+			members = append(members, canonicalJSONMember{key: key.Str, value: value})
+		}
+		count++
 		return true
 	})
+	if count == 0 {
+		return append(dst, '{', '}'), nil
+	}
+	if count == 1 {
+		dst = append(dst, '{')
+		dst = appendCanonicalJSONString(dst, firstKey)
+		dst = append(dst, ':')
+		next, err := appendCanonicalJSON(dst, firstValue)
+		if err != nil {
+			return nil, err
+		}
+		return append(next, '}'), nil
+	}
 	sort.Slice(members, func(i, j int) bool {
 		return members[i].key < members[j].key
 	})

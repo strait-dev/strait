@@ -70,6 +70,9 @@ func InitSentry(cfg SentryConfig) (func(), error) {
 
 // EnsureSentryHub returns ctx with an isolated Sentry hub attached.
 func EnsureSentryHub(ctx context.Context) context.Context {
+	if sentryOff.Load() {
+		return ctx
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

@@ -343,8 +343,8 @@ func stripNullBytesFromStruct(v reflect.Value) {
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		for _, field := range v.Fields() {
-			stripNullBytesFromStruct(field)
+		for i := range v.NumField() {
+			stripNullBytesFromStruct(v.Field(i))
 		}
 	case reflect.Slice, reflect.Array:
 		// A raw JSON payload is a byte slice of up to a megabyte, so a list that

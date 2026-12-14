@@ -272,6 +272,12 @@ var errAuditDetailsMarshal = errors.New("audit event details marshal failed")
 // inserts can construct the event up front, pass it into the tx via
 // record.Append, and have the whole unit roll back together.
 func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) (*domain.AuditEvent, error) {
+	return s.buildAuditEventForProject(ctx, "", action, resourceType, resourceID, details)
+}
+
+// buildAuditEventForProject is buildAuditEvent with an explicit project id for
+// a caller that knows it without putting it on the request context.
+func (s *Server) buildAuditEventForProject(ctx context.Context, projectID, action, resourceType, resourceID string, details map[string]any) (*domain.AuditEvent, error) {
 	if s.config == nil {
 		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
@@ -287,7 +293,7 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 		slog.Warn("failed to marshal audit event details", "action", action, fieldError, err)
 		return nil, errAuditDetailsMarshal
 	}
-	return s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON), nil
+	return s.auditEventFromContext(ctx, projectID, actorID, actorType, action, resourceType, resourceID, detailsJSON), nil
 }
 
 // buildOrDropAuditEvent builds the event for a caller that cannot return an
@@ -296,7 +302,11 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 // cannot be marshaled are counted here as a drop with a reason of their own,
 // so a dashboard tells a marshal bug from a store outage.
 func (s *Server) buildOrDropAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) *domain.AuditEvent {
-	ev, err := s.buildAuditEvent(ctx, action, resourceType, resourceID, details)
+	return s.buildOrDropAuditEventForProject(ctx, "", action, resourceType, resourceID, details)
+}
+
+func (s *Server) buildOrDropAuditEventForProject(ctx context.Context, projectID, action, resourceType, resourceID string, details map[string]any) *domain.AuditEvent {
+	ev, err := s.buildAuditEventForProject(ctx, projectID, action, resourceType, resourceID, details)
 	if err != nil {
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,

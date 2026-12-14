@@ -135,7 +135,13 @@ func RedactSecretShapes(value any) (redactedValue any, shapes []string) {
 func redactValue(value any, found *map[string]struct{}) (any, bool) {
 	switch v := value.(type) {
 	case string:
-		return redactString(v, found)
+		out, changed := redactString(v, found)
+		if !changed {
+			// Returning value itself keeps the string from being boxed again
+			// for the common clean case.
+			return value, false
+		}
+		return out, true
 	case map[string]any:
 		return redactObject(v, found)
 	case []any:
@@ -145,7 +151,7 @@ func redactValue(value any, found *map[string]struct{}) (any, bool) {
 	}
 }
 
-func redactString(v string, found *map[string]struct{}) (any, bool) {
+func redactString(v string, found *map[string]struct{}) (string, bool) {
 	out := v
 	for _, shape := range recordSecretShapes {
 		if !shape.mayMatch(out) {

@@ -11,10 +11,17 @@ import (
 	"strait/internal/telemetry"
 )
 
+// ctxSentryHTTPAppliedKey marks a request whose base Sentry scope is already
+// attached, so the post-auth enrichment does not repeat SetRequest and every
+// baseline tag.
+const ctxSentryHTTPAppliedKey contextKey = "sentry_http_applied"
+
 // sentryScope enriches the request-specific hub created by sentryhttp.
 func (s *Server) sentryScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.configureHTTPSentryScope(r)
+		if s.configureHTTPSentryScope(r) {
+			r = r.WithContext(context.WithValue(r.Context(), ctxSentryHTTPAppliedKey, true))
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -25,13 +32,37 @@ func (s *Server) sentryScope(next http.Handler) http.Handler {
 //nolint:contextcheck,nolintlint // the request passed in carries the context.
 func (s *Server) serveAuthenticated(next http.Handler, w http.ResponseWriter, r *http.Request) {
 	r = s.prefetchPersonTrigger(r.WithContext(databaseScope(r)))
-	s.configureHTTPSentryScope(r)
+	if applied, _ := r.Context().Value(ctxSentryHTTPAppliedKey).(bool); applied {
+		s.enrichHTTPSentryScope(r)
+	} else {
+		s.configureHTTPSentryScope(r)
+	}
 	next.ServeHTTP(w, r)
 }
 
-func (s *Server) configureHTTPSentryScope(r *http.Request) {
+// configureHTTPSentryScope labels the request hub and reports whether it was
+// found and configured.
+func (s *Server) configureHTTPSentryScope(r *http.Request) bool {
 	// The scope only labels events. With Sentry off none is ever built, and the
 	// hub stays on the request for the trace metadata it stamps on runs.
+	if !telemetry.SentryEnabled() {
+		return false
+	}
+	hub := sentry.GetHubFromContext(r.Context())
+	if hub == nil {
+		return false
+	}
+	hub.ConfigureScope(func(scope *sentry.Scope) {
+		applyHTTPSentryScope(scope, r, s.sentryHTTPMetadata())
+	})
+	return true
+}
+
+// enrichHTTPSentryScope adds the tags that authentication makes available to a
+// hub whose base scope was already applied. SetRequest clones the request
+// headers and is the most expensive part of applyHTTPSentryScope, so it runs
+// once.
+func (s *Server) enrichHTTPSentryScope(r *http.Request) {
 	if !telemetry.SentryEnabled() {
 		return
 	}
@@ -40,7 +71,7 @@ func (s *Server) configureHTTPSentryScope(r *http.Request) {
 		return
 	}
 	hub.ConfigureScope(func(scope *sentry.Scope) {
-		applyHTTPSentryScope(scope, r, s.sentryHTTPMetadata())
+		applyHTTPSentryAuthTags(scope, r)
 	})
 }
 
@@ -63,16 +94,8 @@ func (s *Server) sentryHTTPMetadata() sentryHTTPMetadata {
 
 func applyHTTPSentryScope(scope *sentry.Scope, r *http.Request, meta sentryHTTPMetadata) {
 	scope.SetRequest(r)
-	telemetry.ApplySentryTags(scope, sentryHTTPContextTags(r, meta))
-	if actorID := actorFromContext(r.Context()); actorID != "" {
-		scope.SetUser(sentry.User{
-			ID: actorID,
-			Data: map[string]string{
-				"actor_type":   actorTypeFromContext(r.Context()),
-				fieldProjectID: projectIDFromContext(r.Context()),
-			},
-		})
-	}
+	applyHTTPSentryHTTPTags(scope, r, meta)
+	applyHTTPSentryAuthTags(scope, r)
 	scope.SetContext("http.request", sentry.Context{
 		fieldMethod:    r.Method,
 		fieldPath:      r.URL.Path,
@@ -81,48 +104,65 @@ func applyHTTPSentryScope(scope *sentry.Scope, r *http.Request, meta sentryHTTPM
 	})
 }
 
-func sentryHTTPContextTags(r *http.Request, meta sentryHTTPMetadata) map[telemetry.SentryTag]string {
-	ctx := r.Context()
-	tags := telemetry.RequiredSentryTags(
-		telemetry.SubsystemAPI,
-		meta.mode,
-		meta.region,
-		meta.version,
-	)
-	tags[telemetry.TagMethod] = r.Method
+// applyHTTPSentryHTTPTags sets the baseline tags of an HTTP request directly on
+// the scope, without building a map per request.
+func applyHTTPSentryHTTPTags(scope *sentry.Scope, r *http.Request, meta sentryHTTPMetadata) {
+	telemetry.ApplySentryRuntimeScope(scope, telemetry.SentryRuntime{
+		Subsystem: telemetry.SubsystemAPI,
+		Mode:      meta.mode,
+		Region:    meta.region,
+		Version:   meta.version,
+	})
+	telemetry.SetSentryTag(scope, telemetry.TagMethod, r.Method)
 	if route := chiRoutePattern(r); route != "" {
-		tags[telemetry.TagRoute] = route
+		telemetry.SetSentryTag(scope, telemetry.TagRoute, route)
 	} else if r.URL != nil {
-		tags[telemetry.TagRoute] = r.URL.Path
+		telemetry.SetSentryTag(scope, telemetry.TagRoute, r.URL.Path)
 	}
+	ctx := r.Context()
 	if requestID := requestIDFromContext(ctx); requestID != "" {
-		tags[telemetry.TagRequestID] = requestID
-	}
-	if projectID := projectIDFromContext(ctx); projectID != "" {
-		tags[telemetry.TagProjectID] = projectID
-	}
-	if orgID := orgIDFromContext(ctx); orgID != "" {
-		tags[telemetry.TagOrgID] = orgID
-	}
-	if environmentID := environmentIDFromContext(ctx); environmentID != "" {
-		tags[telemetry.TagEnvironmentID] = environmentID
-	}
-	if actorID := actorFromContext(ctx); actorID != "" {
-		tags[telemetry.TagActorID] = actorID
-	}
-	if actorType := actorTypeFromContext(ctx); actorType != "" {
-		tags[telemetry.TagActorType] = actorType
+		telemetry.SetSentryTag(scope, telemetry.TagRequestID, requestID)
 	}
 	if traceID, spanID := otelTraceIDs(ctx); traceID != "" {
-		tags[telemetry.TagTraceID] = traceID
+		telemetry.SetSentryTag(scope, telemetry.TagTraceID, traceID)
 		if spanID != "" {
-			tags[telemetry.TagSpanID] = spanID
+			telemetry.SetSentryTag(scope, telemetry.TagSpanID, spanID)
 		}
 	}
-	if runID, _ := ctx.Value(ctxRunIDKey).(string); runID != "" {
-		tags[telemetry.TagRunID] = runID
+}
+
+// applyHTTPSentryAuthTags adds the caller and project tags that may become
+// known after authentication, and the user on the scope.
+func applyHTTPSentryAuthTags(scope *sentry.Scope, r *http.Request) {
+	ctx := r.Context()
+	if projectID := projectIDFromContext(ctx); projectID != "" {
+		telemetry.SetSentryTag(scope, telemetry.TagProjectID, projectID)
 	}
-	return tags
+	if orgID := orgIDFromContext(ctx); orgID != "" {
+		telemetry.SetSentryTag(scope, telemetry.TagOrgID, orgID)
+	}
+	if environmentID := environmentIDFromContext(ctx); environmentID != "" {
+		telemetry.SetSentryTag(scope, telemetry.TagEnvironmentID, environmentID)
+	}
+	if runID, _ := ctx.Value(ctxRunIDKey).(string); runID != "" {
+		telemetry.SetSentryTag(scope, telemetry.TagRunID, runID)
+	}
+	actorID := actorFromContext(ctx)
+	if actorID == "" {
+		return
+	}
+	actorType := actorTypeFromContext(ctx)
+	telemetry.SetSentryTag(scope, telemetry.TagActorID, actorID)
+	if actorType != "" {
+		telemetry.SetSentryTag(scope, telemetry.TagActorType, actorType)
+	}
+	scope.SetUser(sentry.User{
+		ID: actorID,
+		Data: map[string]string{
+			"actor_type":   actorType,
+			fieldProjectID: projectIDFromContext(ctx),
+		},
+	})
 }
 
 func actorTypeFromContext(ctx context.Context) string {

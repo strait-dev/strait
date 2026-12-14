@@ -103,13 +103,17 @@ func (s *Server) recordManagementRequest(r *http.Request, status int, audited bo
 // resourceType / resourceID identify the touched resource (use empty
 // string when no specific resource id is available).
 func (s *Server) emitInternalSecretBypassAudit(ctx context.Context, gate, handler, resourceType, resourceID string) {
+	s.emitInternalSecretBypassAuditFor(ctx, "", gate, handler, resourceType, resourceID)
+}
+
+func (s *Server) emitInternalSecretBypassAuditFor(ctx context.Context, projectID, gate, handler, resourceType, resourceID string) {
 	caller := bypassCallerLabel(ctx)
 	// Use the async emitter: it runs on a background context with retries and a
 	// dead-letter fallback. The previous synchronous emit forwarded the live
 	// request context, so a client disconnect or transient DB error silently
 	// dropped this security-relevant audit row, exactly the forensic trail this
 	// helper exists to guarantee.
-	s.emitAuditEventAsync(ctx, domain.AuditActionInternalSecretBypass, resourceType, resourceID, map[string]any{
+	s.emitAuditEventAsyncForProject(ctx, projectID, domain.AuditActionInternalSecretBypass, resourceType, resourceID, map[string]any{
 		"gate":    gate,
 		"caller":  caller,
 		"handler": handler,
@@ -124,7 +128,7 @@ func auditContextWithProject(ctx context.Context, projectID string) context.Cont
 }
 
 func (s *Server) emitInternalSecretBypassAuditForProject(ctx context.Context, projectID, gate, handler, resourceType, resourceID string) {
-	s.emitInternalSecretBypassAudit(auditContextWithProject(ctx, projectID), gate, handler, resourceType, resourceID)
+	s.emitInternalSecretBypassAuditFor(ctx, projectID, gate, handler, resourceType, resourceID)
 }
 
 // emitInternalSecretBypassAuditIfProjectless records successful authorization

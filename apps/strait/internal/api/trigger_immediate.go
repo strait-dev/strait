@@ -237,7 +237,7 @@ func (s *Server) emitImmediateTriggerAudit(
 	waitingRun bool,
 ) {
 	details := immediateTriggerAuditDetails(run, scheduledAt, idempotencyKey, waitingRun)
-	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, fieldJob, job.ID, details)
+	s.emitAuditEventAsyncForProject(ctx, job.ProjectID, domain.AuditActionJobTriggered, fieldJob, job.ID, details)
 }
 
 func immediateTriggerAuditDetails(
