@@ -112,8 +112,12 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 	if w.retryPolicy.Attempts >= 1 {
 		attempt = guard.Retry(w.retryPolicy, attempt)
 	}
-	if _, err := attempt(ctx); err == nil {
+	_, err := attempt(ctx)
+	if err == nil {
 		return nil
+	}
+	if last == nil { // an error that is not from an attempt
+		last = err
 	}
 	if _, ok := errors.AsType[*webhookStatusError](last); ok {
 		return last
