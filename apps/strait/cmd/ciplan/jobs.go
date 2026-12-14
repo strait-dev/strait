@@ -43,7 +43,7 @@ func (p Plan) runners() ([]string, error) {
 //nolint:cyclop,gocyclo // a flat switch with one case per job of ci.yml
 func (p Plan) legs(job string) ([]string, error) {
 	switch job {
-	case "static", "unit":
+	case "static", "unit", specsJob:
 		return []string{job}, nil
 	case "go-lint":
 		return []string{"golangci-lint", "build and vet"}, nil

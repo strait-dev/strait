@@ -104,7 +104,7 @@ Install the checker once (`npm install -g everystate@0.4.11`), then:
 
 ```sh
 cd apps/strait
-make specs                                    # every configuration, about two minutes
+make specs                                    # every configuration: 13 minutes on 4 cores, up to 6 GB
 scripts/check-specs.sh runs claim             # the configurations of these directories
 everystate -config specs/runs/RunsBrokenUnfenced.cfg specs/runs/Runs.tla      # one of them
 ```
@@ -180,8 +180,13 @@ Each directory under `specs/` is one model and holds the same files:
 To find the code behind a model, open its README and read the table that maps actions to code.
 To find the model behind code, search `specs/*/README.md` for the function name; the `docscheck`
 test above keeps those names real. The two Go tests above run in `go test ./...`. The model checker
-runs only through `make specs`, which no CI job calls, so run it yourself after touching modelled
-code.
+runs through `make specs` and in the `specs` job of CI, which checks every model on a full run and on a
+pull request that changes a model or a Go file with code that a README table here names. It does not see
+a change of a migration or of SQL that only a comment names, so run it yourself after those.
+
+A model says nothing about code that moved away from it. Where it matters, a test records what the real
+code did and has the checker say whether the model allows it: see
+[tracelog](../internal/testutil/tracelog/README.md), used for [step-wait-send](step-wait-send/README.md).
 
 ## Open findings
 

@@ -26,7 +26,7 @@ model that passes says nothing about code that has moved away from it; this is t
 ## Testing
 
 `go test ./internal/testutil/tracelog` needs no checker. Tests that run the checker on real code have the build tags
-`integration && longtest` and a name that starts with `TestConform_`, in the package of the code they check. The
+`integration && longtest` and a name that starts as `TestConform_StepWaitSend` does, in the package of the code they check. The
 integration shards of CI do not build `longtest`. The `specs` job finds these tests by name and runs them, because only it
 installs the checker:
 

@@ -60,7 +60,7 @@ func checked(s selection) []string {
 }
 
 var (
-	suiteJobs = []string{"unit", "integration", "integration-race", "e2e", "crash", "load", "fuzz"}
+	suiteJobs = []string{"unit", "integration", "integration-race", "e2e", "crash", "load", "fuzz", specsJob}
 	goJobs    = []string{"go-lint", "go-security"}
 )
 

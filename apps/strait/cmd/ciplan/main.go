@@ -124,6 +124,18 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 		return err
 	}
 
+	if e.Name == eventPullRequest {
+		models, err := readModelNames(*dir)
+		if err != nil {
+			return err
+		}
+		named, err := models.changedBy(*dir, files)
+		if err != nil {
+			return err
+		}
+		selected.addModels(named)
+	}
+
 	plan := Plan{
 		Blocked: selected.Blocked,
 		Run:     selected.Run,
