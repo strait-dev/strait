@@ -33,7 +33,7 @@ func (s *Server) findRecentDeduplicatedRun(ctx context.Context, job *domain.Job,
 
 // payloadHashStore finds the recent run with a payload that is stored apart from it.
 type payloadHashStore interface {
-	FindRecentRunByPayloadHash(ctx context.Context, scope store.ProjectScope, jobID, sha256 string, since time.Time) (*domain.JobRun, error)
+	GetRecentRunByPayloadHash(ctx context.Context, scope store.ProjectScope, jobID, sha256 string, since time.Time) (*domain.JobRun, error)
 }
 
 var _ payloadHashStore = (*store.Queries)(nil)
@@ -47,5 +47,5 @@ func (s *Server) findRecentRunByPayloadHash(ctx context.Context, job *domain.Job
 	if err != nil {
 		return nil, err
 	}
-	return lookup.FindRecentRunByPayloadHash(ctx, scope, job.ID, hash, since)
+	return lookup.GetRecentRunByPayloadHash(ctx, scope, job.ID, hash, since)
 }

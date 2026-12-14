@@ -27,7 +27,7 @@ type hashStore struct {
 	byHash func(sha string) *domain.JobRun
 }
 
-func (h *hashStore) FindRecentRunByPayloadHash(_ context.Context, _ store.ProjectScope, _, sha string, _ time.Time) (*domain.JobRun, error) {
+func (h *hashStore) GetRecentRunByPayloadHash(_ context.Context, _ store.ProjectScope, _, sha string, _ time.Time) (*domain.JobRun, error) {
 	return h.byHash(sha), nil
 }
 

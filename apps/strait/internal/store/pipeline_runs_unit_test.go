@@ -677,9 +677,12 @@ func TestPipelineRunMaintenanceQueries(t *testing.T) {
 
 		var capturedArgs []any
 		db := &mockDBTX{
-			execFn: func(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
+			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				capturedArgs = append([]any(nil), args...)
-				return pgconn.NewCommandTag("DELETE 7"), nil
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*int64](dest[0]) = 7
+					return nil
+				}}
 			},
 		}
 

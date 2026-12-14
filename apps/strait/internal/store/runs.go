@@ -192,10 +192,10 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	return run, nil
 }
 
-// FindRecentRunByPayloadHash is FindRecentRunByPayload for a payload in object storage. Runs are compared
+// GetRecentRunByPayloadHash is FindRecentRunByPayload for a payload in object storage. Runs are compared
 // by the hex SHA-256 of the stored bytes.
-func (q *Queries) FindRecentRunByPayloadHash(ctx context.Context, scope ProjectScope, jobID, sha256 string, since time.Time) (*domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.FindRecentRunByPayloadHash")
+func (q *Queries) GetRecentRunByPayloadHash(ctx context.Context, scope ProjectScope, jobID, sha256 string, since time.Time) (*domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRecentRunByPayloadHash")
 	defer span.End()
 
 	projectID, _, err := bindScope(scope)
