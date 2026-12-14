@@ -52,12 +52,17 @@ func TestS3ObjectsWire(t *testing.T) { //nolint:paralleltest // It sets environm
 	assert.NotContains(t, server.names(), "/"+testBucket+"/"+short.Key)
 
 	server.mu.Lock()
-	server.calls, server.failWith = 0, http.StatusServiceUnavailable
+	server.failWith = http.StatusServiceUnavailable
 	server.mu.Unlock()
-	err = objects.Put(ctx, short, stream(value))
+	// A key of its own: the server may still get the request above, which the client gave up on.
+	refused := ref
+	refused.Key = "values/p/four"
+	err = objects.Put(ctx, refused, stream(value))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "503", "the caller sees the answer of storage, not a failed rewind")
-	assert.Equal(t, 1, server.calls)
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	assert.Equal(t, 1, server.calls["/"+testBucket+"/"+refused.Key])
 }
 
 // DB-082: only a missing key is a missing value. A missing bucket is a failure of

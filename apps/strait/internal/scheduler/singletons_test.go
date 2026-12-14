@@ -74,6 +74,7 @@ func TestSingletonBoundsAreTheIntervalsOfTheLoops(t *testing.T) {
 		NewDependencyRelease(nil, DependencyReleaseConfig{}).Job(),
 		NewChainRelay(nil, nil, ChainRelayConfig{}).Job(),
 		NewAnomalyMonitor(nil, 15*time.Minute).Job(),
+		NewBigValueSweep(BigValueSweepConfig{}).Job(),
 	)
 	jobs = append(jobs, NewRetention(RetentionConfig{Records: &fakeRecordRetention{}, RecordsInterval: 30 * time.Second}).Jobs()...)
 	byName := lo.KeyBy(jobs, func(j Job) string { return j.Name })

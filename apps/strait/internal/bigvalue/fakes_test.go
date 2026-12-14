@@ -30,7 +30,8 @@ type s3Server struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	puts    []*http.Request
-	calls   int
+	// calls counts the requests for each path.
+	calls map[string]int
 	// discard drops what is uploaded and serves canned instead, so a benchmark
 	// does not count the memory of the server.
 	discard bool
@@ -43,7 +44,10 @@ type s3Server struct {
 
 func (s *s3Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	s.calls++
+	if s.calls == nil {
+		s.calls = map[string]int{}
+	}
+	s.calls[r.URL.Path]++
 	failWith := s.failWith
 	s.mu.Unlock()
 	if failWith != 0 {

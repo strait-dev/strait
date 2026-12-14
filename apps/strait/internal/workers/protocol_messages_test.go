@@ -359,6 +359,8 @@ func (g *protoGen) value(field protoreflect.FieldDescriptor, fresh func() protor
 		return protoreflect.ValueOfString(g.str())
 	case protoreflect.BytesKind:
 		return protoreflect.ValueOfBytes(g.bytes())
+	case protoreflect.BoolKind:
+		return protoreflect.ValueOfBool(g.r.Uint32()&1 == 1)
 	case protoreflect.Int32Kind:
 		return protoreflect.ValueOfInt32(int32(g.r.Uint32()))
 	case protoreflect.Int64Kind:
