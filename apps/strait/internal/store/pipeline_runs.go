@@ -23,12 +23,20 @@ import (
 // cronFireRunIndex is the unique index on the fire key of cron pipeline runs.
 const cronFireRunIndex = "idx_runs_pipeline_cron_fire"
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the defaults and encodings of its columns.
+// CreatePipelineRun writes a pipeline run with no steps. A run that is to do
+// something comes from CreatePipelineRunBootstrap.
 func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun) error {
-	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreatePipelineRun")
 	defer span.End()
+	return q.insertPipelineRun(ctx, run, nil)
+}
 
+// insertPipelineRun writes a pipeline run with its step runs, its event and its
+// timeout timer in one statement, so that a run is never seen without its steps.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the defaults and encodings of its columns.
+func (q *Queries) insertPipelineRun(ctx context.Context, run *domain.PipelineRun, stepRuns []domain.PipelineStepRun) error {
+	q = q.forRecord(ctx, run.ProjectID)
 	if run.ID == "" {
 		run.ID = uuid.Must(uuid.NewV7()).String()
 	}
@@ -98,12 +106,15 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 			SELECT id, project_id, $23::uuid FROM created WHERE $23::uuid IS NOT NULL
 		),
 		timer AS (` + timerInsert(`SELECT 'pipeline_timeout', id::text, project_id, environment_id, deadline_at
-			FROM created WHERE deadline_at IS NOT NULL AND ($23::uuid IS NULL OR started_at IS NOT NULL)`) + `)
+			FROM created WHERE deadline_at IS NOT NULL AND ($23::uuid IS NULL OR started_at IS NOT NULL)`) + `)`
+	if len(stepRuns) > 0 {
+		query += `,
+		steps AS (` + insertStepRunsOfCreated + `)`
+	}
+	query += `
 		SELECT created_at FROM created`
 
-	err := q.db.QueryRow(
-		ctx,
-		query,
+	args := []any{
 		run.ID,
 		run.PipelineID,
 		run.ProjectID,
@@ -128,7 +139,11 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 		callerEnvironment(ctx),
 		dbscan.NilIfEmptyString(run.WaitsForUndoOf),
 		string(run.FailureReason),
-	).Scan(&run.CreatedAt)
+	}
+	if len(stepRuns) > 0 {
+		args = append(args, stepRunArrays(stepRuns)...)
+	}
+	err := q.db.QueryRow(ctx, query, args...).Scan(&run.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("create pipeline run: %w", ErrPipelineNotFound)
 	}
@@ -141,6 +156,45 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 	}
 
 	return nil
+}
+
+// insertStepRunsOfCreated inserts the step runs of the pipeline run in the CTE created, from the
+// arrays of stepRunArrays.
+const insertStepRunsOfCreated = `
+			INSERT INTO pipeline_step_runs (
+				id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
+				deps_completed, deps_required, output, error, started_at, finished_at, attempt, advanced
+			)
+			SELECT s.id, created.id, s.step_id, s.ref, s.job_run_id, s.status,
+				s.deps_completed, s.deps_required, s.output::jsonb, s.error, s.started_at, s.finished_at, s.attempt, s.advanced
+			FROM created, unnest($25::uuid[], $26::uuid[], $27::text[], $28::uuid[], $29::text[], $30::integer[], $31::integer[],
+				$32::text[], $33::text[], $34::timestamptz[], $35::timestamptz[], $36::integer[], $37::boolean[])
+				AS s(id, step_id, ref, job_run_id, status, deps_completed, deps_required, output, error,
+					started_at, finished_at, attempt, advanced)`
+
+// stepRunArrays returns the step runs as one array for each column, with the defaults of
+// CreatePipelineStepRun.
+func stepRunArrays(stepRuns []domain.PipelineStepRun) []any {
+	n := len(stepRuns)
+	ids, stepIDs, refs, jobRunIDs := make([]string, n), make([]string, n), make([]string, n), make([]*string, n)
+	statuses, completed, required := make([]string, n), make([]int, n), make([]int, n)
+	outputs, errs := make([]*string, n), make([]*string, n)
+	started, finished := make([]*time.Time, n), make([]*time.Time, n)
+	attempts, advanced := make([]int, n), make([]bool, n)
+	for i := range stepRuns {
+		sr := &stepRuns[i]
+		ids[i] = lo.CoalesceOrEmpty(sr.ID, uuid.Must(uuid.NewV7()).String())
+		stepIDs[i], refs[i] = sr.PipelineStepID, sr.StepRef
+		jobRunIDs[i], errs[i] = lo.EmptyableToPtr(sr.JobRunID), lo.EmptyableToPtr(sr.Error)
+		statuses[i] = string(lo.CoalesceOrEmpty(sr.Status, domain.StepPending))
+		completed[i], required[i] = sr.DepsCompleted, sr.DepsRequired
+		if len(sr.Output) > 0 {
+			outputs[i] = new(string(sr.Output))
+		}
+		started[i], finished[i] = sr.StartedAt, sr.FinishedAt
+		attempts[i], advanced[i] = max(sr.Attempt, 1), sr.Counted
+	}
+	return []any{ids, stepIDs, refs, jobRunIDs, statuses, completed, required, outputs, errs, started, finished, attempts, advanced}
 }
 
 // The index states of the pipeline runs that have not ended, of all of them, and of those that have. The indexes of
@@ -637,13 +691,11 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 }
 
 // CreatePipelineRunBootstrap writes a running pipeline run and its step runs in
-// one transaction. With maxRunning above 0 it refuses the run with
+// one statement. With maxRunning above 0 it refuses the run with
 // domain.ErrPipelineRunLimit when the pipeline already has that many running:
 // the count and the insert are made under one lock, so two callers cannot both
 // take the last place. A run that waits for an undo is stored without a start
 // time, and StartRunsHeldByUndo starts it.
-//
-//nolint:gocognit // One transaction: the run limit, the run and its step runs.
 func (q *Queries) CreatePipelineRunBootstrap(ctx context.Context, run *domain.PipelineRun, stepRuns []domain.PipelineStepRun, startedAt time.Time, maxRunning int) error {
 	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreatePipelineRunBootstrap")
@@ -653,39 +705,23 @@ func (q *Queries) CreatePipelineRunBootstrap(ctx context.Context, run *domain.Pi
 	if run.WaitsForUndoOf != "" {
 		run.StartedAt = nil
 	}
-	_, ok := q.db.(TxBeginner)
-	if !ok {
-		if maxRunning > 0 {
-			return noTxSupportError("create pipeline run with a run limit")
-		}
-		if err := q.CreatePipelineRun(ctx, run); err != nil {
-			return err
-		}
-		for i := range stepRuns {
-			sr := stepRuns[i]
-			if err := q.CreatePipelineStepRun(ctx, &sr); err != nil {
-				return err
-			}
+	create := func(q *Queries) error {
+		if err := q.insertPipelineRun(ctx, run, stepRuns); err != nil {
+			return fmt.Errorf("create pipeline run bootstrap: %w", err)
 		}
 		return nil
 	}
-
+	if maxRunning <= 0 {
+		return create(q)
+	}
+	if _, ok := q.db.(TxBeginner); !ok {
+		return noTxSupportError("create pipeline run with a run limit")
+	}
 	return q.withTx(ctx, func(txQ *Queries) error {
-		if maxRunning > 0 {
-			if err := txQ.takePipelineRunPlace(ctx, run, maxRunning); err != nil {
-				return err
-			}
+		if err := txQ.takePipelineRunPlace(ctx, run, maxRunning); err != nil {
+			return err
 		}
-		if err := txQ.CreatePipelineRun(ctx, run); err != nil {
-			return fmt.Errorf("create pipeline run bootstrap: %w", err)
-		}
-		for i := range stepRuns {
-			sr := stepRuns[i]
-			if err := txQ.CreatePipelineStepRun(ctx, &sr); err != nil {
-				return fmt.Errorf("create pipeline step run bootstrap %s: %w", sr.StepRef, err)
-			}
-		}
-		return nil
+		return create(txQ)
 	})
 }
 

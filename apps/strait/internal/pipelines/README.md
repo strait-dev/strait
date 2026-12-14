@@ -22,6 +22,8 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   at a time (smallest ready ref first), `DependencyOrder` orders positions and ignores unknown dependencies,
   and `Roots` and `Adjacency` describe the shape. The undo does not use `PlanOrder`: it runs the
   definition's own order backwards when every dependency is listed first, and a breadth-first order otherwise.
+- A trigger is one transaction: one statement writes the run, its steps, its event and its timer, and the
+  first steps start before the commit. A trigger that fails leaves no run.
 - A step starts the same way whether a trigger, a retry, a resume or a finished dependency makes it ready:
   by ref, held back by the run's parallel limit, its concurrency key and its resource class, and skipped by
   a false condition. A child run that ends while the transition is still starting its parent's steps ends

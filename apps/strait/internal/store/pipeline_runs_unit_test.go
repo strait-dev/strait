@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -74,6 +75,7 @@ func TestCreatePipelineRun(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				queryRows++
 				require.Contains(t, sql, "INSERT INTO runs")
+				require.Contains(t, sql, "pipeline_snapshots")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*time.Time](dest[0]) = createdAt
@@ -371,171 +373,59 @@ func TestPipelineRunListQueries(t *testing.T) {
 	})
 }
 
-func TestCreatePipelineRunBootstrapFallback(t *testing.T) {
+func TestCreatePipelineRunBootstrapUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("creates a running run and its step runs without transaction support", func(t *testing.T) {
+	t.Run("a running run and its steps are one statement", func(t *testing.T) {
 		t.Parallel()
 
-		queryRows := 0
-		execs := 0
+		var sent []any
 		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-				queryRows++
-				require.True(t, strings.Contains(sql, "INSERT INTO runs") || strings.Contains(sql, "INSERT INTO pipeline_step_runs"))
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				require.Empty(t, sent, "one statement")
+				require.Contains(t, sql, "INSERT INTO runs")
+				require.Contains(t, sql, "INSERT INTO pipeline_step_runs")
+				sent = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
 					return nil
 				}}
 			},
-			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-				execs++
-				return pgconn.CommandTag{}, nil
-			},
 		}
 		run := &domain.PipelineRun{PipelineID: "pipeline-1", ProjectID: "project-1"}
 		stepRuns := []domain.PipelineStepRun{
-			{PipelineRunID: "run-1", PipelineStepID: "step-1", StepRef: "build"},
-			{PipelineRunID: "run-1", PipelineStepID: "step-2", StepRef: "deploy"},
+			{PipelineStepID: "step-1", StepRef: "build"},
+			{PipelineStepID: "step-2", StepRef: "deploy", Status: domain.StepCompleted, JobRunID: "run-1", Output: json.RawMessage(`{}`), Attempt: 2, Counted: true},
 		}
 
 		require.NoError(t, New(db).CreatePipelineRunBootstrap(context.Background(), run, stepRuns, time.Now().UTC(), 0))
-		require.Equal(t, 3, queryRows)
-		require.Zero(t, execs, "the run is stored as running")
 		require.Equal(t, domain.WfStatusRunning, run.Status)
 		require.NotNil(t, run.StartedAt)
+		require.Len(t, sent, 37)
+		assert.Equal(t, []string{"step-1", "step-2"}, sent[25])
+		assert.Equal(t, []*string{nil, new("run-1")}, sent[27])
+		assert.Equal(t, []string{"pending", "completed"}, sent[28])
+		assert.Equal(t, []*string{nil, new("{}")}, sent[31])
+		assert.Equal(t, []int{1, 2}, sent[35])
+		assert.Equal(t, []bool{false, true}, sent[36])
 	})
 
-	t.Run("returns create run and step run errors", func(t *testing.T) {
+	t.Run("an insert error is wrapped", func(t *testing.T) {
 		t.Parallel()
 
-		tests := []struct {
-			name      string
-			failQuery int
-			want      string
-		}{
-			{name: "create run", failQuery: 1, want: "create run failed"},
-			{name: "step run", failQuery: 2, want: "create pipeline step run"},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				t.Parallel()
-
-				queryRows := 0
-				db := &mockDBTX{
-					queryRowFn: func(context.Context, string, ...any) pgx.Row {
-						queryRows++
-						return &mockRow{scanFn: func(dest ...any) error {
-							if queryRows == tt.failQuery {
-								return errors.New(tt.want)
-							}
-							*mustBe[*time.Time](dest[0]) = time.Now().UTC()
-							return nil
-						}}
-					},
-					execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-						return pgconn.NewCommandTag("UPDATE 1"), nil
-					},
-				}
-
-				err := New(db).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, []domain.PipelineStepRun{{StepRef: "build"}}, time.Now().UTC(), 0)
-				require.ErrorContains(t, err, tt.want)
-			})
-		}
-	})
-}
-
-type pipelineRunBootstrapTx struct {
-	*fakeTx
-
-	commits   int
-	rollbacks int
-}
-
-func (tx *pipelineRunBootstrapTx) Commit(context.Context) error {
-	tx.commits++
-	return nil
-}
-
-func (tx *pipelineRunBootstrapTx) Rollback(context.Context) error {
-	tx.rollbacks++
-	return nil
-}
-
-type pipelineRunBootstrapBeginner struct {
-	mockDBTX
-
-	tx *pipelineRunBootstrapTx
-}
-
-func (b *pipelineRunBootstrapBeginner) Begin(context.Context) (pgx.Tx, error) {
-	return b.tx, nil
-}
-
-func newPipelineRunBootstrapTx(failQuery int, failText string) *pipelineRunBootstrapTx {
-	queryRows := 0
-	tx := &pipelineRunBootstrapTx{}
-	tx.fakeTx = &fakeTx{
-		queryRowFn: func(context.Context, string, ...any) pgx.Row {
-			queryRows++
-			return &mockRow{scanFn: func(dest ...any) error {
-				if queryRows == failQuery {
-					return errors.New(failText)
-				}
-				*mustBe[*time.Time](dest[0]) = time.Now().UTC()
-				return nil
-			}}
-		},
-		execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 1"), nil
-		},
-	}
-	return tx
-}
-
-func TestCreatePipelineRunBootstrapTransaction(t *testing.T) {
-	t.Parallel()
-
-	t.Run("commits transaction after creating run and step runs", func(t *testing.T) {
-		t.Parallel()
-
-		tx := newPipelineRunBootstrapTx(0, "")
-		db := &pipelineRunBootstrapBeginner{tx: tx}
-
-		err := New(db).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, []domain.PipelineStepRun{{StepRef: "build"}}, time.Now().UTC(), 0)
-		require.NoError(t, err)
-		require.Equal(t, 1, tx.commits)
-		require.Zero(t, tx.rollbacks)
-		require.Equal(t, 2, tx.queryRowCalls)
-		require.Zero(t, tx.execCalls)
+		db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error { return errors.New("insert failed") }}
+		}}
+		err := New(db).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, nil, time.Now().UTC(), 0)
+		require.ErrorContains(t, err, "create pipeline run bootstrap")
+		require.ErrorContains(t, err, "insert failed")
 	})
 
-	t.Run("wraps transactional create and step errors", func(t *testing.T) {
+	t.Run("a run limit needs a transaction", func(t *testing.T) {
 		t.Parallel()
 
-		tests := []struct {
-			name      string
-			failQuery int
-			failText  string
-			want      string
-		}{
-			{name: "create run", failQuery: 1, failText: "create failed", want: "create pipeline run bootstrap"},
-			{name: "step run", failQuery: 2, failText: "step failed", want: "create pipeline step run bootstrap build"},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				t.Parallel()
-
-				tx := newPipelineRunBootstrapTx(tt.failQuery, tt.failText)
-				err := New(&pipelineRunBootstrapBeginner{tx: tx}).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, []domain.PipelineStepRun{{StepRef: "build"}}, time.Now().UTC(), 0)
-				require.ErrorContains(t, err, tt.want)
-				require.ErrorContains(t, err, tt.failText)
-				require.Zero(t, tx.commits)
-				require.Equal(t, 1, tx.rollbacks)
-			})
-		}
+		err := New(&mockDBTX{}).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, nil, time.Now().UTC(), 1)
+		require.ErrorIs(t, err, ErrTransactionUnsupported)
 	})
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // lostTransitionBound is how long a step whose transition a kill undid may stay
@@ -98,6 +99,85 @@ func startTwoWorkers(t *testing.T) (s *Stack, first, second *Process) {
 	}})
 	first, second = s.Process("engine-1"), s.Process("engine-2")
 	return s, first, second
+}
+
+func TestPipelineTriggerKilledBeforeItsFirstStep(t *testing.T) {
+	t.Run("PIPE-060 an API process killed between a pipeline run and its first step leaves nothing, and the repeat makes one run", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		s, _, _ := startTwoWorkers(t)
+		api := s.Process("api")
+		pipelineID := shapePipeline(ctx, t, s, "two-steps", []map[string]any{
+			{"step_ref": "first"},
+			{"step_ref": "second", "depends_on": []string{"first"}},
+		})
+		require.NoError(t, api.Kill())
+		require.NoError(t, waitExit(ctx, api))
+		startArmed(ctx, t, api, crashpoint.PipelineRunCreated)
+
+		// The client repeats the trigger with its key until it gets an answer.
+		wg := tasks.New(t)
+		var runID string
+		var triggerErr error
+		wg.Go(func() { runID, triggerErr = s.TriggerPipeline(ctx, pipelineID, "killed-1") })
+		require.NoError(t, waitExit(ctx, api))
+		require.Equal(t, 1, api.CrashpointHits()[crashpoint.PipelineRunCreated])
+		for what, query := range map[string]string{
+			"pipeline run": `SELECT count(*) FROM runs WHERE kind = 'pipeline'`,
+			"step run":     `SELECT count(*) FROM pipeline_step_runs`,
+			"event":        `SELECT count(*) FROM event_outbox WHERE topic LIKE 'pipeline%run.%'`,
+			"timer":        `SELECT count(*) FROM timers WHERE kind = 'pipeline_timeout'`,
+		} {
+			assert.Zero(t, countRows(ctx, t, s, query), "a %s of the killed trigger is left", what)
+		}
+
+		require.NoError(t, api.Start(ctx))
+		wg.Wait()
+		require.NoError(t, triggerErr)
+		wctx, done := context.WithTimeout(ctx, time.Minute)
+		defer done()
+		_, err := s.WaitPipeline(wctx, runID, pipelineIs(domain.WfStatusCompleted))
+		require.NoError(t, err)
+		assert.Equal(t, 1, countRows(ctx, t, s, `SELECT count(*) FROM runs WHERE kind = 'pipeline'`))
+		_, jobRuns := stepCounts(ctx, t, s, runID)
+		assert.Equal(t, map[string]int{"first": 1, "second": 1}, jobRuns)
+		assert.Equal(t, 1, countRows(ctx, t, s, `SELECT count(*) FROM event_outbox WHERE topic = 'pipeline_run.created'`))
+		assert.Equal(t, 1, countRows(ctx, t, s, `SELECT count(*) FROM event_outbox WHERE topic = 'pipeline_run.state_changed'`))
+	})
+}
+
+func TestPipelineKilledBeforeItsChildRunStarts(t *testing.T) {
+	t.Run("PIPE-149 an engine process killed between a child run and its parent step leaves no child, and the next makes one", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		s, w1, w2 := startTwoWorkers(t)
+		childID := shapePipeline(ctx, t, s, "below", []map[string]any{{"step_ref": "work"}})
+		pipelineID := shapePipeline(ctx, t, s, "above", []map[string]any{
+			{"step_ref": "first"},
+			{"step_ref": "nested", "step_type": string(domain.PipelineStepTypeSubPipeline), "sub_pipeline_id": childID, "depends_on": []string{"first"}},
+		})
+		for _, w := range []*Process{w1, w2} {
+			require.NoError(t, w.Kill())
+			require.NoError(t, waitExit(ctx, w))
+		}
+		startArmed(ctx, t, w1, crashpoint.PipelineRunCreated)
+
+		runID, err := s.TriggerPipeline(ctx, pipelineID, "nested-1")
+		require.NoError(t, err)
+		require.NoError(t, waitExit(ctx, w1))
+		require.Equal(t, 1, w1.CrashpointHits()[crashpoint.PipelineRunCreated])
+		const children = `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND parent_run_id IS NOT NULL`
+		assert.Zero(t, countRows(ctx, t, s, children))
+
+		require.NoError(t, w2.Start(ctx))
+		wctx, done := context.WithTimeout(ctx, time.Minute)
+		defer done()
+		_, err = s.WaitPipeline(wctx, runID, pipelineIs(domain.WfStatusCompleted))
+		require.NoError(t, err)
+		assert.Equal(t, 1, countRows(ctx, t, s, children))
+		assert.Equal(t, 2, countRows(ctx, t, s, `SELECT count(*) FROM event_outbox WHERE topic = 'pipeline_run.created'`))
+		assert.Equal(t, 2, countRows(ctx, t, s, `SELECT count(*) FROM event_outbox WHERE topic = 'pipeline_run.state_changed'`))
+	})
 }
 
 func TestPipelineKilledBeforeDependentsStart(t *testing.T) {

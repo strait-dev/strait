@@ -99,6 +99,9 @@ const (
 
 // Kill points on the pipeline transition and timer paths.
 const (
+	// PipelineRunCreated fires inside the transaction of a pipeline trigger, after the run, its
+	// steps, its event and its timer were written and before its first job runs are.
+	PipelineRunCreated Point = "pipeline.run_created"
 	// PipelineBeforeStartReady fires inside a step transition, after the
 	// finished steps are counted and before the job runs of the dependents that
 	// became ready are created.
@@ -181,6 +184,7 @@ func Names() []Point {
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
 		PipelineAfterEventsReceived,
+		PipelineRunCreated,
 		PipelineBeforeStartReady,
 		PipelineUndoPlanned,
 		PipelineUndoStepsStarted,

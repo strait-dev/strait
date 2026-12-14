@@ -39,6 +39,7 @@ kill a process there.
 | `SchedulerBeforeStaleMoves` | `scheduler.before_stale_moves` | the reaper decided where its stale runs go, statement not sent |
 | `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved and the dead-letter queue trimmed; pipeline callbacks not done |
 | `PipelineAfterEventsReceived` | `pipeline.after_events_received` | inside the transaction that resumes a batch of event waits: waits marked received and their steps completed, steps not counted or advanced |
+| `PipelineRunCreated` | `pipeline.run_created` | inside a pipeline trigger: the run, its steps and event written, its first job runs not |
 | `PipelineBeforeStartReady` | `pipeline.before_start_ready` | inside a step transition: finished steps counted, job runs of the ready dependents not created |
 | `TimersBeforeWaitedRunTimeout` | `timers.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
 | `PipelineUndoPlanned` | `pipeline.undo_planned` | in the undo timer's transaction: plan saved, first undo jobs not created |

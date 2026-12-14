@@ -265,14 +265,15 @@ func TestPipelineStepDurability(t *testing.T) {
 		step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: new(job.ID), StepRef: new("first")})
 		run := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(testutil.ID("project-bootstrap-rollback"))})
 		good := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("first")})
-		// The second step run carries a malformed step id, so its insert fails after
-		// the run and the first step run were already written in the transaction.
-		bad := testutil.BuildPipelineStepRun(run.ID, "not-a-uuid", &testutil.PipelineStepRunOpts{StepRef: new("second")})
+		// The second step run takes the id of the first, so the statement fails with
+		// the run and the first step run already written.
+		bad := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("second")})
+		bad.ID = good.ID
 
 		err := q.CreatePipelineRunBootstrap(ctx, run, []domain.PipelineStepRun{*good, *bad}, time.Now(), 0)
 
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "create pipeline step run bootstrap second", "the error is wrapped and names the step")
+		assert.ErrorContains(t, err, "create pipeline run bootstrap")
 		var runs, stepRuns int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pipeline_runs WHERE id = $1`, run.ID).Scan(&runs))
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pipeline_step_runs WHERE pipeline_run_id = $1`, run.ID).Scan(&stepRuns))

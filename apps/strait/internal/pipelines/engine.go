@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	otelTrace "go.opentelemetry.io/otel/trace"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -215,25 +216,22 @@ func (e *PipelineEngine) triggerPipelineInternal(
 		return nil, err
 	}
 
-	wfRun, stepRuns, err := e.createRunnablePipelineRun(
-		ctx,
-		wf,
-		prepared,
-		pipelineID,
-		projectID,
-		payload,
-		triggeredBy,
-		parentPipelineRunID,
-		parentStepRunID,
-		extraTags,
-		maxRunning,
-	)
+	wfRun, err := e.startNewRun(ctx, prepared.steps, func(ctx context.Context, e *PipelineEngine) (*domain.PipelineRun, []domain.PipelineStepRun, error) {
+		return e.createRunnablePipelineRun(
+			ctx,
+			wf,
+			prepared,
+			pipelineID,
+			projectID,
+			payload,
+			triggeredBy,
+			parentPipelineRunID,
+			parentStepRunID,
+			extraTags,
+			maxRunning,
+		)
+	})
 	if err != nil {
-		triggerStatus = outcomeError
-		return nil, err
-	}
-
-	if err := e.startFirstSteps(ctx, wfRun, prepared.steps, stepRuns); err != nil {
 		triggerStatus = outcomeError
 		return nil, err
 	}
@@ -548,51 +546,63 @@ func startPipelineRun(
 	return nil
 }
 
-// startFirstSteps starts the ready steps of a run that was just stored, in one
-// transition, under the limits and conditions every later step is held to. Its caller leaves
-// out a run that waits for an undo: the end of the undo starts those.
+// startNewRun stores the run that create returns and starts its first steps in one transaction: a
+// trigger that fails leaves nothing behind, so its caller can make it again.
+func (e *PipelineEngine) startNewRun(
+	ctx context.Context,
+	steps []domain.PipelineStep,
+	create func(context.Context, *PipelineEngine) (*domain.PipelineRun, []domain.PipelineStepRun, error),
+) (*domain.PipelineRun, error) {
+	var started *domain.PipelineRun
+	err := e.inTransition(ctx, func(ctx context.Context, e *PipelineEngine) error {
+		run, stepRuns, err := create(ctx, e)
+		if err != nil {
+			return err
+		}
+		crashpoint.Hit(crashpoint.PipelineRunCreated)
+		started = run
+		return e.startFirstSteps(ctx, run, steps, stepRuns)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return started, nil
+}
+
+// startFirstSteps starts the ready steps of a run that the current transition
+// stored. Nobody else sees the run before the commit, so it takes no lock.
 func (e *PipelineEngine) startFirstSteps(
 	ctx context.Context,
 	wfRun *domain.PipelineRun,
 	steps []domain.PipelineStep,
 	stepRuns []domain.PipelineStepRun,
 ) error {
-	return e.inTransition(ctx, func(ctx context.Context, e *PipelineEngine) error {
-		locked, err := e.store.LockPipelineRuns(ctx, []string{wfRun.ID})
-		if err != nil {
-			return fmt.Errorf("lock pipeline run: %w", err)
+	ready := readySteps{
+		candidates:    slices.Clone(stepRuns),
+		statuses:      make(map[string]domain.StepRunStatus, len(stepRuns)),
+		outputs:       make(map[string]json.RawMessage),
+		holdAsWaiting: true,
+	}
+	sortStepRuns(ready.candidates)
+	for i := range stepRuns {
+		sr := &stepRuns[i]
+		ready.statuses[sr.StepRef] = sr.Status
+		if sr.Status == domain.StepCompleted {
+			ready.outputs[sr.StepRef] = sr.Output
 		}
-		if len(locked) == 0 || locked[0].Status != domain.WfStatusRunning {
-			return nil
+	}
+	d := newDefinition(steps)
+	wc := &wfCtx{run: wfRun, steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents}
+	// A retry of a run whose steps all completed has no step to start, so no
+	// step end would ever close it.
+	if !slices.ContainsFunc(stepRuns, func(sr domain.PipelineStepRun) bool { return !sr.Status.IsTerminal() }) {
+		if err := e.progression().checkPipelineCompletion(ctx, wfRun.ID, wc); err != nil {
+			return err
 		}
-
-		ready := readySteps{
-			candidates:    slices.Clone(stepRuns),
-			statuses:      make(map[string]domain.StepRunStatus, len(stepRuns)),
-			outputs:       make(map[string]json.RawMessage),
-			holdAsWaiting: true,
-		}
-		sortStepRuns(ready.candidates)
-		for i := range stepRuns {
-			sr := &stepRuns[i]
-			ready.statuses[sr.StepRef] = sr.Status
-			if sr.Status == domain.StepCompleted {
-				ready.outputs[sr.StepRef] = sr.Output
-			}
-		}
-		d := newDefinition(steps)
-		wc := &wfCtx{run: wfRun, steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents}
-		// A retry of a run whose steps all completed has no step to start, so no
-		// step end would ever close it.
-		if !slices.ContainsFunc(stepRuns, func(sr domain.PipelineStepRun) bool { return !sr.Status.IsTerminal() }) {
-			if err := e.progression().checkPipelineCompletion(ctx, wfRun.ID, wc); err != nil {
-				return err
-			}
-			wfRun.Status, wfRun.FinishedAt = wc.run.Status, wc.run.FinishedAt
-			return nil
-		}
-		return e.progression().startAndFinish(ctx, wc, ready)
-	})
+		wfRun.Status, wfRun.FinishedAt = wc.run.Status, wc.run.FinishedAt
+		return nil
+	}
+	return e.progression().startAndFinish(ctx, wc, ready)
 }
 
 func (e *PipelineEngine) applyCanaryRouting(ctx context.Context, wf *domain.Pipeline) error {

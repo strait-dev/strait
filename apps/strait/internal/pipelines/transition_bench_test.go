@@ -424,3 +424,26 @@ func BenchmarkReleaseDependents(b *testing.B) {
 	total.report(b, b.N, "release")
 	b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N), "ms/release")
 }
+
+// BenchmarkPipelineTrigger starts pipeline runs of 50 steps, of which one is ready. rt/trigger is all
+// of a trigger: the reads of the definition, the run with its steps, and the first job run.
+func BenchmarkPipelineTrigger(b *testing.B) {
+	h := newStepBench(b)
+	refs, deps := chainRefs(50)
+	pipelineID := h.define(b, refs, deps)
+	h.trigger(b, pipelineID)
+
+	var spent time.Duration
+	var total tally
+	for b.Loop() {
+		h.counter.Reset()
+		ctx := h.counter.Scope(context.Background())
+		start := time.Now()
+		_, err := h.engine.TriggerPipeline(ctx, pipelineID, h.project, nil, domain.TriggerManual, nil, nil)
+		spent += time.Since(start)
+		require.NoError(b, err)
+		h.take(&total)
+	}
+	total.report(b, b.N, "trigger")
+	b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N), "ms/trigger")
+}
