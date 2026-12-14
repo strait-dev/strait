@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,9 +28,64 @@ func ensureJobTriggerable(job *domain.Job) error {
 	return triggerRunsAPIError(runs.CheckJob(job))
 }
 
+// validateTriggerRequest checks the struct-level bounds of a trigger without
+// the reflection-based validator, which dominates bulk trigger intake.
+//
+//nolint:gocyclo,cyclop // one bound check per public field keeps the order explicit
+func validateTriggerRequest(req *TriggerRequest) error {
+	var details []string
+	if req.Priority < 0 {
+		details = append(details, "priority: failed on 'min'")
+	} else if req.Priority > triggerMaxPriority {
+		details = append(details, "priority: failed on 'max'")
+	}
+	if req.TTLSecs != nil {
+		switch {
+		case *req.TTLSecs < 0:
+			details = append(details, "ttl_secs: failed on 'min'")
+		case *req.TTLSecs > triggerMaxTTLSecs:
+			details = append(details, "ttl_secs: failed on 'max'")
+		}
+	}
+	if utf8.RuneCountInString(req.ConcurrencyKey) > triggerMaxKeyLen {
+		details = append(details, "concurrency_key: failed on 'max'")
+	}
+	if utf8.RuneCountInString(req.DebounceKey) > triggerMaxKeyLen {
+		details = append(details, "debounce_key: failed on 'max'")
+	}
+	if utf8.RuneCountInString(req.BatchKey) > triggerMaxKeyLen {
+		details = append(details, "batch_key: failed on 'max'")
+	}
+	switch {
+	case req.MaxAttempts < 0:
+		details = append(details, "max_attempts: failed on 'min'")
+	case req.MaxAttempts > triggerMaxAttempts:
+		details = append(details, "max_attempts: failed on 'max'")
+	}
+	if req.RunTimeoutSecs < 0 {
+		details = append(details, "run_timeout_secs: failed on 'min'")
+	} else if req.RunTimeoutSecs > triggerMaxTTLSecs {
+		details = append(details, "run_timeout_secs: failed on 'max'")
+	}
+	if req.Version < 0 {
+		details = append(details, "version: failed on 'min'")
+	}
+	if len(details) == 0 {
+		return nil
+	}
+	return &typedAPIError{
+		status: http.StatusUnprocessableEntity,
+		apiError: APIError{
+			Code:    ErrorCodeValidationFailed,
+			Message: "validation failed",
+			Details: details,
+		},
+	}
+}
+
 func (s *Server) validateTriggerJobInput(input *TriggerJobInput, req *TriggerRequest) error {
-	if err := s.validate.Struct(req); err != nil {
-		return newValidationError(err)
+	if err := validateTriggerRequest(req); err != nil {
+		return err
 	}
 	if err := validateTriggerTraceHeaders(input); err != nil {
 		return huma.Error400BadRequest(err.Error())
@@ -107,9 +163,11 @@ func validateTriggerScheduledAt(scheduledAt *time.Time) error {
 
 const canonicalEmptyPayloadHash = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 
+var canonicalEmptyPayload = json.RawMessage("{}")
+
 func canonicalizePayload(payload json.RawMessage) (body json.RawMessage, digest string, err error) {
 	if len(payload) == 0 || (len(payload) == 2 && payload[0] == '{' && payload[1] == '}') {
-		return json.RawMessage(`{}`), canonicalEmptyPayloadHash, nil
+		return canonicalEmptyPayload, canonicalEmptyPayloadHash, nil
 	}
 	if !json.Valid(payload) {
 		return canonicalizePayloadSlow(payload)

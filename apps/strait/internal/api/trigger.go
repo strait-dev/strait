@@ -10,6 +10,14 @@ import (
 // Keys exceeding this limit are rejected with 400 to protect the DB index.
 const maxIdempotencyKeyLength = 256
 
+// Trigger request field bounds, matching the validate tags on TriggerRequest.
+const (
+	triggerMaxPriority = 10
+	triggerMaxTTLSecs  = 2_592_000
+	triggerMaxKeyLen   = 256
+	triggerMaxAttempts = 100
+)
+
 type TriggerRequest struct {
 	Payload        json.RawMessage   `json:"payload,omitempty"`
 	Tags           map[string]string `json:"tags,omitempty"`
