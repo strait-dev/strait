@@ -76,7 +76,7 @@ func newPipelineMetrics() pipelineRuntimeMetrics {
 	unhandledTimers, _ := meter.Int64Gauge(
 		"strait_pipeline_unhandled_timers",
 		metric.WithDescription("Due timers of a kind the timer leader does not know, which stay until it does"),
-		metric.WithUnit("1"),
+		metric.WithUnit("{timer}"),
 	)
 	deadLetters, _ := meter.Int64Counter(
 		"strait_pipeline_dead_letters_total",

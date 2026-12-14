@@ -333,8 +333,9 @@ func (g *protoGen) fill(m protoreflect.Message) {
 		}
 		switch {
 		case field.IsMap():
+			values := m.Mutable(field).Map()
 			for range g.r.IntN(3) {
-				m.Mutable(field).Map().Set(protoreflect.ValueOfString(g.str()).MapKey(), protoreflect.ValueOfString(g.str()))
+				values.Set(protoreflect.ValueOfString(g.str()).MapKey(), g.value(field.MapValue(), values.NewValue))
 			}
 		case field.IsList():
 			list := m.Mutable(field).List()
