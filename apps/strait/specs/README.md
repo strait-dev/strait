@@ -76,6 +76,8 @@ which function or statement each action stands for.
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
 | [job-chain](job-chain/README.md) | a run that chains to another job or workflow: the pending-chain row written with the ending move, a crash before the start, the relay, a start that stalls past its grace, and one start per source run |
 | [workflowrun](workflowrun/README.md) | a workflow run and its step runs against the tables of `internal/domain`: pause, failure policies, timeouts, compensation, retry and the stalled-run pass |
+| [workflowcall](workflowcall/README.md) | the calls of a code-first workflow run: saved steps, the claim check, pause, cancel, crash loops and the cleanup run; design of P5, before the code |
+| [workflowselect](workflowselect/README.md) | the winner of `step.select` and `step.race`, and the keys of the steps in their branches; design of P5, before the code |
 | [batch-create](batch-create/README.md) | concurrent batch and single job creates: the order of the inserts and limit locks, slug conflicts, deadlock victims, and jobs of one batch chained to each other |
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of workflow runs and the run limit locks they hold until they commit |
@@ -89,11 +91,12 @@ which function or statement each action stands for.
 
 ## Running
 
-Install the checker once (`npm install -g everystate`), then:
+Install the checker once (`npm install -g everystate@0.4.11`), then:
 
 ```sh
 cd apps/strait
 make specs                                    # every configuration, about two minutes
+scripts/check-specs.sh runs claim             # the configurations of these directories
 everystate -config specs/runs/RunsBrokenUnfenced.cfg specs/runs/Runs.tla      # one of them
 ```
 
@@ -123,7 +126,8 @@ honest:
 | `<Name>Live*.cfg` | the code with the loops, timers and wakes fair, checking that something good eventually happens | passes |
 | `<Name>BrokenLive*.cfg` | the same with a loop or a wake that is not fair | violation |
 
-`scripts/check-specs.sh` enforces the last column.
+`scripts/check-specs.sh` enforces the last column. A first line `\* Breaks: <Promise>` in a `Broken`
+configuration names the promise it has to break, and breaking another one fails the check.
 
 ## When you change modelled code
 
