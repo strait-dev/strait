@@ -63,10 +63,6 @@ var (
 	newAuditSIEMTransport                 = httputil.NewExternalTransport
 )
 
-// ErrSIEMCircuitOpen is returned when the SIEM circuit breaker is open and a
-// forward call was short-circuited without hitting the network.
-var ErrSIEMCircuitOpen = errors.New("audit SIEM circuit open")
-
 // errRequestConstruct wraps failures to build the outbound HTTP request
 // (malformed URL, invalid method, etc.). These are deterministic and
 // must not burn the retry budget or flip the circuit breaker: a second
@@ -819,9 +815,6 @@ const forwardPanicReason = "panic"
 func classifyForwardError(err error) string {
 	if err == nil {
 		return ""
-	}
-	if errors.Is(err, ErrSIEMCircuitOpen) {
-		return "circuit_open"
 	}
 	if _, ok := errors.AsType[*terminalStatusError](err); ok {
 		return "siem_4xx"

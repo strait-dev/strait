@@ -256,7 +256,7 @@ The libraries a change is expected to reuse rather than replace. Versions live i
 | HTTP routing and OpenAPI | `go-chi/chi/v5`, `danielgtaylor/huma/v2` |
 | Postgres | `jackc/pgx/v5`, raw SQL, no ORM |
 | Cache and pub/sub | `redis/go-redis/v9`, `eko/gocache`, `maypok86/otter` |
-| Concurrency and resilience | `sourcegraph/conc`, `alitto/pond/v2`, `failsafe-go` |
+| Concurrency and resilience | `leonardomso/tick` (`tick`, `tick/pool`, `tick/guard`) |
 | Worker plane | `google.golang.org/grpc`, `protobuf` |
 | Analytics (optional) | `ClickHouse/clickhouse-go/v2` |
 | Monitoring | OpenTelemetry, Prometheus, Pyroscope, Sentry |
