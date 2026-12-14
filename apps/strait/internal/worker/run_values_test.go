@@ -201,7 +201,9 @@ func TestLargeResultsThatArriveInline(t *testing.T) {
 
 				fields := requireStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted).fields
 				if !tc.stored {
-					assert.Equal(t, json.RawMessage(tc.output), fields["result"])
+					result, ok := fields["result"].(json.RawMessage)
+					require.True(t, ok)
+					assert.JSONEq(t, string(tc.output), string(result))
 					assert.NotContains(t, fields, "result_ref")
 					return
 				}
