@@ -7,6 +7,21 @@ import (
 	"io"
 )
 
+// SHA256String returns the SHA-256 digest of s without copying s to a byte
+// slice. The pooled hash state keeps the call free of the digest allocation.
+func SHA256String(s string) [sha256.Size]byte {
+	scratch := takeHMACScratch()
+	h := scratch.hash
+	h.Reset()
+	hmacWriteString(scratch, s)
+	h.Sum(scratch.inner[:0])
+	h.Reset()
+	var sum [sha256.Size]byte
+	copy(sum[:], scratch.inner[:])
+	hmacScratchPool.Put(scratch)
+	return sum
+}
+
 // SHA256Hex returns the lower-case hex SHA-256 digest of data.
 func SHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)

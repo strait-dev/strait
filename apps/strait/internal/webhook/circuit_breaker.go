@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 const (
@@ -444,7 +446,7 @@ func (cb *RedisWebhookCircuitBreaker) tracks(url string) bool {
 }
 
 func hashURL(url string) string {
-	sum := sha256.Sum256([]byte(url))
+	sum := straitcrypto.SHA256String(url)
 	var out [sha256.Size * 2]byte
 	hex.Encode(out[:], sum[:])
 	return string(out[:])

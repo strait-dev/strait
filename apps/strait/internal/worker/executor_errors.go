@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -14,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 )
@@ -157,7 +157,7 @@ func errorHash(errMsg string) string {
 		}
 		runeCount++
 	}
-	h := sha256.Sum256([]byte(errMsg[:end]))
+	h := straitcrypto.SHA256String(errMsg[:end])
 	var out [16]byte
 	hex.Encode(out[:], h[:8])
 	return string(out[:])
