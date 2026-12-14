@@ -88,10 +88,10 @@ func scanTimer(row pgx.CollectableRow) (Timer, error) {
 	return timer, nil
 }
 
-// TakeDueTimers deletes up to limit due timers, the longest overdue first, and
-// returns them. Call it in the transaction that applies their effects: a
-// rollback leaves every row in place.
-func (q *Queries) TakeDueTimers(ctx context.Context, limit int) ([]Timer, error) {
+// TakeDueTimers deletes up to limit due timers of the given kinds, the longest
+// overdue first, and returns them. Call it in the transaction that applies their
+// effects: a rollback leaves every row in place.
+func (q *Queries) TakeDueTimers(ctx context.Context, kinds []TimerKind, limit int) ([]Timer, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TakeDueTimers")
 	defer span.End()
 
@@ -99,12 +99,12 @@ func (q *Queries) TakeDueTimers(ctx context.Context, limit int) ([]Timer, error)
 		DELETE FROM timers
 		WHERE (kind, subject_id) IN (
 			SELECT kind, subject_id FROM timers
-			WHERE fire_at <= now()
+			WHERE fire_at <= now() AND kind = ANY($2::text[])
 			ORDER BY fire_at
 			LIMIT $1
 			FOR UPDATE
 		)
-		RETURNING `+timerColumns, limit)
+		RETURNING `+timerColumns, limit, kinds)
 	if err != nil {
 		return nil, fmt.Errorf("take due timers: %w", err)
 	}
@@ -145,12 +145,48 @@ func (q *Queries) TakeTimers(ctx context.Context, timers []Timer) ([]Timer, erro
 	return taken, nil
 }
 
-// NextTimerDelay returns how long until the next timer is due, zero or less when
-// one is due now. It reports false when there is no timer.
-func (q *Queries) NextTimerDelay(ctx context.Context) (time.Duration, bool, error) {
+// UnhandledTimers are the due timers of one kind that nothing fires.
+type UnhandledTimers struct {
+	Kind  string
+	Count int64
+	// Oldest is how long the longest overdue one waits.
+	Oldest time.Duration
+}
+
+// ListUnhandledTimers returns, by kind, the due timers of every kind but the given ones.
+func (q *Queries) ListUnhandledTimers(ctx context.Context, handled []TimerKind) ([]UnhandledTimers, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListUnhandledTimers")
+	defer span.End()
+
+	rows, err := q.db.Query(ctx, `
+		SELECT kind, count(*), extract(epoch FROM now() - min(fire_at))::float8
+		  FROM timers
+		 WHERE fire_at <= now() AND kind <> ALL($1::text[])
+		 GROUP BY kind
+		 ORDER BY kind`, handled)
+	if err != nil {
+		return nil, fmt.Errorf("list unhandled timers: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UnhandledTimers, error) {
+		var timers UnhandledTimers
+		var oldest float64
+		err := row.Scan(&timers.Kind, &timers.Count, &oldest)
+		timers.Oldest = time.Duration(oldest * float64(time.Second))
+		return timers, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list unhandled timers: %w", err)
+	}
+	return found, nil
+}
+
+// NextTimerDelay returns how long until the next timer of the given kinds is due,
+// zero or less when one is due now. It reports false when there is none.
+func (q *Queries) NextTimerDelay(ctx context.Context, kinds []TimerKind) (time.Duration, bool, error) {
 	var seconds float64
-	err := q.db.QueryRow(ctx,
-		`SELECT extract(epoch FROM fire_at - clock_timestamp())::float8 FROM timers ORDER BY fire_at LIMIT 1`).Scan(&seconds)
+	err := q.db.QueryRow(ctx, `
+		SELECT extract(epoch FROM fire_at - clock_timestamp())::float8
+		  FROM timers WHERE kind = ANY($1::text[]) ORDER BY fire_at LIMIT 1`, kinds).Scan(&seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}

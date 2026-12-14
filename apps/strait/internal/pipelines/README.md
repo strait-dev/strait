@@ -139,7 +139,9 @@ ping). It takes the due rows in batches of 500 (`timerBatchSize`), and the same 
 applies their effects and advances the pipeline runs they settle. It then sleeps until the next due time, at
 most `store.TimerIdleInterval` (1 s), or until the node that committed a timer due sooner wakes it through
 [wake](../wake/README.md). A batch that fails is fired in halves until the timer that fails stands alone. Kinds (`store.TimerKind`): `sleep`, `event_timeout`,
-`approval_timeout`, `run_deadline`, `pipeline_timeout` and `step_advance`.
+`approval_timeout`, `run_deadline`, `pipeline_timeout` and `step_advance`. The leader takes only the kinds it
+knows, so a rollback does not lose the timers of a newer version. A due timer of another kind stays, and once
+a minute the leader logs it as an error and records how many there are in `strait_pipeline_unhandled_timers`.
 
 ### Retries and dead letters
 

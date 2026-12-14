@@ -481,7 +481,7 @@ func approvalTimerDueAt(t *testing.T, stepRunID, at string) bool {
 		WHERE kind = 'approval_timeout'
 		  AND subject_id = (SELECT id FROM pipeline_step_approvals WHERE pipeline_step_run_id = $1)
 		RETURNING subject_id`, stepRunID).Scan(&approvalID))
-	due, err := store.New(tx).TakeDueTimers(ctx, 100)
+	due, err := store.New(tx).TakeDueTimers(ctx, []store.TimerKind{store.TimerApprovalTimeout}, 100)
 	require.NoError(t, err)
 	return slices.ContainsFunc(due, func(timer store.Timer) bool {
 		return timer.Kind == store.TimerApprovalTimeout && timer.SubjectID == approvalID

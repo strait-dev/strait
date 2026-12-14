@@ -24,10 +24,21 @@ const (
 	// timerReportTimeout bounds what a committed batch still has to report when
 	// the process is asked to stop.
 	timerReportTimeout = 30 * time.Second
+	// unhandledTimersInterval is how often the leader looks for due timers of a
+	// kind it does not know.
+	unhandledTimersInterval = time.Minute
 
 	costGateApprovalPrefix = "costgate:"
 	costGateTimeoutActor   = "system:cost-gate-timeout"
 )
+
+// timerKinds are the kinds apply knows. A timer of any other kind stays in the
+// table and is reported: a process of an older version must not drop the timers of
+// a newer one.
+var timerKinds = []store.TimerKind{
+	store.TimerSleep, store.TimerEventTimeout, store.TimerApprovalTimeout,
+	store.TimerRunDeadline, store.TimerPipelineTimeout, store.TimerStepAdvance,
+}
 
 // TimerDriver fires the timers table. One process at a time leads: it fires what
 // is due in batches, then sleeps until the next due time or until a sooner timer
@@ -83,7 +94,7 @@ func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
 	var taken []store.Timer
 	err := d.fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
 		var err error
-		taken, err = q.TakeDueTimers(ctx, d.batch)
+		taken, err = q.TakeDueTimers(ctx, timerKinds, d.batch)
 		return taken, err
 	})
 	if err == nil {
@@ -133,6 +144,7 @@ func (d *TimerDriver) fireNamed(ctx context.Context, timers []store.Timer) error
 //
 //nolint:cyclop,gocognit,gocyclo // The timer leader loop holds the session lock; it stays whole.
 func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
+	var looked time.Time
 	for ctx.Err() == nil {
 		// A leader that fires without pause sends nothing on its own session.
 		if err := session.Keepalive(ctx); err != nil {
@@ -140,6 +152,12 @@ func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 				d.logger.Warn("timer session lost", "error", err)
 			}
 			return
+		}
+		if time.Since(looked) >= unhandledTimersInterval {
+			looked = time.Now()
+			if err := d.ReportUnhandled(ctx); err != nil && ctx.Err() == nil {
+				d.logger.Warn("looking for unhandled timers failed", "error", err)
+			}
 		}
 		taken, err := d.FireDue(ctx)
 		if err != nil && ctx.Err() == nil {
@@ -150,7 +168,7 @@ func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 		}
 		wait := store.TimerIdleInterval
 		if err == nil {
-			delay, ok, nextErr := d.queries.NextTimerDelay(ctx)
+			delay, ok, nextErr := d.queries.NextTimerDelay(ctx, timerKinds)
 			switch {
 			case nextErr != nil:
 				d.logger.Warn("reading the next timer failed", "error", nextErr)
@@ -167,6 +185,23 @@ func (d *TimerDriver) lead(ctx context.Context, session *store.TimerSession) {
 			return
 		}
 	}
+}
+
+// ReportUnhandled logs and counts the due timers of a kind this process does not
+// know. They stay in the table until a process that knows them leads.
+func (d *TimerDriver) ReportUnhandled(ctx context.Context) error {
+	found, err := d.queries.ListUnhandledTimers(ctx, timerKinds)
+	if err != nil {
+		return err
+	}
+	var total int64
+	for _, timers := range found {
+		total += timers.Count
+		d.logger.Error("due timers have a kind this process does not know and stay", "kind", timers.Kind,
+			"timers", timers.Count, "oldest_overdue", timers.Oldest)
+	}
+	pipelineMetrics.unhandledTimers.Record(ctx, total)
+	return nil
 }
 
 // fire takes timers and applies them in one transaction, then reports them.

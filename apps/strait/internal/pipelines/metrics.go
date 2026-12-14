@@ -22,6 +22,7 @@ type pipelineRuntimeMetrics struct {
 	timerLag         metric.Float64Histogram
 	timerBatch       metric.Int64Histogram
 	timersFired      metric.Int64Counter
+	unhandledTimers  metric.Int64Gauge
 	deadLetters      metric.Int64Counter
 }
 
@@ -71,6 +72,11 @@ func newPipelineMetrics() pipelineRuntimeMetrics {
 		metric.WithDescription("Timers fired by kind and outcome"),
 		metric.WithUnit("1"),
 	)
+	unhandledTimers, _ := meter.Int64Gauge(
+		"strait_pipeline_unhandled_timers",
+		metric.WithDescription("Due timers of a kind the timer leader does not know, which stay until it does"),
+		metric.WithUnit("1"),
+	)
 	deadLetters, _ := meter.Int64Counter(
 		"strait_pipeline_dead_letters_total",
 		metric.WithDescription("Pipeline events that used up their retries, by kind"),
@@ -81,6 +87,7 @@ func newPipelineMetrics() pipelineRuntimeMetrics {
 		timerLag:         timerLag,
 		timerBatch:       timerBatch,
 		timersFired:      timersFired,
+		unhandledTimers:  unhandledTimers,
 		stepDuration:     stepDuration,
 		stepTransitions:  stepTransitions,
 		compensationRuns: compensationRuns,
