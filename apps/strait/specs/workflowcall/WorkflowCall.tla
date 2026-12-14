@@ -277,9 +277,7 @@ JournalEndsWithRun == [][(run \in Final) => (journal' = journal)]_vars
 
 \* A pause of a run whose claim is open is a request: runs.state stays running until the call ends.
 Row(s, o) == IF s = "paused" /\ o THEN "running" ELSE s
-\* The moves the design adds to runMoves of internal/domain/run_state.go. Delete this when the code has them.
-NewMove(s, t) == (s \in {"queued", "waiting"} /\ t = "paused") \/ (s = "paused" /\ t = "waiting")
-RunMovesLegal == [][RunStep(Row(run, open), Row(run', open')) \/ NewMove(Row(run, open), Row(run', open'))]_vars
+RunMovesLegal == [][CodeFirstStep(Row(run, open), Row(run', open'))]_vars
 
 Ends == <>(run \in Final)
 CleanupRuns == (run = "canceled") ~> (cleanup = "started")

@@ -10,12 +10,15 @@ Job runs use `RunStateName` and `FailureReason`; the
 [run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Pipeline
 versions use the `ver_` ids of `NewVersionID`; job versions use UUIDs. Of the public ids only webhook
 event ids (`EncodeID`) have a caller, and of the limits only `PlaceValue`, which the store uses for large
-values. Step and action states, run kind and risk tier have none yet.
+values. Step and action states, risk tier, the moves of a kind and the undo state have none yet: pipeline
+runs become rows of `runs` next.
 
 | Concern | Names |
 |---|---|
 | Public ids | `IDPrefix`, `EncodeID`, `ParseID`, `DecodeID`, `NewID`, `IDGenerator`, `IDTime`, `RetentionCutoffID` |
 | Run states | `RunStateName`, `TransitionRun`, `CheckRunMove`, `NextRunStates`, `RunClaimHeld` and the state predicates |
+| Run states by kind | `CheckRunMoveOf`, `TransitionRunOf`, `NextRunStatesOf`, `RunStatesOf`, `RunIndexState`. `CheckRunMove`, `TransitionRun` and `NextRunStates` are those of a job |
+| The undo of a pipeline run | `UndoState`, `CheckUndoMove`, `CheckRunUndo`, `UndoState.IsOpen`; `PipelineStatusOf`, `PipelineRunStatus.RunState` and `PipelineRunStatus.RunFilter` map state and undo to the words the API shows |
 | Failure reasons | `FailureReason`, `CheckRunFailureReason`, `CheckStepFailureReason`, `NeverRetry` |
 | Retries (used by `api`, `worker` and `scheduler`) | `RetryPolicy`, `RetryPolicy.Next`, `FailedAttempt`, `RetryDecision`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules`. `Next` reads no clock and draws no random number: the caller passes both, and a step can use it as a run does. |
 | Declared errors (used by `dispatch`, `workers`, `worker` and `store`) | `DeclaredError`, `NewDeclaredError`, `ParseDeclaredError`, `ErrInvalidDeclaredError`. The constructors refuse what Postgres would not store. |
@@ -73,6 +76,9 @@ None. It owns no table. Types with `Scan` and `Value` are written and read by `i
 - `RetentionCutoffID` rounds down to the millisecond, so `id < cutoff` never removes a row that
   is newer than the instant given.
 - `waiting` to `queued` exists so a snoozed run passes the concurrency limiter again.
+- A final state is final for every kind. The undo of a pipeline run moves beside it, so a run whose undo
+  `IsOpen` is still needed although its state is final.
+- `RunIndexState` is a copy of the expression of `runs.index_state`; a store test compares them.
 - `CanaryBucket` must keep returning the same number for a key: a change moves the keys of a
   running canary to the other version.
 - A run is `waiting` while a live action is held. A held draft action does not hold its run,
@@ -96,6 +102,6 @@ the code. `error_tags_test.go` parses the whole module to keep error tags unique
 ## Changing it
 
 A new run state or move changes `run_state.go`, `testdata/run_state_moves.md` and the state
-list in `run_state_test.go`. A new public id needs a prefix in `ids.go`. A new tagged error
+list in `run_state_test.go`. A move of one kind changes `run_kind_state.go`. Both change `specs/common/RunFSM.tla`. A new public id needs a prefix in `ids.go`. A new tagged error
 goes in `taggedErrors` so `DecodeError` can read it. New words go in the
 [glossary](../../../../GLOSSARY.md).

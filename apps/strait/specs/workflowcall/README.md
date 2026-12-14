@@ -17,7 +17,7 @@ The model came before the code (P5-18). Ticket P5-20 fills in the Go names of th
    (`CompleteIsWhole`).
 7. The cleanup run follows an end (`CleanupOnlyAtEnd`, `CleanupRuns`) and never runs beside a call that holds its lease
    (`CleanupAlone`, `NoStepInCleanup`).
-8. `runs.state` takes only moves of [RunFSM](../common/README.md) and the three the design adds (`RunMovesLegal`).
+8. `runs.state` takes only the moves a code-first run has in [RunFSM](../common/README.md) (`RunMovesLegal`).
 
 ## Rules the code must follow
 
@@ -31,8 +31,8 @@ The model came before the code (P5-18). Ticket P5-20 fills in the Go names of th
 5. **Count only empty calls.** A lease that runs out adds one to the run's empty calls when its claim saved nothing new, and
    sets them to 0 when it did. At the limit the run is `dead_letter`.
 6. **Hold the cleanup run** until the claim is over. See [workflowcleanup](../workflowcleanup/README.md).
-7. **Three new moves** in `runMoves`: `queued` to `paused`, `waiting` to `paused`, and `paused` to `waiting`. The code
-   has none of them today, and design.md needs all three.
+7. **Three moves a job does not have:** `queued` to `paused`, `waiting` to `paused`, and `paused` to `waiting`. They are in the table of
+   code-first kinds (`CheckRunMoveOf`, `internal/domain/run_kind_state.go`). The statements that make them come with P5-25.
 
 ## What each action stands for
 

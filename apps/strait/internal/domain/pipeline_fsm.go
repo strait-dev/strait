@@ -2,6 +2,8 @@ package domain
 
 import "slices"
 
+const pipelineRunStatusSubject = "pipeline_run_status"
+
 // validPipelineTransitions maps each pipeline run status to the statuses it may move to. A final
 // run never moves: a retry or a replay is a new run linked to it, and its undo is UndoState.
 var validPipelineTransitions = map[PipelineRunStatus][]PipelineRunStatus{
@@ -16,7 +18,7 @@ var validPipelineTransitions = map[PipelineRunStatus][]PipelineRunStatus{
 func ValidatePipelineTransition(from, to PipelineRunStatus) error {
 	allowed, known := validPipelineTransitions[from]
 	if !known {
-		return &UnknownValueError{Subject: "pipeline_run_status"}
+		return &UnknownValueError{Subject: pipelineRunStatusSubject}
 	}
 	if slices.Contains(allowed, to) {
 		return nil

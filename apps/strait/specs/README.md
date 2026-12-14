@@ -16,7 +16,7 @@ which function or statement each action stands for.
 | [sharedconsumer](sharedconsumer/README.md) | processes receiving under one consumer name while another moves its cursor |
 | [parkorder](parkorder/README.md) | park locks taken by transactions that free slots of several jobs, one statement at a time |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
-| [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch, single moves, the end of an awaited child and the spawn counter |
+| [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch, single moves, the end of an awaited child and the spawn counter, and the same with pipeline runs in `runs` |
 | [deadletter-trim](deadletter-trim/README.md) | the dead-letter cap trimmed in the transaction of the move, with concurrent movers and kills |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [child-counter](child-counter/README.md) | the counter of a parent's open child waits: concurrent ends, event waits, lock order, crashes |
@@ -75,7 +75,7 @@ which function or statement each action stands for.
 | [tickerleader](tickerleader/README.md) | the queue ticker on the one engine that leads: a gap between two leaders hides no committed event from a claim, and two leaders never rotate the event tables twice in a period |
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
 | [job-chain](job-chain/README.md) | a run that chains to another job or pipeline: the pending-chain row written with the ending move, a crash before the start, the relay, a start that stalls past its grace, and one start per source run |
-| [pipelinerun](pipelinerun/README.md) | a pipeline run and its step runs against the tables of `internal/domain`: pause, failure policies, timeouts and the stalled-run pass |
+| [pipelinerun](pipelinerun/README.md) | a pipeline run as a row of `runs`, with its step runs and its undo, against the tables of `internal/domain`: pause, failure policies, timeouts, retry, retention and the stalled-run pass |
 | [workflowcall](workflowcall/README.md) | the calls of a code-first workflow run: saved steps, the claim check, pause, cancel, crash loops and the cleanup run; design of P5, before the code |
 | [workflowselect](workflowselect/README.md) | the winner of `step.select` and `step.race`, and the keys of the steps in their branches; design of P5, before the code |
 | [workflowwait](workflowwait/README.md) | the waits of a workflow run: sleeps, events, child runs, several at once and a select, against early events, timers of an old leader and crashes; design of P5, before the code |
@@ -117,7 +117,7 @@ Every model that moves a run takes its move table from [common/RunFSM.tla](commo
 checks each step of its run state with `RunMovesLegal`. Two Go tests keep the table and the models
 honest:
 
-- `go test ./internal/domain/ -run TestSpecs` derives the table from `internal/domain/run_state.go`
+- `go test ./internal/domain/ -run TestSpecs` derives the table of each run kind from `internal/domain`
   and fails when `RunFSM.tla` differs, when a spec writes a move table of its own, and when a spec
   that names a run state does not check its steps against the table.
 - `go test ./internal/docscheck/ -run TestSpecREADMEs` fails when a Go file or Go name in a spec's

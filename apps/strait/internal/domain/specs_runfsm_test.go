@@ -24,7 +24,7 @@ const runFSMModule = "common/RunFSM.tla"
 // RunFSM is handled by the run-state checks of TestSpecsUseOneRunFSM; the others are checked by
 // the pipeline loop of the same test.
 var sharedModules = map[string]struct{ step, property string }{
-	"RunFSM":        {"RunStep(", "RunMovesLegal"},
+	"RunFSM":        {"", "RunMovesLegal"},
 	"PipelineFSM":   {"WfStep(", "WfMovesLegal"},
 	"StepRunFSM":    {"SRStep(", "StepMovesLegal"},
 	"StepFSM":       {"JournalStep(", "JournalMovesLegal"},
@@ -41,8 +41,10 @@ var specsWithOwnRunStates = map[string]string{
 	"auditgroup":   "an audit event waiting in the worker plane group commit queue, not runs.state",
 	"db-admission": "an HTTP request waiting in the API admission line, not runs.state",
 	"drain":        "an executor's local view of a ready event, not runs.state",
-	"pipelinerun":  "pipeline run and step run states of the pipeline engine, not runs.state",
 }
+
+// runSteps are the step checks of RunFSM: one for each move table, and the lifted one.
+var runSteps = []string{"RunStep(", "CodeFirstStep(", "PipelineStep(", "LiftedStep("}
 
 var (
 	tlaMovePair = regexp.MustCompile(`<<\s*"([a-z_]+)"\s*,\s*"([a-z_]+)"\s*>>`)
@@ -128,6 +130,59 @@ func TestSpecsRunFSMMatchesDomain(t *testing.T) {
 		assert.Len(t, FinalRunStates(), 6)
 		assert.Len(t, RunStates(), 11)
 	})
+
+	t.Run("RUNFSM-004 each kind has the moves the module gives it", func(t *testing.T) {
+		t.Parallel()
+		job := tlaPairs(t, src, "RunMoves")
+		codeFirst := tlaPairs(t, src, "CodeFirstOnlyMoves")
+		for move := range codeFirst {
+			assert.False(t, job[move], "CodeFirstOnlyMoves repeats the job move %s -> %s", move[0], move[1])
+		}
+		for move := range job {
+			codeFirst[move] = true
+		}
+		tables := map[RunKind]map[[2]string]bool{
+			RunKindJob:      job,
+			RunKindExternal: job,
+			RunKindWorkflow: codeFirst,
+			RunKindAgent:    codeFirst,
+			RunKindPipeline: tlaPairs(t, src, "PipelineMoves"),
+		}
+		require.Len(t, tables, len(RunKinds()))
+		for kind, model := range tables {
+			code := map[[2]string]bool{}
+			for _, from := range RunStates() {
+				for _, to := range NextRunStatesOf(kind, from) {
+					code[[2]string{string(from), string(to)}] = true
+				}
+			}
+			comparePairs(t, "RunFSM.tla for "+string(kind), model, code)
+		}
+		assert.Equal(t, sortedStrings(RunStatesOf(RunKindPipeline)), tlaSet(t, src, "PipelineStates"))
+	})
+
+	t.Run("RUNFSM-005 the undo of the module is the undo of the code", func(t *testing.T) {
+		t.Parallel()
+		// The module writes none for the NULL the code holds as the empty string.
+		word := func(s UndoState) string {
+			if s == UndoStateNone {
+				return "none"
+			}
+			return string(s)
+		}
+		all := append(UndoStates(), UndoStateNone)
+		words := make([]string, 0, len(all))
+		code := map[[2]string]bool{}
+		for _, from := range all {
+			words = append(words, word(from))
+			for _, to := range undoMoves[from] {
+				code[[2]string{word(from), word(to)}] = true
+			}
+		}
+		assert.Equal(t, sortedStrings(words), tlaSet(t, src, "UndoStates"))
+		comparePairs(t, "RunFSM.tla", tlaPairs(t, src, "UndoMoves"), code)
+		assert.Equal(t, sortedStrings(undoneRunStates), tlaSet(t, src, "UndoneStates"))
+	})
 }
 
 // TestSpecsUseOneRunFSM keeps a spec from carrying a move table of its own, and makes
@@ -178,7 +233,7 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 			for _, m := range tlaMovePair.FindAllStringSubmatch(src, -1) {
 				from, to := RunStateName(m[1]), RunStateName(m[2])
 				assert.False(t, from.Valid() && to.Valid(),
-					"%s writes the move %s -> %s itself; EXTEND RunFSM and use RunStep or LiftedStep", dir, from, to)
+					"%s writes the move %s -> %s itself; EXTEND RunFSM and use one of its step checks", dir, from, to)
 			}
 
 			extended := map[string]bool{}
@@ -216,7 +271,7 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 				return
 			}
 
-			assert.True(t, strings.Contains(src, "RunStep(") || strings.Contains(src, "LiftedStep("),
+			assert.True(t, slices.ContainsFunc(runSteps, func(step string) bool { return strings.Contains(src, step) }),
 				"%s extends RunFSM and checks no step against it", dir)
 			assert.Regexp(t, `(?m)^RunMovesLegal\s*==`, src, "%s must define RunMovesLegal", dir)
 

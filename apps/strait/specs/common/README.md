@@ -1,12 +1,19 @@
 # Shared state machines
 
-`RunFSM.tla` holds the move table of a run once, for every model that moves a run.
+`RunFSM.tla` holds the move tables of a run once, for every model that moves a run.
 
 ```tla
 RunMoves == { <<"scheduled", "queued">>, ... }   \* the 22 moves of runMoves
 RunStep(s, t)         \* s stays, or <<s, t>> is a move
 LiftedStep(A, B)      \* some move leads from a state of A to a state of B
+CodeFirstStep(s, t)   \* RunStep, or a move of CodeFirstOnlyMoves
+PipelineStep(s, t)    \* s stays, or <<s, t>> is one of the 10 PipelineMoves
+UndoStep(s, t)        \* the same for runs.undo_state, with "none" for NULL
 ```
+
+`RunMoves` is the table of a job. A workflow or agent run is checked with `CodeFirstStep` and a
+pipeline run with `PipelineStep`. A model of a workflow run that takes job moves only may keep
+`RunStep`, which allows less.
 
 A spec that moves a run EXTENDS `RunFSM` through a symlink in its own directory
 (`ln -s ../common/RunFSM.tla RunFSM.tla`), defines `RunMovesLegal` over its run-state variable,
@@ -19,6 +26,7 @@ uses `LiftedStep`. The narrower the set, the closer the check.
 | Check | Where | Fails when |
 |---|---|---|
 | `TestSpecsRunFSMMatchesDomain` | `internal/domain/specs_runfsm_test.go` | `RunMoves` or `RunStates` differs from `runMoves` and `runStates` in `internal/domain/run_state.go`, in either direction |
+| `TestSpecsRunFSMMatchesDomain`, `RUNFSM-004` and `RUNFSM-005` | the same file | the tables of code-first and pipeline runs, `PipelineStates`, `UndoMoves` or `UndoneStates` differ from `run_kind_state.go` or `undo_state.go` |
 | `TestSpecsUseOneRunFSM` | the same file | a spec writes a move between two run states itself, names a run state without extending `RunFSM`, extends it without `RunMovesLegal` or without checking it in its main configuration, or links a module that is not a shared module of `common/` |
 | `TestSpecREADMEsNameExistingCode` | `internal/docscheck/specs_test.go` | a Go file or Go name in the second column of a spec's "What each action stands for" table no longer exists under `internal/` or `cmd/` |
 
@@ -32,8 +40,9 @@ those words has to be added to the check by hand.
 ## Changing the table
 
 Change `runMoves` in `internal/domain/run_state.go`, `testdata/run_state_moves.md` and
-`RunFSM.tla` together. `go test ./internal/domain/` names the move that differs, then `make specs`
-shows which models the new move opens.
+`RunFSM.tla` together. The moves of the other kinds are in `internal/domain/run_kind_state.go` and
+those of the undo in `undo_state.go`. `go test ./internal/domain/` names the move that differs, then
+`make specs` shows which models the new move opens.
 
 Not covered: the job-run states of a pipeline step and the move tables of anything that is not a
 run, a pipeline run, a step run or a journal step.
@@ -50,8 +59,12 @@ A spec links the module it uses, defines `WfMovesLegal`, `StepMovesLegal` or `Jo
 over its variable, and lists it under `PROPERTIES` in its main configuration.
 `TestSpecsPipelineFSMsMatchDomain` derives each table from the Go code (and checks the switch of
 `ValidatePipelineTransition` and `ValidateStepTransition` against it), and `TestSpecsUseOneRunFSM`
-fails a spec that links one of these modules without checking its steps. [pipelinerun](../pipelinerun/README.md) is the
-model that uses them.
+fails a spec that links one of these modules without checking its steps.
+
+`PipelineFSM.tla` holds the statuses of `pipeline_runs.status`, which the API shows. No model extends
+it: [pipelinerun](../pipelinerun/README.md) describes a pipeline run by `runs.state` and
+`runs.undo_state`, and `TestPipelineStatusWords` (`internal/domain/run_kind_state_test.go`) checks that
+both have the same names and the same moves.
 
 ## The failure-reason rule
 

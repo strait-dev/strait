@@ -31,6 +31,13 @@ this file covers who makes each move.
 | `waiting` | `running`, `queued`, `timed_out`, `canceled` |
 | `paused` | `queued`, `canceled`, `timed_out` |
 
+This is the table of a job run. `domain.NextRunStatesOf` gives the table of each kind:
+
+- A workflow or agent run also moves from `queued` and `waiting` to `paused`, and from `paused` to
+  `waiting`, because an operator can pause it while it waits for something.
+- A pipeline run starts `running` and is never queued: it has only `running`, `paused`, `completed`,
+  `failed`, `timed_out` and `canceled`, and moves between `running` and `paused`.
+
 A final state has no move. A finished run is never written again, so its record stays as it was.
 
 ## Replay

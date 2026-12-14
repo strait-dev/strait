@@ -17,6 +17,8 @@ The code is `internal/pipelines/undo.go` and `internal/store/pipeline_undo.go`. 
 4. A cancel during the undo does not lose it (`CancelKeepsUndo`).
 5. The undo never takes back the work of a retry (`RetryKeepsItsWork`).
 6. Every run that failed or was canceled has its undo, to the end (`UndoEnds`).
+7. The pipeline run takes only moves of its kind (`RunMovesLegal`), and its `undo_state`, made from the undo run by
+   `UndoColumn`, only moves of `UndoMoves`, beside a final state (`UndoMovesLegal`).
 
 ## Rules the code must follow
 

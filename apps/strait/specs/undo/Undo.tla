@@ -139,7 +139,15 @@ EachOnce == "Twice" \notin bad
 CancelKeepsUndo == undo # "canceled"
 \* The undo of the old run never takes back the work of its retry.
 RetryKeepsItsWork == "NewWork" \notin bad
-RunMovesLegal == [][RunStep(run, run') /\ (undo \in {"none", "todo"} \/ RunStep(undo, undo'))]_vars
+RunMovesLegal == [][PipelineStep(run, run') /\ (undo \in {"none", "todo"} \/ RunStep(undo, undo'))]_vars
+\* runs.undo_state of the pipeline run, as its undo run goes on. It stays running while the undo run
+\* waits for the last steps.
+UndoColumn(u) ==
+  CASE u \in {"none", "todo"} -> "none"
+    [] u = "completed" -> "done"
+    [] u \in {"failed", "canceled"} -> "failed"
+    [] OTHER -> "running"
+UndoMovesLegal == [][UndoStep(UndoColumn(undo), UndoColumn(undo')) /\ (UndoColumn(undo') # "none" => run' \in UndoneStates)]_vars
 \* Every run that failed or was canceled has its undo, to the end.
 UndoEnds == (run \in {"failed", "canceled"}) ~> (undo \in Final)
 =============================================================================

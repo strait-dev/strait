@@ -1084,21 +1084,6 @@ const (
 	WfStatusCanceled  PipelineRunStatus = "canceled"
 )
 
-// UndoState is how far the undo of a final pipeline run is. The status of the run does not change
-// with it. The zero value is a run that has no undo.
-type UndoState string
-
-const (
-	UndoNone    UndoState = ""
-	UndoRunning UndoState = "running"
-	UndoDone    UndoState = "done"
-	// UndoFailed is an undo that ended with a step that could not be undone. The other steps were.
-	UndoFailed UndoState = "failed"
-)
-
-// Ended reports whether the undo is over. A run without an undo has none to wait for.
-func (u UndoState) Ended() bool { return u == UndoDone || u == UndoFailed }
-
 // Undoable reports whether a pipeline run that ended with s can be undone. A completed run has
 // nothing to take back, and one that is not over still does its work.
 func (s PipelineRunStatus) Undoable() bool {
