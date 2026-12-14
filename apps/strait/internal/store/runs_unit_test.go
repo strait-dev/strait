@@ -30,8 +30,14 @@ func fillRunScanDest(dest []any, now time.Time, includeOptional bool) {
 	*mustBe[*bool](dest[24]) = true
 	*mustBe[*int](dest[26]) = 4
 	*mustBe[*bool](dest[33]) = true
-	if len(dest) > 38 {
-		*mustBe[*int64](dest[38]) = 42
+	// After the 42 columns of a run, a claim ends with its generation and a read with the database's clock.
+	if len(dest) > 42 {
+		switch last := dest[42].(type) {
+		case *int64:
+			*last = 42
+		case *time.Time:
+			*last = now
+		}
 	}
 
 	if !includeOptional {
