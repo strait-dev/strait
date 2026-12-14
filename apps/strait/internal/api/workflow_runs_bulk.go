@@ -127,6 +127,7 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 
 	results := make([]replayResult, len(req.WorkflowRunIDs))
 	replayed := 0
+	runIDsByProject := make(map[string][]string)
 
 	for _, i := range order {
 		wrID := req.WorkflowRunIDs[i]
@@ -142,13 +143,12 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 		}
 		results[i] = replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: fieldReplayed} //nolint:nilaway // a nil failure means the replay returned a run
 		replayed++
+		if newRun.ProjectID != "" {
+			runIDsByProject[newRun.ProjectID] = append(runIDsByProject[newRun.ProjectID], wrID)
+		}
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunBulkReplayed, "workflow_run", "", map[string]any{
-		fieldCount:          replayed,
-		fieldTotal:          len(req.WorkflowRunIDs),
-		fieldWorkflowRunIDs: req.WorkflowRunIDs,
-	})
+	s.recordBulkReplayAudit(ctx, domain.AuditActionWorkflowRunBulkReplayed, "workflow_run", fieldWorkflowRunIDs, req.WorkflowRunIDs, replayed, runIDsByProject)
 
 	return &BulkReplayWorkflowRunsOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(req.WorkflowRunIDs), fieldReplayed: replayed}}, nil
 }

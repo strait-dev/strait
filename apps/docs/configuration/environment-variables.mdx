@@ -6,10 +6,10 @@ sidebarTitle: "Environment Variables"
 
 This page lists the settings most deployments need. The full runtime has additional tuning flags, but most teams should start here.
 
-For local development, copy `.env.example` to `.env` and keep the default
-Compose URLs. For self-hosted Compose deployments, run
-`./packages/scripts/selfhost-init.sh` to generate `.env.selfhost` with strong
-random secrets.
+For local development, copy `.env.example` to `.env`, generate the blank
+required secrets, and keep the default Compose URLs. For self-hosted Compose
+deployments, run `./packages/scripts/selfhost-init.sh` to generate
+`.env.selfhost` with strong random secrets.
 
 ## Required
 

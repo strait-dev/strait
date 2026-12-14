@@ -50,6 +50,9 @@ services:
     environment:
       STRAIT_ENV: development
       ALLOW_PRIVATE_ENDPOINTS: "true"
+      # Local dev only: the published gRPC port is plaintext on 0.0.0.0.
+      GRPC_BIND_ADDR: 0.0.0.0
+      GRPC_ALLOW_PLAINTEXT: "true"
       LOG_FORMAT: text
       # The application role, as in an install. Migrations keep the owner.
       DATABASE_URL: postgres://strait_app:strait_app@postgres:5432/strait?sslmode=disable

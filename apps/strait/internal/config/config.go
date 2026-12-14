@@ -541,15 +541,20 @@ func validateLoaded(cfg *Config) error {
 	return nil
 }
 
+const internalSecretVar = "INTERNAL_SECRET"
+
 func validateRequiredConfig(cfg *Config) error {
 	if cfg.DatabaseURL == "" {
 		return &domain.ConfigError{Field: databaseURLVar, Message: "is required"}
 	}
 	if cfg.InternalSecret == "" {
-		return &domain.ConfigError{Field: "INTERNAL_SECRET", Message: "is required"}
+		return &domain.ConfigError{Field: internalSecretVar, Message: "is required"}
 	}
 	if len(cfg.InternalSecret) < 16 {
-		return &domain.ConfigError{Field: "INTERNAL_SECRET", Message: "must be at least 16 characters"}
+		return &domain.ConfigError{Field: internalSecretVar, Message: "must be at least 16 characters"}
+	}
+	if !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) && isDevelopmentPlaceholderSecret(cfg.InternalSecret) {
+		return &domain.ConfigError{Field: internalSecretVar, Message: "must not use the development placeholder outside development or test"}
 	}
 	return nil
 }
@@ -558,7 +563,19 @@ func validateAuthConfig(cfg *Config) error {
 	if len(cfg.JWTSigningKey) < 32 {
 		return &domain.ConfigError{Field: "JWT_SIGNING_KEY", Message: "must be at least 32 characters"}
 	}
+	if !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) && isDevelopmentPlaceholderSecret(cfg.JWTSigningKey) {
+		return &domain.ConfigError{Field: "JWT_SIGNING_KEY", Message: "must not use the development placeholder outside development or test"}
+	}
 	return nil
+}
+
+func isDevelopmentPlaceholderSecret(secret string) bool {
+	switch secret {
+	case "local-dev-internal-secret-change-me", "local-dev-jwt-signing-key-change-me-32chars":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateRedisConfig(cfg *Config) error {

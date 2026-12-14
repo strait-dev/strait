@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -526,10 +527,18 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 
 	runs := make([]domain.JobRun, 0, len(runIDs))
 	skipped := make([]string, 0)
+	runIDsByProject := make(map[string][]string)
 	var firstErr error
 	for i, failure := range failures {
 		if failure == nil {
 			runs = append(runs, *replays[i])
+			projectID := replays[i].ProjectID
+			if projectID == "" {
+				projectID = req.ProjectID
+			}
+			if projectID != "" {
+				runIDsByProject[projectID] = append(runIDsByProject[projectID], runIDs[i])
+			}
 			continue
 		}
 		skipped = append(skipped, sent[i])
@@ -547,11 +556,21 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		}
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayedDeadletter, "run", "", map[string]any{
-		fieldCount:     len(runs),
-		fieldProjectID: projectIDFromContext(ctx),
-		fieldRunIDs:    named,
-	})
+	for _, projectID := range slices.Sorted(maps.Keys(runIDsByProject)) {
+		projectRunIDs := runIDsByProject[projectID]
+		s.emitAuditEvent(auditContextWithProject(ctx, projectID), domain.AuditActionRunBulkReplayedDeadletter, "run", "", map[string]any{
+			fieldCount:     len(projectRunIDs),
+			fieldProjectID: projectID,
+			fieldRunIDs:    projectRunIDs,
+		})
+	}
+	if len(runIDsByProject) == 0 {
+		s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayedDeadletter, "run", "", map[string]any{
+			fieldCount:     len(runs),
+			fieldProjectID: projectIDFromContext(ctx),
+			fieldRunIDs:    named,
+		})
+	}
 
 	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{fieldReplayed: runs, fieldCount: len(runs), wordSkipped: skipped}}, nil
 }
@@ -867,6 +886,7 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 
 	results := make([]replayResult, 0, len(req.RunIDs))
 	replayed := 0
+	runIDsByProject := make(map[string][]string)
 
 	for i, runID := range runIDs {
 		sent := req.RunIDs[i]
@@ -880,6 +900,9 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 		case failure == nil:
 			results = append(results, replayResult{OriginalRunID: sent, NewRunID: replayRun.ID, Status: fieldReplayed}) //nolint:nilaway // a nil failure means bulkReplayRun returned a run
 			replayed++
+			if replayRun.ProjectID != "" {
+				runIDsByProject[replayRun.ProjectID] = append(runIDsByProject[replayRun.ProjectID], runID)
+			}
 		case errors.Is(failure.err, errRunNotReplayable):
 			results = append(results, replayResult{OriginalRunID: sent, Status: wordSkipped, Error: failure.message})
 		case errors.Is(failure.err, errReplayJobMissing), errors.Is(failure.err, errReplayJobDisabled):
@@ -889,13 +912,35 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 		}
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayed, "run", "", map[string]any{
-		fieldCount:  replayed,
-		fieldTotal:  len(req.RunIDs),
-		fieldRunIDs: runIDs,
-	})
+	s.recordBulkReplayAudit(ctx, domain.AuditActionRunBulkReplayed, "run", fieldRunIDs, runIDs, replayed, runIDsByProject)
 
 	return &BulkReplayRunsOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(req.RunIDs), fieldReplayed: replayed}}, nil
+}
+
+// recordBulkReplayAudit emits one bulk replay event for every project whose
+// runs changed, with the fallback for a caller whose request changed none.
+func (s *Server) recordBulkReplayAudit(
+	ctx context.Context,
+	action, resourceType, idsField string,
+	requestedIDs []string,
+	replayed int,
+	idsByProject map[string][]string,
+) {
+	for _, projectID := range slices.Sorted(maps.Keys(idsByProject)) {
+		projectIDs := idsByProject[projectID]
+		s.emitAuditEvent(auditContextWithProject(ctx, projectID), action, resourceType, "", map[string]any{
+			fieldCount: len(projectIDs),
+			fieldTotal: len(projectIDs),
+			idsField:   projectIDs,
+		})
+	}
+	if len(idsByProject) == 0 && projectIDFromContext(ctx) != "" {
+		s.emitAuditEvent(ctx, action, resourceType, "", map[string]any{
+			fieldCount: replayed,
+			fieldTotal: len(requestedIDs),
+			idsField:   requestedIDs,
+		})
+	}
 }
 
 // bulkReplayRun creates the replay of one run of a bulk replay.

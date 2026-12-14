@@ -52,6 +52,20 @@ func TestComposeRuntimeContract(t *testing.T) {
 	}
 }
 
+func TestComposeGRPCDefaultsRefusePublicPlaintext(t *testing.T) {
+	t.Parallel()
+
+	base := readComposeServices(t, "../../../../docker-compose.base.yml")
+	for _, name := range []string{"strait", "strait-api", "strait-engine", "strait-gateway"} {
+		service := base[name]
+		assert.Equal(t, "127.0.0.1", resolveCompose(t, service.Environment["GRPC_BIND_ADDR"], nil), name)
+		assert.Equal(t, "false", resolveCompose(t, service.Environment["GRPC_ALLOW_PLAINTEXT"], nil), name)
+	}
+	dev := readComposeServices(t, "../../docker-compose.yml")
+	assert.Equal(t, "0.0.0.0", resolveCompose(t, dev["strait"].Environment["GRPC_BIND_ADDR"], nil))
+	assert.Equal(t, "true", resolveCompose(t, dev["strait"].Environment["GRPC_ALLOW_PLAINTEXT"], nil))
+}
+
 type composeService struct {
 	Image      string `yaml:"image"`
 	PullPolicy string `yaml:"pull_policy"`
