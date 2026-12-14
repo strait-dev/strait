@@ -27,7 +27,7 @@ import (
 type loadResult struct {
 	requests, succeeded int
 	p50, p99, max       time.Duration
-	// settled is the slowest request once the slowest one of each caller is left out.
+	// settled is the slowest request once one for each caller and one more are left out.
 	settled time.Duration
 }
 
@@ -64,7 +64,7 @@ func driveLoad(t *testing.T, handler http.Handler, request func() *http.Request,
 	return loadResult{
 		requests: n, succeeded: succeeded,
 		p50: latencies[n/2], p99: latencies[n*99/100], max: latencies[n-1],
-		settled: latencies[max(n-1-workers, 0)],
+		settled: latencies[max(n-2-workers, 0)],
 	}
 }
 
@@ -129,8 +129,9 @@ func TestREST171_RequestsAreServedWhileRedisIsBlackholed(t *testing.T) {
 	}
 	require.Equal(t, healthy.requests, healthy.succeeded)
 	assert.Equal(t, blackholed.requests, blackholed.succeeded, "REST-171: a Redis outage refused requests")
-	// Not p99: on a busy machine the first request of each caller is more than one in a hundred.
-	assert.Less(t, blackholed.settled, time.Second, "REST-171: requests waited for Redis more than once for each caller")
+	// The first request of each caller waits, and then one probe of the breaker. That is a count and
+	// not a p99, because on a busy machine they are more than one request in a hundred.
+	assert.Less(t, blackholed.settled, time.Second, "REST-171: more requests waited for Redis than the first of each caller and one probe")
 }
 
 // TestEVT267_ABlackholedNodeInvalidatesAfterRecovery runs the cache bus of one
