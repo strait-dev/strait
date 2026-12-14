@@ -14,7 +14,7 @@ import (
 func TestREST188_AStoppedSamplerLeavesNoGoroutine(t *testing.T) {
 	before := goleak.IgnoreCurrent()
 	sampler := NewSampler(NewRegistry(), SamplerConfig{Interval: time.Millisecond})
-	sampler.Start()
+	sampler.Start(t.Context())
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	sampler.Verdict(ctx)

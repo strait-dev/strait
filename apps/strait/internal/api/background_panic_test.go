@@ -11,12 +11,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/goleak"
 
+	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
+	"strait/internal/testutil/tasks"
 )
 
 // panicOncePool panics on the read of its counters that panicOn names, and
@@ -52,7 +57,7 @@ func TestDUR397_APoolSamplerPanic(t *testing.T) {
 	if read := os.Getenv(samplerChild); read != "" {
 		pool := &panicOncePool{panicOn: int64(len(read))}
 		sampler := newPoolBackpressureSampler(pool, time.Millisecond, time.Millisecond)
-		sampler.Start()
+		sampler.Start(t.Context())
 		require.Eventually(t, func() bool { return pool.reads.Load() > pool.panicOn+1 && sampler.Shedding() },
 			5*time.Second, time.Millisecond, "the sampler judges the pool again after the read that panicked")
 		sampler.Stop()
@@ -91,9 +96,55 @@ func TestDUR398_AStoppedLoopLeavesNoGoroutine(t *testing.T) {
 	t.Run("DUR-398 the pool sampler", func(t *testing.T) {
 		before := goleak.IgnoreCurrent()
 		sampler := newPoolBackpressureSampler(&panicOncePool{}, time.Millisecond, time.Second)
-		sampler.Start()
+		sampler.Start(t.Context())
 		sampler.Stop()
 		goleak.VerifyNone(t, before)
+	})
+
+	t.Run("DUR-398 the pool sampler, stopped without a start and twice", func(t *testing.T) {
+		sampler := newPoolBackpressureSampler(&panicOncePool{}, time.Millisecond, time.Second)
+		sampler.Stop()
+		sampler.Start(t.Context())
+		sampler.Stop()
+		sampler.Stop()
+	})
+
+	t.Run("DUR-398 the background pool, which runs what is queued and then refuses", func(t *testing.T) {
+		before := goleak.IgnoreCurrent()
+		srv := NewServer(ServerDeps{
+			Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+			Store:  &APIStoreMock{},
+			Queue:  &mockQueue{},
+		})
+		release := make(chan struct{})
+		var ran atomic.Int64
+		const queued = 10 * backgroundWorkers
+		for range queued {
+			srv.runInBackground("test", func() {
+				<-release
+				ran.Add(1)
+			})
+		}
+		assert.LessOrEqual(t, srv.bgPool.Stats().Running, backgroundWorkers)
+		closed, closing := make(chan struct{}), tasks.New(t)
+		closing.Go(func() {
+			srv.Close()
+			close(closed)
+		})
+		select {
+		case <-closed:
+			t.Error("the server closed before its background tasks ended")
+		case <-time.After(50 * time.Millisecond):
+		}
+		close(release)
+		closing.Wait()
+		assert.Equal(t, int64(queued), ran.Load())
+
+		srv.runInBackground("test", func() { ran.Add(1) })
+		srv.Close()
+
+		assert.Equal(t, int64(queued), ran.Load(), "a closed server starts nothing")
+		goleak.VerifyNone(t, before, goleak.IgnoreAnyFunction("github.com/maypok86/otter/v2.periodicCleanUp[...]"))
 	})
 
 	t.Run("DUR-398 the audit writer, which commits what is queued before it ends", func(t *testing.T) {
@@ -113,6 +164,62 @@ func TestDUR398_AStoppedLoopLeavesNoGoroutine(t *testing.T) {
 		assert.Equal(t, int64(3), written.Load())
 		goleak.VerifyNone(t, before)
 	})
+}
+
+// countingCounter counts what it is given and panics on the first Add if told to.
+type countingCounter struct {
+	metric.Int64Counter
+
+	adds   atomic.Int64
+	panics bool
+}
+
+func (c *countingCounter) Add(context.Context, int64, ...metric.AddOption) {
+	if c.adds.Add(1) == 1 && c.panics {
+		panic("counter panicked")
+	}
+}
+
+func TestDUR395_AnAuditBatchThatPanicsEndsNeitherTheWriterNorItsStop(t *testing.T) {
+	t.Parallel()
+	var written atomic.Int64
+	dropped := &countingCounter{}
+	srv := &Server{
+		store: &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(func(context.Context, *domain.AuditEvent) error {
+			written.Add(1)
+			return nil
+		})},
+		metrics:          &telemetry.Metrics{AuditEventsEmitted: &countingCounter{panics: true}, AuditEventsDropped: dropped},
+		auditAsyncLinger: 50 * time.Millisecond,
+	}
+	srv.startAuditAsyncDrain()
+	send := func(n int) {
+		for range n {
+			srv.auditAsyncCh <- &domain.AuditEvent{ID: "ev", ProjectID: "proj-1", Action: "job.created"}
+		}
+	}
+	// Two events make a batch, whose count of written events panics.
+	send(2)
+	require.Eventually(t, func() bool { return dropped.adds.Load() == 1 }, 5*time.Second, time.Millisecond)
+	send(1)
+
+	srv.stopAuditAsyncDrain()
+	srv.stopAuditAsyncDrain()
+
+	assert.Equal(t, int64(3), written.Load(), "the writer goes on after the batch that panicked")
+}
+
+func TestOBS109_TheServerReportsItsTasksToTheHook(t *testing.T) {
+	t.Parallel()
+	var panicked atomic.Pointer[tick.PanicError]
+	srv := &Server{taskHook: &tick.Hook{Panicked: func(_ context.Context, err *tick.PanicError) { panicked.Store(err) }}}
+	scope := tick.Open(srv.taskContext(), 1)
+	scope.Go("broken", func(context.Context) (tick.None, error) { panic("boom") })
+
+	require.Error(t, scope.Close(t.Context()))
+
+	require.NotNil(t, panicked.Load())
+	assert.Equal(t, "broken", panicked.Load().Task)
 }
 
 // panicOnceActorSyncer panics on its first write.

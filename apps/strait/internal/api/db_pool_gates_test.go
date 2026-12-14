@@ -77,7 +77,7 @@ func TestDBBackpressureRefusesOnlyTheFullPool(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			metrics, reader := newDBBackpressureMetricsHarness(t)
-			srv := &Server{metrics: metrics, dbGates: newPoolGates(ServerDeps{
+			srv := &Server{metrics: metrics, dbGates: newPoolGates(t.Context(), ServerDeps{
 				Config:      &config.Config{DBBackpressureMaxWait: 20 * time.Millisecond},
 				PoolStatter: tc.api, TriggerPoolStatter: tc.trigger, AnalyticsPoolStatter: tc.analytics,
 			})}
@@ -157,7 +157,7 @@ func analyticsLoad(t *testing.T, mode string, conns int32, path string, requests
 	}
 	plan := store.PlanPools(cfg)
 	apiPool, pool := newMockPoolStatter(0, 1), newMockPoolStatter(0, plan.Size(store.PoolAnalytics))
-	srv := &Server{dbGates: newPoolGates(ServerDeps{Config: cfg, PoolStatter: apiPool, AnalyticsPoolStatter: pool})}
+	srv := &Server{dbGates: newPoolGates(t.Context(), ServerDeps{Config: cfg, PoolStatter: apiPool, AnalyticsPoolStatter: pool})}
 	defer srv.dbGates.stop()
 	handler := srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		stats := apiPool

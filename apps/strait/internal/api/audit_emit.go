@@ -11,12 +11,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/domain"
 	"strait/internal/record"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 // Alerting rules for this subsystem live in strait-dev/infra RUNBOOK.md
@@ -129,8 +131,13 @@ func (s *Server) startAuditAsyncDrain() {
 	s.auditAsyncDone = done
 	s.drainCtx = drainCtx
 	s.drainCancel = drainCancel
+	tasks := tick.Open(s.taskContext(), tick.NoLimit)
+	s.auditAsyncTasks = tasks
 	s.auditAsyncMu.Unlock()
-	s.auditAsyncLoop.Go(s.drainAuditAsync)
+	tasks.Go("audit-committer", func(context.Context) (tick.None, error) {
+		s.drainAuditAsync()
+		return tick.None{}, nil
+	})
 }
 
 // drainAuditAsync runs in a dedicated goroutine. It appends what waits in
@@ -138,7 +145,11 @@ func (s *Server) startAuditAsyncDrain() {
 //
 // Every write runs inside a deferred recover so a panic over one event cannot
 // kill the drainer and silently stop the audit log. An event whose append panics
-// is kept in the deadletter table like any other the Record refuses.
+// is kept in the deadletter table like any other the Record refuses. The recover
+// around the whole batch is for the code between those writes: what the batch lost
+// is not known then, so it counts as one dropped event, which alerts.
+//
+//nolint:contextcheck,nolintlint // a write ends at the drain context, not at the one of the task.
 func (s *Server) drainAuditAsync() {
 	s.auditAsyncMu.RLock()
 	ch := s.auditAsyncCh
@@ -150,7 +161,9 @@ func (s *Server) drainAuditAsync() {
 	for ev := range ch {
 		batch = takeQueuedAuditEvents(append(batch[:0], ev), ch)
 		batch = lingerForAuditEvents(batch, ch, linger)
-		s.processAuditAsyncBatch(batch)
+		if telemetry.RunRecovered("audit committer", func() { s.processAuditAsyncBatch(batch) }) {
+			s.countAuditDropped("panic")
+		}
 		s.releaseAuditWaiters(batch)
 		clear(batch)
 	}
@@ -507,18 +520,19 @@ func (s *Server) stopAuditAsyncDrain() {
 		// and the close below never races a send.
 		s.auditAsyncMu.Lock()
 		s.auditAsyncStopped = true
-		ch := s.auditAsyncCh
+		ch, tasks := s.auditAsyncCh, s.auditAsyncTasks
 		s.auditAsyncMu.Unlock()
 		if ch == nil {
 			return
 		}
-		s.auditAsyncCloser.Go(func() {
+		tasks.Go("audit-queue-closer", func(context.Context) (tick.None, error) {
 			s.auditAsyncSenders.Wait()
 			close(ch)
+			return tick.None{}, nil
 		})
 	})
 	s.auditAsyncMu.RLock()
-	done := s.auditAsyncDone
+	done, tasks := s.auditAsyncDone, s.auditAsyncTasks
 	s.auditAsyncMu.RUnlock()
 	if done == nil {
 		return
@@ -552,8 +566,9 @@ func (s *Server) stopAuditAsyncDrain() {
 			<-done
 		}
 	}
-	s.auditAsyncCloser.Wait()
-	s.auditAsyncLoop.Wait()
+	if err := tasks.Close(context.Background()); err != nil {
+		slog.Error("audit drainer failed", fieldError, err)
+	}
 }
 
 // marshalAndCapDetails redacts secret-shaped values and marshals details.

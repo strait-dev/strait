@@ -30,14 +30,14 @@ type poolGates struct {
 	api, trigger, analytics *poolGate
 }
 
-// newPoolGates starts a gate for each pool deps names.
-func newPoolGates(deps ServerDeps) poolGates {
-	gates := poolGates{api: newPoolGate(store.PoolAPI, deps.PoolStatter, deps.Config)}
+// newPoolGates starts a gate for each pool deps names. ctx bounds their samplers.
+func newPoolGates(ctx context.Context, deps ServerDeps) poolGates {
+	gates := poolGates{api: newPoolGate(ctx, store.PoolAPI, deps.PoolStatter, deps.Config)}
 	if deps.TriggerPoolStatter != nil {
-		gates.trigger = newPoolGate(store.PoolTrigger, deps.TriggerPoolStatter, deps.Config)
+		gates.trigger = newPoolGate(ctx, store.PoolTrigger, deps.TriggerPoolStatter, deps.Config)
 	}
 	if deps.AnalyticsPoolStatter != nil {
-		gates.analytics = newPoolGate(store.PoolAnalytics, deps.AnalyticsPoolStatter, deps.Config)
+		gates.analytics = newPoolGate(ctx, store.PoolAnalytics, deps.AnalyticsPoolStatter, deps.Config)
 	}
 	return gates
 }
@@ -74,7 +74,7 @@ func poolGateWait(pool store.PoolClass, cfg *config.Config) time.Duration {
 	return cfg.DBBackpressureMaxWait
 }
 
-func newPoolGate(pool store.PoolClass, stats PoolStatter, cfg *config.Config) *poolGate {
+func newPoolGate(ctx context.Context, pool store.PoolClass, stats PoolStatter, cfg *config.Config) *poolGate {
 	shares := newPoolShares(cfg)
 	gate := &poolGate{
 		pool:    pool,
@@ -87,7 +87,7 @@ func newPoolGate(pool store.PoolClass, stats PoolStatter, cfg *config.Config) *p
 			MaxQueuePerSlot: dbAdmissionMaxQueuePerSlot,
 		}),
 	}
-	gate.sampler.Start()
+	gate.sampler.Start(ctx)
 	return gate
 }
 
