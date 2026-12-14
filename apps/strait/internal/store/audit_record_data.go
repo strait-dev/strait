@@ -81,6 +81,9 @@ func containsFold(s, lower string) bool {
 			return false
 		}
 		pos := start + i
+		if pos+len(lower) > len(s) {
+			return false
+		}
 		if equalFoldStringAt(s, pos, lower) {
 			return true
 		}
@@ -99,6 +102,9 @@ func containsFoldBytes(b []byte, lower string) bool {
 			return false
 		}
 		pos := start + i
+		if pos+len(lower) > len(b) {
+			return false
+		}
 		if equalFoldBytesAt(b, pos, lower) {
 			return true
 		}

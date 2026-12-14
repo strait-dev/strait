@@ -20,6 +20,23 @@ type hmacScratch struct {
 
 var hmacScratchPool = sync.Pool{New: func() any { return &hmacScratch{hash: sha256.New()} }}
 
+func hmacBeginString(secret string) *hmacScratch {
+	s := hmacScratchPool.Get().(*hmacScratch)
+	clear(s.key[:])
+	if len(secret) > sha256.BlockSize {
+		sum := sha256.Sum256([]byte(secret))
+		copy(s.key[:], sum[:])
+	} else {
+		copy(s.key[:], secret)
+	}
+	for i := range s.key {
+		s.pad[i] = s.key[i] ^ 0x36
+	}
+	s.hash.Reset()
+	_, _ = s.hash.Write(s.pad[:])
+	return s
+}
+
 func hmacBegin(key []byte) *hmacScratch {
 	s := hmacScratchPool.Get().(*hmacScratch)
 	clear(s.key[:])

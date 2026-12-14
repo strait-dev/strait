@@ -256,3 +256,25 @@ func TestRecordEntryHashMatchesTheCanonicalForm(t *testing.T) {
 		assert.Equal(t, referenceRecordHash(&entries[i]), entries[i].hash(), "entry %d", i)
 	}
 }
+
+func TestContainsFoldChecksTheWholeLiteralWindow(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		text  string
+		lower string
+		want  bool
+	}{
+		{"bearer", "bearer ", false},
+		{"bearer x", "bearer ", true},
+		{"aBEARER x", "bearer ", true},
+		{"xxbearer", "bearer ", false},
+		{"xxbearer ", "bearer ", true},
+		{"", "bearer ", false},
+		{"a", "bearer ", false},
+		{"BEARER abcd", "bearer ", true},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, containsFold(tc.text, tc.lower), "string %q", tc.text)
+		assert.Equal(t, tc.want, containsFoldBytes([]byte(tc.text), tc.lower), "bytes %q", tc.text)
+	}
+}

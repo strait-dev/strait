@@ -67,3 +67,28 @@ func TestRunToken(t *testing.T) {
 		require.ErrorIs(t, err, crypto.ErrMissingSecret)
 	})
 }
+
+func TestRunTokenSpecialCharactersAndOptionalClaims(t *testing.T) {
+	t.Parallel()
+	claims := crypto.RunTokenClaims{
+		Attempt: 3, Claim: 7, AssignmentID: `task-"quoted"\path`,
+		Subject: "run-é<&>",
+	}
+	claims.ID = "token-id"
+	claims.Audience = jwt.ClaimStrings{"strait:sdk"}
+	expires := time.Now().Add(time.Hour).Truncate(time.Second)
+	token, err := crypto.SignRunToken(runTokenTestKey, claims, expires)
+	require.NoError(t, err)
+
+	got, err := crypto.ParseRunToken(runTokenTestKey, token, time.Now)
+	require.NoError(t, err)
+	assert.Equal(t, claims.Subject, got.Subject)
+	assert.Equal(t, claims.Attempt, got.Attempt)
+	assert.Equal(t, claims.Claim, got.Claim)
+	assert.Equal(t, claims.AssignmentID, got.AssignmentID)
+	assert.Equal(t, claims.ID, got.ID)
+	assert.Equal(t, claims.Audience, got.Audience)
+	require.NotNil(t, got.ExpiresAt)
+	assert.Equal(t, expires.Unix(), got.ExpiresAt.Unix())
+	require.NotNil(t, got.IssuedAt)
+}
