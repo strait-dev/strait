@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/refusal.json",
+  "title": "serve() did not run the call: a 4xx answer with the header Strait-Refusal",
+  "type": "object",
+  "required": ["protocol", "refusal"],
+  "properties": {
+    "protocol": {
+      "$ref": "definitions.json#/$defs/protocol"
+    },
+    "refusal": {
+      "enum": [
+        "invalid_signature",
+        "stale_signature",
+        "invalid_call",
+        "protocol_unsupported",
+        "unknown_workflow",
+        "duplicate_call",
+        "version_gone"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "code_version": {
+      "$ref": "definitions.json#/$defs/codeVersion"
+    },
+    "minimum_version": {
+      "$ref": "definitions.json#/$defs/protocol"
+    },
+    "maximum_version": {
+      "$ref": "definitions.json#/$defs/protocol"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "refusal": {
+            "const": "version_gone"
+          }
+        }
+      },
+      "then": {
+        "required": ["code_version"]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "refusal": {
+            "const": "protocol_unsupported"
+          }
+        }
+      },
+      "then": {
+        "required": ["minimum_version", "maximum_version"]
+      }
+    }
+  ]
+}

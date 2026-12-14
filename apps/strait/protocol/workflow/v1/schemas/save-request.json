@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/save-request.json",
+  "title": "Save steps: POST /sdk/v1/runs/{run_id}/steps",
+  "type": "object",
+  "required": ["steps"],
+  "properties": {
+    "met": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Required in the first save of a call: the rows of the journal that the code met."
+    },
+    "seen": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Absent means 0."
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "definitions.json#/$defs/stepWrite"
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "steps": {
+          "items": {
+            "properties": {
+              "state": {
+                "const": "waiting"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "steps": {
+          "items": {
+            "properties": {
+              "state": {
+                "enum": ["completed", "failed"]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
