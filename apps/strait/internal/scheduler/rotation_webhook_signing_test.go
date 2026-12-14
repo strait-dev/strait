@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 type stubSecretDecryptor struct {
@@ -81,6 +84,8 @@ func TestNotifyRotationWebhook_SignsWithHMACWhenSecretPresent(t *testing.T) {
 		t, gotSig,
 	)
 	require.True(t, strings.HasPrefix(gotSig, "v1="))
+	_, parseErr := strconv.ParseInt(gotTS, 10, 64)
+	require.NoError(t, parseErr, "X-Strait-Timestamp is unix seconds")
 
 	// X-Strait-Signature is v1=<hex> over timestamp + "." + body, the shared
 	// scheme across all signing paths (delivery id is a header, not in the HMAC).
@@ -92,6 +97,10 @@ func TestNotifyRotationWebhook_SignsWithHMACWhenSecretPresent(t *testing.T) {
 	require.Equal(t,
 		wantSig,
 		gotSig)
+	require.NoError(t, straitcrypto.VerifyWebhookSignature(
+		straitcrypto.SigningSecrets{Current: straitcrypto.NewSecret(signingSecret)},
+		gotTS, gotBody, gotSig, time.Now(),
+	))
 
 	// X-Strait-Signature-256 is the GitHub-style body-only HMAC.
 	bodyMac := hmac.New(sha256.New, signingSecret)

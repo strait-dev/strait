@@ -326,6 +326,32 @@ func TestHandleSDKSpawn_CrossProject_ExpiredKey(t *testing.T) {
 		w.Code)
 }
 
+func TestHandleSDKSpawn_CrossProject_GraceEndedKey(t *testing.T) {
+	t.Parallel()
+	graceEnded := time.Now().Add(-time.Minute)
+	ms := &APIStoreMock{
+		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
+		},
+		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
+			return &domain.APIKey{
+				ID:             "key-1",
+				ProjectID:      "proj-target",
+				GraceExpiresAt: &graceEnded,
+				Scopes:         []string{domain.ScopeJobsTrigger},
+			}, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-parent/spawn", "run-parent",
+		`{"job_slug":"child","project_id":"proj-target","target_api_key":"strait_grace123"}`)
+
+	srv.ServeHTTP(w, r)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+}
+
 func TestHandleSDKSpawn_CrossProject_WrongProject(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{

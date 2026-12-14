@@ -35,7 +35,7 @@ func validateAuthConfig(authType string, config map[string]string) error {
 		if !isValidHeaderName(k) {
 			return fmt.Errorf("auth_config key %q is not a valid HTTP header name", k)
 		}
-		if authType == "header" && logdrain.ProtectedHeaders[strings.ToLower(k)] {
+		if authType == "header" && logdrain.IsProtectedHeader(k) {
 			return fmt.Errorf("auth_config key %q is a protected HTTP header and cannot be used", k)
 		}
 	}
@@ -157,7 +157,7 @@ func redactLogDrainAuth(d *domain.LogDrain) *domain.LogDrain {
 
 func redactLogDrainList(in []domain.LogDrain) []domain.LogDrain {
 	if len(in) == 0 {
-		return in
+		return []domain.LogDrain{}
 	}
 	out := make([]domain.LogDrain, len(in))
 	for i := range in {

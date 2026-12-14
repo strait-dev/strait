@@ -236,7 +236,7 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 		}
 		return nil, internalError("failed to approve device code", err)
 	}
-	slog.Info("device code approved", "device_code_id", row.ID, "user_code", row.UserCode, "api_key_id", apiKey.ID, fieldProjectID, req.ProjectID, "actor", actorFromContext(ctx))
+	slog.InfoContext(ctx, "device code approved", "device_code_id", row.ID, "api_key_id", apiKey.ID, fieldProjectID, req.ProjectID, "actor", actorFromContext(ctx))
 
 	return &ApproveDeviceCodeOutput{Body: map[string]string{fieldStatus: fieldApproved}}, nil
 }

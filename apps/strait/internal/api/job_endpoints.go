@@ -245,17 +245,9 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 	// first hop; this one covers redirect targets.
 	start := time.Now()
 	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: httputil.NewExternalTransport(s.outboundGuard()),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxTestCallRedirects {
-				return errors.New("too many redirects")
-			}
-			if err := s.validateURL(req.Context(), req.URL.String()); err != nil {
-				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
-			}
-			return nil
-		},
+		Timeout:       10 * time.Second,
+		Transport:     httputil.NewExternalTransport(s.outboundGuard()),
+		CheckRedirect: s.checkVerifyEndpointRedirect,
 	}
 	resp, doErr := client.Do(httpReq)
 	latencyMs := time.Since(start).Milliseconds()
@@ -294,4 +286,17 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 		Error:      errMsg,
 	}
 	return &VerifyJobEndpointOutput{Body: result}, nil
+}
+
+// checkVerifyEndpointRedirect applies the same endpoint rules on every hop as
+// on the stored URL, including ENDPOINT_REQUIRE_TLS, so a redirect cannot
+// downgrade a verified endpoint to plaintext.
+func (s *Server) checkVerifyEndpointRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxTestCallRedirects {
+		return errors.New("too many redirects")
+	}
+	if err := s.validateEndpointURL(req.Context(), req.URL.String()); err != nil {
+		return fmt.Errorf("redirect blocked by endpoint guard: %w", err)
+	}
+	return nil
 }
