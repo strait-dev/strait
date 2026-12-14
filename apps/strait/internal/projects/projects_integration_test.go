@@ -585,7 +585,8 @@ func TestPurgeProject(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, due, project.ID)
 		purgeAll(t, purger, project.ID)
-		assert.Equal(t, 3, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1`, project.ID))
+		assert.Equal(t, 3, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1 AND kind = 'job'`, project.ID))
+		assert.Equal(t, 2, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1 AND kind = 'pipeline'`, project.ID))
 
 		f.deletedAgo(t, project.ID, 31*day)
 		due, err = purger.Due(ctx, time.Now())
