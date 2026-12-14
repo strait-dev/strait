@@ -372,12 +372,15 @@ const outboxRunDetailColumns = `r.id::text, r.project_id::text, r.triggered_by, 
 	       CASE WHEN r.id = ANY($2::uuid[]) THEN r.result END, COALESCE(r.error, ''), r.tags,
 	       COALESCE(r.environment_id::text, '')`
 
+// run-kinds: all. The events name the runs, and the columns mean the same for each kind.
 const outboxRunDetailsSQL = `SELECT ` + outboxRunDetailColumns + `
 	FROM runs r WHERE r.id = ANY($1::uuid[])`
 
 // The costs are joined only when they are asked for: planning the join costs the
 // publish pass, which wants none, more than it costs the export. A run's costs
 // are those its own project recorded for it.
+//
+// run-kinds: all. The events name the runs, and the columns mean the same for each kind.
 const outboxRunCostDetailsSQL = `SELECT ` + outboxRunDetailColumns + `,
 	       COALESCE(c.compute, 0), COALESCE(c.reported, 0)
 	FROM runs r

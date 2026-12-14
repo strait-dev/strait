@@ -4,7 +4,6 @@
 #
 # The list only shrinks: compare kind in the statement, or write its // run-kinds: comment, then lower
 # or remove the line. No new line is added.
-internal/scheduler/watched_queries.go DefaultWatchedQueries 5 P5-10
 internal/store/analytics.go AggregateHourlyStats 1 P5-10
 internal/store/analytics.go GetPerformanceAnalyticsScoped 3 P5-10
 internal/store/api_keys.go ListRunsByOrg 1 P5-10
@@ -15,11 +14,7 @@ internal/store/dlq.go LockDeadLetterRuns 1 P5-10
 internal/store/dlq.go PurgeDLQRun 1 P5-10
 internal/store/dlq.go UnmaskDLQRun 1 P5-10
 internal/store/dlq.go lockDeadLetter 3 P5-10
-internal/store/event_outbox.go outboxRunCostDetailsSQL 1 P5-10
-internal/store/event_outbox.go outboxRunDetailsSQL 1 P5-10
-internal/store/event_outbox_sinks.go CreateOutboxWebhookDeliveries 1 P5-10
 internal/store/export.go StreamRunsScoped 1 P5-10
-internal/store/log_drain_cursors.go CreateOutboxLogDrainRuns 1 P5-10
 internal/store/pipeline_dead_letters.go DeadLetterTimer 1 P5-10
 internal/store/pipeline_transition.go LockPipelineRunsOfBulkCancelScoped 1 P5-10
 internal/store/pipeline_transition.go LockPipelineRunsOfTimers 1 P5-10
@@ -57,7 +52,4 @@ internal/store/runs_scoped.go runsInScope 1 P5-10
 internal/store/sweeps.go DeleteRetainedRuns 2 P5-10
 internal/store/sweeps.go ListRetentionProjects 1 P5-10
 internal/store/sweeps.go sweepRunIDs 1 P5-10
-internal/store/trigger_keys.go DeleteExpiredIdempotencyEntries 1 P5-10
-internal/store/webhook_deliveries.go CreateWebhookDelivery 1 P5-10
-internal/store/webhook_deliveries.go EnqueueRunWebhook 1 P5-10
 internal/usage/cost_pg_store.go getOrgCostForPeriod 1 P5-10

@@ -207,6 +207,7 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		eventTypes[i], changedAts[i] = deliveries[i].EventType, deliveries[i].ChangedAt
 	}
 
+	// run-kinds: all. It reads the project and the environment of the run of a delivery.
 	const query = `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,

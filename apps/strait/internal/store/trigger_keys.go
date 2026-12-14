@@ -209,6 +209,9 @@ func (q *Queries) DeleteExpiredIdempotencyEntries(ctx context.Context, limit int
 	}
 	// expires_at is checked again by the delete itself, which re-reads a row that
 	// a trigger took over while the delete waited for it.
+	//
+	// run-kinds: all. A run of any kind holds its key while it is open, so the states are those of
+	// state and not of index_state.
 	tag, err := q.db.Exec(ctx, `
 		DELETE FROM trigger_keys
 		WHERE id IN (
