@@ -27,6 +27,9 @@ type UpsertWorkflowPolicyOutput struct {
 }
 
 func (s *Server) handleUpsertWorkflowPolicy(ctx context.Context, input *UpsertWorkflowPolicyInput) (*UpsertWorkflowPolicyOutput, error) {
+	if err := requireProjectWideScope(ctx, "workflow policies"); err != nil {
+		return nil, err
+	}
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}
@@ -65,6 +68,9 @@ type GetWorkflowPolicyOutput struct {
 }
 
 func (s *Server) handleGetWorkflowPolicy(ctx context.Context, input *GetWorkflowPolicyInput) (*GetWorkflowPolicyOutput, error) {
+	if err := requireProjectWideScope(ctx, "workflow policies"); err != nil {
+		return nil, err
+	}
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}
