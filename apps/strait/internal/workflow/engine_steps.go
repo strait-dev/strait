@@ -1,12 +1,10 @@
 package workflow
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -692,29 +690,28 @@ func mergeObjectPayloads(triggerPayload, stepPayload, parentOutputs json.RawMess
 		return cloneRaw(triggerPayload)
 	}
 
-	merged := make(map[string]json.RawMessage)
+	fields := make([]rawPayloadField, 0, 8)
+	order := 0
 	for _, payload := range []json.RawMessage{triggerPayload, stepPayload} {
 		if isBlankRaw(payload) {
 			continue
 		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(payload, &fields); err != nil || fields == nil {
+		if !json.Valid(payload) {
 			return whole()
 		}
-		maps.Copy(merged, fields)
+		var ok bool
+		fields, ok = appendRawObjectFields(fields, payload, &order)
+		if !ok {
+			return whole()
+		}
 	}
 	if !isBlankRaw(parentOutputs) {
-		merged["parent_outputs"] = parentOutputs
+		if !json.Valid(parentOutputs) {
+			return whole()
+		}
+		fields = append(fields, rawPayloadField{key: "parent_outputs", escaped: true, value: parentOutputs, order: order})
 	}
-
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(merged); err != nil {
-		slog.Warn("mergePayloads: failed to marshal merged payload, falling back", "error", err)
-		return whole()
-	}
-	return bytes.TrimSuffix(out.Bytes(), []byte{'\n'})
+	return encodeMergedRawObject(fields, len(triggerPayload)+len(stepPayload)+len(parentOutputs)+32)
 }
 
 func isBlankRaw(in json.RawMessage) bool {
