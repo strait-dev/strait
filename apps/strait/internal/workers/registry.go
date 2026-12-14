@@ -201,22 +201,10 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	}
 	key := workerRegistryKey(w.ProjectID, w.WorkerID)
 	if existing, ok := r.workers[key]; ok {
-		// A stream that is over, and whose end is still being written, holds its id against no other key: a
-		// worker changes its key after a rotation.
-		if existing.APIKeyID != w.APIKeyID && !existing.ended {
-			return fmt.Errorf("worker_id %q already registered in project %q under a different api key", w.WorkerID, w.ProjectID)
+		if err := checkWorkerReplacement(existing, w); err != nil {
+			return err
 		}
-		// The worker reconnects: signal the stale stream to exit, then evict
-		// it. It is marked replaced first, which is how it tells a reconnect from
-		// a revoked key. The once guards against a concurrent CloseByAPIKey racing
-		// to close the same channel.
-		if existing != w {
-			existing.handoff.replace()
-			w.runs = existing.runs
-			w.announced = existing.announced
-			w.earlier, w.rowNamed = existing.names(), existing.rowNamed
-			w.unsent = existing.unsentLocked()
-		}
+		inheritReplacedStream(w, existing)
 		if existing.revokeCh != nil {
 			existing.revokeOnce.Do(func() { close(existing.revokeCh) })
 		}
@@ -231,6 +219,31 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	w.regToken = r.nextToken.Add(1)
 	r.addLocked(key, w)
 	return nil
+}
+
+func checkWorkerReplacement(existing, next *ConnectedWorker) error {
+	// A stream that is over, and whose end is still being written, holds its id against no other key: a
+	// worker changes its key after a rotation.
+	if existing.APIKeyID != next.APIKeyID && !existing.ended {
+		return fmt.Errorf("worker_id %q already registered in project %q under a different api key", next.WorkerID, next.ProjectID)
+	}
+	return nil
+}
+
+func inheritReplacedStream(w, existing *ConnectedWorker) {
+	if existing == w {
+		return
+	}
+	existing.handoff.replace()
+	// Log ownership follows the key: a reconnect under the same key keeps the
+	// runs this node dispatched, while a rotated key starts fresh so it cannot
+	// inherit another credential's run ownership.
+	if existing.APIKeyID == w.APIKeyID {
+		w.runs = existing.runs
+	}
+	w.announced = existing.announced
+	w.earlier, w.rowNamed = existing.names(), existing.rowNamed
+	w.unsent = existing.unsentLocked()
 }
 
 // fillDefaults gives an entry the parts its caller left out.

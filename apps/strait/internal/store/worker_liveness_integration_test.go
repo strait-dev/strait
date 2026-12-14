@@ -44,6 +44,18 @@ func TestFlushWorkerLiveness(t *testing.T) {
 		assert.Equal(t, []store.ActiveWorkerRef{{WorkerID: "there", ProjectID: project}}, moved)
 	})
 
+	t.Run("WRK-260 an empty-string gateway id matches an all process and a newer registration counts as written", func(t *testing.T) {
+		_, err := testDB.Pool.Exec(ctx, `INSERT INTO workers (id, project_id, gateway_id, registration_id) VALUES ('all-newer', $1, '', $2)`, project, testutil.ID("other-registration"))
+		require.NoError(t, err)
+		rows := livenessOf(project, "all-newer")
+		rows[0].Registrations = []string{testutil.ID("own-registration")}
+
+		written, moved, err := q.FlushWorkerLiveness(ctx, "", rows)
+		require.NoError(t, err)
+		assert.Contains(t, written, store.ActiveWorkerRef{WorkerID: "all-newer", ProjectID: project})
+		assert.Empty(t, moved)
+	})
+
 	// The gateway of 10,000 workers writes half of them at once. A plan that compares each worker
 	// with each other one took seconds, and the write gives up after five.
 	t.Run("WRK-240 the cost of a flush grows with its workers and not with their square", func(t *testing.T) {

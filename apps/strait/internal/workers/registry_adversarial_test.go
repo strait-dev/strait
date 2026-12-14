@@ -46,8 +46,12 @@ func TestRegister_WRK272_TakesANewKeyOnceTheOldStreamIsOver(t *testing.T) {
 	old := makeWorker("w1", "proj-a", "key-old", []string{"q"}, 4)
 	require.NoError(t, r.Register(old))
 	require.NotNil(t, r.retire(old.regToken))
+	old.runs.add("run-old", "assignment-old")
 	rotated := makeWorker("w1", "proj-a", "key-new", []string{"q"}, 4)
 	require.NoError(t, r.Register(rotated))
+	owned, known := rotated.runs.check("run-old", time.Now())
+	assert.False(t, owned, "a rotated key does not inherit the old stream's log ownership")
+	assert.False(t, known)
 
 	assert.False(t, r.Deregister("w1", old.regToken), "the end of the old stream leaves the new one alone")
 	snap := r.Snapshot()

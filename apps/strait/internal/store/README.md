@@ -112,6 +112,9 @@ created by Strait v1 is refused.
   `TestRLSEveryPolicyBlocksCrossProjectWrites` tries an insert, update and delete of another project's row on
   every table with a policy, and `isolation_harness_test.go` lists the one table that has none. A request
   never holds a `SystemScope`.
+- **Worker identity is persisted.** `workers.api_key_id` keeps the key that owns a live stream; `RegisterWorker`
+  refuses another key while the row is live or holds an open task, and a composite key keeps a job's environment
+  and group inside its project. Audit details are redacted for values and map keys before storage and logging.
 - **A bound scope filters on `environment_id`.** A scoped read, update or delete of an environment-level
   table appends `inEnvironment(&args, column, environmentID)`, which adds nothing for a project scope. An
   insert fills the column from a row the statement already reads, else from `callerEnvironment(ctx)`.

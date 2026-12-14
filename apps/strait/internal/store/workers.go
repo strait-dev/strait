@@ -58,9 +58,9 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	query := `
 		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version,
-		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id, last_seen_at, registered_at)
+		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id, api_key_id, last_seen_at, registered_at)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8,
-		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid, NOW(), NOW())
+		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid, NULLIF($16::text, '')::uuid, NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
 		SET queue_name       = EXCLUDED.queue_name,
 		    hostname         = EXCLUDED.hostname,
@@ -74,20 +74,29 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    slots_carried    = EXCLUDED.slots_carried,
 		    gateway_id       = EXCLUDED.gateway_id,
 		    registration_id  = EXCLUDED.registration_id,
+		    api_key_id       = COALESCE(EXCLUDED.api_key_id, w.api_key_id),
 		    stream_lease_expires_at = COALESCE(EXCLUDED.stream_lease_expires_at, w.stream_lease_expires_at),
 		    last_seen_at     = NOW()
-		WHERE EXCLUDED.environment_id IS NULL
-		   OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
-		   OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
-		       AND NOT EXISTS (
-		           SELECT 1 FROM worker_tasks t
-		           WHERE t.worker_id = w.id AND t.project_id = w.project_id
-		             AND t.status NOT IN ('completed', 'failed')
-		             AND t.environment_id IS DISTINCT FROM EXCLUDED.environment_id))`
+		WHERE (EXCLUDED.environment_id IS NULL
+		       OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
+		       OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
+		           AND NOT EXISTS (
+		               SELECT 1 FROM worker_tasks t
+		               WHERE t.worker_id = w.id AND t.project_id = w.project_id
+		                 AND t.status NOT IN ('completed', 'failed')
+		                 AND t.environment_id IS DISTINCT FROM EXCLUDED.environment_id)))
+		  AND (EXCLUDED.api_key_id IS NULL
+		       OR w.api_key_id IS NULL
+		       OR w.api_key_id = EXCLUDED.api_key_id
+		       OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
+		           AND NOT EXISTS (
+		               SELECT 1 FROM worker_tasks t
+		               WHERE t.worker_id = w.id AND t.project_id = w.project_id
+		                 AND t.status NOT IN ('completed', 'failed'))))`
 
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
-		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt, w.SlotsCarried, w.RegistrationID,
+		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt, w.SlotsCarried, w.RegistrationID, w.APIKeyID,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)

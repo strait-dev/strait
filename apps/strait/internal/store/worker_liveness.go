@@ -23,6 +23,8 @@ type WorkerLiveness struct {
 	Seen bool
 	// SlotsCarried is what domain.Worker says.
 	SlotsCarried int
+	// APIKeyID is the API key that owns the stream, filled on a row from before it was stored.
+	APIKeyID string
 	// Registrations are those the row may name for the stream, its own first, none when that is not known.
 	// The row names its own from then on.
 	Registrations []string
@@ -34,8 +36,8 @@ type WorkerLiveness struct {
 const flushWorkerLivenessSQL = `
 		WITH live AS MATERIALIZED (
 			SELECT u.*, string_to_array(NULLIF(u.registrations, ''), ',')::uuid[] AS names
-			FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[], $7::int[], $8::text[])
-				AS u(id, project_id, status, lease_expires_at, seen, slots_carried, registrations)
+			FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[], $7::int[], $8::text[], $9::text[])
+				AS u(id, project_id, status, lease_expires_at, seen, slots_carried, registrations, api_key_id)
 		),
 		written AS (
 			UPDATE workers w SET
@@ -43,9 +45,10 @@ const flushWorkerLivenessSQL = `
 				last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
 				status = u.status,
 				slots_carried = u.slots_carried,
-				registration_id = COALESCE(u.names[1], w.registration_id)
+				registration_id = COALESCE(u.names[1], w.registration_id),
+				api_key_id = COALESCE(w.api_key_id, NULLIF(u.api_key_id, '')::uuid)
 			FROM live u
-			WHERE w.project_id = u.project_id AND w.id = u.id AND w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '')
+			WHERE w.project_id = u.project_id AND w.id = u.id AND NULLIF(w.gateway_id, '') IS NOT DISTINCT FROM NULLIF($6::text, '')
 			  AND (u.names IS NULL OR w.registration_id IS NULL OR w.registration_id = ANY (u.names))
 			RETURNING w.id, w.project_id
 		)
@@ -54,7 +57,8 @@ const flushWorkerLivenessSQL = `
 			SELECT id, project_id, true AS renewed FROM written
 			UNION ALL
 			SELECT w.id, w.project_id,
-			       w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '') AND COALESCE(w.registration_id <> ALL (u.names), false)
+			       NULLIF(w.gateway_id, '') IS NOT DISTINCT FROM NULLIF($6::text, '')
+			       AND COALESCE(w.registration_id <> ALL (u.names), false)
 			FROM live u JOIN workers w ON w.project_id = u.project_id AND w.id = u.id
 		) known
 		GROUP BY known.project_id, known.id`
@@ -81,14 +85,16 @@ func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, wor
 	statuses := make([]string, len(workers))
 	leases := make([]time.Time, len(workers))
 	seen, carried := make([]bool, len(workers)), make([]int, len(workers))
-	registrations := make([]string, len(workers))
-	for i, w := range workers {
+	registrations, apiKeyIDs := make([]string, len(workers)), make([]string, len(workers))
+	for i := range workers {
+		w := &workers[i]
 		ids[i], projectIDs[i], statuses[i] = w.WorkerID, w.ProjectID, w.Status
 		leases[i], seen[i], carried[i] = w.LeaseExpiresAt, w.Seen, w.SlotsCarried
 		registrations[i] = strings.Join(w.Registrations, ",")
+		apiKeyIDs[i] = w.APIKeyID
 	}
 
-	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID, carried, registrations)
+	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID, carried, registrations, apiKeyIDs)
 	if err != nil {
 		return nil, nil, fmt.Errorf("flush worker liveness: %w", err)
 	}
