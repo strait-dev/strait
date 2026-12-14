@@ -69,7 +69,7 @@ func CheckUndoMove(from, to UndoState) error {
 }
 
 // CheckRunUndo reports whether a run of kind in state may carry undo: only a pipeline run that
-// ended without completing has one. The database checks the same (runs_pipeline_check).
+// ended without completing has one. The database checks the same (run_rules_hold).
 func CheckRunUndo(kind RunKind, state RunStateName, undo UndoState) error {
 	switch {
 	case !kind.Valid():

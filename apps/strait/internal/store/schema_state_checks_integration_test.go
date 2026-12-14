@@ -35,9 +35,6 @@ var schemaStateColumns = map[string][]string{
 	"outbox_claims.status":         stateNames(domain.OutboxClaimStatuses()),
 	"run_attempts.outcome":         stateNames(domain.AttemptOutcomes()),
 	"run_stats.outcome":            stateNames(domain.RunStatsOutcomes()),
-	"runs.failure_reason":          stateNames(domain.FailureReasons()),
-	"runs.undo_state":              stateNames(domain.UndoStates()),
-	"runs.state":                   stateNames(domain.RunStates()),
 	"worker_tasks.status":          stateNames(domain.WorkerTaskStatuses()),
 	"workers.status":               stateNames(domain.WorkerStatuses()),
 }
@@ -54,6 +51,10 @@ var schemaUncheckedStateColumns = map[string]string{
 	"pipeline_step_approvals.status": "P5",
 	"pipeline_step_runs.status":      "P5",
 }
+
+// schemaRuleFunctionStateColumns are the state columns whose values a function in a CHECK holds.
+// TestRunRules_MatchTheDomain tries the values of the runs columns.
+var schemaRuleFunctionStateColumns = []string{"runs.failure_reason", "runs.state", "runs.undo_state"}
 
 func stateNames[S ~string](values []S) []string {
 	names := make([]string, 0, len(values))
@@ -107,9 +108,9 @@ func TestSchemaStateChecks(t *testing.T) {
 		testutil.AssertEqual(t, checked, schemaStateColumns)
 	})
 
-	t.Run("DB-053 a state column without a CHECK belongs to a later phase", func(t *testing.T) {
+	t.Run("DB-053 a state column without a list in a CHECK has a rule function or belongs to a later phase", func(t *testing.T) {
 		slices.Sort(unchecked)
-		want := make([]string, 0, len(schemaUncheckedStateColumns))
+		want := slices.Clone(schemaRuleFunctionStateColumns)
 		for column := range schemaUncheckedStateColumns {
 			want = append(want, column)
 		}

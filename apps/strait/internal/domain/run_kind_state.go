@@ -33,7 +33,7 @@ var pipelineRunMoves = map[RunStateName][]RunStateName{
 	},
 }
 
-// pipelineRunStates are the states of the check runs_pipeline_check.
+// pipelineRunStates are the states of the database function run_rules_hold.
 var pipelineRunStates = []RunStateName{
 	RunStateRunning, RunStatePaused, RunStateCompleted, RunStateFailed, RunStateTimedOut, RunStateCanceled,
 }

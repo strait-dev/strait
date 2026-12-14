@@ -201,6 +201,19 @@ finds one, and a pipeline statement names the `pipeline_` values, which small pa
 An index of `runs` must not name a column that a claim writes, such as `started_at`, in its key or its
 predicate: every claim would then write an entry in every index.
 
+### What a check costs a run
+
+Postgres reads and plans the expression of every `CHECK` and generated column again for each statement
+that writes a row, whatever the statement changes. So `runs` has one check, `runs_rules_check`, which
+calls `run_rules_hold`, and `index_state` comes from `run_index_state`. Both are plpgsql functions, which a
+session plans once. Eleven plain checks with the same rules took a sixth of the database time of a run,
+and one plain check that merged them was no cheaper. A new rule goes into `run_rules_hold`, in a migration
+that replaces the function and adds the check again, because Postgres does not look at the rows that
+exist when a function changes. Name its file `<number>_run_rules_<what>`: a test reads the last one.
+
+A statement trigger fires for a statement that changed no row, so a trigger function on the path of a
+run first looks for a row it cares for.
+
 ### Counting queued and running runs
 
 No index tells a queued run from a running one, so a count of either by `state` would read every active
@@ -587,9 +600,8 @@ keeps the result, `canceled` cancels it, and `failed`, `dead_letter`, `timed_out
 
 ## Changing it
 
-A new state, move, or reason changes `internal/domain`, the `CHECK` constraints in
-`migrations/000004_runs.up.sql`, the state names written in the triggers and functions of that
-file and `000003_jobs.up.sql`, the statements in `internal/store` and `internal/queue` that name
+A new state, move, or reason changes `internal/domain`, the function `run_rules_hold`
+(see [What a check costs a run](#what-a-check-costs-a-run)), the state names written in the triggers and functions of
+`migrations/000004_runs.up.sql` and `000003_jobs.up.sql`, the statements in `internal/store` and `internal/queue` that name
 states, the model in `specs/runs`, and this file.
-`internal/store/run_state_check_integration_test.go` compares the constraints with the domain
-lists.
+`internal/store/run_kind_checks_integration_test.go` tries the values of the domain against the table.

@@ -165,6 +165,8 @@ created by Strait v1 is refused.
   fails the test run for a query with `state` alone; one that another index serves says which in a
   `// state-ok: <reason>` comment above it. An index that names `state`, also in its predicate, makes every claim
   write all the indexes again.
+- **`runs` has one `CHECK`.** Each one is planned again by every statement that writes a run, so a new rule
+  goes into the function `run_rules_hold` and not into a check of its own.
 - **A pipeline run is a row of `runs` that the run calls do not find.** Reads, lists, exports, counts, moves,
   the retention and the dead letter calls leave out kind `pipeline`, and `GetRun` answers `ErrRunNotFound` for
   one. A count that must stay inside an index names `RunCalledIndexStates` instead of `kind`. Three things take

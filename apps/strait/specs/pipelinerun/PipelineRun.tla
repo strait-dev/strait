@@ -204,7 +204,7 @@ UndoMovesLegal == [][UndoStep(undo, undo')]_vars
 \* A pipeline run is never in a state the queue, a retry or a wake looks for.
 NeverInQueue == run \in PipelineStates
 
-\* runs_pipeline_check: only a run that ended without completing has an undo.
+\* run_rules_hold: only a run that ended without completing has an undo.
 UndoAfterEnd == undo # "none" => run \in UndoneStates
 
 \* A run that is over stays as it ended, whatever happens to its undo.
