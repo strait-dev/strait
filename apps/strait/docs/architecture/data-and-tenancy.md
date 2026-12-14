@@ -573,7 +573,7 @@ lists what is due before it takes one project at a time.
 
 | Job | Every | Does |
 |---|---|---|
-| `retention_runs` | 5 minutes | Deletes finished runs past their project's retention, with their child rows, 500 runs in a transaction |
+| `retention_runs` | 5 minutes | Deletes finished runs past their project's retention, with their child rows, 500 runs in a transaction, then finished pipeline runs with their steps, 100 in a transaction |
 | `retention_events` | 10 minutes | Deletes inbound events past their project's `retention_events_days` (7 to 30, 30 by default), 2,000 in a transaction |
 | `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
 | `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, and PgQue dead letter events older than 7 days |
@@ -584,11 +584,16 @@ lists what is due before it takes one project at a time.
 
 A project keeps finished runs for `retention_runs_days` (30 by default), counted from
 `finished_at`. Dead-letter runs follow the same number unless `retention_dead_letter_days` is set.
-The deployment's `run_retention_days` limit caps both. Whatever those say, a run is kept while:
+The deployment's `run_retention_days` limit caps both. Pipeline runs follow `retention_runs_days` too;
+for a project with no settings row, `PIPELINE_RETENTION` (30 days) stands in. Whatever those say, a run
+is kept while:
 
 - it finished less than 24 hours ago, so its idempotency key may still answer with it,
 - its job's `dedup_window_secs` or rate limit window still counts it,
 - the pipeline run it belongs to is unfinished.
+
+A pipeline run is kept while it is being undone and while a run below it is left: a job run of one of
+its steps or of its undo, or a child pipeline run. So it goes after its members.
 
 A job objective (`job_slos`) is read from the runs table, so its window is capped by
 `retention_runs_days`: a longer window is refused when the objective is created, and shortening

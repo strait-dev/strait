@@ -49,7 +49,6 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"PollerInterval", cfg.PollerInterval, time.Second},
 		{"RunRetentionShort", cfg.RunRetentionShort, 720 * time.Hour},
 		{"RunRetentionLong", cfg.RunRetentionLong, 2160 * time.Hour},
-		{"PipelineRunRetentionDays", cfg.PipelineRunRetentionDays, 30},
 		{"DBMaxConns", cfg.DBMaxConns, int32(50)},
 		{"DBMinConns", cfg.DBMinConns, int32(10)},
 		{"DBMaxConnLifetime", cfg.DBMaxConnLifetime, 30 * time.Minute},

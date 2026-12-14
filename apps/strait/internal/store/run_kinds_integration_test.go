@@ -404,10 +404,10 @@ func TestRunKindsLoopsLeavePipelineRunsAlone(t *testing.T) {
 	const old = 90 * 24 * time.Hour
 	k.insert(t, "pipeline", "", old, everyRunState...)
 
-	t.Run("RUNS-014 a project with pipeline runs only has nothing to retain", func(t *testing.T) {
+	t.Run("RUNS-255 a project with pipeline runs only is in the retention", func(t *testing.T) {
 		projects, err := q.ListRetentionProjects(ctx, leaderScope)
 		require.NoError(t, err)
-		assert.Empty(t, projects)
+		assert.Equal(t, []string{k.scope.ProjectID()}, lo.Map(projects, func(p store.RetentionProject, _ int) string { return p.ProjectID }))
 	})
 	t.Run("RUNS-014 retention", func(t *testing.T) {
 		k.insert(t, "job", "", old, domain.RunStateCompleted, domain.RunStateDeadLetter)

@@ -621,26 +621,6 @@ func TestUpdatePipelineRunStatusUnit(t *testing.T) {
 func TestPipelineRunMaintenanceQueries(t *testing.T) {
 	t.Parallel()
 
-	t.Run("delete finished runs defaults non-positive limit", func(t *testing.T) {
-		t.Parallel()
-
-		var capturedArgs []any
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
-				capturedArgs = append([]any(nil), args...)
-				return &mockRow{scanFn: func(dest ...any) error {
-					*mustBe[*int64](dest[0]) = 7
-					return nil
-				}}
-			},
-		}
-
-		deleted, err := New(db).DeletePipelineRunsFinishedBefore(context.Background(), time.Unix(100, 0).UTC(), 0)
-		require.NoError(t, err)
-		require.EqualValues(t, 7, deleted)
-		require.Equal(t, 100, capturedArgs[1])
-	})
-
 	t.Run("count active pipeline runs by version scans count", func(t *testing.T) {
 		t.Parallel()
 

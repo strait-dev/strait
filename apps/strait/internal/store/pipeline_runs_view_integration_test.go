@@ -303,7 +303,7 @@ func TestSweepsSeeEachPipelineRunOnce(t *testing.T) {
 		completed := domain.RunStateCompleted
 		kept := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed})
 		exec(t, `UPDATE runs SET finished_at = $2 WHERE id = $1`, kept.ID, old)
-		deleted, err = q.DeletePipelineRunsFinishedBefore(ctx, cutoff, 100)
+		deleted, err = q.DeleteRetainedPipelineRuns(ctx, p.scope, cutoff, 100)
 		require.NoError(t, err)
 		assert.EqualValues(t, pipelineRuns, deleted)
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE project_id = $1`, p.id))

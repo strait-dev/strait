@@ -173,26 +173,6 @@ func TestReaper_RunLoop(t *testing.T) {
 	require.GreaterOrEqual(t, ticked.Load(), int32(1))
 }
 
-func TestReaper_ReapOldPipelineRuns(t *testing.T) {
-	t.Parallel()
-	var deleted atomic.Int64
-	ms := &mockReaperStore{
-		deleteOldPipelineRunsFn: func(_ context.Context, before time.Time, limit int) (int64, error) {
-			require.Positive(t, limit)
-			require.False(t, before.
-				IsZero())
-
-			deleted.Store(3)
-			return 3, nil
-		},
-	}
-
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.reapOldPipelineRuns(context.Background())
-	require.EqualValues(t, 3,
-		deleted.Load())
-}
-
 func TestReaper_ReapStale_ListError(t *testing.T) {
 	t.Parallel()
 	var transitioned atomic.Int32
@@ -287,148 +267,6 @@ func TestReaper_ReapExpired_UpdateError(t *testing.T) {
 		updateCalls.Load())
 	require.EqualValues(t, 1,
 		transitioned.Load())
-}
-
-func TestReaper_ReapOldPipelineRuns_EdgeCases(t *testing.T) {
-	t.Parallel()
-	t.Run("retention_disabled", func(t *testing.T) {
-		t.Parallel()
-		var deleteCalls atomic.Int32
-
-		ms := &mockReaperStore{
-			deleteOldPipelineRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
-				deleteCalls.Add(1)
-				return 0, nil
-			},
-		}
-
-		r := &Reaper{store: ms, pipelineRetention: 0, deleteBatchLimit: 100}
-		r.reapOldPipelineRuns(context.Background())
-		require.EqualValues(t, 0,
-			deleteCalls.Load())
-	})
-
-	t.Run("delete_error", func(t *testing.T) {
-		t.Parallel()
-		var deleteCalls atomic.Int32
-
-		ms := &mockReaperStore{
-			deleteOldPipelineRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
-				deleteCalls.Add(1)
-				return 0, errors.New("delete failed")
-			},
-		}
-
-		r := &Reaper{store: ms, pipelineRetention: time.Hour, deleteBatchLimit: 100}
-		r.reapOldPipelineRuns(context.Background())
-		require.EqualValues(t, 1,
-			deleteCalls.Load())
-	})
-
-	t.Run("delete_zero_count", func(t *testing.T) {
-		t.Parallel()
-		var deleteCalls atomic.Int32
-
-		ms := &mockReaperStore{
-			deleteOldPipelineRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
-				deleteCalls.Add(1)
-				return 0, nil
-			},
-		}
-
-		r := &Reaper{store: ms, pipelineRetention: time.Hour, deleteBatchLimit: 100}
-		r.reapOldPipelineRuns(context.Background())
-		require.EqualValues(t, 1,
-			deleteCalls.Load())
-	})
-
-	t.Run("negative_retention", func(t *testing.T) {
-		t.Parallel()
-		var deleteCalls atomic.Int32
-
-		ms := &mockReaperStore{
-			deleteOldPipelineRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
-				deleteCalls.Add(1)
-				return 0, nil
-			},
-		}
-
-		r := &Reaper{store: ms, pipelineRetention: -time.Second, deleteBatchLimit: 100}
-		r.reapOldPipelineRuns(context.Background())
-		require.EqualValues(t, 0,
-			deleteCalls.Load())
-	})
-}
-
-func TestReaper_WithPipelineRetention(t *testing.T) {
-	t.Parallel()
-	t.Run("sets_positive_retention", func(t *testing.T) {
-		t.Parallel()
-		ms := &mockReaperStore{}
-		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-		r.WithPipelineRetention(7 * 24 * time.Hour)
-		require.Equal(t, 7*
-			24*time.Hour,
-			r.pipelineRetention,
-		)
-	})
-
-	t.Run("ignores_zero_retention", func(t *testing.T) {
-		t.Parallel()
-		ms := &mockReaperStore{}
-		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-		r.WithPipelineRetention(0)
-		require.Equal(t, defaultPipelineRetention,
-
-			r.pipelineRetention,
-		)
-	})
-
-	t.Run("ignores_negative_retention", func(t *testing.T) {
-		t.Parallel()
-		ms := &mockReaperStore{}
-		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-		r.WithPipelineRetention(-time.Hour)
-		require.Equal(t, defaultPipelineRetention,
-
-			r.pipelineRetention,
-		)
-	})
-
-	t.Run("custom_retention_used_in_reap", func(t *testing.T) {
-		t.Parallel()
-		var deletedBefore time.Time
-		var deleteCalls atomic.Int32
-
-		ms := &mockReaperStore{
-			deleteOldPipelineRunsFn: func(_ context.Context, before time.Time, limit int) (int64, error) {
-				deletedBefore = before
-				deleteCalls.Add(1)
-				require.Equal(t, defaultDeleteBatchLimit,
-
-					limit,
-				)
-
-				return 5, nil
-			},
-		}
-
-		customRetention := 3 * 24 * time.Hour
-		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil).
-			WithPipelineRetention(customRetention)
-		r.reapOldPipelineRuns(context.Background())
-		require.EqualValues(t, 1,
-			deleteCalls.Load())
-
-		// The before time should be approximately now - 3 days
-		expectedBefore := time.Now().Add(-customRetention)
-		diff := expectedBefore.Sub(deletedBefore)
-		require.False(t, diff <
-			-time.Minute ||
-			diff >
-				time.Minute,
-		)
-	})
 }
 
 func TestReapInconsistentEventTriggers_PipelineStepReconciled(t *testing.T) {
@@ -1198,25 +1036,19 @@ func TestReaper_RetentionDatabaseClock(t *testing.T) {
 	dbNow := time.Date(2020, 3, 1, 12, 0, 0, 0, time.UTC)
 	passes := func(ms *mockReaperStore) map[string]time.Time {
 		cutoffs := map[string]time.Time{}
-		ms.deleteOldPipelineRunsFn = func(_ context.Context, before time.Time, _ int) (int64, error) {
-			cutoffs["pipeline runs"] = before
-			return 0, nil
-		}
 		ms.deleteEventTriggersFinishedBeforeFn = func(_ context.Context, before time.Time, _ int) (int64, error) {
 			cutoffs["event triggers"] = before
 			return 0, nil
 		}
 		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil).
-			WithPipelineRetention(48 * time.Hour).WithEventTriggerRetention(72 * time.Hour)
-		r.reapOldPipelineRuns(context.Background())
+			WithEventTriggerRetention(72 * time.Hour)
 		r.reapOldEventTriggers(context.Background())
 		return cutoffs
 	}
 
-	t.Run("DUR-091 pipeline runs and event triggers age on the database clock", func(t *testing.T) {
+	t.Run("DUR-091 event triggers age on the database clock", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, map[string]time.Time{
-			"pipeline runs":  dbNow.Add(-48 * time.Hour),
 			"event triggers": dbNow.Add(-72 * time.Hour),
 		}, passes(&mockReaperStore{dbNow: dbNow}))
 	})

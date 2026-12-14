@@ -169,7 +169,11 @@ func TestRunStateQueriesUseTheirIndex(t *testing.T) {
 		{"DB-157 finished runs past retention", func() error {
 			_, err := q.DeleteRetainedRuns(ctx, scope, store.RunRetentionCutoffs{Finished: past, DeadLetter: past}, 50)
 			return err
-		}, []string{"idx_runs_finished", "runs_pkey"}, ""}, // runs_pkey: the unfinished pipeline run of a step job run
+		}, []string{"idx_runs_finished", "runs_pkey"}, ""},
+		{"DB-157 finished pipeline runs past retention", func() error {
+			_, err := q.DeleteRetainedPipelineRuns(ctx, scope, past, 50)
+			return err
+		}, []string{"idx_runs_pipeline_finished", "idx_runs_parent", "runs_pkey"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tracer.take()

@@ -45,7 +45,6 @@ func New(_ context.Context, cfg *config.Config, s SchedulerStore, q CronQueue, w
 			WithPipelineCallback(wfCallback),
 		poller: delayedPollerForQueue(s, q, cfg.PollerInterval),
 		reaper: NewReaper(s, cfg.ReaperInterval, cfg.StaleThreshold, cfg.RunRetentionShort, cfg.RunRetentionLong, true, wfCallback).
-			WithPipelineRetention(cfg.PipelineRetention).
 			WithEventTriggerRetention(cfg.EventTriggerRetention).
 			WithDeleteBatchSize(cfg.ReaperDeleteBatchSize).
 			WithStalledThreshold(cfg.StalledPipelineThreshold).

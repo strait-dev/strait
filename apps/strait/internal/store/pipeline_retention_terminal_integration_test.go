@@ -14,7 +14,8 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestDeletePipelineRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing.T) {
+// RUNS-258: every final state of a pipeline run ages out, and an undo under way holds it.
+func TestDeleteRetainedPipelineRuns_IncludesAllTerminalStatuses(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -56,7 +57,7 @@ func TestDeletePipelineRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing
 			"set finished_at for the run being undone: %v", err)
 	}
 
-	deleted, err := q.DeletePipelineRunsFinishedBefore(ctx, time.Now().UTC().Add(-24*time.Hour), 100)
+	deleted, err := q.DeleteRetainedPipelineRuns(ctx, scopedProject(projectID), time.Now().UTC().Add(-24*time.Hour), 100)
 	require.NoError(t, err)
 	require.Equal(t, int64(
 		len(deletedIDs)), deleted,

@@ -55,7 +55,6 @@ type mockReaperStore struct {
 	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
 	resumeFromReceivedWaitFn                  func(ctx context.Context, triggerID, runID string) (bool, error)
-	deleteOldPipelineRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
 	updateEventTriggerStatusFn                func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	listReceivedEventTriggersWithStaleStepsFn func(ctx context.Context) ([]domain.EventTrigger, error)
 	deleteOutboxHistoryFn                     func(context.Context, time.Time, int) (int64, error)
@@ -454,13 +453,6 @@ func (m *mockReaperStore) UpdatePipelineStepApproval(ctx context.Context, id, st
 		return m.updatePipelineApprovalFn(ctx, id, status, approvedBy, approvedAt, errMsg)
 	}
 	return nil
-}
-
-func (m *mockReaperStore) DeletePipelineRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
-	if m.deleteOldPipelineRunsFn != nil {
-		return m.deleteOldPipelineRunsFn(ctx, before, limit)
-	}
-	return 0, nil
 }
 
 func (m *mockReaperStore) UpdateEventTriggerStatus(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {

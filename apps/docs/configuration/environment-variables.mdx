@@ -355,8 +355,9 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 
 ## Retention
 
-How long finished runs are kept is a project setting, `retention_runs_days` (30 by default), with
-an optional `retention_dead_letter_days` for dead-letter runs. The `run_retention_days` limit caps
+How long finished runs and pipeline runs are kept is a project setting, `retention_runs_days` (30 by
+default), with an optional `retention_dead_letter_days` for dead-letter runs. A pipeline run is
+deleted after the job runs of its steps and after its child pipeline runs. The `run_retention_days` limit caps
 both. A run is never deleted while it still answers its idempotency key (24 hours) or while its
 job's dedup or rate limit window counts it. Inbound events are kept for `retention_events_days`, 7 to
 30 and 30 by default. A deleted project is purged 30 days after the delete.
@@ -366,8 +367,7 @@ job's dedup or rate limit window counts it. Inbound events are kept for `retenti
 | `DATABASE_PURGE_URL` | - | PostgreSQL connection as the `strait_purge` role, which deletes the audit log of a purged project. Unset keeps those logs. Needs the same `sslmode` as `DATABASE_URL`. See [the purge role](/guides/deployment#purge-role). |
 | `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
 | `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
-| `PIPELINE_RUN_RETENTION_DAYS` | `30` | Retention for pipeline run data. |
-| `PIPELINE_RETENTION` | `30d` | Legacy pipeline retention duration used by scheduler cleanup. |
+| `PIPELINE_RETENTION` | `30d` | How long the finished pipeline runs of a project are kept while the project has changed no setting. After that its `retention_runs_days` counts for them too. |
 | `EVENT_TRIGGER_RETENTION` | - | Duration for event trigger retention. |
 | `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |

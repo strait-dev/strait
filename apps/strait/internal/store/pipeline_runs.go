@@ -302,30 +302,6 @@ func pipelineRunPageSQL(states, where string, args *sqlArgs, cursor *domain.Page
 		))` + keysetOrder("r.created_at", "r.id", newestFirst)
 }
 
-func (q *Queries) DeletePipelineRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeletePipelineRunsFinishedBefore")
-	defer span.End()
-
-	if limit <= 0 {
-		limit = 100
-	}
-
-	var deleted int64
-	if err := q.db.QueryRow(ctx, deletePipelineRunsSQL(`
-			SELECT id
-			FROM pipeline_runs
-			WHERE index_state IN `+pipelineRunFinalIndexStates+`
-			  AND undo_state IS DISTINCT FROM 'running'
-			  AND finished_at IS NOT NULL
-			  AND finished_at < $1
-			ORDER BY finished_at ASC
-			LIMIT $2`), before, limit).Scan(&deleted); err != nil {
-		return 0, fmt.Errorf("delete old pipeline runs: %w", err)
-	}
-
-	return deleted, nil
-}
-
 func (q *Queries) UpdatePipelineRunStatus(ctx context.Context, id string, from, to domain.PipelineRunStatus, fields map[string]any) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdatePipelineRunStatus")
 	defer span.End()

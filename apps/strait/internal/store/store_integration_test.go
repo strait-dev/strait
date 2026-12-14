@@ -5162,7 +5162,7 @@ func TestGetStepRunByPipelineRunAndRef(t *testing.T) {
 	)
 }
 
-func TestDeletePipelineRunsFinishedBefore(t *testing.T) {
+func TestDeleteRetainedPipelineRuns(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -5192,7 +5192,7 @@ func TestDeletePipelineRunsFinishedBefore(t *testing.T) {
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
 
-	deleted, err := q.DeletePipelineRunsFinishedBefore(ctx, time.Now().UTC().Add(-24*time.Hour), 100)
+	deleted, err := q.DeleteRetainedPipelineRuns(ctx, scopedProject(projectID), time.Now().UTC().Add(-24*time.Hour), 100)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
 

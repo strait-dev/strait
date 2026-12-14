@@ -224,7 +224,7 @@ func purgeUntilEmpty(steps ...purgeStep) purgeStep {
 // event is written: nothing of the project is left to hear it. It leaves the
 // pipeline runs, whose steps the purge deletes in batches of their own first.
 func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (deleted int64, done bool, err error) {
-	ids, err := q.sweepRunIDs(ctx, `r.project_id = $1 AND r.kind <> 'pipeline'`, "id", projectID, int(limit))
+	ids, err := q.sweepRunIDs(ctx, `r.project_id = $1 AND r.kind <> 'pipeline'`, sweepRunTimeline, "id", projectID, int(limit))
 	if err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}

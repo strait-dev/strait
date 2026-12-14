@@ -76,10 +76,6 @@ func (baseReaperStore) MoveRuns(_ context.Context, moves []store.RunMove) ([]err
 	return make([]error, len(moves)), nil
 }
 
-func (baseReaperStore) DeletePipelineRunsFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
-	return 0, nil
-}
-
 func (baseReaperStore) UpdateEventTriggerStatus(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 	return nil
 }

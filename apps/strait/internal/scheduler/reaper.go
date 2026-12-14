@@ -26,7 +26,6 @@ import (
 )
 
 const (
-	defaultPipelineRetention     = 30 * 24 * time.Hour
 	defaultEventTriggerRetention = 30 * 24 * time.Hour
 	defaultDeleteBatchLimit      = 100
 )
@@ -42,7 +41,6 @@ type ReaperStore interface {
 	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
 	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
 	ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error)
-	DeletePipelineRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	// DatabaseTime is the clock every retention window of the reaper is counted on.
@@ -157,7 +155,6 @@ type Reaper struct {
 	store                      ReaperStore
 	interval                   time.Duration
 	staleThreshold             time.Duration
-	pipelineRetention          time.Duration
 	eventTriggerRetention      time.Duration
 	stalledThreshold           time.Duration
 	deleteBatchLimit           int
@@ -210,7 +207,6 @@ func NewReaper(
 		store:                 s,
 		interval:              interval,
 		staleThreshold:        staleThreshold,
-		pipelineRetention:     defaultPipelineRetention,
 		eventTriggerRetention: defaultEventTriggerRetention,
 		stalledThreshold:      15 * time.Minute,
 		deleteBatchLimit:      defaultDeleteBatchLimit,
@@ -229,15 +225,6 @@ func NewReaper(
 // WithMetrics sets the telemetry metrics for the reaper.
 func (r *Reaper) WithMetrics(m *telemetry.Metrics) *Reaper {
 	r.metrics = m
-	return r
-}
-
-// WithPipelineRetention sets the retention period for completed pipeline runs.
-// Runs older than this duration are purged by the reaper.
-func (r *Reaper) WithPipelineRetention(d time.Duration) *Reaper {
-	if d > 0 {
-		r.pipelineRetention = d
-	}
 	return r
 }
 
@@ -422,7 +409,6 @@ func (r *Reaper) repairPipelines(ctx context.Context) {
 
 // keepHouse holds both depth monitors, which share the cooldown pruning.
 func (r *Reaper) keepHouse(ctx context.Context) {
-	r.reapOldPipelineRuns(ctx)
 	r.reapOldEventTriggers(ctx)
 	r.monitorDLQDepth(ctx)
 	r.monitorQueueDepth(ctx)
@@ -477,19 +463,6 @@ func (r *Reaper) deleteAged(ctx context.Context, d agedDelete) {
 	if count > 0 {
 		slog.Info("deleted rows past retention", "records", d.records, "count", count, "before", before.UTC())
 	}
-}
-
-func (r *Reaper) reapOldPipelineRuns(ctx context.Context) {
-	if r.pipelineRetention <= 0 {
-		return
-	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapOldPipelineRuns")
-	defer span.End()
-
-	r.deleteAged(ctx, agedDelete{
-		operation: "reap_old_pipeline_runs", records: "pipeline_runs",
-		window: r.pipelineRetention, delete: r.store.DeletePipelineRunsFinishedBefore,
-	})
 }
 
 func (r *Reaper) reapApprovalReminders(ctx context.Context) {

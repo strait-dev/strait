@@ -312,7 +312,6 @@ type PipelineRunStore interface {
 	ListPipelineRunsByProjectScoped(ctx context.Context, scope TenantScope, status *domain.PipelineRunStatus, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error)
 	CreatePipelineRunLabels(ctx context.Context, pipelineRunID string, labels map[string]string) error
 	ListPipelineRunLabels(ctx context.Context, pipelineRunID string) (map[string]string, error)
-	DeletePipelineRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	UpdatePipelineRunStatus(ctx context.Context, id string, from, to domain.PipelineRunStatus, fields map[string]any) error
 	GetPipelineRunsByParent(ctx context.Context, parentPipelineRunID string) ([]domain.PipelineRun, error)
 }

@@ -1209,11 +1209,12 @@ func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *sched
 		alerts = logdrain.NewOperatorWebhook(endpoint)
 	}
 	return scheduler.NewRetention(scheduler.RetentionConfig{
-		Alerts:       alerts,
-		Store:        deps.queries,
-		Projects:     purger,
-		Connections:  projects.NewConnections(deps.queries),
-		RunDaysLimit: usageRunDaysLimit(deps.usage),
+		Alerts:          alerts,
+		Store:           deps.queries,
+		Projects:        purger,
+		Connections:     projects.NewConnections(deps.queries),
+		RunDaysLimit:    usageRunDaysLimit(deps.usage),
+		PipelineDefault: deps.config.PipelineRetention,
 		Records: record.NewRetention(
 			deps.queries, deps.queries, deps.config.AuditRetentionDefaultDays),
 		RecordsInterval: deps.config.ReaperInterval,

@@ -40,17 +40,39 @@ const (
 	sweepFinalStates = `'completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter'`
 )
 
+// sweepStepBudget bounds the steps one batch of pipeline runs deletes, the way
+// sweepRunTimelineBudget bounds the timelines of a batch of the other runs.
+const sweepStepBudget = 10_000
+
 // RetentionProject is how long one project keeps its finished runs.
 type RetentionProject struct {
 	ProjectID      string
 	RunsDays       int
 	DeadLetterDays int
+	// Own says that the project has settings of its own. RunsDays is the default
+	// of the runs that are no pipeline runs when it has none.
+	Own bool
 }
 
-// ListRetentionProjects returns the projects that hold finished runs, with their
-// retention settings. Soft-deleted projects are left out: their runs stay until
-// the purge, so a revived project loses nothing. It steps through
-// idx_runs_finished one project at a time rather than reading every run.
+// finishedRunProjects is the body of a recursive CTE named name that lists the
+// projects with a run in the index states given. It steps through the index of
+// those states one project at a time rather than reading every run.
+func finishedRunProjects(name, states string) string {
+	// run-kinds: all. It finds runs by index_state, which says the kind.
+	return name + `(project_id) AS (
+			(SELECT project_id FROM runs WHERE index_state IN ` + states + ` ORDER BY project_id LIMIT 1)
+			UNION ALL
+			SELECT (SELECT r.project_id FROM runs r
+			        WHERE r.index_state IN ` + states + ` AND r.project_id > ` + name + `.project_id
+			        ORDER BY r.project_id LIMIT 1)
+			FROM ` + name + `
+			WHERE ` + name + `.project_id IS NOT NULL
+		)`
+}
+
+// ListRetentionProjects returns the projects that hold finished runs of any
+// kind, with their retention settings. Soft-deleted projects are left out: their
+// runs stay until the purge, so a revived project loses nothing.
 func (q *Queries) ListRetentionProjects(ctx context.Context, system SystemScope) ([]RetentionProject, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRetentionProjects")
 	defer span.End()
@@ -60,21 +82,14 @@ func (q *Queries) ListRetentionProjects(ctx context.Context, system SystemScope)
 	}
 	var projects []RetentionProject
 	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
-		// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 		rows, err := tq.db.Query(ctx, `
-		WITH RECURSIVE held(project_id) AS (
-			(SELECT project_id FROM runs WHERE index_state IN (`+sweepFinalStates+`) ORDER BY project_id LIMIT 1)
-			UNION ALL
-			SELECT (SELECT r.project_id FROM runs r
-			        WHERE r.index_state IN (`+sweepFinalStates+`) AND r.project_id > held.project_id
-			        ORDER BY r.project_id LIMIT 1)
-			FROM held
-			WHERE held.project_id IS NOT NULL
-		)
+		WITH RECURSIVE `+finishedRunProjects("held", "("+sweepFinalStates+")")+`,
+		`+finishedRunProjects("held_pipelines", pipelineRunFinalIndexStates)+`
 		SELECT h.project_id::text,
 		       COALESCE(s.retention_runs_days, $1),
-		       COALESCE(s.retention_dead_letter_days, s.retention_runs_days, $1)
-		FROM held h
+		       COALESCE(s.retention_dead_letter_days, s.retention_runs_days, $1),
+		       s.project_id IS NOT NULL
+		FROM (SELECT project_id FROM held UNION SELECT project_id FROM held_pipelines) h
 		LEFT JOIN project_settings s ON s.project_id = h.project_id
 		WHERE h.project_id IS NOT NULL AND `+liveProject("h.project_id"), domain.DefaultRunRetentionDays)
 		if err != nil {
@@ -82,7 +97,7 @@ func (q *Queries) ListRetentionProjects(ctx context.Context, system SystemScope)
 		}
 		projects, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (RetentionProject, error) {
 			var p RetentionProject
-			err := row.Scan(&p.ProjectID, &p.RunsDays, &p.DeadLetterDays)
+			err := row.Scan(&p.ProjectID, &p.RunsDays, &p.DeadLetterDays, &p.Own)
 			return p, err
 		})
 		return err
@@ -106,7 +121,8 @@ type RunRetentionCutoffs struct {
 // before their cutoff, with their child rows, in one transaction. Whatever the
 // cutoffs say, it keeps a run that still answers its idempotency key, a run its
 // job's payload deduplication or rate limit window still counts, and a run of a
-// pipeline run that has not finished. It deletes no pipeline run.
+// pipeline run that has not finished. It deletes no pipeline run:
+// DeleteRetainedPipelineRuns does.
 func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cutoffs RunRetentionCutoffs, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRetainedRuns")
 	defer span.End()
@@ -138,10 +154,10 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 					CASE WHEN j.rate_limit_max > 0 THEN COALESCE(j.rate_limit_window_secs, 0) ELSE 0 END)))
 			AND NOT EXISTS (
 				SELECT 1 FROM pipeline_step_runs s
-				JOIN pipeline_runs w ON w.id = s.pipeline_run_id
+				JOIN runs w ON w.id = s.pipeline_run_id AND w.kind = 'pipeline'
 				WHERE s.id = r.pipeline_step_run_id
-				  AND (w.status IN ('running', 'paused') OR w.undo_state = 'running'))`,
-			"finished_at, id", projectID, limit,
+				  AND (w.state IN ('running', 'paused') OR w.undo_state = 'running'))`,
+			sweepRunTimeline, "finished_at, id", projectID, limit,
 			latest, cutoffs.DeadLetter, cutoffs.Finished, SweepKeyWindow.Seconds())
 		if err != nil || len(ids) == 0 {
 			return err
@@ -170,22 +186,95 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 	return deleted, nil
 }
 
+// DeleteRetainedPipelineRuns deletes up to limit pipeline runs of one project
+// that finished before the time given, with their steps, in one transaction. It
+// keeps a run that still answers its idempotency key, one that is being undone,
+// and one that still has a run below it: a job run of a step or of its undo, or a
+// child pipeline run. So a pipeline run goes after its members, whatever keeps
+// those longer.
+func (q *Queries) DeleteRetainedPipelineRuns(ctx context.Context, scope ProjectScope, finishedBefore time.Time, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRetainedPipelineRuns")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("delete retained pipeline runs: %w", err)
+	}
+	var deleted int64
+	err = q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
+		deleted = 0
+		// run-kinds: all. It takes pipeline runs, and any run below one holds it back.
+		ids, err := tq.sweepRunIDs(ctx, `
+			r.project_id = $1
+			AND r.kind = 'pipeline'
+			AND r.index_state IN `+pipelineRunFinalIndexStates+`
+			AND r.undo_state IS DISTINCT FROM 'running'
+			AND r.finished_at < $3::timestamptz
+			AND r.finished_at < now() - make_interval(secs => $4)
+			AND NOT EXISTS (
+				SELECT 1 FROM pipeline_step_runs s JOIN runs m ON m.id = s.job_run_id
+				WHERE s.pipeline_run_id = r.id)
+			AND NOT EXISTS (
+				SELECT 1 FROM compensation_runs c JOIN runs m ON m.id = c.job_run_id
+				WHERE c.pipeline_run_id = r.id)
+			AND NOT EXISTS (SELECT 1 FROM runs child WHERE child.parent_run_id = r.id AND child.kind = 'pipeline')`,
+			sweepRunSteps, "finished_at, id", projectID, limit, finishedBefore, SweepKeyWindow.Seconds())
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		// The steps go before their runs, in one statement for the batch.
+		if _, err := tq.db.Exec(ctx, deleteStepsOfPipelineRunsSQL, ids); err != nil {
+			return fmt.Errorf("delete steps: %w", err)
+		}
+		return tq.db.QueryRow(ctx,
+			deletePipelineRunsSQL(`SELECT id FROM runs WHERE id = ANY($1::uuid[]) AND kind = 'pipeline'`), ids).Scan(&deleted)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete retained pipeline runs: %w", err)
+	}
+	return deleted, nil
+}
+
+// deleteStepsOfPipelineRunsSQL deletes the rows that hang off the steps of the
+// pipeline runs $1 names, and the steps.
+const deleteStepsOfPipelineRunsSQL = `
+	WITH decisions AS (DELETE FROM pipeline_step_decisions WHERE pipeline_run_id = ANY($1::uuid[])),
+	approvals AS (DELETE FROM pipeline_step_approvals WHERE pipeline_run_id = ANY($1::uuid[])),
+	undone AS (DELETE FROM compensation_runs WHERE pipeline_run_id = ANY($1::uuid[]))
+	DELETE FROM pipeline_step_runs WHERE pipeline_run_id = ANY($1::uuid[])`
+
+// sweepWeight counts the rows that go with a run r, and is how many of them one
+// batch deletes. A run is deleted whole, so a batch may pass it by one run.
+type sweepWeight struct {
+	rows   string
+	budget int
+}
+
+var (
+	sweepRunTimeline = sweepWeight{
+		rows:   `COALESCE((SELECT c.events FROM run_timeline_counts c WHERE c.run_id = r.id), 0)`,
+		budget: sweepRunTimelineBudget,
+	}
+	sweepRunSteps = sweepWeight{
+		rows:   `(SELECT count(*) FROM pipeline_step_runs s WHERE s.pipeline_run_id = r.id)`,
+		budget: sweepStepBudget,
+	}
+)
+
 // sweepRunIDs locks up to limit runs matching where, first by order, and returns
-// the leading ones whose timelines fit one batch. The row locks make Postgres
+// the leading ones whose weight fits one batch. The row locks make Postgres
 // check where again against a run that changed while the statement waited. where
 // reads runs as r and binds $1 to the project, $2 to the limit and args from $3.
 // order names plain run columns.
-func (q *Queries) sweepRunIDs(ctx context.Context, where, order, projectID string, limit int, args ...any) ([]string, error) {
+func (q *Queries) sweepRunIDs(ctx context.Context, where string, weight sweepWeight, order, projectID string, limit int, args ...any) ([]string, error) {
 	bound := append([]any{projectID, limit}, args...)
-	// run-kinds: all. where says which: the retention leaves out pipeline runs, the purge of a project
-	// takes every run.
+	// run-kinds: all. where says which.
 	rows, err := q.db.Query(ctx, `
 		SELECT id::text FROM (
 			SELECT locked.id,
-			       sum(locked.timeline_events + 1) OVER (ORDER BY `+order+`) - locked.timeline_events - 1 AS ahead
+			       sum(locked.weight + 1) OVER (ORDER BY `+order+`) - locked.weight - 1 AS ahead
 			FROM (
-				SELECT r.id, r.finished_at,
-				       COALESCE((SELECT c.events FROM run_timeline_counts c WHERE c.run_id = r.id), 0) AS timeline_events
+				SELECT r.id, r.finished_at, `+weight.rows+` AS weight
 				FROM runs r
 				WHERE `+where+`
 				ORDER BY `+order+`
@@ -193,7 +282,7 @@ func (q *Queries) sweepRunIDs(ctx context.Context, where, order, projectID strin
 				FOR UPDATE
 			) locked
 		) weighed
-		WHERE ahead < `+strconv.Itoa(sweepRunTimelineBudget), bound...)
+		WHERE ahead < `+strconv.Itoa(weight.budget), bound...)
 	if err != nil {
 		return nil, fmt.Errorf("choose runs: %w", err)
 	}

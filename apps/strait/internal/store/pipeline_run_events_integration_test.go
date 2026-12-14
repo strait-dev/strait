@@ -115,3 +115,102 @@ func TestPipelineRunEventCarriesItsRun(t *testing.T) {
 	assert.Zero(t, differing)
 	assert.Len(t, pipelineRunEventLog(t, ctx, run.ID), 2)
 }
+
+// RUNS-255, DB-079: a pipeline run is deleted after every run below it, and takes its steps and their
+// rows with it. The events of both tell of it once.
+func TestRetentionTakesAPipelineRunAfterItsMembers(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+	p := newViewProject(t, ctx, q)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := testDB.Pool.Exec(ctx, query, args...)
+		require.NoError(t, err)
+	}
+	count := func(query string, args ...any) (n int) {
+		t.Helper()
+		require.NoError(t, testDB.Pool.QueryRow(ctx, query, args...).Scan(&n))
+		return n
+	}
+	old, cutoff := time.Now().Add(-40*24*time.Hour), time.Now().Add(-30*24*time.Hour)
+	sweep := func() (jobRuns, pipelineRuns int64) {
+		t.Helper()
+		jobRuns, err := q.DeleteRetainedRuns(ctx, p.scope, store.RunRetentionCutoffs{Finished: cutoff, DeadLetter: cutoff}, 100)
+		require.NoError(t, err)
+		pipelineRuns, err = q.DeleteRetainedPipelineRuns(ctx, p.scope, cutoff, 100)
+		require.NoError(t, err)
+		return jobRuns, pipelineRuns
+	}
+	job := mustCreateJob(t, ctx, q, p.id)
+	completed := domain.RunStateCompleted
+	step := &domain.PipelineStep{PipelineID: p.pipeline.ID, StepRef: "a", StepType: domain.PipelineStepTypeSleep}
+	require.NoError(t, q.CreatePipelineStep(ctx, step))
+	member, undo := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed}),
+		testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed})
+	parent, child := p.run(t, ctx, q, domain.WfStatusCompleted), p.run(t, ctx, q, domain.WfStatusCompleted)
+	stepRun := newID()
+	exec(`INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id) VALUES ($1, $2, $3, 'a', $4)`,
+		stepRun, parent.ID, step.ID, member.ID)
+	exec(`INSERT INTO compensation_runs (id, pipeline_run_id, step_run_id, step_ref, compensation_job_id, status, job_run_id)
+		VALUES ($1, $2, $3, 'a', $4, 'completed', $5)`, newID(), parent.ID, stepRun, job.ID, undo.ID)
+	exec(`UPDATE runs SET parent_run_id = $2, pipeline_step_run_id = $3 WHERE id = $1`, child.ID, parent.ID, stepRun)
+	exec(`UPDATE runs SET finished_at = $2, created_at = $2 WHERE id = $1`, parent.ID, old)
+	exec(`DELETE FROM runs WHERE id = $1`, p.jobRun.ID)
+
+	// Each member is young once, and alone holds the pipeline run.
+	for _, below := range []string{member.ID, undo.ID, child.ID} {
+		jobRuns, pipelineRuns := sweep()
+		assert.Zero(t, pipelineRuns)
+		assert.Zero(t, jobRuns)
+		if below == child.ID {
+			break
+		}
+		exec(`UPDATE runs SET finished_at = $2, created_at = $2 WHERE id = $1`, below, old)
+		jobRuns, pipelineRuns = sweep()
+		assert.EqualValues(t, 1, jobRuns)
+		assert.Zero(t, pipelineRuns)
+	}
+	exec(`UPDATE runs SET finished_at = $2, created_at = $2 WHERE id = $1`, child.ID, old)
+	_, pipelineRuns := sweep()
+	assert.EqualValues(t, 1, pipelineRuns, "the child first")
+	_, pipelineRuns = sweep()
+	assert.EqualValues(t, 1, pipelineRuns, "then the run above it")
+
+	assert.Zero(t, count(`SELECT count(*) FROM runs WHERE project_id = $1`, p.id))
+	assert.Zero(t, count(`SELECT (SELECT count(*) FROM pipeline_step_runs) + (SELECT count(*) FROM compensation_runs)`))
+	for _, id := range []string{parent.ID, child.ID} {
+		assert.Equal(t, 1, count(`SELECT count(*) FROM event_outbox WHERE topic = 'pipeline_run.deleted' AND aggregate_id = $1`, id))
+	}
+	assert.Equal(t, 1, count(`SELECT count(*) FROM event_outbox WHERE topic = 'pipeline_step_run.deleted' AND aggregate_id = $1`, stepRun))
+}
+
+// DB-078: a repeated trigger of a pipeline finds the run that holds its key past the window, and takes
+// the key of one that has ended and is not being undone.
+func TestPipelineTriggerKeyIsTakenOverFromAnEndedRun(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+	p := newViewProject(t, ctx, q)
+	holder := p.run(t, ctx, q, domain.WfStatusRunning)
+	key := store.TriggerKey{ProjectID: p.id, Kind: store.TriggerKeyPipeline, DefinitionID: p.pipeline.ID, Key: "k"}
+	heldBy, err := store.ClaimTriggerKey(ctx, testDB.Pool, key, holder.ID)
+	require.NoError(t, err)
+	require.Empty(t, heldBy)
+	_, err = testDB.Pool.Exec(ctx, `UPDATE trigger_keys SET expires_at = now() - interval '1 hour' WHERE project_id = $1`, p.id)
+	require.NoError(t, err)
+	for _, held := range []string{
+		`state = 'running'`, `state = 'paused'`, `state = 'failed', failure_reason = 'job_error', undo_state = 'running'`,
+	} {
+		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET `+held+` WHERE id = $1`, holder.ID)
+		require.NoError(t, err)
+		heldBy, err := store.ClaimTriggerKey(ctx, testDB.Pool, key, newID())
+		require.NoError(t, err)
+		assert.Equal(t, holder.ID, heldBy, held)
+	}
+	_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET undo_state = 'done' WHERE id = $1`, holder.ID)
+	require.NoError(t, err)
+	heldBy, err = store.ClaimTriggerKey(ctx, testDB.Pool, key, newID())
+	require.NoError(t, err)
+	assert.Empty(t, heldBy)
+}

@@ -79,7 +79,7 @@ func TestApprovalsAreDeletedWithTheirRun_ACT097(t *testing.T) {
 			return err
 		}, 6},
 		{"retention of pipeline runs", func() error {
-			deleted, err := q.DeletePipelineRunsFinishedBefore(ctx, time.Now().Add(-30*24*time.Hour), 100)
+			deleted, err := q.DeleteRetainedPipelineRuns(ctx, scopedProject(job.ProjectID), time.Now().Add(-30*24*time.Hour), 100)
 			assert.EqualValues(t, 1, deleted)
 			return err
 		}, 4},
