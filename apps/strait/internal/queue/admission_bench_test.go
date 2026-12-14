@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -69,7 +69,7 @@ func benchmarkTrigger(b *testing.B, limits string) {
 	svc, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: pool, Limits: parsed})
 	require.NoError(b, err)
 
-	var background conc.WaitGroup
+	background := tasks.New(b)
 	defer background.Wait()
 	runCtx, stopRunner := context.WithCancel(ctx)
 	defer stopRunner()
@@ -85,7 +85,7 @@ func benchmarkTrigger(b *testing.B, limits string) {
 		return q.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID, Priority: 1})
 	}
 	// Warm the connections, the route and the first lease before measuring.
-	var warm conc.WaitGroup
+	warm := tasks.New(b)
 	for range callers {
 		warm.Go(func() { require.NoError(b, enqueue(ctx)) })
 	}
@@ -94,7 +94,7 @@ func benchmarkTrigger(b *testing.B, limits string) {
 
 	var samples, waiting int64
 	sampling, stopSampling := context.WithCancel(ctx)
-	var sampler conc.WaitGroup
+	sampler := tasks.New(b)
 	sampler.Go(func() {
 		ticker := time.NewTicker(5 * time.Millisecond)
 		defer ticker.Stop()

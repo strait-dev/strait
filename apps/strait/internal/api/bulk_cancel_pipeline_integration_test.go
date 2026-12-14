@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // oneStepPipeline triggers a pipeline whose one step "work" has a queued job run.
@@ -111,7 +111,7 @@ func TestIntegration_BulkCancelOfPipelineJobRuns(t *testing.T) {
 			_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, pipeline)
 			require.NoError(t, err)
 
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			w := httptest.NewRecorder()
 			wg.Go(func() { f.srv.ServeHTTP(w, route.request(f, work.JobRunID)) })
 			require.Eventually(t, func() bool {

@@ -12,13 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // lockedElsewhere reports whether another transaction holds the row query locks.
@@ -65,7 +65,7 @@ func waitForLockWait(t *testing.T, ctx context.Context) {
 // lets it finish.
 func blockedWrite(t *testing.T, ctx context.Context, holder pgx.Tx, write func() error, inspect func()) {
 	t.Helper()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var err error
 	wg.Go(func() { err = write() })
 	waitForLockWait(t, ctx)

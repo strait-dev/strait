@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // newTestGate builds a gate over a pool of max connections. Thresholds are the
@@ -145,7 +145,7 @@ func TestDBAdmissionGate(t *testing.T) {
 		// One cold request held its slot for a minute, so the estimate says the next would wait 12 s.
 		g.lanes[dbAdmissionWrite].service = time.Minute
 		acquired.Store(6)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() {
 			ticket, verdict := g.acquire(context.Background(), dbAdmissionWrite)
 			assert.True(t, verdict.Admitted, "reason=%q", verdict.Reason)

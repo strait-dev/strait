@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func accProject(t *testing.T, ctx context.Context, q *store.Queries) string {
@@ -44,7 +44,7 @@ func TestAccessKeyRotationIntegrationP2(t *testing.T) {
 
 		start := make(chan struct{})
 		errs := make(chan error, 8)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i := range 8 {
 			wg.Go(func() {
 				<-start

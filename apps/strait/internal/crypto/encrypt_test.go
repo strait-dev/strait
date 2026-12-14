@@ -6,9 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestNewEncryptor_AcceptsRaw32ByteKey(t *testing.T) {
@@ -145,7 +146,7 @@ func TestEncryptor_ConcurrentUse_CRY042(t *testing.T) {
 	const workers = 32
 	const iterations = 50
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range workers {
 		wg.Go(func() {
 			for j := range iterations {

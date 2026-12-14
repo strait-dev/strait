@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // claimStore is an in-memory delivery table with the claim and the batched,
@@ -179,7 +179,7 @@ func runWorker(t *testing.T, store DeliveryStore, opts ...DeliveryWorkerOption) 
 	worker := NewDeliveryWorker(store, slog.New(slog.DiscardHandler),
 		append([]DeliveryWorkerOption{WithAllowPrivateEndpoints(true)}, opts...)...)
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		assert.NoError(t, worker.RunWorker(ctx, time.Hour), "a worker that was told to stop did not fail")
 	})
@@ -293,7 +293,7 @@ func TestEVT133_ShutdownWithOpenRequests(t *testing.T) {
 
 		// The service cancels the worker's context and drains at the same time.
 		cancel()
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		var shutdownErr error
 		wg.Go(func() {
 			ctx, done := context.WithTimeout(context.Background(), 5*time.Second)
@@ -385,7 +385,7 @@ func TestEVT131_OutcomesAreWrittenInBatches(t *testing.T) {
 			return nil
 		}
 		written, errs := make([]bool, len(deliveries)), make([]error, len(deliveries))
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		write := func(i int) {
 			wg.Go(func() { written[i], errs[i] = writer.write(context.Background(), store, deliveries[i]) })
 		}

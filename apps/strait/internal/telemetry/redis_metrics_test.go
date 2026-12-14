@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/testutil/tasks"
 )
 
 type redisMetricsStatsProvider struct {
@@ -197,7 +198,7 @@ func TestRedisMetricsHookConcurrentPoolReads(t *testing.T) {
 				stats.commands.Add(1)
 				return nil
 			})
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range callers {
 			wg.Go(func() {
 				for range each {

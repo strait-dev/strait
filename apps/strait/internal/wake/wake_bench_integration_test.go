@@ -11,10 +11,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/wake"
 )
 
@@ -78,7 +78,7 @@ func BenchmarkCommit(b *testing.B) {
 			b.Cleanup(pool.Close)
 			sender := &countingSender{db: pool}
 			runCtx, stop := context.WithCancel(ctx)
-			var wg conc.WaitGroup
+			wg := tasks.New(b)
 			wg.Go(func() { waker.Run(runCtx, sender) })
 
 			b.ReportAllocs()

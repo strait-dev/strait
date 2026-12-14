@@ -12,7 +12,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -20,6 +19,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // eventDispatchRequestTx runs handleDispatchEvent inside the request transaction
@@ -101,7 +101,7 @@ func TestEventDispatchStored(t *testing.T) {
 	}
 
 	t.Run("TRIG-067 TRIG-086 concurrent deliveries of one key store one event and start one run", func(t *testing.T) {
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		errs := make([]error, 8)
 		for i := range errs {
 			wg.Go(func() {

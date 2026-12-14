@@ -11,13 +11,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -127,7 +127,7 @@ func TestTRIG084_SubscriptionsPerSourceAreCapped(t *testing.T) {
 			jobs[i] = subscriber.job(t)
 		}
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		var created, refused atomic.Int64
 		for _, jobID := range jobs {
 			wg.Go(func() {

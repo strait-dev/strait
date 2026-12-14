@@ -9,12 +9,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // Mock helpers for job chaining.
@@ -876,7 +876,7 @@ func TestChaining_ConcurrentCompletions(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 50 {
 		wg.Go(func() {
 			run := &domain.JobRun{

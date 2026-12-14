@@ -12,13 +12,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -226,7 +226,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		budgets := newPGBudgets()
 
 		var admitted, refused atomic.Int64
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for _, claim := range claims {
 			wg.Go(func() {
 				switch err := budgets.Admit(ctx, claim); {
@@ -262,7 +262,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		// hold together is what admission checks, so it must never be seen past the limit.
 		stop := make(chan struct{})
 		var over atomic.Int64
-		var observer conc.WaitGroup
+		observer := tasks.New(t)
 		observer.Go(func() {
 			for {
 				select {
@@ -290,7 +290,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		// Every claim asks for room while the claims that got it settle: the settle turns a
 		// reservation into spend, so it frees nothing and never makes room for another claim.
 		var admitted, refused atomic.Int64
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for _, claim := range claims {
 			wg.Go(func() {
 				switch err := budgets.Admit(ctx, claim); {
@@ -326,7 +326,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		}
 		costs := usage.NewCostPGStore(testDB.Pool)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for _, claim := range claims {
 			wg.Go(func() {
 				recorded, err := costs.RecordCostEvent(ctx, &usage.CostRecord{
@@ -353,7 +353,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 		}
 		costs := usage.NewCostPGStore(testDB.Pool)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i, claim := range claims {
 			wg.Go(func() {
 				if i == len(claims)/2 {
@@ -438,7 +438,7 @@ func TestBudgetCountersPostgres(t *testing.T) {
 			claims = append(claims, f.claim(t), other.claim(t))
 		}
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i, claim := range claims {
 			wg.Go(func() {
 				require.NoError(t, budgets.Admit(ctx, claim))

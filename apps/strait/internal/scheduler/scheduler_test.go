@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 type lockedTestBuffer struct {
@@ -561,7 +561,7 @@ func TestScheduler_Stop(t *testing.T) {
 }
 
 func TestScheduler_Stop_CompletesWithinTimeout(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	st := &mockSchedulerStore{

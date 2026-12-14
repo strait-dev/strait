@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	fleet "strait/internal/loadtest"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // gatewayLoad is the load of one TestGatewayLoad run. The defaults are the ones LOAD-026 names.
@@ -197,7 +197,7 @@ func startGatewayProcess(t *testing.T, bin, mode, dir, host string) *gatewayProc
 	require.NoError(t, cmd.Start())
 	p.pid = cmd.Process.Pid
 
-	var wait conc.WaitGroup
+	wait := tasks.New(t)
 	wait.Go(func() {
 		_ = cmd.Wait()
 		close(p.exited)

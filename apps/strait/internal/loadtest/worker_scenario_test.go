@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -28,6 +27,7 @@ import (
 
 	"strait/internal/loadtest"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -64,10 +64,11 @@ type echoWorkerServer struct {
 	totalDispatched atomic.Int64
 	totalResults    atomic.Int64
 	totalToDispatch int
+	t               testing.TB
 }
 
 func (s *echoWorkerServer) StreamTasks(stream workerv1.WorkerService_StreamTasksServer) error {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(s.t)
 	ctx := stream.Context()
 
 	// 1. Receive registration.
@@ -149,7 +150,7 @@ func (s *echoWorkerServer) StreamTasks(stream workerv1.WorkerService_StreamTasks
 // startTestGRPCServer starts an in-process gRPC server and returns its address.
 func startTestGRPCServer(t *testing.T, srv *echoWorkerServer) string {
 	t.Helper()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -178,7 +179,7 @@ func startTestGRPCServer(t *testing.T, srv *echoWorkerServer) string {
 func TestWorkerScenario_SmokeTest(t *testing.T) {
 	const totalDispatches = 100
 
-	srvImpl := &echoWorkerServer{totalToDispatch: totalDispatches}
+	srvImpl := &echoWorkerServer{totalToDispatch: totalDispatches, t: t}
 	addr := startTestGRPCServer(t, srvImpl)
 
 	cfg := loadtest.DefaultWorkerConfig()
@@ -359,7 +360,7 @@ func TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063(t *testing.T) 
 func TestGRPCClientConnect_Insecure(t *testing.T) {
 	t.Parallel()
 
-	srvImpl := &echoWorkerServer{totalToDispatch: 0}
+	srvImpl := &echoWorkerServer{totalToDispatch: 0, t: t}
 	addr := startTestGRPCServer(t, srvImpl)
 
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))

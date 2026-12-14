@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -20,6 +19,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -149,7 +149,7 @@ func TestIntegration_AResultTheDatabaseDoesNotTakeAtOnce(t *testing.T) {
 		job.Queue = queue
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		connect := func(wg *conc.WaitGroup, inFlight ...*workerv1.InFlightTask) (*workerStream, chan error) {
+		connect := func(wg *tasks.Group, inFlight ...*workerv1.InFlightTask) (*workerStream, chan error) {
 			stream := &workerStream{
 				ctx:      metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer "+rawKey)),
 				toServer: make(chan *workerv1.WorkerMessage, 4),
@@ -173,10 +173,10 @@ func TestIntegration_AResultTheDatabaseDoesNotTakeAtOnce(t *testing.T) {
 			}
 		}
 
-		var streams, dispatches conc.WaitGroup
+		streams, dispatches := tasks.New(t), tasks.New(t)
 		defer streams.Wait()
 		defer cancel()
-		first, firstClosed := connect(&streams)
+		first, firstClosed := connect(streams)
 		require.NotNil(t, next(first).GetAck())
 		require.NotNil(t, next(first).GetConnected())
 
@@ -202,7 +202,7 @@ func TestIntegration_AResultTheDatabaseDoesNotTakeAtOnce(t *testing.T) {
 		require.Equal(t, domain.WorkerTaskStatusAssigned, task.Status, "the assignment has to stay open for the result")
 
 		accept()
-		_, _ = connect(&streams, &workerv1.InFlightTask{
+		_, _ = connect(streams, &workerv1.InFlightTask{
 			RunId: run.ID, AssignmentId: assignment.GetAssignmentId(), Attempt: 1, Status: "completed", OutputJson: []byte(`{"n":1}`),
 		})
 		dispatches.Wait()

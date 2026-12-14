@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func runIDs(events []domain.RunEvent) []string {
@@ -45,7 +45,7 @@ func always(int, drainRequest) bool { return true }
 
 func startWorker(t *testing.T, w *Worker) {
 	t.Helper()
-	var running conc.WaitGroup
+	running := tasks.New(t)
 	running.Go(func() { w.Run(context.Background()) })
 	t.Cleanup(func() {
 		w.Stop()
@@ -469,11 +469,11 @@ func TestEVT199_Shutdown(t *testing.T) {
 		memory := newMemoryStore(testDrain("drain-1", "proj-1", url))
 		memory.feedRuns("proj-1", 1)
 		w := NewWorker(memory, newTestService(), time.Millisecond)
-		var running conc.WaitGroup
+		running := tasks.New(t)
 		running.Go(func() { w.Run(context.Background()) })
 		<-started
 
-		var stopping conc.WaitGroup
+		stopping := tasks.New(t)
 		stopping.Go(w.Stop)
 		time.AfterFunc(50*time.Millisecond, func() { close(release) })
 		stopping.Wait()
@@ -491,7 +491,7 @@ func TestEVT199_Shutdown(t *testing.T) {
 		w := NewWorker(memory, newTestService(), time.Millisecond)
 		w.grace = 20 * time.Millisecond
 		ctx, cancel := context.WithCancel(context.Background())
-		var running conc.WaitGroup
+		running := tasks.New(t)
 		running.Go(func() { w.Run(ctx) })
 		<-started
 

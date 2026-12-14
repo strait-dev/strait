@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -70,10 +70,10 @@ func TestIntegration_ResultsOfOneStreamDoNotWaitForEachOther(t *testing.T) {
 		f.run2, f.task = seedAnotherTask(t, ctx, f.q, projectID, workerID)
 		streamCtx, cancel := context.WithCancel(ctx)
 		f.stream = newUnitWorkerStream(streamCtx)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		svc := fallbackService(f.q)
 		svc.resultWrites = make(chan struct{}, maxExtraResultWrites)
-		svc.startWorkerRecvLoop(streamCtx, f.gate, &wg, f.streamErr, f.stream, workerID, projectID, newWorkerStreamGuard(nil))
+		svc.startWorkerRecvLoop(streamCtx, f.gate, wg, f.streamErr, f.stream, workerID, projectID, newWorkerStreamGuard(nil))
 		t.Cleanup(func() {
 			cancel()
 			wg.Wait()
@@ -109,7 +109,7 @@ func TestIntegration_ResultsOfOneStreamDoNotWaitForEachOther(t *testing.T) {
 		require.ErrorIs(t, requireLoopErr(t, f.streamErr), io.EOF)
 
 		closed := make(chan struct{})
-		var closing conc.WaitGroup
+		closing := tasks.New(t)
 		closing.Go(func() {
 			f.gate.closeAndWait()
 			close(closed)

@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // drainLimit is the max_concurrency of the job the drain test loads.
@@ -51,7 +52,7 @@ func maxInFlight(calls []Call) int {
 func sampleSlots(ctx context.Context, t *testing.T, s *Stack, jobID string) (stop func() (peak, samples int)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var peak, samples int
 	wg.Go(func() {
 		tick := time.NewTicker(10 * time.Millisecond)
@@ -124,7 +125,7 @@ func TestWorkerDrainKeepsConcurrencyLimit(t *testing.T) {
 			require.NoError(t, err)
 
 			stopSlots := sampleSlots(ctx, t, s, jobID)
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			var exitErr error
 			wg.Go(func() { exitErr = draining.Terminate(ctx) })
 			require.NoError(t, survivor.Resume())

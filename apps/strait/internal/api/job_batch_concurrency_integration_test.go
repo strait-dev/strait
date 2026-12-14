@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +20,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func batchJobItem(projectID, slug string) string {
@@ -66,7 +66,7 @@ func TestConcurrentBatchesWithTheSameSlugs(t *testing.T) {
 	logs := captureRunsLogs(t)
 	records := make([]*httptest.ResponseRecorder, 2)
 	started := time.Now()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i, batch := range [][]string{items, reversed} {
 		wg.Go(func() {
 			records[i] = api.internal(http.MethodPost, "/v1/jobs/batch", projectID, `{"jobs":[`+strings.Join(batch, ",")+`]}`)

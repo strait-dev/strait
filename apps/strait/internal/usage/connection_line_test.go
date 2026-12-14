@@ -13,13 +13,13 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/redisadapter"
 	"strait/internal/testutil/netfault"
+	"strait/internal/testutil/tasks"
 )
 
 // heldCarry is a Redis whose calls end when the test says so. With no limit every place is granted.
@@ -71,7 +71,7 @@ func TestSlotLine(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			line, held := newHeldLine()
-			var streams conc.WaitGroup
+			streams := tasks.New(t)
 			var admitted atomic.Int64
 			connect := func(id string) {
 				streams.Go(func() {
@@ -106,7 +106,7 @@ func TestSlotLine(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			line, held := newHeldLine()
-			var streams conc.WaitGroup
+			streams := tasks.New(t)
 			for i := range 4 * slotCallMax {
 				streams.Go(func() { assert.NoError(t, line.wait(t.Context(), lineSlot("storm", strconv.Itoa(i)))) })
 			}
@@ -126,7 +126,7 @@ func TestSlotLine(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			line, held := newHeldLine()
-			var streams conc.WaitGroup
+			streams := tasks.New(t)
 			streams.Go(func() { assert.NoError(t, line.wait(t.Context(), lineSlot("p1", "stays"))) })
 			synctest.Wait()
 			ctx, cancel := context.WithCancel(t.Context())
@@ -147,7 +147,7 @@ func TestSlotLine(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			line, held := newHeldLine()
-			var streams conc.WaitGroup
+			streams := tasks.New(t)
 			streams.Go(func() { assert.NoError(t, line.wait(t.Context(), lineSlot("p1", "first"))) })
 			synctest.Wait()
 			streams.Go(func() { assert.NoError(t, line.wait(t.Context(), lineSlot("p1", "leads"))) })
@@ -175,7 +175,7 @@ func TestSlotLine(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			line, held := newHeldLine()
 			ctx, cancel := context.WithCancel(t.Context())
-			var streams conc.WaitGroup
+			streams := tasks.New(t)
 			streams.Go(func() {
 				assert.NoError(t, line.wait(ctx, lineSlot("p1", "carries")), "its caller has the place and gives it back")
 			})
@@ -196,7 +196,7 @@ func TestSlotLine(t *testing.T) {
 			line, held := newHeldLine()
 			away := errors.New("no answer")
 			var refused atomic.Int64
-			var streams conc.WaitGroup
+			streams := tasks.New(t)
 			connect := func() {
 				streams.Go(func() {
 					if errors.Is(line.wait(t.Context(), lineSlot("p1", "x")), away) {
@@ -298,7 +298,7 @@ func TestConnectStorm(t *testing.T) {
 		l, client, adapter := gatewayOver(t, fixedRedis(t).Addr(), `{"default":{"workers":"unlimited","workers_per_key":2000}}`, hook, redisadapter.Config{})
 
 		ctx, stop := context.WithCancel(t.Context())
-		var others conc.WaitGroup
+		others := tasks.New(t)
 		for range 64 {
 			others.Go(func() {
 				for ctx.Err() == nil {
@@ -308,7 +308,7 @@ func TestConnectStorm(t *testing.T) {
 		}
 		connections := make([]domain.WorkerConnection, streams)
 		errs := make([]error, streams)
-		var storm conc.WaitGroup
+		storm := tasks.New(t)
 		for i := range streams {
 			storm.Go(func() {
 				connections[i], errs[i] = l.ReserveConnection(t.Context(), streamOf("p1", strconv.Itoa(i)), lease)
@@ -339,7 +339,7 @@ func TestConnectStorm(t *testing.T) {
 		const limits = `{"default":{"workers":100,"workers_per_key":30}}`
 		mr := fixedRedis(t)
 		var admitted [5]atomic.Int64
-		var storm conc.WaitGroup
+		storm := tasks.New(t)
 		for gateway := range 2 {
 			l, _, _ := gatewayOver(t, mr.Addr(), limits, nil, redisadapter.Config{})
 			for i := range 1_000 {
@@ -381,7 +381,7 @@ func TestConnectStorm(t *testing.T) {
 		proxy.Blackhole()
 		const streams = 4 * slotCallMax
 		var refused atomic.Int64
-		var storm conc.WaitGroup
+		storm := tasks.New(t)
 		began := time.Now()
 		for i := range streams {
 			storm.Go(func() {

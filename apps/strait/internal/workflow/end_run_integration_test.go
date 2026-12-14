@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // parentAndChild is a pipeline run whose step "sub" waits for a child run with
@@ -77,7 +77,7 @@ func TestEndRunsLockOrder(t *testing.T) {
 			_, err = finishing.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, child.ID)
 			require.NoError(t, err)
 
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			var canceled []string
 			wg.Go(func() {
 				ids, err := s.cancelRuns(ctx, request.ids(parent.ID, child.ID)...)
@@ -103,7 +103,7 @@ func TestEndRunsLockOrder(t *testing.T) {
 			parent, child := s.parentAndChild(t)
 			work := s.step(t, child.ID, "work")
 
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { assert.NoError(t, s.endStep(ctx, work, domain.RunStateCompleted, nil)) })
 			wg.Go(func() {
 				_, err := s.cancelRuns(ctx, parent.ID, child.ID)
@@ -206,7 +206,7 @@ func TestEndRunsEndsChildPipelineRuns(t *testing.T) {
 		// the child while the cancel waits.
 		first := s.step(t, parent.ID, "first")
 		release := s.holdRun(t, parent.ID)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { assert.NoError(t, s.endStep(ctx, first, domain.RunStateCompleted, nil)) })
 		s.waitForLockWaiters(t, 1)
 		wg.Go(func() {

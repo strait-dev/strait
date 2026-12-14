@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"strait/internal/queue"
+	"strait/internal/testutil/tasks"
 )
 
 type fakeBPSampler struct {
@@ -97,7 +97,7 @@ func TestBackpressureSampler_TickRecordsTheLowestBalance(t *testing.T) {
 }
 
 func TestBackpressureSampler_RunHonoursContext(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	m, err := queue.Metrics()

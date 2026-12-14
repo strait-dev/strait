@@ -16,13 +16,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 const (
@@ -158,7 +158,7 @@ func startHerdNode(t *testing.T, ctx context.Context, tdb *testutil.TestDB) herd
 	require.NoError(t, pq.PrepareRouteForJob(ctx, &domain.Job{}))
 	node := herdNode{pool: pool, tracer: tracer, cron: NewCronScheduler(st, pq, nil).WithAdvisoryLocker(st)}
 	runCtx, cancel := context.WithCancel(ctx)
-	var running conc.WaitGroup
+	running := tasks.New(t)
 	running.Go(func() { node.cron.Run(runCtx) })
 	t.Cleanup(func() {
 		cancel()
@@ -173,7 +173,7 @@ func startHerdNode(t *testing.T, ctx context.Context, tdb *testutil.TestDB) herd
 func watchCronHerd(t *testing.T, ctx context.Context, pool *pgxpool.Pool, nodes []herdNode, due time.Time) (latencies []time.Duration, peakConns int32, peakWaiting int) {
 	t.Helper()
 	done := make(chan struct{})
-	var sampler conc.WaitGroup
+	sampler := tasks.New(t)
 	sampler.Go(func() {
 		ticker := time.NewTicker(2 * time.Millisecond)
 		defer ticker.Stop()

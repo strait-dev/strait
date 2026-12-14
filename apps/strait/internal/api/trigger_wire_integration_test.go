@@ -22,7 +22,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -32,6 +31,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -234,7 +234,7 @@ func newWireRig(tb testing.TB, opts wireOptions) *wireRig {
 
 	meters, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: db})
 	require.NoError(tb, err)
-	var leases conc.WaitGroup
+	leases := tasks.New(tb)
 	leases.Go(func() { _ = meters.RunLeases(store.PlatformContext(ctx, store.PlatformScheduler)) })
 	tb.Cleanup(func() {
 		cancel()
@@ -382,7 +382,7 @@ func TestTriggerWire_QuotaIsExact(t *testing.T) {
 			require.NoError(t, err)
 
 			var created, refused, busy atomic.Int64
-			var callersDone conc.WaitGroup
+			callersDone := tasks.New(t)
 			for i := range callers {
 				callersDone.Go(func() {
 					key := ""
@@ -455,7 +455,7 @@ func BenchmarkTriggerWire(b *testing.B) {
 				b.ResetTimer()
 				var left atomic.Int64
 				left.Store(int64(b.N))
-				var work conc.WaitGroup
+				work := tasks.New(b)
 				for range callers {
 					work.Go(func() {
 						for left.Add(-1) >= 0 {

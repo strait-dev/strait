@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestLoadRateLimit_BurstTrigger(t *testing.T) {
@@ -31,7 +31,7 @@ func TestLoadRateLimit_BurstTrigger(t *testing.T) {
 
 	const burst = 200
 	var successes, failures atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	start := time.Now()
 
 	for range burst {
@@ -65,7 +65,7 @@ func TestLoadRateLimit_SustainedRead(t *testing.T) {
 
 	const duration = 5 * time.Second
 	var total, successes atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	deadline := time.Now().Add(duration)
 
@@ -107,7 +107,7 @@ func TestLoadRateLimit_MixedBurstReadWrite(t *testing.T) {
 	const workers = 10
 	const requestsPerWorker = 50
 	var reads, writes, readSuccess, writeSuccess atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range workers {
 		wg.Go(func() {

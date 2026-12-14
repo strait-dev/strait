@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestRunLifecycle_CancelTerminalRun verifies that canceling a run already in a
@@ -75,7 +75,7 @@ func TestRunLifecycle_CancelConcurrent(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make([]int, 10)
 	for i := range 10 {
 		idx := i
@@ -340,7 +340,7 @@ func TestRunLifecycle_PauseResumeRace(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 10 {
 		idx := i
 		wg.Go(func() {

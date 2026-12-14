@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // A write still in flight from the previous test holds some table when the next test cleans.
@@ -31,7 +31,7 @@ func TestCleanTablesWithAWriterInFlight(t *testing.T) {
 		require.NoError(t, err)
 
 		var cleaned error
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { cleaned = db.CleanTables(ctx) })
 		time.Sleep(300 * time.Millisecond)
 

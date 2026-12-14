@@ -12,8 +12,9 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // TestRateLimit_ZeroWindow verifies behavior when window is zero.
@@ -155,7 +156,7 @@ func TestRateLimit_ConcurrentAccess(t *testing.T) {
 
 	var allowed atomic.Int64
 	var denied atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range goroutines {
 		wg.Go(func() {

@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func loadVolume() int {
@@ -119,7 +119,7 @@ func TestLoadQueue_ConcurrentEnqueue(t *testing.T) {
 	const workers = 20
 	perWorker := loadVolume() / workers
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var failures atomic.Int64
 	start := time.Now()
 
@@ -171,7 +171,7 @@ func TestLoadQueue_ConcurrentDequeue(t *testing.T) {
 	}
 
 	const workers = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var totalDequeued atomic.Int64
 	start := time.Now()
 
@@ -211,7 +211,7 @@ func TestLoadQueue_EnqueueDequeueInterleaved(t *testing.T) {
 
 	const duration = 5 * time.Second
 	var enqueued, dequeued atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	ctx2, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()

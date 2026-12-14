@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // trigDiesBeforeCommit writes the run in the fire transaction and then fails,
@@ -139,7 +139,7 @@ func TestTRIG042_WorkflowRunLimitHoldsAcrossCreations(t *testing.T) {
 	}
 
 	t.Run("S3 TRIG-042 two creations cannot both take the last place", func(t *testing.T) {
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		second := make(chan error, 1)
 
@@ -166,7 +166,7 @@ func TestTRIG038_SkipHoldsAcrossFires(t *testing.T) {
 	next := at.Add(time.Minute)
 
 	t.Run("S4 TRIG-038 a fire waits for another fire's run before it counts", func(t *testing.T) {
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 
 		f.scheduler(ctx, trigPausesBeforeCommit{CronQueue: f.pq, pause: func() {
@@ -224,7 +224,7 @@ func TestTRIG048_FireClaimAndRunCommitTogether(t *testing.T) {
 
 	t.Run("TRIG-048 the next leader repeats the fire once under the same key", func(t *testing.T) {
 		f.makeDue(t, ctx, f.job.ID, at)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		// One fewer than the test pool holds, so a leader waiting on a row never
 		// starves the one it waits for.
 		for range 3 {

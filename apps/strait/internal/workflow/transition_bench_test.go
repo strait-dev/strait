@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/workflow"
 )
 
@@ -62,7 +62,7 @@ func (h *stepBench) warmDependentsCache(b *testing.B) {
 	b.Helper()
 	h.callback.WithJobDependentsCache()
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg conc.WaitGroup
+	wg := tasks.New(b)
 	wg.Go(func() { h.callback.ListenForJobDependencies(ctx, h.db.Pool.Config().ConnString()) })
 	b.Cleanup(func() { cancel(); wg.Wait() })
 	time.Sleep(500 * time.Millisecond)
@@ -296,7 +296,7 @@ func BenchmarkStepFanIn(b *testing.B) {
 				}
 				h.counter.Reset()
 				start := time.Now()
-				var wg conc.WaitGroup
+				wg := tasks.New(b)
 				jobs := make(chan *domain.JobRun, width)
 				for range callers {
 					wg.Go(func() {

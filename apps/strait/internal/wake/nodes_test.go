@@ -9,9 +9,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 type nodesDB struct {
@@ -73,7 +74,7 @@ func TestNodes(t *testing.T) {
 		db := &nodesDB{err: errors.New("away")}
 		n := NewNodes(nil)
 		ctx, cancel := context.WithCancel(context.Background())
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { n.Run(ctx, db) })
 		n.Wake("lost")
 		require.Eventually(t, func() bool { return db.count() == 1 }, 5*time.Second, time.Millisecond)
@@ -90,7 +91,7 @@ func TestNodes(t *testing.T) {
 		db := &nodesDB{panics: 1}
 		n := NewNodes(nil)
 		ctx, cancel := context.WithCancel(context.Background())
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { n.Run(ctx, db) })
 		n.Wake("lost")
 		require.Eventually(t, func() bool { return db.count() == 1 }, 5*time.Second, time.Millisecond)

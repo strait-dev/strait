@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestEventTriggerLoadCreate measures throughput of creating event triggers.
@@ -73,7 +73,7 @@ func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 			CreateEventTrigger(ctx, triggers[i]))
 	}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errs := make([]error, concurrency)
 	now := time.Now()
 	payload := json.RawMessage(`{"approved":true}`)

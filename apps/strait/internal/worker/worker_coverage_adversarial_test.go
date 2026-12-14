@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // adaptive.go:Run -- context cancellation, error handling, probe updates
 
 func TestAdaptiveRun_NilProbe_ReturnsImmediately(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -37,7 +38,7 @@ func TestAdaptiveRun_NilProbe_ReturnsImmediately(t *testing.T) {
 }
 
 func TestAdaptiveRun_ContextCancellation(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -78,7 +79,7 @@ func TestAdaptiveRun_ContextCancellation(t *testing.T) {
 }
 
 func TestAdaptiveRun_ProbeError_ContinuesPolling(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -122,7 +123,7 @@ func TestAdaptiveRun_ProbeError_ContinuesPolling(t *testing.T) {
 }
 
 func TestAdaptiveRun_ZeroInterval_DefaultsTo10s(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -147,7 +148,7 @@ func TestAdaptiveRun_ZeroInterval_DefaultsTo10s(t *testing.T) {
 }
 
 func TestAdaptiveRun_NilLogger_DoesNotPanic(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -184,7 +185,7 @@ func TestAdaptiveRun_NilLogger_DoesNotPanic(t *testing.T) {
 }
 
 func TestAdaptiveRun_UpdatesLimit_WhenProbeSignalsLoad(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -219,7 +220,7 @@ func TestAdaptiveConcurrency_ConcurrentAccess(t *testing.T) {
 	t.Parallel()
 
 	a := NewAdaptiveConcurrency(1, 1000, 50)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 10 {
 		wg.Go(func() {
 			for j := range 100 {
@@ -274,7 +275,7 @@ func TestAdaptiveConcurrency_RapidFluctuations(t *testing.T) {
 }
 
 func TestAdaptiveConcurrency_NegativeInterval_DefaultsGracefully(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

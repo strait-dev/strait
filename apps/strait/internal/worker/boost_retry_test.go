@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func TestHandleFailure_RetryBoostsPriority(t *testing.T) {
@@ -757,7 +757,7 @@ func TestHandleFailure_RapidSequentialRetriesNoDataRace(t *testing.T) {
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", RetryPriorityBoost: 2, MaxAttempts: 10}
 	policy := executionPolicy{maxAttempts: 10, timeoutSecs: 30}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 20 {
 		wg.Go(func() {
 			run := &domain.JobRun{

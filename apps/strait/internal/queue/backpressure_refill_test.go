@@ -8,16 +8,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // startRefills runs the background refills of b for the test, and returns what stops them.
 func startRefills(t *testing.T, b *Backpressure) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	var loop conc.WaitGroup
+	loop := tasks.New(t)
 	loop.Go(func() { assert.NoError(t, b.RunRefills(ctx)) })
 	stop = sync.OnceFunc(func() {
 		cancel()

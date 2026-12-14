@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestTOCTOU_TokenExpiryBoundary tests boundary behavior of token expiry
@@ -217,7 +217,7 @@ func TestTOCTOU_ConcurrentBudgetCheckSpend(t *testing.T) {
 	}
 
 	const goroutines = 100
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successes int64
 	var mu sync.Mutex
 

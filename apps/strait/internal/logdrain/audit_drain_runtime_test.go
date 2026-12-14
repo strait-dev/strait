@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestAuditSIEMDrain_BufferFullDropsAndCounts forces the internal channel
@@ -24,7 +24,7 @@ import (
 // server; we instead rely on no-hang behavior and that the non-dropped
 // subset never exceeds the buffer + in-flight batch).
 func TestAuditSIEMDrain_BufferFullDropsAndCounts(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 
 	// Server that hangs until the test ends, to guarantee the forwarder
 	// goroutine is stuck on the HTTP call and the buffer fills.
@@ -289,7 +289,7 @@ func TestSIEMDrain_Enqueue_Stop_NoSendOnClosedChannel(t *testing.T) {
 		drain := NewAuditSIEMDrain(srv.URL, "", 10, 10*time.Millisecond)
 		drain.Start(context.Background())
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		stopWaiting := make(chan struct{})
 		for range 8 {
 			wg.Go(func() {

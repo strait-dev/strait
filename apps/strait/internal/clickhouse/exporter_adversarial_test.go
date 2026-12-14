@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
+
+	"strait/internal/testutil/tasks"
 )
 
 // NewExporter edge cases
@@ -468,7 +469,7 @@ func TestExporter_ConcurrentEnqueueAndFlush(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.Start(ctx)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var enqueued atomic.Int64
 
 	// Spawn writers.

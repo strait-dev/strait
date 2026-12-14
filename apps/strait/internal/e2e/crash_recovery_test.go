@@ -14,13 +14,13 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestCrashRecovery_MigrationIdempotency verifies that running migrations a
@@ -135,7 +135,7 @@ func TestCrashRecovery_ProjectQuotaAtomicity(t *testing.T) {
 	require.NoError(t, err)
 
 	// Concurrently update the quota.
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 10 {
 		val := i
 		wg.Go(func() {
@@ -175,7 +175,7 @@ func TestCrashRecovery_JobDependencyRace(t *testing.T) {
 
 	ctx := context.Background()
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var createErrors, deleteErrors atomic.Int32
 
 	for range 10 {
@@ -234,7 +234,7 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 		CreateWorkflow(ctx, wf),
 	)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var runCreated atomic.Bool
 	var versionUpdated atomic.Bool
 

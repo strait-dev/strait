@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -93,7 +93,7 @@ func TestResultHandoffHoldsNoOtherRun_WRK214(t *testing.T) {
 	_, ok := r.TryRegister("run-held", "proj-1", "worker-1", "assign-held", 1)
 	require.True(t, ok)
 	writing, finish := make(chan struct{}), make(chan struct{})
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		sent, err := r.SendAfterHandoff("run-held", "proj-1", "worker-1",
 			&workerv1.TaskResult{RunId: "run-held", AssignmentId: "assign-held", Attempt: 1}, func() (bool, error) {

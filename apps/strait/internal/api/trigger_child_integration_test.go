@@ -14,7 +14,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,6 +21,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestChildRunAdmission(t *testing.T) {
@@ -51,7 +51,7 @@ func TestChildRunAdmission(t *testing.T) {
 	// continued from it.
 	seed := func(t *testing.T, parentID string, continued bool, n int) {
 		t.Helper()
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for worker := range 8 {
 			wg.Go(func() {
 				for i := worker; i < n; i += 8 {
@@ -92,7 +92,7 @@ func TestChildRunAdmission(t *testing.T) {
 		seed(t, parent.ID, false, domain.DefaultMaxChildRuns-2)
 		seed(t, parent.ID, true, 1)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		errs := make([]error, 8)
 		for i := range errs {
 			wg.Go(func() { errs[i] = spawn(parent, childJob.Slug, false) })
@@ -311,7 +311,7 @@ func TestAwaitedSpawn(t *testing.T) {
 			testutil.MustAwaitChild(t, ctx, f.st, parent, kids[i].ID)
 		}
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		errs := make([]error, 2*len(kids))
 		for i, kid := range kids {
 			wg.Go(func() { errs[2*i] = f.complete(kid) })
@@ -356,7 +356,7 @@ func TestAwaitedSpawnRowsRead(t *testing.T) {
 	require.NoError(t, f.st.UpdateRunStatus(ctx, awaited.ID, awaited.Status, domain.RunStateRunning, nil))
 	rest := make([]*domain.JobRun, children-1)
 	kids := append(make([]*domain.JobRun, 0, children), awaited)
-	group := conc.NewWaitGroup()
+	group := tasks.New(t)
 	for part := range 8 {
 		group.Go(func() {
 			for i := part; i < len(rest); i += 8 {

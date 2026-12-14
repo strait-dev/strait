@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // triggersFanoutAnswer is what the dispatch route says about one delivery.
@@ -82,7 +82,7 @@ func TestTriggersFanoutKilledBetweenTargets(t *testing.T) {
 	const countEvents = `SELECT count(*) FROM events WHERE project_id = $1`
 
 	api := s.Process("api")
-	var sending conc.WaitGroup
+	sending := tasks.New(t)
 	var lost error
 	sending.Go(func() { _, lost = deliver(ctx) })
 	backend, err := gate.WaitHeld(ctx)

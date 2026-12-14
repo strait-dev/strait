@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +20,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 	"strait/internal/workflow"
 )
@@ -206,7 +206,7 @@ func TestIntegration_SDKSpawnAwaited(t *testing.T) {
 		for range 10 {
 			parent := f.newParent(t)
 			var codes [2]int
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for i := range codes {
 				wg.Go(func() { codes[i] = f.spawn(t, parent.ID).Code })
 			}
@@ -304,7 +304,7 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		_, err = resume.Exec(ctx, `UPDATE runs SET state = 'queued' WHERE id = $1`, parent.ID)
 		require.NoError(t, err)
 		var fired error
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { fired = f.fireTimers(t) })
 		require.Eventually(t, func() bool {
 			var blocked bool
@@ -441,7 +441,7 @@ func TestIntegration_SDKChildResume(t *testing.T) {
 			}
 
 			var codes [2]int
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for i, child := range children {
 				wg.Go(func() { codes[i] = f.call(t, child, "complete", `{}`).Code })
 			}

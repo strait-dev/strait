@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/leonardomso/tick"
 	"github.com/lmittmann/tint"
 	"github.com/redis/go-redis/v9"
 	otelattr "go.opentelemetry.io/otel/attribute"
@@ -136,6 +137,12 @@ func runServe(ctx context.Context, modeOverride string) error {
 			slog.Error("failed to shutdown metrics", "error", err)
 		}
 	}()
+
+	taskHook, err := telemetry.TaskHook()
+	if err != nil {
+		return fmt.Errorf("init task hook: %w", err)
+	}
+	ctx = tick.WithHook(ctx, taskHook)
 
 	profilingShutdown, err := telemetry.InitProfiling(telemetry.ProfilingConfig{
 		Endpoint:    cfg.PyroscopeEndpoint,

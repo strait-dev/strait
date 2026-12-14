@@ -9,9 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // Unit tests for the priority promoter. Integration tests live in
@@ -210,7 +211,7 @@ func TestPriorityPromoter_QuerySanity(t *testing.T) {
 
 func TestPriorityPromoter_RunExitsOnContextCancel(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	db := &fakeDB{rows: 0}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{

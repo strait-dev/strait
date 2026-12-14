@@ -8,9 +8,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // A published TypeID test vector, so the codec is checked against the spec and
@@ -257,7 +258,7 @@ func TestDOM015_ConcurrentGeneration(t *testing.T) {
 	var mu sync.Mutex
 	seen := make(map[uuid.UUID]bool, goroutines*each)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range goroutines {
 		wg.Go(func() {
 			made := make([]uuid.UUID, each)

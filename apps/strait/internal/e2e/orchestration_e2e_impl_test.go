@@ -38,7 +38,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -46,6 +45,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 	"strait/internal/workers"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -174,7 +174,7 @@ func verifyHMACSignature(secret string, r *http.Request) bool {
 //     and compute_cost_microusd = 10 * 20 = 200 micro-USD.
 //   - No goroutine leak: goroutine delta before/after is within tolerance.
 func TestEndToEndWorkerMode(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	mustClean(t)
 

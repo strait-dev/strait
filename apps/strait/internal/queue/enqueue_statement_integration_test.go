@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -37,7 +37,7 @@ func newCountedQueue(t *testing.T, ctx context.Context, limits string, leased bo
 	require.NoError(t, err)
 	if leased {
 		runCtx, stop := context.WithCancel(context.Background())
-		var background conc.WaitGroup
+		background := tasks.New(t)
 		background.Go(func() { assert.NoError(t, svc.RunLeases(runCtx)) })
 		t.Cleanup(func() { stop(); background.Wait() })
 	}
@@ -46,7 +46,7 @@ func newCountedQueue(t *testing.T, ctx context.Context, limits string, leased bo
 		RunAdmission: queue.UsageRunAdmission(svc), RunCounter: queue.UsageRunCounter(svc),
 	})
 	tickerCtx, stopTicker := context.WithCancel(context.Background())
-	var ticker conc.WaitGroup
+	ticker := tasks.New(t)
 	ticker.Go(func() { q.RunTicker(tickerCtx) })
 	t.Cleanup(func() { stopTicker(); ticker.Wait() })
 	return countedQueue{PgQueQueue: q, pool: pool, trips: trips}

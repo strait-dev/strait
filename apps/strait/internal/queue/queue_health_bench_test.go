@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -26,6 +25,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Queue Health Benchmark.
@@ -406,7 +406,7 @@ func (c *snapshotCollector) collect() healthSnapshot {
 }
 
 func TestQueueHealthBench(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	cfg := benchConfigFromEnv()
 	if testing.Short() {
@@ -558,7 +558,7 @@ finished:
 // TestQueueHealthBench_WithLongTxn simulates the PlanetScale death spiral:
 // sustained queue load + a long-running transaction that pins the xmin horizon.
 func TestQueueHealthBench_WithLongTxn(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	cfg := benchConfigFromEnv()
 	if testing.Short() {
@@ -723,7 +723,7 @@ finished2:
 // intentionally left unconsumed so Postgres must retain WAL from the slot's
 // restart_lsn while the queue churns.
 func TestQueueHealthBench_WithLogicalSlot(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	cfg := benchConfigFromEnv()
 	if testing.Short() {

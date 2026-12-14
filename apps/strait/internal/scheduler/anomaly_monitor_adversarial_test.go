@@ -8,16 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // Anomaly monitor lock, cooldown, and lifecycle behavior (INS-070 to INS-083).
 
 func TestAnomalyMonitor_Run_StopsOnCancel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestSchedulerStop_ReturnsAfterComponentTimeout(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	store := &mockSchedulerStore{
 		cron:   &mockCronStore{},

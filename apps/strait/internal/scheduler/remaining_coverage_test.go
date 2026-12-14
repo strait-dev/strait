@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // Section separator.
@@ -17,7 +17,7 @@ import (
 // Section separator.
 
 func TestIndexMaintainer_Run_StopsOnCancel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -41,7 +41,7 @@ func TestIndexMaintainer_Run_StopsOnCancel(t *testing.T) {
 }
 
 func TestDebouncePoller_Run_StopsOnCancel_RC(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -70,7 +70,7 @@ func TestDebouncePoller_Run_StopsOnCancel_RC(t *testing.T) {
 }
 
 func TestBatchFlusher_Run_StopsOnCancel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

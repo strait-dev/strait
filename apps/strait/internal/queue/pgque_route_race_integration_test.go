@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // dropRouteQueues drops the queues the routes name when the test ends: a test that makes new
@@ -141,7 +141,7 @@ func TestPgQue_ConcurrentFirstSetupsShareOneConsumer(t *testing.T) {
 
 			start := make(chan struct{})
 			errs := make([]error, processes)
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for i := range queues {
 				wg.Go(func() {
 					<-start

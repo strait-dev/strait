@@ -10,9 +10,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // gatedStore answers a lease only when the test lets it.
@@ -128,7 +129,7 @@ func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
 			l := newLeases(time.Now)
 			store := &gatedStore{release: make(chan struct{}), granted: 20}
 			var got outcomes
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for range 20 {
 				wg.Go(func() { got.take(t.Context(), l, store.ask) })
 			}
@@ -148,7 +149,7 @@ func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
 			l := newLeases(time.Now)
 			store := &gatedStore{release: make(chan struct{}), err: errors.New("redis is away")}
 			var got outcomes
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for range 20 {
 				wg.Go(func() { got.take(t.Context(), l, store.ask) })
 			}
@@ -168,7 +169,7 @@ func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
 			store := &gatedStore{release: make(chan struct{}), granted: 5}
 			leaving, leave := context.WithCancel(t.Context())
 			var first, rest outcomes
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { first.take(leaving, l, store.ask) })
 			synctest.Wait()
 			wg.Go(func() { rest.take(t.Context(), l, store.ask) })
@@ -189,10 +190,10 @@ func TestREST179_RequestsOfAnEmptySliceShareOneCall(t *testing.T) {
 			store := &gatedStore{release: make(chan struct{}), granted: 5}
 			leaving, leave := context.WithCancel(t.Context())
 			var first, waiter outcomes
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { first.take(t.Context(), l, store.ask) })
 			synctest.Wait()
-			var left conc.WaitGroup
+			left := tasks.New(t)
 			left.Go(func() { waiter.take(leaving, l, store.ask) })
 			synctest.Wait()
 			leave()
@@ -227,7 +228,7 @@ func TestREST442_ACallThatPanicsFailsItsWaiters(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			l := newLeases(time.Now)
 			release := make(chan struct{})
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() {
 				defer func() { assert.Equal(t, "boom", recover(), "the panic goes on to the caller") }()
 				_, _ = l.take(t.Context(), "key", 5000, time.Minute, func(context.Context, int, int64) (leaseReply, error) {

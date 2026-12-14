@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestIntegration_RunsDebounceTriggerWhileFiring(t *testing.T) {
@@ -63,7 +63,7 @@ func TestIntegration_RunsDebounceTriggerWhileFiring(t *testing.T) {
 		}
 
 		pollCtx, stop := context.WithCancel(ctx)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		defer stop()
 		poller := scheduler.NewDebouncePoller(st, q, 20*time.Millisecond)

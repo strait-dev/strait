@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // failableHeartbeatStore implements HeartbeatStore with a configurable batch function.
@@ -126,7 +126,7 @@ func TestHeartbeat_FlushWithEmptyActiveSet(t *testing.T) {
 }
 
 func TestHeartbeat_CollectActiveIDs_ConcurrentSafety(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	store := &failableHeartbeatStore{}
 	hm := NewHeartbeatManager(store, 30*time.Second)

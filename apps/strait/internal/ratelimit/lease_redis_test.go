@@ -11,11 +11,11 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/redisadapter"
+	"strait/internal/testutil/tasks"
 )
 
 // commandLog records what a client sends to Redis, one entry per round trip.
@@ -121,7 +121,7 @@ func TestREST175_NodesSharingAKeyDoNotExceedItsLimit(t *testing.T) {
 		t.Parallel()
 
 		var admitted atomic.Int64
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range 3 {
 			limiter, _ := leaseNode(t, server)
 			for range 8 {

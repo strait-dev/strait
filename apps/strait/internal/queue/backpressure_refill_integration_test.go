@@ -13,12 +13,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // Two processes with background refills admit what one bucket row allows: its burst, and its rate
@@ -31,7 +31,7 @@ func TestIntegration_BackgroundRefillsKeepTheBucketExact(t *testing.T) {
 	mustCreateJob(t, ctx, mustStore(t), projectID)
 
 	refillCtx, stopRefills := context.WithCancel(ctx)
-	var refills conc.WaitGroup
+	refills := tasks.New(t)
 	processes := make([]*queue.Backpressure, 2)
 	for i := range processes {
 		processes[i] = queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{
@@ -45,7 +45,7 @@ func TestIntegration_BackgroundRefillsKeepTheBucketExact(t *testing.T) {
 		defer stopRefills()
 		var admitted atomic.Int64
 		began := time.Now()
-		var running conc.WaitGroup
+		running := tasks.New(t)
 		for caller := range callers {
 			running.Go(func() {
 				for time.Since(began) < 2*time.Second {

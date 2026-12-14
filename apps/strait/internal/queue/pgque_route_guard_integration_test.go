@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // routeGuardBound is well above how long a transaction holder may wait for a
@@ -127,7 +127,7 @@ func TestDB039_PrepareInsideARequestTransactionDoesNotWaitForASecondConnection(t
 // The setup of a route is held by a caller that waits for the pool, and the pool
 // is held by the caller that waits for the setup.
 func TestDB039_TransactionHolderDoesNotWaitOnAnotherSetupOfItsRoute(t *testing.T) {
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	defer wg.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

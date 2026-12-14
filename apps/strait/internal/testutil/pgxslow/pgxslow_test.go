@@ -8,8 +8,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestTracer_UnconditionalDelay(t *testing.T) {
@@ -47,7 +48,7 @@ func TestTracer_PatternMatch(t *testing.T) {
 func TestTracer_ContextCancelShortCircuits(t *testing.T) {
 	t.Parallel()
 
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	tr := New(Rule{Delay: time.Second})
 	ctx, cancel := context.WithCancel(context.Background())

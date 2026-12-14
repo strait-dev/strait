@@ -10,13 +10,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Two transactions each free a slot of two jobs, one statement at a time and in
@@ -54,7 +54,7 @@ func TestRunsSlotsOfTwoJobsFreedInOppositeOrders(t *testing.T) {
 	require.NoError(t, finish(down, running[high.job.ID][0]))
 
 	var upErr error
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { upErr = finish(up, running[high.job.ID][1]) })
 	require.Eventually(t, func() bool {
 		var waiting bool
@@ -91,7 +91,7 @@ func TestRunsReleaseWaitsForAClaimDeletingAParkedRow(t *testing.T) {
 	require.NoError(t, err)
 
 	var finishErr error
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		finishErr = set.st.UpdateRunStatus(ctx, running, domain.RunStateRunning, domain.RunStateCompleted,
 			map[string]any{"finished_at": time.Now()})

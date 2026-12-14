@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // namedServer accepts connections, greets each with one byte, and holds it open
@@ -21,7 +22,7 @@ func namedServer(t *testing.T, name byte) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // a loopback listener of the test
 	require.NoError(t, err)
-	var serving conc.WaitGroup
+	serving := tasks.New(t)
 	serving.Go(func() {
 		for {
 			conn, err := listener.Accept()

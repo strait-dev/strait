@@ -17,12 +17,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/wake"
 	"strait/internal/webhook"
 )
@@ -281,7 +281,7 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 		webhook.WithHTTPTransport(10*time.Second, time.Minute, 100, 50),
 	)
 	runCtx, cancel := context.WithCancel(db.Scope(ctx))
-	var wg conc.WaitGroup
+	wg := tasks.New(b)
 	defer wg.Wait()
 	defer cancel()
 	started := time.Now()
@@ -308,7 +308,7 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 	created := make(map[string]time.Time, shape.count)
 	ids := make([]string, 0, shape.count)
 	var feeding sync.Mutex
-	var producers conc.WaitGroup
+	producers := tasks.New(b)
 	for p := range shape.producers {
 		producers.Go(func() {
 			ticker := time.NewTicker(shape.every)

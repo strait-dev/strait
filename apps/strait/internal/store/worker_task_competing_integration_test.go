@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
@@ -45,7 +45,7 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 	t.Run("EVT-132 nodes that claim at once finalize every task once", func(t *testing.T) {
 		q, all := handedOff(t, 60)
 		var (
-			wg        conc.WaitGroup
+			wg        = tasks.New(t)
 			finalized sends
 		)
 		for range 4 {

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func TestShardedBulkhead_AcquireUpToLimit(t *testing.T) {
@@ -139,7 +139,7 @@ func TestShardedBulkhead_ConcurrentSameJob(t *testing.T) {
 
 	start := make(chan struct{})
 	var successes atomic.Int32
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range goroutines {
 		wg.Go(func() {
@@ -164,7 +164,7 @@ func TestShardedBulkhead_ConcurrentMultipleJobs(t *testing.T) {
 	const limit = 5
 	const goroutinesPerJob = 10
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make([]atomic.Int32, jobCount)
 
 	for j := range jobCount {
@@ -194,7 +194,7 @@ func TestShardedBulkhead_ConcurrentAcquireRelease(t *testing.T) {
 	const iterations = 1000
 	const limit = 50
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range goroutines {
 		wg.Go(func() {
 			for range iterations {

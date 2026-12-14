@@ -8,12 +8,12 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/redisadapter"
 	"strait/internal/testutil/netfault"
+	"strait/internal/testutil/tasks"
 )
 
 const (
@@ -416,7 +416,7 @@ func newPoolFixture(t *testing.T, cfg redisadapter.Config) *poolFixture {
 // fill takes every connection that is not kept and returns what gives them back.
 func (f *poolFixture) fill(t *testing.T) (free func()) {
 	t.Helper()
-	var held conc.WaitGroup
+	held := tasks.New(t)
 	for range pooled - 1 {
 		held.Go(func() { _, _ = f.get(context.WithValue(t.Context(), holdKey{}, true), redisadapter.CacheInvalidate) })
 		<-f.entered
@@ -464,7 +464,7 @@ func TestREST490_AWaitForAConnectionIsNoFailureOfRedis(t *testing.T) {
 			CallTimeout: unhurried, GuardedCallTimeout: deadline, PatientCallTimeout: unhurried, Failures: failures, Cooldown: time.Hour,
 		})
 		free := f.fill(t)
-		var waiting conc.WaitGroup
+		waiting := tasks.New(t)
 		waiting.Go(func() {
 			_, err := f.get(t.Context(), redisadapter.SensitiveRateLimit)
 			assert.NoError(t, err)

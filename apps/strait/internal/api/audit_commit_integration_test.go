@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +20,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // heldAuditStore holds the first append, before it takes a connection, until
@@ -117,7 +117,7 @@ func testAuditOneConnection(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 	done := make(chan struct{})
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		defer close(done)
 		handler.ServeHTTP(rec, httptest.NewRequestWithContext(requestCtx, http.MethodPost, "/v1/jobs", nil))

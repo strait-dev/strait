@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestCallback_StepOutputInjection_PIPE050 verifies that malicious output in a step
@@ -138,7 +138,7 @@ func TestCallback_ConcurrentCallbacks(t *testing.T) {
 	}
 
 	cb := newTestCallback(ms)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := 1; i <= 3; i++ {
 		wg.Go(func() {
 			id := "jr-" + strings.Repeat("x", i)

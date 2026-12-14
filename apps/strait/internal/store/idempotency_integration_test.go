@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Integration tests for the idempotency foursome, which had zero
@@ -144,7 +144,7 @@ func TestIdempotency_TryAcquire_RaceBetweenGoroutines(t *testing.T) {
 
 	const goroutines = 50
 	var (
-		wg          conc.WaitGroup
+		wg          = tasks.New(t)
 		acquired    atomic.Int32
 		pending     atomic.Int32
 		errors      atomic.Int32

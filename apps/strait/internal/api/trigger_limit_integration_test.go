@@ -14,7 +14,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -23,6 +22,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 var (
@@ -59,7 +59,7 @@ func newTriggerLimitPgQueQueue(t *testing.T, db *testutil.TestDB) *queue.PgQueQu
 }
 
 func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	db := getTriggerLimitTestDB(t)
@@ -192,7 +192,7 @@ func TestIntegration_TriggerLimitGuard_ExistingKeyAtQuota(t *testing.T) {
 }
 
 func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit_RUNS200(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	db := getTriggerLimitTestDB(t)
@@ -264,7 +264,7 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit_RUNS200(t *testing
 }
 
 func TestIntegration_TriggerLimitGuard_SerializesProjectQuotaAcrossJobs_RUNS207(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	db := getTriggerLimitTestDB(t)

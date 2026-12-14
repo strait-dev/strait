@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestRegistry_AllUp(t *testing.T) {
@@ -86,7 +87,7 @@ func TestRegistry_ConcurrentRegister(t *testing.T) {
 	t.Parallel()
 	r := NewRegistry()
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 10 {
 		wg.Go(func() {
 			r.Register(NewChecker("test", func(_ context.Context) error { return nil }))

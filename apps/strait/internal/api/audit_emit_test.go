@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 var errFakeAuditStore = errors.New("fake audit store error")
@@ -130,7 +130,7 @@ func TestEmitAuditEventAsync_ShutdownFlush(t *testing.T) {
 // never panics. The mock store returns immediately so the sync fallback
 // completes without delay; the test only cares about non-blocking semantics.
 func TestEmitAuditEventAsync_BufferFullDropsEvents(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -298,7 +298,7 @@ func TestAuditDrainer_FieldAssignmentNoDataRace(t *testing.T) {
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	stop := make(chan struct{})
 	for range 4 {
 		wg.Go(func() {

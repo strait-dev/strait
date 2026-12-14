@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,6 +21,7 @@ import (
 	"strait/internal/record"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // appendLog is the store of the API server, with what each append of the drainer
@@ -90,7 +90,7 @@ func TestAuditDrainerAndRelayShareAChain(t *testing.T) {
 	relayDone := make(chan struct{})
 	var emitted int
 	var relayErr error
-	var writers conc.WaitGroup
+	writers := tasks.New(t)
 	writers.Go(func() {
 		defer close(relayDone)
 		for range rounds {

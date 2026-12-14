@@ -12,12 +12,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestWorkflow_VersionPublishConcurrent fires concurrent workflow update
@@ -65,7 +65,7 @@ func TestWorkflow_VersionPublishConcurrent(t *testing.T) {
 	}
 	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 5 {
 		wg.Go(func() {
 			w := httptest.NewRecorder()
@@ -267,7 +267,7 @@ func TestWorkflow_ConcurrentApprovalDecision_PIPE117(t *testing.T) {
 	}
 	srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, wfCallback, wfCallback)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	codes := make([]int, 5)
 	for i := range 5 {
 		wg.Go(func() {

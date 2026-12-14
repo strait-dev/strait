@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 func newQuotaCacheWithLoader(ttl time.Duration, calls *atomic.Int64, q *store.ProjectQuota, err error) *quotaCache {
@@ -132,7 +132,7 @@ func TestQuotaCache_SingleflightDedupes(t *testing.T) {
 	ready.Add(goroutines)
 	start := make(chan struct{})
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make([]*store.ProjectQuota, goroutines)
 	errs := make([]error, goroutines)
 	for i := range goroutines {

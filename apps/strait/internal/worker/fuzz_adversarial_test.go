@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // Backoff tests (9).
@@ -295,7 +295,7 @@ func TestBulkhead_ConcurrentAcquireRelease(t *testing.T) {
 	const limit = 5
 	jobID := "concurrent-test-job"
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 100 {
 		wg.Go(func() {
 			for range 50 {

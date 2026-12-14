@@ -9,13 +9,13 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 func newTestJobCache(t *testing.T, ttl time.Duration) executorJobCache {
@@ -108,7 +108,7 @@ func TestJobCache_ConcurrentAccess(t *testing.T) {
 	ctx := t.Context()
 
 	const goroutines = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for i := range goroutines {
 		wg.Go(func() {

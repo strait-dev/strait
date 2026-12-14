@@ -14,13 +14,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestProject_ConcurrentCreationSameOrg verifies that concurrent project
@@ -41,7 +41,7 @@ func TestProject_ConcurrentCreationSameOrg(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	const goroutines = 20
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range goroutines {
 		n := i
 		wg.Go(func() {

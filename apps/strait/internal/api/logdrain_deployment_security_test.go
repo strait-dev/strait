@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestLogDrain_AuthConfigHeaderInjection verifies that setting Authorization
@@ -505,7 +505,7 @@ func TestDeployment_ConcurrentVersionPublish_BUN072(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	const goroutines = 20
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range goroutines {
 		n := i
 		wg.Go(func() {

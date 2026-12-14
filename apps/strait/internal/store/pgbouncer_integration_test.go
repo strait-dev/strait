@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/wake"
 )
 
@@ -115,7 +115,7 @@ func wakingPgbouncerPool(t *testing.T, cfg *config.Config) *pgxpool.Pool {
 	pool, err := pgxpool.NewWithConfig(context.Background(), poolConfig)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { waker.Run(ctx, pool) })
 	t.Cleanup(func() {
 		cancel()

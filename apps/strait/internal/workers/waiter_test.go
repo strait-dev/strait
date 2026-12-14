@@ -5,11 +5,11 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // panickingTasks panics at its first look and answers the rest.
@@ -32,7 +32,7 @@ func TestTaskWaiterSurvivesAPanic(t *testing.T) {
 		w := newTaskWaiter(tasks, nil)
 		seen, stop := w.watch("task")
 		defer stop()
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { w.run(ctx) })
 
 		assert.Equal(t, "task", (<-seen).ID)

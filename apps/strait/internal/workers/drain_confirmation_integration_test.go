@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -41,7 +41,7 @@ func TestDrainConfirmation(t *testing.T) {
 			}
 			ctx := within(t)
 			var next atomic.Int64
-			var senders conc.WaitGroup
+			senders := tasks.New(t)
 			for range 6 {
 				senders.Go(func() {
 					for {

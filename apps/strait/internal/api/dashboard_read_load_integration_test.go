@@ -19,7 +19,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -28,6 +27,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -74,7 +74,7 @@ func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, workflowRuns i
 		domain.RunStateFailed, domain.RunStateQueued, domain.RunStateRunning, domain.RunStateCanceled,
 	}
 	h := &dashboardReadHarness{t: tb, projectID: projectID, pool: db.Pool}
-	var seeding conc.WaitGroup
+	seeding := tasks.New(tb)
 	jobs := make([]*domain.Job, 5)
 	for j := range jobs {
 		jobs[j] = testutil.MustCreateJob(tb, ctx, setup, &testutil.JobOpts{ProjectID: &projectID})
@@ -274,7 +274,7 @@ func TestDashboardReadsUnderLoad(t *testing.T) {
 		perClient := make([]sample, clients)
 		start := time.Now()
 		from, until := start.Add(warmup), start.Add(warmup+measure)
-		var running conc.WaitGroup
+		running := tasks.New(t)
 		for c := range clients {
 			running.Go(func() {
 				mine := &perClient[c]

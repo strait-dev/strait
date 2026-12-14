@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -56,9 +56,9 @@ func TestProtocolV1(t *testing.T) {
 		defer cancel()
 		stream := newUnitWorkerStream(ctx)
 		streamErr := make(chan error, 2)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		svc := &workerService{registry: registry}
-		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
+		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
 		for range 3 * maxMalformedMessagesPerWindow {
 			for _, msg := range unhandledMessages() {
 				stream.recvCh <- msg

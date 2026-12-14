@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestIntegration_SDKEventTriggerLimit pins the event_triggers limit of USAGE_LIMITS on the
@@ -60,7 +60,7 @@ func TestIntegration_SDKEventTriggerLimit(t *testing.T) {
 		}
 
 		codes := make([]int, len(parents))
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i, parent := range parents {
 			wg.Go(func() { codes[i] = f.spawn(t, parent.ID).Code })
 		}

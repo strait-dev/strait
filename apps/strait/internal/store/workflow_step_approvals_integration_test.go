@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestUpdateWorkflowStepApproval_PIPE114(t *testing.T) {
@@ -120,7 +120,7 @@ func TestUpdateWorkflowStepApproval_ConcurrentApprovalHasSingleWinner_APPR027(t 
 	const contenders = 24
 	var successes int64
 	var conflicts int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range contenders {
 		wg.Go(func() {
 			now := time.Now().UTC()

@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestNew_TheStoreElectsTheReaperAndTheIndexMaintainer(t *testing.T) {
@@ -27,7 +28,7 @@ func TestNew_TheStoreElectsTheReaperAndTheIndexMaintainer(t *testing.T) {
 
 func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	store := &mockReaperStore{}
 	runner := &mockAdvisoryLockRunner{
@@ -67,7 +68,7 @@ func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
 
 func TestReaperRun_SkipsWhenPinnedRunnerDoesNotAcquire(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	store := &mockReaperStore{}
 	runner := &mockAdvisoryLockRunner{
@@ -104,7 +105,7 @@ func TestReaperRun_SkipsWhenPinnedRunnerDoesNotAcquire(t *testing.T) {
 
 func TestReaperRun_LogsFallbackAdvisoryLockCheckError(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -142,7 +143,7 @@ func TestReaperRun_LogsFallbackAdvisoryLockCheckError(t *testing.T) {
 
 func TestReaperRun_LogsFallbackAdvisoryLockReleaseError(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 
 	ctx, cancel := context.WithCancel(context.Background())

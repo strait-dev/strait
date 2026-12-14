@@ -10,21 +10,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 	t.Parallel()
 
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	slots := make(chan struct{}, 1)
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
 
-	ok := startTrackedLoadtestTrigger(context.Background(), &wg, slots, func(context.Context) error {
+	ok := startTrackedLoadtestTrigger(context.Background(), wg, slots, func(context.Context) error {
 		started <- struct{}{}
 		<-release
 		return nil
@@ -35,7 +36,7 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 
 	secondReturned := make(chan struct{})
 	concWG.Go(func() {
-		_ = startTrackedLoadtestTrigger(context.Background(), &wg, slots, func(context.Context) error {
+		_ = startTrackedLoadtestTrigger(context.Background(), wg, slots, func(context.Context) error {
 			started <- struct{}{}
 			return nil
 		}, nil, nil)

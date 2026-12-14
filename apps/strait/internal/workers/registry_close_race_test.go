@@ -4,9 +4,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // TestCloseByAPIKey_NoDoubleClosePanic verifies that revokeCh close is guarded
@@ -18,7 +19,7 @@ import (
 // and try to close again, panicking. With sync.Once, only the first closer
 // runs the close.
 func TestCloseByAPIKey_NoDoubleClosePanic(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	const racers = 50
@@ -63,7 +64,7 @@ func TestCloseByAPIKey_NoDoubleClosePanic(t *testing.T) {
 // closes the existing entry's revokeCh; CloseByAPIKey closes the same
 // channel. Both must go through the once.
 func TestRegister_SameKeyReconnect_RacesCloseByAPIKey(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	const racers = 50

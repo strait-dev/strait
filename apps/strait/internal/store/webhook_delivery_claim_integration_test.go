@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // claimFixture writes due deliveries for one project, each a second newer than
@@ -212,7 +212,7 @@ func TestClaimDueWebhookDeliveries_HostBulkhead(t *testing.T) {
 			all = append(all, f.due(fmt.Sprintf("https://h%d.example.com/hook", i), 20)...)
 		}
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		results := make([][]string, 4)
 		for node := range results {
 			wg.Go(func() {

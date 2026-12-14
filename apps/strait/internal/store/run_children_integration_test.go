@@ -13,13 +13,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 type parentAndChildren struct {
@@ -158,7 +158,7 @@ func TestRunChildWaits(t *testing.T) {
 	t.Run("SDK-088 children that end at the same time queue the parent once", func(t *testing.T) {
 		f := spawn(t, 20)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		errs := make([]error, len(f.kids))
 		for i, kid := range f.kids {
 			wg.Go(func() { errs[i] = complete(ctx, q, kid) })
@@ -222,7 +222,7 @@ func TestRunChildWaits(t *testing.T) {
 		scope, err := store.NewProjectScope(job.ProjectID)
 		require.NoError(t, err)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		tx, err := testDB.Pool.Begin(ctx)
 		require.NoError(t, err)
@@ -311,7 +311,7 @@ func BenchmarkChildLimitCheck(b *testing.B) {
 			require.NoError(b, q.CreateJob(ctx, job))
 			completed := domain.RunStateCompleted
 			parent := testutil.MustCreateRun(b, ctx, q, job, nil)
-			var wg conc.WaitGroup
+			wg := tasks.New(b)
 			for range 8 {
 				wg.Go(func() {
 					for range started / 8 {

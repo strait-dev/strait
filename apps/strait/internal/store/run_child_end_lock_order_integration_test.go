@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // lockWaiters is how many statements wait for a lock now.
@@ -72,7 +72,7 @@ func TestEndOfAwaitedChildAndBulkMoveOfBothInOppositeOrders(t *testing.T) {
 
 			var endErr, cancelErr error
 			var canceled atomic.Bool
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { endErr = end(ctx, q, parent.ID, kid.ID) })
 			require.Eventually(t, func() bool { return lockWaiters(t, ctx) >= 1 }, 10*time.Second, 10*time.Millisecond,
 				"the end of the child did not wait for the counter")

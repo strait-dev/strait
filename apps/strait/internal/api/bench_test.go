@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 func benchmarkConfig() *config.Config {
@@ -376,7 +376,7 @@ func TestConcurrentTrigger(t *testing.T) {
 
 	const goroutines = 50
 	var reqCount atomic.Uint64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errs := make([]error, goroutines)
 
 	for i := range goroutines {
@@ -425,7 +425,7 @@ func TestConcurrentBulkTrigger(t *testing.T) {
 	const itemsPerRequest = 10
 	body := `{"items":[{},{},{},{},{},{},{},{},{},{}]}`
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errs := make([]error, goroutines)
 
 	for i := range goroutines {
@@ -494,7 +494,7 @@ func TestConcurrentBulkCancel(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errs := make([]error, goroutines)
 
 	for i := range goroutines {
@@ -592,7 +592,7 @@ func TestConcurrentMixedOperations(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, mq, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errs := make([]error, goroutines)
 
 	for i := range goroutines {
@@ -710,7 +710,7 @@ func TestSustainedLoad(t *testing.T) {
 	const requestsPerWorker = 30
 	const totalRequests = workers * requestsPerWorker
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errs := make([]error, workers)
 
 	for i := range workers {
@@ -764,7 +764,7 @@ func TestAPIKeyAuthConcurrent(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	const goroutines = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errs := make([]error, goroutines)
 
 	for i := range goroutines {

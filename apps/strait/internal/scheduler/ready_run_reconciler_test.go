@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/queue"
+	"strait/internal/testutil/tasks"
 )
 
 type fakeReadyRunRepairer struct {
@@ -123,7 +123,7 @@ func TestReadyRunReconciler_ReleasesParkedRuns(t *testing.T) {
 
 func TestReadyRunReconciler_RunLogsRepairError(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 
 	var logs lockedTestBuffer

@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestNewPool_MinimumConcurrency(t *testing.T) {
@@ -69,7 +70,7 @@ func TestPool_ConcurrencyLimit(t *testing.T) {
 }
 
 func TestPool_Shutdown_WaitsForInFlight(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	p := NewPool(1)

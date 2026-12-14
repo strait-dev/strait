@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // refuseAudit makes the Record refuse every entry until the returned function is called.
@@ -131,7 +131,7 @@ func TestApprovalAudit(t *testing.T) {
 		_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_step_runs WHERE id = $1 FOR UPDATE`, s.step(t, run.ID, "next").ID)
 		require.NoError(t, err)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { assert.NoError(t, s.callback.ApproveStep(ctx, run.ID, "ok", reviewer)) })
 		s.waitForLockWaiters(t, 1)
 

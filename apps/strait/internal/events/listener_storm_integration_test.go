@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // A wake must end while commits keep notifying: the relay starts its pass only
@@ -34,7 +34,7 @@ func TestOutboxListenerWaitReturnsUnderSteadyNotifications(t *testing.T) {
 	require.NoError(t, listener.Listen(ctx))
 
 	stormCtx, stopStorm := context.WithCancel(ctx)
-	var storm conc.WaitGroup
+	storm := tasks.New(t)
 	defer storm.Wait()
 	defer stopStorm()
 	for range notifiers {

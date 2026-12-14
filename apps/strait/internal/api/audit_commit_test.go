@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func newCommitterServer(t *testing.T, ms *APIStoreMock, h *backpressureMetricsHarness) *Server {
@@ -78,7 +78,7 @@ func TestDUR390_AuditBackpressureWaitsForTheCommitter(t *testing.T) {
 			t.Parallel()
 			srv, g, h, release := heldCommitter(t, saturationPoint)
 			emitted := 1 + saturationPoint
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			if tt.full {
 				// Saturated emits, each waiting, until the queue has no room.
 				for range minAuditAsyncBufferSize - saturationPoint {
@@ -207,7 +207,7 @@ func TestDUR392_AuditShutdownKeepsWhatTheRecordDidNotTake(t *testing.T) {
 		subjects := auditSubjects(1 + minAuditAsyncBufferSize + 1)
 		emitSubject(auditShutdownContext(), srv, subjects[0])
 		<-reached
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() {
 			for _, subject := range subjects[1:] {
 				emitSubject(auditShutdownContext(), srv, subject)

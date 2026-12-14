@@ -12,13 +12,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // purgeFixture is a project deleted long enough ago for the purge to take, with
@@ -181,7 +181,7 @@ func TestPurgeProjectBatch_BesideClaims(t *testing.T) {
 
 		deadlocksBefore := f.deadlocks()
 		var (
-			nodes   conc.WaitGroup
+			nodes   = tasks.New(t)
 			stop    atomic.Bool
 			settled sends
 		)

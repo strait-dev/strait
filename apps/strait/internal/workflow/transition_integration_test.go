@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,6 +18,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/workflow"
 )
 
@@ -71,7 +71,7 @@ func TestStepTransition(t *testing.T) {
 			run := s.run(t, jobStep("left"), jobStep("right"), jobStep("join", "left", "right"))
 			left, right := s.step(t, run.ID, "left"), s.step(t, run.ID, "right")
 
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for _, parent := range []*domain.WorkflowStepRun{left, right} {
 				wg.Go(func() { assert.NoError(t, s.endStep(ctx, parent, domain.RunStateCompleted, nil)) })
 			}

@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/jarcoal/httpmock"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // Helpers
@@ -742,7 +742,7 @@ func TestWebhookSender_ConcurrentSends(t *testing.T) {
 	ch := newTestChannel("https://example.com/hook", "secret")
 
 	const goroutines = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range goroutines {
 		wg.Go(func() {
 			del := newTestDelivery(
@@ -780,7 +780,7 @@ func TestSlackSender_ConcurrentSends(t *testing.T) {
 	}
 
 	const goroutines = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range goroutines {
 		wg.Go(func() {
 			del := newTestDelivery("test.event", json.RawMessage(fmt.Sprintf(`{"i":%d}`, i)))
@@ -815,7 +815,7 @@ func TestDiscordSender_ConcurrentSends(t *testing.T) {
 	}
 
 	const goroutines = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range goroutines {
 		wg.Go(func() {
 			del := newTestDelivery("test.event", json.RawMessage(fmt.Sprintf(`{"i":%d}`, i)))
@@ -1120,7 +1120,7 @@ func TestWorker_ClaimsBatches(t *testing.T) {
 }
 
 func TestWorker_DispatchesClaimedDeliveriesConcurrently(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -1334,7 +1334,7 @@ func TestWorker_ConcurrentStartStop(t *testing.T) {
 	w.Start(t.Context())
 
 	// Concurrently stop the worker from multiple goroutines.
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 20 {
 		wg.Go(func() {
 			w.Stop()

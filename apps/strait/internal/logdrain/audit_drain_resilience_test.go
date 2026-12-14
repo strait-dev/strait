@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // shrinkBackoffForTest collapses the production retry/breaker delays to
@@ -273,7 +273,7 @@ func TestAuditSIEMDrain_JitterBackoffBounded(t *testing.T) {
 //
 //nolint:paralleltest // changes the package variable siemRetryInitialBackoff
 func TestAuditSIEMDrain_ContextCanceled_NoRetry(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	shrinkBackoffForTest(t, 30*time.Second)
 

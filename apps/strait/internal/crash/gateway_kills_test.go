@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestGatewayKills runs a job through an api, an engine and two gateways, and then kills the gateway
@@ -124,7 +124,7 @@ func (g gatewayStack) killWhileWorking(ctx context.Context, t *testing.T, clock 
 		}
 
 		require.NoError(t, sleepCtx(ctx, clock.upTo(300*time.Millisecond)))
-		var answers conc.WaitGroup
+		answers := tasks.New(t)
 		for _, w := range workers[roaming/2:] {
 			wait := clock.upTo(answerRace)
 			answers.Go(func() {

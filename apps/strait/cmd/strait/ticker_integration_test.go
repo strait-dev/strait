@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +18,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // tickingEngine is the queue ticker of one engine, on pools of its own as a process has.
@@ -73,7 +73,7 @@ func busyQueue(t *testing.T, db *pgxpool.Pool) {
 		_, err := db.Exec(ctx, sql)
 		require.NoError(t, err)
 	}
-	var sending conc.WaitGroup
+	sending := tasks.New(t)
 	sending.Go(func() {
 		for ctx.Err() == nil {
 			if _, err := db.Exec(ctx, `SELECT pgque.insert_event('busy', 'test', '{}')`); err != nil && ctx.Err() == nil {

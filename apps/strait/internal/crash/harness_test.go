@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // answers reports whether a GET of url got a response of any status.
@@ -126,7 +126,7 @@ func TestHarness(t *testing.T) {
 		// The load keeps several of the server's threads on a CPU, which is when
 		// SIGSTOP takes longest to reach all of them.
 		loadCtx, stopLoad := context.WithCancel(ctx)
-		var load conc.WaitGroup
+		load := tasks.New(t)
 		defer func() {
 			stopLoad()
 			load.Wait()
@@ -148,7 +148,7 @@ func TestHarness(t *testing.T) {
 			require.NoError(t, api.Pause())
 
 			var round atomic.Int64
-			var sent conc.WaitGroup
+			sent := tasks.New(t)
 			for range perRound {
 				sent.Go(func() {
 					if answers(ctx, client, url) {

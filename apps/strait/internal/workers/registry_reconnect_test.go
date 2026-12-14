@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // TestRegistry_StaleDeregisterIsNoop is the direct regression for the
@@ -129,7 +130,7 @@ func TestRegistry_DeregisterZeroTokenIsNoop(t *testing.T) {
 // reconnects. Final state must contain exactly one entry and have no
 // goroutine leak via stale revokeCh listeners.
 func TestRegistry_ReconnectStorm_WRK101(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	r := NewConnectionRegistry()

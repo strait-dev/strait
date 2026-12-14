@@ -8,8 +8,9 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // Regression guards for earlier security hardening work.
@@ -66,7 +67,7 @@ func regressionNestedPayload(depth int) json.RawMessage {
 // expressions do not cause the parser to hang. The robfig/cron parser should
 // return an error quickly.
 func TestRegression_CronExpressionLength(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -116,7 +117,7 @@ func TestRegression_EndpointURLSSRF_REST092(t *testing.T) {
 // TestRegression_EventFilterUnboundedArrays verifies that large filter arrays
 // in validateTags complete in a reasonable time without unbounded allocation.
 func TestRegression_EventFilterUnboundedArrays(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 
 	// Build a large tags map (just at the limit of 20).
 	defer concWG.Wait()

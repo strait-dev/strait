@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestLoadWorkflow_CreateThroughput(t *testing.T) {
@@ -78,7 +78,7 @@ func TestLoadWorkflow_ConcurrentTrigger(t *testing.T) {
 
 	const workers = 10
 	perWorker := loadVolume() / (workers * 2)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successes, failures atomic.Int64
 	start := time.Now()
 
@@ -141,7 +141,7 @@ func TestLoadWorkflow_MultiWorkflowCreation(t *testing.T) {
 	const projectCount = 5
 	const wfPerProject = 20
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var total atomic.Int64
 	start := time.Now()
 

@@ -9,13 +9,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 const testEncKey = "test-encryption-key-32bytes!!!!"
@@ -223,7 +223,7 @@ func TestRotateAuditSigningKey_SerializedUnderContention(t *testing.T) {
 	insertTestChain(ctx, t, q, projectID, 2)
 
 	var (
-		wg     conc.WaitGroup
+		wg     = tasks.New(t)
 		mu     sync.Mutex
 		epochs []int
 		errs   []error
@@ -273,7 +273,7 @@ func TestRotateAuditSigningKey_UniqueAnchorPerEpoch_Integration_REC042(t *testin
 
 	const n = 50
 	var (
-		wg     conc.WaitGroup
+		wg     = tasks.New(t)
 		mu     sync.Mutex
 		epochs = make([]int, 0, n)
 		errs   = make([]error, 0)

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,6 +21,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Helpers local to this file
@@ -273,7 +273,7 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 
 	// Two concurrent attempts to move from running -> completed and running -> failed.
 	// Only one should succeed; the other should hit a conflict.
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make(chan error, 2)
 
 	wg.Go(func() {
@@ -476,7 +476,7 @@ func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
 	})
 
 	// Concurrently complete both step runs.
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	errCh := make(chan error, 2)
 
 	wg.Go(func() {
@@ -536,7 +536,7 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 	})
 
 	// Two goroutines race to transition running -> completed vs running -> failed.
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make(chan error, 2)
 
 	wg.Go(func() {
@@ -725,7 +725,7 @@ func TestDequeue_ConcurrentDequeuesNoDuplicates(t *testing.T) {
 	}
 
 	var (
-		wg   conc.WaitGroup
+		wg   = tasks.New(t)
 		mu   sync.Mutex
 		seen = make(map[string]int)
 	)

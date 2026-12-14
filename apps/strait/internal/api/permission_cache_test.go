@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func TestPermissionCache_CacheEnabled(t *testing.T) {
@@ -373,7 +373,7 @@ func TestPermissionCache_ConcurrentReadWrite(t *testing.T) {
 	c := newPermissionCache(50 * time.Millisecond)
 	defer c.Stop()
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	const goroutines = 50
 
 	for range goroutines {
@@ -442,7 +442,7 @@ func TestPermissionCache_RLockAllowsConcurrentReads(t *testing.T) {
 
 	c.Set("proj", "user", []string{"read"})
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	const readers = 100
 	results := make([]bool, readers)
 	for i := range readers {
@@ -483,7 +483,7 @@ func TestPermissionCache_EvictRaceOnExpiry(t *testing.T) {
 	}
 expired:
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	const goroutines = 50
 	for range goroutines {
 		wg.Go(func() {
@@ -511,7 +511,7 @@ func TestPermissionCache_GetDoesNotBlockSet(t *testing.T) {
 	defer cancel()
 
 	var readCount atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		for ctx.Err() == nil {
 			c.Get("proj", "user")

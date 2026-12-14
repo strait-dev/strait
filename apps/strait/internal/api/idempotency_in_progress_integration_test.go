@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // The request that takes a key keeps its row uncommitted until it ends, so a
@@ -30,7 +31,7 @@ func TestIdempotencyTx_RepeatedKeyInProgress(t *testing.T) {
 		})))
 
 		codes := make(chan int, requests)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range requests {
 			wg.Go(func() { codes <- h.do("order-1").Code })
 		}

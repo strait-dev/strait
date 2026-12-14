@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
@@ -62,7 +62,7 @@ func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 
 	const workers = 20
 	perWorker := loadVolume() / workers
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successes, failures atomic.Int64
 	start := time.Now()
 
@@ -124,7 +124,7 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 
 	const heartbeats = 1000
 	const workers = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successes atomic.Int64
 	start := time.Now()
 

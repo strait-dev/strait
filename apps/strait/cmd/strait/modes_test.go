@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/scheduler"
+	"strait/internal/testutil/tasks"
 )
 
 func namesOf(running []component) []string {
@@ -142,7 +142,7 @@ func TestWRK219_OpsListenerOutlivesTheDrain(t *testing.T) {
 
 	var base string
 	done := make(chan error, 1)
-	var serving conc.WaitGroup
+	serving := tasks.New(t)
 	defer serving.Wait()
 	serving.Go(func() {
 		done <- p.serve(ctx, []component{

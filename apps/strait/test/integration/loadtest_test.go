@@ -15,9 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 //nolint:paralleltest // reads process-wide memory
@@ -79,7 +80,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 
 	for batch := 0; batch < totalRuns; batch += batchSize {
 		end := min(batch+batchSize, totalRuns)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i := batch; i < end; i++ {
 			idx := i
 			wg.Go(func() {
@@ -125,7 +126,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 	var statusMu sync.Mutex
 	deadline := time.Now().Add(pollTimeout)
 
-	var pollWg conc.WaitGroup
+	pollWg := tasks.New(t)
 	// Poll in batches of 50 to avoid overwhelming the API.
 	sem := make(chan struct{}, 50)
 	for _, r := range allRuns {
@@ -252,7 +253,7 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 	var failed atomic.Int32
 
 	start := time.Now()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range numRuns {
 		idx := i
 		wg.Go(func() {
@@ -383,7 +384,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 	const numWfRuns = 20
 	wfRunIDs := make([]string, 0, numWfRuns)
 	var mu sync.Mutex
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	start := time.Now()
 	for i := range numWfRuns {
@@ -494,7 +495,7 @@ func TestLoadTestAPIEndpointStress(t *testing.T) {
 	}
 
 	results := make([]result, len(endpoints))
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	start := time.Now()
 	for epIdx, ep := range endpoints {
@@ -504,7 +505,7 @@ func TestLoadTestAPIEndpointStress(t *testing.T) {
 			var latencies []time.Duration
 			var latMu sync.Mutex
 
-			var innerWg conc.WaitGroup
+			innerWg := tasks.New(t)
 			for range concurrency {
 				innerWg.Go(func() {
 					for time.Since(start) < duration {

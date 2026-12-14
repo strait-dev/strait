@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // panickingLivenessStore panics in its first flush and answers the rest.
@@ -42,7 +42,7 @@ func TestDUR323_ALivenessPassThatPanicsDoesNotEndTheLoop(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { l.run(ctx) })
 
 	// Each heartbeat makes the next pass write.
@@ -52,6 +52,6 @@ func TestDUR323_ALivenessPassThatPanicsDoesNotEndTheLoop(t *testing.T) {
 	}, 5*time.Second, 2*time.Millisecond, "a pass after the panicking one still writes")
 
 	cancel()
-	assert.Nil(t, wg.WaitAndRecover(), "the panic stayed inside the pass")
+	wg.Wait() // fails the test if the panic left the pass
 	assert.GreaterOrEqual(t, st.flushes.Load(), int32(2))
 }

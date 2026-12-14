@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // sloWakeStore adds the per-job listing the early evaluation uses.
@@ -53,7 +53,7 @@ func TestSLOEvaluatorWake(t *testing.T) {
 		evaluator := NewSLOEvaluator(st, slog.New(slog.DiscardHandler))
 		evaluator.wake.delay = 20 * time.Millisecond
 		ctx, cancel := context.WithCancel(context.Background())
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { evaluator.Run(ctx, time.Hour) })
 
 		for range 50 {

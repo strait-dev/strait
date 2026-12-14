@@ -9,10 +9,9 @@ import (
 // it logs with the stack. It reports whether fn panicked, so the caller can
 // account for the work that pass held.
 //
-// A panic no goroutine recovers ends the process. A conc.WaitGroup holds it until
-// Wait, and a pond pool puts it in the returned Task: a loop would be dead and a
-// pool's task lost, and nothing would say so until the shutdown, if ever. Call
-// this inside the loop, around one pass, so the next pass still runs.
+// A panic in a tick task ends that task, and in a tick.Scope it cancels the others: the
+// hook of TaskHook reports it, but the loop is dead. Call this inside the loop, around
+// one pass, so the next pass still runs.
 func RunRecovered(task string, fn func()) (panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {

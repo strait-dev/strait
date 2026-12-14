@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +17,7 @@ import (
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -938,7 +938,7 @@ func TestWorkerDispatch_TakesTheAnswerThatIsStoredWhenItEnds(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	var answered conc.WaitGroup
+	answered := tasks.New(t)
 	defer answered.Wait()
 	answered.Go(func() {
 		task := (<-sendCh).GetTaskAssignment()

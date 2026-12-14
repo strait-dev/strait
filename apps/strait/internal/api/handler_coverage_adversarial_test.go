@@ -12,13 +12,13 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // 1. handleProjectActivityStream (SSE streaming)
@@ -158,7 +158,7 @@ func TestHandlerActivityStream_SubscribeError(t *testing.T) {
 }
 
 func TestHandlerActivityStream_ReceivesMessage(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	ch := make(chan []byte, 1)
@@ -608,7 +608,7 @@ func TestHandlerRunChunkStream_SubscribeError(t *testing.T) {
 }
 
 func TestHandlerRunChunkStream_ReceivesMessage(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	ms := &APIStoreMock{

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,6 +16,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func mustPgQueQueue(t *testing.T) *queue.PgQueQueue {
@@ -815,7 +815,7 @@ func TestPgQue_TwoEnginesRaceForOneRun(t *testing.T) {
 		var claims [2][]domain.JobRun
 		var errs [2]error
 		start := make(chan struct{})
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i, q := range []*queue.PgQueQueue{first, second} {
 			wg.Go(func() {
 				<-start

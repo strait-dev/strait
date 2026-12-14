@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
 	"strait/internal/testutil/netfault"
+	"strait/internal/testutil/tasks"
 )
 
 const lockSessionTestID int64 = 900_100_990
@@ -49,7 +49,7 @@ func TestDefaultLockSessionLivenessNoticesBeforeTheServerDoes(t *testing.T) {
 }
 
 func TestTRIG034_LeaderWhoseLockSessionGoesSilentIsReplaced(t *testing.T) {
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	defer wg.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

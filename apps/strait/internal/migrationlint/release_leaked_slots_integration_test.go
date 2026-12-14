@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // The version before the migration that frees the slots claims left behind.
@@ -55,7 +55,7 @@ func TestDB160_MigrationReleaseLeakedSlots(t *testing.T) {
 	defer func() { _ = claim.Rollback(ctx) }()
 	_, err = claim.Exec(ctx, `UPDATE runs SET state = 'running' WHERE id = $1`, starting)
 	require.NoError(t, err)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var migrated error
 	wg.Go(func() { migrated = m.Steps(1) })
 	require.Eventually(t, func() bool {

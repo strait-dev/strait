@@ -10,13 +10,13 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/redisadapter"
 	"strait/internal/testutil/netfault"
+	"strait/internal/testutil/tasks"
 )
 
 // slotLimit renews like a store that answers only while up says so.
@@ -57,7 +57,7 @@ func renewing(t *testing.T, limit ConnectionLimit, lease time.Duration) (ended f
 	liveness := newWorkerLiveness(registry, &recordingLivenessStore{}, limit, lease, time.Hour)
 
 	ctx, cancel := context.WithCancel(t.Context())
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { liveness.run(ctx) })
 	return func() <-chan struct{} { return worker.abortCh },
 		worker.abortReason,

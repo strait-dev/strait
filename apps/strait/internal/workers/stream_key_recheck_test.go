@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 type keyRead struct {
@@ -40,9 +40,9 @@ func listenAfterGap(t *testing.T, reads ...keyRead) (streamErr chan error, count
 	sub := pubsub.NewSubscriptionWithGaps(make(chan []byte), reconnected, nil, func() {})
 	streamErr = make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
-	service.listenForAPIKeyExpiry(ctx, &wg, streamErr, time.Time{}, false, sub, nil, "key-1", "worker-1", "proj-1")
+	service.listenForAPIKeyExpiry(ctx, wg, streamErr, time.Time{}, false, sub, nil, "key-1", "worker-1", "proj-1")
 	return streamErr, count, func() {
 		cancel()
 		wg.Wait()

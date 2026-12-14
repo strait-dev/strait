@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // One small pool serves the lock sessions of every elected loop. Housekeeping
@@ -34,7 +34,7 @@ func TestLongPassesLeaveLockSessionsToTheOthers_DB115(t *testing.T) {
 	queries := store.New(db.Pool)
 	queries.SetLockSessionPool(locks)
 
-	var passes conc.WaitGroup
+	passes := tasks.New(t)
 	finish := make(chan struct{})
 	leading := make(chan struct{}, resident)
 	for i := range resident {

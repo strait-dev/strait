@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,6 +21,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // enqueueRows counts what enqueuing one run writes.
@@ -155,7 +155,7 @@ type commitCutter struct {
 
 	mu    sync.Mutex
 	conns []net.Conn
-	wg    conc.WaitGroup
+	wg    *tasks.Group
 }
 
 const (
@@ -167,7 +167,7 @@ func newCommitCutter(t *testing.T, target string) *commitCutter {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	c := &commitCutter{listener: listener, target: target}
+	c := &commitCutter{listener: listener, target: target, wg: tasks.New(t)}
 	c.wg.Go(c.accept)
 	t.Cleanup(func() {
 		_ = listener.Close()

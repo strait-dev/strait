@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,6 +16,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -99,7 +99,7 @@ func TestBudgetsPostgres(t *testing.T) {
 		budgets := newPGBudgets()
 
 		var admitted, refused atomic.Int64
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for _, claim := range claims {
 			wg.Go(func() {
 				switch err := budgets.Admit(ctx, claim); {
@@ -154,7 +154,7 @@ func TestBudgetsPostgres(t *testing.T) {
 		require.Equal(t, "paused", runState(t, claim.RunID))
 		f.projectBudget(t, domain.CostPeriodDay, 1000, domain.CostBudgetHold)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range 4 {
 			wg.Go(func() {
 				_, err := budgets.ReleaseHeld(ctx)
@@ -281,7 +281,7 @@ func TestBudgetsPostgres(t *testing.T) {
 		claim := f.claim(t)
 		budgets := newPGBudgets()
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for _, total := range []int64{10, 40, 20, 40, 30, 40, 5, 25} {
 			wg.Go(func() {
 				_, err := reportCost(ctx, t, budgets, claim, total)

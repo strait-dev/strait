@@ -12,11 +12,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // An in-flight run keeps its claim while it drains: heartbeats go on after claiming stops, and
@@ -64,7 +64,7 @@ func TestExecutor_GracefulShutdown(t *testing.T) {
 			delivered = append(delivered, event.Type)
 		})
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -135,7 +135,7 @@ func TestExecutor_DrainRunsWhatAPollInFlightClaimed(t *testing.T) {
 
 		exec := newTestExecutor(t, store, q, time.Hour, ts.Client())
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -189,7 +189,7 @@ func shutdownTestStore(endpoint string) (mock *mockExecutorStore, statuses func(
 }
 
 func TestExecutor_Run_PollsOnWakeSignal(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -245,7 +245,7 @@ func TestExecutor_Run_PollsOnWakeSignal(t *testing.T) {
 // PERF-12: wakes that arrive within the gap of a poll become one poll at the end of the gap, and
 // the first wake after a quiet spell polls at once.
 func TestExecutor_Run_WakesWithinTheGapMakeOnePoll(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -311,7 +311,7 @@ func TestExecutor_Run_WakesWithinTheGapMakeOnePoll(t *testing.T) {
 }
 
 func TestExecutor_Run_DegradedModeShortensPollInterval(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -390,7 +390,7 @@ func (r *rearmDegradedNotifier) Degraded() <-chan struct{} {
 }
 
 func TestExecutor_DegradedRecoveryDoesNotReenterOnStaleChannel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -455,7 +455,7 @@ func TestExecutor_DegradedRecoveryDoesNotReenterOnStaleChannel(t *testing.T) {
 }
 
 func TestExecutor_Shutdown_NoInFlight_WRK111(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -484,7 +484,7 @@ func TestExecutor_Shutdown_NoInFlight_WRK111(t *testing.T) {
 }
 
 func TestExecutor_Shutdown_WaitsForInFlight(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -566,7 +566,7 @@ func TestExecutor_Shutdown_WaitsForInFlight(t *testing.T) {
 }
 
 func TestExecutor_Shutdown_Timeout(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -810,7 +810,7 @@ func TestExecutor_FullClaimAsksForTheNextOne(t *testing.T) {
 			Wake: wake, MaxDequeueBatchSize: batch,
 			PollInterval: time.Hour, HeartbeatInterval: time.Hour,
 		})
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

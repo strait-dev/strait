@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestClaimPendingNotificationDeliveries_CompetingNodes(t *testing.T) {
@@ -50,7 +50,7 @@ func TestClaimPendingNotificationDeliveries_CompetingNodes(t *testing.T) {
 	t.Run("EVT-132 nodes that claim and settle at once deliver every row once", func(t *testing.T) {
 		q, all := newDeliveries(t, 120)
 		var (
-			wg      conc.WaitGroup
+			wg      = tasks.New(t)
 			settled sends
 		)
 		for range 4 {

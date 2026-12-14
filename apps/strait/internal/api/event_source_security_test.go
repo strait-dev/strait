@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestEventSource_FilterExpressionInjection_TRIG074 verifies that SQL-like injection patterns
@@ -466,7 +466,7 @@ func TestEventSource_ConcurrentDispatch(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, mq, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 100 {
 		idx := i
 		wg.Go(func() {

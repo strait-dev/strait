@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +17,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // routing is an engine and the gateways it sends to, which share the database and a table of
@@ -83,7 +83,7 @@ func (r *routing) engine(s senderStore, live liveWorkerStore) *Sender {
 func (r *routing) background(loop func(context.Context)) {
 	r.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg conc.WaitGroup
+	wg := tasks.New(r.t)
 	wg.Go(func() { loop(ctx) })
 	r.t.Cleanup(func() { cancel(); wg.Wait() })
 }
@@ -535,7 +535,7 @@ func TestSenderRacesOfClaim(t *testing.T) {
 			require.NoError(t, r.q.CreateWorkerTask(within(t), task))
 			var mu sync.Mutex
 			wins := 0
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for range 3 {
 				wg.Go(func() {
 					claimed, err := r.q.ClaimGatewayTasks(within(t), taskRoutingScope, "g1", 10)
@@ -605,7 +605,7 @@ func TestSenderCostOfABatch(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(within(t))
 			counter.Reset()
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			for _, run := range claimed {
 				wg.Go(func() { _, _ = held.sender.WorkerDispatch(ctx, run, r.job) })
 			}

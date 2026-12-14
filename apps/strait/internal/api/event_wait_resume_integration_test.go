@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/workflow"
 )
 
@@ -197,7 +197,7 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		require.NoError(t, err)
 
 		var sendErr error
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() {
 			sendErr = f.q.ReceiveEventAndRequeueRun(ctx, testutil.AccessProjectScope(trigger.ProjectID), trigger.ID, json.RawMessage(`{}`), time.Now(), parent.ID)
 		})
@@ -338,7 +338,7 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 		_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, wait.workflowRunID)
 		require.NoError(t, err)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		var sent *httptest.ResponseRecorder
 		wg.Go(func() { sent = f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`) })
 		defer wg.Wait()

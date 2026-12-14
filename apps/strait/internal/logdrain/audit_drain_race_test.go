@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestSIEMDrain_FlushNowAndRunNeverRace starts the drain, enqueues events from
@@ -33,7 +32,7 @@ func TestSIEMDrain_FlushNowAndRunNeverRace(t *testing.T) {
 	// Enqueue 50 events from multiple goroutines.
 	const producers = 5
 	const eventsPerProducer = 10
-	var enqueueWg conc.WaitGroup
+	enqueueWg := tasks.New(t)
 	for range producers {
 		enqueueWg.Go(func() {
 			for range eventsPerProducer {
@@ -48,7 +47,7 @@ func TestSIEMDrain_FlushNowAndRunNeverRace(t *testing.T) {
 
 	// Call FlushNow 5 times concurrently while the run loop is also active.
 	const flushCalls = 5
-	var flushWg conc.WaitGroup
+	flushWg := tasks.New(t)
 	for range flushCalls {
 		flushWg.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

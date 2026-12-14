@@ -5,9 +5,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // TestReserveWorkerForQueue_AtomicDecrement verifies that picking + slot
@@ -17,7 +18,7 @@ import (
 // multiple reservers see SlotsAvailable=1 and all decrement, driving the
 // counter negative (or to 0 with N tasks routed to a 1-slot worker).
 func TestReserveWorkerForQueue_AtomicDecrement(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	const racers = 100

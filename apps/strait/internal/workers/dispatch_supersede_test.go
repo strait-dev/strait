@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -86,7 +86,7 @@ func startSupersedeDispatch(t *testing.T, opts ...func(*WorkerDispatcher)) super
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	outcome := make(chan supersedeOutcome, 1)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		result, err := dispatcher.WorkerDispatch(ctx,
 			&domain.JobRun{ID: "run-1", ProjectID: "proj-a", Attempt: 1},

@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
+	"strait/internal/testutil/tasks"
 )
 
 // A sink that is not configured must not be wired as a typed nil, which the
@@ -51,7 +51,7 @@ func TestForwardWakes(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		wakes := make(chan struct{})
 		var woken atomic.Int32
-		var running conc.WaitGroup
+		running := tasks.New(t)
 		running.Go(func() { forwardWakes(ctx, wakes, func() { woken.Add(1) }) })
 
 		wakes <- struct{}{}

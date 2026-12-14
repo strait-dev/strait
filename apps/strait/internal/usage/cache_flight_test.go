@@ -6,9 +6,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // A caller that gives up must not fail the callers that joined its count.
@@ -26,7 +27,7 @@ func TestAbandonedCountAnswersTheOthers_USE131(t *testing.T) {
 		}
 		w := WindowAt(PeriodDay, fixedNow)
 		leaving, leave := context.WithCancel(t.Context())
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { _, _ = counts.Used(leaving, "p1", MeterRuns, w, read) })
 		synctest.Wait()
 		const followers = 8

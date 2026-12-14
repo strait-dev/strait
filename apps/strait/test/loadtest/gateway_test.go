@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	fleet "strait/internal/loadtest"
+	"strait/internal/testutil/tasks"
 )
 
 // The bounds of LOAD-026.
@@ -133,7 +133,7 @@ func holdGatewayFleet(t *testing.T, stack *gatewayStack, c *fleet.FleetControlle
 	defer stop()
 	watch := newHeartbeatWatch(stack.ProjectID, c, cfg)
 	var health healthSeries
-	var readers conc.WaitGroup
+	readers := tasks.New(t)
 	readers.Go(func() { watch.run(ctx) })
 	readers.Go(func() { health.run(ctx, stack.gateway) })
 

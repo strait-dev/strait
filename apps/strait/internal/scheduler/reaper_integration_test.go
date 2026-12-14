@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +17,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // Mock stores for the reaper passes. Each embeds a base that answers nothing and
@@ -529,7 +529,7 @@ func (s *intMockStatsStore) AggregateCostStatsHourly(_ context.Context, _ time.T
 }
 
 func TestIntegration_StatsAggregator_ContextCancellation(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ms := &intMockStatsStore{}
 	agg := scheduler.NewStatsAggregator(ms)

@@ -3,9 +3,8 @@ package workers
 import (
 	"context"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 )
 
 // noopPub is a non-nil pubsub.Publisher used by unit tests that need to
@@ -21,16 +20,16 @@ func (noopPub) PublishBatch(_ context.Context, _ []pubsub.PubSubMessage) error {
 }
 
 func (noopPub) Subscribe(ctx context.Context, _ string) (*pubsub.Subscription, error) {
-	var concWG conc.WaitGroup
 	ch := make(chan []byte)
+	ended := make(chan struct{})
 	ctx2, cancel := context.WithCancel(ctx)
-	concWG.Go(func() {
-		<-ctx2.Done()
+	context.AfterFunc(ctx2, func() {
 		close(ch)
+		close(ended)
 	})
 	return pubsub.NewSubscription(ch, func() {
 		cancel()
-		concWG.Wait()
+		<-ended
 	}), nil
 }
 func (noopPub) Close() error { return nil }

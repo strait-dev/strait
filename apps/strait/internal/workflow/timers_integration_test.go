@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,6 +16,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	"strait/internal/workflow"
 )
 
@@ -415,7 +415,7 @@ func TestTimerDriver(t *testing.T) {
 		_, err = claim.Exec(ctx, `UPDATE runs SET state = 'running', started_at = now() WHERE id = $1`, id)
 		require.NoError(t, err)
 		var fired error
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { _, fired = s.driver.FireDue(ctx) })
 		require.Eventually(t, func() bool {
 			var blocked bool
@@ -554,7 +554,7 @@ func TestTimerDriver(t *testing.T) {
 			})
 			_, err := s.db.Pool.Exec(ctx, `UPDATE timers SET fire_at = now() WHERE kind = 'approval_timeout'`)
 			require.NoError(t, err)
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() { _ = callback.ApproveStep(ctx, run.ID, "ok", "user:reviewer") })
 			wg.Go(func() {
 				_, err := s.driver.FireDue(ctx)
@@ -592,7 +592,7 @@ func TestTimerDriver(t *testing.T) {
 		_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, run.ID)
 		require.NoError(t, err)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { assert.Equal(t, 1, s.fire(t, store.TimerApprovalTimeout)) })
 		require.Eventually(t, func() bool {
 			var waiting bool

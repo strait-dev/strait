@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/samber/lo"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestDeleteAuditDeadletterOlderThanWithAudit_CompetingReapers(t *testing.T) {
@@ -38,7 +38,7 @@ func TestDeleteAuditDeadletterOlderThanWithAudit_CompetingReapers(t *testing.T) 
 	t.Run("EVT-132 reapers that run at once drop each row once and count it once", func(t *testing.T) {
 		cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour)
 		var (
-			wg      conc.WaitGroup
+			wg      = tasks.New(t)
 			mu      sync.Mutex
 			dropped int64
 		)

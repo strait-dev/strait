@@ -9,7 +9,6 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -18,6 +17,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -161,9 +161,9 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		defer cancel()
 		stream := newUnitWorkerStream(ctx)
 		streamErr := make(chan error, 2)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		svc := &workerService{registry: registry}
-		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
+		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
 		// Many repeats: an ignored message never counts toward the abuse limit.
 		for range 3 * maxMalformedMessagesPerWindow {
 			stream.recvCh <- registrationMessage("w1", "hijacked", "other")
@@ -254,9 +254,9 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		defer cancel()
 		stream := newUnitWorkerStream(ctx)
 		streamErr := make(chan error, 2)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		svc := &workerService{registry: NewConnectionRegistry()}
-		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
+		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, wg, streamErr, stream, "w1", "proj", newWorkerStreamGuard(nil))
 		for range maxMalformedMessagesPerWindow {
 			stream.recvCh <- &workerv1.WorkerMessage{}
 		}
@@ -273,9 +273,9 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		stream := newStallingWorkerStream(ctx)
 		sendCh := make(chan *workerv1.ServerMessage, 2)
 		streamErr := make(chan error, 4)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		startWorkerSendLoop(ctx, &wg, streamErr, sendCh, stream, withSendStallTimeout(60*time.Millisecond))
+		startWorkerSendLoop(ctx, wg, streamErr, sendCh, stream, withSendStallTimeout(60*time.Millisecond))
 		msg := &workerv1.ServerMessage{}
 		sendCh <- msg
 		<-stream.started // the first message is now blocked inside Send
@@ -297,9 +297,9 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		stream := newStallingWorkerStream(ctx)
 		sendCh := make(chan *workerv1.ServerMessage, 8)
 		streamErr := make(chan error, 4)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		startWorkerSendLoop(ctx, &wg, streamErr, sendCh, stream, withSendStallTimeout(40*time.Millisecond))
+		startWorkerSendLoop(ctx, wg, streamErr, sendCh, stream, withSendStallTimeout(40*time.Millisecond))
 		sendCh <- &workerv1.ServerMessage{}
 		<-stream.started
 		select {
@@ -389,8 +389,8 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		streamErr := make(chan error, 2)
-		var wg conc.WaitGroup
-		startWorkerSendLoop(ctx, &wg, streamErr, make(chan *workerv1.ServerMessage), newUnitWorkerStream(ctx),
+		wg := tasks.New(t)
+		startWorkerSendLoop(ctx, wg, streamErr, make(chan *workerv1.ServerMessage), newUnitWorkerStream(ctx),
 			withSendAbort(cw.abortCh, cw.abortReason))
 		err := requireLoopErr(t, streamErr)
 		require.ErrorIs(t, err, errCancelUndeliverable)
@@ -548,10 +548,10 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		defer cancel()
 		stream := newUnitWorkerStream(ctx)
 		streamErr := make(chan error, 2)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		// A service with no store: the log line handler dereferences it and panics.
 		svc := &workerService{registry: registry}
-		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "victim", "proj", newWorkerStreamGuard(nil))
+		svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, wg, streamErr, stream, "victim", "proj", newWorkerStreamGuard(nil))
 
 		delivered := make(chan struct{})
 		go func() {

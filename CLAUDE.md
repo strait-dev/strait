@@ -133,9 +133,12 @@ OpenAPI, and `.env.example` change in the same phase as the behavior they cover.
    key-ordered lock, then check of `specs/rowclaim`. `internal/skiplocklint` fails the test run.
 4. **One run state machine.** A run moves only along the table in `internal/domain`, fenced on its
    claim generation. Do not write a state by hand or add a move without its spec.
-5. **Structured concurrency.** Use `sourcegraph/conc` and `alitto/pond/v2`. No casual goroutine
-   fan-out, no hidden goroutines, and no `go` statement: `internal/gostmtlint` fails the test run.
-   Background work recovers a panic per pass through `telemetry.RunRecovered`.
+5. **Structured concurrency.** Use `github.com/leonardomso/tick`: `Run`, `Map` or `ForEach` for a
+   fan-out, a `Scope` for loops that live in a struct, `pool.Pool` for independent background work,
+   `guard` for retries, timeouts and breakers. Every goroutine has an owner that waits for it and
+   reads its error. No hidden goroutines, no `go` statement and no `sync.WaitGroup.Go`:
+   `internal/gostmtlint` fails the test run. Each pass of a loop runs in `telemetry.RunRecovered`.
+   Tests start goroutines with `internal/testutil/tasks`.
 6. **Errors.** Wrap with `%w` and a contextual message, and handle each error once.
 7. **Go style.** Follow the Uber Go Style Guide for new and touched Go code unless it conflicts
    with this guide or local patterns: copy slices and maps at ownership boundaries, no pointers

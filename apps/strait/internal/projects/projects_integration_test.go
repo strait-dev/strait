@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +23,7 @@ import (
 	"strait/internal/projects"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // serviceFixture is a Service over a real database, with the key provider the
@@ -675,7 +675,7 @@ func TestAnnounceProjectDelete(t *testing.T) {
 	raced := func(t *testing.T, deleted domain.ProjectDelete) int32 {
 		t.Helper()
 		var announced atomic.Int32
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for range 8 {
 			wg.Go(func() {
 				ok, err := app.AnnounceProjectDelete(ctx, system, deleted)

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func TestResolveEventChannelSize(t *testing.T) {
@@ -52,7 +52,7 @@ func TestNewExecutor_DefaultEventChannelSize(t *testing.T) {
 // to trigger drops. It asserts that emit never blocks (no deadlock) and that
 // the warning throttle does not panic or leak state.
 func TestEmit_SaturationDropsAndNoDeadlock(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	exec := &Executor{

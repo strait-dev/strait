@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // TestComponentTracker_WaitWithTimeout exercises the table-driven fast-exit,
@@ -64,12 +65,12 @@ func TestComponentTracker_WaitWithTimeout(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			var tracker componentTracker
 
 			for i, fn := range tc.components {
 				name := tc.name + "-" + string(rune('a'+i))
-				tracker.track(context.Background(), &wg, name, func(context.Context) { fn() })
+				tracker.track(context.Background(), wg, name, func(context.Context) { fn() })
 			}
 
 			start := time.Now()
@@ -101,12 +102,12 @@ func TestComponentTracker_DefaultShutdownTimeout(t *testing.T) {
 // each component and that the fn body runs.
 func TestComponentTracker_TrackCountsInvocations(t *testing.T) {
 	t.Parallel()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var tracker componentTracker
 	var ran atomic.Int32
 
 	for range 5 {
-		tracker.track(context.Background(), &wg, "worker", func(context.Context) { ran.Add(1) })
+		tracker.track(context.Background(), wg, "worker", func(context.Context) { ran.Add(1) })
 	}
 
 	wg.Wait()

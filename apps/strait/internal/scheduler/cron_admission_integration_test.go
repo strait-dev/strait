@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -16,6 +15,7 @@ import (
 	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestCronScheduler_TriggerJob_ProjectQueuedQuotaPreventsInsert(t *testing.T) {
@@ -150,7 +150,7 @@ func TestTRIG044_CronFireAndAPITriggerCannotTakeTheLastQuotaSlot(t *testing.T) {
 		triggerer := runs.NewTriggerer(st, f.pq)
 		cs := f.scheduler(ctx, f.pq, time.Now())
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		start := make(chan struct{})
 		wg.Go(func() {
 			<-start

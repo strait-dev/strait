@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 	"strait/internal/telemetry"
+	"strait/internal/testutil/tasks"
 )
 
 // Adversarial snooze tests.
@@ -435,7 +435,7 @@ func TestChain_HandlerPanic_PropagatesThroughMiddleware(t *testing.T) {
 // Adversarial event loop tests.
 
 func TestRunEventLoop_SubscriberPanic_CrashesLoop(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	ch2 := make(chan RunLifecycleEvent, 1)
@@ -479,7 +479,7 @@ func TestEmit_ConcurrentEmits_NoRace(t *testing.T) {
 		subscribers: []RunEventSubscriber{func(_ context.Context, _ RunLifecycleEvent) {}},
 	}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 50 {
 		wg.Go(func() {
 			exec.emit(context.Background(), RunLifecycleEvent{

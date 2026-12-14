@@ -7,17 +7,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 )
 
 // runLogPublisher runs p until the returned stop function is called.
-func runLogPublisher(p *logPublisher) (stop func()) {
+func runLogPublisher(t testing.TB, p *logPublisher) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() { p.run(ctx) })
 	return func() {
 		cancel()
@@ -39,10 +40,11 @@ func numbered(from, to int) []string {
 
 // blockedLogPublisher returns a running publisher whose first publish is held
 // until release is called.
-func blockedLogPublisher(capacity int) (p *logPublisher, rec *batchRecorder, release, stop func()) {
+func blockedLogPublisher(t testing.TB, capacity int) (p *logPublisher, rec *batchRecorder, release, stop func()) {
+	t.Helper()
 	rec = &batchRecorder{gate: make(chan struct{}), entered: make(chan struct{}, 64)}
 	p = newLogPublisher(rec, capacity)
-	stop = runLogPublisher(p)
+	stop = runLogPublisher(t, p)
 	p.enqueue(context.Background(), logMessage(0))
 	<-rec.entered
 	return p, rec, func() { close(rec.gate) }, stop
@@ -53,7 +55,7 @@ func TestLogPublisher(t *testing.T) {
 
 	t.Run("WRK-061 lines queued while a publish is in flight go out in one batch, in order", func(t *testing.T) {
 		t.Parallel()
-		p, rec, release, stop := blockedLogPublisher(128)
+		p, rec, release, stop := blockedLogPublisher(t, 128)
 		for i := 1; i <= 50; i++ {
 			p.enqueue(context.Background(), logMessage(i))
 		}
@@ -70,7 +72,7 @@ func TestLogPublisher(t *testing.T) {
 
 	t.Run("WRK-062 a full queue drops lines instead of holding the receive loop", func(t *testing.T) {
 		t.Parallel()
-		p, rec, release, stop := blockedLogPublisher(4)
+		p, rec, release, stop := blockedLogPublisher(t, 4)
 
 		dropped := 0
 		start := time.Now()
@@ -89,7 +91,7 @@ func TestLogPublisher(t *testing.T) {
 
 	t.Run("WRK-061 a drain returns once every line queued before it is published", func(t *testing.T) {
 		t.Parallel()
-		p, rec, release, stop := blockedLogPublisher(16)
+		p, rec, release, stop := blockedLogPublisher(t, 16)
 		defer stop()
 		p.enqueue(context.Background(), logMessage(1))
 
@@ -111,7 +113,7 @@ func TestLogPublisher(t *testing.T) {
 
 	t.Run("WRK-213 a drain does not wait for the lines of other runs", func(t *testing.T) {
 		t.Parallel()
-		p, _, release, stop := blockedLogPublisher(16)
+		p, _, release, stop := blockedLogPublisher(t, 16)
 		defer stop()
 		defer release()
 
@@ -125,7 +127,7 @@ func TestLogPublisher(t *testing.T) {
 		t.Parallel()
 		rec := &batchRecorder{}
 		p := newLogPublisher(rec, 4)
-		stop := runLogPublisher(p)
+		stop := runLogPublisher(t, p)
 		stop()
 		p.enqueue(context.Background(), logMessage(1))
 

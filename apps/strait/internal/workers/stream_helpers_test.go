@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -19,6 +18,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -255,9 +255,9 @@ func TestStartWorkerSendLoop(t *testing.T) {
 		stream := newUnitWorkerStream(ctx)
 		sendCh := make(chan *workerv1.ServerMessage, 1)
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		startWorkerSendLoop(ctx, &wg, streamErr, sendCh, stream)
+		startWorkerSendLoop(ctx, wg, streamErr, sendCh, stream)
 		msg := &workerv1.ServerMessage{
 			Payload: &workerv1.ServerMessage_Ack{Ack: &workerv1.Acknowledged{Id: "worker-1"}},
 		}
@@ -280,9 +280,9 @@ func TestStartWorkerSendLoop(t *testing.T) {
 		stream.sendErr = sendErr
 		sendCh := make(chan *workerv1.ServerMessage, 1)
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		startWorkerSendLoop(ctx, &wg, streamErr, sendCh, stream)
+		startWorkerSendLoop(ctx, wg, streamErr, sendCh, stream)
 		sendCh <- &workerv1.ServerMessage{}
 
 		err := requireLoopErr(t, streamErr)
@@ -297,9 +297,9 @@ func TestStartWorkerSendLoop(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		stream := newUnitWorkerStream(ctx)
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		startWorkerSendLoop(ctx, &wg, streamErr, make(chan *workerv1.ServerMessage), stream)
+		startWorkerSendLoop(ctx, wg, streamErr, make(chan *workerv1.ServerMessage), stream)
 		cancel()
 
 		require.NoError(t, requireLoopErr(t, streamErr))
@@ -319,10 +319,10 @@ func TestStartWorkerRecvLoop(t *testing.T) {
 	}
 	close(stream.recvCh)
 	streamErr := make(chan error, 1)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	svc := &workerService{}
-	svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, &wg, streamErr, stream, "worker-1", "proj-1", newWorkerStreamGuard(nil))
+	svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, wg, streamErr, stream, "worker-1", "proj-1", newWorkerStreamGuard(nil))
 
 	require.ErrorIs(t, requireLoopErr(t, streamErr), io.EOF)
 	wg.Wait()
@@ -341,9 +341,9 @@ func TestListenForWorkerForceDisconnect_WRK154(t *testing.T) {
 		var closed atomic.Bool
 		sub := pubsub.NewSubscription(ch, func() { closed.Store(true) })
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		listenForWorkerForceDisconnect(ctx, &wg, streamErr, sub, "worker-1", "proj-1")
+		listenForWorkerForceDisconnect(ctx, wg, streamErr, sub, "worker-1", "proj-1")
 		ch <- []byte("disconnect")
 
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errForceDisconnected)
@@ -359,9 +359,9 @@ func TestListenForWorkerForceDisconnect_WRK154(t *testing.T) {
 		var closed atomic.Bool
 		sub := pubsub.NewSubscription(ch, func() { closed.Store(true) })
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		listenForWorkerForceDisconnect(ctx, &wg, streamErr, sub, "worker-1", "proj-1")
+		listenForWorkerForceDisconnect(ctx, wg, streamErr, sub, "worker-1", "proj-1")
 		cancel()
 
 		require.NoError(t, requireLoopErr(t, streamErr))
@@ -397,9 +397,9 @@ func TestListenForAPIKeyRevocation(t *testing.T) {
 		require.NoError(t, registry.Register(cw))
 		svc := &workerService{registry: registry}
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		svc.listenForAPIKeyRevocation(ctx, &wg, streamErr, sub, cw, "key-1", "worker-1", "proj-1")
+		svc.listenForAPIKeyRevocation(ctx, wg, streamErr, sub, cw, "key-1", "worker-1", "proj-1")
 		ch <- []byte("revoked")
 
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errAPIKeyRevoked)
@@ -423,9 +423,9 @@ func TestListenForAPIKeyRevocation(t *testing.T) {
 		cw := &ConnectedWorker{revokeCh: make(chan struct{})}
 		svc := &workerService{registry: NewConnectionRegistry()}
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		svc.listenForAPIKeyRevocation(ctx, &wg, streamErr, sub, cw, "key-1", "worker-1", "proj-1")
+		svc.listenForAPIKeyRevocation(ctx, wg, streamErr, sub, cw, "key-1", "worker-1", "proj-1")
 		close(cw.revokeCh)
 
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errAPIKeyRevoked)
@@ -445,9 +445,9 @@ func TestListenForAPIKeyExpiry_WRK151(t *testing.T) {
 		registry := NewConnectionRegistry()
 		svc := &workerService{registry: registry}
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		svc.listenForAPIKeyExpiry(ctx, &wg, streamErr, time.Now().Add(-time.Millisecond), true, nil, nil, "key-1", "worker-1", "proj-1")
+		svc.listenForAPIKeyExpiry(ctx, wg, streamErr, time.Now().Add(-time.Millisecond), true, nil, nil, "key-1", "worker-1", "proj-1")
 
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errAPIKeyExpired)
 		wg.Wait()
@@ -464,9 +464,9 @@ func TestListenForAPIKeyExpiry_WRK151(t *testing.T) {
 		sub := pubsub.NewSubscription(ch, func() { subClosed.Store(true) })
 		svc := &workerService{registry: NewConnectionRegistry()}
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		svc.listenForAPIKeyExpiry(ctx, &wg, streamErr, time.Time{}, false, sub, nil, "key-1", "worker-1", "proj-1")
+		svc.listenForAPIKeyExpiry(ctx, wg, streamErr, time.Time{}, false, sub, nil, "key-1", "worker-1", "proj-1")
 		ch <- []byte("invalid")
 
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errAPIKeyExpired)
@@ -482,9 +482,9 @@ func TestListenForAPIKeyExpiry_WRK151(t *testing.T) {
 
 		svc := &workerService{registry: NewConnectionRegistry()}
 		streamErr := make(chan error, 1)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 
-		svc.listenForAPIKeyExpiry(ctx, &wg, streamErr, time.Now().Add(10*time.Millisecond), true, nil, nil, "key-1", "worker-1", "proj-1")
+		svc.listenForAPIKeyExpiry(ctx, wg, streamErr, time.Now().Add(10*time.Millisecond), true, nil, nil, "key-1", "worker-1", "proj-1")
 
 		require.ErrorIs(t, requireLoopErr(t, streamErr), errAPIKeyExpired)
 		wg.Wait()

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,6 +18,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -535,7 +535,7 @@ func TestIntegration_HandleAck_LeavesATaskThatMovedOn(t *testing.T) {
 		_, err = tx.Exec(ctx, `UPDATE worker_tasks SET status = 'failed' WHERE id = $1`, taskID)
 		require.NoError(t, err)
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		wg.Go(func() {
 			assert.NoError(t, svc.handleAck(ctx, workerID, projectID, &workerv1.Acknowledged{Id: runID}))

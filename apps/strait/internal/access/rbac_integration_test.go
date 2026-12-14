@@ -5,13 +5,13 @@ package access_test
 import (
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 func TestProjectRoles(t *testing.T) {
@@ -73,7 +73,7 @@ func TestProjectRoles(t *testing.T) {
 		require.NoError(t, assign(project.ID, "bob", admin))
 
 		var errAlice, errBob error
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		wg.Go(func() { errAlice = roles.Remove(ctx, project.ID, "alice") })
 		wg.Go(func() { errBob = roles.Remove(ctx, project.ID, "bob") })
 		wg.Wait()

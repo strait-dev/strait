@@ -7,9 +7,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // A caller that gives up must not fail the callers that joined its load.
@@ -41,7 +42,7 @@ func TestAbandonedLoadIsStartedAgain_EVT342(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				tier := NewTier[string, string](TierConfig[string, string]{Name: "abandoned", L2: newFakeL2[string, string](), DisableL1: true, TTL: time.Minute})
 				leaving, leave := context.WithCancel(t.Context())
-				var wg conc.WaitGroup
+				wg := tasks.New(t)
 				var leaderErr error
 				wg.Go(func() { _, leaderErr = get(tier, leaving) })
 				synctest.Wait()

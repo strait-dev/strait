@@ -6,9 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // 1. Message ordering violations (via Subscription channel semantics)
@@ -50,7 +51,7 @@ func TestSubscription_MessageOrdering_UnderConcurrentWrites(t *testing.T) {
 	// Multiple producers write to the channel concurrently.
 	const producers = 10
 	const perProducer = 100
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for p := range producers {
 		wg.Go(func() {
@@ -63,7 +64,7 @@ func TestSubscription_MessageOrdering_UnderConcurrentWrites(t *testing.T) {
 	// Read all messages concurrently.
 	received := make(map[string]bool)
 	var mu sync.Mutex
-	var readerWg conc.WaitGroup
+	readerWg := tasks.New(t)
 	readerWg.Go(func() {
 		for range producers * perProducer {
 			msg := <-sub.Ch
@@ -130,7 +131,7 @@ func TestSubscription_MultipleCloseNoPanic(t *testing.T) {
 	sub := NewSubscription(ch, cancel)
 
 	// Close from multiple goroutines concurrently.
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 50 {
 		wg.Go(func() {
 			sub.Close()
@@ -167,7 +168,7 @@ func TestSubscription_BufferOverflow_DoesNotBlock(t *testing.T) {
 }
 
 func TestSubscription_ZeroBufferChannel(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

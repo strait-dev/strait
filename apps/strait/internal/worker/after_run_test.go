@@ -208,7 +208,7 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// A conc.WaitGroup held the panic until the shutdown, which then waited out its
+// A wait group held the panic until the shutdown, which then waited out its
 // whole limit, and a pond pool reports it to nobody.
 //
 //nolint:paralleltest // changes the default logger

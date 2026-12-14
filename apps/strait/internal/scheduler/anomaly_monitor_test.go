@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/insights"
+	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
 )
 
@@ -606,7 +606,7 @@ func TestAnomalyMonitor_MultipleOrgs_IndependentAlerts(t *testing.T) {
 }
 
 func TestAnomalyMonitor_Run_StopsOnContextCancel_INS083(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func executingRun(t testing.TB, ctx context.Context, q *store.Queries, projectID string) *domain.JobRun {
@@ -57,7 +57,7 @@ func TestRunsTerminalMoves(t *testing.T) {
 
 			start := make(chan struct{})
 			results := make(chan error, 2)
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() {
 				<-start
 				results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCanceled,
@@ -104,7 +104,7 @@ func TestRunsTerminalMoves(t *testing.T) {
 
 			start := make(chan struct{})
 			results := make(chan error, 3)
-			var wg conc.WaitGroup
+			wg := tasks.New(t)
 			wg.Go(func() {
 				<-start
 				results <- q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateTimedOut,

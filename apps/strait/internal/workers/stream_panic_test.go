@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"strait/internal/pubsub"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -44,7 +44,7 @@ func runStreamLoops(t *testing.T, svc *workerService, cfg workerStreamLoopConfig
 	t.Helper()
 	cfg.stream = stream
 	done := make(chan error, 1)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	defer wg.Wait()
 	wg.Go(func() { done <- svc.runWorkerStreamLoops(cfg) })
 	select {

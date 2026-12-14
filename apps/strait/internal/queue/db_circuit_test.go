@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // Unit tests for the DB circuit breaker.
@@ -129,7 +130,7 @@ func TestCircuit_HalfOpenCanceledProbeAllowsRetry(t *testing.T) {
 
 func TestCircuit_HalfOpenAllowsOnlyOneProbe(t *testing.T) {
 	t.Parallel()
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	now := time.Now()
 	c := NewDBCircuit(DBCircuitConfig{

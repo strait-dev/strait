@@ -7,9 +7,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // fakeTx is a minimal pgx.Tx test double. Only Exec, Query, and QueryRow
@@ -167,7 +168,7 @@ func TestCtxAwareDBTX_ContextsAreIndependent_DB036(t *testing.T) {
 	ctxA := ContextWithTx(context.Background(), txA)
 	ctxB := ContextWithTx(context.Background(), txB)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	const iters = 50
 	wg.Go(func() {
 		for range iters {

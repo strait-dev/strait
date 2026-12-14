@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestREST382_CooldownCoalescesRepeatedWrites(t *testing.T) {
@@ -58,7 +59,7 @@ func TestREST382_CooldownCoalescesRepeatedWrites(t *testing.T) {
 		t.Parallel()
 		c := newCooldown(time.Hour)
 		var won atomic.Int64
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for i := range 200 {
 			wg.Go(func() {
 				if c.Claim(fmt.Sprintf("key-%d", i%16), "") {

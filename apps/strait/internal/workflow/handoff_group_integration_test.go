@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +17,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // fanIn defines a root, width children of it and a join that needs every child.
@@ -83,7 +83,7 @@ func TestHandoffGroup(t *testing.T) {
 			require.Equal(t, domain.StepRunning, children[i].Status)
 		}
 		release := s.holdRun(t, run.ID)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		for _, child := range children {
 			wg.Go(func() { assert.NoError(t, s.endStep(ctx, child, domain.RunStateCompleted, nil)) })
 		}
@@ -114,7 +114,7 @@ func TestHandoffGroup(t *testing.T) {
 		s.refuseStep(t)
 
 		release := s.holdRun(t, run.ID)
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		failed := make([]error, width)
 		for i := range width {
 			child := s.step(t, run.ID, fmt.Sprintf("c%03d", i))
@@ -141,7 +141,7 @@ func TestHandoffGroup(t *testing.T) {
 
 // endWithin ends a step and returns how long that took, or limit when the end is
 // still waiting then.
-func (s *timerStack) endWithin(wg *conc.WaitGroup, ctx context.Context, step *domain.WorkflowStepRun, limit time.Duration) (time.Duration, error) {
+func (s *timerStack) endWithin(wg *tasks.Group, ctx context.Context, step *domain.WorkflowStepRun, limit time.Duration) (time.Duration, error) {
 	started, done := time.Now(), make(chan error, 1)
 	wg.Go(func() { done <- s.endStep(ctx, step, domain.RunStateCompleted, nil) })
 	select {
@@ -166,11 +166,11 @@ func TestHandoffGroupDoesNotHoldOthers(t *testing.T) {
 		other.jobID = testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &other.project}).ID
 		free := other.run(t, jobStep("a"))
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		defer s.holdRun(t, blocked.ID)()
-		_, _ = s.endWithin(&wg, ctx, s.step(t, blocked.ID, "a"), 200*time.Millisecond)
-		took, err := other.endWithin(&wg, ctx, other.step(t, free.ID, "a"), limit)
+		_, _ = s.endWithin(wg, ctx, s.step(t, blocked.ID, "a"), 200*time.Millisecond)
+		took, err := other.endWithin(wg, ctx, other.step(t, free.ID, "a"), limit)
 
 		t.Logf("the end in the other project took %s", took)
 		require.NoError(t, err)
@@ -183,11 +183,11 @@ func TestHandoffGroupDoesNotHoldOthers(t *testing.T) {
 		s.callback.WithHandoffGroups()
 		blocked, free := s.run(t, jobStep("a")), s.run(t, jobStep("a"))
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		defer s.holdRun(t, blocked.ID)()
-		_, _ = s.endWithin(&wg, ctx, s.step(t, blocked.ID, "a"), 200*time.Millisecond)
-		took, err := s.endWithin(&wg, ctx, s.step(t, free.ID, "a"), limit)
+		_, _ = s.endWithin(wg, ctx, s.step(t, blocked.ID, "a"), 200*time.Millisecond)
+		took, err := s.endWithin(wg, ctx, s.step(t, free.ID, "a"), limit)
 
 		t.Logf("the end of the other run took %s", took)
 		require.NoError(t, err)
@@ -200,14 +200,14 @@ func TestHandoffGroupDoesNotHoldOthers(t *testing.T) {
 		s.callback.WithHandoffGroups()
 		run := s.run(t, jobStep("a"), jobStep("b"), jobStep("c"))
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		defer wg.Wait()
 		release := s.holdRun(t, run.ID)
 		defer release()
-		_, _ = s.endWithin(&wg, ctx, s.step(t, run.ID, "a"), 100*time.Millisecond)
+		_, _ = s.endWithin(wg, ctx, s.step(t, run.ID, "a"), 100*time.Millisecond)
 		short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer cancel()
-		took, err := s.endWithin(&wg, short, s.step(t, run.ID, "b"), limit)
+		took, err := s.endWithin(wg, short, s.step(t, run.ID, "b"), limit)
 
 		t.Logf("the caller that gave up returned after %s", took)
 		require.ErrorIs(t, err, context.DeadlineExceeded)

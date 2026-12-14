@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestExporter_Start_PanicRecovery(t *testing.T) {
@@ -67,7 +68,7 @@ func TestExporter_Stop_Cleanly(t *testing.T) {
 }
 
 func TestExporter_StopWithoutStart_DoesNotDeadlock(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 

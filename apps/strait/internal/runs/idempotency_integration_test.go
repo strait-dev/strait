@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,6 +16,7 @@ import (
 	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestTriggerIdempotency(t *testing.T) {
@@ -134,7 +134,7 @@ func TestTriggerIdempotency(t *testing.T) {
 		job := env.job(t, "proj-runs-027")
 		rollback := errors.New("rollback")
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		results := make(chan runs.TriggerResult, 1)
 		failures := make(chan error, 1)
 		err := env.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {

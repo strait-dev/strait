@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestDoS_ConnectionPoolSaturation exhausts all database pool connections and
@@ -155,7 +155,7 @@ func TestDoS_ConcurrentSSEConnections(t *testing.T) {
 
 	// Create 50 concurrent requests to the stream endpoint.
 	const count = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range count {
 		idx := i
 		wg.Go(func() {
@@ -197,7 +197,7 @@ func TestDoS_CacheEvictionStorm(t *testing.T) {
 	client := testEnv.Redis.Client
 
 	const iterations = 500
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var errors atomic.Int32
 
 	for i := range iterations {

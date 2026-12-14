@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -70,7 +70,7 @@ func dispatched(t *testing.T, ctx context.Context, d interface {
 	t.Helper()
 	out := make(chan dispatchOutcome, 1)
 	ctx, cancel := context.WithCancel(ctx)
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	wg.Go(func() {
 		result, err := d.WorkerDispatch(ctx, run, job)
 		out <- dispatchOutcome{result: result, err: err}

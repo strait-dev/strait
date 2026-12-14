@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestDoS_HTTPRequestTimeout verifies that a handler that takes too long
@@ -126,7 +126,7 @@ func TestDoS_MemoryBombPayload(t *testing.T) {
 	// Use ~512KB to avoid actual OOM but still stress the allocator.
 	largePayload := strings.Repeat("x", 512*1024)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	const concurrency = 100 // Reduced from 1000 to keep test fast.
 
 	for range concurrency {
@@ -162,7 +162,7 @@ func TestDoS_EventTriggerFanout(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	const concurrency = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for i := range concurrency {
 		wg.Go(func() {
@@ -245,7 +245,7 @@ func TestDoS_WorkerPoolSaturation(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	const concurrency = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make([]int, concurrency)
 
 	for i := range concurrency {

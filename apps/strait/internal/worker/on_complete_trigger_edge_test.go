@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // Payload mapping edge cases.
@@ -330,7 +330,7 @@ func TestOnCompleteTrigger_ConcurrentTriggers(t *testing.T) {
 	trigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 20 {
 		wg.Go(func() {
 			run := &domain.JobRun{

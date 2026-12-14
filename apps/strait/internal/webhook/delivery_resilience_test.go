@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestWebhookResilience_ExactTimeoutBoundary_EVT241 verifies that a webhook endpoint
@@ -298,7 +298,7 @@ func TestWebhookResilience_ConnectionCloseMidTransfer_EVT104(t *testing.T) {
 // TestWebhookResilience_ValidHTTPThenGarbage_EVT105 verifies that the worker handles
 // an endpoint that writes valid HTTP headers followed by garbage bytes.
 func TestWebhookResilience_ValidHTTPThenGarbage_EVT105(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 
 	// Use a raw TCP listener to send garbage after valid headers.
 	defer concWG.Wait()
@@ -309,7 +309,7 @@ func TestWebhookResilience_ValidHTTPThenGarbage_EVT105(t *testing.T) {
 
 	defer ln.Close()
 	concWG.Go(func() {
-		var concWG conc.WaitGroup
+		concWG := tasks.New(t)
 		defer concWG.Wait()
 		for {
 			conn, err := ln.Accept()

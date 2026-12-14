@@ -271,7 +271,7 @@ func TestHandleLogLineOwnership(t *testing.T) {
 		f := newLogLineFixture(t)
 		f.pub.gate = make(chan struct{})
 		f.svc.logs = newLogPublisher(f.pub, 16)
-		stop := runLogPublisher(f.svc.logs)
+		stop := runLogPublisher(t, f.svc.logs)
 		defer stop()
 		assignment, dispatched := f.dispatch(t, "run-1")
 		f.log(t, "w1", "proj-a", "run-1", "last words")

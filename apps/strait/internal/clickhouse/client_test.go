@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestNew_Disabled(t *testing.T) {
@@ -117,7 +118,7 @@ func TestExporter_ConcurrentEnqueue(t *testing.T) {
 
 	const goroutines = 10
 	const perGoroutine = 100
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range goroutines {
 		wg.Go(func() {
 			for range perGoroutine {

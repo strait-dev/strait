@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,6 +20,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestRace_DoubleDequeue enqueues a single run and races two goroutines to
@@ -33,7 +33,7 @@ func TestRace_DoubleDequeue(t *testing.T) {
 	job := testutil.MustCreateJob(t, ctx, testStore, nil)
 	_ = testutil.MustEnqueueRun(t, ctx, q, job, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var gotRun atomic.Int32
 
 	for range 2 {
@@ -62,7 +62,7 @@ func TestRace_ConcurrentEnqueueDequeueInterleaving(t *testing.T) {
 	job := testutil.MustCreateJob(t, ctx, testStore, nil)
 
 	const half = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var dequeuedTotal atomic.Int32
 
 	// Start enqueue goroutines.
@@ -101,7 +101,7 @@ func TestRace_ConcurrentJobPauseAndTrigger_RUNS167(t *testing.T) {
 	job := createJob(t, projectID, "pause-race-job", "pause-race-slug-"+newID())
 	jobID := asString(t, job, "id")
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	var triggerStatus atomic.Int32
 	wg.Go(func() {
@@ -142,7 +142,7 @@ func TestRace_AdvisoryLockContention(t *testing.T) {
 	const maxPerKey = 2048
 	const maxPerJob = 10240
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var errCount atomic.Int32
 
 	memoryScope, err := store.NewProjectScope(job.ProjectID)
@@ -192,7 +192,7 @@ func TestRace_PubSubSubscribeUnsubscribe(t *testing.T) {
 	client := testEnv.Redis.Client
 
 	const goroutines = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	// Subscribers.
 	for range goroutines / 2 {
@@ -229,7 +229,7 @@ func TestRace_CacheInvalidationDuringRead(t *testing.T) {
 	jobResp := createJob(t, projectID, "cache-job", "cache-slug-"+newID())
 	jobID := asString(t, jobResp, "id")
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	// Writer goroutine: update the job description.
 	wg.Go(func() {
@@ -283,7 +283,7 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 	scope, err := store.NewProjectScope(projectID)
 	require.NoError(t, err)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	// Revoke the key in a goroutine.
 	wg.Go(func() {
@@ -320,7 +320,7 @@ func TestRace_StatsAggregationDuringCompletions(t *testing.T) {
 		})
 	}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	// Complete runs concurrently.
 	for i := range runCount {
@@ -373,7 +373,7 @@ func TestRace_WebhookDeliveryRetryAndNew(t *testing.T) {
 	require.NoError(t, testStore.
 		CreateWebhookDelivery(ctx, delivery))
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	// Retry the existing delivery.
 	wg.Go(func() {
@@ -409,7 +409,7 @@ func TestRace_CircuitBreakerStateFlip(t *testing.T) {
 	endpointURL := "https://example.com/circuit-" + newID()
 
 	const goroutines = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for i := range goroutines {
 		idx := i

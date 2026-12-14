@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,6 +16,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // intLeadDueRuns leads with a session of its own, as the server does.
@@ -77,7 +77,7 @@ func intWaitForRunStatusCount(t *testing.T, ctx context.Context, st *store.Queri
 }
 
 func TestIntegration_DelayedPoller_ImmediateActivation(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := intTestStore(t)
@@ -99,7 +99,7 @@ func TestIntegration_DelayedPoller_ImmediateActivation(t *testing.T) {
 }
 
 func TestIntegration_DelayedPoller_DrainsABacklogInBatches(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := intTestStore(t)
@@ -127,7 +127,7 @@ func TestIntegration_DelayedPoller_DrainsABacklogInBatches(t *testing.T) {
 // A poller that looks on a fixed interval starts a run up to one interval after
 // its time. This one is due between two looks.
 func TestTRIG121_DelayedRunsAndRetriesStartOnTheirTime(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := intTestStore(t)
@@ -229,7 +229,7 @@ func TestTRIG121_ARunMadeDueSoonerWakesTheLeader(t *testing.T) {
 }
 
 func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := intTestStore(t)
@@ -263,7 +263,7 @@ func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {
 }
 
 func TestIntegration_DelayedPoller_ConcurrentPollersShareBacklog(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := intTestStore(t)

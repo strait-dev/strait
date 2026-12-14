@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // probe is one request to a process's HTTP listener.
@@ -156,7 +156,7 @@ func TestModeDrain(t *testing.T) {
 	drain := func(t *testing.T, name, runID string, release func()) runSnapshot {
 		t.Helper()
 		p := s.Process(name)
-		var stopping conc.WaitGroup
+		stopping := tasks.New(t)
 		var stopErr error
 		stopping.Go(func() {
 			tctx, tcancel := context.WithTimeout(ctx, time.Minute)

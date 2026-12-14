@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // extractPath deep nesting edge cases.
@@ -414,7 +414,7 @@ func TestMaybeTrigger_ConcurrentCalls(t *testing.T) {
 	wfTrigger := &mockWorkflowTriggerer{}
 	oct := NewOnCompleteTrigger(wfLookup, wfTrigger, nil, nil, nil)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 20 {
 		wg.Go(func() {
 			run := &domain.JobRun{
