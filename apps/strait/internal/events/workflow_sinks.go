@@ -6,8 +6,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -70,17 +68,17 @@ type workflowWebhookPayload struct {
 // decodeWorkflowRun reads a workflow run entering a state, in a project. It
 // reports false for any other event, a deletion included.
 func decodeWorkflowRun(event store.OutboxEvent) (workflowRunPayload, bool) {
-	var run workflowRunPayload
 	switch event.Topic {
 	case topicWorkflowRunCreated, topicWorkflowRunStateChanged:
 	default:
-		return run, false
+		return workflowRunPayload{}, false
 	}
-	if event.ProjectID == uuid.Nil.String() {
-		return run, false
+	if event.ProjectID == nilUUID {
+		return workflowRunPayload{}, false
 	}
+	var run workflowRunPayload
 	if err := json.Unmarshal(event.Payload, &run); err != nil || run.WorkflowRunID == "" {
-		return run, false
+		return workflowRunPayload{}, false
 	}
 	return run, true
 }
@@ -165,17 +163,17 @@ func workflowRunRecord(event store.OutboxEvent, run workflowRunPayload) clickhou
 // decodeRanStep reads a step that ran reaching a final state. A step that never
 // started, a skipped one among them, has no duration to report.
 func decodeRanStep(event store.OutboxEvent) (workflowStepPayload, bool) {
-	var step workflowStepPayload
 	switch event.Topic {
 	case topicStepRunCreated, topicStepRunStateChanged:
 	default:
-		return step, false
+		return workflowStepPayload{}, false
 	}
-	if event.ProjectID == uuid.Nil.String() {
-		return step, false
+	if event.ProjectID == nilUUID {
+		return workflowStepPayload{}, false
 	}
+	var step workflowStepPayload
 	if err := json.Unmarshal(event.Payload, &step); err != nil || step.StepRunID == "" {
-		return step, false
+		return workflowStepPayload{}, false
 	}
 	return step, step.State.IsTerminal() && step.StartedAt != nil
 }

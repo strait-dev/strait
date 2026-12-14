@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	"strait/internal/store"
 )
@@ -197,9 +198,31 @@ func checkScope(scope string, rows []store.OutboxEvent) error {
 	return nil
 }
 
+// traceparentCarrier holds the single header TraceContext writes, without the
+// map propagation.MapCarrier allocates on every publish.
+type traceparentCarrier struct{ value string }
+
+func (c *traceparentCarrier) Get(key string) string {
+	if key == "traceparent" {
+		return c.value
+	}
+	return ""
+}
+
+func (c *traceparentCarrier) Set(key, value string) {
+	if key == "traceparent" {
+		c.value = value
+	}
+}
+
+func (c *traceparentCarrier) Keys() []string { return []string{"traceparent"} }
+
 // traceparent returns the W3C trace context of ctx, or "".
 func traceparent(ctx context.Context) string {
-	carrier := propagation.MapCarrier{}
-	propagation.TraceContext{}.Inject(ctx, carrier)
-	return carrier.Get("traceparent")
+	if !trace.SpanContextFromContext(ctx).IsValid() {
+		return ""
+	}
+	var carrier traceparentCarrier
+	propagation.TraceContext{}.Inject(ctx, &carrier)
+	return carrier.value
 }

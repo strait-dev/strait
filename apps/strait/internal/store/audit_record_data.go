@@ -122,15 +122,17 @@ func SecretShapes() []SecretShape { return slices.Clone(recordSecretShapes) }
 // decoded JSON value with "[redacted:<shape>]", and returns the sorted names of
 // the shapes it found. The value passed in is not changed; keys are not scanned.
 func RedactSecretShapes(value any) (redactedValue any, shapes []string) {
-	found := map[string]struct{}{}
-	redacted, changed := redactValue(value, found)
+	// The map is allocated only when a shape matches: most audit details hold
+	// no secret.
+	var found map[string]struct{}
+	redacted, changed := redactValue(value, &found)
 	if !changed {
 		return value, nil
 	}
 	return redacted, slices.Sorted(maps.Keys(found))
 }
 
-func redactValue(value any, found map[string]struct{}) (any, bool) {
+func redactValue(value any, found *map[string]struct{}) (any, bool) {
 	switch v := value.(type) {
 	case string:
 		return redactString(v, found)
@@ -143,14 +145,17 @@ func redactValue(value any, found map[string]struct{}) (any, bool) {
 	}
 }
 
-func redactString(v string, found map[string]struct{}) (any, bool) {
+func redactString(v string, found *map[string]struct{}) (any, bool) {
 	out := v
 	for _, shape := range recordSecretShapes {
 		if !shape.mayMatch(out) {
 			continue
 		}
 		if shape.Pattern.MatchString(out) {
-			found[shape.Name] = struct{}{}
+			if *found == nil {
+				*found = make(map[string]struct{}, 1)
+			}
+			(*found)[shape.Name] = struct{}{}
 			out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
 		}
 	}
@@ -158,7 +163,7 @@ func redactString(v string, found map[string]struct{}) (any, bool) {
 }
 
 // redactObject copies v only when one of its values changes.
-func redactObject(v map[string]any, found map[string]struct{}) (any, bool) {
+func redactObject(v map[string]any, found *map[string]struct{}) (any, bool) {
 	var out map[string]any
 	for key, child := range v {
 		redacted, changed := redactValue(child, found)
@@ -177,7 +182,7 @@ func redactObject(v map[string]any, found map[string]struct{}) (any, bool) {
 }
 
 // redactArray copies v only when one of its items changes.
-func redactArray(v []any, found map[string]struct{}) (any, bool) {
+func redactArray(v []any, found *map[string]struct{}) (any, bool) {
 	var out []any
 	for i, child := range v {
 		redacted, changed := redactValue(child, found)

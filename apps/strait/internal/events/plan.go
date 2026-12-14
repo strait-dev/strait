@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/samber/lo"
 
 	"strait/internal/domain"
@@ -57,15 +56,20 @@ type hookMatch struct {
 
 func decodeEvent(event store.OutboxEvent) *batchEvent {
 	e := &batchEvent{event: event, stale: invalidation(event)}
-	if run, ok := decodeRun(event); ok {
-		run.ProjectID = event.ProjectID
-		e.run = &run
-	}
-	if run, ok := decodeWorkflowRun(event); ok {
-		e.workflow = &run
-	}
-	if id, ok := decodeNewWait(event); ok {
-		e.waitID = id
+	switch event.Topic {
+	case topicRunCreated, topicRunStateChanged, topicRunDeleted:
+		if run, ok := decodeRun(event); ok {
+			run.ProjectID = event.ProjectID
+			e.run = &run
+		}
+	case topicWorkflowRunCreated, topicWorkflowRunStateChanged:
+		if run, ok := decodeWorkflowRun(event); ok {
+			e.workflow = &run
+		}
+	case topicEventWaitCreated:
+		if id, ok := decodeNewWait(event); ok {
+			e.waitID = id
+		}
 	}
 	return e
 }
@@ -77,7 +81,7 @@ func (e *batchEvent) aggregate() aggregateKey {
 // fansOut reports whether the event is one the delivery sinks and the Record are
 // told about: a run event of a project.
 func (e *batchEvent) fansOut() bool {
-	return e.run != nil && e.event.ProjectID != uuid.Nil.String()
+	return e.run != nil && e.event.ProjectID != nilUUID
 }
 
 // finished reports whether the event is a run reaching a final state.
