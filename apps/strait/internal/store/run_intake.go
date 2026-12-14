@@ -232,7 +232,7 @@ const runInsertIdempotencyGuard = `
 	  )`
 
 // A run its parent spawns is part of the parent's work, so it cannot start after the parent's
-// run timeout. A job chained on the parent's outcome is not.
+// run timeout.
 //
 // run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const runInsertParentDeadlineGuard = `

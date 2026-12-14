@@ -28,11 +28,5 @@ func cloneJob(job *domain.Job) *domain.Job {
 	if job.ResultSchema != nil {
 		cloned.ResultSchema = append(json.RawMessage(nil), job.ResultSchema...)
 	}
-	if job.OnCompletePayloadMapping != nil {
-		cloned.OnCompletePayloadMapping = append(json.RawMessage(nil), job.OnCompletePayloadMapping...)
-	}
-	if job.OnFailurePayloadMapping != nil {
-		cloned.OnFailurePayloadMapping = append(json.RawMessage(nil), job.OnFailurePayloadMapping...)
-	}
 	return &cloned
 }

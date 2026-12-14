@@ -23,8 +23,8 @@ off the call path, also from the pass over late results that one process at a ti
   over 64 lock shards.
 - Seams the config supplies: `ExecutorStore`, `queue.Queue`, `RunAdmission` (budget and concurrency check
   before a call; `ErrRunHeld` and `ErrRunRefused` say what happens to the run, any other error requeues it
-  with a growing delay), `RunCostRecorder`, `PipelineCallback` (`OnJobRunTerminal`), `ChainLedger`,
-  `OnCompleteTrigger`, `PipelineTriggerer`, `RunValues` (payloads and results in object storage), and the worker
+  with a growing delay), `RunCostRecorder`, `PipelineCallback` (`OnJobRunTerminal`),
+  `RunValues` (payloads and results in object storage), and the worker
   dispatcher.
 
 ## Hides
@@ -186,8 +186,6 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
   value in a transaction of its own, then the move writes the reference, so a run without one costs no statement more.
   A value that is missing, not the run's or not what the schema allows fails the attempt. Object storage that does not
   answer is retried like the database. After that a worker's answer stays with its task for the sweep.
-- **A chain hands on the reference.** The chained job gets the value of its source as one more owner, a pipeline gets the
-  bytes, and a mapped payload that is still too large is saved as a value of the new run (`chain_payload.go`).
 - **Lifecycle events are best effort.** `emit` is non-blocking and drops with a warning when its buffer
   (`WORKER_EVENT_CHANNEL_SIZE`, 1024) is full. The state of record is the database and the relay; do not
   build a guarantee on the subscriber.

@@ -44,7 +44,6 @@ var schemaNaturalKeys = map[string]string{
 	"record_heads":              "project_id",
 	"project_rate_limits":       "project_id",
 	"query_plan_baselines":      "query_name",
-	"run_chains":                "run_id",
 	"run_child_waits":           "run_id",
 	"run_cost_owed":             "run_id",
 	"run_parked":                "run_id",

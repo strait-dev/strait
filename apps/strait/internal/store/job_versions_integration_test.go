@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -178,12 +177,6 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 	job.DebounceWindowSecs = 11
 	job.BatchWindowSecs = 12
 	job.BatchMaxSize = 13
-	job.OnCompleteTriggerPipeline = "pipeline-pinned"
-	job.OnCompleteTriggerJob = "job-pinned"
-	job.OnCompletePayloadMapping = json.RawMessage(`{"complete":"pinned"}`)
-	job.OnFailureTriggerJob = "job-failure-pinned"
-	job.OnFailureTriggerPipeline = "pipeline-failure-pinned"
-	job.OnFailurePayloadMapping = json.RawMessage(`{"failure":"pinned"}`)
 	job.EndpointSigningSecret = "signing-secret-pinned"
 	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "versioned pause"))
@@ -202,12 +195,6 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 	job.DebounceWindowSecs = 21
 	job.BatchWindowSecs = 22
 	job.BatchMaxSize = 23
-	job.OnCompleteTriggerPipeline = "pipeline-live"
-	job.OnCompleteTriggerJob = "job-live"
-	job.OnCompletePayloadMapping = json.RawMessage(`{"complete":"live"}`)
-	job.OnFailureTriggerJob = "job-failure-live"
-	job.OnFailureTriggerPipeline = "pipeline-failure-live"
-	job.OnFailurePayloadMapping = json.RawMessage(`{"failure":"live"}`)
 	job.EndpointSigningSecret = "signing-secret-live"
 	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
@@ -242,26 +229,6 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 			12 || got.
 		BatchMaxSize !=
 		13)
-	require.False(t, got.OnCompleteTriggerPipeline !=
-		"pipeline-pinned" ||
-		got.OnCompleteTriggerJob !=
-			"job-pinned")
-	require.True(t, jsonEqual(got.OnCompletePayloadMapping,
-
-		json.
-			RawMessage(`{"complete":"pinned"}`)))
-	require.False(t, got.OnFailureTriggerPipeline !=
-		"pipeline-failure-pinned" ||
-		got.
-			OnFailureTriggerJob !=
-			"job-failure-pinned",
-	)
-	require.True(t, jsonEqual(got.OnFailurePayloadMapping,
-
-		json.RawMessage(
-			`{"failure":"pinned"}`,
-		),
-	))
 	require.False(t, !got.Paused ||
 		got.
 			PauseReason !=

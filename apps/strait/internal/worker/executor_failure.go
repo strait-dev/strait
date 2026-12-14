@@ -100,12 +100,8 @@ func (e *Executor) endFailedRun(
 	}
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(eventType, run, job, targetStatus, execTrace))
-	e.notifyPipelineCallback(ctx, run)
+	e.notifyStepEnd(ctx, run, fields)
 
-	// Trigger on_failure job/pipeline if configured.
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, errMsg)
-	}
 	return true
 }
 

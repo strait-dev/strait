@@ -62,7 +62,7 @@ func (e *Executor) admitRun(ctx context.Context, run *domain.JobRun, job *domain
 		e.logger.Info("run held by limit", "run_id", run.ID, "project_id", job.ProjectID, "error", err)
 	case errors.Is(err, ErrRunRefused):
 		e.logger.Warn("run refused by limit", "run_id", run.ID, "project_id", job.ProjectID, "error", err)
-		e.refuseRun(ctx, run, job, err.Error())
+		e.refuseRun(ctx, run, err.Error())
 	default:
 		e.logger.Warn("run admission could not be checked", "run_id", run.ID, "project_id", job.ProjectID, "error", err)
 		e.deferRun(ctx, run)
@@ -129,7 +129,7 @@ func admissionBackoff(failures int) time.Duration {
 }
 
 // refuseRun ends a run that no retry could call.
-func (e *Executor) refuseRun(ctx context.Context, run *domain.JobRun, job *domain.Job, reason string) {
+func (e *Executor) refuseRun(ctx context.Context, run *domain.JobRun, reason string) {
 	transition := newSystemFailureTransition(run, reason, time.Now())
 	transition.fields = terminalStatusFields(transition.finished, reason, domain.FailureReasonNonRetryable)
 	transition.to = e.deadLetterTarget(ctx, run, transition.fields)
@@ -141,8 +141,5 @@ func (e *Executor) refuseRun(ctx context.Context, run *domain.JobRun, job *domai
 	run.FinishedAt = &transition.finished
 	run.FailureReason = domain.FailureReasonNonRetryable
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
-	e.notifyPipelineCallback(ctx, run)
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, reason)
-	}
+	e.notifyStepEnd(ctx, run, transition.fields)
 }

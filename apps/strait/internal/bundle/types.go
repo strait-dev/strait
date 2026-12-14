@@ -29,23 +29,22 @@ type Resources struct {
 
 // JobSpec represents a job in the bundle format.
 type JobSpec struct {
-	Slug                      string            `yaml:"slug" json:"slug"`
-	Name                      string            `yaml:"name" json:"name"`
-	Description               string            `yaml:"description,omitempty" json:"description,omitempty"`
-	EndpointURL               string            `yaml:"endpoint_url" json:"endpoint_url"`
-	FallbackEndpointURL       string            `yaml:"fallback_endpoint_url,omitempty" json:"fallback_endpoint_url,omitempty"`
-	MaxAttempts               int               `yaml:"max_attempts" json:"max_attempts"`
-	TimeoutSecs               int               `yaml:"timeout_secs" json:"timeout_secs"`
-	MaxConcurrency            int               `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty"`
-	Cron                      string            `yaml:"cron,omitempty" json:"cron,omitempty"`
-	Timezone                  string            `yaml:"timezone,omitempty" json:"timezone,omitempty"`
-	PayloadSchema             json.RawMessage   `yaml:"payload_schema,omitempty" json:"payload_schema,omitempty"`
-	Tags                      map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
-	RetryStrategy             string            `yaml:"retry_strategy,omitempty" json:"retry_strategy,omitempty"`
-	Enabled                   bool              `yaml:"enabled" json:"enabled"`
-	WebhookURL                string            `yaml:"webhook_url,omitempty" json:"webhook_url,omitempty"`
-	EnvironmentSlug           string            `yaml:"environment_slug,omitempty" json:"environment_slug,omitempty"`
-	OnCompleteTriggerPipeline string            `yaml:"on_complete_trigger_pipeline,omitempty" json:"on_complete_trigger_pipeline,omitempty"`
+	Slug                string            `yaml:"slug" json:"slug"`
+	Name                string            `yaml:"name" json:"name"`
+	Description         string            `yaml:"description,omitempty" json:"description,omitempty"`
+	EndpointURL         string            `yaml:"endpoint_url" json:"endpoint_url"`
+	FallbackEndpointURL string            `yaml:"fallback_endpoint_url,omitempty" json:"fallback_endpoint_url,omitempty"`
+	MaxAttempts         int               `yaml:"max_attempts" json:"max_attempts"`
+	TimeoutSecs         int               `yaml:"timeout_secs" json:"timeout_secs"`
+	MaxConcurrency      int               `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty"`
+	Cron                string            `yaml:"cron,omitempty" json:"cron,omitempty"`
+	Timezone            string            `yaml:"timezone,omitempty" json:"timezone,omitempty"`
+	PayloadSchema       json.RawMessage   `yaml:"payload_schema,omitempty" json:"payload_schema,omitempty"`
+	Tags                map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
+	RetryStrategy       string            `yaml:"retry_strategy,omitempty" json:"retry_strategy,omitempty"`
+	Enabled             bool              `yaml:"enabled" json:"enabled"`
+	WebhookURL          string            `yaml:"webhook_url,omitempty" json:"webhook_url,omitempty"`
+	EnvironmentSlug     string            `yaml:"environment_slug,omitempty" json:"environment_slug,omitempty"`
 }
 
 // PipelineSpec represents a pipeline in the bundle format.

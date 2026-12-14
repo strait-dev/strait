@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -47,7 +46,6 @@ import (
 	"strait/internal/ratelimit"
 	"strait/internal/record"
 	"strait/internal/redisadapter"
-	"strait/internal/runs"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -717,7 +715,7 @@ func startAPIServer(deps apiServerDeps) {
 		Metrics:              deps.metrics,
 		TaskHook:             deps.taskHook,
 		HealthRegistry:       deps.healthRegistry,
-		PipelineCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.pipelineEngine, deps.stepCallback, deps.values),
+		PipelineCallback:     deps.stepCallback,
 		PipelineEngine:       deps.pipelineEngine,
 		TxPool:               deps.txPool,
 		Values:               deps.values,
@@ -1172,15 +1170,10 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
-			PipelineCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback, deps.values.timer),
+			PipelineCallback: deps.timer.stepCallback,
 		}))
 
-	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.pipelineEngine, deps.stepCallback, deps.values.background)
-	schedOpts = append(schedOpts, scheduler.WithJobs(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
-		Locker: queries,
-		Logger: slog.Default(),
-	}).Job()))
-	sched := scheduler.New(ctx, cfg, queries, deps.queue, callback, deps.pipelineEngine, schedOpts...)
+	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.pipelineEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
 		return fmt.Errorf("start scheduler: %w", err)
 	}
@@ -1228,169 +1221,6 @@ func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *sched
 		Metrics:         deps.metrics,
 		Logger:          slog.Default(),
 	})
-}
-
-// newRunChain builds what creates the runs and pipeline runs that a finished run
-// chains to. It applies what a trigger applies.
-func newRunChain(cfg *config.Config, queries *store.Queries, q queue.Queue, engine *pipelines.PipelineEngine) *chainStarter {
-	var starter runs.PipelineStarter
-	if engine != nil {
-		starter = engine
-	}
-	chainCfg := runs.ChainConfig{DefaultRunTTL: time.Duration(cfg.DefaultRunTTLSecs) * time.Second}
-	chainCfg.DeadLetter = runs.DeadLetterLimit{Store: queries, Limits: cfg.DeadLetterLimits()}
-	return &chainStarter{Chain: runs.NewChain(queries, q, starter, chainCfg)}
-}
-
-// chainStarter marks what the run chain refuses for good, so that the relay that starts a chain
-// again does not try a start that a limit or the state of the job will refuse every time.
-type chainStarter struct {
-	*runs.Chain
-}
-
-var (
-	_ worker.JobEnqueuer       = (*chainStarter)(nil)
-	_ worker.PipelineTriggerer = (*chainStarter)(nil)
-)
-
-// refusedChain wraps err with worker.ErrChainRefused when a later try would be refused the same way.
-func refusedChain(err error) error {
-	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrInvalidTrigger) || errors.Is(err, runs.ErrJobNotFound) {
-		return fmt.Errorf("%w: %w", worker.ErrChainRefused, err)
-	}
-	return err
-}
-
-// Enqueue creates the run of a chained job.
-func (c *chainStarter) Enqueue(ctx context.Context, run *domain.JobRun) error {
-	return refusedChain(c.Chain.Enqueue(ctx, run))
-}
-
-// TriggerPipeline starts a chained pipeline.
-func (c *chainStarter) TriggerPipeline(
-	ctx context.Context,
-	pipelineID, projectID string,
-	payload json.RawMessage,
-	triggeredBy string,
-	stepOverrides []domain.StepOverride,
-	extraTags map[string]string,
-) (*domain.PipelineRun, error) {
-	run, err := c.Chain.TriggerPipeline(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides, extraTags)
-	return run, refusedChain(err)
-}
-
-// chainingStepCallback is the step callback of the API and the scheduler, which
-// end runs that no executor chains. It names every method it takes from the step
-// callback instead of embedding it: a promoted method that is given ended runs
-// would move their steps and chain nothing.
-type chainingStepCallback struct {
-	steps    *pipelines.StepCallback
-	chaining *worker.ChainingCallback
-}
-
-var (
-	_ api.PipelineCallback       = chainingStepCallback{}
-	_ scheduler.PipelineCallback = chainingStepCallback{}
-	// The API looks for this one by type assertion, to receive the events of many
-	// waits at once.
-	_ interface {
-		ReceiveEvents(ctx context.Context, scope store.TenantScope, waits []store.EventStepWait,
-			payload json.RawMessage, receivedAt time.Time, sentBy string) ([]store.EventStepWait, error)
-	} = chainingStepCallback{}
-)
-
-func newChainingStepCallback(
-	cfg *config.Config,
-	queries *store.Queries,
-	q queue.Queue,
-	engine *pipelines.PipelineEngine,
-	steps *pipelines.StepCallback,
-	values *bigvalue.Values,
-) chainingStepCallback {
-	chain := newRunChain(cfg, queries, q, engine)
-	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default()).WithLedger(queries).WithValues(values)
-	return chainingStepCallback{
-		steps:    steps,
-		chaining: worker.NewChainingCallback(steps, queries, trigger),
-	}
-}
-
-// OnJobRunTerminal advances the run's pipeline step and starts what it chains to.
-func (c chainingStepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
-	return c.chaining.OnJobRunTerminal(ctx, run)
-}
-
-// OnJobRunsTerminal is OnJobRunTerminal for the runs one reaper pass ended. A
-// chain that is not started before ctx ends is left to the chain relay.
-func (c chainingStepCallback) OnJobRunsTerminal(ctx context.Context, ended []*domain.JobRun) error {
-	errs := []error{c.steps.OnJobRunsTerminal(ctx, ended)}
-	for _, run := range ended {
-		if ctx.Err() != nil {
-			break
-		}
-		errs = append(errs, c.chaining.ChainRun(ctx, run.ID))
-	}
-	return errors.Join(errs...)
-}
-
-// ChainRun starts what the run with this id chains to, for the chain relay.
-func (c chainingStepCallback) ChainRun(ctx context.Context, runID string) error {
-	return c.chaining.ChainRun(ctx, runID)
-}
-
-func (c chainingStepCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
-	return c.steps.OnEventReceived(ctx, trigger)
-}
-
-func (c chainingStepCallback) ReceiveEvents(
-	ctx context.Context,
-	scope store.TenantScope,
-	waits []store.EventStepWait,
-	payload json.RawMessage,
-	receivedAt time.Time,
-	sentBy string,
-) ([]store.EventStepWait, error) {
-	return c.steps.ReceiveEvents(ctx, scope, waits, payload, receivedAt, sentBy)
-}
-
-func (c chainingStepCallback) OnStepCompleted(ctx context.Context, pipelineRunID, stepRunID string) {
-	c.steps.OnStepCompleted(ctx, pipelineRunID, stepRunID)
-}
-
-func (c chainingStepCallback) OnStepFailed(ctx context.Context, pipelineRunID, stepRunID string) {
-	c.steps.OnStepFailed(ctx, pipelineRunID, stepRunID)
-}
-
-func (c chainingStepCallback) ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error {
-	return c.steps.ApproveStep(ctx, pipelineRunID, stepRef, approver)
-}
-
-func (c chainingStepCallback) SkipStep(ctx context.Context, pipelineRunID, stepRef, reason, actor string) error {
-	return c.steps.SkipStep(ctx, pipelineRunID, stepRef, reason, actor)
-}
-
-func (c chainingStepCallback) ForceCompleteStep(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error {
-	return c.steps.ForceCompleteStep(ctx, pipelineRunID, stepRef, result)
-}
-
-func (c chainingStepCallback) UndoPipelineRun(ctx context.Context, pipelineRunID string) (*domain.PipelineRun, error) {
-	return c.steps.UndoPipelineRun(ctx, pipelineRunID)
-}
-
-func (c chainingStepCallback) ResumePipelineRun(ctx context.Context, pipelineRunID string) error {
-	return c.steps.ResumePipelineRun(ctx, pipelineRunID)
-}
-
-func (c chainingStepCallback) ReconcilePipelineRun(ctx context.Context, pipelineRunID string) error {
-	return c.steps.ReconcilePipelineRun(ctx, pipelineRunID)
-}
-
-// EndRuns ends pipeline runs whole; the step callback releases the dependents of
-// the job runs it cancels on the way.
-func (c chainingStepCallback) EndRuns(
-	ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd,
-) ([]string, error) {
-	return c.steps.EndRuns(ctx, scope, ids, end)
 }
 
 // newDeadLetterCap builds the cap every path that dead-letters a run applies.
@@ -1507,7 +1337,6 @@ func buildExecutorConfig(
 		slog.Info("worker queue partitioning enabled", "partitions", partitions)
 	}
 
-	chain := newRunChain(cfg, deps.dispatch.queries, deps.dispatch.queue, deps.dispatch.engine)
 	execCfg := worker.ExecutorConfig{
 		Pool:                    p,
 		Queue:                   deps.dispatch.queue,
@@ -1523,11 +1352,6 @@ func buildExecutorConfig(
 		HeartbeatInterval:       cfg.HeartbeatInterval,
 		Metrics:                 deps.metrics,
 		PipelineCallback:        deps.dispatch.stepCallback,
-		PipelineLookup:          deps.dispatch.queries,
-		PipelineTriggerer:       chain,
-		JobLookup:               deps.dispatch.queries,
-		JobEnqueuer:             chain,
-		ChainLedger:             deps.dispatch.queries,
 		Values:                  deps.values.dispatch,
 		Partitions:              partitions,
 		PartitionWeights:        partitionWeights,

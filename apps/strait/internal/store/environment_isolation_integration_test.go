@@ -95,7 +95,6 @@ var environmentUnread = map[string]string{
 	"debounce_pending":  "system queue",
 	"timers":            "system queue",
 	"schedules":         "system queue",
-	"run_chains":        "system queue",
 	"run_cost_owed":     "system queue",
 	"run_parked":        "system queue",
 	"run_slots":         "claim counters",

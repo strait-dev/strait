@@ -82,7 +82,6 @@
                   "operations/background-task-failures",
                   "operations/gateway-deploy",
                   "operations/live-updates-outage",
-                  "operations/job-chain-backlog",
                   "operations/large-value-cleanup",
                   "operations/webhook-delivery-backlog",
                   "operations/worker-fleet-scaling",

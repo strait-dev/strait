@@ -259,7 +259,7 @@ func (e *PipelineEngine) jobStepStart(
 	wfRun *domain.PipelineRun,
 	mergedPayload json.RawMessage,
 ) jobStepStart {
-	renderedStepPayload := renderTemplateVars(step.Payload, wfRun.Payload)
+	renderedStepPayload := renderStepPayload(step.Payload, wfRun.Payload, mergedPayload)
 	jobRun := &domain.JobRun{
 		JobID:               step.JobID,
 		ProjectID:           wfRun.ProjectID,
@@ -462,7 +462,7 @@ func (e *PipelineEngine) startSubPipelineStep(
 		"max_nesting_depth": maxDepth,
 	})
 
-	renderedStepPayload := renderTemplateVars(step.Payload, wfRun.Payload)
+	renderedStepPayload := renderStepPayload(step.Payload, wfRun.Payload, mergedPayload)
 	payload := mergePayloads(wfRun.Payload, renderedStepPayload, mergedPayload)
 
 	childRun, err := e.TriggerSubPipeline(ctx, step.SubPipelineID, wfRun.ProjectID, payload, domain.TriggerPipeline, wfRun.ID, stepRun.ID)
@@ -662,6 +662,21 @@ func (e *PipelineEngine) getNestingDepth(ctx context.Context, wfRun *domain.Pipe
 	return depth, nil
 }
 
+const parentOutputsKey = "parent_outputs"
+
+// renderStepPayload fills the placeholders of a step's payload with the values of the trigger payload
+// and, under parent_outputs, of what the step's dependencies returned. Only a payload that names the
+// parent outputs pays for putting them together.
+func renderStepPayload(stepPayload, triggerPayload, parentOutputs json.RawMessage) json.RawMessage {
+	if isBlankRaw(parentOutputs) || !bytes.Contains(stepPayload, []byte(parentOutputsKey)) {
+		return renderTemplateVars(stepPayload, triggerPayload)
+	}
+	if firstNonSpaceByte(triggerPayload) != '{' {
+		triggerPayload = nil
+	}
+	return renderTemplateVars(stepPayload, mergeObjectPayloads(triggerPayload, nil, parentOutputs))
+}
+
 func mergePayloads(triggerPayload, stepPayload, parentOutputs json.RawMessage) json.RawMessage {
 	triggerKind := firstNonSpaceByte(triggerPayload)
 	stepKind := firstNonSpaceByte(stepPayload)
@@ -704,7 +719,7 @@ func mergeObjectPayloads(triggerPayload, stepPayload, parentOutputs json.RawMess
 		maps.Copy(merged, fields)
 	}
 	if !isBlankRaw(parentOutputs) {
-		merged["parent_outputs"] = parentOutputs
+		merged[parentOutputsKey] = parentOutputs
 	}
 
 	var out bytes.Buffer

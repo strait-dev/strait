@@ -7,8 +7,8 @@ import (
 )
 
 // CheckSteps reports the first way a pipeline with these steps breaks the
-// policy. A nil policy allows everything. Defining, triggering and chaining to a
-// pipeline all apply it.
+// policy. A nil policy allows everything. Defining and triggering a pipeline
+// both apply it.
 func (p *PipelinePolicy) CheckSteps(steps []PipelineStep) error {
 	if p == nil {
 		return nil

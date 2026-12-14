@@ -41,8 +41,6 @@ the API wires to the store and its caches.
   - `CheckPipelineRead`, `CheckPipelineRun(ctx, actor, run)` and `CheckPipelineRunRead`: the
     routes under a pipeline or a run. A read admits a row pinned to the actor's environment
     whatever it runs; a write also holds the job rule.
-  - `CheckChainEnvironment(ctx, actor, job)`: the chaining targets of a job about to be
-    saved, resolved by slug. A slug that names nothing yet is refused.
 - `ProjectPaths.Scope(ctx, actor, action, target)` is the one rule for a request that names
   a project, and returns the store scope of it. A caller names the project it acts in; the
   management secret also names others of that project's organization, and an organization key

@@ -23,10 +23,6 @@ import (
 // cronFireRunIndex is the unique index on the fire key of cron pipeline runs.
 const cronFireRunIndex = "idx_runs_pipeline_cron_fire"
 
-// chainSourceRunIndex is the unique index on the source run of the pipeline runs that a job chain
-// starts.
-const chainSourceRunIndex = "idx_runs_pipeline_chain_source"
-
 //nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the defaults and encodings of its columns.
 func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun) error {
 	q = q.forRecord(ctx, run.ProjectID)
@@ -144,9 +140,6 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == cronFireRunIndex {
 			return fmt.Errorf("create pipeline run: %w", domain.ErrCronFireAlreadyRun)
-		}
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == chainSourceRunIndex {
-			return fmt.Errorf("create pipeline run: %w", domain.ErrChainAlreadyStarted)
 		}
 		return fmt.Errorf("create pipeline run snapshot_id=%q: %w", run.PipelineSnapshotID, err)
 	}

@@ -35,7 +35,6 @@ const (
 	reaperAdvisoryLockID             int64 = 0x5374726169745265
 	statsAggregatorLockID            int64 = 0x5374726169745361
 	indexMaintainerAdvisoryLockID    int64 = 0x5374726169744978
-	chainRelayAdvisoryLockID         int64 = 0x5374636861696E72
 	promoterAdvisoryLockID           int64 = 0x5374706F6D6F7465
 	partitionEnsurerAdvisoryLockID   int64 = 0x5450727448454E00
 	partitionReclaimerAdvisoryLockID int64 = 0x5374507274526563
@@ -59,7 +58,6 @@ const (
 	reaperName             = "reaper"
 	pipelineRepairName     = "pipeline_repair"
 	reaperHousekeepingName = "reaper_housekeeping"
-	chainRelayName         = "chain_relay"
 	statsAggregatorName    = "stats_aggregator"
 )
 
@@ -109,7 +107,6 @@ func Singletons() []Singleton {
 		{Name: "debounce_poller", LockID: debounceAdvisoryLockID, Bound: time.Second},
 		{Name: "batch_flusher", LockID: batchAdvisoryLockID, Bound: time.Second},
 		{Name: reaperName, LockID: reaperAdvisoryLockID, Bound: 5 * time.Second},
-		{Name: chainRelayName, LockID: chainRelayAdvisoryLockID, Bound: DefaultChainRelayInterval},
 		{Name: LateResultsName, LockID: LateResultsLockID, Bound: 10 * time.Second, Owner: "workers"},
 		{Name: "dependency_release", LockID: dependencyReleaseLockID, Bound: defaultDependencyReleaseInterval},
 		{Name: pipelineRepairName, LockID: pipelineRepairLockID, Bound: 30 * time.Second},

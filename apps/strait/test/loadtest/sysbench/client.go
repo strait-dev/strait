@@ -150,8 +150,6 @@ type jobSpec struct {
 	// Queue is the queue that worker serves.
 	ExecutionMode string
 	Queue         string
-	// OnComplete is the slug of the job to trigger when this one completes.
-	OnComplete string
 }
 
 func (j jobSpec) body() map[string]any {
@@ -172,9 +170,6 @@ func (j jobSpec) body() map[string]any {
 		body["execution_mode"] = "worker"
 		body["queue_name"] = j.Queue
 		delete(body, "endpoint_url")
-	}
-	if j.OnComplete != "" {
-		body["on_complete_trigger_job"] = j.OnComplete
 	}
 	if j.MaxConcurrency > 0 {
 		body["max_concurrency"] = j.MaxConcurrency

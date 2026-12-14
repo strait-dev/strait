@@ -51,7 +51,6 @@ type Executor struct {
 	lastCircuitSuccess           map[string]time.Time
 	healthScorer                 *HealthScorer
 	values                       RunValues
-	onCompleteTrigger            *OnCompleteTrigger
 	logger                       *slog.Logger
 	webhookMaxRetry              int
 	terminalRetryTimeout         time.Duration

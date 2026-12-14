@@ -59,18 +59,6 @@ func (c *cell) openCircuits(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// runsTable is the table that holds the runs and their parent link.
-func (c *cell) runsTable(ctx context.Context) (string, error) {
-	var table string
-	err := c.query(ctx, func(conn *pgx.Conn) error {
-		return conn.QueryRow(ctx, statementMarker+`
-			SELECT table_name FROM information_schema.columns
-			WHERE table_schema = 'public' AND column_name = 'parent_run_id' AND table_name IN ('runs', 'job_runs')
-			ORDER BY table_name DESC LIMIT 1`).Scan(&table)
-	})
-	return table, err
-}
-
 // parkers is how many pipeline triggers an event batch keeps in flight while it
 // parks its runs.
 const parkers = 16
@@ -227,100 +215,11 @@ func sendUntilResolved(want int, send func() (int, error)) (resolved, sends int,
 	return resolved, sends, nil
 }
 
-// jobChainArea is area 8: a job whose completion triggers a second job. Load is
-// first jobs a second; each trigger makes two runs.
+// jobChainArea is area 8: one job after another, which is a pipeline of two steps. The handoff is
+// how long the second run starts behind the end of the first.
 func jobChainArea() area {
-	return area{
-		Name: "08-job-chaining", Title: "Job chaining: a completed job triggers the next", Unit: "chains/s", Kind: kindRate,
-		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400, 600, 800}, Tuned: true, Warmup: true,
-		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
-			project, err := c.e.newProject(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := c.e.client.createJob(ctx, jobSpec{Project: project, Name: "cap-chain-b", EndpointURL: c.e.endpoint.url(0, "b")}); err != nil {
-				return nil, err
-			}
-			first, err := c.e.client.createJob(ctx, jobSpec{Project: project, Name: "cap-chain-a", EndpointURL: c.e.endpoint.url(0, "a"), OnComplete: "cap-chain-b"})
-			if err != nil {
-				return nil, err
-			}
-			c.e.client.spreadAddresses(false)
-			return c.chainLoad([]target{{Project: project, JobID: first}}), nil
-		},
-	}
-}
-
-// chainLoad triggers the first jobs and measures how long each chained run
-// waited behind the run that triggered it.
-func (c *cell) chainLoad(targets []target) stepFunc {
-	e := c.e
-	return func(ctx context.Context, load float64, hold time.Duration) (stepOut, error) {
-		var s stepOut
-		base, err := e.counts(ctx)
-		if err != nil {
-			return s, err
-		}
-		end, err := c.window(ctx)
-		if err != nil {
-			return s, err
-		}
-		out := e.attack(targets, int(load), hold, "cap")
-		s.applyCodes(out.Codes, out.Requests)
-		s.Accepted = len(out.Samples)
-		s.Units = 2 * s.Accepted
-		wait := stepDrain + time.Duration(s.Units/500)*time.Second
-		e.waitArrivals(ctx, runIDs(out.Samples), wait)
-		final, err := e.waitFinished(ctx, base.Finished+s.Units, wait)
-		if err != nil {
-			return s, err
-		}
-		var starts, handoff []time.Duration
-		for _, sm := range out.Samples {
-			if call, ok := e.endpoint.arrival(sm.RunID); ok {
-				starts = append(starts, call.Arrived.Sub(sm.SentAt))
-			}
-		}
-		table, err := c.runsTable(ctx)
-		if err != nil {
-			return s, err
-		}
-		children := 0
-		err = c.query(ctx, func(conn *pgx.Conn) error {
-			rows, err := conn.Query(ctx, statementMarker+` SELECT id::text, parent_run_id::text FROM `+table+` WHERE parent_run_id IS NOT NULL`)
-			if err != nil {
-				return fmt.Errorf("read chained runs: %w", err)
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var id, parent string
-				if err := rows.Scan(&id, &parent); err != nil {
-					return fmt.Errorf("scan chained run: %w", err)
-				}
-				children++
-				child, okChild := e.endpoint.arrival(id)
-				first, okParent := e.endpoint.arrival(parent)
-				if okChild && okParent {
-					handoff = append(handoff, child.Arrived.Sub(first.Answered))
-				}
-			}
-			return rows.Err()
-		})
-		if err != nil {
-			return s, err
-		}
-		s.lat("start", starts)
-		s.lat("handoff", handoff)
-		s.val("chained_runs", float64(children))
-		s.Completed = final.Completed - base.Completed
-		s.Unfinished = max(s.Units-s.Completed, 0)
-		if !final.LastDone.IsZero() {
-			s.UnitsPerSec = rate(s.Completed, final.LastDone.Sub(out.Started))
-			s.DrainSecs = max(final.LastDone.Sub(out.Ended).Seconds(), 0)
-		}
-		s.Cost = end(s.Units)
-		return s, nil
-	}
+	return pipelineArea("08-job-chaining", "Job chaining: a completed job starts the next", "chains/s", kindRate,
+		[]float64{25, 50, 75, 100, 150, 200, 300, 400, 600, 800}, chainShape(2), 0)
 }
 
 var runIDPattern = regexp.MustCompile(`"run_id"\s*:\s*"([^"]+)"`)

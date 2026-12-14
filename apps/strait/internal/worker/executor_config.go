@@ -59,21 +59,15 @@ type ExecutorConfig struct {
 	EndpointHealthSuccessSampleInterval  time.Duration
 	EndpointCircuitSuccessSampleInterval time.Duration
 
-	RedisClient       redis.Cmdable
-	CacheBus          *straitcache.Bus
-	CacheRegistry     *straitcache.Registry
-	MaxSnoozeCount    int
-	JWTSigningKey     string
-	ExternalAPIURL    string
-	DefaultRegion     string
-	Mode              string
-	Version           string
-	PipelineLookup    PipelineLookup
-	PipelineTriggerer PipelineTriggerer
-	JobLookup         JobLookup
-	JobEnqueuer       JobEnqueuer
-	// ChainLedger deletes the record of a chain once the executor has started it. Nil keeps no record.
-	ChainLedger ChainLedger
+	RedisClient    redis.Cmdable
+	CacheBus       *straitcache.Bus
+	CacheRegistry  *straitcache.Registry
+	MaxSnoozeCount int
+	JWTSigningKey  string
+	ExternalAPIURL string
+	DefaultRegion  string
+	Mode           string
+	Version        string
 	// Values keeps large payloads and results. Nil refuses them.
 	Values RunValues
 	// RunAdmission, when set, is consulted before each run executes; see RunAdmission.
@@ -235,22 +229,15 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		circuitSuccessSampleInterval: cfg.EndpointCircuitSuccessSampleInterval,
 		lastCircuitSuccess:           make(map[string]time.Time),
 		drain:                        newDrainController(queueMetrics),
-		onCompleteTrigger: NewOnCompleteTrigger(
-			cfg.PipelineLookup,
-			cfg.PipelineTriggerer,
-			cfg.JobLookup,
-			cfg.JobEnqueuer,
-			slog.Default(),
-		).WithLedger(cfg.ChainLedger).WithValues(cfg.Values),
-		stop:                 make(chan struct{}),
-		done:                 make(chan struct{}),
-		drained:              make(chan struct{}),
-		degradedPollInterval: resolveDegradedPollInterval(cfg.DegradedPollInterval),
-		degraded:             cfg.Degraded,
-		dbCircuit:            queue.NewDBCircuit(cfg.DBCircuitConfig),
-		queueSnapshotter:     cfg.QueueSnapshotter,
-		workerDispatcher:     cfg.WorkerDispatcher,
-		queueMetrics:         queueMetrics,
+		stop:                         make(chan struct{}),
+		done:                         make(chan struct{}),
+		drained:                      make(chan struct{}),
+		degradedPollInterval:         resolveDegradedPollInterval(cfg.DegradedPollInterval),
+		degraded:                     cfg.Degraded,
+		dbCircuit:                    queue.NewDBCircuit(cfg.DBCircuitConfig),
+		queueSnapshotter:             cfg.QueueSnapshotter,
+		workerDispatcher:             cfg.WorkerDispatcher,
+		queueMetrics:                 queueMetrics,
 	}
 	// Completions are written in batches, which needs a handle that runs a statement as well
 	// as opens a transaction; every pool does.

@@ -19,7 +19,7 @@ func TestRunClaimEffectsCarryOnlyWhatAMoveIntoRunningWrites(t *testing.T) {
 	for _, want := range []string{"run_timeline", "run_slot_take", "run_attempt_open", "changed AS NOT MATERIALIZED"} {
 		require.Contains(t, effects, want)
 	}
-	for _, absent := range []string{"child_ended", "run_slot_release", "run_attempt_close", "run_wait_close", "run_chain", "run_step_advance"} {
+	for _, absent := range []string{"child_ended", "run_slot_release", "run_attempt_close", "run_wait_close", "run_step_advance"} {
 		require.NotContains(t, effects, absent, "a claim leaves queued for running and ends nothing")
 	}
 }
@@ -34,7 +34,7 @@ func TestRunMoveEffectsDropTheStartOfARunOnlyWhenNothingStarts(t *testing.T) {
 	other := runMoveEffects(RunNoLease, false)
 	require.NotContains(t, other, "run_slot_take")
 	require.NotContains(t, other, "run_attempt_open")
-	for _, kept := range []string{"child_ended", "run_slot_release", "run_attempt_close", "run_wait_close", "run_chain", "run_step_advance"} {
+	for _, kept := range []string{"child_ended", "run_slot_release", "run_attempt_close", "run_wait_close", "run_step_advance"} {
 		require.Contains(t, other, kept)
 	}
 }

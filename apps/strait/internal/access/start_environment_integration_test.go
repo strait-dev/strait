@@ -62,15 +62,6 @@ func TestStoredStartEnvironment_ACC154_ACC159(t *testing.T) {
 		require.ErrorIs(t, targets.CheckEnvironment(ctx, key, "pipeline", id), access.ErrForbidden, name)
 		require.ErrorIs(t, targets.CheckRunEnvironment(ctx, key, id, 1), access.ErrForbidden, name)
 	}
-	chain := func(job domain.Job) error {
-		job.ProjectID = project.ID
-		return targets.CheckChainEnvironment(ctx, key, &job)
-	}
-	require.NoError(t, chain(domain.Job{OnCompleteTriggerJob: "local", OnFailureTriggerPipeline: "inside"}))
-	require.ErrorIs(t, chain(domain.Job{OnCompleteTriggerJob: "remote"}), access.ErrForbidden)
-	require.ErrorIs(t, chain(domain.Job{OnCompleteTriggerPipeline: "outside"}), access.ErrForbidden)
-	require.ErrorIs(t, chain(domain.Job{OnFailureTriggerJob: "no-such-slug"}), access.ErrForbidden)
-	require.ErrorIs(t, chain(domain.Job{OnFailureTriggerPipeline: "no-such-slug"}), access.ErrForbidden)
 
 	require.ErrorIs(t, targets.CheckEnvironment(ctx, key, "job", testutil.ID("no-such-job")), access.ErrForbidden)
 	assert.ErrorIs(t, targets.CheckEnvironment(ctx, key, "pipeline", testutil.ID("no-such-pipeline")), access.ErrForbidden)

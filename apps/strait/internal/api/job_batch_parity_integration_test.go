@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
@@ -84,7 +83,6 @@ func TestBatchCreateStoresWhatSingleCreateStores(t *testing.T) {
 	require.NoError(t, api.admin.CreateJobGroup(ctx, scope, group))
 	env := &domain.Environment{ID: uuid.Must(uuid.NewV7()).String(), ProjectID: projectID, Name: "dev", Slug: "dev"}
 	require.NoError(t, api.admin.CreateEnvironment(ctx, scope, env))
-	target := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
 
 	body := map[string]any{
 		"project_id": projectID, "group_id": group.ID, "name": "parity", "description": "every field",
@@ -99,9 +97,6 @@ func TestBatchCreateStoresWhatSingleCreateStores(t *testing.T) {
 		"default_run_metadata": map[string]string{"k": "v"}, "result_schema": map[string]any{"type": "object"},
 		"cron_overlap_policy": "skip", "batch_window_secs": 15, "batch_max_size": 25, "execution_mode": "http",
 		"enabled": false, "queue_name": "slow", "poison_pill_threshold": 5,
-		"on_complete_trigger_pipeline": "", "on_complete_trigger_job": target.ID,
-		"on_complete_payload_mapping": map[string]any{"a": "$.a"}, "on_failure_trigger_job": target.ID,
-		"on_failure_trigger_pipeline": "", "on_failure_payload_mapping": map[string]any{"b": "$.b"},
 	}
 	// A field added to the request must be added here. The two left out cannot
 	// be sent with the rest: webhook_secret is an alias of the signing secret
@@ -165,34 +160,5 @@ func TestBatchCreateStoresWhatSingleCreateStores(t *testing.T) {
 			assert.Zero(t, publisher.invalidations(job.ID), "cache invalidation of %s", job.Slug)
 			assert.Equal(t, 1, exported[job.ID], "job metadata of %s", job.Slug)
 		}
-	})
-
-	t.Run("REST-235 a key of one environment chains no batch job into another", func(t *testing.T) {
-		prod := &domain.Environment{ID: uuid.Must(uuid.NewV7()).String(), ProjectID: projectID, Name: "prod", Slug: "prod"}
-		require.NoError(t, api.admin.CreateEnvironment(ctx, scope, prod))
-		prodJob := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
-		_, err := api.db.Pool.Exec(ctx, `UPDATE jobs SET environment_id = $1 WHERE id = $2`, prod.ID, prodJob.ID)
-		require.NoError(t, err)
-		const rawKey = "strait_batch_parity_dev_key"
-		require.NoError(t, api.admin.CreateAPIKey(ctx, &domain.APIKey{
-			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: projectID, OrgID: "org-batch-parity", Name: "dev key",
-			KeyHash: hashAPIKey(rawKey), KeyPrefix: "strait_batch", Scopes: []string{domain.ScopeJobsWrite},
-			EnvironmentID: env.ID,
-		}))
-
-		item := `{"project_id":"` + projectID + `","environment_id":"` + env.ID + `","name":"chain","slug":"chain-across",` +
-			`"endpoint_url":"https://example.com/hook","on_complete_trigger_job":"` + prodJob.ID + `"}`
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/jobs/batch", strings.NewReader(`{"jobs":[`+item+`]}`))
-		req.Header.Set("Authorization", "Bearer "+rawKey)
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		api.srv.ServeHTTP(rec, req)
-
-		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		var resp BatchCreateJobsResponse
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-		require.Len(t, resp.Errors, 1, rec.Body.String())
-		assert.Equal(t, "chaining target not found", resp.Errors[0].Message)
-		assert.Zero(t, api.count(t, `SELECT count(*) FROM jobs WHERE slug = 'chain-across'`))
 	})
 }

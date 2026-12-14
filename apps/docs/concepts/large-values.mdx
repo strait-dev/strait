@@ -99,7 +99,6 @@ Both routes also return a small value. A run without one answers `404`. In the d
 
 ## Pass a Value On
 
-- **[Job chaining](/concepts/job-chaining)**: the chained job gets the reference as its payload. A payload mapping reads the value, and its output is sent inline when it is small enough. A chained pipeline gets the value itself.
 - **Spawn and continue**: send `payload_ref` in place of `payload` to `POST /sdk/v1/runs/{runID}/spawn` or `/continue`. The new run gets a copy, so it does not matter when the first run is deleted.
 - **Replay**: the replay uses the payload of the original run.
 
@@ -124,6 +123,5 @@ A value is deleted with the last run that uses it. That can take some minutes af
 
 ## Next
 
-- [Job Chaining](/concepts/job-chaining)
 - [Worker Protocol](/reference/worker-protocol)
 - [Object storage settings](/configuration/environment-variables#object-storage)

@@ -6597,12 +6597,6 @@ export type components = {
             /** Format: int64 */
             max_concurrency_per_key?: number;
             name: string;
-            on_complete_payload_mapping?: unknown;
-            on_complete_trigger_job?: string;
-            on_complete_trigger_pipeline?: string;
-            on_failure_payload_mapping?: unknown;
-            on_failure_trigger_job?: string;
-            on_failure_trigger_pipeline?: string;
             payload_schema?: unknown;
             /**
              * Format: int64
@@ -7298,12 +7292,6 @@ export type components = {
             /** Format: int64 */
             max_concurrency_per_key?: number;
             name: string;
-            on_complete_payload_mapping?: unknown;
-            on_complete_trigger_job?: string;
-            on_complete_trigger_pipeline?: string;
-            on_failure_payload_mapping?: unknown;
-            on_failure_trigger_job?: string;
-            on_failure_trigger_pipeline?: string;
             pause_reason?: string;
             paused: boolean;
             /** Format: date-time */
@@ -9358,12 +9346,6 @@ export type components = {
             /** Format: int64 */
             max_concurrency_per_key?: number;
             name?: string;
-            on_complete_payload_mapping?: unknown;
-            on_complete_trigger_job?: string;
-            on_complete_trigger_pipeline?: string;
-            on_failure_payload_mapping?: unknown;
-            on_failure_trigger_job?: string;
-            on_failure_trigger_pipeline?: string;
             payload_schema?: unknown;
             /**
              * Format: int64

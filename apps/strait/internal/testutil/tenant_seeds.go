@@ -31,7 +31,6 @@ var TenantSeeds = []TenantSeed{
 	{"run_slots", `INSERT INTO run_slots (run_id, project_id, definition_id, queue_name) VALUES ('{run}', '{p}', '{job}', 'default')`},
 	{"run_cost_owed", `INSERT INTO run_cost_owed (run_id, project_id, worker_mode) VALUES ('{run}', '{p}', false)`},
 	{"run_parked", `INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation, priority, run_created_at, queue_name, payload, released_at) VALUES ('{run}', '{p}', '{job}', '', 1, 0, now(), 'q', '{}', now())`},
-	{"run_chains", `INSERT INTO run_chains (run_id, project_id) VALUES ('{run}', '{p}')`},
 	{"big_values", `INSERT INTO big_values (project_id, run_id, size_bytes, sha256, state, sweep_after) VALUES ('{p}', '{run}', 1, decode(repeat('00', 32), 'hex'), 'used', NULL)`},
 	{"big_value_refs", `INSERT INTO big_value_refs (project_id, owner_kind, owner_id, value_id) VALUES ('{p}', 'run', '{run}', (SELECT id FROM big_values WHERE project_id = '{p}'))`},
 	{"approval_settings", `INSERT INTO approval_settings (project_id) VALUES ('{p}')`},

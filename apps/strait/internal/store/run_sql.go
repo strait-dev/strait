@@ -271,7 +271,7 @@ func runMoveEffects(lease string, intoRunning bool) string {
 	if intoRunning {
 		effects = append(effects, runAttemptOpenEffect(lease, "now()"))
 	}
-	effects = append(effects, runWaitCloseEffect, runChainEffect, runStepAdvanceEffect)
+	effects = append(effects, runWaitCloseEffect, runStepAdvanceEffect)
 	return "," + strings.Join(effects, ",")
 }
 
@@ -279,7 +279,7 @@ func runMoveEffects(lease string, intoRunning bool) string {
 // and for nothing else. A statement is a round trip, and every CTE in it costs the statement the
 // setup of its table, and the triggers of that table fire once for the statement whether or not
 // the CTE wrote a row. The effects a move into running cannot trigger are left out: it ends no
-// child, releases no slot, closes no attempt or event wait, chains and times nothing, because
+// child, releases no slot, closes no attempt or event wait and times nothing, because
 // each of those is guarded by a state the run has just left or has not reached.
 //
 // The timeline of a run says when it was claimed only in debug mode. The attempt the claim opens

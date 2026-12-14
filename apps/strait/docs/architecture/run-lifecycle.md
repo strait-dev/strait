@@ -75,15 +75,13 @@ A run is one row in `runs`, and `runs.state` is its state.
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. A claim writes its event only for a run in debug mode: `run_attempts` holds when each attempt started. |
 | `run_timeline_counts` | How many events count against the timeline's cap and how many it dropped. Claims outside debug mode and the move that ends a run are not counted. |
-| `run_chains` | One row per run that ended with a job or pipeline to chain to and whose chain has not started yet (see [Job chaining](#job-chaining)). |
 | `run_child_waits` | For a run that started others: how many it has spawned or continued into, how many of its waits for children are open, and the claim generation they belong to. |
 
 A move is one statement: it changes the run only if the run is still in the state the caller
 saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
 timeline event, and publishes `run.state_changed` to the
 [event outbox](data-and-tenancy.md#the-event-outbox). A move into a final state also cancels the
-event waits of the run and clears its retry time, and records the chain of a run that has one
-(see [Job chaining](#job-chaining)). A move into `queued` cancels the waits the run
+event waits of the run and clears its retry time. A move into `queued` cancels the waits the run
 opened for children it spawned, so an expired one cannot end a run that has resumed. A sent event
 marks its wait and queues the run in one transaction. As a backstop, the reaper queues a waiting run
 whose event arrived but never resumed it, only while the run is still on the start that opened that
@@ -458,7 +456,7 @@ A spawned child gets the earlier of its own deadline and its parent's, in the st
 (`runInsertChildDeadline`), and a reschedule keeps it there. A continuation has only its own.
 
 A run that ends `timed_out` cancels its unfinished descendants, and cannot spawn another child: `spawn` answers
-`400`. A job chained on the failure is not a descendant.
+`400`.
 
 An answer that arrives for a `canceled` or `timed_out` run changes nothing. It is kept in
 `run_attempts.late_result`, and the timeline gets a `late_result` event. This includes a worker
@@ -551,35 +549,13 @@ Strait derives keys for its own triggers: `schedule:<schedule_id>:<scheduled_tim
 schedule fire, `event:<event_id>:<subscription_id>` for an event, `debounce:<pending_id>` and
 `batch:...` for buffered triggers. The model of the claim is in `specs/triggers`.
 
-## Job chaining
+## One job after another
 
-A job can name a job or a pipeline to start when its run completes, or when it ends `failed`,
-`timed_out` or `dead_letter`. The executor chains the runs it ends itself
-(`worker.OnCompleteTrigger`). Runs ended by the API (a report through the SDK) or by the scheduler
-chain through `worker.ChainingCallback`, which wraps the step callback of those two. The executor
-must not be given the wrapped callback.
-
-Both create what they chain through `runs.Chain`: the job check, the quotas, the rate limit, the
-daily cost budget, the dead-letter cap and the version pin of a trigger, under the key
-`chain:<run_id>` for each target. The lineage depth limit of the project is checked before either
-target. A chained pipeline run carries its depth in the tag `strait_lineage_depth`, which a step's
-run is measured by, so a loop through pipelines ends too.
-
-A run's end is committed first and the chain starts after it, so the move that ends a run also
-writes the chain down. When the run ends in `completed` with a success target, or in `failed`,
-`timed_out` or `dead_letter` with a failure target, the same statement inserts a row in `run_chains`
-(`runChainEffect`, `internal/store/run_chains.go`). The process that ended the run starts the chain
-at once and deletes the row (`OnCompleteTrigger.finish`). A process that dies in between leaves the
-row, and `scheduler.ChainRelay` starts the chain of every row older than its grace through
-`ChainingCallback.ChainRun`, under the leader lock of the `chain_relay` loop. The key
-`chain:<run_id>` makes a second start of the same end start nothing, so the inline start and the
-relay cannot both create a run: a chained job claims the key in the transaction that inserts the
-run, and a chained pipeline run is refused by a unique index on its source run
-(`idx_runs_pipeline_chain_source`) when a start that stalled past the relay's grace meets the
-relay's start. A start the engine refuses for good (a limit, a missing target, a
-project that does not accept runs) deletes the row without a chained run. Any other failure retries
-with a backoff and, after ten attempts, leaves the row with `failed_at` set. Retention and the
-project purge delete the rows with the run. Model: `specs/job-chain`.
+A job names nothing to start at its end, so the move that ends a run writes nothing about what
+follows. One job after another is a pipeline of two steps (see [Pipeline steps](#pipeline-steps)):
+the second step depends on the first, and its payload takes values from `parent_outputs`. A job for
+the failure of another is a step with a `step_status` condition behind a step whose `on_failure` is
+`continue`.
 
 ## Debounce and batch
 

@@ -72,14 +72,10 @@ func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job
 		return
 	}
 
-	// Children go first, so the job chained on this failure below is not one of them.
 	e.cancelDescendants(ctx, run)
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, domain.RunStateTimedOut, execTrace))
-	e.notifyPipelineCallback(ctx, run)
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, runTimedOutError)
-	}
+	e.notifyStepEnd(ctx, run, fields)
 }
 
 func (e *Executor) cancelDescendants(ctx context.Context, run *domain.JobRun) {

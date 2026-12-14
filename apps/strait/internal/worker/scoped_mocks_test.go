@@ -50,11 +50,3 @@ func (m *mockExecutorStore) GetJobHealthStatsScoped(ctx context.Context, _ orcst
 func (m *mockExecutorStore) GetLatestCheckpointScoped(ctx context.Context, _ orcstore.ProjectScope, runID string) (*domain.RunCheckpoint, error) {
 	return m.GetLatestCheckpoint(ctx, runID)
 }
-
-func (c chainRuns) GetJobScoped(ctx context.Context, _ orcstore.TenantScope, id string) (*domain.Job, error) {
-	return c.GetJob(ctx, id)
-}
-
-func (c chainRuns) GetJobAtVersionScoped(ctx context.Context, _ orcstore.ProjectScope, jobID string, version int) (*domain.Job, error) {
-	return c.GetJobAtVersion(ctx, jobID, version)
-}

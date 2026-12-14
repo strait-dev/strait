@@ -52,7 +52,6 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 	job := baseJob(newID(), projectID)
 	job.EnvironmentID = env
 	job.RunTimeoutSecs = 600
-	job.OnCompleteTriggerJob = "next"
 	require.NoError(t, q.CreateJob(ctx, job))
 
 	run := baseRun(job, newID())
@@ -86,7 +85,7 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, q.CreateWebhookDelivery(ctx, &domain.WebhookDelivery{RunID: run.ID, WebhookURL: "https://example.com", Status: "pending"}))
 		require.NoError(t, q.CreateWebhookDelivery(ctx, &domain.WebhookDelivery{JobID: job.ID, WebhookURL: "https://example.com", Status: "pending"}))
-		check(t, "billing_cost_events", "run_chains", "webhook_deliveries", "runs")
+		check(t, "billing_cost_events", "webhook_deliveries", "runs")
 	})
 	t.Run("DB-050 the cost of a finished run takes the run's environment", func(t *testing.T) {
 		finish := func(reserve bool) string {

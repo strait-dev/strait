@@ -733,7 +733,6 @@ var cleanedTables = []string{
 	"run_attempts",
 	"run_slots",
 	"run_parked",
-	"run_chains",
 	"big_value_refs",
 	"big_values",
 	"secrets",

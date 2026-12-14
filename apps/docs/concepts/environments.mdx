@@ -119,7 +119,6 @@ An API key scoped to one environment is held to that environment when it starts,
 | Trigger or retry a pipeline, including single steps, subtrees, and bulk replay | The pipeline |
 | Approve, skip, or force-complete a step; resume, pause, cancel, or compensate a run, including bulk cancel | The pipeline, as the run started it |
 | Create, edit, delete, or clone a pipeline, or create, change, or roll back its canary | The pipeline before the change and after it |
-| Create, edit, or clone a job that [chains](/concepts/job-chaining) to another job or pipeline | Every chain target of the saved job |
 
 A pipeline created by an environment-scoped key is pinned to that environment, and so are its runs. A key of another environment cannot see or change a pinned pipeline or run.
 
@@ -155,7 +154,6 @@ The limit applies to what the key asks for, not to what saved work does later.
 
 | Behavior | What it means |
 | :--- | :--- |
-| A [chain](/concepts/job-chaining) saved by a project-wide key | It runs when an environment-scoped key triggers its source job, and its target may be in another environment. |
 | [Usage meters](/api-reference/usage) | A key with `projects:read` reads the meters of its whole project, not only of its environment. |
 
 ## Runs and their run tokens

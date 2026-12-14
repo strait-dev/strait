@@ -84,13 +84,15 @@ This lets you model fan-out and fan-in without writing polling code.
 | `sleep` | Wait for a duration without keeping a worker busy. |
 | `sub_pipeline` | Reuse another pipeline as a step. |
 
-A pipeline cannot name itself in a `sub_pipeline` step.
+### Loops between pipelines
+
+A pipeline cannot start itself again, in a `sub_pipeline` step that names it or through other pipelines. Creating, changing or publishing a pipeline that would close such a loop is refused with `400`, and nothing is saved.
 
 ## Passing Data Between Steps
 
 Each step receives the pipeline payload, its own configured payload, and outputs from parent steps.
 
-The outputs of parent steps arrive in the step's payload under `parent_outputs`, keyed by step ref. Use templates in the configured payload to copy values out of the pipeline payload:
+The outputs of parent steps arrive in the step's payload under `parent_outputs`, keyed by step ref. Use templates in the configured payload to copy values out of the pipeline payload, or out of a parent's output with `{{parent_outputs.<step_ref>.<path>}}`:
 
 ```json
 {
@@ -100,7 +102,8 @@ The outputs of parent steps arrive in the step's payload under `parent_outputs`,
   "depends_on": ["charge"],
   "payload": {
     "order_id": "{{order.id}}",
-    "first_item": "{{order.items.0}}"
+    "first_item": "{{order.items.0}}",
+    "charge_id": "{{parent_outputs.charge.id}}"
   }
 }
 ```

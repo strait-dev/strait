@@ -30,11 +30,6 @@ var (
 	// time already exists (idx_runs_pipeline_cron_fire).
 	ErrCronFireAlreadyRun = errors.New("schedule fire already has a pipeline run")
 
-	// ErrChainAlreadyStarted is returned when a pipeline run for the end of a job run already
-	// exists (idx_runs_pipeline_chain_source), so a second start of the same chain has nothing
-	// to create.
-	ErrChainAlreadyStarted = errors.New("chain already has a pipeline run")
-
 	// ErrPipelineRunNotPaused is returned when a pipeline run that is not paused is resumed.
 	ErrPipelineRunNotPaused = errors.New("pipeline run is not paused")
 
@@ -51,9 +46,6 @@ var (
 
 	// ErrCanaryNotFound is returned when no active canary deployment exists.
 	ErrCanaryNotFound = errors.New("no active canary deployment found")
-	// ErrChainRefused marks a chained start that was refused for a reason a later
-	// attempt would meet again.
-	ErrChainRefused = errors.New("chain refused")
 )
 
 // PipelineRunLimitReached is the refusal of a run that would exceed limit. It

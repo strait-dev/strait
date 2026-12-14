@@ -236,13 +236,3 @@ func (s *Server) requireStepsEnvironment(ctx context.Context, steps []domain.Pip
 	}
 	return nil
 }
-
-// requireChainEnvironment refuses an environment-scoped key that would save a
-// job chaining to a target outside its environment.
-func (s *Server) requireChainEnvironment(ctx context.Context, job *domain.Job) error {
-	err := s.startTargets().CheckChainEnvironment(ctx, accessActor(ctx), job)
-	if err != nil {
-		return startEnvironmentError(err, "chaining target not found")
-	}
-	return nil
-}

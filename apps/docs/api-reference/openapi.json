@@ -2541,20 +2541,6 @@
           "name": {
             "type": "string"
           },
-          "on_complete_payload_mapping": {},
-          "on_complete_trigger_job": {
-            "type": "string"
-          },
-          "on_complete_trigger_pipeline": {
-            "type": "string"
-          },
-          "on_failure_payload_mapping": {},
-          "on_failure_trigger_job": {
-            "type": "string"
-          },
-          "on_failure_trigger_pipeline": {
-            "type": "string"
-          },
           "payload_schema": {},
           "poison_pill_threshold": {
             "description": "Consecutive identical errors before auto-quarantine to DLQ. NULL or 0 disables.",
@@ -4480,20 +4466,6 @@
             "type": "integer"
           },
           "name": {
-            "type": "string"
-          },
-          "on_complete_payload_mapping": {},
-          "on_complete_trigger_job": {
-            "type": "string"
-          },
-          "on_complete_trigger_pipeline": {
-            "type": "string"
-          },
-          "on_failure_payload_mapping": {},
-          "on_failure_trigger_job": {
-            "type": "string"
-          },
-          "on_failure_trigger_pipeline": {
             "type": "string"
           },
           "pause_reason": {
@@ -9841,20 +9813,6 @@
             "type": "integer"
           },
           "name": {
-            "type": "string"
-          },
-          "on_complete_payload_mapping": {},
-          "on_complete_trigger_job": {
-            "type": "string"
-          },
-          "on_complete_trigger_pipeline": {
-            "type": "string"
-          },
-          "on_failure_payload_mapping": {},
-          "on_failure_trigger_job": {
-            "type": "string"
-          },
-          "on_failure_trigger_pipeline": {
             "type": "string"
           },
           "payload_schema": {},

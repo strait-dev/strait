@@ -5,7 +5,7 @@ storage, the `big_values` row that follows the object from before the upload unt
 `big_value_refs` rows that say who refers to it.
 
 `cmd/strait` builds one `Values` for each pool that uses it: the API (triggers, the routes of a run token and the
-downloads), the executor, the chain relay and the sweep.
+downloads), the executor and the sweep.
 
 ## Interface
 

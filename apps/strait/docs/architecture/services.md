@@ -72,7 +72,7 @@ held it is killed while another one runs, which is how often each process asks f
 | Bound | Singletons |
 |---|---|
 | 1 s | `outbox_relay`, `timers`, `due_runs`, `cron_leader`, `queue_ticker`, `debounce_poller`, `batch_flusher` |
-| 5 s | `reaper`, `chain_relay`, `dependency_release` |
+| 5 s | `reaper`, `dependency_release` |
 | 10 s | `late_worker_results` |
 | 30 s | `pipeline_repair`, `reaper_housekeeping`, `retention_records` |
 | 1 to 15 min | `priority_promoter`, `big_value_sweep`, `announce_project_deletes`, `retention_runs`, `sweep_keys`, `slo_evaluator`, `retention_events`, `sweep_engine`, `sweep_buffers`, `anomaly_monitor` |

@@ -6,26 +6,14 @@ import (
 )
 
 const (
-	TriggerManual        = "manual"
-	TriggerCron          = "cron"
-	TriggerEvent         = "event"
-	TriggerSpawn         = "spawn"
-	TriggerPipeline      = "pipeline"
-	TriggerRetry         = "retry"
-	TriggerDebounce      = "debounce"
-	TriggerJobCompletion = "job_completion"
-	TriggerJobFailure    = "job_failure"
-	TriggerJobChain      = "job_chain"
-	TriggerReplay        = "replay"
-)
-
-// Tags set on what a finished run chains to.
-const (
-	ChainTagSourceJob = "source_job_id"
-	ChainTagSourceRun = "source_run_id"
-	// ChainTagDepth carries on a chained pipeline run how deep in a chain it is,
-	// so that a chain through pipelines stays inside the lineage depth limit.
-	ChainTagDepth = "strait_lineage_depth"
+	TriggerManual   = "manual"
+	TriggerCron     = "cron"
+	TriggerEvent    = "event"
+	TriggerSpawn    = "spawn"
+	TriggerPipeline = "pipeline"
+	TriggerRetry    = "retry"
+	TriggerDebounce = "debounce"
+	TriggerReplay   = "replay"
 )
 
 const (
@@ -296,37 +284,31 @@ type Job struct {
 	RetryDelaysSecs      []int             `json:"retry_delays_secs,omitempty"`
 	RetryPolicy          *RetryPolicy      `json:"retry_policy,omitempty"`
 	// RunTimeoutSecs bounds the whole run, retries and waits included. Zero means no limit.
-	RunTimeoutSecs            int               `json:"run_timeout_secs,omitempty"`
-	RetryPriorityBoost        int               `json:"retry_priority_boost,omitempty"`
-	DLQAlertThreshold         *int              `json:"dlq_alert_threshold,omitempty"`
-	QueueDepthAlertThreshold  *int              `json:"queue_depth_alert_threshold,omitempty"`
-	PoisonPillThreshold       *int              `json:"poison_pill_threshold,omitempty"`
-	EnvironmentID             string            `json:"environment_id,omitempty"`
-	DefaultRunMetadata        map[string]string `json:"default_run_metadata,omitempty"`
-	Version                   int               `json:"version"`
-	VersionID                 string            `json:"version_id,omitempty"`
-	VersionPolicy             VersionPolicy     `json:"version_policy,omitempty" enum:"pin,latest,minor"`
-	BackwardsCompatible       bool              `json:"backwards_compatible,omitempty"`
-	CronOverlapPolicy         CronOverlapPolicy `json:"cron_overlap_policy,omitempty"`
-	ResultSchema              json.RawMessage   `json:"result_schema,omitempty"`
-	DebounceWindowSecs        int               `json:"debounce_window_secs,omitempty"`
-	BatchWindowSecs           int               `json:"batch_window_secs,omitempty"`
-	BatchMaxSize              int               `json:"batch_max_size,omitempty"`
-	ExecutionMode             ExecutionMode     `json:"execution_mode,omitempty"`
-	Queue                     string            `json:"queue,omitempty"`
-	PreferredRegions          []string          `json:"-"`
-	OnCompleteTriggerPipeline string            `json:"on_complete_trigger_pipeline,omitempty"`
-	OnCompleteTriggerJob      string            `json:"on_complete_trigger_job,omitempty"`
-	OnCompletePayloadMapping  json.RawMessage   `json:"on_complete_payload_mapping,omitempty"`
-	OnFailureTriggerJob       string            `json:"on_failure_trigger_job,omitempty"`
-	OnFailureTriggerPipeline  string            `json:"on_failure_trigger_pipeline,omitempty"`
-	OnFailurePayloadMapping   json.RawMessage   `json:"on_failure_payload_mapping,omitempty"`
-	EndpointSigningSecret     string            `json:"-"`
-	CreatedBy                 string            `json:"created_by,omitempty"`
-	UpdatedBy                 string            `json:"updated_by,omitempty"`
-	CreatedAt                 time.Time         `json:"created_at"`
-	UpdatedAt                 time.Time         `json:"updated_at"`
-	CacheVersion              int64             `json:"-"`
+	RunTimeoutSecs           int               `json:"run_timeout_secs,omitempty"`
+	RetryPriorityBoost       int               `json:"retry_priority_boost,omitempty"`
+	DLQAlertThreshold        *int              `json:"dlq_alert_threshold,omitempty"`
+	QueueDepthAlertThreshold *int              `json:"queue_depth_alert_threshold,omitempty"`
+	PoisonPillThreshold      *int              `json:"poison_pill_threshold,omitempty"`
+	EnvironmentID            string            `json:"environment_id,omitempty"`
+	DefaultRunMetadata       map[string]string `json:"default_run_metadata,omitempty"`
+	Version                  int               `json:"version"`
+	VersionID                string            `json:"version_id,omitempty"`
+	VersionPolicy            VersionPolicy     `json:"version_policy,omitempty" enum:"pin,latest,minor"`
+	BackwardsCompatible      bool              `json:"backwards_compatible,omitempty"`
+	CronOverlapPolicy        CronOverlapPolicy `json:"cron_overlap_policy,omitempty"`
+	ResultSchema             json.RawMessage   `json:"result_schema,omitempty"`
+	DebounceWindowSecs       int               `json:"debounce_window_secs,omitempty"`
+	BatchWindowSecs          int               `json:"batch_window_secs,omitempty"`
+	BatchMaxSize             int               `json:"batch_max_size,omitempty"`
+	ExecutionMode            ExecutionMode     `json:"execution_mode,omitempty"`
+	Queue                    string            `json:"queue,omitempty"`
+	PreferredRegions         []string          `json:"-"`
+	EndpointSigningSecret    string            `json:"-"`
+	CreatedBy                string            `json:"created_by,omitempty"`
+	UpdatedBy                string            `json:"updated_by,omitempty"`
+	CreatedAt                time.Time         `json:"created_at"`
+	UpdatedAt                time.Time         `json:"updated_at"`
+	CacheVersion             int64             `json:"-"`
 }
 
 // DebouncePending represents a pending debounced trigger waiting to fire.

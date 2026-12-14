@@ -101,8 +101,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint
    gates that opened. It is the repair for a crash between a run's row and its event.
    It takes no lock and runs on every engine, as the canary evaluator and the backpressure sampler do.
-5. **Sweeps.** `DependencyRelease` queues runs held on job dependencies, `ChainRelay` starts
-   chained jobs whose pending row was never started, `DebouncePoller` and `BatchFlusher` fire
+5. **Sweeps.** `DependencyRelease` queues runs held on job dependencies, `DebouncePoller` and `BatchFlusher` fire
    buffered triggers, `DelayedPoller` releases scheduled runs, retries and
    snoozes whose time came, and `PriorityPromoter` raises the priority of old queued runs so they
    are not starved. `BigValueSweep` deletes the objects of large values that nothing refers to any more, with
@@ -184,7 +183,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
   `SchedulerBeforeFireCommit`, `SchedulerBeforeStaleMoves` and `SchedulerAfterStaleMoves`
   (`schedules_crash_test.go`, `run_batch_test.go`, `kill_matrix_jobs_test.go`).
 - Specs: `schedules`, `cron-shards`, `leader-failover`, `lock-sessions`, `activation`, `depwait`,
-  `dependency-release`, `job-chain`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
+  `dependency-release`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
   in `runs`, `claim` and `lockorder`.
 - Scenario prefixes: `TRIG` for schedules and triggers, `RUNS` and `DUR` for recovery.
 

@@ -71,6 +71,16 @@ func (e *Executor) runEventLoop() {
 // run, so a stuck database cannot hold a drain open past its own timeout.
 const pipelineCallbackTimeout = 30 * time.Second
 
+// notifyStepEnd is notifyPipelineCallback for a run this process just ended with the given fields. The
+// run of a step takes its result and error from them: the next step of the pipeline reads both from
+// this run, not from the row. Any other run is passed on as it is.
+func (e *Executor) notifyStepEnd(ctx context.Context, run *domain.JobRun, fields map[string]any) {
+	if run.PipelineStepRunID != "" {
+		run = runForTerminalWebhook(run, run.Status, fields)
+	}
+	e.notifyPipelineCallback(ctx, run)
+}
+
 func (e *Executor) notifyPipelineCallback(ctx context.Context, run *domain.JobRun) {
 	if e.pipelineCallback == nil {
 		return

@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"path"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -162,25 +161,10 @@ func TestBigValuesOfJobRuns(t *testing.T) {
 	env := newValueEnv(t)
 	ctx := context.Background()
 
-	t.Run("RUNS-006 WFL-048 a result by reference reaches the chained run and outlives its source", func(t *testing.T) {
-		var got struct {
-			sync.Mutex
-			contentType      string
-			read, payload    []byte
-			readStatus, code int
-		}
-		next := env.job(t, "value-next", "", env.endpoint(t, func(c *valueCall) (string, []byte) {
-			got.Lock()
-			defer got.Unlock()
-			got.contentType = c.contentType
-			got.readStatus, got.read = c.read(refOf(t, c.body))
-			got.code, got.payload = c.request(http.MethodGet, "/payload", nil, nil)
-			return "application/json", []byte(`{"ok":true}`)
-		}))
+	t.Run("RUNS-006 a result by reference belongs to its run and goes with it", func(t *testing.T) {
 		answer := env.endpoint(t, func(c *valueCall) (string, []byte) { return refType, c.upload(env.large) })
 		source := env.job(t, "value-source", "", func(j *domain.Job) {
 			answer(j)
-			j.OnCompleteTriggerJob = next.Slug
 			j.ResultSchema = json.RawMessage(`{"type":"object","required":["order"]}`)
 		})
 
@@ -190,21 +174,11 @@ func TestBigValuesOfJobRuns(t *testing.T) {
 		require.NotNil(t, run.ResultRef)
 		assert.Equal(t, int64(len(env.large)), run.ResultRef.Size)
 		assert.Empty(t, run.Result)
-		chained := env.chainedRun(t, run.ID)
-		require.Equal(t, domain.RunStateCompleted, chained.Status, chained.Error)
-		assert.Equal(t, run.ResultRef, chained.PayloadRef)
-		got.Lock()
-		defer got.Unlock()
-		assert.Equal(t, refType, got.contentType)
-		assert.Equal(t, http.StatusOK, got.readStatus)
-		assert.True(t, bytes.Equal(env.large, got.read), "the chained run reads the bytes the source stored")
-		assert.Equal(t, http.StatusOK, got.code)
-		assert.JSONEq(t, string(env.large), string(got.payload))
+		stored, kept := env.s3.Object("values", run.ResultRef.Key)
+		require.True(t, kept)
+		assert.True(t, bytes.Equal(env.large, stored.Data))
 
 		env.deleteRuns(t, source)
-		_, kept := env.s3.Object("values", run.ResultRef.Key)
-		assert.True(t, kept, "the chained run still has the value")
-		env.deleteRuns(t, next)
 		_, kept = env.s3.Object("values", run.ResultRef.Key)
 		assert.False(t, kept, "the last owner is gone")
 		assert.Zero(t, env.count(t, `SELECT count(*) FROM big_values`))
@@ -300,28 +274,6 @@ func TestBigValuesOfJobRuns(t *testing.T) {
 			return "application/json", []byte(`1`)
 		}))
 		require.Equal(t, domain.RunStateCompleted, env.waitFinished(t, env.trigger(t, job).ID).Status)
-	})
-
-	t.Run("WFL-048 a mapped payload that is still large is a value of the chained run", func(t *testing.T) {
-		next := env.job(t, "value-mapped", "/ok", nil)
-		answer := env.endpoint(t, func(c *valueCall) (string, []byte) { return refType, c.upload(env.large) })
-		source := env.job(t, "value-to-mapped", "", func(j *domain.Job) {
-			answer(j)
-			j.OnCompleteTriggerJob = next.Slug
-			j.OnCompletePayloadMapping = json.RawMessage(`{"all":"rows"}`)
-		})
-
-		run := env.waitFinished(t, env.trigger(t, source).ID)
-		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
-		chained := env.chainedRun(t, run.ID)
-
-		require.NotNil(t, chained.PayloadRef, "%s", chained.Payload[:min(len(chained.Payload), 200)])
-		assert.NotEqual(t, run.ResultRef.Key, chained.PayloadRef.Key)
-		data, err := env.deps.values.api.Load(ctx, store.RunValueOwner(env.project, chained.ID), *chained.PayloadRef)
-		require.NoError(t, err)
-		var mapped struct{ All string }
-		require.NoError(t, json.Unmarshal(data, &mapped))
-		assert.Len(t, mapped.All, domain.InlineValueLimit)
 	})
 }
 

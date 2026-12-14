@@ -162,7 +162,6 @@ bound key.
 | `event_triggers` | environment | run's | The environment of the run that waits. |
 | `log_drain_feed` | environment | run's | Entries waiting for the log drains. |
 | `run_attempts` | environment | run's | An attempt of one run. |
-| `run_chains` | environment | run's | A follow-up of one run. |
 | `run_cost_owed` | environment | run's | A cost debt of one run. |
 | `run_parked` | environment | run's | One run held back from the queue. |
 | `run_slots` | environment | run's | The environment of the running run. |
@@ -677,7 +676,7 @@ such values, an upload is refused, and everything inline stays in its row.
 - Each owner (a run, and later a step or an event) has a row in `big_value_refs`. The statement that deletes runs removes
   theirs, for retention, a job delete and dead letters, and so does the project purge. The sweep (`big_value_sweep`)
   deletes the object when no owner is left.
-- A chained run and a replay share the value. A spawned child or a continued run gets a copy.
+- A run and its replay share the value. A spawned child or a continued run gets a copy.
 - A row of `big_values` outlives its run and its project until the sweep has deleted the object.
 
 The bucket must have no lifecycle rule for current objects. A rule counts from the upload, and nothing bounds how long a

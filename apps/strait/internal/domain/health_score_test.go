@@ -29,14 +29,6 @@ func TestEndpointHealthScore_HealthLevel_Boundaries_INS037(t *testing.T) {
 	}
 }
 
-func TestTriggerJobCompletion_Constant(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t,
-		"job_completion",
-
-		TriggerJobCompletion)
-}
-
 func TestSLOMetricConstants_Values(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t,

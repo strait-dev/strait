@@ -23,9 +23,8 @@ func TestExportBundle_JobWithAllFields(t *testing.T) {
 			Cron: "*/5 * * * *", Timezone: "America/New_York",
 			Tags:          map[string]string{"env": "prod", "team": "backend"},
 			RetryStrategy: "exponential", Enabled: true,
-			WebhookURL:                "https://hooks.example.com/notify",
-			OnCompleteTriggerPipeline: "post-process",
-			EnvironmentID:             "env-uuid",
+			WebhookURL:    "https://hooks.example.com/notify",
+			EnvironmentID: "env-uuid",
 		},
 	}
 	envIDToSlug := map[string]string{"env-uuid": "production"}
@@ -38,7 +37,6 @@ func TestExportBundle_JobWithAllFields(t *testing.T) {
 	assert.Equal(t, "https://fallback.example.com/run", j.FallbackEndpointURL)
 	assert.Equal(t, 20, j.MaxConcurrency)
 	assert.Equal(t, "production", j.EnvironmentSlug)
-	assert.Equal(t, "post-process", j.OnCompleteTriggerPipeline)
 }
 
 func TestExportBundle_PipelineMultipleSteps(t *testing.T) {
@@ -182,7 +180,6 @@ resources:
       retry_strategy: exponential
       enabled: true
       environment_slug: production
-      on_complete_trigger_pipeline: post-process
       tags:
         env: prod
 `)
@@ -193,7 +190,6 @@ resources:
 	assert.Equal(t, 8, j.MaxConcurrency)
 	assert.Equal(t, "0 * * * *", j.Cron)
 	assert.Equal(t, "production", j.EnvironmentSlug)
-	assert.Equal(t, "post-process", j.OnCompleteTriggerPipeline)
 	assert.Equal(t, "prod", j.Tags["env"])
 }
 

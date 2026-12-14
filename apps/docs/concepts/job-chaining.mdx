@@ -1,129 +1,69 @@
 ---
 title: "Job Chaining"
-description: "Trigger a follow-up job or pipeline after a job completes or fails."
+description: "Run one job after another as a pipeline of two steps."
 ---
 
 ## Common Tasks
 
 - [Create a production job](/guides/production-job)
-- [Inspect chained runs](/guides/inspect-runs)
+- [Inspect runs](/guides/inspect-runs)
 - [Use pipelines for multi-step work](/use-cases/multi-step-pipelines)
 
-Job chaining connects simple sequences without creating a full pipeline.
+To run a job after another one finishes, define a [pipeline](/concepts/pipelines) with two steps. A job has no setting for what comes after it.
 
-Use it when one job should start another job after it finishes.
+## After a Success
 
-## When to Use Chaining
-
-Use chaining for short, linear flows:
-
-```text
-ingest-file -> normalize-file -> send-summary
-```
-
-Use [pipelines](/concepts/pipelines) when you need parallel steps, branching, approvals, waits, or a flow that several teams need to inspect.
-
-If a chain grows beyond three or four steps, a pipeline is usually easier to operate.
-
-## Success and Failure Triggers
-
-Configure the next action on the job:
-
-| Field | Runs when |
-| :--- | :--- |
-| `on_complete_trigger_job` | This job completes successfully. |
-| `on_complete_trigger_pipeline` | This job completes successfully. |
-| `on_failure_trigger_job` | This job reaches a terminal failure state. |
-| `on_failure_trigger_pipeline` | This job reaches a terminal failure state. |
-
-A job can define both success and failure triggers.
-
-An [environment-scoped API key](/concepts/environments#environment-scoped-api-keys) can save a job only when every chain target is in its environment. This covers the whole job, not only the fields in the request, so editing a job that already chains to another environment needs a project-wide key, or a request that removes the chain.
-
-In one `POST /v1/jobs/batch` request such a key can create jobs that chain to each other, in any order. A job whose target in the same request is not created is not created either, even when a job already has that slug.
-
-Triggering is not limited the same way. A chain belongs to the job, so one that a project-wide key saved runs even when an environment-scoped key triggered the source job, and it may start work in another environment. Keep a chain inside one environment if the keys that trigger it must not reach others.
-
-## Payload Mapping
-
-By default, the next job receives the completed job's result.
-
-Use `on_complete_payload_mapping` to pass only the fields the next job needs.
+The second step names the first in `depends_on`. It starts once, after the first step completes:
 
 ```json
 {
-  "on_complete_trigger_job": "process-payment-result",
-  "on_complete_payload_mapping": {
-    "user_id": "user.id",
-    "amount": "payment.amount"
-  }
+  "project_id": "proj_abc123",
+  "name": "Payment result",
+  "slug": "payment-result",
+  "steps": [
+    { "step_ref": "charge", "job_id": "job_charge" },
+    {
+      "step_ref": "notify",
+      "job_id": "job_notify",
+      "depends_on": ["charge"],
+      "payload": {
+        "user_id": "{{parent_outputs.charge.user.id}}",
+        "amount": "{{parent_outputs.charge.payment.amount}}"
+      }
+    }
+  ]
 }
 ```
 
-If the first job returns:
+Trigger the pipeline instead of the first job. If `charge` returns `{"user":{"id":"user_abc123"},"payment":{"amount":49.99}}`, the payload of `notify` has `user_id` and `amount` from it, beside the pipeline's own payload and `parent_outputs`.
+
+## After a Failure
+
+Let the first step fail without ending the pipeline, and give the second step a [condition](/concepts/pipelines#conditions):
 
 ```json
 {
-  "user": { "id": "user_abc123" },
-  "payment": { "amount": 49.99 }
+  "steps": [
+    { "step_ref": "charge", "job_id": "job_charge", "on_failure": "continue" },
+    {
+      "step_ref": "alert",
+      "job_id": "job_alert",
+      "depends_on": ["charge"],
+      "condition": { "type": "step_status", "step_ref": "charge", "status": "failed" }
+    }
+  ]
 }
 ```
 
-The next job receives:
+`alert` runs only when `charge` fails. The pipeline run itself completes, because the failure was handled.
 
-```json
-{
-  "user_id": "user_abc123",
-  "amount": 49.99
-}
-```
+## Loops
 
-## Failure Payloads
-
-Failure triggers receive a payload with the failed run and error details.
-
-```json
-{
-  "source_job_id": "job_abc123",
-  "source_run_id": "run_def456",
-  "status": "dead_letter",
-  "attempt": 3,
-  "error": "connection refused",
-  "failure_reason": "unreachable",
-  "original_input": {}
-}
-```
-
-Use failure chains for notifications, cleanup, or a recovery job that can safely retry a separate path.
-
-## When a Chain Does Not Start
-
-A chained job run passes the same checks as a [triggered](/concepts/runs) run, and it is pinned to the target job's current version in the same way. Nothing is created when:
-
-- The target job or pipeline does not exist in the project, or is disabled. A paused job is refused too.
-- The target pipeline breaks the project's pipeline policy, the same check a manual trigger of it passes.
-- The project does not accept runs, or the target job's environment is archived.
-- The project's queued or executing run quota, the target job's rate limit, or the project's daily cost budget is used up.
-- The dead-letter queue is full and the overflow policy is `reject`.
-- The chain is at the project's depth limit.
-
-A refused chain does not change the run that finished, and Strait does not try it again. The reason is in the server logs.
-
-A chained job run does not wait for the target job's dependencies, and the target's payload schema, debounce window, batch window and deduplication window are not applied to it.
-
-A finished run starts each of its targets once, even when its end is reported more than once.
-
-If the server stops after a run finishes and before the chained run is created, the chain is not lost. The same commit that ends the run records the chain, and a background loop starts it within a few seconds of the server coming back. A chain that keeps failing for another reason, such as a database error, is tried up to ten times with a growing delay.
-
-## Loop Protection
-
-Every chain has a depth: the runs and pipeline runs it creates are one level below the run that finished. Once a run is at the project's `max_lineage_depth` (10 by default, [project settings](/concepts/projects)), nothing more is chained from it.
-
-For example, if job A triggers job B and job B triggers job A, the runs climb one level per hop until the limit, where the next downstream trigger is skipped. A loop through a pipeline is bounded the same way: the jobs a chained pipeline runs are at the depth of that pipeline run. A misconfigured cycle cannot run forever.
+A pipeline cannot start itself again, directly or through other pipelines. A definition that would close such a loop is refused when you save it. See [Sub-pipelines](/concepts/pipelines#loops-between-pipelines).
 
 ## Job Dependencies
 
-A chain starts a new run. A dependency instead holds a run back: while the job it depends on has not ended as required, a triggered run is created in the `waiting` state. Create one with `POST /v1/jobs/{jobID}/dependencies`. Its `condition` says which end of the other job's latest finished run releases the waiting run:
+A pipeline starts the second job for you. A dependency instead holds back a run that something else starts: while the job it depends on has not ended as required, a triggered run is created in the `waiting` state. Create one with `POST /v1/jobs/{jobID}/dependencies`. Its `condition` says which end of the other job's latest finished run releases the waiting run:
 
 | Condition | Released by a run that |
 | :--- | :--- |

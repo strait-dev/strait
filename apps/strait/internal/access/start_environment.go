@@ -14,8 +14,6 @@ type StartTargetStore interface {
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error)
 	ListStepsByPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
-	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
-	GetPipelineBySlug(ctx context.Context, projectID, slug string) (*domain.Pipeline, error)
 	GetLatestPipelineCanary(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error)
 }
 
@@ -137,65 +135,6 @@ func (t StartTargets) CheckStepsEnvironment(ctx context.Context, actor Actor, st
 		}
 	}
 	return walk.requireJob()
-}
-
-// CheckChainEnvironment refuses a job about to be saved whose chain starts
-// anything outside the actor's environment. A chain names its target by slug
-// and resolves it in the job's project when the run ends, so a slug that names
-// nothing yet is refused too. A job may chain to itself.
-func (t StartTargets) CheckChainEnvironment(ctx context.Context, actor Actor, job *domain.Job) error {
-	if actor.EnvironmentID == "" {
-		return nil
-	}
-	for _, slug := range []string{job.OnCompleteTriggerJob, job.OnFailureTriggerJob} {
-		if slug == "" || (slug == job.Slug && job.EnvironmentID == actor.EnvironmentID) {
-			continue
-		}
-		if err := t.checkChainedJob(ctx, actor, job.ProjectID, slug); err != nil {
-			return err
-		}
-	}
-	for _, slug := range []string{job.OnCompleteTriggerPipeline, job.OnFailureTriggerPipeline} {
-		if slug == "" {
-			continue
-		}
-		if err := t.checkChainedPipeline(ctx, actor, job.ProjectID, slug); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (t StartTargets) checkChainedJob(ctx context.Context, actor Actor, projectID, slug string) error {
-	project, err := store.NewProjectScope(projectID)
-	if err != nil {
-		return startCheckFailed(fmt.Errorf("get job %q: %w", slug, err))
-	}
-	// The whole project, so a target in another environment is refused below
-	// and never mistaken for a slug that names nothing.
-	target, err := t.Store.GetJobBySlug(ctx, project, slug)
-	switch {
-	case errors.Is(err, store.ErrJobNotFound):
-		return startOutsideEnvironment()
-	case err != nil:
-		return startCheckFailed(fmt.Errorf("get job %q: %w", slug, err))
-	case target == nil || target.EnvironmentID != actor.EnvironmentID:
-		return startOutsideEnvironment()
-	}
-	return nil
-}
-
-func (t StartTargets) checkChainedPipeline(ctx context.Context, actor Actor, projectID, slug string) error {
-	target, err := t.Store.GetPipelineBySlug(ctx, projectID, slug)
-	switch {
-	case errors.Is(err, store.ErrPipelineNotFound):
-		return startOutsideEnvironment()
-	case err != nil:
-		return startCheckFailed(fmt.Errorf("get pipeline %q: %w", slug, err))
-	case target == nil:
-		return startOutsideEnvironment()
-	}
-	return t.CheckEnvironment(ctx, actor, "pipeline", target.ID)
 }
 
 func (t StartTargets) walk(actor Actor) *startWalk {

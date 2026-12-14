@@ -6,7 +6,7 @@ icon: "bucket"
 
 Use this runbook when `StraitBigValueSweepBehind` or `StraitBigValueDeleteFailing` fires, or when the bucket of `BLOB_S3_BUCKET` grows although runs are deleted.
 
-A payload or result over 256 KB is an object in the bucket. Several runs can use the same object, such as a run and the run it chains to. When the last of them is deleted, a sweep deletes the object. The sweep also deletes uploads that no run used within 24 hours. It runs every minute in `engine` and `all` mode processes, one at a time. See [Large Values](/concepts/large-values).
+A payload or result over 256 KB is an object in the bucket. Several runs can use the same object, such as a run and its replay. When the last of them is deleted, a sweep deletes the object. The sweep also deletes uploads that no run used within 24 hours. It runs every minute in `engine` and `all` mode processes, one at a time. See [Large Values](/concepts/large-values).
 
 ## Prerequisites
 

@@ -153,32 +153,6 @@ func TestStartEnvironment(t *testing.T) {
 		}
 	})
 
-	t.Run("a chain is checked by the slugs it names", func(t *testing.T) {
-		t.Parallel()
-		for name, tc := range map[string]struct {
-			job     domain.Job
-			allowed bool
-		}{
-			"no chain":                      {domain.Job{}, true},
-			"a job inside":                  {domain.Job{OnCompleteTriggerJob: "here"}, true},
-			"a pipeline inside":             {domain.Job{OnFailureTriggerPipeline: "local"}, true},
-			"a job elsewhere":               {domain.Job{OnFailureTriggerJob: "there"}, false},
-			"a pipeline elsewhere":          {domain.Job{OnCompleteTriggerPipeline: "mixed"}, false},
-			"a slug that names no job":      {domain.Job{OnCompleteTriggerJob: "later"}, false},
-			"a slug that names no pipeline": {domain.Job{OnCompleteTriggerPipeline: "later"}, false},
-			"itself":                        {domain.Job{Slug: "new", EnvironmentID: "env-a", OnFailureTriggerJob: "new"}, true},
-			"itself, saved elsewhere":       {domain.Job{Slug: "new", EnvironmentID: "env-b", OnFailureTriggerJob: "new"}, false},
-		} {
-			tc.job.ProjectID = "proj-1"
-			err := targets.CheckChainEnvironment(context.Background(), bound, &tc.job)
-			if tc.allowed {
-				require.NoError(t, err, name)
-				continue
-			}
-			assert.ErrorIs(t, err, ErrForbidden, name)
-		}
-	})
-
 	t.Run("ACC-155 a rerun is checked against the version it runs", func(t *testing.T) {
 		t.Parallel()
 		reruns := StartTargets{Store: startTargetsFake{
@@ -213,9 +187,6 @@ func TestStartEnvironment(t *testing.T) {
 			err := broken.CheckEnvironment(context.Background(), bound, kind, "here")
 			require.ErrorIs(t, err, ErrUnavailable, kind)
 			require.NotErrorIs(t, err, ErrForbidden, kind)
-		}
-		for _, chain := range []domain.Job{{OnCompleteTriggerJob: "here"}, {OnCompleteTriggerPipeline: "local"}} {
-			assert.ErrorIs(t, broken.CheckChainEnvironment(context.Background(), bound, &chain), ErrUnavailable)
 		}
 	})
 }

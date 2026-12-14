@@ -282,9 +282,6 @@ func TestChildRunDeadline(t *testing.T) {
 		assert.NotNil(t, newRun(t, 60, free.ID, domain.TriggerSpawn).DeadlineAt)
 		assert.Nil(t, newRun(t, 0, free.ID, domain.TriggerSpawn).DeadlineAt)
 	})
-	t.Run("a run chained on the outcome of another is not part of its work", func(t *testing.T) {
-		assert.Nil(t, newRun(t, 0, parent.ID, domain.TriggerJobCompletion).DeadlineAt)
-	})
 	t.Run("RUNS-230 a child that is rescheduled does not get past its parent's deadline", func(t *testing.T) {
 		for name, timeoutSecs := range map[string]int{"inherited": 0, "its own": 500} {
 			child := newRun(t, timeoutSecs, parent.ID, domain.TriggerSpawn)

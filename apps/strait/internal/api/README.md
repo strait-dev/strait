@@ -148,9 +148,6 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   calls, large reads) out of the transaction. It must not wait for work of another request either (a
   cache load in flight): that request may be waiting for one of the connections such writers hold.
   The caches keep to this (`cache.LoadOnce`); a wait added beside them has to ask `store.HoldsConnection`.
-- A key bound to an environment may chain a batch job to another job of the same batch. The source is
-  stored only when the batch creates the target: never with a job already under that slug
-  (`job_batch_store.go`).
 - A route that runs an old run again calls `requireRunJobReach` after it has read the run: the job
   runs as it is configured now, and may have moved to an environment the key does not reach.
 - Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed

@@ -23,18 +23,15 @@ request.
 For an API key scoped to one environment, `access.StartTargets` refuses a target outside the
 environment on job triggers, `POST /v1/events/dispatch`, event source subscriptions, pipeline
 trigger and retry, run progression (approve, skip, force-complete, resume, pause, cancel,
-compensate), pipeline and canary changes (before the change and after it), and a job saved
-with chaining targets (`on_complete_trigger_*`, `on_failure_trigger_*`). Dispatch wakes only
+compensate), and pipeline and canary changes (before the change and after it). Dispatch wakes only
 the waits registered there, and its `results` leave out everything outside the environment,
 including what an earlier delivery of the same event did. A pipeline counts as in the
 environment when it runs at least one job and every job it can run is in it; one that runs no
 job needs a project-wide key.
 
-The limit is on what the caller asks for, not on what saved work does later. Two results of
-that are accepted:
+The limit is on what the caller asks for, not on what saved work does later. One result of
+that is accepted:
 
-- A chain saved by a project-wide key runs when an environment key triggers its source job,
-  and its target may be in another environment.
 - An environment key with `projects:read` reads the usage meters of its whole project.
 
 An `event_emit_key` step wakes a matching wait only in its own environment. Every wait records

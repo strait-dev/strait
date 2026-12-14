@@ -53,12 +53,7 @@ func (e *Executor) handleSuccessWithStats(
 		"attempt", run.Attempt,
 	)
 	e.emit(ctx, newCompletedRunEvent(run, job, execTrace, transition))
-	e.notifyPipelineCallback(ctx, run)
-
-	// Trigger on_complete pipeline if configured.
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTrigger(ctx, run, job, result)
-	}
+	e.notifyStepEnd(ctx, run, transition.fields)
 
 	e.recordSuccessfulLatencyAnomaly(ctx, run, job, transition, stats)
 	return true

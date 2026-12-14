@@ -38,8 +38,6 @@ func (q *Queries) StreamJobsScoped(ctx context.Context, scope TenantScope, fn fu
 			       cron_overlap_policy, result_schema,
 			       debounce_window_secs, batch_window_secs, batch_max_size,
 			       dispatch_mode, preferred_regions, queue_name,
-			       on_complete_trigger_pipeline, on_complete_trigger_job, on_complete_payload_mapping,
-			       on_failure_trigger_job, on_failure_trigger_pipeline, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 			FROM jobs
 		WHERE project_id = $1` + inEnvironment(&args, "environment_id", environmentID) + `

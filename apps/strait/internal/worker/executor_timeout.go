@@ -64,12 +64,7 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 	}
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, targetStatus, execTrace))
-	e.notifyPipelineCallback(ctx, run)
-
-	// Trigger on_failure job/pipeline if configured.
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, transition.errMsg)
-	}
+	e.notifyStepEnd(ctx, run, fields)
 }
 
 // captureExhaustedTimeout reports a run whose last attempt timed out.

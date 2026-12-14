@@ -57,7 +57,6 @@ var engineUnscopedReads = map[string]string{
 	"scheduler.ListWebhookSubscriptions":                    "binds the project id as a string",
 	"worker.GetEndpointHealthScore":                         "reads no tenant row",
 	"worker.GetRun":                                         "bootstrap: the queue hands the worker a run id and the run names the project",
-	"worker.GetPipelineBySlug":                              "binds the project id of the job as a string",
 	"pipelines.GetCostGateDefaultAction":                    "timer path: a cost gate deadline fires with a step run id before the run is loaded",
 	"pipelines.GetOrCreatePipelineSnapshot":                 "binds the project of the pipeline row it is given",
 	"pipelines.GetRun":                                      "bootstrap: the job run of a step or trigger names its project",

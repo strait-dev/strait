@@ -25,8 +25,7 @@ type envEditRoute struct {
 }
 
 // newEnvEditFixture extends the start fixture with what the editing routes read
-// and write. Job and pipeline slugs equal their ids. job-chained is a staging
-// job that already chains to job-prod.
+// and write. Job and pipeline slugs equal their ids.
 func newEnvEditFixture(t *testing.T, environmentID string, status domain.PipelineRunStatus) *envStartFixture {
 	t.Helper()
 	f := newEnvStartFixture(t, environmentID)
@@ -40,7 +39,6 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Pipelin
 	jobs := map[string]domain.Job{
 		"job-staging": {EnvironmentID: "env-staging"},
 		"job-prod":    {EnvironmentID: "env-prod"},
-		"job-chained": {EnvironmentID: "env-staging", OnCompleteTriggerJob: "job-prod"},
 	}
 	getJob := func(id string) (*domain.Job, error) {
 		job, ok := jobs[id]
@@ -53,7 +51,6 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Pipelin
 		return &job, nil
 	}
 	ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) { return getJob(id) }
-	ms.GetJobBySlugFunc = func(_ context.Context, _ store.TenantScope, slug string) (*domain.Job, error) { return getJob(slug) }
 	getPipeline := ms.GetPipelineFunc
 	ms.GetPipelineBySlugFunc = func(ctx context.Context, _, slug string) (*domain.Pipeline, error) { return getPipeline(ctx, slug) }
 	ms.CreateJobFunc = func(_ context.Context, job *domain.Job) error {
@@ -195,18 +192,6 @@ func envPipelineSteps(pipelineID, name, steps string) envEditRoute {
 	}
 }
 
-func envJobCreate(name, chain string) envEditRoute {
-	return envEditRoute{
-		name: "create a job that " + name, method: http.MethodPost, path: "/v1/jobs/",
-		body: `{"project_id":"proj-1","name":"new","slug":"new","environment_id":"env-staging",` +
-			`"endpoint_url":"https://example.com/hook",` + chain + `}`,
-	}
-}
-
-func envJobUpdate(jobID, name, body string) envEditRoute {
-	return envEditRoute{name: name, method: http.MethodPatch, path: "/v1/jobs/" + jobID, body: body}
-}
-
 const (
 	envStagingStep  = `{"step_ref":"run","job_id":"job-staging"}`
 	envProdStep     = `{"step_ref":"run","job_id":"job-prod"}`
@@ -230,17 +215,6 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 			envPipelineSteps("wf-staging", "runs no job", envApprovalStep),
 			envPipelineSteps("wf-prod", "runs a staging job", envStagingStep),
 		),
-		envEditRows("ACC-159",
-			envJobCreate("chains to a production job", `"on_complete_trigger_job":"job-prod"`),
-			envJobCreate("chains to a production pipeline", `"on_complete_trigger_pipeline":"wf-prod"`),
-			envJobCreate("chains on failure to a production job", `"on_failure_trigger_job":"job-prod"`),
-			envJobCreate("chains on failure to a production pipeline", `"on_failure_trigger_pipeline":"wf-prod"`),
-			envJobCreate("chains to a job that does not exist yet", `"on_complete_trigger_job":"later"`),
-			envJobUpdate("job-staging", "chain a job to production", `{"on_complete_trigger_job":"job-prod"}`),
-			envJobUpdate("job-staging", "chain a job to a production pipeline", `{"on_failure_trigger_pipeline":"wf-prod"}`),
-			envJobUpdate("job-chained", "edit a job that chains to production", `{"description":"edited"}`),
-			envEditRoute{name: "clone a job that chains to production", method: http.MethodPost, path: "/v1/jobs/job-chained/clone", body: `{"name":"copy","slug":"copy"}`},
-		),
 	)
 
 	for _, route := range refused {
@@ -261,13 +235,6 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 		envEditRows("ACC-158",
 			envPipelineCreate("runs a staging job", envStagingStep),
 			envPipelineSteps("wf-staging", "keeps running a staging job", `{"step_ref":"run","job_id":"job-staging","timeout_secs_override":30}`),
-		),
-		envEditRows("ACC-159",
-			envJobCreate("chains to a staging job", `"on_complete_trigger_job":"job-staging"`),
-			envJobCreate("chains to itself", `"on_failure_trigger_job":"new"`),
-			envJobCreate("chains to a staging pipeline", `"on_complete_trigger_pipeline":"wf-staging"`),
-			envJobUpdate("job-staging", "chain a job inside staging", `{"on_complete_trigger_job":"job-staging"}`),
-			envJobUpdate("job-chained", "remove a chain to production", `{"on_complete_trigger_job":""}`),
 		),
 	)
 
@@ -321,7 +288,6 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 		t.Parallel()
 		routes := slices.Concat(envProgressRoutes("run-staging"), envPipelineRoutes("wf-staging"), []envEditRoute{
 			envPipelineCreate("runs a staging job", envStagingStep),
-			envJobUpdate("job-staging", "chain a job to a pipeline", `{"on_complete_trigger_pipeline":"wf-staging"}`),
 		})
 		for _, route := range routes {
 			f := newEnvEditFixture(t, "env-staging", route.status)

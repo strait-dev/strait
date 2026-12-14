@@ -34,7 +34,7 @@ var schemaEnvironment = map[string]string{
 	"schedules": "job's", "trigger_keys": "job's",
 
 	"approvals": "run's", "billing_cost_events": "run's", "cost_holds": "run's", "cost_reservations": "run's", "event_triggers": "run's",
-	"log_drain_feed": "run's", "run_attempts": "run's", "run_chains": "run's", "run_cost_owed": "run's",
+	"log_drain_feed": "run's", "run_attempts": "run's", "run_cost_owed": "run's",
 	"run_parked": "run's", "run_slots": "run's", "timers": "run's", "webhook_deliveries": "run's",
 	"worker_tasks": "run's",
 

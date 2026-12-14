@@ -82,21 +82,20 @@ func exportJobs(jobs []domain.Job, envIDToSlug map[string]string) []JobSpec {
 	for i := range jobs {
 		j := &jobs[i]
 		spec := JobSpec{
-			Slug:                      j.Slug,
-			Name:                      j.Name,
-			Description:               j.Description,
-			EndpointURL:               j.EndpointURL,
-			FallbackEndpointURL:       j.FallbackEndpointURL,
-			MaxAttempts:               j.MaxAttempts,
-			TimeoutSecs:               j.TimeoutSecs,
-			MaxConcurrency:            j.MaxConcurrency,
-			Cron:                      j.Cron,
-			Timezone:                  j.Timezone,
-			PayloadSchema:             j.PayloadSchema,
-			Tags:                      j.Tags,
-			RetryStrategy:             j.RetryStrategy,
-			Enabled:                   j.Enabled,
-			OnCompleteTriggerPipeline: j.OnCompleteTriggerPipeline,
+			Slug:                j.Slug,
+			Name:                j.Name,
+			Description:         j.Description,
+			EndpointURL:         j.EndpointURL,
+			FallbackEndpointURL: j.FallbackEndpointURL,
+			MaxAttempts:         j.MaxAttempts,
+			TimeoutSecs:         j.TimeoutSecs,
+			MaxConcurrency:      j.MaxConcurrency,
+			Cron:                j.Cron,
+			Timezone:            j.Timezone,
+			PayloadSchema:       j.PayloadSchema,
+			Tags:                j.Tags,
+			RetryStrategy:       j.RetryStrategy,
+			Enabled:             j.Enabled,
 		}
 
 		// The webhook secret is never copied; a secret carried in the URL

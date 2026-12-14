@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
 
 	"strait/internal/domain"
 )
@@ -124,16 +123,6 @@ func TestMutationCoverage_RetryablePostgresErrorBranches(t *testing.T) {
 	assert.True(t, isRetryablePostgresError(&pgconn.PgError{Code: "25P02"}))
 	assert.True(t, isRetryablePostgresError(&pgconn.PgError{Code: "08006"}))
 	assert.False(t, isRetryablePostgresError(&pgconn.PgError{Code: "23505"}))
-}
-
-func TestMutationCoverage_MappedPayloadFieldRawFallback(t *testing.T) {
-	t.Parallel()
-
-	rawValue := gjson.GetBytes([]byte(`{"name":"Ada"}`), "name")
-	assert.Equal(t, `"Ada"`, string(mappedPayloadFieldRaw(rawValue)))
-
-	rawEmptyValue := gjson.Result{Type: gjson.String, Str: "Ada"}
-	assert.Equal(t, `"Ada"`, string(mappedPayloadFieldRaw(rawEmptyValue)))
 }
 
 func TestMutationCoverage_RetryTerminalCompletionNegativeTimeout(t *testing.T) {
