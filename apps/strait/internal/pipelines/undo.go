@@ -197,7 +197,7 @@ type undoJobInput struct {
 // for a canceled run, and for a failed or timed out one when its pipeline asks for it. A retry that still
 // waits for the undo of its original did no work.
 func (s *StepCallback) beginUndoAtEnd(ctx context.Context, run *domain.PipelineRun) error {
-	if run.Held() || !run.Status.Undoable() || (run.Status != domain.WfStatusCanceled && !run.UndoOnFailure) {
+	if run.Held() || !run.Status.Undoable() {
 		return nil
 	}
 	d, err := s.loadDefinition(ctx, run)
@@ -207,15 +207,22 @@ func (s *StepCallback) beginUndoAtEnd(ctx context.Context, run *domain.PipelineR
 	if !canUndo(d.steps) {
 		return nil
 	}
-	return s.beginUndo(ctx, run)
+	if run.Status == domain.WfStatusCanceled {
+		return s.beginUndo(ctx, run, s.store.BeginPipelineUndo)
+	}
+	return s.beginUndo(ctx, run, s.store.BeginPipelineUndoOnFailure)
 }
 
-func (s *StepCallback) beginUndo(ctx context.Context, run *domain.PipelineRun) error {
+func (s *StepCallback) beginUndo(
+	ctx context.Context,
+	run *domain.PipelineRun,
+	begin func(context.Context, storepkg.ProjectScope, string) (bool, error),
+) error {
 	scope, err := projectScopeOf(run.ProjectID)
 	if err != nil {
 		return err
 	}
-	begun, err := s.store.BeginPipelineUndo(ctx, scope, run.ID)
+	begun, err := begin(ctx, scope, run.ID)
 	if err != nil {
 		return fmt.Errorf("start undo: %w", err)
 	}
@@ -256,7 +263,7 @@ func (s *StepCallback) UndoPipelineRun(ctx context.Context, pipelineRunID string
 		if retried {
 			return fmt.Errorf("%w: pipeline run %s was retried, and the undo would take back the work of the retry", domain.ErrUndoRefused, run.ID)
 		}
-		return s.beginUndo(ctx, run)
+		return s.beginUndo(ctx, run, s.store.BeginPipelineUndo)
 	})
 	if err != nil {
 		return nil, err
@@ -466,7 +473,7 @@ func (s *StepCallback) beginChildUndo(ctx context.Context, child *domain.Pipelin
 	if !canUndo(d.steps) {
 		return false, nil
 	}
-	if err := s.beginUndo(ctx, child); err != nil {
+	if err := s.beginUndo(ctx, child, s.store.BeginPipelineUndo); err != nil {
 		return false, err
 	}
 	return true, nil

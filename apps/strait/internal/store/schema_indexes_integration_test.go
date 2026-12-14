@@ -24,7 +24,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_idempotency_keys_expires", "idx_job_memory_ttl", "idx_jobs_on_batch_window_secs_batch_max_size",
 		"idx_outbox_history_consumed_at", "idx_run_cost_owed_owed_at",
 		"idx_run_parked_gated", "idx_runs_due", "idx_runs_expires", "idx_runs_held", "idx_runs_live",
-		"idx_runs_pipeline_open", "idx_runs_wake_due", "idx_schedules_next_fire_at", "idx_timers_fire_at", "idx_trigger_keys_expires",
+		"idx_runs_pipeline_definition_open", "idx_runs_wake_due", "idx_schedules_next_fire_at", "idx_timers_fire_at", "idx_trigger_keys_expires",
 	},
 	// The run engine holds a run, job or batch id when it reads these, in some
 	// paths before it has read the project.

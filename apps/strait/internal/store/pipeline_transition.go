@@ -29,12 +29,8 @@ func (q *Queries) LockPipelineRuns(ctx context.Context, ids []string) ([]domain.
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockPipelineRuns")
 	defer span.End()
 
-	return q.lockPipelineRuns(ctx, `id = ANY($1::uuid[])`, ids)
-}
-
-func (q *Queries) lockPipelineRuns(ctx context.Context, where string, args ...any) ([]domain.PipelineRun, error) {
-	return q.queryLockedPipelineRuns(ctx, `SELECT `+pipelineRunColumns+`
-		FROM pipeline_runs WHERE `+where+` ORDER BY id FOR NO KEY UPDATE`, args...)
+	return q.queryLockedPipelineRuns(ctx, pipelineRunSelect+` AND r.id = ANY($1::uuid[])
+		ORDER BY r.id FOR NO KEY UPDATE OF r`, ids)
 }
 
 // queryLockedPipelineRuns runs a locking select of pipelineRunColumns.
@@ -128,19 +124,19 @@ func (q *Queries) lockPipelineRunTrees(ctx context.Context, withChildren bool, w
 	if withChildren {
 		children = `
 			UNION
-			SELECT c.id, c.parent_pipeline_run_id, c.project_id FROM below b
-			JOIN pipeline_runs c ON c.parent_pipeline_run_id = b.run_id AND c.project_id = b.owner_id`
+			SELECT c.id, c.parent_run_id, c.project_id FROM below b
+			JOIN runs c ON c.parent_run_id = b.run_id AND c.kind = 'pipeline' AND c.project_id = b.owner_id`
 	}
 	query := `
 		WITH RECURSIVE below AS (
-			SELECT id AS run_id, parent_pipeline_run_id AS parent_id, project_id AS owner_id
-			FROM pipeline_runs WHERE ` + where + children + `
+			SELECT id AS run_id, parent_run_id AS parent_id, project_id AS owner_id
+			FROM runs WHERE kind = 'pipeline' AND ` + where + children + `
 		),
 		tree AS (
 			SELECT run_id, parent_id, owner_id FROM below
 			UNION
-			SELECT p.id, p.parent_pipeline_run_id, p.project_id FROM tree t
-			JOIN pipeline_runs p ON p.id = t.parent_id AND p.project_id = t.owner_id
+			SELECT p.id, p.parent_run_id, p.project_id FROM tree t
+			JOIN runs p ON p.id = t.parent_id AND p.kind = 'pipeline' AND p.project_id = t.owner_id
 		),
 		ancestry AS (
 			SELECT run_id, parent_id AS above, 0 AS depth FROM tree
@@ -151,9 +147,10 @@ func (q *Queries) lockPipelineRunTrees(ctx context.Context, withChildren bool, w
 		),
 		depths AS (SELECT run_id, max(depth) AS depth FROM ancestry GROUP BY run_id)
 		SELECT ` + pipelineRunColumns + `
-		FROM pipeline_runs JOIN depths ON depths.run_id = pipeline_runs.id
-		ORDER BY depths.depth DESC, pipeline_runs.id
-		FOR NO KEY UPDATE OF pipeline_runs`
+		FROM runs r JOIN depths ON depths.run_id = r.id
+		WHERE r.kind = 'pipeline'
+		ORDER BY depths.depth DESC, r.id
+		FOR NO KEY UPDATE OF r`
 
 	held := 0
 	for {
@@ -198,7 +195,7 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 		}
 	}
 	_, err := q.db.Exec(ctx, `
-		SELECT 1 FROM pipeline_runs WHERE id IN (
+		SELECT 1 FROM runs w WHERE w.kind = 'pipeline' AND w.id IN (
 			SELECT pipeline_run_id FROM event_triggers WHERE id = ANY($1::text[])
 			UNION ALL
 			SELECT pipeline_run_id FROM pipeline_step_approvals WHERE id = ANY($2::text[])
@@ -211,7 +208,7 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 			UNION ALL
 			SELECT unnest($5::uuid[])
 		)
-		ORDER BY id FOR NO KEY UPDATE`, triggers, approvals, steps, jobRuns, pipelineRuns)
+		ORDER BY w.id FOR NO KEY UPDATE OF w`, triggers, approvals, steps, jobRuns, pipelineRuns)
 	if err != nil {
 		return fmt.Errorf("lock pipeline runs of timers: %w", err)
 	}
@@ -238,10 +235,9 @@ func (q *Queries) LockPipelineStepByJobRunID(ctx context.Context, jobRunID strin
 // lockStep takes the column that identifies the step, which is one of the two
 // literals above and never input.
 func (q *Queries) lockStep(ctx context.Context, column, value string) (*domain.PipelineRun, *domain.PipelineStepRun, error) {
-	lockRun := `SELECT ` + pipelineRunColumns + `
-		FROM pipeline_runs
-		WHERE id = (SELECT pipeline_run_id FROM pipeline_step_runs WHERE ` + column + ` = $1)
-		FOR NO KEY UPDATE`
+	lockRun := pipelineRunSelect + `
+		  AND r.id = (SELECT pipeline_run_id FROM pipeline_step_runs WHERE ` + column + ` = $1)
+		FOR NO KEY UPDATE OF r`
 	readStep := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
@@ -290,11 +286,10 @@ func (q *Queries) LockPipelineStepsByJobRunIDs(ctx context.Context, jobRunIDs []
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockPipelineStepsByJobRunIDs")
 	defer span.End()
 
-	lockRuns := `SELECT ` + pipelineRunColumns + `
-		FROM pipeline_runs
-		WHERE id IN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE job_run_id = ANY($1::uuid[]))
-		ORDER BY id
-		FOR NO KEY UPDATE`
+	lockRuns := pipelineRunSelect + `
+		  AND r.id IN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE job_run_id = ANY($1::uuid[]))
+		ORDER BY r.id
+		FOR NO KEY UPDATE OF r`
 	readSteps := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at

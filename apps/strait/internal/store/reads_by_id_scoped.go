@@ -66,7 +66,7 @@ func (q *Queries) GetPipelineRunScoped(ctx context.Context, scope ProjectScope, 
 		return nil, fmt.Errorf("get pipeline run: %w", err)
 	}
 	run, err := scanPipelineRun(q.db.QueryRow(ctx, pipelineRunSelect+`
-		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), id, projectID))
+		  AND r.id = $1 AND r.project_id = $2 AND `+liveProject("$2"), id, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrPipelineRunNotFound
 	}

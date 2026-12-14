@@ -6304,9 +6304,6 @@
           "triggered_by": {
             "type": "string"
           },
-          "undo_on_failure": {
-            "type": "boolean"
-          },
           "undo_state": {
             "enum": [
               "running",

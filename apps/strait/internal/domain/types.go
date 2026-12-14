@@ -1523,9 +1523,7 @@ type PipelineRun struct {
 	// ended. It is empty in every other status.
 	FailureReason FailureReason `json:"failure_reason,omitempty" enum:"job_error,system_error"`
 	// UndoState is empty for a run that has no undo.
-	UndoState UndoState `json:"undo_state,omitempty" enum:"running,done,failed"`
-	// UndoOnFailure is the setting of the pipeline version the run was made from.
-	UndoOnFailure    bool            `json:"undo_on_failure,omitempty"`
+	UndoState        UndoState       `json:"undo_state,omitempty" enum:"running,done,failed"`
 	TriggeredBy      string          `json:"triggered_by"`
 	PipelineVersion  int             `json:"pipeline_version"`
 	MaxParallelSteps int             `json:"max_parallel_steps,omitempty"`

@@ -552,8 +552,8 @@ short wait instead of an error.
 
 `event_outbox` holds changes that other parts of Strait react to. A row is written in the
 transaction that made the change, so an event exists exactly when its change committed. The
-statements that create, move, or delete a run write its event themselves; capture triggers on
-the pipeline, event trigger, project, environment, secret, connection, member, and cached tables
+statements that create, move, or delete a run, a pipeline run too, write its event themselves; capture
+triggers on the pipeline step, approval, event trigger, project, environment, secret, connection, member, and cached tables
 write the others. The relay in
 [`internal/events`](../../internal/events/README.md) delivers committed rows and marks them.
 

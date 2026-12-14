@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -337,16 +336,6 @@ gone_decisions AS (
 	DELETE FROM approval_decisions x USING gone_approvals a WHERE x.project_id = a.project_id AND x.approval_id = a.id
 ),
 `
-}
-
-// deletePipelineRunsSQL deletes the pipeline runs doomed selects, with their approvals, and returns how
-// many.
-func deletePipelineRunsSQL(doomed string) string {
-	return `
-WITH doomed AS (` + doomed + `),
-gone AS (DELETE FROM pipeline_runs r USING doomed d WHERE r.id = d.id RETURNING r.project_id, r.id),
-` + strings.TrimSuffix(deleteApprovalsOf("gone"), ",\n") + `
-SELECT count(*) FROM gone`
 }
 
 // EscalateApprovals marks those of the approvals that wait and were not escalated

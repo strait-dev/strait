@@ -109,6 +109,7 @@ type CallbackStore interface {
 // undoStore is what the undo of a pipeline run reads and writes.
 type undoStore interface {
 	BeginPipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) (bool, error)
+	BeginPipelineUndoOnFailure(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) (bool, error)
 	WakePipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, delay time.Duration) error
 	EndPipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, state domain.UndoState) error
 	CancelIdleJobRunsByPipelineRun(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)

@@ -5,8 +5,8 @@ that reacts to it: live updates, webhook and notification deliveries, run audit 
 Record), cache invalidation, SLO wakes, the job health rollup, analytics export, and the audit log
 drain. A change and its event commit in one transaction; the relay later turns the event into
 effects, at least once, in order per aggregate. `cmd/strait` runs the relay in `engine` and `all`
-modes. Run events are written by the statements in `internal/store` and `internal/queue` that change
-a run, pipeline and cache events by database capture triggers, and Go code that has an event of its
+modes. The events of a run, of every kind, are written by the statements in `internal/store` and
+`internal/queue` that change it, pipeline step and cache events by database capture triggers, and Go code that has an event of its
 own calls `Publish` in the transaction that makes the change.
 
 ## Interface
@@ -218,7 +218,7 @@ TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
 
 ## Changing it
 
-- A new topic needs its capture trigger or `Publish` call, its sink mapping, and the table above.
+- A new topic needs its writing statement, capture trigger or `Publish` call, its sink mapping, and the table above.
 - A new sink needs a `Config` field, its wiring in `cmd/strait`, and a tenant test.
 - A new cached table needs a trigger, an entry in the cache key map, and a strong cache policy.
 - New event types for subscriptions go in `domain.SubscribableWebhookEventTypes` and

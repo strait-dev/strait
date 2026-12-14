@@ -16,6 +16,11 @@ func (m *mockCallbackStore) BeginPipelineUndo(_ context.Context, _ store.Project
 	return true, nil
 }
 
+// BeginPipelineUndoOnFailure is for a pipeline that does not ask for an undo on failure.
+func (m *mockCallbackStore) BeginPipelineUndoOnFailure(context.Context, store.ProjectScope, string) (bool, error) {
+	return false, nil
+}
+
 func (m *mockCallbackStore) WakePipelineUndo(context.Context, store.ProjectScope, string, time.Duration) error {
 	return nil
 }

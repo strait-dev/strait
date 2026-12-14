@@ -172,11 +172,15 @@ created by Strait v1 is refused.
   one. A count that must stay inside an index names `RunCalledIndexStates` instead of `kind`. Three things take
   every kind: the sweep of idempotency keys, the check for open runs of `DeleteProject`, and the project purge.
   `run_kinds_integration_test.go` calls each group with pipeline runs beside the job runs.
-- **`pipeline_runs` is a view.** It shows the rows of `runs` with kind `pipeline` under the names the engine uses,
-  with the rights and the project of the caller (`security_invoker`), and writes and locks go through to `runs`.
+- **A pipeline run writes its own events.** The calls that create, move, undo and delete one name `runs` with
+  kind `pipeline` and write one `pipeline_run.*` event in the same statement, with `pipelineRunEvents`. No
+  trigger does: a new writer that leaves it out loses the event.
+- **`pipeline_runs` is a view.** It shows the rows of `runs` with kind `pipeline` under the names the API uses,
+  with the rights and the project of the caller (`security_invoker`). Nothing writes through it, and a write
+  that did would send no event.
   Find runs by state with its `index_state`, not its `status`: no index of `runs` names the state. It has no
   `ctid`. `undo_on_failure` is read from the pipeline version and `waits_for_undo_of` from
-  `pipeline_undo_waits`; neither can be written through it. `runs` has no foreign key to `pipelines`, so
+  `pipeline_undo_waits`. `runs` has no foreign key to `pipelines`, so
   `CreatePipelineRun` locks the pipeline and answers `ErrPipelineNotFound` when it is gone.
 - **A move that names no claim looks for a later one.** It can wait for the run while the run is requeued and
   claimed again, and its snapshot does not show the slot and the attempt of that claim. `runLateClaimEffect`

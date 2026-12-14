@@ -132,11 +132,18 @@ func isProse(terms []term) bool {
 	return false
 }
 
-// insertedColumns returns the columns of an INSERT INTO runs.
+// insertedColumns returns the columns of an INSERT INTO runs, or INTO runs AS an alias.
 func insertedColumns(terms []term) ([]term, bool) {
 	for i := 2; i < len(terms)-1; i++ {
-		if terms[i].is("runs") && terms[i-1].is("into") && terms[i+1].group != nil {
-			return terms[i+1].group, true
+		if !terms[i].is("runs") || !terms[i-1].is("into") {
+			continue
+		}
+		columns := i + 1
+		if terms[columns].is("as") {
+			columns += 2
+		}
+		if columns < len(terms) && terms[columns].group != nil {
+			return terms[columns].group, true
 		}
 	}
 	return nil, false

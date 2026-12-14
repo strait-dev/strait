@@ -8026,7 +8026,6 @@ export type components = {
                 [key: string]: string;
             };
             triggered_by: string;
-            undo_on_failure?: boolean;
             /** @enum {string} */
             undo_state?: "running" | "done" | "failed";
             waits_for_undo_of?: string;

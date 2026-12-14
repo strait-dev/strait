@@ -87,7 +87,6 @@ func newRetryRun(
 	then.Version = original.PipelineVersion
 	then.VersionID = original.PipelineVersionID
 	then.MaxParallelSteps = original.MaxParallelSteps
-	then.UndoOnFailure = original.UndoOnFailure
 	then.Tags = nil
 	run := newPipelineRun(ctx, &then, original.PipelineID, original.ProjectID, cloneRaw(original.Payload),
 		domain.TriggerRetry, "", "", original.StepOverrides, original.Tags)

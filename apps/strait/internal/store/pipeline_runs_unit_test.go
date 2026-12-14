@@ -56,8 +56,8 @@ func fillPipelineRunDest(dest []any, id string, createdAt time.Time) {
 	*mustBe[*[]byte](dest[20]) = []byte(`[{"step_ref":"a","enabled":false}]`)
 	*mustBe[**time.Time](dest[21]) = &expectedCompletionAt
 	*mustBe[*string](dest[22]) = "environment-1"
-	if len(dest) > 27 {
-		*mustBe[*int64](dest[27]) = 42
+	if len(dest) > 26 {
+		*mustBe[*int64](dest[26]) = 42
 	}
 }
 
@@ -73,7 +73,7 @@ func TestCreatePipelineRun(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				queryRows++
-				require.Contains(t, sql, "INSERT INTO pipeline_runs")
+				require.Contains(t, sql, "INSERT INTO runs")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*time.Time](dest[0]) = createdAt
@@ -145,7 +145,7 @@ func TestPipelineRunLookupsAndScan(t *testing.T) {
 		createdAt := time.Now().UTC()
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "cache_version")
+				require.Contains(t, sql, "r.updated_at")
 				require.Equal(t, []any{"run-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					fillPipelineRunDest(dest, "run-1", createdAt)
@@ -240,7 +240,7 @@ func TestPipelineRunListQueries(t *testing.T) {
 		createdAt := cursor.Add(-time.Minute)
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "created_at < $2")
+				require.Contains(t, sql, "r.created_at < $2")
 				require.Equal(t, []any{"pipeline-1", cursor, 2}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
@@ -382,7 +382,7 @@ func TestCreatePipelineRunBootstrapFallback(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				queryRows++
-				require.True(t, strings.Contains(sql, "INSERT INTO pipeline_runs") || strings.Contains(sql, "INSERT INTO pipeline_step_runs"))
+				require.True(t, strings.Contains(sql, "INSERT INTO runs") || strings.Contains(sql, "INSERT INTO pipeline_step_runs"))
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
 					return nil

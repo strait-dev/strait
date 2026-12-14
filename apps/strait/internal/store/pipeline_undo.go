@@ -28,7 +28,20 @@ func undoTimer(selection string) string {
 func (q *Queries) BeginPipelineUndo(ctx context.Context, scope ProjectScope, pipelineRunID string) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BeginPipelineUndo")
 	defer span.End()
+	return q.beginPipelineUndo(ctx, scope, pipelineRunID, "")
+}
 
+// BeginPipelineUndoOnFailure is BeginPipelineUndo for a run that has just failed or timed out. It
+// reports false too when the version the run was made from does not ask for an undo on failure.
+func (q *Queries) BeginPipelineUndoOnFailure(ctx context.Context, scope ProjectScope, pipelineRunID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.BeginPipelineUndoOnFailure")
+	defer span.End()
+	return q.beginPipelineUndo(ctx, scope, pipelineRunID, `
+			  AND EXISTS (SELECT 1 FROM pipeline_versions v
+				WHERE v.pipeline_id = r.definition_id AND v.version = r.job_version AND v.undo_on_failure)`)
+}
+
+func (q *Queries) beginPipelineUndo(ctx context.Context, scope ProjectScope, pipelineRunID, asked string) (bool, error) {
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return false, fmt.Errorf("begin pipeline undo: %w", err)
@@ -36,10 +49,12 @@ func (q *Queries) BeginPipelineUndo(ctx context.Context, scope ProjectScope, pip
 	var begun int
 	if err := q.db.QueryRow(ctx, `
 		WITH begun AS (
-			UPDATE pipeline_runs SET undo_state = 'running'
-			WHERE id = $1 AND project_id = $2 AND undo_state IS NULL AND status IN ('failed', 'timed_out', 'canceled')
-			RETURNING id, project_id, environment_id
+			UPDATE runs r SET undo_state = 'running'
+			WHERE r.id = $1 AND r.kind = 'pipeline' AND r.project_id = $2
+			  AND r.undo_state IS NULL AND r.state IN ('failed', 'timed_out', 'canceled')`+asked+`
+			RETURNING `+pipelineRunEventColumns+`
 		),
+		event AS (`+pipelineRunEvents(topicPipelineRunUndoChanged, "begun", pipelineRunEndFields)+`),
 		due AS (`+undoTimer(`SELECT 'undo', id::text, project_id, environment_id, now() FROM begun`)+`)
 		SELECT count(*) FROM begun`, pipelineRunID, projectID).Scan(&begun); err != nil {
 		return false, fmt.Errorf("begin pipeline undo: %w", err)
@@ -58,7 +73,7 @@ func (q *Queries) WakePipelineUndo(ctx context.Context, scope ProjectScope, pipe
 		return fmt.Errorf("wake pipeline undo: %w", err)
 	}
 	if _, err := q.db.Exec(ctx, undoTimer(`SELECT 'undo', id::text, project_id, environment_id, now() + $3::interval
-		FROM pipeline_runs WHERE id = $1 AND project_id = $2 AND undo_state = 'running'`),
+		FROM runs WHERE id = $1 AND kind = 'pipeline' AND project_id = $2 AND undo_state = 'running'`),
 		pipelineRunID, projectID, delay); err != nil {
 		return fmt.Errorf("wake pipeline undo: %w", err)
 	}
@@ -74,9 +89,14 @@ func (q *Queries) EndPipelineUndo(ctx context.Context, scope ProjectScope, pipel
 	if err != nil {
 		return fmt.Errorf("end pipeline undo: %w", err)
 	}
+	// The event is the outer statement, so its count is that of the runs changed.
 	tag, err := q.db.Exec(ctx, `
-		UPDATE pipeline_runs SET undo_state = $3
-		WHERE id = $1 AND project_id = $2 AND undo_state = 'running'`, pipelineRunID, projectID, string(state))
+		WITH ended AS (
+			UPDATE runs r SET undo_state = $3
+			WHERE r.id = $1 AND r.kind = 'pipeline' AND r.project_id = $2 AND r.undo_state = 'running'
+			RETURNING `+pipelineRunEventColumns+`
+		)
+		`+pipelineRunEvents(topicPipelineRunUndoChanged, "ended", pipelineRunEndFields), pipelineRunID, projectID, string(state))
 	if err != nil {
 		return fmt.Errorf("end pipeline undo: %w", err)
 	}
@@ -330,7 +350,7 @@ func (q *Queries) HasPipelineRetry(ctx context.Context, scope ProjectScope, pipe
 	}
 	var exists bool
 	if err := q.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM pipeline_runs WHERE retry_of_run_id = $1 AND project_id = $2)`,
+		SELECT EXISTS (SELECT 1 FROM runs WHERE replay_of_run_id = $1 AND kind = 'pipeline' AND project_id = $2)`,
 		pipelineRunID, projectID).Scan(&exists); err != nil {
 		return false, fmt.Errorf("find retry of pipeline run: %w", err)
 	}
@@ -350,19 +370,19 @@ func (q *Queries) StartRunsHeldByUndo(ctx context.Context, scope ProjectScope, p
 	}
 	rows, err := q.db.Query(ctx, `
 		WITH held AS MATERIALIZED (
-			SELECT id FROM pipeline_runs
-			WHERE id IN (SELECT run_id FROM pipeline_undo_waits WHERE project_id = $2 AND waits_for_undo_of = $1)
-			  AND project_id = $2 AND started_at IS NULL AND status IN ('running', 'paused')
+			SELECT id FROM runs
+			WHERE kind = 'pipeline' AND id IN (SELECT run_id FROM pipeline_undo_waits WHERE project_id = $2 AND waits_for_undo_of = $1)
+			  AND project_id = $2 AND started_at IS NULL AND state IN ('running', 'paused')
 			ORDER BY id FOR NO KEY UPDATE
 		),
 		started AS (
-			UPDATE pipeline_runs w
-			SET started_at = now(), expires_at = now() + (w.expires_at - w.created_at)
-			FROM held h WHERE w.id = h.id
-			RETURNING w.id, w.project_id, w.environment_id, w.expires_at
+			UPDATE runs w
+			SET started_at = now(), deadline_at = now() + (w.deadline_at - w.created_at)
+			FROM held h WHERE w.id = h.id AND w.kind = 'pipeline'
+			RETURNING w.id, w.project_id, w.environment_id, w.deadline_at
 		),
-		timer AS (`+timerInsert(`SELECT 'pipeline_timeout', id::text, project_id, environment_id, expires_at
-			FROM started WHERE expires_at IS NOT NULL`)+`)
+		timer AS (`+timerInsert(`SELECT 'pipeline_timeout', id::text, project_id, environment_id, deadline_at
+			FROM started WHERE deadline_at IS NOT NULL`)+`)
 		SELECT id::text FROM started ORDER BY id`, pipelineRunID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("start runs held by undo: %w", err)

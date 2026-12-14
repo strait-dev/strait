@@ -193,7 +193,7 @@ func TestPipelineRunIsNoWorkForTheQueue(t *testing.T) {
 }
 
 // PIPE-160: the undo setting of a run is the one of the version it was made from.
-func TestPipelineRunReadsTheUndoSettingOfItsVersion(t *testing.T) {
+func TestFailedPipelineRunIsUndoneAsItsVersionSays(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -206,9 +206,12 @@ func TestPipelineRunReadsTheUndoSettingOfItsVersion(t *testing.T) {
 	require.NoError(t, q.CreatePipelineRun(ctx, second))
 
 	for id, want := range map[string]bool{first.ID: true, second.ID: false} {
-		run, err := q.GetPipelineRun(ctx, id)
+		require.NoError(t, q.UpdatePipelineRunStatusScoped(ctx, p.scope, id, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
+			"finished_at": time.Now(), "failure_reason": domain.FailureReasonJobError,
+		}))
+		begun, err := q.BeginPipelineUndoOnFailure(ctx, p.scope, id)
 		require.NoError(t, err)
-		assert.Equal(t, want, run.UndoOnFailure)
+		assert.Equal(t, want, begun)
 	}
 }
 

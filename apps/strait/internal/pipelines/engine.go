@@ -442,7 +442,6 @@ func newPipelineRun(
 		ParentPipelineRunID: parentPipelineRunID,
 		ParentStepRunID:     parentStepRunID,
 		TraceContext:        pipelineTraceContext(ctx),
-		UndoOnFailure:       wf.UndoOnFailure,
 	}
 	if wf.TimeoutSecs > 0 {
 		expiresAt := time.Now().Add(time.Duration(wf.TimeoutSecs) * time.Second)
