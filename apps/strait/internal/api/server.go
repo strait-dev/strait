@@ -233,6 +233,7 @@ type Server struct {
 	quotaCache                 *quotaCache
 	apiKeyCache                *apiKeyCache
 	apiJobCache                *apiJobCache
+	pipelineEstimates          *pipelineEstimates
 	jobDependencyCache         *jobDependencyCache
 	projectStates              *projectStateCache
 	cacheBus                   *straitcache.Bus
@@ -630,6 +631,7 @@ func (s *Server) initCaches(deps ServerDeps) {
 	}, cacheDeps)
 	s.apiKeyCache = newAPIKeyCache(apiKeyCacheTTL(deps.Config), cacheDeps)
 	s.apiJobCache = newAPIJobCache(apiJobCacheTTL(deps.Config), apiJobLoader, cacheDeps)
+	s.pipelineEstimates = newPipelineEstimates()
 	s.jobDependencyCache = newJobDependencyCache(jobDepsCacheTTL(deps.Config), cacheDeps)
 	s.runStatusReadModel = statusModels.run
 	s.pipelineRunStatusReadModel = statusModels.pipelineRun

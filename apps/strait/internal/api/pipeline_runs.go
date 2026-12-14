@@ -128,7 +128,14 @@ func (s *Server) handleGetPipelineRun(ctx context.Context, input *GetPipelineRun
 		return nil, lookupError(err, store.ErrPipelineRunNotFound, "pipeline run not found", "failed to get pipeline run")
 	}
 
-	return &GetPipelineRunOutput{Body: run}, nil
+	expected, err := s.expectedCompletion(ctx, run)
+	if err != nil {
+		return nil, internalError("failed to estimate pipeline run", err)
+	}
+	// The run may be the read model's own, which every reader shares.
+	shown := *run
+	shown.ExpectedCompletionAt = expected
+	return &GetPipelineRunOutput{Body: &shown}, nil
 }
 
 type CancelPipelineRunInput struct {
@@ -707,5 +714,8 @@ func (s *Server) handleGetPipelineRunTimeline(ctx context.Context, input *GetPip
 	}
 
 	resp := buildPipelineRunTimeline(run, stepRuns, time.Now())
+	if resp.ExpectedCompletionAt, err = s.expectedCompletion(ctx, run); err != nil {
+		return nil, internalError("failed to estimate pipeline run", err)
+	}
 	return &GetPipelineRunTimelineOutput{Body: resp}, nil
 }

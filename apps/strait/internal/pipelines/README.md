@@ -58,6 +58,14 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   `WithJobDependentsCache`, every finished run looks its dependents up. Callbacks of one process share the
   cache with `ShareJobDependentsCache`.
 - `WithHandoffGroups` turns on group commit of step ends. `cmd/strait` turns it on.
+- `SimulatePipeline` (`simulator.go`) plays a run in memory on a clock of its own. It decides with the functions
+  the engine uses (the step graph, conditions, parallel limit, failure policies, the undo order), and
+  `TestSimulatorAgreesWithTheEngine_PIPE166_PIPE168` holds the two together. A change to one of those rules in
+  the engine belongs in the shared function. `SimulationResult.Shared` is the part a share may show.
+- `RunTestSuite` (`test_suites.go`) plays each test of a suite on the simulator, with mocks as the answers of
+  the steps. Nothing is stored or called, and `MaxSuiteTests` and `MaxSuiteTime` bound it.
+- `ExpectedCompletion` tells when a running run should end. The API works it out when somebody reads the run;
+  no transition does. `BuildDebugView` puts step runs, decisions and costs together for the debugger.
 
 Facts a caller must know:
 

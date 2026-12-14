@@ -58,9 +58,9 @@ func TestDebugViewByStepRef_PIPE211(t *testing.T) {
 				{ID: "run-b", StepRef: "b", Status: domain.StepCompleted, Output: json.RawMessage(`"yz"`), Attempt: 2},
 				{ID: "run-c", StepRef: "c", Status: domain.StepPending, Error: "boom"},
 			}
-			listed, err := BuildDebugView(run, tc.steps, stepRuns, costs)
+			listed, err := BuildDebugView(run, tc.steps, stepRuns, nil, costs)
 			require.NoError(t, err)
-			reversed, err := BuildDebugView(run, tc.steps, []domain.PipelineStepRun{stepRuns[2], stepRuns[1], stepRuns[0]}, costs)
+			reversed, err := BuildDebugView(run, tc.steps, []domain.PipelineStepRun{stepRuns[2], stepRuns[1], stepRuns[0]}, nil, costs)
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.edges, listed.DataFlow)
@@ -77,7 +77,7 @@ func TestDebugViewByStepRef_PIPE211(t *testing.T) {
 
 	t.Run("no dependencies gives an empty edge list", func(t *testing.T) {
 		t.Parallel()
-		view, err := BuildDebugView(run, []domain.PipelineStep{{StepRef: "a"}}, []domain.PipelineStepRun{{ID: "run-a", StepRef: "a"}}, nil)
+		view, err := BuildDebugView(run, []domain.PipelineStep{{StepRef: "a"}}, []domain.PipelineStepRun{{ID: "run-a", StepRef: "a"}}, nil, nil)
 		require.NoError(t, err)
 		body, err := json.Marshal(view)
 		require.NoError(t, err)

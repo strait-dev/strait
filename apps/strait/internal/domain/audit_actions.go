@@ -138,6 +138,11 @@ const (
 	AuditActionPipelineCloned          = "pipeline.cloned"
 	AuditActionPipelinesExported       = "pipelines.exported"
 
+	// Pipeline simulations.
+	AuditActionPipelineSimulationSaved        = "pipeline_simulation.saved"
+	AuditActionPipelineSimulationShared       = "pipeline_simulation.shared"
+	AuditActionPipelineSimulationShareRevoked = "pipeline_simulation.share_revoked"
+
 	// Pipeline runs.
 	AuditActionPipelineRunCancelled       = "pipeline_run.cancelled"
 	AuditActionPipelineRunPaused          = "pipeline_run.paused"
@@ -333,6 +338,9 @@ var allAuditActions = map[string]struct{}{
 	AuditActionPipelineDryRun:                  {},
 	AuditActionPipelinePlanRequested:           {},
 	AuditActionPipelineCloned:                  {},
+	AuditActionPipelineSimulationSaved:         {},
+	AuditActionPipelineSimulationShared:        {},
+	AuditActionPipelineSimulationShareRevoked:  {},
 	AuditActionPipelinesExported:               {},
 	AuditActionPipelineRunCancelled:            {},
 	AuditActionPipelineRunPaused:               {},

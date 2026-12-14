@@ -472,7 +472,7 @@ func (q *Queries) dropStaleDebounces(ctx context.Context, limit int) (int64, err
 }
 
 // SweepExpiredKeys deletes keys and short-lived entries past their own expiry:
-// API idempotency keys, trigger keys, job memory and CLI device codes.
+// API idempotency keys, trigger keys, job memory, CLI device codes and saved simulations.
 func (q *Queries) SweepExpiredKeys(ctx context.Context, system SystemScope) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepExpiredKeys")
 	defer span.End()
@@ -498,6 +498,7 @@ func (q *Queries) SweepExpiredKeys(ctx context.Context, system SystemScope) (int
 			return n, err
 		},
 		q.CleanupExpiredDeviceCodes,
+		q.sweepPipelineSimulations,
 	} {
 		n, err := sweep(ctx)
 		deleted += n

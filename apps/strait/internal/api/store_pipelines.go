@@ -33,6 +33,12 @@ type PipelineStore interface {
 	GetPipelinePolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.PipelinePolicy, error)
 	CountActivePipelineRunsByVersion(ctx context.Context, pipelineID, versionID string) (int, error)
 	CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error)
+	GetJobCostEstimateScoped(ctx context.Context, scope store.ProjectScope, jobID string) (*domain.JobCostEstimate, error)
+	CreatePipelineSimulation(ctx context.Context, scope store.ProjectScope, sim *domain.PipelineSimulation) error
+	GetPipelineSimulationScoped(ctx context.Context, scope store.ProjectScope, pipelineID, id string) (*domain.PipelineSimulation, error)
+	GetSharedPipelineSimulation(ctx context.Context, scope store.ProjectScope, tokenHash string) (*domain.PipelineSimulation, error)
+	SharePipelineSimulation(ctx context.Context, scope store.ProjectScope, pipelineID, id, tokenHash string, ttl time.Duration) (time.Time, error)
+	RevokePipelineSimulationShare(ctx context.Context, scope store.ProjectScope, pipelineID, id string) error
 }
 
 // PipelineRunStore is what the pipeline run handlers need: runs, step runs,
@@ -56,6 +62,9 @@ type PipelineRunStore interface {
 		limit int,
 		cursor *domain.PageCursor,
 	) ([]domain.PipelineStepDecision, error)
+	ListTypicalStepTimes(ctx context.Context, scope store.TenantScope, pipelineID string) (map[string]time.Duration, error)
+	ListStepProgressScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string) ([]domain.PipelineStepRun, error)
+	ListRunCostsScoped(ctx context.Context, scope store.ProjectScope, runIDs []string) (map[string]int64, error)
 	GetPipelineStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.PipelineStepApproval, error)
 	UpdatePipelineStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)

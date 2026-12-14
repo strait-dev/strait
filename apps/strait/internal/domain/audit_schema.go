@@ -420,6 +420,20 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Pipeline definitions exported as a stream.",
 	},
 
+	// Pipeline simulations.
+	AuditActionPipelineSimulationSaved: {
+		Required:    []string{"pipeline_id", "mode"},
+		Description: "Pipeline simulation saved.",
+	},
+	AuditActionPipelineSimulationShared: {
+		Required:    []string{"pipeline_id", "expires_at"},
+		Description: "Pipeline simulation shared inside its project.",
+	},
+	AuditActionPipelineSimulationShareRevoked: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline simulation share revoked.",
+	},
+
 	// Pipeline dead letters.
 	AuditActionPipelineDeadLetterReplayed: {
 		Required:    []string{"kind", "subject_id"},

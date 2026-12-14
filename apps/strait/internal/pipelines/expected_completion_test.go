@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,9 +17,10 @@ func expectedFrom(steps []domain.PipelineStep, start time.Time) *time.Time {
 }
 
 func expectedAfterDone(steps []domain.PipelineStep, done map[string]bool, now time.Time) *time.Time {
-	stepRuns := make([]domain.PipelineStepRun, 0, len(done))
-	for ref := range done {
-		stepRuns = append(stepRuns, domain.PipelineStepRun{StepRef: ref, Status: domain.StepCompleted})
+	stepRuns := make([]domain.PipelineStepRun, 0, len(steps))
+	for i := range steps {
+		ref := steps[i].StepRef
+		stepRuns = append(stepRuns, domain.PipelineStepRun{StepRef: ref, Status: lo.Ternary(done[ref], domain.StepCompleted, domain.StepWaiting)})
 	}
 	return ExpectedCompletion(&domain.PipelineRun{Status: domain.WfStatusRunning}, steps, stepRuns, nil, now)
 }
@@ -30,12 +32,13 @@ func TestExpectedCompletion_PastRuns_PIPE189(t *testing.T) {
 	steps := []domain.PipelineStep{
 		{StepRef: "a", ExpectedDurationSecs: 100},
 		{StepRef: "b", DependsOn: []string{"a"}, ExpectedDurationSecs: 7},
+		{StepRef: "disabled by the trigger", ExpectedDurationSecs: 900},
 	}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	typical := map[string]time.Duration{"a": 10 * time.Second}
 	started := now.Add(-4 * time.Second)
 	run := &domain.PipelineRun{Status: domain.WfStatusRunning}
-	stepRuns := []domain.PipelineStepRun{{StepRef: "a", Status: domain.StepRunning, StartedAt: &started}}
+	stepRuns := []domain.PipelineStepRun{{StepRef: "a", Status: domain.StepRunning, StartedAt: &started}, {StepRef: "b", Status: domain.StepWaiting}}
 
 	got := ExpectedCompletion(run, steps, stepRuns, typical, now)
 	require.NotNil(t, got)

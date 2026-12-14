@@ -24,8 +24,9 @@ func clampedSeconds(secs int) time.Duration {
 
 // ExpectedCompletion is when a running pipeline run should end: now plus the longest
 // path through the steps that have not ended, less what a running step has already
-// used. It is nil for a run that is not running, and when nothing is known about the
-// time its steps take.
+// used. stepRuns holds every step of the run: a step of the definition with none was
+// left out when the run was triggered. It is nil for a run that is not running, and when
+// nothing is known about the time its steps take.
 func ExpectedCompletion(
 	run *domain.PipelineRun,
 	steps []domain.PipelineStep,
@@ -42,7 +43,7 @@ func ExpectedCompletion(
 	startable := newStepGraph(steps).topoOrder()
 	remaining := make([]domain.PipelineStep, 0, len(startable))
 	for _, i := range startable {
-		if sr, ok := byRef[steps[i].StepRef]; !ok || !sr.Status.IsTerminal() {
+		if sr, ok := byRef[steps[i].StepRef]; ok && !sr.Status.IsTerminal() {
 			remaining = append(remaining, steps[i])
 		}
 	}

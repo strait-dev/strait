@@ -7,7 +7,6 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
-	"strait/internal/pipelines"
 )
 
 type upsertPipelinePolicyRequest struct {
@@ -80,33 +79,4 @@ func (s *Server) handleGetPipelinePolicy(ctx context.Context, input *GetPipeline
 		return nil, huma.Error404NotFound("pipeline policy not found")
 	}
 	return &GetPipelinePolicyOutput{Body: policy}, nil
-}
-
-type SimulatePipelineInput struct {
-	PipelineID string `path:"pipelineID"`
-}
-
-type SimulatePipelineOutput struct {
-	Body map[string]any
-}
-
-func (s *Server) handleSimulatePipeline(ctx context.Context, input *SimulatePipelineInput) (*SimulatePipelineOutput, error) {
-	wf, err := s.ownedPipeline(ctx, input.PipelineID)
-	if err != nil {
-		return nil, err
-	}
-
-	scope, err := requestProjectScope(wf.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	steps, err := s.pipelineStore().ListStepsByPipelineVersionScoped(ctx, scope, input.PipelineID, wf.Version)
-	if err != nil {
-		return nil, internalError("failed to load pipeline steps", err)
-	}
-	order := pipelines.PlanOrder(steps)
-
-	return &SimulatePipelineOutput{
-		Body: map[string]any{fieldPipelineID: input.PipelineID, fieldVersion: wf.Version, "predicted_order": order, fieldStepCount: len(order)},
-	}, nil
 }

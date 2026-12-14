@@ -813,6 +813,49 @@
         },
         "type": "object"
       },
+      "Assertion": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_under": {
+            "type": "string"
+          },
+          "output_contains": {
+            "type": "string"
+          },
+          "pipeline_status": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AssertionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "actual": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "description",
+          "passed"
+        ],
+        "type": "object"
+      },
       "AssignMemberRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3076,6 +3119,47 @@
         ],
         "type": "object"
       },
+      "DAGEdge": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "DAGNode": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parallel_group": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "step_ref": {
+            "type": "string"
+          },
+          "step_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "step_ref",
+          "step_type",
+          "parallel_group"
+        ],
+        "type": "object"
+      },
       "DataFlowEdge": {
         "additionalProperties": false,
         "properties": {
@@ -3206,6 +3290,31 @@
         ],
         "type": "object"
       },
+      "DebugDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "details": {},
+          "explanation": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "decision",
+          "at"
+        ],
+        "type": "object"
+      },
       "DebugStep": {
         "additionalProperties": false,
         "properties": {
@@ -3216,6 +3325,15 @@
           "cost_microusd": {
             "format": "int64",
             "type": "integer"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/DebugDecision"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "depends_on": {
             "items": {
@@ -3291,6 +3409,10 @@
             ]
           },
           "error": {
+            "type": "string"
+          },
+          "expected_completion_at": {
+            "format": "date-time",
             "type": "string"
           },
           "finished_at": {
@@ -4148,6 +4270,27 @@
           "project_id",
           "days",
           "inherited_from_default"
+        ],
+        "type": "object"
+      },
+      "GetSharedPipelineSimulationInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/GetSharedPipelineSimulationInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
         ],
         "type": "object"
       },
@@ -5371,6 +5514,27 @@
         ],
         "type": "object"
       },
+      "MockEndpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "latency_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "response": {},
+          "status_code": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "NotificationChannel": {
         "additionalProperties": false,
         "properties": {
@@ -6110,6 +6274,167 @@
           "triggered_by",
           "pipeline_version",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "PipelineSimulation": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/PipelineSimulation.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "failure_injection": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "pipeline_id": {
+            "type": "string"
+          },
+          "pipeline_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "result": {},
+          "share_expires_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "pipeline_id",
+          "pipeline_version",
+          "project_id",
+          "created_by",
+          "mode",
+          "result",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "PipelineSimulationBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/PipelineSimulationBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "condition_results": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "dag": {
+            "$ref": "#/components/schemas/SimulationDAG"
+          },
+          "estimated_cost_microusd": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "estimated_duration_secs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "execution_plan": {
+            "items": {
+              "$ref": "#/components/schemas/SimulatedStep"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "failure_paths": {
+            "items": {
+              "$ref": "#/components/schemas/SimulatedStep"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "pipeline_id": {
+            "type": "string"
+          },
+          "predicted_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "step_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "undo_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pipeline_id",
+          "version",
+          "step_count",
+          "predicted_order",
+          "status",
+          "execution_plan",
+          "dag",
+          "estimated_duration_secs",
+          "estimated_cost_microusd",
+          "mode"
         ],
         "type": "object"
       },
@@ -8204,6 +8529,311 @@
         ],
         "type": "object"
       },
+      "SharePipelineSimulationInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SharePipelineSimulationInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expires_in_secs": {
+            "description": "How long the share works, 7 days when empty. It never outlives the simulation",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "SharePipelineSimulationOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SharePipelineSimulationOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "description": "Shown once. It works for signed-in callers of the project that may read pipelines",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "SharedPipelineSimulation": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SharedPipelineSimulation.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "condition_results": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dag": {
+            "$ref": "#/components/schemas/SimulationDAG"
+          },
+          "estimated_duration_secs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "execution_plan": {
+            "items": {
+              "$ref": "#/components/schemas/SharedStep"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "When the share ends",
+            "format": "date-time",
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "pipeline_id": {
+            "type": "string"
+          },
+          "pipeline_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "undo_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pipeline_id",
+          "pipeline_version",
+          "created_at",
+          "expires_at",
+          "mode",
+          "status",
+          "execution_plan",
+          "dag",
+          "estimated_duration_secs"
+        ],
+        "type": "object"
+      },
+      "SharedStep": {
+        "additionalProperties": false,
+        "properties": {
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "ends_at_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "order": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "parallel_group": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "starts_at_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "step_ref": {
+            "type": "string"
+          },
+          "step_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_ref",
+          "step_type",
+          "status",
+          "order",
+          "parallel_group",
+          "starts_at_ms",
+          "ends_at_ms"
+        ],
+        "type": "object"
+      },
+      "SimulatePipelineRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SimulatePipelineRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "failure_injection": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The steps that fail, each with its error. Only with the mode failure_injection",
+            "type": "object"
+          },
+          "mode": {
+            "description": "dry_run when empty. sandbox is an alias of dry_run",
+            "enum": [
+              "dry_run",
+              "sandbox",
+              "failure_injection"
+            ],
+            "type": "string"
+          },
+          "payload": {}
+        },
+        "type": "object"
+      },
+      "SimulatedStep": {
+        "additionalProperties": false,
+        "properties": {
+          "compensation_job_id": {
+            "type": "string"
+          },
+          "condition_met": {
+            "type": "boolean"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "ends_at_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "estimated_cost_microusd": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "estimated_duration_secs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "order": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "parallel_group": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "starts_at_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "step_ref": {
+            "type": "string"
+          },
+          "step_type": {
+            "type": "string"
+          },
+          "would_compensate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_ref",
+          "step_type",
+          "status",
+          "order",
+          "parallel_group",
+          "starts_at_ms",
+          "ends_at_ms",
+          "estimated_duration_secs"
+        ],
+        "type": "object"
+      },
+      "SimulationDAG": {
+        "additionalProperties": false,
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/DAGEdge"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/DAGNode"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "type": "object"
+      },
       "SkipStepRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8314,6 +8944,51 @@
         ],
         "type": "object"
       },
+      "SuiteResult": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SuiteResult.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "failures": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/TestResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tests": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "passed",
+          "tests",
+          "failures",
+          "results"
+        ],
+        "type": "object"
+      },
       "SyncOrgMembersRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8396,6 +9071,103 @@
         ],
         "type": "object"
       },
+      "TestCase": {
+        "additionalProperties": false,
+        "properties": {
+          "assertions": {
+            "items": {
+              "$ref": "#/components/schemas/Assertion"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mocks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MockEndpoint"
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "payload": {},
+          "pipeline": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "pipeline",
+          "assertions"
+        ],
+        "type": "object"
+      },
+      "TestResult": {
+        "additionalProperties": false,
+        "properties": {
+          "assertions": {
+            "items": {
+              "$ref": "#/components/schemas/AssertionResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "passed",
+          "assertions",
+          "duration_ms"
+        ],
+        "type": "object"
+      },
+      "TestSuite": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/TestSuite.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tests": {
+            "items": {
+              "$ref": "#/components/schemas/TestCase"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tests"
+        ],
+        "type": "object"
+      },
       "TestWebhookRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8463,6 +9235,10 @@
             ],
             "format": "uri",
             "readOnly": true,
+            "type": "string"
+          },
+          "expected_completion_at": {
+            "format": "date-time",
             "type": "string"
           },
           "finished_at": {
@@ -31967,6 +32743,246 @@
         ]
       }
     },
+    "/v1/pipeline-simulations/shared": {
+      "post": {
+        "description": "Returns the steps and the order of a shared simulation, without injected errors, costs or job ids. A caller of another project gets 404. The token goes in the body, so that no log of paths holds it.",
+        "operationId": "get-shared-pipeline-simulation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetSharedPipelineSimulationInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedPipelineSimulation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get a shared pipeline simulation",
+        "tags": [
+          "Pipelines"
+        ]
+      }
+    },
+    "/v1/pipeline-test-suites/run": {
+      "post": {
+        "description": "Plays each test in memory, with the mocks as the answers of its steps, and checks how the run ends. Nothing is stored or called. At most 100 tests and 10 seconds. The answer is 200 when tests fail too: read passed.",
+        "operationId": "run-pipeline-test-suite",
+        "parameters": [
+          {
+            "description": "Runs only the tests whose name contains this text",
+            "explode": false,
+            "in": "query",
+            "name": "filter",
+            "schema": {
+              "description": "Runs only the tests whose name contains this text",
+              "type": "string"
+            }
+          },
+          {
+            "description": "junit answers with JUnit XML in place of JSON",
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "description": "junit answers with JUnit XML in place of JSON",
+              "enum": [
+                "json",
+                "junit"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestSuite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuiteResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run pipeline tests",
+        "tags": [
+          "Pipelines"
+        ]
+      }
+    },
     "/v1/pipelines": {
       "get": {
         "description": "Returns a paginated list of pipelines in the current project.",
@@ -33347,7 +34363,7 @@
     },
     "/v1/pipelines/{pipelineID}/simulate": {
       "post": {
-        "description": "Simulates a pipeline run with mock data to preview step outcomes.",
+        "description": "Plays a run of the pipeline in memory, with the rules of the engine: limits, conditions, failure policies and the undo. Nothing is stored or called. The mode failure_injection makes the named steps fail.",
         "operationId": "simulate-pipeline",
         "parameters": [
           {
@@ -33359,13 +34375,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulatePipelineRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {},
-                  "type": "object"
+                  "$ref": "#/components/schemas/PipelineSimulationBody"
                 }
               }
             },
@@ -33421,6 +34446,16 @@
             },
             "description": "Unprocessable Entity"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -33438,6 +34473,459 @@
           }
         ],
         "summary": "Simulate a pipeline execution",
+        "tags": [
+          "Pipelines"
+        ]
+      }
+    },
+    "/v1/pipelines/{pipelineID}/simulations": {
+      "post": {
+        "description": "Simulates the pipeline and keeps the result for 30 days. The payload is not kept.",
+        "operationId": "save-pipeline-simulation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulatePipelineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineSimulation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Save a pipeline simulation",
+        "tags": [
+          "Pipelines"
+        ]
+      }
+    },
+    "/v1/pipelines/{pipelineID}/simulations/{simulationID}": {
+      "get": {
+        "description": "Returns a simulation saved in the last 30 days.",
+        "operationId": "get-pipeline-simulation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "simulationID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineSimulation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get a saved pipeline simulation",
+        "tags": [
+          "Pipelines"
+        ]
+      }
+    },
+    "/v1/pipelines/{pipelineID}/simulations/{simulationID}/share": {
+      "delete": {
+        "description": "Ends the share at once. The saved simulation stays.",
+        "operationId": "revoke-pipeline-simulation-share",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "simulationID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Stop sharing a pipeline simulation",
+        "tags": [
+          "Pipelines"
+        ]
+      },
+      "post": {
+        "description": "Returns a token that shows the simulation to signed-in callers of the project who may read pipelines. The token is shown once and replaces the one before it.",
+        "operationId": "share-pipeline-simulation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipelineID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "simulationID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharePipelineSimulationInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePipelineSimulationOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Share a pipeline simulation",
         "tags": [
           "Pipelines"
         ]

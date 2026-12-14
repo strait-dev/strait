@@ -657,7 +657,11 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeletePipeline))
 				r.With(s.requirePermission(domain.ScopePipelinesRead)).Post("/dry-run", TypedHandler(s, http.StatusOK, s.handleDryRunPipeline))
 				r.With(s.requireProjectContext, s.requirePermission(domain.ScopePipelinesRead)).Post("/plan", TypedHandler(s, http.StatusOK, s.handlePipelinePlan))
-				r.With(s.requirePermission(domain.ScopePipelinesRead)).Post("/simulate", TypedHandler(s, http.StatusOK, s.handleSimulatePipeline))
+				r.With(s.requirePermission(domain.ScopePipelinesRead), rateLimit(simulateRateLimit, time.Minute)).Post("/simulate", TypedHandler(s, http.StatusOK, s.handleSimulatePipeline))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite), s.idempotencyMiddleware, rateLimit(simulateRateLimit, time.Minute)).Post("/simulations", TypedHandler(s, http.StatusCreated, s.handleSavePipelineSimulation))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/simulations/{simulationID}", TypedHandler(s, http.StatusOK, s.handleGetPipelineSimulation))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite), rateLimit(simulateRateLimit, time.Minute)).Post("/simulations/{simulationID}/share", TypedHandler(s, http.StatusCreated, s.handleSharePipelineSimulation))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Delete("/simulations/{simulationID}/share", TypedHandler(s, http.StatusNoContent, s.handleRevokePipelineSimulationShare))
 				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/graph", TypedHandler(s, http.StatusOK, s.handlePipelineGraph))
 				r.With(s.requirePermission(domain.ScopePipelinesTrigger), s.idempotencyMiddleware).Post("/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerPipeline))
 				r.With(s.requirePermission(domain.ScopePipelinesWrite), s.idempotencyMiddleware).Post("/clone", TypedHandler(s, http.StatusCreated, s.handleClonePipeline))
@@ -673,6 +677,9 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/canary/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackCanaryDeployment))
 			})
 		})
+
+		r.With(s.requireProjectContext, s.requirePermission(domain.ScopePipelinesRead), rateLimit(simulateRateLimit, time.Minute)).Post("/pipeline-simulations/shared", TypedHandler(s, http.StatusOK, s.handleGetSharedPipelineSimulation))
+		r.With(s.requireProjectContext, s.requirePermission(domain.ScopePipelinesRead), rateLimit(suiteRateLimit, time.Minute)).Post("/pipeline-test-suites/run", TypedHandler(s, http.StatusOK, s.handleRunPipelineTestSuite))
 
 		r.With(s.requirePermission(domain.ScopePipelinesWrite), s.idempotencyMiddleware).Post("/canary-deployments", TypedHandler(s, http.StatusCreated, s.handleCreateCanaryDeployment))
 

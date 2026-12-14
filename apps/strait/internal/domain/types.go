@@ -1636,12 +1636,14 @@ type TimelineStep struct {
 
 // TimelineResponse is the response for the pipeline run timeline endpoint.
 type TimelineResponse struct {
-	PipelineRunID string         `json:"pipeline_run_id"`
-	Status        string         `json:"status"`
-	StartedAt     *time.Time     `json:"started_at,omitempty"`
-	FinishedAt    *time.Time     `json:"finished_at,omitempty"`
-	TotalMs       int64          `json:"total_ms"`
-	Steps         []TimelineStep `json:"steps"`
+	PipelineRunID string     `json:"pipeline_run_id"`
+	Status        string     `json:"status"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	TotalMs       int64      `json:"total_ms"`
+	// ExpectedCompletionAt is when a running run should end, when that is known.
+	ExpectedCompletionAt *time.Time     `json:"expected_completion_at,omitempty"`
+	Steps                []TimelineStep `json:"steps"`
 }
 
 // EventTrigger represents a durable wait for an external event signal.

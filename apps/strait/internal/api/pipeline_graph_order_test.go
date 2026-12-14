@@ -63,17 +63,17 @@ func TestPipelineGraphRoutes_PIPE212(t *testing.T) {
 	dot := answer(http.MethodGet, "/v1/pipelines/wf-1/graph?format=dot", "")
 	assert.Equal(t, "digraph pipeline {\n  \"a\" -> \"d\";\n  \"a\" -> \"d\";\n  \"b\";\n  \"c\" -> \"b\";\n  \"d\";\n}\n", dot["dot"])
 
-	steps = []domain.PipelineStep{{StepRef: "z", DependsOn: []string{"y"}}, {StepRef: "y", DependsOn: []string{"z"}}}
-	simulated = answer(http.MethodPost, "/v1/pipelines/wf-1/simulate", `{}`)
-	assert.Equal(t, []any{"z", "y"}, simulated["predicted_order"], "a definition with a cycle keeps its own order")
-
-	steps = []domain.PipelineStep{{StepRef: "z", DependsOn: []string{"gone"}}, {StepRef: "a"}}
-	simulated = answer(http.MethodPost, "/v1/pipelines/wf-1/simulate", `{}`)
-	assert.Equal(t, []any{"z", "a"}, simulated["predicted_order"], "so does one with an unknown dependency")
-
-	steps = nil
-	simulated = answer(http.MethodPost, "/v1/pipelines/wf-1/simulate", `{}`)
-	assert.Equal(t, []any{}, simulated["predicted_order"])
+	// A definition the engine could not run cannot be simulated.
+	for name, broken := range map[string][]domain.PipelineStep{
+		"a cycle":               {{StepRef: "z", DependsOn: []string{"y"}}, {StepRef: "y", DependsOn: []string{"z"}}},
+		"an unknown dependency": {{StepRef: "z", DependsOn: []string{"gone"}}, {StepRef: "a"}},
+		"no steps":              nil,
+	} {
+		steps = broken
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipelines/wf-1/simulate", `{}`))
+		assert.Equal(t, http.StatusBadRequest, w.Code, name)
+	}
 
 	cycle := `{"steps":[{"step_ref":"x","job_id":"j","depends_on":["y"]},{"step_ref":"y","job_id":"j","depends_on":["x"]}]}`
 	w := httptest.NewRecorder()

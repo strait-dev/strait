@@ -631,7 +631,7 @@ func TestMutationCoverage_DebugViewNonAlignedFallback(t *testing.T) {
 		},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, map[string]int64{"sr-join": 99})
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, map[string]int64{"sr-join": 99})
 	require.NoError(t, err)
 	assert.EqualValues(t, 10_000, view.TotalDuration)
 	assert.EqualValues(t, 99, view.TotalCost)
@@ -663,7 +663,7 @@ func TestMutationCoverage_DebugViewAlignedNonLinearDataFlow(t *testing.T) {
 		{ID: "sr-join", StepRef: "join", Status: domain.StepPending},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, view.DataFlow, 1)
 	assert.Equal(t, DataFlowEdge{

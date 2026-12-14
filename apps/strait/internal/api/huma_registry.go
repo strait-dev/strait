@@ -1339,9 +1339,45 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "simulate-pipeline", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/simulate",
-		Summary: "Simulate a pipeline execution", Description: "Simulates a pipeline run with mock data to preview step outcomes.",
-		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Summary: "Simulate a pipeline execution", Description: "Plays a run of the pipeline in memory, with the rules of the engine: limits, conditions, failure policies and the undo. Nothing is stored or called. The mode failure_injection makes the named steps fail.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleSimulatePipeline)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "save-pipeline-simulation", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/simulations",
+		Summary: "Save a pipeline simulation", Description: "Simulates the pipeline and keeps the result for 30 days. The payload is not kept.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
+	}, s.handleSavePipelineSimulation)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-simulation", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/simulations/{simulationID}",
+		Summary: "Get a saved pipeline simulation", Description: "Returns a simulation saved in the last 30 days.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
+	}, s.handleGetPipelineSimulation)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "share-pipeline-simulation", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/simulations/{simulationID}/share",
+		Summary: "Share a pipeline simulation", Description: "Returns a token that shows the simulation to signed-in callers of the project who may read pipelines. The token is shown once and replaces the one before it.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
+	}, s.handleSharePipelineSimulation)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "revoke-pipeline-simulation-share", Method: http.MethodDelete, Path: "/v1/pipelines/{pipelineID}/simulations/{simulationID}/share",
+		Summary: "Stop sharing a pipeline simulation", Description: "Ends the share at once. The saved simulation stays.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
+	}, s.handleRevokePipelineSimulationShare)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-shared-pipeline-simulation", Method: http.MethodPost, Path: "/v1/pipeline-simulations/shared",
+		Summary: "Get a shared pipeline simulation", Description: "Returns the steps and the order of a shared simulation, without injected errors, costs or job ids. A caller of another project gets 404. The token goes in the body, so that no log of paths holds it.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
+	}, s.handleGetSharedPipelineSimulation)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "run-pipeline-test-suite", Method: http.MethodPost, Path: "/v1/pipeline-test-suites/run",
+		Summary: "Run pipeline tests", Description: "Plays each test in memory, with the mocks as the answers of its steps, and checks how the run ends. Nothing is stored or called. At most 100 tests and 10 seconds. The answer is 200 when tests fail too: read passed.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 413, 429, 500},
+	}, s.handleRunPipelineTestSuite)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-pipeline-graph", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/graph",

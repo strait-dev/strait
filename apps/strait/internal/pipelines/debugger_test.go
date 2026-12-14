@@ -43,7 +43,7 @@ func TestDebugView_AllStepsIncluded_PIPE173(t *testing.T) {
 		},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, view.Steps,
 		2)
@@ -60,7 +60,7 @@ func TestDebugView_FailedStepHasError(t *testing.T) {
 		{ID: "sr-a", StepRef: "a", Status: domain.StepFailed, Error: "connection refused"},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "connection refused",
 
@@ -82,7 +82,7 @@ func TestDebugView_CostPerStep(t *testing.T) {
 	}
 	costs := map[string]int64{"sr-a": 1000, "sr-b": 2500}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, costs)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, costs)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1000, view.
 		Steps[0].Cost)
@@ -103,7 +103,7 @@ func TestDebugView_DataFlowEdges(t *testing.T) {
 		{ID: "sr-b", StepRef: "b", Status: domain.StepCompleted},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, view.DataFlow,
 		1,
@@ -129,7 +129,7 @@ func TestDebugView_PendingStepsIncluded(t *testing.T) {
 		{ID: "sr-b", StepRef: "b", Status: domain.StepPending},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, view.Steps,
 		2)
@@ -150,7 +150,7 @@ func TestDebugView_StepTimingAccuracy(t *testing.T) {
 		},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	assert.EqualValues(t, 5000, view.
 		Steps[0].Duration,
@@ -159,7 +159,7 @@ func TestDebugView_StepTimingAccuracy(t *testing.T) {
 
 func TestDebugView_NilRun_PIPE174(t *testing.T) {
 	t.Parallel()
-	_, err := BuildDebugView(nil, nil, nil, nil)
+	_, err := BuildDebugView(nil, nil, nil, nil, nil)
 	assert.Error(t, err)
 }
 
@@ -275,7 +275,7 @@ func TestDebugView_1000StepPipeline(t *testing.T) {
 		stepRuns[i] = domain.PipelineStepRun{ID: "sr-" + ref, StepRef: ref, Status: domain.StepCompleted}
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	assert.Len(t, view.Steps,
 		1000)
@@ -286,7 +286,7 @@ func TestDebugView_CrossProjectAccess(t *testing.T) {
 	// The debug view itself doesn't enforce tenancy -- that's the API layer's job.
 	// But it should correctly pass through project context.
 	wfRun := &domain.PipelineRun{ProjectID: "proj-1", ID: "wfr-1", PipelineID: "wf-1", Status: domain.WfStatusCompleted}
-	view, err := BuildDebugView(wfRun, nil, nil, nil)
+	view, err := BuildDebugView(wfRun, nil, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "wf-1",
 		view.PipelineID,
@@ -311,7 +311,7 @@ func TestDebugView_RunInProgress(t *testing.T) {
 		{ID: "sr-b", StepRef: "b", Status: domain.StepRunning},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "running",
 		view.
@@ -332,7 +332,7 @@ func TestDebugView_LargeOutputPayload(t *testing.T) {
 		{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted, Output: largeOutput},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+	view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t,
 		len(view.
@@ -355,9 +355,16 @@ func TestBuildDebugView_AlignedStepsPreserveMetadataAndDataFlow(t *testing.T) {
 		{ID: "sr-load", StepRef: "load", Status: domain.StepCompleted},
 	}
 
-	view, err := BuildDebugView(wfRun, steps, stepRuns, map[string]int64{"sr-load": 42})
+	view, err := BuildDebugView(wfRun, steps, stepRuns, []domain.PipelineStepDecision{
+		{StepRunID: "sr-load", DecisionType: "start", Decision: "started"},
+		{StepRunID: "sr-load", DecisionType: "limit", Decision: "held"},
+		{StepRunID: "sr-in-another-environment", DecisionType: "start", Decision: "started"},
+	}, map[string]int64{"sr-load": 42})
 	require.NoError(t, err)
 	require.Len(t, view.Steps, 2)
+	assert.Empty(t, view.Steps[0].Decisions)
+	assert.Equal(t, []DebugDecision{{Type: "limit", Decision: "held"}, {Type: "start", Decision: "started"}}, view.Steps[1].Decisions,
+		"PIPE-176 decisions are told oldest first, and only of steps the caller sees")
 	assert.Equal(t, "pipeline", view.Steps[1].StepType)
 	assert.Equal(t, []string{"extract"}, view.Steps[1].DependsOn)
 	assert.EqualValues(t, 42, view.Steps[1].Cost)
@@ -390,7 +397,7 @@ func BenchmarkBuildDebugView_DataFlowChain1000(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		view, err := BuildDebugView(wfRun, steps, stepRuns, nil)
+		view, err := BuildDebugView(wfRun, steps, stepRuns, nil, nil)
 		if err != nil {
 			b.Fatal(err)
 		}

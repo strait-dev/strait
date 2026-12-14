@@ -3,6 +3,7 @@ package pipelines
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"strait/internal/domain"
@@ -21,6 +22,8 @@ type DebugView struct {
 	DataFlow      []DataFlowEdge  `json:"data_flow"`
 	Error         string          `json:"error,omitempty"`
 	Payload       json.RawMessage `json:"payload,omitempty"`
+	// ExpectedCompletionAt is when a running run should end, when that is known.
+	ExpectedCompletionAt *time.Time `json:"expected_completion_at,omitempty"`
 }
 
 // DebugStep represents a single step in the debug timeline.
@@ -39,6 +42,17 @@ type DebugStep struct {
 	Cost       int64           `json:"cost_microusd,omitempty"`
 	Attempt    int             `json:"attempt"`
 	DependsOn  []string        `json:"depends_on,omitempty"`
+	// Decisions say why the engine started, held back or skipped the step, oldest first.
+	Decisions []DebugDecision `json:"decisions,omitempty"`
+}
+
+// DebugDecision is one decision of the engine about a step.
+type DebugDecision struct {
+	Type        string          `json:"type"`
+	Decision    string          `json:"decision"`
+	Explanation string          `json:"explanation,omitempty"`
+	Details     json.RawMessage `json:"details,omitempty"`
+	At          time.Time       `json:"at"`
 }
 
 // DataFlowEdge represents data flowing between steps.
@@ -72,11 +86,14 @@ type StepComparison struct {
 	OnlyInB    bool        `json:"only_in_b,omitempty"`
 }
 
-// BuildDebugView assembles a debug view from pipeline run data and step runs.
+// BuildDebugView assembles a debug view from pipeline run data and step runs. The
+// decisions come newest first, as the store lists them, and one about a step run that is
+// not among stepRuns is left out: the caller may not see it.
 func BuildDebugView(
 	wfRun *domain.PipelineRun,
 	steps []domain.PipelineStep,
 	stepRuns []domain.PipelineStepRun,
+	decisions []domain.PipelineStepDecision,
 	stepCosts map[string]int64,
 ) (*DebugView, error) {
 	if wfRun == nil {
@@ -90,11 +107,18 @@ func BuildDebugView(
 		dataFlowCap += len(steps[i].DependsOn)
 	}
 
+	decided := make(map[string][]DebugDecision)
+	for i := range slices.Backward(decisions) {
+		d := &decisions[i]
+		decided[d.StepRunID] = append(decided[d.StepRunID], DebugDecision{
+			Type: d.DecisionType, Decision: d.Decision, Explanation: d.Explanation, Details: d.Details, At: d.CreatedAt,
+		})
+	}
 	view := newDebugView(wfRun, len(stepRuns), dataFlowCap)
 	for i := range stepRuns {
 		sr := &stepRuns[i]
 		ds := newDebugStep(sr, stepMap[sr.StepRef])
-		ds.Cost = stepCosts[sr.ID]
+		ds.Cost, ds.Decisions = stepCosts[sr.ID], decided[sr.ID]
 		view.TotalCost += ds.Cost
 		view.Steps = append(view.Steps, ds)
 	}

@@ -3744,6 +3744,46 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/v1/pipeline-simulations/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a shared pipeline simulation
+         * @description Returns the steps and the order of a shared simulation, without injected errors, costs or job ids. A caller of another project gets 404. The token goes in the body, so that no log of paths holds it.
+         */
+        post: operations["get-shared-pipeline-simulation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pipeline-test-suites/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run pipeline tests
+         * @description Plays each test in memory, with the mocks as the answers of its steps, and checks how the run ends. Nothing is stored or called. At most 100 tests and 10 seconds. The answer is 200 when tests fail too: read passed.
+         */
+        post: operations["run-pipeline-test-suite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pipelines": {
         parameters: {
             query?: never;
@@ -3971,10 +4011,74 @@ export type paths = {
         put?: never;
         /**
          * Simulate a pipeline execution
-         * @description Simulates a pipeline run with mock data to preview step outcomes.
+         * @description Plays a run of the pipeline in memory, with the rules of the engine: limits, conditions, failure policies and the undo. Nothing is stored or called. The mode failure_injection makes the named steps fail.
          */
         post: operations["simulate-pipeline"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pipelines/{pipelineID}/simulations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save a pipeline simulation
+         * @description Simulates the pipeline and keeps the result for 30 days. The payload is not kept.
+         */
+        post: operations["save-pipeline-simulation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pipelines/{pipelineID}/simulations/{simulationID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a saved pipeline simulation
+         * @description Returns a simulation saved in the last 30 days.
+         */
+        get: operations["get-pipeline-simulation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/pipelines/{pipelineID}/simulations/{simulationID}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Share a pipeline simulation
+         * @description Returns a token that shows the simulation to signed-in callers of the project who may read pipelines. The token is shown once and replaces the one before it.
+         */
+        post: operations["share-pipeline-simulation"];
+        /**
+         * Stop sharing a pipeline simulation
+         * @description Ends the share at once. The saved simulation stays.
+         */
+        delete: operations["revoke-pipeline-simulation-share"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5832,6 +5936,19 @@ export type components = {
             readonly $schema?: string;
             approver?: string;
         };
+        Assertion: {
+            duration_under?: string;
+            output_contains?: string;
+            pipeline_status?: string;
+            status?: string;
+            step?: string;
+        };
+        AssertionResult: {
+            actual?: string;
+            description: string;
+            expected?: string;
+            passed: boolean;
+        };
         AssignMemberRequest: {
             /**
              * Format: uri
@@ -6690,6 +6807,17 @@ export type components = {
             signing_secret: string;
             subscription: components["schemas"]["WebhookSubscription"];
         };
+        DAGEdge: {
+            from: string;
+            to: string;
+        };
+        DAGNode: {
+            id: string;
+            /** Format: int64 */
+            parallel_group: number;
+            step_ref: string;
+            step_type: string;
+        };
         DataFlowEdge: {
             /** Format: int64 */
             data_size_bytes?: number;
@@ -6722,11 +6850,20 @@ export type components = {
             resource_snapshots: components["schemas"]["RunResourceSnapshot"][] | null;
             run: components["schemas"]["JobRun"];
         };
+        DebugDecision: {
+            /** Format: date-time */
+            at: string;
+            decision: string;
+            details?: unknown;
+            explanation?: string;
+            type: string;
+        };
         DebugStep: {
             /** Format: int64 */
             attempt: number;
             /** Format: int64 */
             cost_microusd?: number;
+            decisions?: components["schemas"]["DebugDecision"][] | null;
             depends_on?: string[] | null;
             /** Format: int64 */
             duration_ms: number;
@@ -6752,6 +6889,8 @@ export type components = {
             readonly $schema?: string;
             data_flow: components["schemas"]["DataFlowEdge"][] | null;
             error?: string;
+            /** Format: date-time */
+            expected_completion_at?: string;
             /** Format: date-time */
             finished_at?: string;
             payload?: unknown;
@@ -7073,6 +7212,15 @@ export type components = {
             days: number;
             inherited_from_default: boolean;
             project_id: string;
+        };
+        GetSharedPipelineSimulationInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/GetSharedPipelineSimulationInputBody.json
+             */
+            readonly $schema?: string;
+            token: string;
         };
         HealthCheckOutputBody: {
             /**
@@ -7524,6 +7672,16 @@ export type components = {
             /** Format: date-time */
             updated_at: string;
         };
+        MockEndpoint: {
+            headers?: {
+                [key: string]: string;
+            };
+            /** Format: int64 */
+            latency_ms?: number;
+            response?: unknown;
+            /** Format: int64 */
+            status_code?: number;
+        };
         NotificationChannel: {
             /**
              * Format: uri
@@ -7789,6 +7947,58 @@ export type components = {
             /** @enum {string} */
             undo_state?: "running" | "done" | "failed";
             waits_for_undo_of?: string;
+        };
+        PipelineSimulation: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/PipelineSimulation.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            created_by: string;
+            /** Format: date-time */
+            expires_at: string;
+            failure_injection?: {
+                [key: string]: string;
+            };
+            id: string;
+            mode: string;
+            pipeline_id: string;
+            /** Format: int64 */
+            pipeline_version: number;
+            project_id: string;
+            result: unknown;
+            /** Format: date-time */
+            share_expires_at?: string;
+        };
+        PipelineSimulationBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/PipelineSimulationBody.json
+             */
+            readonly $schema?: string;
+            condition_results?: {
+                [key: string]: boolean;
+            };
+            dag: components["schemas"]["SimulationDAG"];
+            /** Format: int64 */
+            estimated_cost_microusd: number;
+            /** Format: int64 */
+            estimated_duration_secs: number;
+            execution_plan: components["schemas"]["SimulatedStep"][] | null;
+            failure_paths?: components["schemas"]["SimulatedStep"][] | null;
+            mode: string;
+            pipeline_id: string;
+            predicted_order: string[] | null;
+            status: string;
+            /** Format: int64 */
+            step_count: number;
+            undo_order?: string[] | null;
+            /** Format: int64 */
+            version: number;
         };
         PipelineStep: {
             approval_approvers?: string[] | null;
@@ -8643,6 +8853,117 @@ export type components = {
             job: components["schemas"]["Job"];
             signing_secret?: string;
         };
+        SharePipelineSimulationInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SharePipelineSimulationInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description How long the share works, 7 days when empty. It never outlives the simulation
+             */
+            expires_in_secs?: number;
+        };
+        SharePipelineSimulationOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SharePipelineSimulationOutputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Shown once. It works for signed-in callers of the project that may read pipelines */
+            token: string;
+        };
+        SharedPipelineSimulation: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SharedPipelineSimulation.json
+             */
+            readonly $schema?: string;
+            condition_results?: {
+                [key: string]: boolean;
+            };
+            /** Format: date-time */
+            created_at: string;
+            dag: components["schemas"]["SimulationDAG"];
+            /** Format: int64 */
+            estimated_duration_secs: number;
+            execution_plan: components["schemas"]["SharedStep"][] | null;
+            /**
+             * Format: date-time
+             * @description When the share ends
+             */
+            expires_at: string;
+            mode: string;
+            pipeline_id: string;
+            /** Format: int64 */
+            pipeline_version: number;
+            status: string;
+            undo_order?: string[] | null;
+        };
+        SharedStep: {
+            depends_on?: string[] | null;
+            /** Format: int64 */
+            ends_at_ms: number;
+            /** Format: int64 */
+            order: number;
+            /** Format: int64 */
+            parallel_group: number;
+            /** Format: int64 */
+            starts_at_ms: number;
+            status: string;
+            step_ref: string;
+            step_type: string;
+        };
+        SimulatePipelineRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SimulatePipelineRequest.json
+             */
+            readonly $schema?: string;
+            /** @description The steps that fail, each with its error. Only with the mode failure_injection */
+            failure_injection?: {
+                [key: string]: string;
+            };
+            /**
+             * @description dry_run when empty. sandbox is an alias of dry_run
+             * @enum {string}
+             */
+            mode?: "dry_run" | "sandbox" | "failure_injection";
+            payload?: unknown;
+        };
+        SimulatedStep: {
+            compensation_job_id?: string;
+            condition_met?: boolean;
+            depends_on?: string[] | null;
+            /** Format: int64 */
+            ends_at_ms: number;
+            error?: string;
+            /** Format: int64 */
+            estimated_cost_microusd?: number;
+            /** Format: int64 */
+            estimated_duration_secs: number;
+            /** Format: int64 */
+            order: number;
+            /** Format: int64 */
+            parallel_group: number;
+            /** Format: int64 */
+            starts_at_ms: number;
+            status: string;
+            step_ref: string;
+            step_type: string;
+            would_compensate?: boolean;
+        };
+        SimulationDAG: {
+            edges: components["schemas"]["DAGEdge"][] | null;
+            nodes: components["schemas"]["DAGNode"][] | null;
+        };
         SkipStepRequest: {
             /**
              * Format: uri
@@ -8682,6 +9003,21 @@ export type components = {
             target_id: string;
             target_type: string;
         };
+        SuiteResult: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SuiteResult.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            failures: number;
+            name: string;
+            passed: boolean;
+            results: components["schemas"]["TestResult"][] | null;
+            /** Format: int64 */
+            tests: number;
+        };
         SyncOrgMembersRequest: {
             /**
              * Format: uri
@@ -8707,6 +9043,33 @@ export type components = {
             tag_key: string;
             tag_value?: string;
             user_id: string;
+        };
+        TestCase: {
+            assertions: components["schemas"]["Assertion"][] | null;
+            mocks?: {
+                [key: string]: components["schemas"]["MockEndpoint"];
+            };
+            name: string;
+            payload?: unknown;
+            pipeline: string;
+        };
+        TestResult: {
+            assertions: components["schemas"]["AssertionResult"][] | null;
+            /** Format: int64 */
+            duration_ms: number;
+            error?: string;
+            name: string;
+            passed: boolean;
+        };
+        TestSuite: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/TestSuite.json
+             */
+            readonly $schema?: string;
+            name?: string;
+            tests: components["schemas"]["TestCase"][] | null;
         };
         TestWebhookRequest: {
             /**
@@ -8737,6 +9100,8 @@ export type components = {
              * @example http://localhost:8080/schemas/TimelineResponse.json
              */
             readonly $schema?: string;
+            /** Format: date-time */
+            expected_completion_at?: string;
             /** Format: date-time */
             finished_at?: string;
             pipeline_run_id: string;
@@ -25759,6 +26124,185 @@ export interface operations {
             };
         };
     };
+    "get-shared-pipeline-simulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GetSharedPipelineSimulationInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedPipelineSimulation"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "run-pipeline-test-suite": {
+        parameters: {
+            query?: {
+                /** @description Runs only the tests whose name contains this text */
+                filter?: string;
+                /** @description junit answers with JUnit XML in place of JSON */
+                format?: "json" | "junit";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestSuite"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuiteResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     "list-pipelines": {
         parameters: {
             query?: {
@@ -26808,7 +27352,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulatePipelineRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -26816,9 +27364,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["PipelineSimulationBody"];
                 };
             };
             /** @description Bad Request */
@@ -26850,6 +27396,355 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "save-pipeline-simulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulatePipelineRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineSimulation"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "get-pipeline-simulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+                simulationID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineSimulation"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "share-pipeline-simulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+                simulationID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharePipelineSimulationInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharePipelineSimulationOutputBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "revoke-pipeline-simulation-share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipelineID: string;
+                simulationID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

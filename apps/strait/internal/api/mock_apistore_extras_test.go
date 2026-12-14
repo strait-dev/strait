@@ -729,3 +729,41 @@ func (mock *APIStoreMock) ListUndoSteps(context.Context, store.ProjectScope, str
 func (mock *APIStoreMock) ListUndoStepWork(context.Context, store.ProjectScope, string) ([]store.UndoStepWork, error) {
 	return nil, nil
 }
+
+// The estimates and simulations of a mock store hold nothing. What they read and write is
+// proved on Postgres.
+func (mock *APIStoreMock) GetJobCostEstimateScoped(_ context.Context, _ store.ProjectScope, jobID string) (*domain.JobCostEstimate, error) {
+	return &domain.JobCostEstimate{JobID: jobID}, nil
+}
+
+func (mock *APIStoreMock) ListTypicalStepTimes(context.Context, store.TenantScope, string) (map[string]time.Duration, error) {
+	return map[string]time.Duration{}, nil
+}
+
+func (mock *APIStoreMock) ListStepProgressScoped(context.Context, store.ProjectScope, string) ([]domain.PipelineStepRun, error) {
+	return nil, nil
+}
+
+func (mock *APIStoreMock) ListRunCostsScoped(context.Context, store.ProjectScope, []string) (map[string]int64, error) {
+	return map[string]int64{}, nil
+}
+
+func (mock *APIStoreMock) CreatePipelineSimulation(context.Context, store.ProjectScope, *domain.PipelineSimulation) error {
+	return nil
+}
+
+func (mock *APIStoreMock) GetPipelineSimulationScoped(context.Context, store.ProjectScope, string, string) (*domain.PipelineSimulation, error) {
+	return nil, store.ErrPipelineSimulationNotFound
+}
+
+func (mock *APIStoreMock) GetSharedPipelineSimulation(context.Context, store.ProjectScope, string) (*domain.PipelineSimulation, error) {
+	return nil, store.ErrPipelineSimulationNotFound
+}
+
+func (mock *APIStoreMock) SharePipelineSimulation(context.Context, store.ProjectScope, string, string, string, time.Duration) (time.Time, error) {
+	return time.Time{}, store.ErrPipelineSimulationNotFound
+}
+
+func (mock *APIStoreMock) RevokePipelineSimulationShare(context.Context, store.ProjectScope, string, string) error {
+	return store.ErrPipelineSimulationNotFound
+}
