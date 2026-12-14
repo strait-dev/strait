@@ -124,7 +124,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		"pipelineVersion": "pipeline_versions", "deployment": "deployment_versions",
 		"source": "event_sources", "deadLetter": "pipeline_dead_letters", "auditDeadLetter": "audit_events_deadletter",
 		"auditEvent": "record_entries", "value": "big_values",
-		"approval": "approvals", "approvalRoute": "approval_routes",
+		"approval": "approvals", "approvalRoute": "approval_routes", "simulation": "pipeline_simulations",
 	} {
 		column := "id"
 		if table == "job_versions" || table == "pipeline_versions" {
@@ -191,7 +191,7 @@ func (s *tenancySweep) tenancyRoute(pattern, param string, ids map[string]string
 		"pipelineID": "pipeline", "deploymentID": "deployment", "sourceID": "source", "subID": "sub",
 		"depID": "dependency", "eventKey": "eventKey", "prefix": "eventKey", "deadLetterID": "deadLetter",
 		"pipelineRunID": "pipelineRun", "stepRef": "stepRef", "key": "stateKey", "valueID": "value",
-		"approvalID": "approval", "routeID": "approvalRoute",
+		"approvalID": "approval", "routeID": "approvalRoute", "simulationID": "simulation",
 	}
 	if name, ok := names[param]; ok {
 		return ids[name]

@@ -387,7 +387,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
 
     await page.goto("/app/webhooks/new", { waitUntil: "domcontentloaded" });
     await page.getByLabel("URL").fill(deniedUrl);
-    await page.getByText("Run completed").click();
+    await page.getByText("Run completed", { exact: true }).click();
     await page.getByRole("button", { name: "Create webhook" }).last().click();
     await expect(
       page.getByText(/Failed to create webhook/i).first()

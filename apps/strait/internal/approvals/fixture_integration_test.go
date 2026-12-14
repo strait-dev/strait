@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/access"
@@ -142,7 +141,8 @@ func (t testTx) Wake(ctx context.Context, outcomes []approvals.Outcome) error {
 			return err
 		}
 	}
-	for _, outcome := range outcomes {
+	for i := range outcomes {
+		outcome := &outcomes[i]
 		if outcome.Approval.RunID == t.runs.failWakeOf {
 			return errStuck
 		}
@@ -161,6 +161,15 @@ var testMembers = map[string]string{
 	"cy":     domain.ScopePipelinesWrite,
 	"root":   domain.ScopeAll,
 	"viewer": "runs:read",
+}
+
+// world is one project of its own.
+type world struct {
+	project string
+	scope   store.ProjectScope
+	q       *store.Queries
+	runs    testRuns
+	s       *approvals.Service
 }
 
 // join gives the person a role of their own with the permission.
@@ -192,15 +201,6 @@ func newQueries(pool *pgxpool.Pool) (*store.Queries, error) {
 	return q, nil
 }
 
-// world is one project of its own.
-type world struct {
-	project string
-	scope   store.ProjectScope
-	q       *store.Queries
-	runs    testRuns
-	s       *approvals.Service
-}
-
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	return newTracedWorld(t, nil)
@@ -222,15 +222,6 @@ func newTracedWorld(t *testing.T, tracer pgx.QueryTracer) *world {
 		w.join(t, person, permission)
 	}
 	return w
-}
-
-// onRuns makes the service work on runs.
-func (w *world) onRuns(t *testing.T, runs testRuns) {
-	t.Helper()
-	var err error
-	w.runs = runs
-	w.s, err = newService(w.q, runs)
-	require.NoError(t, err)
 }
 
 func newID() string { return uuid.Must(uuid.NewV7()).String() }
@@ -305,30 +296,14 @@ func appended(ctx context.Context, tx approvals.Tx, err error, entries ...*domai
 	return tx.Queries().AppendAuditEvents(ctx, entries...)
 }
 
-// inbox is what waits for the person's answer.
-func (w *world) inbox(t *testing.T, person string, limit int, before string) ([]approvals.Approval, error) {
-	t.Helper()
-	views, err := w.s.List(t.Context(), w.scope, w.user(person), approvals.Filter{Waiting: true, Limit: limit, Before: before})
-	var waiting []approvals.Approval
-	for i := range views {
-		assert.True(t, views[i].CanReject)
-		waiting = append(waiting, views[i].Approval)
-	}
-	return waiting, err
-}
-
 func approve(a *approvals.Approval) approvals.Answer {
 	return approvals.Answer{ApprovalID: a.ID, Verdict: approvals.VerdictApprove, ReasonCode: approvals.ReasonAsRequested}
-}
-
-func reject(a *approvals.Approval) approvals.Answer {
-	return approvals.Answer{ApprovalID: a.ID, Verdict: approvals.VerdictReject, ReasonCode: approvals.ReasonTooRisky}
 }
 
 // fire does what the timer driver does with the timers of the approvals: it takes
 // the ones that are due and applies them, in one transaction.
 func (w *world) fire(ctx context.Context, ids ...string) error {
-	var named []store.Timer
+	named := make([]store.Timer, 0, 2*len(ids))
 	for _, id := range ids {
 		named = append(named, store.Timer{Kind: store.TimerApprovalExpiry, SubjectID: id},
 			store.Timer{Kind: store.TimerApprovalEscalation, SubjectID: id})
@@ -339,22 +314,6 @@ func (w *world) fire(ctx context.Context, ids ...string) error {
 			return err
 		}
 		return w.s.FireTimers(ctx, tx, taken)
-	})
-}
-
-// endRun ends the run the way its owner does: the row first, then its approvals.
-func (w *world) endRun(ctx context.Context, runID string) error {
-	return w.runs.InTx(store.ProjectScopedContext(ctx, w.project), func(ctx context.Context, tx approvals.Tx) error {
-		open, err := tx.LockRuns(ctx, []approvals.Run{{ProjectID: w.project, RunID: runID}})
-		if err != nil || len(open) == 0 {
-			return err
-		}
-		owned, _ := store.TxFromContext(ctx)
-		if _, err := owned.Exec(ctx, `UPDATE approval_test_runs SET ended = true WHERE id = $1`, runID); err != nil {
-			return err
-		}
-		entries, err := w.s.CancelRuns(ctx, tx.Queries(), w.scope, []string{runID})
-		return appended(ctx, tx, err, entries...)
 	})
 }
 
@@ -372,13 +331,6 @@ func (w *world) channel(t *testing.T, environmentID string) string {
 	id := newID()
 	execSQL(t, `INSERT INTO notification_channels (id, project_id, environment_id, channel_type, name, config)
 		VALUES ($1::uuid, $2, NULLIF($3, '')::uuid, 'slack', $1::uuid::text, '\x00')`, id, w.project, environmentID)
-	return id
-}
-
-func (w *world) environment(t *testing.T) string {
-	t.Helper()
-	id := newID()
-	execSQL(t, `INSERT INTO environments (id, project_id, name, slug) VALUES ($1::uuid, $2, $1::uuid::text, $1::uuid::text)`, id, w.project)
 	return id
 }
 
@@ -418,12 +370,6 @@ func wakes(t *testing.T, a *approvals.Approval) int {
 func recorded(t *testing.T, a *approvals.Approval) []string {
 	t.Helper()
 	return list(t, `SELECT action FROM record_entries WHERE subject_id = $1 ORDER BY seq`, a.ID)
-}
-
-// announced are the topics of the approval's events, in order.
-func announced(t *testing.T, a *approvals.Approval) []string {
-	t.Helper()
-	return list(t, `SELECT topic FROM event_outbox WHERE aggregate_id = $1 ORDER BY id`, a.ID)
 }
 
 func noticed(t *testing.T, a *approvals.Approval) []string {

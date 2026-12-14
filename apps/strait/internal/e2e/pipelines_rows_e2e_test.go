@@ -59,6 +59,7 @@ func pipelineServer(t *testing.T, engine *pipelines.PipelineEngine, cb *pipeline
 		Queue:            testQueue,
 		PipelineEngine:   engine,
 		PipelineCallback: cb,
+		Approvals:        approvalsOf(t, cb),
 		TxPool:           testEnv.DB.Pool,
 	}))
 }

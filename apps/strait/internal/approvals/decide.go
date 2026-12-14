@@ -342,7 +342,7 @@ func storeAnswer(
 	if err != nil {
 		return nil, err
 	}
-	if !won {
+	if !won || approval == nil || decision == nil {
 		return nil, errAnswerLost
 	}
 	return &Decided{Approval: *approval, Decision: *decision}, nil

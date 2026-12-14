@@ -229,7 +229,7 @@ func (s *simulation) fail(end simulatedEnd) bool {
 	case domain.Continue:
 	case domain.SkipDependents:
 		for _, ref := range descendants(s.wc.dependents, end.ref) {
-			if sr := s.byRef[ref]; !sr.Status.IsTerminal() && sr.Status != domain.StepRunning {
+			if sr := s.byRef[ref]; sr != nil && !sr.Status.IsTerminal() && sr.Status != domain.StepRunning {
 				s.settle(sr, domain.StepSkipped)
 			}
 		}
@@ -247,10 +247,13 @@ func (s *simulation) fail(end simulatedEnd) bool {
 
 // finish ends a step and counts it toward its dependents.
 func (s *simulation) finish(ref string, status domain.StepRunStatus) {
-	s.settle(s.byRef[ref], status)
+	if sr := s.byRef[ref]; sr != nil {
+		s.settle(sr, status)
+	}
 	for _, dependent := range s.wc.countedBy(ref, status) {
-		sr := s.byRef[dependent]
-		sr.DepsCompleted = min(sr.DepsRequired, sr.DepsCompleted+1)
+		if sr := s.byRef[dependent]; sr != nil {
+			sr.DepsCompleted = min(sr.DepsRequired, sr.DepsCompleted+1)
+		}
 	}
 }
 

@@ -33,7 +33,7 @@ func declareError(tr *workerv1.TaskResult) {
 		Type: sent.GetType(), Message: sent.GetMessage(), Retry: sent.Retry,
 		RetryAfterMs: sent.GetRetryAfterMs(), Data: sent.GetDataJson(),
 	})
-	if err != nil {
+	if err != nil || declared == nil {
 		slog.Warn("grpc task result: unreadable declared error", "run_id", tr.GetRunId(), fieldError, err)
 		return
 	}

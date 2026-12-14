@@ -225,7 +225,7 @@ func TestE2E_PipelineRetryFromFailed(t *testing.T) {
 				domain.
 					WfStatusFailed,
 				map[string]any{
-					"finished_at": time.Now().UTC(), "error": "failed for retry test",
+					"finished_at": time.Now().UTC(), "error": "failed for retry test", "failure_reason": domain.FailureReasonJobError,
 				}))
 
 		retryResp := wfDoReq(t, srv, http.MethodPost, "/v1/pipeline-runs/"+originalRunID+"/retry", "")

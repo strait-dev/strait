@@ -376,6 +376,9 @@ func (e *PipelineEngine) startSubPipelineStep(
 	if err != nil {
 		return fmt.Errorf("trigger sub-pipeline for step %s: %w", step.StepRef, err)
 	}
+	if childRun == nil {
+		return fmt.Errorf("trigger sub-pipeline for step %s: no run started", step.StepRef)
+	}
 
 	e.logger.Info("sub-pipeline triggered",
 		"parent_pipeline_run_id", wfRun.ID,

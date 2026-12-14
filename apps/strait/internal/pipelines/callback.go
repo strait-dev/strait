@@ -305,7 +305,7 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 	if err != nil {
 		return fmt.Errorf("lock pipeline step of job run: %w", err)
 	}
-	if stepRun == nil {
+	if wfRun == nil || stepRun == nil {
 		return nil
 	}
 	if stepRun.Status.IsTerminal() {
@@ -361,7 +361,7 @@ func (s *StepCallback) finishEventStep(ctx context.Context, trigger *domain.Even
 	if err != nil {
 		return fmt.Errorf("get step run for event trigger: %w", err)
 	}
-	if stepRun == nil {
+	if wfRun == nil || stepRun == nil {
 		return nil
 	}
 

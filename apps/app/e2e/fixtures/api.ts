@@ -885,8 +885,19 @@ export class ApiHelper {
     );
   }
 
-  deletePipeline(id: string) {
-    return this.request("DELETE", `/v1/pipelines/${id}`);
+  /** Deletes a pipeline. An event that was just sent ends its run a moment later, so a conflict is tried again. */
+  async deletePipeline(id: string) {
+    const deadline = Date.now() + 10_000;
+    let response = await this.requestRaw("DELETE", `/v1/pipelines/${id}`);
+    while (response.status === 409 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      response = await this.requestRaw("DELETE", `/v1/pipelines/${id}`);
+    }
+    if (!response.ok) {
+      throw new Error(
+        `API DELETE /v1/pipelines/${id} failed (${response.status}): ${response.text}`
+      );
+    }
   }
 
   triggerPipeline(id: string, payload?: unknown) {

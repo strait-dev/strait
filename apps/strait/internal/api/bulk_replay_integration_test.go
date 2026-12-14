@@ -105,7 +105,7 @@ func TestBulkReplayKeepsTheItemsThatReplay(t *testing.T) {
 		return `{"step_ref":"work","step_type":"job","job_id":"` + jobID + `"}`
 	}
 
-	t.Run("REST-245 a pipeline replay whose event key is taken leaves no run", func(t *testing.T) {
+	t.Run("REST-245 a replay waits on an event key that other runs waited on", func(t *testing.T) {
 		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
 		waiter, waiterRun := startAndCancel(t, "replay-waiter",
 			`{"step_ref":"wait","step_type":"wait_for_event","event_key":"order-paid"}`)
@@ -113,14 +113,12 @@ func TestBulkReplayKeepsTheItemsThatReplay(t *testing.T) {
 
 		answer := api.replay(t, "/v1/pipeline-runs/bulk-replay", projectID, "pipeline_run_ids", waiterRun, workerRun)
 
-		assert.Equal(t, "failed", answer.Results[0].Status)
-		assert.NotEmpty(t, answer.Results[0].Error)
-		assert.Empty(t, answer.Results[0].NewRunID)
+		assert.Equal(t, "replayed", answer.Results[0].Status, answer.Results[0].Error)
 		assert.Equal(t, "replayed", answer.Results[1].Status, answer.Results[1].Error)
-		assert.Equal(t, 1, answer.Replayed)
-		assert.Equal(t, 1, runsOfPipeline(t, waiter), "the failed replay leaves no run behind")
+		assert.Equal(t, 2, answer.Replayed)
+		assert.Equal(t, 2, runsOfPipeline(t, waiter))
 		assert.Equal(t, 2, runsOfPipeline(t, worker))
-		assert.Zero(t, api.count(t, `SELECT count(*) FROM pipeline_step_runs s JOIN runs r ON r.id = s.pipeline_run_id WHERE r.replay_of_run_id = $1`, waiterRun))
+		assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM run_waits WHERE pipeline_run_id = $1 AND status = 'waiting'`, answer.Results[0].NewRunID))
 	})
 
 	for _, tc := range []struct{ name, condition string }{

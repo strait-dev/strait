@@ -87,7 +87,7 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 	if err != nil {
 		return nil, err
 	}
-	if idempotencyHit != nil {
+	if idempotencyHit != nil || state == nil {
 		return nil, idempotencyHit
 	}
 

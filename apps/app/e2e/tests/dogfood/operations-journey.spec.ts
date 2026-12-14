@@ -18,7 +18,7 @@ test.describe("Dogfood operations journeys", () => {
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Create webhook" }).click();
       await page.getByLabel("URL").fill(webhookUrl);
-      await page.getByText("Run completed").click();
+      await page.getByText("Run completed", { exact: true }).click();
       await expect(
         page.getByRole("checkbox", { name: "Run completed" })
       ).toBeChecked();

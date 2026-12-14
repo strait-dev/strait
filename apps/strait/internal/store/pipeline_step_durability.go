@@ -72,7 +72,7 @@ func (q *Queries) ReleaseApprovedStepRuns(ctx context.Context, scope ProjectScop
 	}
 	if _, err := q.db.Exec(ctx, `
 		UPDATE pipeline_step_runs SET started_at = NULL
-		WHERE pipeline_run_id = $1 AND id = ANY($2::uuid[]) AND status = 'waiting' AND `+stepRunOfProject("", "$3"),
+		WHERE pipeline_run_id = $1 AND id = ANY($2::uuid[]) AND status = 'waiting' AND `+stepRunOfProject("$1", "$3"),
 		pipelineRunID, stepRunIDs, projectID); err != nil {
 		return fmt.Errorf("release approved step runs: %w", err)
 	}

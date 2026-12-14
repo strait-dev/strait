@@ -143,7 +143,7 @@ func (e *Executor) checkedAnswer(ctx context.Context, run *domain.JobRun, job *d
 		}
 		r.Status, r.Output = workertask.StatusReference, document
 	}
-	if errors.Is(err, dispatch.ErrBadReference) || errors.Is(err, dispatch.ErrBadResult) {
+	if err != nil && (errors.Is(err, dispatch.ErrBadReference) || errors.Is(err, dispatch.ErrBadResult)) {
 		return workertask.Result{AssignmentID: r.AssignmentID, Status: string(domain.RunStateFailed), Error: err.Error()}, nil
 	}
 	return r, err

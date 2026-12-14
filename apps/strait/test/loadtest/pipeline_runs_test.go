@@ -3,15 +3,11 @@
 package loadtest
 
 import (
-	"context"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
-
-	"strait/internal/domain"
 )
 
 func TestPipelineRuns_Get(t *testing.T) {
@@ -121,8 +117,6 @@ func TestPipelineRuns_PauseResume(t *testing.T) {
 	for i := range 1000 {
 		pipelineRunIDs[i] = seedPipelineRun(t, projectID)
 	}
-
-	ctx := context.Background()
 
 	var pauseIdx atomic.Int64
 	pauseTargeter := func(tgt *vegeta.Target) error {

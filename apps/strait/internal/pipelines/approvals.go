@@ -111,17 +111,17 @@ func (s *StepCallback) resolveApprovals(ctx context.Context, outcomes []approval
 	released := make(map[*wfCtx][]string)
 	for i := range steps {
 		step := steps[i]
-		wc := contexts[step.PipelineRunID]
-		if wc == nil || step.Status != domain.StepWaiting {
+		wc, approval := contexts[step.PipelineRunID], byStep[step.ID]
+		if wc == nil || approval == nil || step.Status != domain.StepWaiting {
 			continue
 		}
 		startedAt := step.StartedAt
-		if byStep[step.ID].State == approvals.StateApproved && wc.stepByRef[step.StepRef].StepType != domain.PipelineStepTypeApproval {
+		if approval.State == approvals.StateApproved && wc.stepByRef[step.StepRef].StepType != domain.PipelineStepTypeApproval {
 			released[wc] = append(released[wc], step.ID)
 			s.after(ctx, func(ctx context.Context) { recordPipelineDurableWait(ctx, startedAt, now) })
 			continue
 		}
-		step.Status, step.Error = approvedStep(byStep[step.ID])
+		step.Status, step.Error = approvedStep(approval)
 		step.FinishedAt = &now
 		finished = append(finished, finishedStep{
 			wc: wc, step: step, from: domain.StepWaiting,

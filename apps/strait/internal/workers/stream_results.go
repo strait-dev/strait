@@ -451,7 +451,8 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 
 // failUnstorable makes tr a failure whose text the database takes.
 func failUnstorable(tr *workerv1.TaskResult) {
-	if tr.GetStatus() == workertask.StatusDeclared && !tr.GetDeclaredError().GetRetry() && tr.GetDeclaredError().Retry != nil {
+	declared := tr.GetDeclaredError()
+	if tr.GetStatus() == workertask.StatusDeclared && declared != nil && declared.Retry != nil && !declared.GetRetry() {
 		// Without the error the status that still stops the retries is this one.
 		tr.Status = workertask.StatusRefused
 	}

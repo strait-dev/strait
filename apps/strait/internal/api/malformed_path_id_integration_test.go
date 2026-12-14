@@ -98,7 +98,11 @@ func TestRoutesAnswerAMalformedPathIDWith400(t *testing.T) {
 					status, message := http.StatusBadRequest, store.MalformedIDMessage
 					var rec *httptest.ResponseRecorder
 					if strings.HasPrefix(r.pattern, "/sdk/") {
+						// The token is checked before the path: a run id that is not the token's, then a run that is gone.
 						status, message = http.StatusForbidden, "token does not match run ID"
+						if bad[1] != pathParamRunID {
+							status, message = http.StatusNotFound, "run not found"
+						}
 						req := httptest.NewRequestWithContext(ctx, r.method, path, strings.NewReader(body))
 						req.Header.Set("Authorization", "Bearer "+runToken)
 						req.Header.Set("Content-Type", "application/json")

@@ -505,8 +505,8 @@ async function cleanupDogfoodDatabase() {
 
       CREATE TEMP TABLE dogfood_target_pipeline_runs ON COMMIT DROP AS
       SELECT id
-      FROM pipeline_runs
-      WHERE pipeline_id IN (SELECT id FROM dogfood_target_pipelines);
+      FROM runs
+      WHERE kind = 'pipeline' AND definition_id IN (SELECT id FROM dogfood_target_pipelines);
 
       CREATE TEMP TABLE dogfood_target_webhooks ON COMMIT DROP AS
       SELECT id
@@ -530,7 +530,7 @@ async function cleanupDogfoodDatabase() {
          OR job_id IN (SELECT id FROM dogfood_target_jobs)
          OR webhook_url LIKE '%dogfood%';
 
-      DELETE FROM event_triggers
+      DELETE FROM run_waits
       WHERE pipeline_run_id IN (SELECT id FROM dogfood_target_pipeline_runs)
          OR job_run_id IN (SELECT id FROM dogfood_target_runs)
          OR event_key LIKE 'e2e-dogfood-%'
@@ -562,11 +562,9 @@ async function cleanupDogfoodDatabase() {
          OR compensation_job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM pipeline_step_runs
       WHERE pipeline_run_id IN (SELECT id FROM dogfood_target_pipeline_runs);
-      DELETE FROM pipeline_runs
-      WHERE id IN (SELECT id FROM dogfood_target_pipeline_runs);
-
       DELETE FROM runs
-      WHERE id IN (SELECT id FROM dogfood_target_runs);
+      WHERE id IN (SELECT id FROM dogfood_target_pipeline_runs)
+         OR id IN (SELECT id FROM dogfood_target_runs);
       DELETE FROM enqueue_outbox
       WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM enqueue_outbox_history

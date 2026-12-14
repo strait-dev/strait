@@ -184,8 +184,9 @@ func (s *Server) handleListApprovals(ctx context.Context, input *ListApprovalsIn
 	if err != nil {
 		return nil, approvalError(err, "failed to list approvals")
 	}
-	page := ApprovalPage{HasMore: len(views) > limit}
-	if page.HasMore {
+	var page ApprovalPage
+	if len(views) > limit {
+		page.HasMore = true
 		views = views[:limit]
 		page.NextCursor = &views[limit-1].Approval.ID
 	}
