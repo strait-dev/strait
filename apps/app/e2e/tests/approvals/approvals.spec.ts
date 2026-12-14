@@ -47,7 +47,7 @@ test.afterEach(async () => {
 });
 
 test.describe("Approvals inbox", () => {
-  test("shows what waits for the person, and opens it with the keyboard", async ({
+  test("APPR-060 shows what waits for the person, and opens it with the keyboard", async ({
     page,
   }) => {
     const mine = await data.approval("waits-for-me", {
@@ -164,7 +164,7 @@ test.describe("Answering an approval", () => {
     ).toBeFocused();
   });
 
-  test("who asked may reject and not approve", async ({ page }) => {
+  test("APPR-024 who asked may reject and not approve", async ({ page }) => {
     const approval = await data.approval("own-request", {
       approvers: [person("userId")],
       requestedBy: person("userId"),
@@ -182,7 +182,7 @@ test.describe("Answering an approval", () => {
     );
   });
 
-  test("an answer that is too late shows the one that stands", async ({
+  test("REST-095 an answer that is too late shows the one that stands", async ({
     page,
   }) => {
     const approval = await data.approval("answered-first", {
@@ -282,7 +282,7 @@ test.describe("Approvals of a person who may not answer", () => {
     storageState: resolve(process.cwd(), "playwright/.auth/limited-user.json"),
   });
 
-  test("somebody else's approval is not listed and not found", async ({
+  test("APPR-019 somebody else's approval is not listed and not found", async ({
     page,
   }) => {
     const approval = await data.approval("hidden", {

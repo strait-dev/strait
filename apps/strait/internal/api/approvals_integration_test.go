@@ -150,7 +150,7 @@ func TestApprovalsAPI(t *testing.T) {
 	route := answered[ApprovalRouteResponse](t, a.as("root", http.MethodPost, "/v1/approval-routes", criticalRoute), http.StatusCreated)
 	decide := func(id string) string { return "/v1/approvals/" + id + "/decide" }
 
-	t.Run("APPR-019 a person sees what waits for them and what they may answer", func(t *testing.T) {
+	t.Run("APPR-060 a person sees what waits for them and what they may answer", func(t *testing.T) {
 		asked := a.ask(t, "sees")
 		page := answered[ApprovalPage](t, a.as("ana", http.MethodGet, "/v1/approvals?waiting=true", ""), http.StatusOK)
 		require.Len(t, page.Data, 1)
@@ -166,7 +166,7 @@ func TestApprovalsAPI(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, a.as("outsider", http.MethodGet, "/v1/approvals/"+asked.ID, "").Code)
 	})
 
-	t.Run("APPR-019 the pages of the list hold every approval once", func(t *testing.T) {
+	t.Run("APPR-060 the pages of the list hold every approval once", func(t *testing.T) {
 		a.ask(t, "page-1")
 		a.ask(t, "page-2")
 		first := answered[ApprovalPage](t, a.as("ana", http.MethodGet, "/v1/approvals?limit=2", ""), http.StatusOK)
@@ -200,7 +200,7 @@ func TestApprovalsAPI(t *testing.T) {
 			AND action = 'approval.rejected' AND actor_id = 'ana' AND actor_type = 'user'`, a.project, asked.ID))
 	})
 
-	t.Run("APPR-009 a repeat with the same idempotency key returns the first answer", func(t *testing.T) {
+	t.Run("APPR-031 a repeat with the same idempotency key returns the first answer", func(t *testing.T) {
 		asked := a.ask(t, "key")
 		answered[DecideApprovalResponse](t, a.as("ana", http.MethodPost, decide(asked.ID), answerApprove, "Idempotency-Key", "one"), http.StatusOK)
 		again := answered[DecideApprovalResponse](t, a.as("ana", http.MethodPost, decide(asked.ID), answerReject, "Idempotency-Key", "one"), http.StatusOK)
@@ -208,14 +208,14 @@ func TestApprovalsAPI(t *testing.T) {
 		assert.Equal(t, approvals.StateApproved, again.Approval.State)
 	})
 
-	t.Run("APPR-011 who asked cannot approve, and the attempt is in the audit log", func(t *testing.T) {
+	t.Run("APPR-024 who asked cannot approve, and the attempt is in the audit log", func(t *testing.T) {
 		asked := a.ask(t, "self")
 		assert.Equal(t, http.StatusForbidden, a.as("bo", http.MethodPost, decide(asked.ID), answerApprove).Code)
 		assert.Eventually(t, func() bool { return a.entries(t, approvals.ActionRefused, asked.ID) == 1 }, 10*time.Second, 20*time.Millisecond)
 		assert.Equal(t, 1, a.count(t, `SELECT count(*) FROM approvals WHERE id = $1 AND state = 'pending'`, asked.ID))
 	})
 
-	t.Run("APPR-010 somebody who may not answer learns nothing", func(t *testing.T) {
+	t.Run("APPR-019 somebody who may not answer learns nothing", func(t *testing.T) {
 		asked := a.ask(t, "stranger")
 		refused := a.as("outsider", http.MethodPost, decide(asked.ID), answerApprove)
 		missing := a.as("outsider", http.MethodPost, decide(testutil.ID("no such approval")), answerApprove)
@@ -233,7 +233,7 @@ func TestApprovalsAPI(t *testing.T) {
 		assert.Eventually(t, func() bool { return a.entries(t, approvals.ActionRefused, asked.ID) == 1 }, 10*time.Second, 20*time.Millisecond)
 	})
 
-	t.Run("APPR-010 the internal secret and an API key do not answer for a person", func(t *testing.T) {
+	t.Run("APPR-025 the internal secret and an API key do not answer for a person", func(t *testing.T) {
 		asked := a.ask(t, "machines")
 		assert.Equal(t, http.StatusForbidden, a.as("", http.MethodPost, decide(asked.ID), answerApprove).Code)
 		key := a.key(t, "approver", "", domain.ScopePipelinesRead, domain.ScopePipelinesWrite)
@@ -243,7 +243,7 @@ func TestApprovalsAPI(t *testing.T) {
 		assert.Equal(t, 1, a.count(t, `SELECT count(*) FROM approvals WHERE id = $1 AND state = 'pending'`, asked.ID))
 	})
 
-	t.Run("APPR-013 an edit is refused and the approval waits on", func(t *testing.T) {
+	t.Run("an edit is refused and the approval waits on", func(t *testing.T) {
 		asked := a.ask(t, "edit")
 		for _, body := range []string{
 			`{"verdict":"edit_then_approve","reason_code":"approved_as_requested"}`, `{"verdict":"approve","reason_code":"no_such_code"}`,
@@ -255,7 +255,7 @@ func TestApprovalsAPI(t *testing.T) {
 		assert.Equal(t, 1, a.count(t, `SELECT count(*) FROM approvals WHERE id = $1 AND state = 'pending'`, asked.ID))
 	})
 
-	t.Run("APPR-017 another project finds neither the approval nor the route", func(t *testing.T) {
+	t.Run("APPR-021 another project finds neither the approval nor the route", func(t *testing.T) {
 		asked := a.ask(t, "tenant")
 		other := a
 		other.project = testutil.ID("approvals-api-other")
@@ -274,7 +274,7 @@ func TestApprovalRoutesAPI(t *testing.T) {
 	admin := a.key(t, "admin", "", domain.ScopePipelinesRead, domain.ScopeRBACManage)
 	const routes, settings = "/v1/approval-routes", "/v1/approval-settings"
 
-	t.Run("APPR-030 a route is created, read, replaced and archived, each with its entry", func(t *testing.T) {
+	t.Run("a route is created, read, replaced and archived, each with its entry", func(t *testing.T) {
 		made := answered[ApprovalRouteResponse](t, a.bearer(http.MethodPost, routes, admin, criticalRoute), http.StatusCreated)
 		assert.Equal(t, 3600, made.TimeoutSecs)
 		assert.Equal(t, string(approvals.TimeoutReject), made.TimeoutOutcome)
@@ -297,7 +297,7 @@ func TestApprovalRoutesAPI(t *testing.T) {
 		}
 	})
 
-	t.Run("APPR-030 a route that could leave an action waiting for nobody is refused", func(t *testing.T) {
+	t.Run("APPR-006 a route that could leave an action waiting for nobody is refused", func(t *testing.T) {
 		for _, body := range []string{
 			`{"name":"a","risk_tier":"critical","approvers":[]}`, `{"name":"a","approvers":["ana"]}`,
 			`{"name":"a","risk_tier":"critical","approvers":["any:member"]}`,
@@ -308,14 +308,14 @@ func TestApprovalRoutesAPI(t *testing.T) {
 		}
 	})
 
-	t.Run("APPR-060 who may only decide cannot change who decides", func(t *testing.T) {
+	t.Run("who may only decide cannot change who decides", func(t *testing.T) {
 		approver := a.key(t, "approver", "", domain.ScopePipelinesRead, domain.ScopePipelinesWrite)
 		assert.Equal(t, http.StatusForbidden, a.bearer(http.MethodPost, routes, approver, criticalRoute).Code)
 		assert.Equal(t, http.StatusForbidden, a.bearer(http.MethodPut, settings, approver, `{"allow_self_approval":true}`).Code)
 		assert.Equal(t, http.StatusOK, a.bearer(http.MethodGet, settings, approver, "").Code)
 	})
 
-	t.Run("APPR-060 a key of one environment does not reach them", func(t *testing.T) {
+	t.Run("a key of one environment does not reach them", func(t *testing.T) {
 		env := &domain.Environment{Name: "staging", Slug: "staging"}
 		require.NoError(t, a.admin.CreateEnvironment(t.Context(), testutil.AccessProjectScope(a.project), env))
 		bound := a.key(t, "bound", env.ID, domain.ScopePipelinesRead, domain.ScopeRBACManage)
@@ -324,7 +324,7 @@ func TestApprovalRoutesAPI(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, a.bearer(http.MethodPut, settings, bound, `{"allow_self_approval":true}`).Code)
 	})
 
-	t.Run("APPR-031 the settings are replaced, with an entry", func(t *testing.T) {
+	t.Run("the settings are replaced, with an entry", func(t *testing.T) {
 		before := answered[ApprovalSettingsBody](t, a.bearer(http.MethodGet, settings, admin, ""), http.StatusOK)
 		assert.Equal(t, ApprovalSettingsBody{ReasonCodes: []string{}}, before)
 		want := ApprovalSettingsBody{AllowSelfApproval: true, ReasonCodes: []string{"budget_frozen"}}

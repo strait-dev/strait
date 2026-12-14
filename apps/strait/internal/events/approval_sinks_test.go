@@ -25,7 +25,7 @@ func TestRelayApprovalWebhooks(t *testing.T) {
 		{store.TopicApprovalStateChanged, "canceled", domain.WebhookEventApprovalCanceled},
 		{store.TopicApprovalStateChanged, "from a newer version", ""},
 	} {
-		t.Run("APPR-043 "+tc.topic+" "+tc.state, func(t *testing.T) {
+		t.Run(tc.topic+" "+tc.state, func(t *testing.T) {
 			t.Parallel()
 			memory := newRelayMemory()
 			subscribe := func(projectID, url string, types ...string) {
