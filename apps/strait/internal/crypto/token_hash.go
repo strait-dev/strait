@@ -31,7 +31,7 @@ func HashToken(kind TokenKind, token string) string {
 	// The hash state and its write buffer come from the same scratch pool as
 	// HMAC, so hashing an API key on every request does not allocate a
 	// sha256.Digest or convert each part to a byte slice.
-	scratch := hmacScratchPool.Get().(*hmacScratch)
+	scratch := takeHMACScratch()
 	h := scratch.hash
 	h.Reset()
 	hmacWriteString(scratch, tokenHashDomain)

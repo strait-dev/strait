@@ -45,7 +45,7 @@ func dedupeKey(d *domain.WebhookDelivery) string {
 }
 
 func hashDedupeKey(parts ...string) string {
-	s := hmacScratchPool.Get().(*hmacScratch)
+	s := takeHMACScratch()
 	h := s.hash
 	h.Reset()
 	for _, part := range parts {

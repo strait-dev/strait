@@ -28,14 +28,25 @@ type RunTokenClaims struct {
 	AssignmentID string `json:"assignment_id,omitempty"`
 }
 
+//nolint:gosec // the public JOSE header names the standard algorithm, not a credential
 const runTokenJWTHeaderJSON = `{"alg":"HS256","typ":"JWT"}`
 
 var runTokenJWTHeader = base64.RawURLEncoding.EncodeToString([]byte(runTokenJWTHeaderJSON))
+
+const maxPooledRunTokenBuffer = 4096
 
 var runTokenBufferPool = sync.Pool{New: func() any {
 	buf := make([]byte, 0, 512)
 	return &buf
 }}
+
+func takeRunTokenBuffer() *[]byte {
+	buf, ok := runTokenBufferPool.Get().(*[]byte)
+	if !ok {
+		panic("crypto: run token buffer pool holds an unexpected value")
+	}
+	return buf
+}
 
 // SignRunToken signs claims as a run token that stops working at expiresAt. The
 // issuer and the issue time are set here.
@@ -46,7 +57,7 @@ func SignRunToken(key string, claims RunTokenClaims, expiresAt time.Time) (strin
 	issuedAt := time.Now().Truncate(time.Second)
 	var payloadBuffer [512]byte
 	payload := appendRunTokenPayload(payloadBuffer[:0], claims, issuedAt, expiresAt)
-	pooled := runTokenBufferPool.Get().(*[]byte)
+	pooled := takeRunTokenBuffer()
 	buf := (*pooled)[:0]
 	buf = append(buf, runTokenJWTHeader...)
 	buf = append(buf, '.')
@@ -58,13 +69,14 @@ func SignRunToken(key string, claims RunTokenClaims, expiresAt time.Time) (strin
 	buf = append(buf, '.')
 	buf = base64.RawURLEncoding.AppendEncode(buf, sum[:])
 	signed := string(buf)
-	if cap(buf) <= 4096 {
+	if cap(buf) <= maxPooledRunTokenBuffer {
 		*pooled = buf[:0]
 		runTokenBufferPool.Put(pooled)
 	}
 	return signed, nil
 }
 
+//nolint:gocognit // one branch per JWT claim keeps the wire format explicit
 func appendRunTokenPayload(dst []byte, claims RunTokenClaims, issuedAt, expiresAt time.Time) []byte {
 	dst = append(dst, '{')
 	first := true
@@ -178,6 +190,7 @@ func malformedRunToken(reason string) error {
 	return fmt.Errorf("parse run token: %w: %s", jwt.ErrTokenMalformed, reason)
 }
 
+//nolint:gocognit,gocyclo,cyclop,maintidx // one branch per JWT claim keeps the validation order explicit
 func parseRunTokenClaims(payload []byte, now time.Time) (*RunTokenClaims, error) {
 	root := gjson.ParseBytes(payload)
 	if !root.IsObject() {
@@ -236,15 +249,13 @@ func parseRunTokenClaims(payload []byte, now time.Time) (*RunTokenClaims, error)
 		return nil, err
 	}
 	return &RunTokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    issuer,
-			Subject:   subject,
-			Audience:  audience,
-			ExpiresAt: expiresAt,
-			NotBefore: notBefore,
-			IssuedAt:  issuedAt,
-			ID:        id,
-		},
+		Issuer:       issuer,
+		Subject:      subject,
+		Audience:     audience,
+		ExpiresAt:    expiresAt,
+		NotBefore:    notBefore,
+		IssuedAt:     issuedAt,
+		ID:           id,
 		Attempt:      int(attempt),
 		Claim:        claim,
 		AssignmentID: assignmentID,

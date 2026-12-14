@@ -31,10 +31,16 @@ func initMetrics() {
 // The labels are built once: a flood drops a message per message routed. Each
 // group also has its option slice built once, because passing a measurement
 // option through the variadic interface allocates on every call.
+const (
+	groupControl = "control"
+	groupData    = "data"
+	groupChannel = "channel"
+)
+
 var (
-	controlLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "control")))
-	dataLabel    = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "data")))
-	channelLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "channel")))
+	controlLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", groupControl)))
+	dataLabel    = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", groupData)))
+	channelLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", groupChannel)))
 	controlOpts  = []metric.AddOption{controlLabel}
 	dataOpts     = []metric.AddOption{dataLabel}
 	channelOpts  = []metric.AddOption{channelLabel}
@@ -44,9 +50,9 @@ var (
 // named after that channel.
 func groupOptions(group string) []metric.AddOption {
 	switch group {
-	case "control":
+	case groupControl:
 		return controlOpts
-	case "data":
+	case groupData:
 		return dataOpts
 	}
 	return channelOpts
@@ -54,9 +60,9 @@ func groupOptions(group string) []metric.AddOption {
 
 func groupRecordOptions(group string) []metric.RecordOption {
 	switch group {
-	case "control":
+	case groupControl:
 		return controlRecordOpts
-	case "data":
+	case groupData:
 		return dataRecordOpts
 	}
 	return channelRecordOpts

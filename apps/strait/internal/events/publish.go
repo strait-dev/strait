@@ -22,6 +22,8 @@ import (
 // snapshot of ids and states; a consumer reads anything larger by id.
 const MaxPayloadBytes = 64 << 10
 
+const traceparentHeader = "traceparent"
+
 const maxAggregateIDLength = 512
 
 var (
@@ -101,14 +103,14 @@ func Publish(ctx context.Context, tx store.OutboxTx, events ...Event) error {
 
 // outboxRows validates the events and turns them into rows.
 func outboxRows(ctx context.Context, events []Event) ([]store.OutboxEvent, error) {
-	trace := traceparent(ctx)
+	traceContext := traceparent(ctx)
 	rows := make([]store.OutboxEvent, 0, len(events))
 	for i := range events {
 		row, err := outboxRow(events[i])
 		if err != nil {
 			return nil, err
 		}
-		row.TraceContext = trace
+		row.TraceContext = traceContext
 		rows = append(rows, row)
 	}
 	return rows, nil
@@ -203,19 +205,19 @@ func checkScope(scope string, rows []store.OutboxEvent) error {
 type traceparentCarrier struct{ value string }
 
 func (c *traceparentCarrier) Get(key string) string {
-	if key == "traceparent" {
+	if key == traceparentHeader {
 		return c.value
 	}
 	return ""
 }
 
 func (c *traceparentCarrier) Set(key, value string) {
-	if key == "traceparent" {
+	if key == traceparentHeader {
 		c.value = value
 	}
 }
 
-func (c *traceparentCarrier) Keys() []string { return []string{"traceparent"} }
+func (c *traceparentCarrier) Keys() []string { return []string{traceparentHeader} }
 
 // traceparent returns the W3C trace context of ctx, or "".
 func traceparent(ctx context.Context) string {

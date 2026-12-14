@@ -32,6 +32,7 @@ func (g *stepGraph) children(i int) []int {
 	return g.childList[g.childStart[i]:g.childStart[i+1]]
 }
 
+//nolint:gocognit,gocyclo,cyclop,maintidx // the two counting passes build one flat adjacency array
 func newStepGraph(steps []domain.WorkflowStep) *stepGraph {
 	n := len(steps)
 	g := &stepGraph{

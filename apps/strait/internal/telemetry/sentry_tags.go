@@ -252,6 +252,7 @@ func NormalizeHTTPStatusClass(status int) string {
 	return strconv.Itoa(status/100) + "xx"
 }
 
+//nolint:unparam // the fallback stays a parameter for callers that add a tag family
 func defaultTag(value, fallback string) string {
 	if value = NormalizeSentryTagValue(value); value != "" {
 		return value

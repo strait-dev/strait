@@ -11,17 +11,24 @@ import (
 
 var authMetrics = newAuthRuntimeMetrics(otel.Meter("strait/api_auth"))
 
-type authDecisionKey struct{ kind, outcome string }
-type authKindKey struct{ kind string }
-type authScopeKey struct{ scope string }
-type authResultKey struct{ result string }
+const (
+	authKindOIDC         = "oidc"
+	authOutcomeThrottled = "throttled"
+)
+
+type (
+	authDecisionKey struct{ kind, outcome string }
+	authKindKey     struct{ kind string }
+	authScopeKey    struct{ scope string }
+	authResultKey   struct{ result string }
+)
 
 // The label sets are bounded enumerations, so each combination is built once
 // instead of allocating a new attribute set on every authenticated request.
 var (
 	authDecisionOptions = buildAuthOptions(
-		[]string{fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret, wordUnknown},
-		[]string{fieldSuccess, fieldFailure, "throttled"},
+		[]string{fieldAPIKey, fieldJWT, authKindOIDC, fieldInternalSecret, wordUnknown},
+		[]string{fieldSuccess, fieldFailure, authOutcomeThrottled},
 		func(kind, outcome string) metric.MeasurementOption {
 			return metric.WithAttributes(
 				attribute.String("kind", normalizeAuthKind(kind)),
@@ -51,7 +58,7 @@ func buildAuthOptions(kinds, outcomes []string, build func(string, string) metri
 }
 
 func buildAuthKindOptions(build func(string) metric.MeasurementOption) map[authKindKey]metric.MeasurementOption {
-	kinds := []string{fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret, wordUnknown}
+	kinds := []string{fieldAPIKey, fieldJWT, authKindOIDC, fieldInternalSecret, wordUnknown}
 	options := make(map[authKindKey]metric.MeasurementOption, len(kinds))
 	for _, kind := range kinds {
 		options[authKindKey{kind}] = build(kind)
@@ -60,7 +67,7 @@ func buildAuthKindOptions(build func(string) metric.MeasurementOption) map[authK
 }
 
 func buildAuthScopeOptions(build func(string) metric.MeasurementOption) map[authScopeKey]metric.MeasurementOption {
-	scopes := []string{fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret, fieldAuth}
+	scopes := []string{fieldAPIKey, fieldJWT, authKindOIDC, fieldInternalSecret, fieldAuth}
 	options := make(map[authScopeKey]metric.MeasurementOption, len(scopes)+1)
 	for _, scope := range scopes {
 		options[authScopeKey{scope}] = build(scope)
@@ -190,7 +197,7 @@ func (m authRuntimeMetrics) recordRateLimitThrottled(ctx context.Context, scope 
 
 func normalizeAuthKind(kind string) string {
 	switch kind {
-	case fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret:
+	case fieldAPIKey, fieldJWT, authKindOIDC, fieldInternalSecret:
 		return kind
 	default:
 		return wordUnknown
@@ -199,7 +206,7 @@ func normalizeAuthKind(kind string) string {
 
 func normalizeAuthOutcome(outcome string) string {
 	switch outcome {
-	case fieldSuccess, fieldFailure, "throttled":
+	case fieldSuccess, fieldFailure, authOutcomeThrottled:
 		return outcome
 	default:
 		return fieldFailure
@@ -208,7 +215,7 @@ func normalizeAuthOutcome(outcome string) string {
 
 func normalizeAuthThrottleScope(scope string) string {
 	switch scope {
-	case fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret, fieldAuth:
+	case fieldAPIKey, fieldJWT, authKindOIDC, fieldInternalSecret, fieldAuth:
 		return scope
 	default:
 		return fieldAuth

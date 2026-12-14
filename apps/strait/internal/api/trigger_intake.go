@@ -181,6 +181,7 @@ func appendCanonicalJSON(dst []byte, value gjson.Result) ([]byte, error) {
 	return nil, errors.New("unsupported JSON value")
 }
 
+//nolint:maintidx // the single-member fast path and the general object path stay together
 func appendCanonicalJSONObject(dst []byte, object gjson.Result) ([]byte, error) {
 	// Most objects have zero or one member. Handle that without building a
 	// member slice or sort closure.
@@ -191,13 +192,15 @@ func appendCanonicalJSONObject(dst []byte, object gjson.Result) ([]byte, error) 
 		count      int
 	)
 	object.ForEach(func(key, value gjson.Result) bool {
-		if count == 0 {
+		switch count {
+		case 0:
 			firstKey, firstValue = key.Str, value
-		} else if count == 1 {
+		case 1:
 			members = make([]canonicalJSONMember, 0, 4)
-			members = append(members, canonicalJSONMember{key: firstKey, value: firstValue})
-			members = append(members, canonicalJSONMember{key: key.Str, value: value})
-		} else {
+			members = append(members,
+				canonicalJSONMember{key: firstKey, value: firstValue},
+				canonicalJSONMember{key: key.Str, value: value})
+		default:
 			members = append(members, canonicalJSONMember{key: key.Str, value: value})
 		}
 		count++

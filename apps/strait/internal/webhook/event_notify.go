@@ -267,6 +267,8 @@ func (n *DeliveryWorker) Wake() {
 // Shutdown is called, then waits for the requests still open. It claims when
 // woken, when a slot frees up while deliveries may be waiting, and every
 // pollInterval.
+//
+//nolint:gocognit,gocyclo,cyclop,maintidx // the poll, wake and coalesced refill arms stay in one select
 func (n *DeliveryWorker) RunWorker(ctx context.Context, pollInterval time.Duration) error {
 	n.runStarted.Store(true)
 	defer close(n.done)

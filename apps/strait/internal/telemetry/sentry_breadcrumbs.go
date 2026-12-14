@@ -200,6 +200,8 @@ func sanitizeSentryBreadcrumb(breadcrumb *sentry.Breadcrumb) *sentry.Breadcrumb 
 
 // sanitizeBreadcrumbValue sanitizes one breadcrumb value. The second result is
 // false when the value is already clean, so the caller can keep its map.
+//
+//nolint:gocognit,gocyclo,cyclop,maintidx // one branch per value kind keeps the clean path allocation-free
 func sanitizeBreadcrumbValue(key string, value any, depth int) (any, bool) {
 	if depth > maxSentrySanitizeDepth {
 		return "[TRUNCATED]", true

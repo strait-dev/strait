@@ -57,6 +57,7 @@ func appendAuditJSONMap(dst []byte, values map[string]any) ([]byte, error) {
 	return append(dst, '}'), nil
 }
 
+//nolint:gocognit,gocyclo,cyclop,maintidx // one branch per JSON kind keeps the encoder allocation-free
 func appendAuditJSONValue(dst []byte, value any) ([]byte, error) {
 	switch v := value.(type) {
 	case nil:

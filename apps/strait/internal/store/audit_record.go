@@ -178,6 +178,8 @@ func (e *recordEntry) event() domain.AuditEvent {
 // hash is the entry_hash the entry's fields call for: the SHA-256 of
 // recordCanonical over the entry's fields, written field by field so the
 // canonical text is never built.
+const maxPooledRecordHashBuffer = 4096
+
 var recordHashBufferPool = sync.Pool{
 	New: func() any {
 		buf := make([]byte, 0, 1024)
@@ -185,8 +187,16 @@ var recordHashBufferPool = sync.Pool{
 	},
 }
 
+func takeRecordHashBuffer() *[]byte {
+	buf, ok := recordHashBufferPool.Get().(*[]byte)
+	if !ok {
+		panic("store: record hash buffer pool holds an unexpected value")
+	}
+	return buf
+}
+
 func (e *recordEntry) hash() string {
-	pooled := recordHashBufferPool.Get().(*[]byte)
+	pooled := takeRecordHashBuffer()
 	buf := (*pooled)[:0]
 	buf = append(buf, recordCanonicalPrefix...)
 	buf = appendCanonicalField(buf, e.ID)
@@ -215,7 +225,7 @@ func (e *recordEntry) hash() string {
 	created := e.CreatedAt.UTC().AppendFormat(stamp[:0], time.RFC3339Nano)
 	buf = appendCanonicalField(buf, string(created))
 	sum := sha256.Sum256(buf)
-	if cap(buf) <= 4096 {
+	if cap(buf) <= maxPooledRecordHashBuffer {
 		*pooled = buf[:0]
 		recordHashBufferPool.Put(pooled)
 	}
@@ -246,6 +256,8 @@ func appendCanonicalLength(b []byte, length int) []byte {
 
 // recordCanonical length-delimits the fields, so a value that contains the
 // delimiter cannot pass for two values.
+//
+//nolint:unparam // the canonical helper keeps the prefix visible at every call site
 func recordCanonical(prefix string, fields ...string) string {
 	var b strings.Builder
 	b.WriteString(prefix)
@@ -270,10 +282,23 @@ type recordHMACScratch struct {
 	stamp [sha256.BlockSize]byte
 }
 
+const (
+	recordHMACIPadByte = 0x36
+	recordHMACOPadByte = 0x5c
+)
+
 var recordHMACPool = sync.Pool{New: func() any { return &recordHMACScratch{hash: sha256.New()} }}
 
+func takeRecordHMACScratch() *recordHMACScratch {
+	s, ok := recordHMACPool.Get().(*recordHMACScratch)
+	if !ok {
+		panic("store: record HMAC pool holds an unexpected value")
+	}
+	return s
+}
+
 func recordMACBegin(key []byte) *recordHMACScratch {
-	s := recordHMACPool.Get().(*recordHMACScratch)
+	s := takeRecordHMACScratch()
 	clear(s.key[:])
 	if len(key) > sha256.BlockSize {
 		sum := sha256.Sum256(key)
@@ -282,7 +307,7 @@ func recordMACBegin(key []byte) *recordHMACScratch {
 		copy(s.key[:], key)
 	}
 	for i := range s.key {
-		s.pad[i] = s.key[i] ^ 0x36
+		s.pad[i] = s.key[i] ^ recordHMACIPadByte
 	}
 	s.hash.Reset()
 	_, _ = s.hash.Write(s.pad[:])
@@ -293,7 +318,7 @@ func recordMACEnd(s *recordHMACScratch) string {
 	s.hash.Sum(s.inner[:0])
 	s.hash.Reset()
 	for i := range s.key {
-		s.pad[i] = s.key[i] ^ 0x5c
+		s.pad[i] = s.key[i] ^ recordHMACOPadByte
 	}
 	copy(s.outer[:sha256.BlockSize], s.pad[:])
 	copy(s.outer[sha256.BlockSize:], s.inner[:])
@@ -305,7 +330,7 @@ func recordMACEnd(s *recordHMACScratch) string {
 }
 
 func recordMACWriteString(s *recordHMACScratch, value string) {
-	for len(value) > 0 {
+	for value != "" {
 		n := copy(s.stamp[:], value)
 		_, _ = s.hash.Write(s.stamp[:n])
 		value = value[n:]
@@ -588,6 +613,7 @@ func canonicalUUIDText(raw string, parsed uuid.UUID) string {
 	return parsed.String()
 }
 
+//nolint:mnd // 36 is the UUID text length and the hyphens sit at fixed positions
 func isCanonicalUUIDText(raw string) bool {
 	if len(raw) != 36 {
 		return false
@@ -600,7 +626,7 @@ func isCanonicalUUIDText(raw string) bool {
 				return false
 			}
 		default:
-			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 				return false
 			}
 		}

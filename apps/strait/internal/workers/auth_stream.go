@@ -13,6 +13,7 @@ import (
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
+//nolint:unparam // the identifiers are the stable test seam for the listener
 func (s *workerService) listenForAPIKeyRevocation(
 	ctx context.Context,
 	loops loopGroup,
@@ -62,6 +63,8 @@ func (d *keyDeadline) stop() {
 // period of a rotated key is over, and when its connection token ends without a
 // refresh. It also answers the refreshes, so that one goroutine owns every deadline
 // of the stream (specs/streamauth). cw may be nil for a stream with no token.
+//
+//nolint:unparam // the identifiers are the stable test seam for the listener
 func (s *workerService) listenForAPIKeyExpiry(
 	ctx context.Context,
 	loops loopGroup,

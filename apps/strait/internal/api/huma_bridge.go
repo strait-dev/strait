@@ -343,6 +343,7 @@ func stripNullBytesFromStruct(v reflect.Value) {
 	}
 	switch v.Kind() {
 	case reflect.Struct:
+		//nolint:modernize // NumField keeps a settable reflect.Value rather than the descriptor
 		for i := range v.NumField() {
 			stripNullBytesFromStruct(v.Field(i))
 		}

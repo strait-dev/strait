@@ -116,7 +116,7 @@ func (s *Server) refuseSession(w http.ResponseWriter, r *http.Request, err error
 	decision := fieldFailure
 	switch {
 	case errors.Is(err, access.ErrLockedOut):
-		decision = "throttled"
+		decision = authOutcomeThrottled
 		recordAuthRateLimitThrottled(r.Context(), "session")
 	case errors.Is(err, access.ErrUnavailable):
 		slog.Warn("session authentication unavailable", fieldError, err)

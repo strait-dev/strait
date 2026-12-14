@@ -134,6 +134,8 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 }
 
 // Run starts periodic SLO evaluation until ctx is canceled.
+//
+//nolint:gocognit // the periodic and coalesced wake arms stay in one select
 func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = defaultSLOEvaluatorInterval

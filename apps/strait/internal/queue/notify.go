@@ -183,6 +183,7 @@ func (n *QueueNotifier) Wake() <-chan struct{} {
 	return n.wake
 }
 
+//nolint:cyclop // reconnect, degrade and backoff stay on one notification path
 func (n *QueueNotifier) Run(ctx context.Context) {
 	var attempt int
 	// If a disconnect lasts longer than this, the notifier flips into

@@ -142,7 +142,7 @@ func (b *Bus) PublishUpdate(ctx context.Context, namespace, key string, version 
 // again whenever it has no subscription, and drops the local caches each time
 // messages may have been lost.
 //
-//nolint:gocognit // the subscribe loop and its backoff share one state
+//nolint:gocognit,gocyclo,cyclop // subscribe, backoff and flush stay on one reconnect path
 func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 	if !b.canSubscribe(registry) {
 		<-ctx.Done()

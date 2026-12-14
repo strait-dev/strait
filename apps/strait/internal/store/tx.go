@@ -46,6 +46,8 @@ func (e *TxConflictError) Unwrap() []error { return []error{ErrTxConflict, e.cau
 //
 // Inside a transaction that is already open, fn runs once in a savepoint: only
 // the owner of the outer transaction can run its work again.
+//
+//nolint:gocognit,gocyclo,cyclop // the retry and backoff arms stay on one transaction path
 func (q *Queries) RunInTx(ctx context.Context, fn func(ctx context.Context, q *Queries) error) error {
 	if q == nil {
 		return errors.New("run in transaction: queries is nil")

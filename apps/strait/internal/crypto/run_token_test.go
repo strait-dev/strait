@@ -71,11 +71,9 @@ func TestRunToken(t *testing.T) {
 func TestRunTokenSpecialCharactersAndOptionalClaims(t *testing.T) {
 	t.Parallel()
 	claims := crypto.RunTokenClaims{
+		Subject: "run-é<&>", ID: "token-id", Audience: jwt.ClaimStrings{"strait:sdk"},
 		Attempt: 3, Claim: 7, AssignmentID: `task-"quoted"\path`,
-		Subject: "run-é<&>",
 	}
-	claims.ID = "token-id"
-	claims.Audience = jwt.ClaimStrings{"strait:sdk"}
 	expires := time.Now().Add(time.Hour).Truncate(time.Second)
 	token, err := crypto.SignRunToken(runTokenTestKey, claims, expires)
 	require.NoError(t, err)

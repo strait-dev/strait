@@ -30,11 +30,24 @@ type hmacScratch struct {
 	stamp [sha256.BlockSize]byte
 }
 
+const (
+	hmacIPadByte = 0x36
+	hmacOPadByte = 0x5c
+)
+
 var hmacScratchPool = sync.Pool{New: func() any { return &hmacScratch{hash: sha256.New()} }}
+
+func takeHMACScratch() *hmacScratch {
+	s, ok := hmacScratchPool.Get().(*hmacScratch)
+	if !ok {
+		panic("webhook: HMAC scratch pool holds an unexpected value")
+	}
+	return s
+}
 
 // hmacBegin prepares the inner hash with a byte key.
 func hmacBegin(key []byte) *hmacScratch {
-	s := hmacScratchPool.Get().(*hmacScratch)
+	s := takeHMACScratch()
 	clear(s.key[:])
 	if len(key) > sha256.BlockSize {
 		sum := sha256.Sum256(key)
@@ -48,7 +61,7 @@ func hmacBegin(key []byte) *hmacScratch {
 // hmacBeginString prepares the inner hash with a string key without copying the
 // key to a heap byte slice.
 func hmacBeginString(secret string) *hmacScratch {
-	s := hmacScratchPool.Get().(*hmacScratch)
+	s := takeHMACScratch()
 	clear(s.key[:])
 	if len(secret) > sha256.BlockSize {
 		sum := sha256.Sum256([]byte(secret))
@@ -61,7 +74,7 @@ func hmacBeginString(secret string) *hmacScratch {
 
 func hmacWriteIPad(s *hmacScratch) *hmacScratch {
 	for i := range s.key {
-		s.pad[i] = s.key[i] ^ 0x36
+		s.pad[i] = s.key[i] ^ hmacIPadByte
 	}
 	s.hash.Reset()
 	_, _ = s.hash.Write(s.pad[:])
@@ -73,7 +86,7 @@ func hmacEnd(s *hmacScratch) [sha256.Size]byte {
 	s.hash.Sum(s.inner[:0])
 	s.hash.Reset()
 	for i := range s.key {
-		s.pad[i] = s.key[i] ^ 0x5c
+		s.pad[i] = s.key[i] ^ hmacOPadByte
 	}
 	copy(s.outer[:sha256.BlockSize], s.pad[:])
 	copy(s.outer[sha256.BlockSize:], s.inner[:])
@@ -99,7 +112,7 @@ func hmacSHA256Sum(secret, timestamp string, timestamped bool, body []byte) [sha
 // writeHashString writes value to h using the scratch buffer, without
 // converting it to a heap byte slice.
 func writeHashString(h hash.Hash, scratch *hmacScratch, value string) {
-	for len(value) > 0 {
+	for value != "" {
 		n := copy(scratch.stamp[:], value)
 		_, _ = h.Write(scratch.stamp[:n])
 		value = value[n:]

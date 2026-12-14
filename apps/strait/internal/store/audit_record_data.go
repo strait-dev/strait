@@ -72,7 +72,7 @@ func (sh SecretShape) mayMatchBytes(b []byte) bool {
 // any ASCII case. The letters of the literals used here have no other Unicode
 // case form, so this finds what a case-insensitive pattern finds.
 func containsFold(s, lower string) bool {
-	if len(lower) == 0 {
+	if lower == "" {
 		return true
 	}
 	for start := 0; start+len(lower) <= len(s); {
@@ -93,7 +93,7 @@ func containsFold(s, lower string) bool {
 }
 
 func containsFoldBytes(b []byte, lower string) bool {
-	if len(lower) == 0 {
+	if lower == "" {
 		return true
 	}
 	for start := 0; start+len(lower) <= len(b); {
@@ -199,6 +199,7 @@ func RedactSecretShapes(value any) (redactedValue any, shapes []string) {
 	return redacted, slices.Sorted(maps.Keys(found))
 }
 
+//nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
 func redactValue(value any, found *map[string]struct{}) (any, bool) {
 	switch v := value.(type) {
 	case string:
@@ -218,6 +219,7 @@ func redactValue(value any, found *map[string]struct{}) (any, bool) {
 	}
 }
 
+//nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
 func redactString(v string, found *map[string]struct{}) (string, bool) {
 	out := v
 	for _, shape := range recordSecretShapes {
@@ -236,6 +238,8 @@ func redactString(v string, found *map[string]struct{}) (string, bool) {
 }
 
 // redactObject copies v only when one of its values changes.
+//
+//nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
 func redactObject(v map[string]any, found *map[string]struct{}) (any, bool) {
 	var out map[string]any
 	for key, child := range v {
@@ -255,6 +259,8 @@ func redactObject(v map[string]any, found *map[string]struct{}) (any, bool) {
 }
 
 // redactArray copies v only when one of its items changes.
+//
+//nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
 func redactArray(v []any, found *map[string]struct{}) (any, bool) {
 	var out []any
 	for i, child := range v {

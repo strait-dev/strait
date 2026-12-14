@@ -124,9 +124,9 @@ func (m *mux) attach(channel string) (*patternConn, *ring, error) {
 	name, patterns, channels := channel, []string(nil), []string{channel}
 	switch {
 	case matchesAny(controlPatterns, channel):
-		name, patterns, channels = "control", controlPatterns, nil
+		name, patterns, channels = groupControl, controlPatterns, nil
 	case matchesAny(dataPatterns, channel):
-		name, patterns, channels = "data", dataPatterns, nil
+		name, patterns, channels = groupData, dataPatterns, nil
 	}
 	conn := m.conns[name]
 	if conn == nil {

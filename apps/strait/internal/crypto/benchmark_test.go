@@ -99,9 +99,8 @@ func BenchmarkKeyRotatorDecrypt_OldKeyFallback(b *testing.B) {
 
 func BenchmarkSignRunToken(b *testing.B) {
 	claims := RunTokenClaims{
-		Attempt: 1, Claim: 2, AssignmentID: "task-1",
+		Subject: "run-1", Attempt: 1, Claim: 2, AssignmentID: "task-1",
 	}
-	claims.Subject = "run-1"
 	expiresAt := time.Now().Add(5 * time.Minute)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -112,8 +111,9 @@ func BenchmarkSignRunToken(b *testing.B) {
 }
 
 func BenchmarkParseRunToken(b *testing.B) {
-	claims := RunTokenClaims{Attempt: 1, Claim: 2, AssignmentID: "task-1"}
-	claims.Subject = "run-1"
+	claims := RunTokenClaims{
+		Subject: "run-1", Attempt: 1, Claim: 2, AssignmentID: "task-1",
+	}
 	token, err := SignRunToken(benchmarkKey, claims, time.Now().Add(5*time.Minute))
 	if err != nil {
 		b.Fatal(err)

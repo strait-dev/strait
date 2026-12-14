@@ -183,6 +183,8 @@ func isIdempotencyTransientError(err error) bool {
 // connection for as long as the first request runs: it answers from the committed
 // row, or "pending" when there is none. Transient failures (40001/40P01/55P03)
 // are retried up to idempotencyMaxAttempts times.
+//
+//nolint:gocognit,maintidx // the retry and backoff arms stay on one locked path
 func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key, requestHash string, ttl time.Duration) (outcome string, code int, headers http.Header, body []byte, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireIdempotencyKey")
 	defer span.End()

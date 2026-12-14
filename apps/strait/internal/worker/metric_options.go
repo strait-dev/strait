@@ -45,9 +45,8 @@ func newWorkerMetricOptions() workerMetricOptions {
 		string(workerDispatchOutcomeSuccess), string(workerDispatchOutcomeError),
 		string(workerDispatchOutcomeTimeout),
 	}
-	failureReasons := []string{"none"}
-	for _, reason := range []string{"job_error", "system_error", "crash", "non_retryable", "unreachable", "code_changed"} {
-		failureReasons = append(failureReasons, reason)
+	failureReasons := []string{
+		"none", "job_error", "system_error", "crash", "non_retryable", "unreachable", "code_changed",
 	}
 	retryReasons := []string{
 		string(workerRetryReasonDispatcherUnconfigured), string(workerRetryReasonTimeout),
