@@ -166,6 +166,32 @@ func TestDUR398_AStoppedLoopLeavesNoGoroutine(t *testing.T) {
 	})
 }
 
+func TestBackgroundPoolQueueIsBounded(t *testing.T) {
+	t.Parallel()
+	srv := NewServer(ServerDeps{
+		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+	})
+	release := make(chan struct{})
+	started := make(chan struct{}, backgroundWorkers)
+	for range backgroundWorkers {
+		srv.runInBackground("test", func() {
+			started <- struct{}{}
+			<-release
+		})
+	}
+	for range backgroundWorkers {
+		<-started
+	}
+	for range backgroundQueueSize + 10 {
+		srv.runInBackground("test", func() { <-release })
+	}
+	assert.LessOrEqual(t, srv.bgPool.Stats().Queued, backgroundQueueSize)
+	close(release)
+	srv.Close()
+}
+
 // countingCounter counts what it is given and panics on the first Add if told to.
 type countingCounter struct {
 	metric.Int64Counter

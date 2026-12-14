@@ -114,9 +114,9 @@ const (
 	defaultCircuitFailureThreshold               = dispatch.DefaultCircuitFailureThreshold
 	defaultCircuitOpenDuration                   = dispatch.DefaultCircuitOpenDuration
 	defaultDegradedPollInterval                  = time.Second
-	defaultTerminalRetryTimeout    time.Duration = 120_000_000_000
-	defaultTerminalRetryInitial    time.Duration = 200_000_000
-	defaultTerminalRetryMax        time.Duration = 2_000_000_000
+	defaultTerminalRetryTimeout    time.Duration = 2 * time.Minute
+	defaultTerminalRetryInitial    time.Duration = 200 * time.Millisecond
+	defaultTerminalRetryMax        time.Duration = 2 * time.Second
 )
 
 func resolveDegradedPollInterval(d time.Duration) time.Duration {

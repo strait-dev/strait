@@ -204,7 +204,7 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 |---|---|---|
 | `WORKER_CONCURRENCY` | 100 | Where the limit on runs going at once starts and returns to when idle. A start below the maximum makes a first burst wait for the limit to grow. |
 | `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
-| `WORKER_QUEUE_SIZE` | 0 | Pool task queue; 0 is unbounded. |
+| `WORKER_QUEUE_SIZE` | 1024 | Pool task queue; 0 is unbounded. |
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
 | `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. A gateway uses it for the calls of its workers. |
 | `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |

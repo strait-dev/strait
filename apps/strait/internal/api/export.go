@@ -65,12 +65,14 @@ func (s *Server) writeJobExport(ctx context.Context, w http.ResponseWriter, scop
 	}
 	if format != wordNDJSON {
 		setAttachmentHeaders(w, mediaTypeJSON, "jobs.json")
-		streamJSON(w, flusher, canFlush, stream)
+		if err := streamJSON(w, flusher, canFlush, stream); err != nil {
+			slog.ErrorContext(ctx, "export stream interrupted", "type", "jobs", fieldProjectID, projectIDFromContext(ctx), fieldError, err)
+		}
 		return
 	}
 	setAttachmentHeaders(w, "application/x-ndjson", "jobs.ndjson")
 	if err := stream(ndjsonWriter(w)); err != nil {
-		slog.Error("export stream interrupted", "type", "jobs", fieldProjectID, projectIDFromContext(ctx), fieldError, err)
+		slog.ErrorContext(ctx, "export stream interrupted", "type", "jobs", fieldProjectID, projectIDFromContext(ctx), fieldError, err)
 	}
 }
 
@@ -165,17 +167,23 @@ func (s *Server) writeRunExport(ctx context.Context, w http.ResponseWriter, scop
 		return s.exportStore().StreamRunsScoped(ctx, scope, from, to, write)
 	}
 	interrupted := func(err error) {
-		slog.Error("export stream interrupted", "type", "runs", fieldFormat, format, fieldProjectID, projectIDFromContext(ctx), fieldError, err)
+		slog.ErrorContext(ctx, "export stream interrupted", "type", "runs", fieldFormat, format, fieldProjectID, projectIDFromContext(ctx), fieldError, err)
 	}
 	switch format {
 	case wordCSV:
 		setAttachmentHeaders(w, "text/csv", "runs.csv")
 		cw := csv.NewWriter(w)
-		_ = cw.Write([]string{"id", fieldJobID, fieldStatus, "attempt", fieldTriggeredBy, fieldCreatedAt, fieldStartedAt, fieldFinishedAt, fieldError})
+		if err := cw.Write([]string{"id", fieldJobID, fieldStatus, "attempt", fieldTriggeredBy, fieldCreatedAt, fieldStartedAt, fieldFinishedAt, fieldError}); err != nil {
+			interrupted(err)
+			return
+		}
 		if err := stream(func(run *domain.JobRun) error { return cw.Write(runCSVRow(run)) }); err != nil {
 			interrupted(err)
 		}
 		cw.Flush()
+		if err := cw.Error(); err != nil {
+			interrupted(err)
+		}
 		if canFlush {
 			flusher.Flush()
 		}
@@ -187,9 +195,11 @@ func (s *Server) writeRunExport(ctx context.Context, w http.ResponseWriter, scop
 		}
 	default:
 		setAttachmentHeaders(w, mediaTypeJSON, "runs.json")
-		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
+		if err := streamJSON(w, flusher, canFlush, func(write func(any) error) error {
 			return stream(func(run *domain.JobRun) error { return write(run) })
-		})
+		}); err != nil {
+			interrupted(err)
+		}
 	}
 }
 
@@ -232,33 +242,7 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 		return nil, huma.Error500InternalServerError("internal error")
 	}
 
-	flusher, canFlush := w.(http.Flusher)
-
-	switch format {
-	case wordNDJSON:
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		w.Header().Set("Content-Disposition", "attachment; filename=workflows.ndjson")
-		enc := json.NewEncoder(w)
-		if err := s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
-			if err := enc.Encode(wf); err != nil {
-				return err
-			}
-			if canFlush {
-				flusher.Flush()
-			}
-			return nil
-		}); err != nil {
-			slog.Error("export stream interrupted", "type", "workflows", fieldProjectID, projectID, fieldError, err)
-		}
-	default:
-		w.Header().Set("Content-Type", mediaTypeJSON)
-		w.Header().Set("Content-Disposition", "attachment; filename=workflows.json")
-		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
-			return s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
-				return write(wf)
-			})
-		})
-	}
+	s.writeWorkflowExport(ctx, w, scope, format)
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowsExported, fieldWorkflow, "", map[string]any{
 		fieldFormat:    format,
@@ -268,29 +252,69 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 	return nil, nil //nolint:nilnil // response has already been streamed to the Huma response writer
 }
 
-// streamJSON writes a JSON array by streaming individual objects.
-func streamJSON(w io.Writer, flusher http.Flusher, canFlush bool, iterate func(write func(any) error) error) {
-	_, _ = w.Write([]byte("["))
-	first := true
-	_ = iterate(func(item any) error {
-		if !first {
-			_, _ = w.Write([]byte(","))
+// writeWorkflowExport streams the workflows of the scope as JSON or NDJSON.
+func (s *Server) writeWorkflowExport(ctx context.Context, w http.ResponseWriter, scope store.TenantScope, format string) {
+	interrupted := func(err error) {
+		slog.ErrorContext(ctx, "export stream interrupted", "type", "workflows", fieldProjectID, projectIDFromContext(ctx), fieldError, err)
+	}
+	switch format {
+	case wordNDJSON:
+		setAttachmentHeaders(w, "application/x-ndjson", "workflows.ndjson")
+		write := ndjsonWriter(w)
+		if err := s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
+			return write(wf)
+		}); err != nil {
+			interrupted(err)
 		}
-		first = false
+	default:
+		setAttachmentHeaders(w, mediaTypeJSON, "workflows.json")
+		flusher, canFlush := w.(http.Flusher)
+		if err := streamJSON(w, flusher, canFlush, func(write func(any) error) error {
+			return s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
+				return write(wf)
+			})
+		}); err != nil {
+			interrupted(err)
+		}
+	}
+}
+
+// streamJSON writes a JSON array by streaming individual objects. A write or
+// iteration failure returns without the closing bracket, so a truncated export
+// is never presented as a complete JSON document.
+func streamJSON(w io.Writer, flusher http.Flusher, canFlush bool, iterate func(write func(any) error) error) error {
+	if _, err := w.Write([]byte("[")); err != nil {
+		return fmt.Errorf("write export start: %w", err)
+	}
+	first := true
+	if err := iterate(func(item any) error {
 		b, err := json.Marshal(item)
 		if err != nil {
-			return err
+			return fmt.Errorf("marshal export item: %w", err)
 		}
-		_, _ = w.Write(b)
+		if !first {
+			if _, err := w.Write([]byte(",")); err != nil {
+				return fmt.Errorf("write export separator: %w", err)
+			}
+		}
+		first = false
+		if _, err := w.Write(b); err != nil {
+			return fmt.Errorf("write export item: %w", err)
+		}
 		if canFlush {
 			flusher.Flush()
 		}
 		return nil
-	})
-	_, _ = w.Write([]byte("]"))
+	}); err != nil {
+		return err
+	}
+	if _, err := w.Write([]byte("]")); err != nil {
+		return fmt.Errorf("write export end: %w", err)
+	}
 	if canFlush {
 		flusher.Flush()
 	}
+	return nil
 }
 
 func normalizeExportFormat(format string, allowCSV bool, errorMessage string) (string, error) {

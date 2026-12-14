@@ -2,12 +2,24 @@ package worker
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestHealthScorer_SamplingBoundsTrackedEndpoints(t *testing.T) {
+	t.Parallel()
+	hs := NewHealthScorer(nil, WithHealthSuccessSampleInterval(time.Hour))
+	now := time.Unix(100, 0)
+	for i := range endpointSampleStateLimit + 1000 {
+		hs.skipSampledSuccess("https://endpoint-"+strconv.Itoa(i)+".example.com/run", 1, now)
+	}
+	require.LessOrEqual(t, len(hs.lastSuccess), endpointSampleStateLimit)
+	require.LessOrEqual(t, len(hs.skipped), endpointSampleStateLimit)
+}
 
 // Success sampling saves writes; it must not change what the score says. An
 // endpoint that fails one call in ten scored near 50, and could fall below the

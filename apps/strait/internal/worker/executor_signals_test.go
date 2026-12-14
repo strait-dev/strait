@@ -4,6 +4,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,19 @@ func TestExecutorCircuitSuccessSampling_DISP130(t *testing.T) {
 	require.False(t, exec.shouldRecordCircuitSuccess("endpoint-a", now.Add(time.Second)))
 	require.True(t, exec.shouldRecordCircuitSuccess("endpoint-b", now.Add(time.Second)))
 	require.True(t, exec.shouldRecordCircuitSuccess("endpoint-a", now.Add(time.Hour)))
+}
+
+func TestExecutorCircuitSuccessSampling_BoundsTrackedEndpoints(t *testing.T) {
+	t.Parallel()
+
+	exec := &Executor{circuitSuccessSampleInterval: time.Hour}
+	now := time.Unix(100, 0)
+	for i := range endpointSampleStateLimit + 1000 {
+		exec.shouldRecordCircuitSuccess("endpoint-"+strconv.Itoa(i), now)
+	}
+	exec.circuitSuccessMu.Lock()
+	defer exec.circuitSuccessMu.Unlock()
+	require.LessOrEqual(t, len(exec.lastCircuitSuccess), endpointSampleStateLimit)
 }
 
 func TestExecutorCircuitSuccessSampling_ClearResetsEndpoint(t *testing.T) {

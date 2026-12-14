@@ -75,7 +75,7 @@ export STRAIT_ENV="production"
 | Variable | Default | Description |
 |---|---|---|
 | `WORKER_CONCURRENCY` | `100` | How many runs an executor may have going when it starts. [Adaptive concurrency](/concepts/adaptive-concurrency) moves the limit from there. |
-| `WORKER_QUEUE_SIZE` | `0` | Local queue size per worker. `0` means unbounded. |
+| `WORKER_QUEUE_SIZE` | `1024` | Local queue size per worker. `0` means unbounded. |
 | `WORKER_DRAIN_TIMEOUT` | `30s` | How long runs in flight (`engine`) and worker calls in flight (`gateway`) may go on after a process is told to stop. Set the platform's [kill timeout](/operations/health-readiness#wiring-probes) to at least 35 seconds more than this. |
 | `WORKER_COMPLETION_WINDOW` | `5ms` | How long a finished run waits for others so their results are written in one batch, from `0` to `5ms`. A lone result is written at once. `0` writes each result alone. |
 | `WORKER_EVENT_CHANNEL_SIZE` | `1024` | Buffered capacity for internal run-lifecycle events. Raise only after measuring subscriber lag. |

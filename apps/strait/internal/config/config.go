@@ -293,7 +293,7 @@ type Config struct {
 	DefaultJobMaxAttempts    int `env:"DEFAULT_JOB_MAX_ATTEMPTS" default:"3"`
 	DefaultJobTimeoutSecs    int `env:"DEFAULT_JOB_TIMEOUT_SECS" default:"300"`
 	DefaultJobMaxConcurrency int `env:"DEFAULT_JOB_MAX_CONCURRENCY" default:"0"`
-	WorkerQueueSize          int `env:"WORKER_QUEUE_SIZE" default:"0"`
+	WorkerQueueSize          int `env:"WORKER_QUEUE_SIZE" default:"1024"`
 	MaxDequeueBatchSize      int `env:"MAX_DEQUEUE_BATCH_SIZE" default:"50"`
 
 	// Scheduler settings

@@ -1409,7 +1409,7 @@ func retryPolicyForDelivery(d *domain.WebhookDelivery) string {
 	}
 }
 
-const maxWebhookBackoff time.Duration = 1_800_000_000_000
+const maxWebhookBackoff time.Duration = 30 * time.Minute
 
 // fixedWebhookBackoff is the wait between attempts of the fixed retry policy.
 const fixedWebhookBackoff = 5 * time.Second

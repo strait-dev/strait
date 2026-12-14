@@ -266,6 +266,9 @@ func capacityErrors(c *Config) []error {
 	if c.CronFireWorkers < 0 || c.CronFireWorkers > MaxCronFireWorkers {
 		errs = append(errs, fmt.Errorf("CRON_FIRE_WORKERS must be between 0 and %d, got %d", MaxCronFireWorkers, c.CronFireWorkers))
 	}
+	if c.WorkerQueueSize < 0 {
+		errs = append(errs, fmt.Errorf("WORKER_QUEUE_SIZE must be >= 0, got %d", c.WorkerQueueSize))
+	}
 	if c.DBMaxConns < 1 {
 		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
 	}

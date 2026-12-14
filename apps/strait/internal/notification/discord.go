@@ -14,6 +14,8 @@ type DiscordSender struct {
 	guard  httputil.Guard
 }
 
+var _ ChannelSender = (*DiscordSender)(nil)
+
 // NewDiscordSender creates a new DiscordSender with the given HTTP client. guard is
 // the destination policy of the deployment; the zero value is strict.
 func NewDiscordSender(client *http.Client, guard httputil.Guard) *DiscordSender {

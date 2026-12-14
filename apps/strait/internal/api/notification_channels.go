@@ -123,7 +123,7 @@ func redactNotificationChannel(c *domain.NotificationChannel) *domain.Notificati
 
 func redactNotificationChannelList(in []domain.NotificationChannel) []domain.NotificationChannel {
 	if len(in) == 0 {
-		return in
+		return []domain.NotificationChannel{}
 	}
 	out := make([]domain.NotificationChannel, len(in))
 	for i := range in {

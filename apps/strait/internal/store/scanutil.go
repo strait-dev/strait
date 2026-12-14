@@ -86,7 +86,10 @@ func streamRows[T any](rows pgx.Rows, op string, scan func(scanTarget) (*T, erro
 			return err
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("%s rows: %w", op, err)
+	}
+	return nil
 }
 
 // taggedQuery is a SELECT of a tagged table, filtered on the project bound to

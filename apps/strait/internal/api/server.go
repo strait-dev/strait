@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -391,6 +390,11 @@ const (
 	// backgroundWorkers is the size of the server's pool for work that
 	// outlives its request.
 	backgroundWorkers = 4
+	// backgroundQueueSize bounds the tasks waiting for those workers. A busy
+	// or slow database must not let fire-and-forget work grow without limit.
+	backgroundQueueSize = 1024
+	// backgroundDrainTimeout bounds Close waiting for queued background work.
+	backgroundDrainTimeout = 5 * time.Second
 	// minAuditAsyncBufferSize is the smallest configured audit buffer used.
 	minAuditAsyncBufferSize = 256
 	defaultPermCacheTTL     = 30 * time.Second
@@ -425,7 +429,7 @@ func NewServer(deps ServerDeps) *Server {
 		workerJobBarrier:   newWorkerJobBarrier(workerJobBarrierTTL(deps.Config), deps.RedisClient),
 		oidcVerifier:       oidcVerifierOrDisabled(deps.Config),
 		sessions:           newSessionVerifier(deps.Config),
-		bgPool:             pool.New("api-background", pool.Policy{Workers: backgroundWorkers, Queue: math.MaxInt}),
+		bgPool:             pool.New("api-background", pool.Policy{Workers: backgroundWorkers, Queue: backgroundQueueSize}),
 		taskHook:           deps.TaskHook,
 		rateLimiter:        ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
 		authLimiter:        ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
@@ -565,7 +569,9 @@ func (s *Server) Close() {
 		s.healthSampler.Stop()
 	}
 	if s.bgPool != nil {
-		if err := s.bgPool.Drain(context.Background()); err != nil {
+		drainCtx, cancel := context.WithTimeout(context.Background(), backgroundDrainTimeout)
+		defer cancel()
+		if err := s.bgPool.Drain(drainCtx); err != nil {
 			slog.Error("background tasks of the api did not end", fieldError, err)
 		}
 	}
@@ -587,7 +593,8 @@ func (s *Server) taskContext() context.Context {
 }
 
 // runInBackground runs fn on the background pool, off the request path. It never
-// waits: the queue has no limit. After Close it drops fn, which no request needs.
+// waits: when the bounded queue is full, fn is refused and logged. After Close
+// it drops fn, which no request needs.
 //
 //nolint:contextcheck,nolintlint // the task outlives the request that starts it.
 func (s *Server) runInBackground(task string, fn func()) {

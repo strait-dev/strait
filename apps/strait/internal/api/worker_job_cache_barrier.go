@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -50,17 +51,23 @@ func (s *Server) invalidateWorkerJobCache(ctx context.Context, jobID string, ver
 		s.apiJobCache.Invalidate(ctx, jobID, version)
 	}
 	if s.workerJobBarrier != nil {
-		_ = s.workerJobBarrier.StrongInvalidate(
+		if err := s.workerJobBarrier.StrongInvalidate(
 			ctx,
 			strongCachePolicy(workerJobCacheNamespace),
 			jobID,
 			jobID,
 			cacheVersionBarrier(version),
 			s.cacheBus,
-		)
+		); err != nil {
+			slog.Error("worker job cache: invalidation incomplete",
+				fieldJobID, jobID, fieldError, err)
+		}
 		return
 	}
 	if s.cacheBus != nil {
-		_ = s.cacheBus.PublishInvalidate(ctx, workerJobCacheNamespace, jobID, version)
+		if err := s.cacheBus.PublishInvalidate(ctx, workerJobCacheNamespace, jobID, version); err != nil {
+			slog.Error("worker job cache: invalidation broadcast failed",
+				fieldJobID, jobID, fieldError, err)
+		}
 	}
 }
