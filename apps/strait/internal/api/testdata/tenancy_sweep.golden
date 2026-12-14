@@ -43,6 +43,12 @@ DELETE /v1/pipeline-runs/{pipelineRunID} | key | 404 pipeline run not found
 DELETE /v1/pipeline-runs/{pipelineRunID} | internal | 404 pipeline run not found
 DELETE /v1/pipelines/{pipelineID} | key | 404 pipeline not found
 DELETE /v1/pipelines/{pipelineID} | internal | 404 pipeline not found
+DELETE /v1/pipelines/{pipelineID}/draft | key | 404 pipeline not found
+DELETE /v1/pipelines/{pipelineID}/draft | internal | 404 pipeline not found
+DELETE /v1/pipelines/{pipelineID}/simulations/{simulationID}/share | key | 404 pipeline not found
+DELETE /v1/pipelines/{pipelineID}/simulations/{simulationID}/share | internal | 404 pipeline not found
+DELETE /v1/pipelines/{pipelineID}/simulations/{simulationID}/share (own parent) | key | 404 simulation not found
+DELETE /v1/pipelines/{pipelineID}/simulations/{simulationID}/share (own parent) | internal | 404 simulation not found
 DELETE /v1/projects/{projectID} | key | 403 access denied
 DELETE /v1/projects/{projectID} | internal | 403 access denied
 DELETE /v1/projects/{projectID}/suspension | key | 403 admin access required
@@ -150,10 +156,16 @@ GET /v1/pipelines/{pipelineID}/active-versions | key | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/active-versions | internal | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/canary | key | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/canary | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/draft | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/draft | internal | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/graph | key | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/graph | internal | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/runs | key | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/runs | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/simulations/{simulationID} | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/simulations/{simulationID} | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/simulations/{simulationID} (own parent) | key | 404 simulation not found
+GET /v1/pipelines/{pipelineID}/simulations/{simulationID} (own parent) | internal | 404 simulation not found
 GET /v1/pipelines/{pipelineID}/versions | key | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/versions | internal | 404 pipeline not found
 GET /v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID} | key | 404 pipeline not found
@@ -337,12 +349,22 @@ POST /v1/pipelines/{pipelineID}/canary/rollback | key | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/canary/rollback | internal | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/clone | key | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/clone | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/draft/publish | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/draft/publish | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/draft/validate | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/draft/validate | internal | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/dry-run | key | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/dry-run | internal | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/plan | key | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/plan | internal | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/simulate | key | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/simulate | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/simulations | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/simulations | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/simulations/{simulationID}/share | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/simulations/{simulationID}/share | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/simulations/{simulationID}/share (own parent) | key | 404 simulation not found
+POST /v1/pipelines/{pipelineID}/simulations/{simulationID}/share (own parent) | internal | 404 simulation not found
 POST /v1/pipelines/{pipelineID}/trigger | key | 404 pipeline not found
 POST /v1/pipelines/{pipelineID}/trigger | internal | 404 pipeline not found
 POST /v1/projects/{id}/audit/rotate-key | key | 403 admin access required
@@ -379,6 +401,8 @@ PUT /v1/organizations/{orgID}/members/{userID} | key | 403 admin access required
 PUT /v1/organizations/{orgID}/members/{userID} (own parent) | key | 403 admin access required
 PUT /v1/pipeline-policies/{projectID} | key | 404 not found
 PUT /v1/pipeline-policies/{projectID} | internal | 404 not found
+PUT /v1/pipelines/{pipelineID}/draft | key | 404 pipeline not found
+PUT /v1/pipelines/{pipelineID}/draft | internal | 404 pipeline not found
 PUT /v1/projects/{id}/audit/retention | key | 403 admin access required
 PUT /v1/projects/{id}/quotas/audit-export-cap | key | 403 admin access required
 PUT /v1/projects/{projectID}/settings | key | 403 access denied

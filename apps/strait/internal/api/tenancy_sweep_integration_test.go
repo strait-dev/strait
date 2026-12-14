@@ -436,6 +436,7 @@ func TestAnotherProjectsObjectIsRefused(t *testing.T) {
 			}
 			// These read something the row may not have.
 			if strings.HasSuffix(c.pattern, "/compensation-plan") || c.pattern == "/v1/pipelines/{pipelineID}/canary" ||
+				c.pattern == "/v1/pipelines/{pipelineID}/draft" ||
 				c.pattern == "/v1/runs/{runID}/payload" || c.pattern == "/v1/runs/{runID}/result" {
 				continue
 			}

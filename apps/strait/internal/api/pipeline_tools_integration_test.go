@@ -153,8 +153,11 @@ func TestPipelineToolsStayInTheEnvironmentOfTheKey(t *testing.T) {
 	token := map[string]any{"token": jsonField(t, share.Body.String(), "token")}
 
 	for _, c := range []struct{ method, path string }{
-		{http.MethodPost, "/v1/pipelines/" + pipeline + "/simulate"}, {http.MethodPost, simulations},
-		{http.MethodGet, simulation}, {http.MethodPost, simulation + "/share"}, {http.MethodDelete, simulation + "/share"},
+		{http.MethodPost, "/v1/pipelines/" + pipeline + "/simulate"},
+		{http.MethodPost, simulations},
+		{http.MethodGet, simulation},
+		{http.MethodPost, simulation + "/share"},
+		{http.MethodDelete, simulation + "/share"},
 	} {
 		var body any
 		if c.method == http.MethodPost {

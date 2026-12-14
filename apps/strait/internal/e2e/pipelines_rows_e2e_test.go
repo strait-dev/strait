@@ -406,6 +406,13 @@ func TestPipelineUndoE2E(t *testing.T) {
 		runID := asString(t, wfTriggerPipeline(t, rig.srv, asString(t, wf, "id"), projectID, nil, nil), "id")
 
 		rig.finishJobStep(t, runID, "charge", domain.RunStateCompleted)
+		_, err := testEnv.DB.Pool.Exec(ctx, `
+			WITH role AS (
+				INSERT INTO project_roles (project_id, name, permissions) VALUES ($1, 'approver', ARRAY[$2::text]) RETURNING id
+			)
+			INSERT INTO project_member_roles (project_id, user_id, role_id) SELECT $1, 'approver@example.com', id FROM role`,
+			projectID, domain.ScopePipelinesWrite)
+		require.NoError(t, err)
 		approve := authedRequest(http.MethodPost, "/v1/pipeline-runs/"+runID+"/steps/ok/approve", `{}`, projectID)
 		approve.Header.Set("X-Actor-Id", "approver@example.com")
 		w := httptest.NewRecorder()
