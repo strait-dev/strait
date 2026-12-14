@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -81,7 +81,8 @@ func loadConfig() (config, error) {
 	return cfg, nil
 }
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // the one stream loop of a manual test worker
+// run connects the worker and serves its stream until ctx ends or the stream does. The reader and
+// the tasks end with the loop. A panic in one of them ends the worker.
 func run(ctx context.Context, cfg config) error {
 	conn, err := grpc.NewClient(
 		cfg.GRPCAddr,
@@ -93,11 +94,15 @@ func run(ctx context.Context, cfg config) error {
 	}
 	defer conn.Close()
 
-	client := workerv1.NewWorkerServiceClient(conn)
-	streamCtx, streamCancel := context.WithCancel(ctx)
-	defer streamCancel()
+	_, err = tick.Run(ctx, tick.NoLimit, func(ctx context.Context, g *tick.Group) (tick.None, error) {
+		return tick.None{}, serveStream(ctx, g, workerv1.NewWorkerServiceClient(conn), cfg)
+	})
+	return err
+}
 
-	outCtx := metadata.NewOutgoingContext(streamCtx, metadata.Pairs("authorization", "Bearer "+cfg.APIKey))
+//nolint:cyclop,gocognit,gocyclo,maintidx // the one stream loop of a manual test worker
+func serveStream(ctx context.Context, g *tick.Group, client workerv1.WorkerServiceClient, cfg config) error {
+	outCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+cfg.APIKey))
 	stream, err := client.StreamTasks(outCtx)
 	if err != nil {
 		return fmt.Errorf("open stream: %w", err)
@@ -108,27 +113,24 @@ func run(ctx context.Context, cfg config) error {
 	}
 	slog.Info("dogfood worker registering", "worker_id", cfg.WorkerID, "queue", cfg.QueueName)
 
-	var wg conc.WaitGroup
-	defer wg.Wait()
-
 	inbound := make(chan *workerv1.ServerMessage, 16)
 	outbound := make(chan *workerv1.WorkerMessage, 16)
 	recvErr := make(chan error, 1)
 
-	wg.Go(func() {
+	g.Go("receive", func(context.Context) (tick.None, error) {
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
 				select {
 				case recvErr <- err:
-				case <-streamCtx.Done():
+				case <-ctx.Done():
 				}
-				return
+				return tick.None{}, nil
 			}
 			select {
 			case inbound <- msg:
-			case <-streamCtx.Done():
-				return
+			case <-ctx.Done():
+				return tick.None{}, nil
 			}
 		}
 	})
@@ -139,9 +141,9 @@ func run(ctx context.Context, cfg config) error {
 
 	for {
 		select {
-		case <-streamCtx.Done():
+		case <-ctx.Done():
 			_ = stream.CloseSend()
-			return streamCtx.Err()
+			return ctx.Err()
 		case err := <-recvErr:
 			if isCleanStreamClose(err) {
 				return nil
@@ -165,12 +167,13 @@ func run(ctx context.Context, cfg config) error {
 			switch payload := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
 				assignment := payload.TaskAssignment //nolint:nilaway // the type switch matched a non-nil oneof wrapper
-				wg.Go(func() {
-					result := executeAssignment(streamCtx, cfg, assignment)
+				g.Go("task", func(ctx context.Context) (tick.None, error) {
+					result := executeAssignment(ctx, cfg, assignment)
 					select {
 					case outbound <- result:
-					case <-streamCtx.Done():
+					case <-ctx.Done():
 					}
+					return tick.None{}, nil
 				})
 			case *workerv1.ServerMessage_Ack:
 				slog.Info("dogfood worker ack", "id", payload.Ack.GetId()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
