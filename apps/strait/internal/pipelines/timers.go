@@ -41,6 +41,7 @@ const (
 var timerKinds = []store.TimerKind{
 	store.TimerSleep, store.TimerEventTimeout, store.TimerApprovalTimeout,
 	store.TimerRunDeadline, store.TimerPipelineTimeout, store.TimerStepAdvance,
+	store.TimerUndo,
 }
 
 // TimerDriver fires the timers table. One process at a time leads: it fires what

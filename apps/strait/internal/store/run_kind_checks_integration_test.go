@@ -49,7 +49,7 @@ func TestRunKindChecks_MatchTheDomain(t *testing.T) {
 
 	for _, kind := range domain.RunKinds() {
 		for _, state := range domain.RunStates() {
-			for _, undo := range append(domain.UndoStates(), domain.UndoStateNone) {
+			for _, undo := range append(domain.UndoStates(), domain.UndoNone) {
 				name := fmt.Sprintf("%s %s undo=%q", kind, state, undo)
 				indexState, refusedBy := insert(kind, state, undo)
 				switch {

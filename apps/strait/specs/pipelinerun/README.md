@@ -43,7 +43,7 @@ The model is ahead of the code in three places, until pipeline runs are rows of 
 | `Resume` | `handleResumePipelineRun`, `ResumePipelineRun`: paused to running, then the runnable steps start; it does not check completion |
 | `Cancel` | `handleCancelPipelineRun`, `handleBulkCancelPipelineRuns`, `StepCallback.EndRuns`, `internal/pipelines/end_run.go`: any run that is not over, and the steps still open. The child runs below it end canceled the same way; the model has one run |
 | `Expire` | `TimerDriver.timeOutPipeline`, `internal/pipelines/timers.go`: a running or paused run past its timeout |
-| `BeginUndo`, `EndUndo` | `CheckUndoMove`, `handleCompensationJobTerminal`: a run that ended without completing starts its undo, which ends done or failed. The order of the undo steps, and what they wait for, is [undo](../undo/README.md) |
+| `BeginUndo`, `EndUndo` | `CheckUndoMove`, `beginUndo` and `endUndo` in `internal/pipelines/undo.go`: a run that ended without completing starts its undo, which ends done or failed. The order of the undo steps, and what they wait for, is [undo](../undo/README.md) |
 | `Retry` | `handleRetryPipelineStep`, `handleReplayPipelineSubtree`: the new linked run is a row of its own |
 | `Delete` | `DeleteRetainedRuns`, and the delete of a project |
 | `JobLoop` | only in a Broken configuration: a loop for job runs that does not name its kinds |

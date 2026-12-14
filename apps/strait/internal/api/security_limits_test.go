@@ -385,12 +385,6 @@ type secLimitApprovals struct {
 	st *secSweepStore
 }
 
-func (a secLimitApprovals) asked(method string, limit int) {
-	a.st.mu.Lock()
-	defer a.st.mu.Unlock()
-	a.st.calls = append(a.st.calls, secSweepCall{Method: method, Ints: []int64{int64(limit)}})
-}
-
 func (a secLimitApprovals) List(_ context.Context, _ store.TenantScope, _ access.Actor, f approvals.Filter) ([]approvals.View, error) {
 	a.asked("approvals.List", f.Limit)
 	return nil, nil
@@ -399,6 +393,12 @@ func (a secLimitApprovals) List(_ context.Context, _ store.TenantScope, _ access
 func (a secLimitApprovals) Routes(_ context.Context, _ store.ProjectScope, limit int, _ string) ([]approvals.Route, error) {
 	a.asked("approvals.Routes", limit)
 	return nil, nil
+}
+
+func (a secLimitApprovals) asked(method string, limit int) {
+	a.st.mu.Lock()
+	defer a.st.mu.Unlock()
+	a.st.calls = append(a.st.calls, secSweepCall{Method: method, Ints: []int64{int64(limit)}})
 }
 
 // TestSecurityListLimits asks every list route for far more rows than the
