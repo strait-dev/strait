@@ -26,21 +26,22 @@ func loopsEnd(t *testing.T, scope *tick.Scope) {
 	require.NoError(t, scope.Drain(ctx), "a goroutine outlived its stream")
 }
 
+// unitStreamLoops is what runWorkerStreamLoops needs for a stream over channels.
+func unitStreamLoops(ctx context.Context, workerID string) (workerStreamLoopConfig, *unitWorkerStream) {
+	var closeSub bool
+	stream := newUnitWorkerStream(ctx)
+	return workerStreamLoopConfig{
+		loops: newStreamLoops(ctx), handlerGate: &streamHandlerGate{}, ctx: ctx, stream: stream,
+		registered: registeredWorkerStream{
+			worker: &ConnectedWorker{revokeCh: make(chan struct{})}, sendCh: make(chan *workerv1.ServerMessage, 1),
+		},
+		registration: &workerv1.WorkerRegistration{WorkerId: workerID}, projectID: "proj-1", apiKeyID: "key-1",
+		closeRevokeSubOnEarlyReturn: &closeSub, closeExpireSubOnEarlyReturn: &closeSub,
+	}, stream
+}
+
 func TestStreamLoops(t *testing.T) {
 	t.Parallel()
-
-	open := func(ctx context.Context, worker string) (workerStreamLoopConfig, *unitWorkerStream) {
-		var closeSub bool
-		stream := newUnitWorkerStream(ctx)
-		return workerStreamLoopConfig{
-			loops: newStreamLoops(ctx), handlerGate: &streamHandlerGate{}, ctx: ctx, stream: stream,
-			registered: registeredWorkerStream{
-				worker: &ConnectedWorker{revokeCh: make(chan struct{})}, sendCh: make(chan *workerv1.ServerMessage, 1),
-			},
-			registration: &workerv1.WorkerRegistration{WorkerId: worker}, projectID: "proj-1", apiKeyID: "key-1",
-			closeRevokeSubOnEarlyReturn: &closeSub, closeExpireSubOnEarlyReturn: &closeSub,
-		}, stream
-	}
 
 	t.Run("WRK-273 a panic in one stream ends that stream and no other, and leaves no goroutine", func(t *testing.T) {
 		t.Parallel()
@@ -49,9 +50,9 @@ func TestStreamLoops(t *testing.T) {
 		defer endBroken()
 		otherCtx, endOther := context.WithCancel(t.Context())
 		defer endOther()
-		broken, stream := open(brokenCtx, "broken")
+		broken, stream := unitStreamLoops(brokenCtx, "broken")
 		broken.stream = panickingStream{unitWorkerStream: stream, onSend: true}
-		other, otherStream := open(otherCtx, "other")
+		other, otherStream := unitStreamLoops(otherCtx, "other")
 
 		wg := tasks.New(t)
 		ended := make(chan error, 1)

@@ -229,18 +229,14 @@ func TestWorkerServiceAPIKeyLookupResolver(t *testing.T) {
 func TestWorkerStreamGoroutineCount(t *testing.T) {
 	t.Parallel()
 
-	disconnectSub, err := noopPub{}.Subscribe(t.Context(), "disconnect")
-	require.NoError(t, err)
 	revokeSub, err := noopPub{}.Subscribe(t.Context(), "revoke")
 	require.NoError(t, err)
-	t.Cleanup(disconnectSub.Close)
 	t.Cleanup(revokeSub.Close)
 
-	require.Equal(t, 2, workerStreamGoroutineCount(nil, nil, false))
-	require.Equal(t, 3, workerStreamGoroutineCount(disconnectSub, nil, false))
-	require.Equal(t, 3, workerStreamGoroutineCount(nil, revokeSub, false))
-	require.Equal(t, 3, workerStreamGoroutineCount(nil, nil, true))
-	require.Equal(t, 5, workerStreamGoroutineCount(disconnectSub, revokeSub, true))
+	require.Equal(t, 2, workerStreamGoroutineCount(nil, false))
+	require.Equal(t, 3, workerStreamGoroutineCount(revokeSub, false))
+	require.Equal(t, 3, workerStreamGoroutineCount(nil, true))
+	require.Equal(t, 4, workerStreamGoroutineCount(revokeSub, true))
 }
 
 func TestStartWorkerSendLoop(t *testing.T) {
@@ -328,46 +324,61 @@ func TestStartWorkerRecvLoop(t *testing.T) {
 	wg.Wait()
 }
 
-func TestListenForWorkerForceDisconnect_WRK154(t *testing.T) {
+func TestWorkerForceDisconnect_WRK154(t *testing.T) {
 	t.Parallel()
+
+	setup := func(t *testing.T) (ended chan error, disconnect chan []byte, stop context.CancelFunc, closed *atomic.Bool) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		ended, disconnect, closed = make(chan error, 1), make(chan []byte, 1), &atomic.Bool{}
+		svc := &workerService{pub: oneSubscription{sub: pubsub.NewSubscription(disconnect, func() { closed.Store(true) })}}
+		cfg, _ := unitStreamLoops(ctx, "worker-1")
+		tasks.New(t).Go(func() { ended <- svc.runWorkerStreamLoops(cfg) })
+		return ended, disconnect, cancel, closed
+	}
 
 	t.Run("disconnect signal closes stream", func(t *testing.T) {
 		t.Parallel()
 
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		ch := make(chan []byte, 1)
-		var closed atomic.Bool
-		sub := pubsub.NewSubscription(ch, func() { closed.Store(true) })
-		streamErr := make(chan error, 1)
-		wg := tasks.New(t)
-
-		listenForWorkerForceDisconnect(ctx, wg, streamErr, sub, "worker-1", "proj-1")
-		ch <- []byte("disconnect")
-
-		require.ErrorIs(t, requireLoopErr(t, streamErr), errForceDisconnected)
-		wg.Wait()
+		ended, disconnect, _, closed := setup(t)
+		disconnect <- []byte("disconnect")
+		require.ErrorIs(t, requireLoopErr(t, ended), errForceDisconnected)
 		require.True(t, closed.Load())
 	})
 
 	t.Run("context cancellation closes subscription", func(t *testing.T) {
 		t.Parallel()
 
-		ctx, cancel := context.WithCancel(t.Context())
-		ch := make(chan []byte)
-		var closed atomic.Bool
-		sub := pubsub.NewSubscription(ch, func() { closed.Store(true) })
-		streamErr := make(chan error, 1)
-		wg := tasks.New(t)
-
-		listenForWorkerForceDisconnect(ctx, wg, streamErr, sub, "worker-1", "proj-1")
-		cancel()
-
-		require.NoError(t, requireLoopErr(t, streamErr))
-		wg.Wait()
+		ended, _, stop, closed := setup(t)
+		stop()
+		if err := requireLoopErr(t, ended); err != nil {
+			require.ErrorIs(t, err, context.Canceled)
+		}
 		require.True(t, closed.Load())
 	})
+
+	t.Run("a disconnect cuts the flush of a stream that is being finished", func(t *testing.T) {
+		t.Parallel()
+
+		ending, disconnect := newStreamFinish(), make(chan []byte)
+		ending.finish()
+		ended := make(chan error, 1)
+		tasks.New(t).Go(func() { ended <- streamEnd(make(chan error), ending.finished(), disconnect) })
+		disconnect <- []byte("disconnect")
+		require.ErrorIs(t, requireLoopErr(t, ended), errForceDisconnected)
+	})
+}
+
+// oneSubscription is a publisher whose only subscription is sub.
+type oneSubscription struct {
+	noopPub
+
+	sub *pubsub.Subscription
+}
+
+func (p oneSubscription) Subscribe(context.Context, string) (*pubsub.Subscription, error) {
+	return p.sub, nil
 }
 
 func TestListenForAPIKeyRevocation(t *testing.T) {

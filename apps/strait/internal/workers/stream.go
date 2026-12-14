@@ -188,14 +188,12 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	watchesKey := cfg.apiKeyHasExpiry || cfg.expireKeySub != nil || cfg.registered.worker.token != nil
 	// One extra slot: the send stall watchdog reports from a timer callback in
 	// addition to the loop goroutines, and no sender may ever block.
-	streamErr := make(chan error, workerStreamGoroutineCount(
-		disconnectSub,
-		cfg.revokeKeySub,
-		watchesKey,
-	)+1+maxExtraResultWrites)
+	streamErr := make(chan error, workerStreamGoroutineCount(cfg.revokeKeySub, watchesKey)+1+maxExtraResultWrites)
 
+	var disconnects <-chan []byte
 	if disconnectSub != nil {
-		listenForWorkerForceDisconnect(listenCtx, listeners, streamErr, disconnectSub, reg.GetWorkerId(), cfg.projectID)
+		defer disconnectSub.Close()
+		disconnects = disconnectSub.Ch
 	}
 	if cfg.revokeKeySub != nil {
 		*cfg.closeRevokeSubOnEarlyReturn = false
@@ -222,7 +220,10 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		cfg.projectID,
 		newWorkerStreamGuardForWorker(cw),
 	)
-	firstErr := streamEnd(streamErr, cw.ending.finished())
+	firstErr := streamEnd(streamErr, cw.ending.finished(), disconnects)
+	if errors.Is(firstErr, errForceDisconnected) {
+		slog.Info("grpc worker force-disconnect received", fieldWorkerID, reg.GetWorkerId(), fieldProjectID, cfg.projectID)
+	}
 	s.declineUnsent(cfg.ctx, cw)
 	if errors.Is(firstErr, errGatewayDraining) {
 		// The worker may have sent an answer just before. It counts if it has reached this process.
@@ -262,20 +263,25 @@ func (s *workerService) declineUnsent(ctx context.Context, w *ConnectedWorker) {
 }
 
 // streamEnd waits for the end of the stream and returns why the stream ends. A worker that does not
-// read cannot hold up a server that wants to finish the stream.
-func streamEnd(streamErr <-chan error, finish <-chan struct{}) error {
-	select {
-	case err := <-streamErr:
-		return err
-	case <-finish:
-	}
-	flush := time.NewTimer(streamFlushTimeout)
-	defer flush.Stop()
-	select {
-	case err := <-streamErr:
-		return err
-	case <-flush.C:
-		return errGatewayDraining
+// read cannot hold up a server that wants to finish the stream. The handler has nothing else to do
+// meanwhile, so it listens for a forced disconnect itself: a goroutine for that costs every idle stream
+// about 4 KB.
+func streamEnd(streamErr <-chan error, finish <-chan struct{}, disconnects <-chan []byte) error {
+	var flushed <-chan time.Time
+	for {
+		select {
+		case err := <-streamErr:
+			return err
+		case _, ok := <-disconnects:
+			if ok {
+				return errForceDisconnected
+			}
+			disconnects = nil // A subscription that ended says nothing about the worker.
+		case <-finish:
+			finish, flushed = nil, time.After(streamFlushTimeout)
+		case <-flushed:
+			return errGatewayDraining
+		}
 	}
 }
 
@@ -304,11 +310,8 @@ func (s *workerService) subscribeWorkerDisconnect(ctx context.Context, projectID
 	return disconnectSub
 }
 
-func workerStreamGoroutineCount(disconnectSub, revokeKeySub *pubsub.Subscription, hasExpiry bool) int {
+func workerStreamGoroutineCount(revokeKeySub *pubsub.Subscription, hasExpiry bool) int {
 	goroutineCount := 2
-	if disconnectSub != nil {
-		goroutineCount++
-	}
 	if revokeKeySub != nil {
 		goroutineCount++
 	}
@@ -420,39 +423,6 @@ func (s *workerService) handleWorkerMessageRecovered(
 		}
 	}()
 	return s.handleWorkerMessage(ctx, workerID, projectID, msg)
-}
-
-func listenForWorkerForceDisconnect(
-	ctx context.Context,
-	loops loopGroup,
-	streamErr chan<- error,
-	disconnectSub *pubsub.Subscription,
-	workerID string,
-	projectID string,
-) {
-	goStreamLoop(loops, loopForceDisconnect, reportStreamEnd(streamErr), func() {
-		defer disconnectSub.Close()
-		signalCh := disconnectSub.Ch
-		for {
-			select {
-			case <-ctx.Done():
-				streamErr <- nil
-				return
-			case _, ok := <-signalCh:
-				// A subscription that ended says nothing about the worker.
-				if !ok {
-					signalCh = nil
-					continue
-				}
-				slog.Info("grpc worker force-disconnect received",
-					fieldWorkerID, workerID,
-					fieldProjectID, projectID,
-				)
-				streamErr <- errForceDisconnected
-				return
-			}
-		}
-	})
 }
 
 func streamDisconnectReason(err error) string {

@@ -337,7 +337,7 @@ func TestDrainFinishesStreams(t *testing.T) {
 		ending := newStreamFinish()
 		ending.finish()
 		start := time.Now()
-		require.ErrorIs(t, streamEnd(make(chan error), ending.finished()), errGatewayDraining)
+		require.ErrorIs(t, streamEnd(make(chan error), ending.finished(), nil), errGatewayDraining)
 		assert.Less(t, time.Since(start), 2*streamFlushTimeout)
 	})
 

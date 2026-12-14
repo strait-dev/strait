@@ -106,11 +106,15 @@ func TestWRK163_ClosedSubscriptionIsNotAControlSignal(t *testing.T) {
 		streamErr := make(chan error, 1)
 		wg := tasks.New(t)
 
-		listenForWorkerForceDisconnect(ctx, wg, streamErr, closedPubSubSubscription(t), "worker-1", "proj-1")
+		cfg, _ := unitStreamLoops(ctx, "worker-1")
+		svc := &workerService{pub: oneSubscription{sub: closedPubSubSubscription(t)}}
+		wg.Go(func() { streamErr <- svc.runWorkerStreamLoops(cfg) })
 
 		assertStreamStaysOpen(t, streamErr)
 		cancel()
-		require.NoError(t, requireLoopErr(t, streamErr))
+		if err := requireLoopErr(t, streamErr); err != nil {
+			require.ErrorIs(t, err, context.Canceled)
+		}
 		wg.Wait()
 	})
 }
