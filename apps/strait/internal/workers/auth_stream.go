@@ -170,6 +170,7 @@ func (w *streamKeyWatch) run(ctx context.Context) error {
 	// The revocation and expiry channels share a connection, so one re-read here
 	// covers both after messages may have been lost.
 	var recheck apiKeyRecheck
+	defer recheck.stop()
 	for {
 		// A refresh that is ready together with the deadline must not win.
 		if w.key.passed() {

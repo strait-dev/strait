@@ -197,6 +197,14 @@ func (n *QueueNotifier) Run(ctx context.Context) {
 	if listen == nil {
 		listen = n.listenLoop
 	}
+	timer := time.NewTimer(0)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			return
@@ -225,10 +233,11 @@ func (n *QueueNotifier) Run(ctx context.Context) {
 		)
 		attempt++
 
+		timer.Reset(delay)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-timer.C:
 		}
 
 		// If the loop successfully connects on the next iteration it

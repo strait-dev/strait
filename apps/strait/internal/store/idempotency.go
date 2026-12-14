@@ -205,12 +205,24 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 	}
 
 	var lastErr error
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for attempt := range idempotencyMaxAttempts {
 		if attempt > 0 {
+			delay := idempotencyBackoffWithJitter(attempt)
+			if timer == nil {
+				timer = time.NewTimer(delay)
+			} else {
+				timer.Reset(delay)
+			}
 			select {
 			case <-ctx.Done():
 				return "", 0, nil, nil, ctx.Err()
-			case <-time.After(idempotencyBackoffWithJitter(attempt)):
+			case <-timer.C:
 			}
 		}
 		// Locks that stay split belong to another key, so the last attempt goes

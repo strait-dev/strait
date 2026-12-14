@@ -63,6 +63,12 @@ func (q *Queries) RunInTx(ctx context.Context, fn func(ctx context.Context, q *Q
 		retries = 0
 	}
 
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for attempt := 0; ; attempt++ {
 		err := q.runTxOnce(ctx, beginner, fn)
 		if err == nil || !IsTxConflict(err) {
@@ -71,10 +77,16 @@ func (q *Queries) RunInTx(ctx context.Context, fn func(ctx context.Context, q *Q
 		if attempt >= retries {
 			return &TxConflictError{Attempts: attempt + 1, cause: err}
 		}
+		delay := txConflictDelay(attempt)
+		if timer == nil {
+			timer = time.NewTimer(delay)
+		} else {
+			timer.Reset(delay)
+		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("run in transaction: %w", ctx.Err())
-		case <-time.After(txConflictDelay(attempt)):
+		case <-timer.C:
 		}
 	}
 }

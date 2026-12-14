@@ -26,18 +26,40 @@ const (
 // apiKeyRecheck schedules the next re-read of a stream's API key. The zero value
 // has nothing scheduled.
 type apiKeyRecheck struct {
+	timer   *time.Timer
 	due     <-chan time.Time
 	backoff time.Duration
 }
 
 func (r *apiKeyRecheck) schedule() {
 	r.backoff = 0
-	r.due = time.After(rand.N(apiKeyRecheckSpread)) //nolint:gosec // jitter needs no cryptographic randomness
+	r.arm(rand.N(apiKeyRecheckSpread)) //nolint:gosec // jitter needs no cryptographic randomness
 }
 
 func (r *apiKeyRecheck) retry() {
 	r.backoff = min(max(2*r.backoff, apiKeyRecheckMinRetry), apiKeyRecheckMaxRetry)
-	r.due = time.After(r.backoff + rand.N(apiKeyRecheckSpread)) //nolint:gosec // jitter needs no cryptographic randomness
+	r.arm(r.backoff + rand.N(apiKeyRecheckSpread)) //nolint:gosec // jitter needs no cryptographic randomness
+}
+
+func (r *apiKeyRecheck) arm(delay time.Duration) {
+	if r.timer == nil {
+		r.timer = time.NewTimer(delay)
+	} else {
+		if !r.timer.Stop() {
+			select {
+			case <-r.timer.C:
+			default:
+			}
+		}
+		r.timer.Reset(delay)
+	}
+	r.due = r.timer.C
+}
+
+func (r *apiKeyRecheck) stop() {
+	if r.timer != nil {
+		r.timer.Stop()
+	}
 }
 
 // checkAPIKey reads the key a stream was opened with. errAPIKeyRevoked and

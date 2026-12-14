@@ -90,13 +90,22 @@ func (s *StepCallback) ListenForJobDependencies(ctx context.Context, sessionURL 
 	if s.jobDependents == nil {
 		return
 	}
+	timer := time.NewTimer(0)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for ctx.Err() == nil {
 		if err := s.hearJobDependencies(ctx, sessionURL); err != nil && ctx.Err() == nil {
 			s.logger.Warn("job dependency listener failed", "error", err)
 		}
+		timer.Reset(jobDependentsRetry)
 		select {
 		case <-ctx.Done():
-		case <-time.After(jobDependentsRetry):
+		case <-timer.C:
 		}
 	}
 }

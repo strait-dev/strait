@@ -143,7 +143,13 @@ func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 
 	// early fires once the wake delay has passed since the first wake, so the
 	// runs that finish meanwhile share one evaluation.
+	var earlyTimer *time.Timer
 	var early <-chan time.Time
+	defer func() {
+		if earlyTimer != nil {
+			earlyTimer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -156,7 +162,12 @@ func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 			})
 		case <-e.wake.signal:
 			if early == nil {
-				early = time.After(e.wake.delay)
+				if earlyTimer == nil {
+					earlyTimer = time.NewTimer(e.wake.delay)
+				} else {
+					earlyTimer.Reset(e.wake.delay)
+				}
+				early = earlyTimer.C
 			}
 		case <-early:
 			early = nil

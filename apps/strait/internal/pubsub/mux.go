@@ -215,6 +215,14 @@ func (c *patternConn) stop() {
 func (c *patternConn) supervise(ctx context.Context) {
 	delay := minReconnectDelay
 	lost := false
+	timer := time.NewTimer(0)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for ctx.Err() == nil {
 		confirmed, err := c.receiveRecovered(ctx)
 		c.markDown() //nolint:contextcheck // the down mark is recorded after the receive context failed
@@ -230,10 +238,11 @@ func (c *patternConn) supervise(ctx context.Context) {
 			lost = true
 		}
 		recordResubscribe(ctx, c.name)
+		timer.Reset(delay/2 + rand.N(delay/2)) //nolint:gosec // jitter, not a secret
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay/2 + rand.N(delay/2)): //nolint:gosec // jitter, not a secret
+		case <-timer.C:
 		}
 		delay = min(2*delay, maxReconnectDelay)
 	}
