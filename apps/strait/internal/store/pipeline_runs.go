@@ -324,7 +324,7 @@ func (q *Queries) DeletePipelineRunsFinishedBefore(ctx context.Context, before t
 	if err := q.db.QueryRow(ctx, deletePipelineRunsSQL(`
 			SELECT id
 			FROM pipeline_runs
-			WHERE index_state IN ` + pipelineRunFinalIndexStates + `
+			WHERE index_state IN `+pipelineRunFinalIndexStates+`
 			  AND undo_state IS DISTINCT FROM 'running'
 			  AND finished_at IS NOT NULL
 			  AND finished_at < $1
