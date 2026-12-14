@@ -181,8 +181,12 @@ run_sources AS MATERIALIZED (
 const runInsertState = `(CASE WHEN NOT i.follows_schedule THEN i.state
 		WHEN i.scheduled_at > now() THEN 'scheduled' ELSE 'queued' END)`
 
-// runInsertDeadline is when the run's own run timeout passes, or NULL.
-const runInsertDeadline = `GREATEST(i.scheduled_at, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF(i.run_timeout_secs, 0), s.run_timeout_secs), 0))`
+// runInsertDeadline is when the run's own run timeout passes, or for the run of a pipeline step the
+// deadline of its pipeline run when that is sooner. NULL sets no bound.
+const runInsertDeadline = `LEAST(GREATEST(i.scheduled_at, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF(i.run_timeout_secs, 0), s.run_timeout_secs), 0)),
+		CASE WHEN i.pipeline_step_run_id IS NOT NULL
+			THEN (SELECT w.expires_at FROM pipeline_step_runs sr JOIN pipeline_runs w ON w.id = sr.pipeline_run_id
+				WHERE sr.id = i.pipeline_step_run_id) END)`
 
 // runInsertChildDeadline is runInsertDeadline for a statement that can hold a spawned child, whose
 // work is part of its parent's: the earlier of its own deadline and the parent's, where a NULL
