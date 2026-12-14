@@ -121,7 +121,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		"subscription": "webhook_subscriptions", "channel": "notification_channels", "drain": "log_drains",
 		"role": "project_roles", "mapping": "oidc_claim_mappings", "resourcePolicy": "resource_policies",
 		"tagPolicy": "tag_policies", "jobVersion": "job_versions", "pipeline": "pipelines",
-		"pipelineRun": "pipeline_runs", "pipelineVersion": "pipeline_versions", "deployment": "deployment_versions",
+		"pipelineVersion": "pipeline_versions", "deployment": "deployment_versions",
 		"source": "event_sources", "deadLetter": "pipeline_dead_letters", "auditDeadLetter": "audit_events_deadletter",
 		"auditEvent": "record_entries", "value": "big_values",
 		"approval": "approvals", "approvalRoute": "approval_routes",
@@ -133,6 +133,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		ids[name] = one(`SELECT coalesce((SELECT ` + column + `::text FROM ` + table + ` WHERE project_id = $1 LIMIT 1), '')`)
 	}
 	ids["run"] = one(`SELECT id::text FROM runs WHERE project_id = $1 AND kind = 'job'`)
+	ids["pipelineRun"] = one(`SELECT id::text FROM runs WHERE project_id = $1 AND kind = 'pipeline' LIMIT 1`)
 	ids["apiKey"] = one(`SELECT id::text FROM api_keys WHERE project_id = $1 ORDER BY created_at LIMIT 1`)
 	ids["eventKey"] = one(`SELECT event_key FROM run_waits WHERE project_id = $1`)
 	ids["sub"] = one(`SELECT s.id::text FROM event_subscriptions s JOIN event_sources e ON e.id = s.source_id WHERE e.project_id = $1`)

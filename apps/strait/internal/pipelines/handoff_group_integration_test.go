@@ -38,7 +38,7 @@ func (s *timerStack) holdRun(t *testing.T, pipelineRunID string) (release func()
 	ctx := context.Background()
 	tx, err := s.db.Pool.Begin(ctx)
 	require.NoError(t, err)
-	_, err = tx.Exec(ctx, `SELECT 1 FROM pipeline_runs WHERE id = $1 FOR UPDATE`, pipelineRunID)
+	_, err = tx.Exec(ctx, `SELECT 1 FROM runs WHERE id = $1 FOR UPDATE`, pipelineRunID)
 	require.NoError(t, err)
 	var once atomic.Bool
 	release = func() {

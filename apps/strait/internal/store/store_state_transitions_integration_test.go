@@ -1067,6 +1067,6 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 // let go after the undo it waited for.
 func setPipelineRunStarted(t *testing.T, ctx context.Context, id string, at time.Time) {
 	t.Helper()
-	_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET started_at = $2 WHERE id = $1`, id, at)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET started_at = $2 WHERE id = $1`, id, at)
 	require.NoError(t, err)
 }

@@ -239,7 +239,6 @@ func (q *Queries) DeleteRetainedPipelineRuns(ctx context.Context, scope ProjectS
 // pipeline runs $1 names, and the steps.
 const deleteStepsOfPipelineRunsSQL = `
 	WITH decisions AS (DELETE FROM pipeline_step_decisions WHERE pipeline_run_id = ANY($1::uuid[])),
-	approvals AS (DELETE FROM pipeline_step_approvals WHERE pipeline_run_id = ANY($1::uuid[])),
 	undone AS (DELETE FROM compensation_runs WHERE pipeline_run_id = ANY($1::uuid[]))
 	DELETE FROM pipeline_step_runs WHERE pipeline_run_id = ANY($1::uuid[])`
 

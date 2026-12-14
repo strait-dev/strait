@@ -27,7 +27,7 @@ func TestIntegration_EnqueueThrottledAnswers(t *testing.T) {
 	require.NoError(t, testutil.AddPipelineStep(ctx, h.q, step))
 	ended, err := h.engine.TriggerPipeline(ctx, pipeline.ID, projectID, nil, "test", nil, nil)
 	require.NoError(t, err)
-	_, err = h.db.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'failed', failure_reason = 'job_error', finished_at = now() WHERE id = $1`, ended.ID)
+	_, err = h.db.Pool.Exec(ctx, `UPDATE runs SET state = 'failed', failure_reason = 'job_error', finished_at = now() WHERE id = $1`, ended.ID)
 	require.NoError(t, err)
 
 	// Another server spent the bucket, and this one holds no lease of it.
@@ -64,7 +64,7 @@ func TestIntegration_EnqueueThrottledAnswers(t *testing.T) {
 	require.Equal(t, ErrorCodeEnqueueThrottled, want.Code)
 	require.NotEmpty(t, want.RetryAfter)
 
-	runs, pipelineRuns := h.runs(t, projectID), h.count(t, `SELECT count(*)::int FROM pipeline_runs WHERE project_id = $1`, projectID)
+	runs, pipelineRuns := h.runs(t, projectID), h.count(t, `SELECT count(*)::int FROM runs WHERE kind = 'pipeline' AND project_id = $1`, projectID)
 	for _, tt := range []struct{ name, path, body string }{
 		{"a bulk trigger with a key", "/v1/jobs/" + job.ID + "/trigger/bulk", `{"items":[{"payload":{},"idempotency_key":"k"},{"payload":{}}]}`},
 		{"a pipeline trigger", "/v1/pipelines/" + pipeline.ID + "/trigger", `{"project_id":"` + projectID + `"}`},
@@ -77,6 +77,6 @@ func TestIntegration_EnqueueThrottledAnswers(t *testing.T) {
 
 	t.Run("REST-090 a refused start leaves nothing behind", func(t *testing.T) {
 		assert.Equal(t, runs, h.runs(t, projectID))
-		assert.Equal(t, pipelineRuns, h.count(t, `SELECT count(*)::int FROM pipeline_runs WHERE project_id = $1`, projectID))
+		assert.Equal(t, pipelineRuns, h.count(t, `SELECT count(*)::int FROM runs WHERE kind = 'pipeline' AND project_id = $1`, projectID))
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ type environmentRow struct {
 // project when environmentID is "".
 type environmentCase func(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow
 
+// The key is the table, with the kind of its rows after it when a table has several.
 var environmentDriven = map[string]environmentCase{
 	"approvals":               environmentApproval,
 	"batch_operations":        environmentBatchOperation,
@@ -50,7 +52,7 @@ var environmentDriven = map[string]environmentCase{
 	"webhook_deliveries":      environmentWebhookDelivery,
 	"worker_tasks":            environmentWorkerTask,
 	"workers":                 environmentWorker,
-	"pipeline_runs":           environmentPipelineRun,
+	"runs of pipelines":       environmentPipelineRun,
 	"pipelines":               environmentPipeline,
 }
 
@@ -123,13 +125,16 @@ func TestEnvironmentIsolationHarness(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.NotEmpty(t, tables)
 
+	driven := make(map[string]bool)
+	for name := range environmentDriven {
+		driven[environmentTable(name)] = true
+	}
 	t.Run("DB-050 every table with an environment is driven or explained", func(t *testing.T) {
 		for _, table := range tables {
-			_, driven := environmentDriven[table]
 			_, unread := environmentUnread[table]
-			assert.NotEqual(t, driven, unread, "table %s must be in exactly one of environmentDriven and environmentUnread", table)
+			assert.NotEqual(t, driven[table], unread, "table %s must be in exactly one of environmentDriven and environmentUnread", table)
 		}
-		for _, table := range slices.Concat(slices.Collect(maps.Keys(environmentDriven)), slices.Collect(maps.Keys(environmentUnread))) {
+		for _, table := range slices.Concat(slices.Collect(maps.Keys(driven)), slices.Collect(maps.Keys(environmentUnread))) {
 			assert.Contains(t, tables, table, "listed table has no environment_id column")
 		}
 	})
@@ -188,10 +193,17 @@ func TestEnvironmentIsolationHarness(t *testing.T) {
 	}
 }
 
+// environmentTable is the table a key of environmentDriven names.
+func environmentTable(name string) string {
+	table, _, _ := strings.Cut(name, " ")
+	return table
+}
+
 // environmentSnapshot is the row and how many rows its project holds, so a write
 // that changed it or added a copy shows.
 func environmentSnapshot(t *testing.T, ctx context.Context, table, projectID string, row environmentRow) string {
 	t.Helper()
+	table = environmentTable(table)
 	var snapshot string
 	require.NoError(t, testDB.Pool.QueryRow(ctx,
 		`SELECT to_jsonb(x)::text FROM `+table+` x WHERE `+row.where, row.args...).Scan(&snapshot))

@@ -106,7 +106,7 @@ func TestPipelineStepDurability(t *testing.T) {
 			SELECT project_id, id, $2, '{}' FROM runs WHERE id = $1 AND kind = 'pipeline'`, kept.PipelineRunID, kept.ID)
 		require.NoError(t, err)
 
-		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'running'`)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'running' WHERE kind = 'pipeline'`)
 		require.NoError(t, err)
 
 		found, err := q.ListWaitingStepRunsWithoutWait(ctx, 30*time.Second, 10)
@@ -143,7 +143,7 @@ func TestPipelineStepDurability(t *testing.T) {
 		_, err := testDB.Pool.Exec(ctx,
 			`UPDATE pipeline_step_runs SET finished_at = NOW() - interval '5 minutes' WHERE id = $1`, done.ID)
 		require.NoError(t, err)
-		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'running' WHERE id = $1`, wfRun.ID)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'running' WHERE id = $1`, wfRun.ID)
 		require.NoError(t, err)
 
 		assert.Equal(t, []string{done.ID}, scheduled(t))
@@ -161,7 +161,7 @@ func TestPipelineStepDurability(t *testing.T) {
 		mustClean(t, ctx)
 		_, wfRun, busy := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-unstarted"), domain.StepRunning)
 		ready := mustAddDependent(t, ctx, busy, "ready", 0)
-		_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'running' WHERE id = $1`, wfRun.ID)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'running' WHERE id = $1`, wfRun.ID)
 		require.NoError(t, err)
 
 		assert.Empty(t, scheduled(t), "the running step will advance the run")
@@ -222,7 +222,7 @@ func TestPipelineStepDurability(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "create pipeline run bootstrap")
 		var runs, stepRuns int
-		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pipeline_runs WHERE id = $1`, run.ID).Scan(&runs))
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM runs WHERE id = $1`, run.ID).Scan(&runs))
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pipeline_step_runs WHERE pipeline_run_id = $1`, run.ID).Scan(&stepRuns))
 		assert.Zero(t, runs, "no partial run")
 		assert.Zero(t, stepRuns, "no partial step runs")

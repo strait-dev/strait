@@ -98,8 +98,8 @@ _In code today_: pipeline steps only (`domain.PipelineStep`, `domain.PipelineSte
 One execution of a job or a pipeline, from start to finish.
 _Avoid_: Execution, job run, workflow run, agent run (as separate words)
 _In code today_: job runs (`domain.JobRun`, table `runs`) and pipeline runs
-(`domain.PipelineRun`, rows of `runs` with kind `pipeline`, read through the view `pipeline_runs`) are
-separate types with separate status sets.
+(`domain.PipelineRun`, rows of `runs` with kind `pipeline`) are separate types with
+separate status sets.
 
 **Attempt**:
 One try at running a run or an action. A retry makes a new attempt.

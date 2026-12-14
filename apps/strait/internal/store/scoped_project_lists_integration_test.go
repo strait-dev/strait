@@ -32,7 +32,7 @@ func TestScopedProjectListsHoldTheProject(t *testing.T) {
 	})
 	_, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET tags = '{"team":"core"}'::jsonb WHERE id = $1`, wf.ID)
 	require.NoError(t, err)
-	_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET tags = '{"team":"core"}'::jsonb WHERE id = $1`, wfRun.ID)
+	_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET tags = '{"team":"core"}'::jsonb WHERE id = $1`, wfRun.ID)
 	require.NoError(t, err)
 
 	job := baseJob(newID(), projectID)

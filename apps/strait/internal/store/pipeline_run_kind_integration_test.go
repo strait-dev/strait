@@ -19,29 +19,29 @@ import (
 	"strait/internal/testutil/tasks"
 )
 
-// viewProject is a project with one pipeline that has an undo setting, and a job run beside its
+// kindProject is a project with one pipeline that has an undo setting, and a job run beside its
 // pipeline runs.
-type viewProject struct {
+type kindProject struct {
 	id       string
 	scope    store.ProjectScope
 	pipeline *domain.Pipeline
 	jobRun   *domain.JobRun
 }
 
-func newViewProject(t *testing.T, ctx context.Context, q *store.Queries) viewProject {
+func newKindProject(t *testing.T, ctx context.Context, q *store.Queries) kindProject {
 	t.Helper()
 	project := newID()
-	require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: project, OrgID: "org-" + project, Name: "view"}))
+	require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: project, OrgID: "org-" + project, Name: "kinds"}))
 	pipeline := testutil.BuildPipeline(&testutil.PipelineOpts{ProjectID: &project})
 	pipeline.UndoOnFailure = true
 	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 	job := mustCreateJob(t, ctx, q, project)
 	completed := domain.RunStateCompleted
 	run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: &completed})
-	return viewProject{id: project, scope: scopedProject(project), pipeline: pipeline, jobRun: run}
+	return kindProject{id: project, scope: scopedProject(project), pipeline: pipeline, jobRun: run}
 }
 
-func (p viewProject) run(t *testing.T, ctx context.Context, q *store.Queries, status domain.PipelineRunStatus) *domain.PipelineRun {
+func (p kindProject) run(t *testing.T, ctx context.Context, q *store.Queries, status domain.PipelineRunStatus) *domain.PipelineRun {
 	t.Helper()
 	return testutil.MustCreatePipelineRun(t, ctx, q, p.pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &p.id, Status: &status})
 }
@@ -54,16 +54,16 @@ func sqlState(err error) string {
 	return ""
 }
 
-// DB-023: the view is read with the rights and the project of the caller. A session of one project
-// cannot read, add, change, remove or lock a pipeline run of another through it.
-func TestPipelineRunsViewIsolatesProjectsForTheApplicationRole(t *testing.T) {
+// DB-023: a pipeline run is a row of runs, held to its project like any other. A session of one
+// project cannot read, add, change, remove or lock a pipeline run of another.
+func TestPipelineRunsAreIsolatedByProjectForTheApplicationRole(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
-	mine, theirs := newViewProject(t, ctx, q), newViewProject(t, ctx, q)
+	mine, theirs := newKindProject(t, ctx, q), newKindProject(t, ctx, q)
 	myRun, theirRun := mine.run(t, ctx, q, domain.WfStatusFailed), theirs.run(t, ctx, q, domain.WfStatusFailed)
 	for _, p := range []struct {
-		project viewProject
+		project kindProject
 		run     *domain.PipelineRun
 	}{{mine, myRun}, {theirs, theirRun}} {
 		retry := testutil.BuildPipelineRun(p.project.pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &p.project.id})
@@ -76,28 +76,27 @@ func TestPipelineRunsViewIsolatesProjectsForTheApplicationRole(t *testing.T) {
 		return n
 	}
 
-	t.Run("DB-023 a project reads its own runs, whole, and no other", func(t *testing.T) {
+	t.Run("DB-023 a project reads its own runs and no other", func(t *testing.T) {
 		inAppSession(t, ctx, mine.id, false, func(tx pgx.Tx) {
-			assert.Equal(t, 2, count(t, tx, `SELECT count(*) FROM pipeline_runs`))
-			assert.Equal(t, 2, count(t, tx, `SELECT count(*) FROM pipeline_runs WHERE undo_on_failure`))
-			assert.Equal(t, 1, count(t, tx, `SELECT count(*) FROM pipeline_runs WHERE waits_for_undo_of = $1`, myRun.ID))
-			assert.Zero(t, count(t, tx, `SELECT count(*) FROM pipeline_runs WHERE id = $1`, theirRun.ID))
+			assert.Equal(t, 2, count(t, tx, `SELECT count(*) FROM runs WHERE kind = 'pipeline'`))
+			assert.Equal(t, 1, count(t, tx, `SELECT count(*) FROM pipeline_undo_waits WHERE waits_for_undo_of = $1`, myRun.ID))
+			assert.Zero(t, count(t, tx, `SELECT count(*) FROM runs WHERE id = $1`, theirRun.ID))
 			assert.Zero(t, count(t, tx, `SELECT count(*) FROM pipeline_undo_waits WHERE project_id = $1`, theirs.id))
 		})
 	})
 	t.Run("DB-025 a session that names no project reads nothing, and the platform scope all", func(t *testing.T) {
 		inAppSession(t, ctx, "", false, func(tx pgx.Tx) {
-			assert.Zero(t, count(t, tx, `SELECT count(*) FROM pipeline_runs`))
+			assert.Zero(t, count(t, tx, `SELECT count(*) FROM runs WHERE kind = 'pipeline'`))
 		})
 		inAppSession(t, ctx, "", true, func(tx pgx.Tx) {
-			assert.Equal(t, 4, count(t, tx, `SELECT count(*) FROM pipeline_runs`))
+			assert.Equal(t, 4, count(t, tx, `SELECT count(*) FROM runs WHERE kind = 'pipeline'`))
 		})
 	})
 	t.Run("DB-023 a project locks, changes and removes only its own runs", func(t *testing.T) {
 		for _, statement := range []string{
-			`SELECT id FROM pipeline_runs WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
-			`UPDATE pipeline_runs SET error = 'changed' WHERE id = ANY($1::uuid[])`,
-			`DELETE FROM pipeline_runs WHERE id = ANY($1::uuid[])`,
+			`SELECT id FROM runs WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
+			`UPDATE runs SET error = 'changed' WHERE id = ANY($1::uuid[])`,
+			`DELETE FROM runs WHERE id = ANY($1::uuid[])`,
 		} {
 			inAppSession(t, ctx, mine.id, false, func(tx pgx.Tx) {
 				tag, err := tx.Exec(ctx, statement, []string{theirRun.ID})
@@ -110,7 +109,7 @@ func TestPipelineRunsViewIsolatesProjectsForTheApplicationRole(t *testing.T) {
 		}
 	})
 	t.Run("DB-023 a project adds a run to itself and to no other", func(t *testing.T) {
-		const insert = `INSERT INTO pipeline_runs (pipeline_id, project_id) VALUES ($1, $2)`
+		const insert = `INSERT INTO runs (kind, definition_id, project_id, state, max_parallel_steps) VALUES ('pipeline', $1, $2, 'running', 0)`
 		inAppSession(t, ctx, mine.id, false, func(tx pgx.Tx) {
 			_, err := tx.Exec(ctx, insert, mine.pipeline.ID, mine.id)
 			require.NoError(t, err)
@@ -119,28 +118,8 @@ func TestPipelineRunsViewIsolatesProjectsForTheApplicationRole(t *testing.T) {
 			assert.Equal(t, "42501", sqlState(err))
 		})
 		inAppSession(t, ctx, mine.id, false, func(tx pgx.Tx) {
-			_, err := tx.Exec(ctx, `UPDATE pipeline_runs SET project_id = $2 WHERE id = $1`, myRun.ID, theirs.id)
+			_, err := tx.Exec(ctx, `UPDATE runs SET project_id = $2 WHERE id = $1`, myRun.ID, theirs.id)
 			assert.Equal(t, "42501", sqlState(err))
-		})
-	})
-	t.Run("DB-023 the view reaches no run of another kind", func(t *testing.T) {
-		inAppSession(t, ctx, mine.id, false, func(tx pgx.Tx) {
-			for _, statement := range []string{
-				`SELECT id FROM pipeline_runs WHERE id = $1 FOR NO KEY UPDATE`,
-				`UPDATE pipeline_runs SET error = 'changed' WHERE id = $1`,
-				`DELETE FROM pipeline_runs WHERE id = $1`,
-			} {
-				tag, err := tx.Exec(ctx, statement, mine.jobRun.ID)
-				require.NoError(t, err)
-				assert.Zero(t, tag.RowsAffected(), statement)
-			}
-			_, err := tx.Exec(ctx, `INSERT INTO pipeline_runs (pipeline_id, project_id, kind) VALUES ($1, $2, 'job')`, mine.pipeline.ID, mine.id)
-			assert.Equal(t, "44000", sqlState(err))
-		})
-		inAppSession(t, ctx, mine.id, false, func(tx pgx.Tx) {
-			_, err := tx.Exec(ctx, `INSERT INTO pipeline_runs (id, pipeline_id, project_id) VALUES ($1, $2, $3)`,
-				mine.jobRun.ID, mine.pipeline.ID, mine.id)
-			assert.Equal(t, "23505", sqlState(err), "a run id is unique over the kinds")
 		})
 	})
 }
@@ -150,7 +129,7 @@ func TestPipelineRunIsNoWorkForTheQueue(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
-	p := newViewProject(t, ctx, q)
+	p := newKindProject(t, ctx, q)
 	measure := func(t *testing.T) (counts []int) {
 		t.Helper()
 		queued, running, err := q.CountProjectAdmissionRuns(ctx, p.id)
@@ -197,7 +176,7 @@ func TestFailedPipelineRunIsUndoneAsItsVersionSays(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
-	p := newViewProject(t, ctx, q)
+	p := newKindProject(t, ctx, q)
 	first := p.run(t, ctx, q, domain.WfStatusRunning)
 	p.pipeline.UndoOnFailure = false
 	require.NoError(t, q.UpdatePipeline(ctx, p.pipeline))
@@ -220,7 +199,7 @@ func TestPipelineRunIsRefusedForADeletedPipeline(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
-	p := newViewProject(t, ctx, q)
+	p := newKindProject(t, ctx, q)
 	build := func() *domain.PipelineRun {
 		return testutil.BuildPipelineRun(p.pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &p.id})
 	}
@@ -260,7 +239,7 @@ func TestSweepsSeeEachPipelineRunOnce(t *testing.T) {
 		require.NoError(t, testDB.Pool.QueryRow(ctx, query, args...).Scan(&n))
 		return n
 	}
-	p := newViewProject(t, ctx, q)
+	p := newKindProject(t, ctx, q)
 
 	t.Run("PROJ-011 a project with an open pipeline run or an undo under way is not deleted", func(t *testing.T) {
 		for _, open := range []string{`state = 'running'`, `state = 'paused'`, `state = 'failed', failure_reason = 'job_error', undo_state = 'running'`} {
@@ -290,7 +269,7 @@ func TestSweepsSeeEachPipelineRunOnce(t *testing.T) {
 	t.Run("RUNS-255 each retention takes the runs of its own kind", func(t *testing.T) {
 		old := time.Now().Add(-100 * 24 * time.Hour)
 		exec(t, `UPDATE runs SET finished_at = $2, created_at = $2 WHERE project_id = $1`, p.id, old)
-		pipelineRuns := count(t, `SELECT count(*) FROM pipeline_runs WHERE project_id = $1`, p.id)
+		pipelineRuns := count(t, `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND project_id = $1`, p.id)
 		require.Positive(t, pipelineRuns)
 		cutoff := time.Now().Add(-time.Hour)
 

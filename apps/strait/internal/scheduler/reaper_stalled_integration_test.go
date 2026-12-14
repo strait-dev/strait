@@ -44,8 +44,8 @@ func TestReaperFailsAStalledPipelineRunWhole_PIPE216(t *testing.T) {
 	require.NoError(t, err)
 	var childRunID string
 	require.NoError(t, pool.QueryRow(ctx,
-		`SELECT id FROM pipeline_runs WHERE parent_pipeline_run_id = $1`, parentRun.ID).Scan(&childRunID))
-	_, err = pool.Exec(ctx, `UPDATE pipeline_runs SET started_at = now() - interval '1 hour' WHERE id = $1`, childRunID)
+		`SELECT id FROM runs WHERE kind = 'pipeline' AND parent_run_id = $1`, parentRun.ID).Scan(&childRunID))
+	_, err = pool.Exec(ctx, `UPDATE runs SET started_at = now() - interval '1 hour' WHERE id = $1`, childRunID)
 	require.NoError(t, err)
 
 	scheduler.NewReaper(st, time.Minute, time.Minute, time.Hour, time.Hour, false, callback).

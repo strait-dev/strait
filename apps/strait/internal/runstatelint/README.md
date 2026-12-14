@@ -94,8 +94,7 @@ it the comment, then lower or remove its entry.
   `internal/store` (`TestRunStateQueriesUseTheirIndex`) cover the queries that matter most.
 
 - `CheckKinds` trusts the comment. It does not see a condition that only the running program adds,
-  SQL inside a database function, or a statement on `pipeline_runs`, a view on the pipeline runs of
-  `runs` that can reach no other kind.
+  or SQL inside a database function.
 
 ## Testing
 

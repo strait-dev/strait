@@ -81,8 +81,8 @@ func (e canaryEnv) finish(t *testing.T, w canaryPipeline, version, n int, status
 	ctx := context.Background()
 	for range n {
 		run := testutil.MustCreatePipelineRun(t, ctx, e.queries, w.id, &testutil.PipelineRunOpts{ProjectID: new(e.project)})
-		_, err := e.db.Pool.Exec(ctx, `UPDATE pipeline_runs
-			SET pipeline_version = $2, status = $3, failure_reason = CASE $3 WHEN 'failed' THEN 'job_error' END, started_at = NOW() - make_interval(secs => $4), finished_at = NOW()
+		_, err := e.db.Pool.Exec(ctx, `UPDATE runs
+			SET job_version = $2, state = $3, failure_reason = CASE $3 WHEN 'failed' THEN 'job_error' END, started_at = NOW() - make_interval(secs => $4), finished_at = NOW()
 			WHERE id = $1`, run.ID, version, string(status), took.Seconds())
 		require.NoError(t, err)
 	}
@@ -96,10 +96,10 @@ func (e canaryEnv) age(t *testing.T, w canaryPipeline) {
 		SET created_at = created_at - interval '1 hour', updated_at = updated_at - interval '1 hour'
 		WHERE pipeline_id = $1`, w.id)
 	require.NoError(t, err)
-	_, err = e.db.Pool.Exec(ctx, `UPDATE pipeline_runs
+	_, err = e.db.Pool.Exec(ctx, `UPDATE runs
 		SET created_at = created_at - interval '1 hour', started_at = started_at - interval '1 hour',
 		    finished_at = finished_at - interval '1 hour'
-		WHERE pipeline_id = $1`, w.id)
+		WHERE kind = 'pipeline' AND definition_id = $1`, w.id)
 	require.NoError(t, err)
 }
 

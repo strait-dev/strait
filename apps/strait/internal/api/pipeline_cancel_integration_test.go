@@ -31,7 +31,7 @@ func (f *pipelineRouteFixture) waitingChild(t *testing.T) (parentRunID, childRun
 	run, err := f.srv.pipelineEngine.TriggerPipeline(ctx, parent.ID, f.project, nil, domain.TriggerManual, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, f.db.Pool.QueryRow(ctx,
-		`SELECT id FROM pipeline_runs WHERE parent_pipeline_run_id = $1`, run.ID).Scan(&childRunID))
+		`SELECT id FROM runs WHERE kind = 'pipeline' AND parent_run_id = $1`, run.ID).Scan(&childRunID))
 	return run.ID, childRunID
 }
 

@@ -107,7 +107,7 @@ func TestIntegration_BulkCancelOfPipelineJobRuns(t *testing.T) {
 			holder, err := f.db.Pool.Begin(ctx)
 			require.NoError(t, err)
 			defer func() { _ = holder.Rollback(ctx) }()
-			_, err = holder.Exec(ctx, `SELECT 1 FROM pipeline_runs WHERE id = $1 FOR NO KEY UPDATE`, pipeline)
+			_, err = holder.Exec(ctx, `SELECT 1 FROM runs WHERE id = $1 FOR NO KEY UPDATE`, pipeline)
 			require.NoError(t, err)
 
 			wg := tasks.New(t)

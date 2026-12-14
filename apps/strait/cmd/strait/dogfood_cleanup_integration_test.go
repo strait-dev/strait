@@ -68,7 +68,7 @@ func TestCFG057_DogfoodHarnessCleanupRunsOnTheCurrentSchema(t *testing.T) {
 	var jobs []string
 	require.NoError(t, db.Pool.QueryRow(ctx, "SELECT array_agg(id::text) FROM jobs").Scan(&jobs))
 	assert.Equal(t, []string{kept.ID}, jobs)
-	for _, table := range []string{"runs", "run_events", "pipelines", "pipeline_runs", "pipeline_step_runs"} {
+	for _, table := range []string{"runs", "run_events", "pipelines", "pipeline_step_runs"} {
 		var rows int
 		require.NoError(t, db.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&rows))
 		assert.Zero(t, rows, table)

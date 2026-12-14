@@ -58,7 +58,7 @@ func TestApprovalsAreDeletedWithTheirRun_ACT097(t *testing.T) {
 			ID: newID(), PipelineID: pipeline.ID, ProjectID: job.ProjectID, Status: domain.WfStatusCompleted, TriggeredBy: domain.TriggerManual,
 		}
 		require.NoError(t, q.CreatePipelineRun(ctx, run))
-		_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET finished_at = $2 WHERE id = $1`, run.ID, time.Now().Add(-age))
+		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET finished_at = $2 WHERE id = $1`, run.ID, time.Now().Add(-age))
 		require.NoError(t, err)
 		decided(run.ID)
 	}

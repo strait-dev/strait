@@ -323,7 +323,7 @@ func TestPipelineTriggerIdempotencyE2E(t *testing.T) {
 		}
 		countRuns := func() int {
 			var n int
-			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pipeline_runs WHERE pipeline_id = $1`, wfID).Scan(&n))
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM runs WHERE kind = 'pipeline' AND definition_id = $1`, wfID).Scan(&n))
 			return n
 		}
 

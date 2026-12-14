@@ -64,7 +64,7 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 	aaJobRun := step("stays", stays, `{"of":"output-of-aa"}`)
 	bbJobRun := step("moves", moves, `{"of":"output-of-bb"}`)
 	require.Equal(t, 1, p.count(t, `SELECT count(*) FROM runs WHERE id = $1 AND environment_id = $2`, bbJobRun, p.bbID))
-	require.Equal(t, 1, p.count(t, `SELECT count(*) FROM pipeline_runs WHERE id = $1 AND environment_id = $2`, run.ID, p.aaID))
+	require.Equal(t, 1, p.count(t, `SELECT count(*) FROM runs WHERE id = $1 AND environment_id = $2`, run.ID, p.aaID))
 
 	t.Run("PIPE-204 a pinned pipeline run does not show a step run that is in another environment", func(t *testing.T) {
 		base := "/v1/pipeline-runs/" + run.ID
@@ -105,7 +105,7 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 			p.send(t, a.method, "/v1/pipeline-runs/"+other.ID+a.path, p.aa, nil, http.StatusForbidden)
 			p.send(t, a.method, "/v1/pipeline-runs/"+other.ID+a.path, p.bb, nil, http.StatusNotFound)
 		}
-		assert.Equal(t, 1, p.count(t, `SELECT count(*) FROM pipeline_runs WHERE id = $1 AND status = 'running'`, other.ID))
+		assert.Equal(t, 1, p.count(t, `SELECT count(*) FROM runs WHERE id = $1 AND state = 'running'`, other.ID))
 		p.send(t, http.MethodDelete, "/v1/pipeline-runs/"+other.ID, p.project, nil, http.StatusOK)
 	})
 }

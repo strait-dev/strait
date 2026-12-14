@@ -350,8 +350,8 @@ func TestIntegration_EventPrefixFanout(t *testing.T) {
 						WHERE e.event_key LIKE $1 AND s.status = 'running' AND s.job_run_id IS NOT NULL`, like))
 				} else {
 					assert.Zero(t, created)
-					assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM run_waits e JOIN pipeline_runs w ON w.id = e.pipeline_run_id
-						WHERE e.event_key LIKE $1 AND w.status = 'completed' AND w.finished_at IS NOT NULL`, like),
+					assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM run_waits e JOIN runs w ON w.id = e.pipeline_run_id
+						WHERE e.event_key LIKE $1 AND w.state = 'completed' AND w.finished_at IS NOT NULL`, like),
 						"the event ended each pipeline run")
 				}
 			})

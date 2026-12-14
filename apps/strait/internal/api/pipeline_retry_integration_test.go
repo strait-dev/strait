@@ -187,7 +187,7 @@ func TestIntegration_PipelineRetryRoutes(t *testing.T) {
 		assert.Contains(t, w.Body.String(), `"replayed":2`)
 		var linked int
 		require.NoError(t, f.db.Pool.QueryRow(context.Background(),
-			`SELECT count(*) FROM pipeline_runs WHERE retry_of_run_id = ANY($1::uuid[]) AND status = 'running'`,
+			`SELECT count(*) FROM runs WHERE kind = 'pipeline' AND replay_of_run_id = ANY($1::uuid[]) AND state = 'running'`,
 			[]string{first.ID, second.ID}).Scan(&linked))
 		assert.Equal(t, 2, linked)
 		assertUnchanged(t, f, first)
@@ -198,6 +198,6 @@ func TestIntegration_PipelineRetryRoutes(t *testing.T) {
 func (f *pipelineRouteFixture) countRuns(t *testing.T) int {
 	t.Helper()
 	var n int
-	require.NoError(t, f.db.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pipeline_runs`).Scan(&n))
+	require.NoError(t, f.db.Pool.QueryRow(context.Background(), `SELECT count(*) FROM runs WHERE kind = 'pipeline'`).Scan(&n))
 	return n
 }

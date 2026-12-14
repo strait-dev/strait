@@ -16,7 +16,7 @@ WITH targets(label, pattern) AS (
 		('job_health_stats', '%COUNT(*) FILTER%FROM runs%'),
 		('job_dependencies', '%FROM job_dependencies%depends_on_job_id%'),
 		('pipeline_step_listing', '%FROM pipeline_versions%pipeline_id = $1%version = $2%'),
-		('pipeline_run_by_id', '%FROM pipeline_runs%WHERE id = $1%')
+		('pipeline_run_by_id', '%FROM runs%WHERE r.id = $1%kind = ''pipeline''%')
 )
 SELECT
 	targets.label,

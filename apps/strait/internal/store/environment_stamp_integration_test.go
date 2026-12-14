@@ -164,7 +164,7 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 		wfRun.PipelineVersion = wf.Version
 		wfRun.ExpiresAt = &expires
 		require.NoError(t, q.CreatePipelineRun(ctx, wfRun))
-		check(t, "pipelines", "pipeline_versions", "pipeline_runs", "canary_deployments", "schedules", "timers")
+		check(t, "pipelines", "pipeline_versions", "runs", "canary_deployments", "schedules", "timers")
 
 		letter, err := q.DeadLetterTimer(ctx, store.TimerPipelineTimeout, wfRun.ID, "broke")
 		require.NoError(t, err)

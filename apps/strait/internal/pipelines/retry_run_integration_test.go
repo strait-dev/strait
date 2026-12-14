@@ -38,8 +38,8 @@ func (s *timerStack) footprint(t *testing.T) (rows struct{ pipelineRuns, stepRun
 	t.Helper()
 	require.NoError(t, s.db.Pool.QueryRow(context.Background(), `
 		SELECT
-			(SELECT count(*) FROM pipeline_runs WHERE project_id = $1),
-			(SELECT count(*) FROM pipeline_step_runs s JOIN pipeline_runs w ON w.id = s.pipeline_run_id WHERE w.project_id = $1),
+			(SELECT count(*) FROM runs WHERE kind = 'pipeline' AND project_id = $1),
+			(SELECT count(*) FROM pipeline_step_runs s JOIN runs w ON w.id = s.pipeline_run_id WHERE w.project_id = $1),
 			(SELECT count(*) FROM runs WHERE project_id = $1 AND kind <> 'pipeline'),
 			(SELECT count(*) FROM run_state)`, s.project).
 		Scan(&rows.pipelineRuns, &rows.stepRuns, &rows.jobRuns, &rows.state))

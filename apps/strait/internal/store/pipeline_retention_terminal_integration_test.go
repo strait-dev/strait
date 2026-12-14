@@ -39,7 +39,7 @@ func TestDeleteRetainedPipelineRuns_IncludesAllTerminalStatuses(t *testing.T) {
 		require.NoError(t, q.CreatePipelineRun(ctx,
 			run))
 
-		if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET finished_at = $1 WHERE id = $2`, oldFinishedAt, run.ID); err != nil {
+		if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET finished_at = $1 WHERE id = $2`, oldFinishedAt, run.ID); err != nil {
 			require.Failf(t, "test failure",
 
 				"set finished_at for %s: %v", status, err)
@@ -51,7 +51,7 @@ func TestDeleteRetainedPipelineRuns_IncludesAllTerminalStatuses(t *testing.T) {
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		active))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET finished_at = $1, undo_state = 'running' WHERE id = $2`, oldFinishedAt, active.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET finished_at = $1, undo_state = 'running' WHERE id = $2`, oldFinishedAt, active.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"set finished_at for the run being undone: %v", err)

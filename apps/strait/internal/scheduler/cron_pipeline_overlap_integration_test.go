@@ -49,7 +49,7 @@ func (p pipelineSchedule) fire(ctx context.Context, at time.Time) bool {
 func (p pipelineSchedule) status(t *testing.T, ctx context.Context, at time.Time) domain.PipelineRunStatus {
 	t.Helper()
 	var status domain.PipelineRunStatus
-	require.NoError(t, p.pool.QueryRow(ctx, `SELECT status FROM pipeline_runs WHERE pipeline_id = $1 AND tags ->> 'cron_fire_key' = $2`,
+	require.NoError(t, p.pool.QueryRow(ctx, `SELECT state FROM runs WHERE kind = 'pipeline' AND definition_id = $1 AND tags ->> 'cron_fire_key' = $2`,
 		p.wf.ID, cronFireKey(p.wf.ID, at)).Scan(&status))
 	return status
 }
@@ -153,7 +153,7 @@ func TestTRIG031_PipelineCatchUpRunSaysWhatItStandsFor(t *testing.T) {
 		require.Equal(t, 1, p.pipelineRuns(t, ctx, p.wf.ID))
 		var triggeredBy, scheduledAt, catchUp string
 		require.NoError(t, p.pool.QueryRow(ctx, `
-			SELECT triggered_by, tags ->> 'cron_scheduled_at', COALESCE(tags ->> 'cron_catch_up', '') FROM pipeline_runs WHERE pipeline_id = $1`,
+			SELECT triggered_by, tags ->> 'cron_scheduled_at', COALESCE(tags ->> 'cron_catch_up', '') FROM runs WHERE kind = 'pipeline' AND definition_id = $1`,
 			p.wf.ID).Scan(&triggeredBy, &scheduledAt, &catchUp))
 		assert.Equal(t, domain.TriggerCron, triggeredBy)
 		assert.Equal(t, at.Format(time.RFC3339), scheduledAt)

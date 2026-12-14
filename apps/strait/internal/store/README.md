@@ -175,11 +175,8 @@ created by Strait v1 is refused.
 - **A pipeline run writes its own events.** The calls that create, move, undo and delete one name `runs` with
   kind `pipeline` and write one `pipeline_run.*` event in the same statement, with `pipelineRunEvents`. No
   trigger does: a new writer that leaves it out loses the event.
-- **`pipeline_runs` is a view.** It shows the rows of `runs` with kind `pipeline` under the names the API uses,
-  with the rights and the project of the caller (`security_invoker`). Nothing writes through it, and a write
-  that did would send no event.
-  Find runs by state with its `index_state`, not its `status`: no index of `runs` names the state. It has no
-  `ctid`. `undo_on_failure` is read from the pipeline version and `waits_for_undo_of` from
+- **`domain.PipelineRun` keeps the names the API uses.** `pipelineRunColumns` and `scanPipelineRun` read it from
+  `runs`: the pipeline is `definition_id`, the status is `state`. `undo_on_failure` is read from the pipeline version and `waits_for_undo_of` from
   `pipeline_undo_waits`. `runs` has no foreign key to `pipelines`, so
   `CreatePipelineRun` locks the pipeline and answers `ErrPipelineNotFound` when it is gone.
 - **A move that names no claim looks for a later one.** It can wait for the run while the run is requeued and

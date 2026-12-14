@@ -31,7 +31,7 @@ func (s *timerStack) childOf(t *testing.T, pipelineRunID string) *domain.Pipelin
 	ctx := context.Background()
 	var id string
 	require.NoError(t, s.db.Pool.QueryRow(ctx,
-		`SELECT id::text FROM pipeline_runs WHERE parent_pipeline_run_id = $1`, pipelineRunID).Scan(&id))
+		`SELECT id::text FROM runs WHERE kind = 'pipeline' AND parent_run_id = $1`, pipelineRunID).Scan(&id))
 	run, err := s.queries.GetPipelineRun(ctx, id)
 	require.NoError(t, err)
 	return run
@@ -74,7 +74,7 @@ func TestEndRunsLockOrder(t *testing.T) {
 			finishing, err := s.db.Pool.Begin(ctx)
 			require.NoError(t, err)
 			defer func() { _ = finishing.Rollback(ctx) }()
-			_, err = finishing.Exec(ctx, `SELECT 1 FROM pipeline_runs WHERE id = $1 FOR NO KEY UPDATE`, child.ID)
+			_, err = finishing.Exec(ctx, `SELECT 1 FROM runs WHERE id = $1 FOR NO KEY UPDATE`, child.ID)
 			require.NoError(t, err)
 
 			wg := tasks.New(t)
@@ -88,7 +88,7 @@ func TestEndRunsLockOrder(t *testing.T) {
 
 			// The child's own end takes the parent next. A cancel that held it
 			// already would deadlock with the end.
-			_, err = finishing.Exec(ctx, `SELECT 1 FROM pipeline_runs WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, parent.ID)
+			_, err = finishing.Exec(ctx, `SELECT 1 FROM runs WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, parent.ID)
 			assert.NoError(t, err)
 			require.NoError(t, finishing.Rollback(ctx))
 			wg.Wait()

@@ -88,7 +88,7 @@ func (f trigCronFixture) cronPipeline(t *testing.T, ctx context.Context) *domain
 
 func (f trigCronFixture) pipelineRuns(t *testing.T, ctx context.Context, pipelineID string) int {
 	t.Helper()
-	return f.count(t, ctx, `SELECT count(*) FROM pipeline_runs WHERE pipeline_id = $1`, pipelineID)
+	return f.count(t, ctx, `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND definition_id = $1`, pipelineID)
 }
 
 func TestTRIG025_SlowPipelineFireCreatesOneRun(t *testing.T) {

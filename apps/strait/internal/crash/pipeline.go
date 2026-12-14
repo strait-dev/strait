@@ -251,7 +251,7 @@ func (s *Stack) waitingApprovals(ctx context.Context) ([]string, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT sr.pipeline_run_id
 		FROM pipeline_step_runs sr
-		JOIN pipeline_runs wr ON wr.id = sr.pipeline_run_id
+		JOIN runs wr ON wr.id = sr.pipeline_run_id
 		JOIN approvals a ON a.project_id = $1 AND a.run_id = wr.id AND a.pipeline_step_run_id = sr.id
 		WHERE wr.project_id = $1 AND sr.step_ref = $2 AND sr.status = $3 AND a.state = $4`,
 		s.projectID, StepApprove, string(domain.StepWaiting), approvals.StatePending)
@@ -312,11 +312,11 @@ type PipelineRunState struct {
 //nolint:maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT wr.id, wr.status, COALESCE(wr.payload->>'`+pipelineKeyField+`', ''), COALESCE(wr.error, ''),
+		SELECT wr.id, wr.state, COALESCE(wr.payload->>'`+pipelineKeyField+`', ''), COALESCE(wr.error, ''),
 		       EXISTS (SELECT 1 FROM pipeline_versions v, jsonb_array_elements(v.definition -> 'steps') s(step)
-		               WHERE v.pipeline_id = wr.pipeline_id AND v.version = wr.pipeline_version AND s.step ->> 'step_type' = $2)
-		FROM pipeline_runs wr
-		WHERE wr.project_id = $1`, s.projectID, string(domain.PipelineStepTypeApproval))
+		               WHERE v.pipeline_id = wr.definition_id AND v.version = wr.job_version AND s.step ->> 'step_type' = $2)
+		FROM runs wr
+		WHERE wr.kind = 'pipeline' AND wr.project_id = $1`, s.projectID, string(domain.PipelineStepTypeApproval))
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline runs: %w", err)
 	}
@@ -345,7 +345,7 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 		       (SELECT count(*) FROM runs j WHERE j.project_id = $1 AND j.pipeline_step_run_id = sr.id AND j.kind <> 'pipeline'),
 		       COALESCE(a.state, ''), COALESCE(sr.output::text, ''), COALESCE(sr.error, '')
 		FROM pipeline_step_runs sr
-		JOIN pipeline_runs wr ON wr.id = sr.pipeline_run_id
+		JOIN runs wr ON wr.id = sr.pipeline_run_id
 		LEFT JOIN runs rs ON rs.id = sr.job_run_id
 		LEFT JOIN approvals a ON a.project_id = $1 AND a.run_id = wr.id AND a.pipeline_step_run_id = sr.id
 		WHERE wr.project_id = $1`, s.projectID)

@@ -18,8 +18,7 @@ The tables are the shared modules `RunFSM.tla` and `StepRunFSM.tla` in [common](
 compared with the Go code. The model has two steps, `a` and `b`, and `b` depends on `a`. Every write
 the engine makes to one of the three states is a step here.
 
-A pipeline run is a row of `runs` with kind `pipeline`. The engine reads and writes it through the view
-`pipeline_runs`, whose `status` is `runs.state`.
+A pipeline run is a row of `runs` with kind `pipeline`. The status the API shows is `runs.state`.
 
 ## What each action stands for
 

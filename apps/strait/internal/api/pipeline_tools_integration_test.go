@@ -135,3 +135,40 @@ func TestPipelineTestSuiteRoute_PIPE179_PIPE181_PIPE182(t *testing.T) {
 	assert.Zero(t, api.count(t, `SELECT count(*) FROM runs`), "a suite starts nothing")
 	assert.Equal(t, http.StatusBadRequest, api.internal(http.MethodPost, "/v1/pipeline-test-suites/run", project, `{"tests":[]}`).Code)
 }
+
+// PIPE-172, PIPE-179: a key bound to one environment reaches no simulation, share or suite of a pipeline of another.
+func TestPipelineToolsStayInTheEnvironmentOfTheKey(t *testing.T) {
+	p := newBoundProject(t, "tools-environment")
+	job := p.send(t, http.MethodPost, "/v1/jobs", p.aa, map[string]any{
+		"project_id": p.id, "environment_id": p.aaID, "name": "charge", "slug": "charge", "endpoint_url": "https://example.com/run",
+	}, http.StatusCreated)
+	pipeline := p.send(t, http.MethodPost, "/v1/pipelines", p.aa, map[string]any{
+		"project_id": p.id, "name": "Orders", "slug": "orders", "steps": []map[string]any{{"step_ref": "charge", "job_id": job}},
+	}, http.StatusCreated)
+	run := map[string]any{"mode": "dry_run", "payload": map[string]any{"n": 1}}
+	simulations := "/v1/pipelines/" + pipeline + "/simulations"
+	simulation := simulations + "/" + p.send(t, http.MethodPost, simulations, p.aa, run, http.StatusCreated)
+	p.send(t, http.MethodPost, simulation+"/share", p.aa, map[string]any{}, http.StatusCreated)
+
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/pipelines/" + pipeline + "/simulate"}, {http.MethodPost, simulations},
+		{http.MethodGet, simulation}, {http.MethodPost, simulation + "/share"}, {http.MethodDelete, simulation + "/share"},
+	} {
+		var body any
+		if c.method == http.MethodPost {
+			body = run
+			if c.path == simulation+"/share" {
+				body = map[string]any{}
+			}
+		}
+		p.send(t, c.method, c.path, p.bb, body, http.StatusNotFound)
+	}
+	p.send(t, http.MethodGet, simulation, p.aa, nil, http.StatusOK)
+
+	suite := `{"name":"orders","tests":[{"name":"charges","pipeline":"orders","assertions":[{"pipeline_status":"completed"}]}]}`
+	for key, want := range map[string]string{p.aa: `"failures":0`, p.bb: `"failures":1`} {
+		rec := p.bearer(http.MethodPost, "/v1/pipeline-test-suites/run", key, suite)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), want)
+	}
+}

@@ -376,10 +376,10 @@ func TestStepTransitionUsesOneConnection(t *testing.T) {
 		var childRuns, leafRuns int
 		require.NoError(t, s.db.Pool.QueryRow(context.Background(), `
 			SELECT count(DISTINCT w.id), count(r.id)
-			FROM pipeline_runs w
+			FROM runs w
 			JOIN pipeline_step_runs sr ON sr.pipeline_run_id = w.id
 			LEFT JOIN runs r ON r.pipeline_step_run_id = sr.id
-			WHERE w.parent_pipeline_run_id = $1`, run.ID).Scan(&childRuns, &leafRuns))
+			WHERE w.kind = 'pipeline' AND w.parent_run_id = $1`, run.ID).Scan(&childRuns, &leafRuns))
 		assert.Equal(t, 1, childRuns, "a rolled back attempt leaves no child run")
 		assert.Equal(t, 1, leafRuns)
 	})

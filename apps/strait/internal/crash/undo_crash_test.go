@@ -76,7 +76,7 @@ func (r *undoRig) read(ctx context.Context, t *testing.T, runID string) undoRow 
 		       (SELECT count(*) FROM compensation_runs c WHERE c.pipeline_run_id = w.id),
 		       (SELECT count(*) FROM runs r WHERE r.metadata->>'`+domain.RunMetadataCompensationPipelineRunID+`' = w.id::text),
 		       (SELECT count(*) FROM timers m WHERE m.kind = 'undo' AND m.subject_id = w.id::text)
-		FROM pipeline_runs w WHERE w.id = $1`, runID).Scan(&row.State, &row.Planned, &row.JobRuns, &row.Timers))
+		FROM runs w WHERE w.id = $1`, runID).Scan(&row.State, &row.Planned, &row.JobRuns, &row.Timers))
 	return row
 }
 
@@ -87,13 +87,13 @@ func (r *undoRig) waitEnded(ctx context.Context, t *testing.T, runID string) {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		var ended bool
-		err := r.s.DB.QueryRow(ctx, `SELECT COALESCE(undo_state IN ('done', 'failed'), false) FROM pipeline_runs WHERE id = $1`, runID).Scan(&ended)
+		err := r.s.DB.QueryRow(ctx, `SELECT COALESCE(undo_state IN ('done', 'failed'), false) FROM runs WHERE id = $1`, runID).Scan(&ended)
 		return err == nil && ended
 	}, 90*time.Second, 100*time.Millisecond, "the undo never ended")
 
 	assert.Equal(t, undoRow{State: string(domain.UndoDone), Planned: len(undoRefs), JobRuns: len(undoRefs)}, r.read(ctx, t, runID))
 	var status string
-	require.NoError(t, r.s.DB.QueryRow(ctx, `SELECT status FROM pipeline_runs WHERE id = $1`, runID).Scan(&status))
+	require.NoError(t, r.s.DB.QueryRow(ctx, `SELECT state FROM runs WHERE id = $1`, runID).Scan(&status))
 	assert.Equal(t, string(domain.WfStatusFailed), status)
 
 	var previous Call

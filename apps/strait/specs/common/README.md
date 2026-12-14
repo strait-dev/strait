@@ -61,7 +61,7 @@ over its variable, and lists it under `PROPERTIES` in its main configuration.
 `ValidatePipelineTransition` and `ValidateStepTransition` against it), and `TestSpecsUseOneRunFSM`
 fails a spec that links one of these modules without checking its steps.
 
-`PipelineFSM.tla` holds the statuses of `pipeline_runs.status`, the view the API reads. No model extends
+`PipelineFSM.tla` holds the statuses of a pipeline run as the API names them. No model extends
 it: [pipelinerun](../pipelinerun/README.md) describes a pipeline run by `runs.state` and
 `runs.undo_state`, and `TestPipelineStatusWords` (`internal/domain/run_kind_state_test.go`) checks that
 both have the same names and the same moves.

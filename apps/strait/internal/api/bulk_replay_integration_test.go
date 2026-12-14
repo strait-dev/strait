@@ -99,7 +99,7 @@ func TestBulkReplayKeepsTheItemsThatReplay(t *testing.T) {
 	}
 	runsOfPipeline := func(t *testing.T, pipelineID string) int {
 		t.Helper()
-		return api.count(t, `SELECT count(*) FROM pipeline_runs WHERE pipeline_id = $1`, pipelineID)
+		return api.count(t, `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND definition_id = $1`, pipelineID)
 	}
 	jobStep := func(jobID string) string {
 		return `{"step_ref":"work","step_type":"job","job_id":"` + jobID + `"}`
@@ -120,7 +120,7 @@ func TestBulkReplayKeepsTheItemsThatReplay(t *testing.T) {
 		assert.Equal(t, 1, answer.Replayed)
 		assert.Equal(t, 1, runsOfPipeline(t, waiter), "the failed replay leaves no run behind")
 		assert.Equal(t, 2, runsOfPipeline(t, worker))
-		assert.Zero(t, api.count(t, `SELECT count(*) FROM pipeline_step_runs s JOIN pipeline_runs r ON r.id = s.pipeline_run_id WHERE r.retry_of_run_id = $1`, waiterRun))
+		assert.Zero(t, api.count(t, `SELECT count(*) FROM pipeline_step_runs s JOIN runs r ON r.id = s.pipeline_run_id WHERE r.replay_of_run_id = $1`, waiterRun))
 	})
 
 	for _, tc := range []struct{ name, condition string }{

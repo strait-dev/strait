@@ -104,7 +104,7 @@ func (a approvalAPI) ask(t *testing.T, name string) *approvals.Approval {
 	t.Helper()
 	pipeline, run := testutil.ID("approvals-api-pipeline-"+name), testutil.ID("approvals-api-run-"+name)
 	a.exec(t, `INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1, $2, $3, $3)`, pipeline, a.project, name)
-	a.exec(t, `INSERT INTO pipeline_runs (id, pipeline_id, project_id, status, triggered_by) VALUES ($1, $2, $3, 'running', 'manual')`,
+	a.exec(t, `INSERT INTO runs (kind, max_parallel_steps, id, definition_id, project_id, state, triggered_by) VALUES ('pipeline', 0, $1, $2, $3, 'running', 'manual')`,
 		run, pipeline, a.project)
 	scope := testutil.AccessProjectScope(a.project)
 	var asked *approvals.Approval

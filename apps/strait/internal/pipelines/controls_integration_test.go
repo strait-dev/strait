@@ -21,7 +21,7 @@ func (s *timerStack) wholeRun(t *testing.T, pipelineRunID string) string {
 	t.Helper()
 	var all string
 	require.NoError(t, s.db.Pool.QueryRow(context.Background(), `
-		SELECT (SELECT to_jsonb(w) FROM pipeline_runs w WHERE w.id = $1)::text
+		SELECT (SELECT to_jsonb(w) FROM runs w WHERE w.id = $1)::text
 		    || (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM pipeline_step_runs s WHERE s.pipeline_run_id = $1)::text`,
 		pipelineRunID).Scan(&all))
 	return all

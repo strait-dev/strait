@@ -233,7 +233,7 @@ func TestSweepWindows(t *testing.T) {
 		run := finishedKeyedRun(t, ctx, q, job, "step", 40*24*time.Hour)
 		pipeline, step, pipelineRun, stepRun := newID(), newID(), newID(), newID()
 		sweepExec(t, ctx, `INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, pipeline, job.ProjectID, pipeline)
-		sweepExec(t, ctx, `INSERT INTO pipeline_runs (id, pipeline_id, project_id, status) VALUES ($1, $2, $3, 'running')`,
+		sweepExec(t, ctx, `INSERT INTO runs (kind, max_parallel_steps, id, definition_id, project_id, state) VALUES ('pipeline', 0, $1, $2, $3, 'running')`,
 			pipelineRun, pipeline, job.ProjectID)
 		sweepExec(t, ctx, `INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
 			stepRun, pipelineRun, step)
@@ -243,7 +243,7 @@ func TestSweepWindows(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, deleted)
 
-		sweepExec(t, ctx, `UPDATE pipeline_runs SET status = 'completed' WHERE id = $1`, pipelineRun)
+		sweepExec(t, ctx, `UPDATE runs SET state = 'completed' WHERE id = $1`, pipelineRun)
 		deleted, err = retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)

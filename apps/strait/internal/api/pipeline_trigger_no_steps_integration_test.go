@@ -41,6 +41,6 @@ func TestTriggerPipelineWithNoSteps(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer), rec.Body.String())
 		assert.Equal(t, "conflict", answer.Error.Code)
 		assert.Equal(t, "pipeline has no steps", answer.Error.Message)
-		assert.Zero(t, api.count(t, `SELECT count(*) FROM pipeline_runs WHERE pipeline_id = $1`, pipelineID))
+		assert.Zero(t, api.count(t, `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND definition_id = $1`, pipelineID))
 	})
 }

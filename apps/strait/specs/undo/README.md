@@ -5,7 +5,7 @@ the work back in reverse order. Cancels, kills, a step whose answer is lost, an 
 happen at any point. Steps 2 and 3 of the model depend on step 1.
 
 The code is `internal/pipelines/undo.go` and `internal/store/pipeline_undo.go`. The undo has no row of its own in
-`pipeline_runs`: the undo run of the model is `pipeline_runs.undo_state` with the timer that moves it, and each undo step is a row of
+`runs`: the undo run of the model is `runs.undo_state` with the timer that moves it, and each undo step is a row of
 `compensation_runs`.
 
 ## Promises

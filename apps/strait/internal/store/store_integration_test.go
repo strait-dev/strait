@@ -5142,7 +5142,7 @@ func TestGetPipelineRunsByParent(t *testing.T) {
 		childRun),
 	)
 
-	_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET parent_pipeline_run_id = $1 WHERE id = $2`, parentRun.ID, childRun.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET parent_run_id = $1 WHERE id = $2`, parentRun.ID, childRun.ID)
 	require.NoError(t, err)
 
 	children, err := q.GetPipelineRunsByParent(ctx, parentRun.ID)

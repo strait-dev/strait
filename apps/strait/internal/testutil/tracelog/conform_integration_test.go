@@ -66,8 +66,8 @@ func newStepWait(t *testing.T, db *testutil.TestDB) *stepWait {
 func (w *stepWait) state(ctx context.Context) (tracelog.State, error) {
 	var run, step, wait string
 	err := w.db.Pool.QueryRow(ctx, `
-		SELECT r.status, s.status, t.status
-		FROM pipeline_runs r
+		SELECT r.state, s.status, t.status
+		FROM runs r
 		JOIN pipeline_step_runs s ON s.pipeline_run_id = r.id
 		JOIN run_waits t ON t.pipeline_step_run_id = s.id
 		WHERE r.id = $1`, w.runID).Scan(&run, &step, &wait)

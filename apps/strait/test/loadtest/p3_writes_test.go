@@ -349,7 +349,7 @@ const runLatencySQL = `
 const pipelineLatencySQL = `
 	SELECT COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - created_at) * 1000), 0),
 	       COALESCE(percentile_cont(0.99) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - created_at) * 1000), 0)
-	FROM pipeline_runs WHERE pipeline_id = $1 AND status = 'completed'`
+	FROM runs WHERE kind = 'pipeline' AND definition_id = $1 AND state = 'completed'`
 
 func newWritesScenario(t *testing.T, stack *p0Stack, path string, env map[string]string) writesScenario {
 	t.Helper()
@@ -405,7 +405,7 @@ func newWritesScenario(t *testing.T, stack *p0Stack, path string, env map[string
 		require.NotEmpty(t, wf.ID)
 		return writesScenario{
 			triggerPath: "/v1/pipelines/" + wf.ID + "/trigger", ownerID: wf.ID,
-			doneSQL:    `SELECT count(*) FROM pipeline_runs WHERE pipeline_id = $1 AND status = 'completed'`,
+			doneSQL:    `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND definition_id = $1 AND state = 'completed'`,
 			latencySQL: pipelineLatencySQL,
 		}
 	}

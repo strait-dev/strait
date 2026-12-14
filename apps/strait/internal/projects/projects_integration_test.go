@@ -510,10 +510,10 @@ func (f serviceFixture) projectWithContent(t *testing.T, orgID, name string, run
 
 	pipeline, step, parentRun, parentStep, childRun := newID(), newID(), newID(), newID(), newID()
 	exec(`INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, pipeline, project.ID, pipeline)
-	exec(`INSERT INTO pipeline_runs (id, pipeline_id, project_id, status) VALUES ($1, $2, $3, 'completed')`, parentRun, pipeline, project.ID)
+	exec(`INSERT INTO runs (kind, max_parallel_steps, id, definition_id, project_id, state) VALUES ('pipeline', 0, $1, $2, $3, 'completed')`, parentRun, pipeline, project.ID)
 	exec(`INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
 		parentStep, parentRun, step)
-	exec(`INSERT INTO pipeline_runs (id, pipeline_id, project_id, status, parent_step_run_id) VALUES ($1, $2, $3, 'completed', $4)`,
+	exec(`INSERT INTO runs (kind, max_parallel_steps, id, definition_id, project_id, state, pipeline_step_run_id) VALUES ('pipeline', 0, $1, $2, $3, 'completed', $4)`,
 		childRun, pipeline, project.ID, parentStep)
 	exec(`INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
 		newID(), childRun, step)
@@ -605,7 +605,7 @@ func TestPurgeProject(t *testing.T) {
 		}
 		assert.Zero(t, f.count(t, `SELECT count(*) FROM run_outputs o WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = o.run_id)`))
 		assert.Zero(t, f.count(t, `SELECT count(*) FROM pipeline_step_runs s
-			WHERE NOT EXISTS (SELECT 1 FROM pipeline_runs w WHERE w.id = s.pipeline_run_id)`))
+			WHERE NOT EXISTS (SELECT 1 FROM runs w WHERE w.id = s.pipeline_run_id)`))
 		assert.Equal(t, otherBefore, f.rowsByTable(t, otherScope.ProjectID()), "DB-079 another project is untouched")
 		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM cost_budgets WHERE scope_kind = 'organization'`),
 			"the organization keeps its budget")

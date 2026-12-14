@@ -49,8 +49,8 @@ func seedSleeps(b *testing.B, ctx context.Context, db *testutil.TestDB, n int) {
 	require.NoError(b, err)
 	defer func() { _, _ = conn.Exec(ctx, `DROP TABLE IF EXISTS bench_sleep`) }()
 	_, err = conn.Exec(ctx, `
-		INSERT INTO pipeline_runs (id, pipeline_id, project_id, status, pipeline_version, started_at)
-		SELECT run_id, $1, $2, 'running', $3, now() FROM bench_sleep`,
+		INSERT INTO runs (kind, max_parallel_steps, id, definition_id, project_id, state, job_version, started_at)
+		SELECT 'pipeline', 0, run_id, $1, $2, 'running', $3, now() FROM bench_sleep`,
 		wf.ID, project, wf.Version)
 	require.NoError(b, err)
 	_, err = conn.Exec(ctx, `
@@ -92,7 +92,7 @@ func BenchmarkSleepDrain(b *testing.B) {
 		drain(ctx, func() bool {
 			var open bool
 			require.NoError(b, db.Pool.QueryRow(ctx,
-				`SELECT EXISTS (SELECT 1 FROM pipeline_runs WHERE status = 'running')`).Scan(&open))
+				`SELECT EXISTS (SELECT 1 FROM runs WHERE kind = 'pipeline' AND state = 'running')`).Scan(&open))
 			return !open
 		})
 		drained += time.Since(start)
@@ -155,7 +155,7 @@ func BenchmarkSleepWake(b *testing.B) {
 		drain(ctx, func() bool {
 			var open bool
 			require.NoError(b, db.Pool.QueryRow(ctx,
-				`SELECT EXISTS (SELECT 1 FROM pipeline_runs WHERE status = 'running')`).Scan(&open))
+				`SELECT EXISTS (SELECT 1 FROM runs WHERE kind = 'pipeline' AND state = 'running')`).Scan(&open))
 			return !open
 		})
 
