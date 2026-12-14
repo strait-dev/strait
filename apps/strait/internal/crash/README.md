@@ -340,6 +340,8 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   worker standing by (TRIG-034).
 - `pipelines_crash_test.go`: a kill inside a step transition and inside a timer batch (PIPE-194,
   PIPE-196).
+- `undo_crash_test.go`: the undo of a pipeline run killed at each of its points and in the middle of an
+  undo step (PIPE-164), and a step retry whose engine is killed while it waits (PIPE-101).
 - `runs_trigger_test.go`, `runs_shared_txn_test.go`, `runs_zombie_test.go`: a run and its ready
   event under API kills (RUNS-018, RUNS-267), and a stalled claim holder's late writes (RUNS-274).
 - `postgres_test.go`, `runs_key_sweep_test.go`: idempotency keys against retention and the sweeps,

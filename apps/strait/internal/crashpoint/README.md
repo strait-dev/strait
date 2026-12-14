@@ -41,6 +41,9 @@ kill a process there.
 | `PipelineAfterEventsReceived` | `pipeline.after_events_received` | inside the transaction that resumes a batch of event waits: waits marked received and their steps completed, steps not counted or advanced |
 | `PipelineBeforeStartReady` | `pipeline.before_start_ready` | inside a step transition: finished steps counted, job runs of the ready dependents not created |
 | `TimersBeforeWaitedRunTimeout` | `timers.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
+| `PipelineUndoPlanned` | `pipeline.undo_planned` | in the undo timer's transaction: plan saved, first undo jobs not created |
+| `PipelineUndoStepsStarted` | `pipeline.undo_steps_started` | in the undo timer's transaction: undo jobs created, nothing committed |
+| `PipelineUndoEnded` | `pipeline.undo_ended` | in the undo timer's transaction: end of the undo recorded and held retries started, nothing committed |
 | `TimersBeforeCommit` | `timers.before_commit` | in a timer batch's transaction: every timer applied, nothing committed |
 | `SchedulerAfterScheduleAdvance` | `scheduler.after_schedule_advance` | inside the schedule fire transaction: schedules moved to their next times, no fire claimed or admitted |
 | `SchedulerBeforeFireCommit` | `scheduler.before_fire_commit` | inside the schedule fire transaction: fires claimed and runs written, not committed |
