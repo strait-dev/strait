@@ -171,17 +171,24 @@ func (p *Pool) submit(ctx context.Context, fn, freed func()) {
 		slog.Warn("pool: work dropped, pool stopped before submit")
 		return
 	}
-	// The task outlives ctx: a claimed run in the queue has to start.
-	p.inner.Go(context.WithoutCancel(ctx), func(context.Context) (tick.None, error) {
-		defer func() {
-			p.taken.Add(-1)
-			if freed != nil {
-				freed()
-			}
-		}()
+	// The task outlives ctx: a claimed run in the queue has to start. A context
+	// that already cannot be canceled keeps its values without another wrapper.
+	taskCtx := ctx
+	if ctx.Done() != nil {
+		taskCtx = context.WithoutCancel(ctx)
+	}
+	p.inner.Go(taskCtx, func(context.Context) (tick.None, error) {
+		defer p.releaseSlot(freed)
 		fn()
 		return tick.None{}, nil
 	})
+}
+
+func (p *Pool) releaseSlot(freed func()) {
+	p.taken.Add(-1)
+	if freed != nil {
+		freed()
+	}
 }
 
 // observedSnapshot returns the slot counts and records them as pool gauges.
