@@ -961,7 +961,7 @@ func (q *Queries) GetStepRunByPipelineRunAndRefScoped(ctx context.Context, scope
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
-		WHERE pipeline_run_id = $1 AND step_ref = $2 AND ` + stepRunOfProject("", "$3")
+		WHERE pipeline_run_id = $1 AND step_ref = $2 AND ` + stepRunOfProject("$1", "$3")
 
 	stepRun, err := scanPipelineStepRun(q.db.QueryRow(ctx, query, pipelineRunID, stepRef, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {

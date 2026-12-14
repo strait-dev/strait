@@ -188,10 +188,10 @@ func textArray(v []string) []string {
 	return v
 }
 
-// ApprovalIDOfStep returns the id of the approval a step of a run asked for, empty when there is none
+// GetApprovalIDOfStep returns the id of the approval a step of a run asked for, empty when there is none
 // in the scope.
-func (q *Queries) ApprovalIDOfStep(ctx context.Context, scope TenantScope, runID, stepRunID string) (string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ApprovalIDOfStep")
+func (q *Queries) GetApprovalIDOfStep(ctx context.Context, scope TenantScope, runID, stepRunID string) (string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetApprovalIDOfStep")
 	defer span.End()
 
 	projectID, environmentID, err := bindScope(scope)

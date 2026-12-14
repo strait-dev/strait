@@ -60,7 +60,7 @@ func (f *Filter) check() error {
 // OfStep returns the id of the approval a step of a run asked for. It says nothing
 // about the right to see or answer it, which the calls that take the id check.
 func (s *Service) OfStep(ctx context.Context, scope store.TenantScope, runID, stepRunID string) (string, error) {
-	id, err := s.reads.ApprovalIDOfStep(ctx, scope, runID, stepRunID)
+	id, err := s.reads.GetApprovalIDOfStep(ctx, scope, runID, stepRunID)
 	if err != nil {
 		return "", err
 	}
