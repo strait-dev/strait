@@ -46,7 +46,7 @@ The `collect-data` step runs. When it completes, the `aml-check` step starts wai
 
 ## Step 3: Send the Event
 
-When the external system completes its work, send the event to Strait:
+When the external system completes its work, send the event to Strait. The event may also arrive before the step waits: it counts from the moment the run was created.
 
 ```bash
 curl -X POST http://localhost:8080/v1/events/aml:user-456/send \
@@ -122,9 +122,9 @@ When Pipeline A's `process-batch` completes, it emits `batch-done:{id}`, which r
 
 The emitting step wakes a wait only in its own [environment](/concepts/environments). A pipeline sits in the environment of the jobs it can run, so both pipelines above must run jobs of the same environment, or of none. A pipeline whose jobs span environments, or that runs no job, is in no environment: it wakes only waits in no environment, and only a step in no environment wakes its waits. A wait in another environment keeps waiting until it times out.
 
-## Batch Resolution
+## Send to Many Keys
 
-Resolve multiple triggers at once using prefix matching:
+Send one payload to every waiting key that starts with a prefix:
 
 ```bash
 curl -X POST http://localhost:8080/v1/events/prefix/batch-42:/send \
@@ -133,13 +133,11 @@ curl -X POST http://localhost:8080/v1/events/prefix/batch-42:/send \
   -d '{"payload": {"approved": true}}'
 ```
 
-This resolves all waiting triggers with keys starting with `batch-42:`, up to 1,000 per request. A job run that is waiting is re-queued with the payload, and a pipeline step is completed with it, as its trigger is resolved. A run or step that can no longer move keeps its trigger waiting and is left out of the `resolved` count.
+Strait stores one event for each key that a run waits on now and that starts with `batch-42:`, up to 1,000 keys per request, and answers with their number as `sent`. The waits end right after the answer. A job run that was waiting goes back to the queue with the payload, and a pipeline step completes with it.
 
-The pipeline steps are resumed together, in groups of 500, so a request with hundreds of waits costs about as many database round trips as one with a few. Each group is resumed whole or not at all, and the runs it starts count against the project's enqueue rate like any other. When the project's bucket cannot hold a group, Strait resumes as many waits as it can. The ones it could not resume keep waiting and are left out of `resolved`; send the event again once the rate has recovered. A send that could resume none of them answers `429` `enqueue_throttled` with a `Retry-After` header.
+The runs an event starts count against the project's enqueue rate like any other. When the project is over its rate, the event stays stored and Strait tries again until the rate allows it.
 
-An event does not pass an approval step: the trigger an approval step opens stays waiting until the step is approved through the approve endpoint.
-
-Sending to a single trigger whose run or step has moved on answers `409`. For a run that is no longer waiting the error is `invalid_run_state` with the `operation` `send_event`.
+An event does not pass an approval step. Answer the step through the approve endpoint.
 
 ## Durable Sleep
 
@@ -170,4 +168,4 @@ The stream closes automatically when the trigger reaches a terminal state (`rece
 ## Related
 
 - [Event Triggers](/concepts/event-triggers): conceptual overview.
-- [Pipeline Approvals](/guides/pipeline-approvals): approval steps use event triggers under the hood.
+- [Pipeline Approvals](/guides/pipeline-approvals): steps that wait for a person.

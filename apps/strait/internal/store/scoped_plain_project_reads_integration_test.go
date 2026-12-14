@@ -41,10 +41,6 @@ func TestScopedEventTriggerReadsHoldTheProject(t *testing.T) {
 			rows, err := q.ListEventTriggersByProjectScoped(ctx, scope, "", "", "", 10, nil)
 			return len(rows), err
 		}},
-		{"ListEventTriggersByKeyPrefixScoped", func(scope store.ProjectScope) (int, error) {
-			rows, err := q.ListEventTriggersByKeyPrefixScoped(ctx, scope, prefix)
-			return len(rows), err
-		}},
 		{"GetEventTriggerStatsScoped", func(scope store.ProjectScope) (int, error) {
 			stats, err := q.GetEventTriggerStatsScoped(ctx, scope)
 			if err != nil {

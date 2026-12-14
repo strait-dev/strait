@@ -48,8 +48,8 @@ func TestTheModelsRunWithTheCodeTheyName(t *testing.T) {
 
 	t.Run("TOOL-201 the plan finds the code that a model names", func(t *testing.T) {
 		t.Parallel()
-		// specs/step-wait-send names store.ReceiveEventAndCompleteStep.
-		plan, _ := planFor(t, "pull_request", prPayload("feature"), "apps/strait/internal/store/event_triggers.go")
+		// specs/step-wait-send names store.ReceiveEvents.
+		plan, _ := planFor(t, "pull_request", prPayload("feature"), "apps/strait/internal/store/run_waits.go")
 		assert.True(t, plan.Run[specsJob])
 		plan, _ = planFor(t, "pull_request", prPayload("feature"), "apps/strait/cmd/ciplan/jobs.go")
 		assert.False(t, plan.Run[specsJob])

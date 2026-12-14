@@ -151,7 +151,7 @@ var unscopedStatements = map[string][]string{
 		"DeleteRunState", "DeletePipeline", "DisableAPIKeyAutoRotation",
 		"DrainBatchBuffer", "DrainBatchBufferInTx", "FindRecentRunByPayload", "FinishSleeps", "HoldRunClaim",
 		"IncrementAuditDeadletterAttempt", "IncrementStepRunAttempt", "InsertEvent", "InsertSLOEvaluation",
-		"LockRunsOfEventWaits", "LockPipelineRuns", "LockPipelineRunsOfTimers", "LockPipelineStep",
+		"LockRunOfEventWait", "LockRunsOfEventWaits", "LockPipelineRuns", "LockPipelineRunsOfTimers", "LockPipelineStep",
 		"LockPipelineStepByJobRunID", "LockPipelineStepsByJobRunIDs", "MarkAPIKeyRotated",
 		"MarkAuditDeadletterReclaimed",
 		"MarkJobRunsPausedByPipelineRun",
@@ -181,6 +181,7 @@ var unscopedStatements = map[string][]string{
 		"QueuedRunsUpTo", "ReadyRetries", "RecoverStaleWorkerTasks",
 		"RecoverStaleWorkerTasksExcept", "RecoverStaleWorkerTasksExceptRefs", "ReleaseDueRetries",
 		"ResetStuckWebhookDeliveries", "ScheduleStepRepairs", "TakeDueTimers", "WakeSnoozedRuns",
+		"ArmEventMatches", "GetEventPayload", "ListEventCandidates", "NextWaitsOfEvents", "ReceiveEvents",
 	},
 	"looked up by a secret before the caller has a project": {
 		"ExchangeDeviceCode",

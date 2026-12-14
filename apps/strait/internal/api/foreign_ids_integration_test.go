@@ -79,12 +79,12 @@ func TestAForeignIDAnswersAsAMissingOne(t *testing.T) {
 		})
 	}
 
-	t.Run("REST-463 events sent by a prefix no wait has answer 200 with none resolved", func(t *testing.T) {
+	t.Run("REST-463 events sent by a prefix no wait has answer 200 with none sent", func(t *testing.T) {
 		rec := api.internal(http.MethodPost, "/v1/events/prefix/nobody-waits:/send", mine, `{"payload":{}}`)
 
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		var answer struct{ Resolved int }
+		var answer struct{ Sent int }
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer))
-		assert.Zero(t, answer.Resolved)
+		assert.Zero(t, answer.Sent)
 	})
 }

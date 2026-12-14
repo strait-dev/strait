@@ -62,7 +62,7 @@ func TestReaperFailsAStalledPipelineRunWhole_PIPE216(t *testing.T) {
 		`SELECT status FROM pipeline_step_runs WHERE pipeline_run_id = $1`, childRunID).Scan(&step))
 	assert.Equal(t, string(domain.StepCanceled), step)
 	require.NoError(t, pool.QueryRow(ctx,
-		`SELECT status FROM event_triggers WHERE pipeline_run_id = $1`, childRunID).Scan(&wait))
+		`SELECT status FROM run_waits WHERE pipeline_run_id = $1`, childRunID).Scan(&wait))
 	assert.Equal(t, domain.EventTriggerStatusCanceled, wait)
 	got, err := st.GetPipelineRun(ctx, parentRun.ID)
 	require.NoError(t, err)

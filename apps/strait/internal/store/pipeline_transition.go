@@ -173,7 +173,7 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 	var triggers, steps, jobRuns, pipelineRuns []string
 	for i := range timers {
 		switch id := timers[i].SubjectID; timers[i].Kind {
-		case TimerSleep, TimerEventTimeout:
+		case TimerSleep, TimerEventTimeout, TimerEventMatch:
 			triggers = append(triggers, id)
 		case TimerStepAdvance:
 			steps = append(steps, id)
@@ -181,6 +181,8 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 			jobRuns = append(jobRuns, id)
 		case TimerPipelineTimeout, TimerUndo:
 			pipelineRuns = append(pipelineRuns, id)
+		case TimerEventDelivery:
+			// The waits it wakes are read first, and come with a match timer each.
 		case TimerApprovalExpiry, TimerApprovalEscalation:
 			// Their owner locks the runs of its approvals itself.
 		}
@@ -194,7 +196,7 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 	}
 	_, err := q.db.Exec(ctx, `
 		SELECT 1 FROM runs w WHERE w.kind = 'pipeline' AND w.id IN (
-			SELECT pipeline_run_id FROM event_triggers WHERE id = ANY($1::text[])
+			SELECT pipeline_run_id FROM run_waits WHERE id = ANY($1::text[])
 			UNION ALL
 			SELECT pipeline_run_id FROM pipeline_step_runs WHERE id = ANY($2::uuid[])
 			UNION ALL

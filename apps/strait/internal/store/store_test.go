@@ -443,22 +443,6 @@ func TestQueueStats_DBError(t *testing.T) {
 	assert.Nil(t, stats)
 }
 
-// Issue 11: ReceiveEventAndRequeueRun returns error when tx not supported.
-func TestReceiveEventAndRequeueRun_NoTxSupport(t *testing.T) {
-	t.Parallel()
-
-	// mockDBTX does not implement TxBeginner, so the fallback path triggers.
-	db := &mockDBTX{}
-	q := New(db)
-	err := q.ReceiveEventAndRequeueRun(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", nil, time.Now(), "run-1")
-	require.Error(t,
-		err)
-
-	want := "requires transaction support"
-	require.Contains(t,
-		err.Error(), want)
-}
-
 // Issue 20: BulkCancelByFilterScoped SQL contains LIMIT 10000.
 func TestBulkCancelByFilter_HasLimit(t *testing.T) {
 	t.Parallel()

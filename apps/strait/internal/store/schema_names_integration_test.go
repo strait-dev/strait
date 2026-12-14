@@ -15,8 +15,8 @@ import (
 // The list only shrinks: a new name uses the v2 word.
 var schemaPipelineNames = []string{
 	"compensation_runs.job_run_id",
-	"event_triggers.job_run_id",
 	"pipeline_step_runs.job_run_id",
+	"run_waits.job_run_id",
 }
 
 func TestSchemaNames(t *testing.T) {

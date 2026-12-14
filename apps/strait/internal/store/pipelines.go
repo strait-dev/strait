@@ -393,7 +393,7 @@ func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
 	}
 
 	if _, err := q.db.Exec(ctx, `
-		DELETE FROM event_triggers
+		DELETE FROM run_waits
 		WHERE pipeline_run_id IN (SELECT id FROM runs WHERE kind = 'pipeline' AND definition_id = $1)`,
 		id,
 	); err != nil {

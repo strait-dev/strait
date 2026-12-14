@@ -67,7 +67,7 @@ lock child first disagree: the parent has the lower id.
 | `tree` | `StepCallback.EndRuns` (`internal/pipelines/end_run.go`) of a run with the runs below it, over `Queries.LockPipelineRunTreesScoped`. A bulk cancel of job runs takes the same rows in the same order (`LockPipelineRunsOfBulkCancelScoped`). |
 | `driver` | `TimerDriver.FireDue` (`internal/pipelines/timers.go`): `Queries.TakeDueTimers`, then `LockPipelineRunsOfTimers`, then the end of the tree. |
 | `delete` | retention and the delete of a project, over finished pipeline runs and their steps. Finished job runs are locked by nobody who waits. |
-| `event` | `Queries.ReceiveEventAndCompleteStep` (`internal/store/event_triggers.go`): the pipeline run, then the wait, then the step. |
+| `event` | `TimerDriver.matchEvents` (`internal/pipelines/waits.go`), over `Queries.ReceiveEvents`: the pipeline run, then the wait, then the step. |
 
 | Constant | Without the guard | Configuration |
 |---|---|---|

@@ -35,6 +35,7 @@ var schemaStateColumns = map[string][]string{
 	"outbox_claims.status":         stateNames(domain.OutboxClaimStatuses()),
 	"run_attempts.outcome":         stateNames(domain.AttemptOutcomes()),
 	"run_stats.outcome":            stateNames(domain.RunStatsOutcomes()),
+	"run_waits.status":             stateNames(domain.EventTriggerStatuses()),
 	"worker_tasks.status":          stateNames(domain.WorkerTaskStatuses()),
 	"workers.status":               stateNames(domain.WorkerStatuses()),
 }
@@ -43,8 +44,7 @@ var schemaStateColumns = map[string][]string{
 // rebuilds, which keep today's shape until then.
 var schemaUncheckedStateColumns = map[string]string{
 	"compensation_runs.status":       "P5",
-	"event_triggers.notify_status":   "P5",
-	"event_triggers.status":          "P5",
+	"run_waits.notify_status":        "P5",
 	"notification_deliveries.status": "P6",
 	"webhook_deliveries.status":      "P6",
 	"worker_tasks.result_status":     "P4",

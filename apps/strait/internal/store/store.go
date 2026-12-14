@@ -44,7 +44,6 @@ var (
 	ErrAuditEventNotFound = errors.New("audit event not found")
 	ErrRunNotFound        = errors.New("run not found")
 	ErrRunConflict        = errors.New("run status update conflict")
-	ErrStepNotWaiting     = errors.New("pipeline step is not waiting for an event")
 	ErrRunLocked          = errors.New("run row locked by another transaction")
 	ErrPipelineNotFound   = errors.New("pipeline not found")
 	// ErrPipelineStepJobNotFound is a step of a new version that names a job that is not there.
@@ -63,7 +62,6 @@ var (
 	ErrPipelineRunStatusConflict        = errors.New("update pipeline run status conflict")
 	ErrPipelineStepRunNotFound          = errors.New("pipeline step run not found")
 	ErrStepRunStatusConflict            = errors.New("update step run status conflict")
-	ErrEventKeyConflict                 = errors.New("event key conflict")
 	ErrEventTriggerConflict             = errors.New("event trigger status update conflict")
 	ErrPipelineVersionNotFound          = errors.New("pipeline version not found")
 	ErrDeploymentVersionNotFound        = errors.New("deployment version not found")
@@ -345,10 +343,7 @@ type EventTriggerStore interface {
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time, limit int) (int64, error)
 	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time) (int64, error)
-	ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
-	ReceiveEventAndRequeueRun(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
-	SetEventTriggerSentBy(ctx context.Context, scope TenantScope, id, sentBy string) error
-	BatchReceiveEventTriggers(ctx context.Context, scope TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
+	SendKeyEvent(ctx context.Context, scope ProjectScope, event *domain.KeyEvent) error
 }
 
 type BatchOperationStore interface {

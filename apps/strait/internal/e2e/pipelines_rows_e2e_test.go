@@ -107,12 +107,18 @@ func (r *pipelineRig) fireTimers(t *testing.T) {
 
 func fireDueTimers(t *testing.T, cb *pipelines.StepCallback) {
 	t.Helper()
+	_, err := pipelines.NewTimerDriver(testStore, cb, "", slog.Default(), approvalsOf(t, cb)).FireDue(context.Background())
+	assert.NoError(t, err)
+}
+
+// approvalsOf is the approvals service of the steps that cb advances.
+func approvalsOf(t *testing.T, cb *pipelines.StepCallback) *approvals.Service {
+	t.Helper()
 	service, err := approvals.New(approvals.Config{
 		Permission: domain.ScopePipelinesWrite, Reads: testStore, Runs: cb.ApprovalRuns(), Channels: approvals.BuiltInChannels(),
 	})
 	require.NoError(t, err)
-	_, err = pipelines.NewTimerDriver(testStore, cb, "", slog.Default(), service).FireDue(context.Background())
-	assert.NoError(t, err)
+	return service
 }
 
 // expireApproval moves the approval of a step run, and its timer, to the given
@@ -134,7 +140,7 @@ func expireWait(t *testing.T, stepRunID string) {
 	t.Helper()
 	_, err := testEnv.DB.Pool.Exec(context.Background(), `
 		WITH moved AS (
-			UPDATE event_triggers SET expires_at = NOW() - interval '1 minute' WHERE pipeline_step_run_id = $1
+			UPDATE run_waits SET expires_at = NOW() - interval '1 minute' WHERE pipeline_step_run_id = $1
 			RETURNING id, expires_at
 		)
 		UPDATE timers t SET fire_at = m.expires_at FROM moved m

@@ -41,9 +41,8 @@ type WaitFilter func(filterExpr, payload json.RawMessage) (bool, error)
 type CallbackStore interface {
 	transactor
 	LockPipelineStepsByJobRunIDs(ctx context.Context, jobRunIDs []string) ([]domain.PipelineRun, []domain.PipelineStepRun, error)
-	// ReceiveEventsAndCompleteSteps receives the event waits of many pipeline
-	// steps in a fixed number of statements.
-	ReceiveEventsAndCompleteSteps(ctx context.Context, scope storepkg.TenantScope, waits []storepkg.EventStepWait, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]storepkg.EventStepWait, error)
+	// SendKeyEvent stores the event of a step for the waits on its key.
+	SendKeyEvent(ctx context.Context, scope storepkg.ProjectScope, event *domain.KeyEvent) error
 	// RetryStepAdvances records that the transition of some steps has to run again.
 	RetryStepAdvances(ctx context.Context, stepRunIDs []string, failures int, cause string, delay time.Duration) error
 	// CompleteFinishedPipelineRuns completes the finished pipeline runs of a
@@ -93,9 +92,7 @@ type CallbackStore interface {
 	ListRunsWithSatisfiedDependencies(ctx context.Context, runs []domain.JobRun) ([]string, error)
 	GetPipelineRunsByParentScoped(ctx context.Context, scope storepkg.ProjectScope, parentPipelineRunID string) ([]domain.PipelineRun, error)
 	GetEventTriggerByStepRunIDScoped(ctx context.Context, scope storepkg.ProjectScope, stepRunID string) (*domain.EventTrigger, error)
-	GetEventTriggerByEventKeyScoped(ctx context.Context, scope storepkg.ProjectScope, eventKey string) (*domain.EventTrigger, error)
 	ListPipelineEnvironmentIDs(ctx context.Context, scope storepkg.ProjectScope, pipelineID string, version int) ([]string, error)
-	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 }
 
 // undoStore is what the undo of a pipeline run reads and writes.
@@ -301,17 +298,6 @@ func (s *StepCallback) listStepsByPipelineVersion(ctx context.Context, projectID
 	return s.stepsCache.load(ctx, key, loader)
 }
 
-// acceptsEmit reports whether the output of a step may resolve a wait.
-func (s *StepCallback) acceptsEmit(trigger *domain.EventTrigger, output json.RawMessage) (bool, error) {
-	if len(trigger.FilterExpr) == 0 {
-		return true, nil
-	}
-	if s.waitFilter == nil {
-		return false, nil
-	}
-	return s.waitFilter(trigger.FilterExpr, output)
-}
-
 // finishJobStep records the end of the step that run executed and advances its
 // pipeline run.
 func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) error {
@@ -337,7 +323,7 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 // applies the output transform of the step and moves stepRun to its final state
 // in memory.
 //
-//nolint:gocognit,nestif // Decides how a job run finalizes its step; the finalize path stays whole.
+//nolint:nestif // Decides how a job run finalizes its step; the finalize path stays whole.
 func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain.PipelineStepRun) finishedStep {
 	stepStatus, fields := mapRunStatusToStepStatus(run)
 
@@ -367,16 +353,7 @@ func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain
 		stepRun.Error = stepErr
 	}
 
-	root, finished := s.outside(), *stepRun
-	return finishedStep{
-		wc: wc, step: finished, from: from,
-		counted: func(ctx context.Context) {
-			// Auto-emit event if step has event_emit_key configured.
-			if finished.Status == domain.StepCompleted {
-				root.tryEmitEvent(ctx, &finished, wc)
-			}
-		},
-	}
+	return finishedStep{wc: wc, step: *stepRun, from: from}
 }
 
 func (s *StepCallback) finishEventStep(ctx context.Context, trigger *domain.EventTrigger) error {
@@ -414,16 +391,13 @@ func (s *StepCallback) finishEventStep(ctx context.Context, trigger *domain.Even
 }
 
 // endedStep is what follows a step ending by a wait: its duration is recorded
-// when something else wrote its end, and a completed step emits its event.
+// when something else wrote its end.
 func (s *StepCallback) endedStep(wc *wfCtx, step domain.PipelineStepRun, writtenBefore bool) func(context.Context) {
-	root := s.outside()
+	if !writtenBefore {
+		return nil
+	}
 	return func(ctx context.Context) {
-		if writtenBefore {
-			recordPipelineStepDuration(ctx, pipelineStepKind(wc, &step), pipelineStepOutcome(step.Status), step.StartedAt, time.Now())
-		}
-		if step.Status == domain.StepCompleted {
-			root.tryEmitEvent(ctx, &step, wc)
-		}
+		recordPipelineStepDuration(ctx, pipelineStepKind(wc, &step), pipelineStepOutcome(step.Status), step.StartedAt, time.Now())
 	}
 }
 
@@ -516,86 +490,6 @@ func mapRunStatusToStepStatus(run *domain.JobRun) (status domain.StepRunStatus, 
 		}
 		return domain.StepFailed, fields
 	}
-}
-
-// tryEmitEvent uses the cached step definitions to check if a completed step
-// has event_emit_key configured, and auto-emits an event if so. Non-fatal on failure.
-func (s *StepCallback) tryEmitEvent(ctx context.Context, stepRun *domain.PipelineStepRun, wc *wfCtx) {
-	step, ok := wc.stepByRef[stepRun.StepRef]
-	if !ok {
-		return
-	}
-	s.emitEventIfConfigured(ctx, stepRun, &step, wc.run)
-}
-
-// emitEventIfConfigured checks if a step has event_emit_key set and if so,
-// auto-resolves a matching waiting trigger with the step's output.
-// The event_emit_key is template-rendered using the pipeline run payload.
-//
-//nolint:cyclop,gocognit,gocyclo,maintidx // Resolves a waiting trigger and resumes its step or run; the delivery path stays whole.
-func (s *StepCallback) emitEventIfConfigured(ctx context.Context, stepRun *domain.PipelineStepRun, step *domain.PipelineStep, wfRun *domain.PipelineRun) {
-	if step == nil || step.EventEmitKey == "" {
-		return
-	}
-
-	emitKey := renderStringTemplate(step.EventEmitKey, wfRun.Payload)
-	if emitKey == "" {
-		return
-	}
-	if wfRun == nil || wfRun.ProjectID == "" {
-		s.logger.Error("emit event: missing pipeline project scope", "event_key", emitKey)
-		return
-	}
-
-	scope, err := projectScopeOf(wfRun.ProjectID)
-	if err != nil {
-		s.logger.Error("emit event: invalid pipeline project scope", "event_key", emitKey, "error", err)
-		return
-	}
-	trigger, err := s.store.GetEventTriggerByEventKeyScoped(ctx, scope, emitKey)
-	if err != nil {
-		s.logger.Error("emit event: failed to get trigger", "event_key", emitKey, "error", err)
-		return
-	}
-	if trigger == nil || trigger.Status != domain.EventTriggerStatusWaiting {
-		return
-	}
-	if !s.emitReachesWait(ctx, wfRun, trigger) {
-		return
-	}
-	if match, err := s.acceptsEmit(trigger, stepRun.Output); err != nil || !match {
-		s.logger.Info("emit event: output does not match the wait's filter",
-			"event_key", emitKey, "trigger_id", trigger.ID, "step_ref", step.StepRef, "error", err)
-		return
-	}
-
-	now := time.Now()
-	if err := s.store.UpdateEventTriggerStatus(ctx, trigger.ID, domain.EventTriggerStatusReceived, stepRun.Output, &now, ""); err != nil {
-		s.logger.Error("emit event: failed to resolve trigger", "event_key", emitKey, "trigger_id", trigger.ID, "error", err)
-		return
-	}
-
-	// Update the in-memory trigger so OnEventReceived sees the correct state.
-	trigger.Status = domain.EventTriggerStatusReceived
-	trigger.ResponsePayload = stepRun.Output
-	trigger.ReceivedAt = &now
-
-	// Resume the waiting step/run; without this, the target step stays
-	// in 'waiting' until the reconciliation reaper picks it up.
-	switch trigger.SourceType {
-	case domain.EventSourcePipelineStep:
-		if err := s.OnEventReceived(ctx, trigger); err != nil {
-			s.logger.Error("emit event: failed to resume waiting step", "event_key", emitKey, "trigger_id", trigger.ID, "error", err)
-		}
-	case domain.EventSourceJobRun:
-		if trigger.JobRunID != "" {
-			if err := s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateQueued, nil); err != nil {
-				s.logger.Error("emit event: failed to re-queue job run", "event_key", emitKey, "job_run_id", trigger.JobRunID, "error", err)
-			}
-		}
-	}
-
-	s.logger.Info("auto-emitted event on step completion", "step_ref", step.StepRef, "event_key", emitKey, "trigger_id", trigger.ID)
 }
 
 func (s *StepCallback) recordDecision(ctx context.Context, stepRun *domain.PipelineStepRun, decisionType, decision, explanation string, details json.RawMessage) {

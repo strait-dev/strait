@@ -39,7 +39,7 @@ func (q *Queries) ListWaitingStepRunsWithoutWait(ctx context.Context, grace time
 		      WHERE a.project_id = wr.project_id AND a.run_id = wr.id AND a.pipeline_step_run_id = wsr.id
 		  )
 		  AND NOT EXISTS (
-		      SELECT 1 FROM event_triggers et WHERE et.pipeline_step_run_id = wsr.id
+		      SELECT 1 FROM run_waits et WHERE et.pipeline_step_run_id = wsr.id
 		  )
 		ORDER BY wsr.started_at ASC
 		LIMIT $2`, grace.Seconds(), limit)
@@ -73,7 +73,7 @@ func (q *Queries) ReopenWaitingStepRun(ctx context.Context, id string) (bool, er
 		  AND NOT EXISTS (
 			SELECT 1 FROM runs r JOIN approvals a ON a.project_id = r.project_id AND a.run_id = r.id
 			WHERE r.id = s.pipeline_run_id AND r.kind = 'pipeline' AND a.pipeline_step_run_id = s.id)
-		  AND NOT EXISTS (SELECT 1 FROM event_triggers WHERE pipeline_step_run_id = $1)`, id)
+		  AND NOT EXISTS (SELECT 1 FROM run_waits WHERE pipeline_step_run_id = $1)`, id)
 	if err != nil {
 		return false, fmt.Errorf("reopen waiting step run: %w", err)
 	}

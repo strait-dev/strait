@@ -222,60 +222,6 @@ func TestCallback_TerminalPipelineCallback_PIPE090(t *testing.T) {
 	// Should return nil since step is already terminal.
 }
 
-func TestEmitEventIfConfigured_DoesNotResolveForeignProjectEventKey_WFL083(t *testing.T) {
-	t.Parallel()
-
-	var scopedLookupProject string
-	var updateCalled atomic.Bool
-	ms := &mockCallbackStore{
-		getEventTriggerByEventKeyFn: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:         "evt-foreign",
-				EventKey:   "shared-key",
-				ProjectID:  "proj-foreign",
-				Status:     domain.EventTriggerStatusWaiting,
-				SourceType: domain.EventSourceJobRun,
-				JobRunID:   "foreign-run",
-			}, nil
-		},
-		getEventTriggerByEventKeyProjectFn: func(_ context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
-			scopedLookupProject = projectID
-			if eventKey == "shared-key" && projectID == "proj-foreign" {
-				return &domain.EventTrigger{
-					ID:         "evt-foreign",
-					EventKey:   eventKey,
-					ProjectID:  projectID,
-					Status:     domain.EventTriggerStatusWaiting,
-					SourceType: domain.EventSourceJobRun,
-					JobRunID:   "foreign-run",
-				}, nil
-			}
-			return nil, nil
-		},
-		updateEventTriggerStatusFn: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			updateCalled.Store(true)
-			return nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
-			updateCalled.Store(true)
-			return nil
-		},
-	}
-
-	cb := newTestCallback(ms)
-	cb.emitEventIfConfigured(
-		context.Background(),
-		&domain.PipelineStepRun{ID: "sr-1", Output: json.RawMessage(`{"ok":true}`)},
-		&domain.PipelineStep{StepRef: "emitter", EventEmitKey: "shared-key"},
-		&domain.PipelineRun{ID: "wr-1", PipelineID: "wf-1", ProjectID: "proj-1"},
-	)
-	require.Equal(t, "proj-1",
-		scopedLookupProject,
-	)
-	require.False(t, updateCalled.
-		Load())
-}
-
 // TestCallback_HugeStepOutput verifies that a 10MB step output is handled
 // without error.
 func TestCallback_HugeStepOutput(t *testing.T) {

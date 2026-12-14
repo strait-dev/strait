@@ -29,7 +29,7 @@ func AtApprovalDecision() RelayPoint {
 // with an address to notify.
 func AtWaitCreation() RelayPoint {
 	return RelayPoint{
-		table: "event_triggers", timing: "AFTER INSERT", level: triggerRowLevel,
+		table: "run_waits", timing: "AFTER INSERT", level: triggerRowLevel,
 		when: "WHEN (NEW.notify_url IS NOT NULL)", atCommit: true,
 	}
 }
@@ -38,7 +38,7 @@ func AtWaitCreation() RelayPoint {
 // status.
 func AtWaitClosing(status string) RelayPoint {
 	return RelayPoint{
-		table: "event_triggers", timing: triggerAfterUpdate, level: triggerRowLevel,
+		table: "run_waits", timing: triggerAfterUpdate, level: triggerRowLevel,
 		when: "WHEN (NEW.status = '" + status + "')", atCommit: true,
 	}
 }
@@ -64,7 +64,7 @@ func (s *Stack) ExpireWait(ctx context.Context, triggerID string) error {
 			UPDATE timers SET fire_at = now() - interval '1 second'
 			WHERE kind = 'event_timeout' AND subject_id = $1
 		)
-		UPDATE event_triggers SET expires_at = now() - interval '1 second' WHERE id = $1`, triggerID)
+		UPDATE run_waits SET expires_at = now() - interval '1 second' WHERE id = $1`, triggerID)
 }
 
 // CreateWaitPipeline creates a pipeline of one step that waits for an event and

@@ -161,7 +161,7 @@ run_attempt_open AS (
 // changed: end_awaited_child closes the waits of a parent it queues, and a statement cannot update
 // a row that a function it called has already updated.
 //
-// Which moves can close a wait is decided before event_triggers is read, from the move alone: a
+// Which moves can close a wait is decided before run_waits is read, from the move alone: a
 // run that holds thousands of waits must not make every move of it, or a plan that guessed too
 // many waits per run, read them. A run that is queued again has waits for children to close only
 // while its counter says it is waiting for some.
@@ -172,7 +172,7 @@ run_attempt_open AS (
 // read the whole table to close the wait of one run.
 const runWaitCloseEffect = `
 run_wait_close AS (
-	UPDATE event_triggers t
+	UPDATE run_waits t
 	SET status = 'canceled',
 	    error = CASE WHEN m.state = 'queued' THEN 'job run resumed' ELSE 'job run ' || m.state END
 	FROM (
@@ -188,7 +188,7 @@ run_wait_close AS (
 // The end of a child closes the wait its parent opened for it, and the end that closes the last
 // one queues the parent, unless the parent also waits for an event. A child nobody awaits has no
 // wait. The writes are in end_awaited_child: as CTEs they cost every run move the setup of an
-// update on runs and on event_triggers, whether or not it ends a child.
+// update on runs and on run_waits, whether or not it ends a child.
 //
 // The function is called in parent id order, so that two statements that end children of the same
 // parents lock them in the same order. A parent this statement moves is left to its own move.
@@ -200,7 +200,7 @@ child_ended AS (
 	  AND m.from_state IN ` + runUnfinishedStates + ` AND m.state NOT IN ` + runUnfinishedStates + `
 	  AND m.parent_run_id NOT IN (SELECT id FROM moved)
 	  AND EXISTS (
-		SELECT 1 FROM event_triggers t
+		SELECT 1 FROM run_waits t
 		WHERE t.job_run_id IS NOT DISTINCT FROM m.parent_run_id AND t.status = 'waiting'
 		  AND t.event_key = '` + domain.SpawnAwaitEventKeyPrefix + `' || m.id::text)
 ),

@@ -28,13 +28,13 @@ func seedEventWaits(tb testing.TB, ctx context.Context, projectID, runID string,
 		count          int
 	}{{"open", "waiting", open}, {"closed", "canceled", closed}} {
 		_, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO event_triggers (id, event_key, project_id, source_type, job_run_id, status, expires_at)
+			INSERT INTO run_waits (id, event_key, project_id, source_type, job_run_id, status, expires_at)
 			SELECT $4::text || '-' || $2::text || '-' || g, $4::text || '-key-' || $2::text || '-' || g, $1::uuid, 'event', $2::uuid, $5::text,
 			       now() + interval '1 hour'
 			FROM generate_series(1, $3::int) g`, projectID, runID, tc.count, tc.prefix, tc.status)
 		require.NoError(tb, err)
 	}
-	_, err := testDB.Pool.Exec(ctx, `ANALYZE event_triggers`)
+	_, err := testDB.Pool.Exec(ctx, `ANALYZE run_waits`)
 	require.NoError(tb, err)
 }
 
@@ -57,7 +57,7 @@ func (c *moveCapture) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx
 
 func (c *moveCapture) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-// eventTriggerAccess is what a statement did to event_triggers: the rows its scans read, and
+// eventTriggerAccess is what a statement did to run_waits: the rows its scans read, and
 // how it found them.
 type eventTriggerAccess struct {
 	rowsRead int64
@@ -96,7 +96,7 @@ func explainEventTriggerAccess(tb testing.TB, ctx context.Context, move func(q *
 	var walk func(node map[string]any)
 	walk = func(node map[string]any) {
 		nodeType, _ := node["Node Type"].(string)
-		if relation, _ := node["Relation Name"].(string); relation == "event_triggers" && nodeType != "ModifyTable" {
+		if relation, _ := node["Relation Name"].(string); relation == "run_waits" && nodeType != "ModifyTable" {
 			loops, _ := node["Actual Loops"].(float64)
 			rows, _ := node["Actual Rows"].(float64)
 			removed, _ := node["Rows Removed by Filter"].(float64)
@@ -133,7 +133,7 @@ func TestRunWaitCloseReadsOnlyWhatItCloses(t *testing.T) {
 		t.Helper()
 		var n int
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM event_triggers WHERE job_run_id = $1 AND status = 'waiting'`, runID).Scan(&n))
+			`SELECT count(*) FROM run_waits WHERE job_run_id = $1 AND status = 'waiting'`, runID).Scan(&n))
 		return n
 	}
 
@@ -142,7 +142,7 @@ func TestRunWaitCloseReadsOnlyWhatItCloses(t *testing.T) {
 		access := explainEventTriggerAccess(t, ctx, func(q *store.Queries) error {
 			return q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, nil)
 		})
-		assert.Less(t, access.rowsRead, int64(50), "rows of event_triggers read to move a run into waiting: %v", access.scans)
+		assert.Less(t, access.rowsRead, int64(50), "rows of run_waits read to move a run into waiting: %v", access.scans)
 	})
 
 	t.Run("RUNS-148 a run that is queued again with no children to close reads none of its waits", func(t *testing.T) {
@@ -150,7 +150,7 @@ func TestRunWaitCloseReadsOnlyWhatItCloses(t *testing.T) {
 		access := explainEventTriggerAccess(t, ctx, func(q *store.Queries) error {
 			return q.UpdateRunStatus(ctx, run.ID, domain.RunStateWaiting, domain.RunStateQueued, nil)
 		})
-		assert.Less(t, access.rowsRead, int64(100), "rows of event_triggers read to queue a run with 50,000 open waits: %v", access.scans)
+		assert.Less(t, access.rowsRead, int64(100), "rows of run_waits read to queue a run with 50,000 open waits: %v", access.scans)
 
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateWaiting, domain.RunStateQueued, nil))
 		assert.Equal(t, 50000, waiting(t, run.ID), "waits for events stay open when a run is queued again")
@@ -159,7 +159,7 @@ func TestRunWaitCloseReadsOnlyWhatItCloses(t *testing.T) {
 	t.Run("RUNS-148 a run that is queued again closes the waits for its children and keeps the rest", func(t *testing.T) {
 		run := setup(t, domain.RunStateWaiting, 3, 0)
 		_, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO event_triggers (id, event_key, project_id, source_type, job_run_id, expires_at)
+			INSERT INTO run_waits (id, event_key, project_id, source_type, job_run_id, expires_at)
 			SELECT 'child-wait-' || g, 'spawn-await:' || g, $1::uuid, 'event', $2::uuid, now() + interval '1 hour'
 			FROM generate_series(1, 5000) g`, run.ProjectID, run.ID)
 		require.NoError(t, err)
@@ -169,7 +169,7 @@ func TestRunWaitCloseReadsOnlyWhatItCloses(t *testing.T) {
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateWaiting, domain.RunStateQueued, nil))
 		var closed int
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT count(*) FROM event_triggers WHERE job_run_id = $1 AND status = 'canceled'`, run.ID).Scan(&closed))
+			`SELECT count(*) FROM run_waits WHERE job_run_id = $1 AND status = 'canceled'`, run.ID).Scan(&closed))
 		assert.Equal(t, 5000, closed)
 		assert.Equal(t, 3, waiting(t, run.ID), "waits for events stay open when a run is queued again")
 	})
@@ -179,8 +179,8 @@ func TestRunWaitCloseReadsOnlyWhatItCloses(t *testing.T) {
 		access := explainEventTriggerAccess(t, ctx, func(q *store.Queries) error {
 			return q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil)
 		})
-		assert.NotContains(t, access.scans, "Seq Scan", "how event_triggers was read")
-		assert.Less(t, access.rowsRead, int64(2100), "rows of event_triggers read to end a run with 2,000 open waits")
+		assert.NotContains(t, access.scans, "Seq Scan", "how run_waits was read")
+		assert.Less(t, access.rowsRead, int64(2100), "rows of run_waits read to end a run with 2,000 open waits")
 
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil))
 		assert.Zero(t, waiting(t, run.ID), "the open waits of a finished run are closed")
@@ -192,18 +192,18 @@ func TestRunWaitCloseReadsOnlyWhatItCloses(t *testing.T) {
 		other.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx, other))
 		_, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO event_triggers (id, event_key, project_id, source_type, job_run_id, expires_at)
+			INSERT INTO run_waits (id, event_key, project_id, source_type, job_run_id, expires_at)
 			VALUES ('other-wait', 'other-key', $1::uuid, 'event', $2::uuid, now() + interval '1 hour')`,
 			other.ProjectID, other.ID)
 		require.NoError(t, err)
-		_, err = testDB.Pool.Exec(ctx, `ANALYZE event_triggers`)
+		_, err = testDB.Pool.Exec(ctx, `ANALYZE run_waits`)
 		require.NoError(t, err)
 
 		access := explainEventTriggerAccess(t, ctx, func(q *store.Queries) error {
 			return q.UpdateRunStatus(ctx, other.ID, domain.RunStateRunning, domain.RunStateCompleted, nil)
 		})
-		assert.NotContains(t, access.scans, "Seq Scan", "how event_triggers was read")
-		assert.Less(t, access.rowsRead, int64(100), "rows of event_triggers read to end a run with one open wait")
+		assert.NotContains(t, access.scans, "Seq Scan", "how run_waits was read")
+		assert.Less(t, access.rowsRead, int64(100), "rows of run_waits read to end a run with one open wait")
 	})
 }
 

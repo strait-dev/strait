@@ -6,14 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
 	"strait/internal/store"
 )
 
@@ -29,37 +28,6 @@ var waitFilterCases = []struct {
 	{"a nested field that is there", `{"has":["order.id"]}`, `{"order":{"id":7}}`, true},
 	{"a nested field that is missing", `{"has":["order.id"]}`, `{"order":{}}`, false},
 	{"a payload that is not an object", `{"has":["order"]}`, `[1]`, false},
-}
-
-func waitFilterTrigger(id, key, filter string) *domain.EventTrigger {
-	trigger := &domain.EventTrigger{
-		ID: id, EventKey: key, ProjectID: "proj-1",
-		Status: domain.EventTriggerStatusWaiting, RequestedAt: time.Now(),
-	}
-	if filter != "" {
-		trigger.FilterExpr = json.RawMessage(filter)
-	}
-	return trigger
-}
-
-// sendToWait sends payload to a wait carrying filter and reports whether the
-// wait received it.
-func sendToWait(t *testing.T, filter, payload string) (status int, received bool) {
-	t.Helper()
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, key, _ string) (*domain.EventTrigger, error) {
-			return waitFilterTrigger("wait-1", key, filter), nil
-		},
-		UpdateEventTriggerStatusFromScopedFunc: func(context.Context, store.TenantScope, string, string, string, json.RawMessage, *time.Time, string) error {
-			received = true
-			return nil
-		},
-	}
-	srv := newEventTriggersTestServer(t, ms, nil)
-	req := authedProjectRequest(http.MethodPost, "/v1/events/order:1/send", `{"payload":`+payload+`}`, "proj-1")
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	return rr.Code, received
 }
 
 // startsRun dispatches payload to a subscription carrying filter and reports
@@ -84,72 +52,10 @@ func TestEventWaitFilter_AnswersAsASubscriptionFilterDoes(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tc.match, startsRun(t, tc.filter, tc.payload), "event subscription")
-			status, received := sendToWait(t, tc.filter, tc.payload)
-			assert.Equal(t, tc.match, received, "event wait")
-			want := http.StatusOK
-			if !tc.match {
-				want = http.StatusUnprocessableEntity
-			}
-			assert.Equal(t, want, status)
+			fits, err := eventfilter.Eval(json.RawMessage(tc.filter), json.RawMessage(tc.payload))
+			assert.Equal(t, tc.match, err == nil && fits, "event wait")
 		})
 	}
-}
-
-func TestEventWaitFilter_Dispatch(t *testing.T) {
-	t.Parallel()
-	es := newTrigEventStore()
-	ms := es.mock()
-	ms.GetEventTriggerByEventKeyForProjectFunc = func(_ context.Context, key, _ string) (*domain.EventTrigger, error) {
-		return waitFilterTrigger("wait-1", key, `{"eq":[["type","build"]]}`), nil
-	}
-	woken := &atomic.Int32{}
-	ms.UpdateEventTriggerStatusFromScopedFunc = func(context.Context, store.TenantScope, string, string, string, json.RawMessage, *time.Time, string) error {
-		woken.Add(1)
-		return nil
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	t.Run("TRIG-076 a dispatched event the wait's filter rejects is recorded and leaves it waiting", func(t *testing.T) {
-		t.Parallel()
-
-		status, resp := eventDispatchSend(t, srv, `,"event_key":"approval:1"`, nil)
-
-		require.Equal(t, http.StatusOK, status)
-		require.Len(t, resp.Results, 1)
-		assert.Equal(t, domain.InboundEventRejected, resp.Results[0].Result)
-		assert.Equal(t, "filter_mismatch", resp.Results[0].Reason)
-		assert.Zero(t, woken.Load())
-	})
-}
-
-func TestEventWaitFilter_SendByPrefix(t *testing.T) {
-	t.Parallel()
-	var received []string
-	ms := &APIStoreMock{
-		ListEventTriggersByKeyPrefixFunc: func(context.Context, string, string) ([]domain.EventTrigger, error) {
-			return []domain.EventTrigger{
-				*waitFilterTrigger("matches", "order:1", `{"eq":[["state","paid"]]}`),
-				*waitFilterTrigger("rejects", "order:2", `{"eq":[["state","refunded"]]}`),
-				*waitFilterTrigger("unfiltered", "order:3", ""),
-			}, nil
-		},
-		BatchReceiveEventTriggersFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ json.RawMessage, _ time.Time, _ string) ([]string, error) {
-			received = ids
-			return ids, nil
-		},
-	}
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	t.Run("TRIG-076 a send by prefix resolves only the waits whose filter matches", func(t *testing.T) {
-		t.Parallel()
-
-		rr := httptest.NewRecorder()
-		srv.ServeHTTP(rr, authedProjectRequest(http.MethodPost, "/v1/events/prefix/order:/send",
-			`{"payload":{"state":"paid"}}`, "proj-1"))
-
-		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-		assert.Equal(t, []string{"matches", "unfiltered"}, received)
-	})
 }
 
 func TestEventWaitFilter_SDKWait(t *testing.T) {

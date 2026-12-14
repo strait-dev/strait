@@ -1567,7 +1567,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Events --
 	RegisterTypedOp(api, OpMeta{
 		ID: "dispatch-event", Method: http.MethodPost, Path: "/v1/events/dispatch",
-		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
+		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleDispatchEvent)
 	// A 503 for a failed target has the body of a 200, not of an error.
@@ -1600,26 +1600,26 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event-by-prefix", Method: http.MethodPost, Path: "/v1/events/prefix/{prefix}/send",
-		Summary: "Send event by prefix", Description: "Sends an event to all triggers matching the given key prefix.",
-		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Summary: "Send event by prefix", Description: "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached.",
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 429, 500},
 	}, s.handleSendEventByPrefix)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-event-trigger", Method: http.MethodGet, Path: "/v1/events/{eventKey}",
-		Summary: "Get an event trigger", Description: "Returns details of a specific event trigger by its key.",
+		Summary: "Get an event trigger", Description: "Returns the newest open wait on the key, or the newest that ended when none is open. trigger_id names one of the waits on the key.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetEventTrigger)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "cancel-event-trigger", Method: http.MethodDelete, Path: "/v1/events/{eventKey}",
-		Summary: "Cancel an event trigger", Description: "Cancels a waiting event trigger.",
+		Summary: "Cancel an event trigger", Description: "Cancels the open wait on the key and ends the run that holds it. When more than one wait is open on the key, the answer is 409 and trigger_id has to name one.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleCancelEventTrigger)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event", Method: http.MethodPost, Path: "/v1/events/{eventKey}/send",
-		Summary: "Send an event", Description: "Sends a payload to an event trigger, resolving it.",
-		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
+		Summary: "Send an event", Description: "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits.",
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
 	}, s.handleSendEvent)
 
 	// -- Pipeline Dead Letters --

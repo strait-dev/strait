@@ -2127,7 +2127,7 @@ export type paths = {
         put?: never;
         /**
          * Dispatch an event
-         * @description Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.
+         * @description Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.
          */
         post: operations["dispatch-event"];
         delete?: never;
@@ -2147,7 +2147,7 @@ export type paths = {
         put?: never;
         /**
          * Send event by prefix
-         * @description Sends an event to all triggers matching the given key prefix.
+         * @description Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached.
          */
         post: operations["send-event-by-prefix"];
         delete?: never;
@@ -2205,14 +2205,14 @@ export type paths = {
         };
         /**
          * Get an event trigger
-         * @description Returns details of a specific event trigger by its key.
+         * @description Returns the newest open wait on the key, or the newest that ended when none is open. trigger_id names one of the waits on the key.
          */
         get: operations["get-event-trigger"];
         put?: never;
         post?: never;
         /**
          * Cancel an event trigger
-         * @description Cancels a waiting event trigger.
+         * @description Cancels the open wait on the key and ends the run that holds it. When more than one wait is open on the key, the answer is 409 and trigger_id has to name one.
          */
         delete: operations["cancel-event-trigger"];
         options?: never;
@@ -2231,7 +2231,7 @@ export type paths = {
         put?: never;
         /**
          * Send an event
-         * @description Sends a payload to an event trigger, resolving it.
+         * @description Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits.
          */
         post: operations["send-event"];
         delete?: never;
@@ -7325,7 +7325,7 @@ export type components = {
         InboundEventOutcome: {
             reason?: string;
             /** @enum {string} */
-            result: "started" | "woke" | "rejected" | "failed";
+            result: "started" | "sent" | "rejected" | "failed";
             run_id?: string;
             subscription_id?: string;
             target_id?: string;
@@ -8946,6 +8946,19 @@ export type components = {
             readonly $schema?: string;
             role_id: string;
         };
+        SendEventByPrefixResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SendEventByPrefixResponse.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Events stored, one for each key with the prefix that a wait is open on
+             */
+            sent: number;
+        };
         SendEventRequest: {
             /**
              * Format: uri
@@ -8954,6 +8967,17 @@ export type components = {
              */
             readonly $schema?: string;
             payload?: unknown;
+        };
+        SendEventResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SendEventResponse.json
+             */
+            readonly $schema?: string;
+            /** @description The stored event. A wait it ends carries its payload */
+            event_id: string;
+            event_key: string;
         };
         SetDebugModeRequest: {
             /**
@@ -18855,9 +18879,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SendEventByPrefixResponse"];
                 };
             };
             /** @description Bad Request */
@@ -18880,15 +18902,6 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19063,7 +19076,10 @@ export interface operations {
     };
     "get-event-trigger": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description One of the waits on the key. Without it the newest open one is returned, or the newest that ended */
+                trigger_id?: string;
+            };
             header?: never;
             path: {
                 eventKey: string;
@@ -19130,7 +19146,10 @@ export interface operations {
     };
     "cancel-event-trigger": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The wait to cancel. Required when more than one wait is open on the key */
+                trigger_id?: string;
+            };
             header?: never;
             path: {
                 eventKey: string;
@@ -19234,7 +19253,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EventTrigger"];
+                    "application/json": components["schemas"]["SendEventResponse"];
                 };
             };
             /** @description Bad Request */
@@ -19266,15 +19285,6 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

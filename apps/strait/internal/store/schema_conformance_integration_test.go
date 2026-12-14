@@ -68,7 +68,7 @@ var schemaOtherIDs = map[string]string{
 	"event_outbox_relay": "boolean",
 	"schema_version":     "integer",
 	// Ids issued outside Strait or built from other values.
-	"event_triggers":    "text",
+	"run_waits":         "text",
 	"known_actors":      "text",
 	"workers":           "text",
 	"pipeline_versions": "text",

@@ -74,12 +74,12 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 		ListStepsByPipelineVersionFunc: func(_ context.Context, pipelineID string, _ int) ([]domain.PipelineStep, error) {
 			return []domain.PipelineStep{{StepRef: "run", JobID: pipelineJobs[pipelineID]}}, nil
 		},
-		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
+		ListWaitsOfKeyScopedFunc: waitsOfKey(func(_ context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
 			return &domain.EventTrigger{
 				ID: "wait-prod", ProjectID: projectID, EnvironmentID: "env-prod", EventKey: eventKey,
 				Status: domain.EventTriggerStatusWaiting, RequestedAt: time.Now(),
 			}, nil
-		},
+		}),
 		UpdateEventTriggerStatusFromScopedFunc: func(context.Context, store.TenantScope, string, string, string, json.RawMessage, *time.Time, string) error {
 			return nil
 		},
@@ -239,7 +239,6 @@ func TestEventDispatchEnvironment(t *testing.T) {
 		f := newEventEnvFixture(eventEnvKey(rawKey, ""))
 		first := f.dispatch(t, rawKey)
 		require.Equal(t, http.StatusOK, first.Code, first.Body.String())
-		require.Contains(t, first.Body.String(), "wait-prod")
 		require.Contains(t, first.Body.String(), "job-prod")
 		staging := eventEnvKey(rawKey, "env-staging")
 		f.store.GetAPIKeyByHashFunc = func(context.Context, string) (*domain.APIKey, error) { return staging, nil }
@@ -255,24 +254,25 @@ func TestEventDispatchEnvironment(t *testing.T) {
 	t.Run("TRIG-084 a redelivery outside a wait's environment leaves its failed wake to a key that may send it", func(t *testing.T) {
 		t.Parallel()
 		f := newEventEnvFixture(eventEnvKey(rawKey, ""))
-		var wakeErr error
-		woken := 0
-		f.store.UpdateEventTriggerStatusFromScopedFunc = func(context.Context, store.TenantScope, string, string, string, json.RawMessage, *time.Time, string) error {
-			if wakeErr != nil {
-				return wakeErr
+		var reached []domain.EventReach
+		sendErr := errors.New("database unavailable")
+		f.store.AddressEventFunc = func(_ context.Context, _ store.ProjectScope, event *domain.KeyEvent) error {
+			if sendErr == nil {
+				reached = append(reached, event.Reach)
 			}
-			woken++
-			return nil
+			return sendErr
 		}
-		wakeErr = errors.New("database unavailable")
 		require.Equal(t, http.StatusServiceUnavailable, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
-		wakeErr = nil
+		sendErr = nil
 
 		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "env-staging")).Code)
-		require.Zero(t, woken)
-
 		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
-		assert.Equal(t, 1, woken)
+		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
+
+		assert.Equal(t, []domain.EventReach{
+			{EnvironmentID: "env-staging", Jobs: true, Pipelines: true},
+			{AnyEnvironment: true, Jobs: true, Pipelines: true},
+		}, reached)
 	})
 
 	t.Run("TRIG-084 a redelivery by a key that may not trigger jobs leaves a failed job to one that may", func(t *testing.T) {

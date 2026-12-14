@@ -30,7 +30,7 @@ time, so a new row lands at the end of its index.
 |---|---|
 | Someone else issues the value | `organizations.external_ref`, `org_id` outside `projects` and `org_members`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `run_attempts.worker_id`, `known_actors.id`, idempotency and event keys |
 | A process names itself | `workers.gateway_id`, `worker_tasks.gateway_id` and `engine_id` |
-| The pipeline engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id` |
+| The pipeline engine builds the id from other values | `run_waits.id`, `webhook_deliveries.event_trigger_id` |
 | A version id is built from the pipeline id and version | `pipeline_versions.id` |
 | Version ids are short random strings | `version_id`, `runs.version_id`, `runs.pipeline_version_id` |
 | One column names rows of several kinds | `resource_id`, audit `shard_id` |
@@ -134,6 +134,7 @@ bound key.
 | `approval_routes` | environment | caller's | Who answers the approvals of one environment; `NULL` applies to all of them. |
 | `connections` | environment | required | A signed-in account belongs to one environment. |
 | `deployment_versions` | environment | caller's | A deploy made by a key of one environment. |
+| `events` | environment | caller's | The environment of a sender bound to one; `any_environment` says that it reaches all. |
 | `jobs` | environment | caller's | A job is in one environment, or in none and then belongs to the project. |
 | `log_drains` | environment | caller's | Log forwarding. A bound key is refused, so every drain is the project's today. |
 | `notification_channels` | environment | caller's | Alert settings of one environment. A pinned channel hears only its own. |
@@ -159,12 +160,12 @@ bound key.
 | `billing_cost_events` | environment | run's | The cost of one run. |
 | `cost_holds` | environment | run's | A budget hold on one run. |
 | `cost_reservations` | environment | run's | Money reserved for one run. |
-| `event_triggers` | environment | run's | The environment of the run that waits. |
 | `log_drain_feed` | environment | run's | Entries waiting for the log drains. |
 | `run_attempts` | environment | run's | An attempt of one run. |
 | `run_cost_owed` | environment | run's | A cost debt of one run. |
 | `run_parked` | environment | run's | One run held back from the queue. |
 | `run_slots` | environment | run's | The environment of the running run. |
+| `run_waits` | environment | run's | The environment of the run that waits. |
 | `timers` | environment | run's | A deadline of one run, pipeline step, approval or event wait. |
 | `webhook_deliveries` | environment | run's | A delivery about one run, else its event wait, job or subscription. |
 | `worker_tasks` | environment | run's | One run handed to a worker. |
@@ -187,7 +188,6 @@ bound key.
 | `cost_stats_hourly` | project | none | Cost totals of the project. |
 | `environments` | project | none | The environments themselves. |
 | `event_sources` | project | none | An inbound event source is shared by the project. |
-| `events` | project | none | An event received from a source of the project. |
 | `idempotency_keys` | project | none | A replayed API request is matched across the project. |
 | `job_groups` | project | none | A folder that may hold jobs of several environments. |
 | `oidc_claim_mappings` | project | none | Roles are granted per project. |

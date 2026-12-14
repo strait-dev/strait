@@ -14,7 +14,7 @@
   {
     "name": "jobs-waits",
     "job": 6,
-    "run": "^(TestJob.*|TestRunDeadlinesAcrossCrash|TestRunsLongRetryDelay|TestRunsScheduledSurviveEngineRestart|TestWakeLatency|TestEventWaitTimeoutAcrossCrash|TestApprovalAndEventWaitSurviveACrash|TestPipelineStatusSurvivesACrash)$",
+    "run": "^(TestJob.*|TestRunDeadlinesAcrossCrash|TestRunsLongRetryDelay|TestRunsScheduledSurviveEngineRestart|TestWakeLatency|TestEventWaitTimeoutAcrossCrash|TestWaitsSurviveACrash|TestApprovalAndEventWaitSurviveACrash|TestPipelineStatusSurvivesACrash)$",
     "skip": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills|RunsAndReadyEventsUnderRandomKills)$",
     "seconds": 494
   },

@@ -704,14 +704,36 @@ type InboundEvent struct {
 	ReceivedAt time.Time
 }
 
+// KeyEvent is an event for the waits on a key.
+type KeyEvent struct {
+	ID        string
+	ProjectID string
+	EventKey  string
+	Payload   json.RawMessage
+	Reach     EventReach
+	SentBy    string
+}
+
+// EventReach is which waits the sender of an event may end. It is stored with the event, whose waits
+// are found after the sender has its answer.
+type EventReach struct {
+	// EnvironmentID is the one environment of the waits, or empty for waits in none. AnyEnvironment
+	// lifts that.
+	EnvironmentID  string
+	AnyEnvironment bool
+	// Jobs and Pipelines say whose waits it reaches: those of job runs and those of pipeline steps.
+	Jobs      bool
+	Pipelines bool
+}
+
 // InboundEventResult is what one target did with an event.
 type InboundEventResult string
 
 const (
 	// InboundEventStarted means a run was created.
 	InboundEventStarted InboundEventResult = "started"
-	// InboundEventWoke means a waiting run or step received the event.
-	InboundEventWoke InboundEventResult = "woke"
+	// InboundEventSent means the event is stored for the waits on its key, open now or opened later.
+	InboundEventSent InboundEventResult = "sent"
 	// InboundEventRejected means the event was dropped for this target and a
 	// redelivery does not try it again.
 	InboundEventRejected InboundEventResult = "rejected"
@@ -726,7 +748,7 @@ type InboundEventOutcome struct {
 	SubscriptionID string             `json:"subscription_id,omitempty"`
 	TargetType     string             `json:"target_type"`
 	TargetID       string             `json:"target_id,omitempty"`
-	Result         InboundEventResult `json:"result" enum:"started,woke,rejected,failed"`
+	Result         InboundEventResult `json:"result" enum:"started,sent,rejected,failed"`
 	Reason         string             `json:"reason,omitempty"`
 	RunID          string             `json:"run_id,omitempty"`
 }
@@ -1138,6 +1160,11 @@ const (
 	EventTriggerStatusTimedOut = "timed_out"
 	EventTriggerStatusCanceled = "canceled"
 )
+
+// EventTriggerStatuses are the states a wait may have.
+func EventTriggerStatuses() []string {
+	return []string{EventTriggerStatusWaiting, EventTriggerStatusReceived, EventTriggerStatusTimedOut, EventTriggerStatusCanceled}
+}
 
 // Event trigger source types.
 const (

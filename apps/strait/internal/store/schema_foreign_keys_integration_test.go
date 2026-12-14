@@ -48,7 +48,7 @@ func TestSchemaForeignKeys(t *testing.T) {
 
 	t.Run("DB-052 big tables have no foreign keys", func(t *testing.T) {
 		testutil.AssertEqual(t, referenced(t, schemaBigTables), map[string]string{
-			"webhook_deliveries": "event_triggers",
+			"webhook_deliveries": "run_waits",
 			"pipeline_step_runs": "runs",
 		})
 	})

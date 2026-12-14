@@ -307,7 +307,7 @@ func TestActionsOnARunAfterItsJobMoved(t *testing.T) {
 		return runID, eventKey
 	}
 	movedWaiting, movedKey := wait(moves)
-	keptWaiting, keptKey := wait(stays)
+	keptWaiting, _ := wait(stays)
 	p.send(t, http.MethodPost, "/v1/event-sources", p.project, map[string]any{"project_id": p.id, "name": "wakes"}, http.StatusCreated)
 
 	p.moveJob(t, moves, p.bbID)
@@ -331,23 +331,23 @@ func TestActionsOnARunAfterItsJobMoved(t *testing.T) {
 			return p.count(t, `SELECT count(*) FROM runs WHERE id = $1 AND state = 'waiting'`, runID)
 		}
 		body := map[string]any{"payload": map[string]any{"ok": true}}
-		p.send(t, http.MethodPost, "/v1/events/"+movedKey+"/send", p.bb, body, http.StatusNotFound)
-		p.send(t, http.MethodPost, "/v1/events/"+movedKey+"/send", p.aa, body, http.StatusForbidden)
-
-		dispatched := p.bearer(http.MethodPost, "/v1/events/dispatch", p.aa,
-			`{"source":"wakes","project_id":"`+p.id+`","event_key":"`+movedKey+`","payload":{"ok":true}}`)
-		assert.Contains(t, dispatched.Body.String(), eventDispatchEnvironmentDenied)
-		assert.Equal(t, 1, state(movedWaiting), "a refused event must leave the run waiting")
+		deliver := (&spawnFixture{db: p.db, q: p.admin}).deliver
+		p.send(t, http.MethodPost, "/v1/events/"+movedKey+"/send", p.bb, body, http.StatusOK)
+		p.send(t, http.MethodPost, "/v1/events/"+movedKey+"/send", p.aa, body, http.StatusOK)
+		p.send(t, http.MethodPost, "/v1/events/dispatch", p.aa, map[string]any{
+			"source": "wakes", "project_id": p.id, "event_key": movedKey, "payload": map[string]any{"ok": true},
+		}, http.StatusOK)
+		deliver(t)
+		assert.Equal(t, 1, state(movedWaiting), "an event of one environment must leave the run waiting")
 
 		// By prefix aa wakes only the run whose job stayed.
-		byPrefix := p.bearer(http.MethodPost, "/v1/events/prefix/wait:/send", p.aa, `{"payload":{"ok":true}}`)
-		require.Equal(t, http.StatusOK, byPrefix.Code, byPrefix.Body.String())
-		assert.Contains(t, byPrefix.Body.String(), keptKey)
-		assert.NotContains(t, byPrefix.Body.String(), movedKey)
+		p.send(t, http.MethodPost, "/v1/events/prefix/wait:/send", p.aa, body, http.StatusOK)
+		deliver(t)
 		assert.Equal(t, 0, state(keptWaiting))
 		assert.Equal(t, 1, state(movedWaiting))
 
 		p.send(t, http.MethodPost, "/v1/events/"+movedKey+"/send", p.project, body, http.StatusOK)
+		deliver(t)
 		assert.Equal(t, 0, state(movedWaiting))
 	})
 }

@@ -146,7 +146,7 @@ func TestApprovalStep(t *testing.T) {
 		assert.Equal(t, domain.StepWaiting, step.Status)
 		assert.Equal(t, approvalRow{ID: row.ID, StepRunID: step.ID, State: approvals.StatePending}, row)
 		assert.Equal(t, []string{domain.NotificationEventApprovalRequested, domain.NotificationEventApprovalRequested}, s.notices(t))
-		assert.Empty(t, s.strings(t, `SELECT id::text FROM event_triggers WHERE project_id = $1`), "an event can never answer for a person")
+		assert.Empty(t, s.strings(t, `SELECT id::text FROM run_waits WHERE project_id = $1`), "an event can never answer for a person")
 
 		require.NoError(t, s.approve(t, run.ID))
 		assert.Equal(t, []string{approvals.ActionRequested, approvals.ActionApproved}, s.decisions(t))

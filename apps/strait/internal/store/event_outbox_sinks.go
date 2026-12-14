@@ -77,7 +77,7 @@ func (q *Queries) ListOutboxEventWaits(ctx context.Context, system SystemScope, 
 	const query = `
 		SELECT id, project_id::text, event_key, source_type, trigger_type, timeout_secs, requested_at, expires_at,
 		       COALESCE(notify_url, '')
-		FROM event_triggers
+		FROM run_waits
 		WHERE id = ANY($1::text[])`
 	rows, err := q.db.Query(ctx, query, triggerIDs)
 	if err != nil {
@@ -218,13 +218,13 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		       d.event_trigger_id, d.event_id,
 		       COALESCE(
 		           (SELECT r.project_id FROM runs r WHERE r.id = d.run_id),
-		           (SELECT t.project_id FROM event_triggers t WHERE t.id = d.event_trigger_id),
+		           (SELECT t.project_id FROM run_waits t WHERE t.id = d.event_trigger_id),
 		           (SELECT j.project_id FROM jobs j WHERE j.id = d.job_id),
 		           (SELECT s.project_id FROM webhook_subscriptions s WHERE s.id = d.subscription_id),
 		           '00000000-0000-0000-0000-000000000000'::uuid),
 		       CASE WHEN d.run_id IS NOT NULL THEN (SELECT r.environment_id FROM runs r WHERE r.id = d.run_id)
 		            ELSE COALESCE(
-		                (SELECT t.environment_id FROM event_triggers t WHERE t.id = d.event_trigger_id),
+		                (SELECT t.environment_id FROM run_waits t WHERE t.id = d.event_trigger_id),
 		                (SELECT j.environment_id FROM jobs j WHERE j.id = d.job_id),
 		                (SELECT s.environment_id FROM webhook_subscriptions s WHERE s.id = d.subscription_id))
 		       END

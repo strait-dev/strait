@@ -123,7 +123,7 @@ its child cannot wait for it (`runChildEndCounters`, `runChildEndLocks`, `specs/
 `max_child_runs`.
 
 Closing the waits of a run reads only the open waits of the run that moved, through the partial
-index `idx_event_triggers_job_run_waiting`, and only when the move reaches a final state or queues
+index `idx_run_waits_job_run_waiting`, and only when the move reaches a final state or queues
 a run whose counter says it still awaits children. Any other move of a run that holds tens of
 thousands of waits costs the same as a move of any other run; the statement is written so the
 planner never estimates the waits from the table's skewed per-run row counts. `end_awaited_child` is declared `ROWS 1`: its

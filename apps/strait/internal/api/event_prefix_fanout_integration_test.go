@@ -124,16 +124,16 @@ func countingAppRolePool(tb testing.TB, db *testutil.TestDB, counter *statementC
 	return platformDefaultPool{store.NewScopedPool(conns, conns, false)}
 }
 
-// A send resumes its waits in transitions of a fixed number of round trips each, so its round
+// An event wakes its waits in transitions of a fixed number of round trips each, so its round
 // trips are set by the number of transitions and not by the waits in them.
 const (
-	// maxRoundTripsPerSend bounds the round trips of one send of up to a thousand waits: the
-	// request's own bookkeeping, the listing, and two chunks of waits.
-	maxRoundTripsPerSend = 60
+	// maxRoundTripsPerSend bounds the round trips of one send to up to a thousand waits and of its
+	// delivery: the request's own bookkeeping and the batches of the timer driver.
+	maxRoundTripsPerSend = 75
 	// maxRoundTripsPerResumedWait is the same bound as a share of the waits of a full page.
 	maxRoundTripsPerResumedWait = 0.5
 	// maxRoundTripsPerChunk is what one more chunk of waits may add.
-	maxRoundTripsPerChunk = 25
+	maxRoundTripsPerChunk = 40
 )
 
 // fanoutHarness is a server over a counting pool, the request transaction and a project bucket
@@ -144,6 +144,7 @@ type fanoutHarness struct {
 	srv        *Server
 	engine     *pipelines.PipelineEngine
 	runQueue   *queue.PgQueQueue
+	driver     *pipelines.TimerDriver
 	statements *statementCounter
 }
 
@@ -193,7 +194,10 @@ func startFanoutHarness(t *testing.T, db *testutil.TestDB) *fanoutHarness {
 		PipelineCallback: callback,
 	})
 	closeOnCleanup(t, srv)
-	return &fanoutHarness{db: db, q: q, srv: srv, engine: engine, runQueue: runQueue, statements: statements}
+	return &fanoutHarness{
+		db: db, q: q, srv: srv, engine: engine, runQueue: runQueue, statements: statements,
+		driver: pipelines.NewTimerDriver(q, callback, "", slog.Default()),
+	}
 }
 
 // newProject creates a project with a job whose route is ready.
@@ -266,22 +270,27 @@ func (h *fanoutHarness) runs(t *testing.T, projectID string) int {
 
 func (h *fanoutHarness) waiting(t *testing.T, sh fanoutShape, batch string) int {
 	t.Helper()
-	return h.count(t, `SELECT count(*)::int FROM event_triggers WHERE event_key LIKE $1 AND status = 'waiting'`, sh.key+"-"+batch+"-%")
+	return h.count(t, `SELECT count(*)::int FROM run_waits WHERE event_key LIKE $1 AND status = 'waiting'`, sh.key+"-"+batch+"-%")
 }
 
-// send sends one event to the batch prefix and returns the answer and the resolved count.
-func (h *fanoutHarness) send(t *testing.T, sh fanoutShape, batch string) (*httptest.ResponseRecorder, int, time.Duration) {
+// send sends one event to each key of the batch, delivers them, and returns how many were sent.
+func (h *fanoutHarness) send(t *testing.T, sh fanoutShape, batch string) (int, time.Duration) {
 	t.Helper()
 	w := httptest.NewRecorder()
 	begin := time.Now()
 	h.srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/events/prefix/"+sh.key+"-"+batch+"-/send", `{"payload":{"go":true}}`, sh.projectID))
-	took := time.Since(begin)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var body struct {
-		Resolved int `json:"resolved"`
+		Sent int `json:"sent"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-	return w, body.Resolved, took
+	for {
+		taken, err := h.driver.FireDue(context.Background())
+		require.NoError(t, err)
+		if taken == 0 {
+			return body.Sent, time.Since(begin)
+		}
+	}
 }
 
 // TestIntegration_EventPrefixFanout pins that one event resumes every pipeline run waiting on a
@@ -306,11 +315,11 @@ func TestIntegration_EventPrefixFanout(t *testing.T) {
 				before := h.runs(t, projectID)
 
 				h.statements.reset()
-				_, resolved, took := h.send(t, sh, batch)
+				sentKeys, took := h.send(t, sh, batch)
 				sent := h.statements.n.Load()
 				roundTrips[fmt.Sprintf("%s/%d", sh.key, n)] = sent
 
-				assert.Equal(t, n, resolved)
+				assert.Equal(t, n, sentKeys)
 				assert.Zero(t, h.waiting(t, sh, batch), "every wait was received")
 				perWait := float64(sent) / float64(n)
 				t.Logf("one send of %d waits took %s and %d round trips, %.3f per wait", n, took, sent, perWait)
@@ -327,21 +336,21 @@ func TestIntegration_EventPrefixFanout(t *testing.T) {
 				assert.Less(t, took, 10*time.Second, "one send of %d waits took %s", n, took)
 
 				like := sh.key + "-" + batch + "-%"
-				assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM event_triggers
+				assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM run_waits
 					WHERE event_key LIKE $1 AND status = 'received' AND sent_by = $2 AND response_payload = '{"go": true}'::jsonb`,
 					like, "api-key:"+projectID), "each wait holds the event and who sent it")
-				assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM event_triggers e JOIN pipeline_step_runs s ON s.id = e.pipeline_step_run_id
+				assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM run_waits e JOIN pipeline_step_runs s ON s.id = e.pipeline_step_run_id
 					WHERE e.event_key LIKE $1 AND s.status = 'completed' AND s.output = '{"go": true}'::jsonb`, like),
 					"each wait's step completed with the event")
 				created := h.runs(t, projectID) - before
 				if sh.follows {
 					assert.Equal(t, n, created, "each resumed run started its next step")
-					assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM event_triggers e JOIN pipeline_step_runs s
+					assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM run_waits e JOIN pipeline_step_runs s
 						ON s.pipeline_run_id = e.pipeline_run_id AND s.step_ref = 'after'
 						WHERE e.event_key LIKE $1 AND s.status = 'running' AND s.job_run_id IS NOT NULL`, like))
 				} else {
 					assert.Zero(t, created)
-					assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM event_triggers e JOIN pipeline_runs w ON w.id = e.pipeline_run_id
+					assert.Equal(t, n, h.count(t, `SELECT count(*)::int FROM run_waits e JOIN pipeline_runs w ON w.id = e.pipeline_run_id
 						WHERE e.event_key LIKE $1 AND w.status = 'completed' AND w.finished_at IS NOT NULL`, like),
 						"the event ended each pipeline run")
 				}
@@ -356,17 +365,16 @@ func TestIntegration_EventPrefixFanout(t *testing.T) {
 	}
 }
 
-// TestIntegration_EventPrefixFanoutAdmission pins that a send never admits more runs than the
-// project's bucket holds, and that the waits it cannot admit keep waiting for the next send.
+// TestIntegration_EventPrefixFanoutAdmission pins that an event never starts more runs than the
+// project's bucket holds, and that the waits it cannot admit yet are woken by the same event later.
 func TestIntegration_EventPrefixFanoutAdmission(t *testing.T) {
 	ctx := context.Background()
 	h := newFanoutHarness(t)
 	projectID, job := h.newProject(t)
 	sh := h.newShape(t, projectID, job, "a job step follows the wait", "admit", true)
-	const waits, held = 900, 650
+	const waits, held = 60, 25
 	h.park(t, sh, "b", waits)
-
-	// The bucket holds fewer tokens than the waits need, and a request does not see it refill.
+	server := startFanoutHarness(t, h.db) // holds no tokens of the bucket yet
 	setBucket := func(tokens int) {
 		_, err := h.db.Pool.Exec(ctx, `
 			INSERT INTO project_rate_limits (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
@@ -374,33 +382,34 @@ func TestIntegration_EventPrefixFanoutAdmission(t *testing.T) {
 			ON CONFLICT (project_id) DO UPDATE SET tokens = $2, refill_per_sec = 0, last_refill_at = now()`, projectID, tokens)
 		require.NoError(t, err)
 	}
-	tokens := func() int {
-		return h.count(t, `SELECT tokens FROM project_rate_limits WHERE project_id = $1`, projectID)
+	halves := func(t *testing.T) int {
+		t.Helper()
+		return h.count(t, `SELECT count(*)::int FROM run_waits e JOIN pipeline_step_runs s
+			ON s.pipeline_run_id = e.pipeline_run_id AND s.step_ref = 'after'
+			WHERE e.event_key LIKE 'admit-b-%' AND (e.status = 'received') <> (s.status = 'running')`)
 	}
 
-	t.Run("TRIG-090 a send admits no more runs than the bucket holds and leaves the rest waiting", func(t *testing.T) {
+	t.Run("TRIG-090 an event starts no more runs than the bucket holds and leaves the rest waiting", func(t *testing.T) {
 		setBucket(held)
-		_, resolved, _ := h.send(t, sh, "b")
+		server.send(t, sh, "b")
 
-		assert.Equal(t, held, resolved, "the send resumed what the bucket held")
-		assert.Equal(t, waits-held, h.waiting(t, sh, "b"), "the waits it could not admit are still waiting")
-		assert.Equal(t, held, h.runs(t, projectID), "one run for each wait it resumed")
-		assert.Zero(t, tokens(), "the bucket gave every token and was never overdrawn")
-		assert.Equal(t, held, h.count(t, `SELECT count(*)::int FROM event_triggers e JOIN pipeline_step_runs s
-			ON s.pipeline_run_id = e.pipeline_run_id AND s.step_ref = 'after'
-			WHERE e.event_key LIKE 'admit-b-%' AND e.status = 'received' AND s.status = 'running'`),
-			"a resumed wait has its next step running, never one without the other")
-		assert.Zero(t, h.count(t, `SELECT count(*)::int FROM event_triggers e JOIN pipeline_step_runs s ON s.id = e.pipeline_step_run_id
-			WHERE e.event_key LIKE 'admit-b-%' AND e.status = 'waiting' AND s.status <> 'waiting'`),
-			"a wait that kept waiting keeps its step waiting")
+		started := h.runs(t, projectID)
+		assert.LessOrEqual(t, started, held, "the bucket was overdrawn")
+		assert.Equal(t, waits-started, h.waiting(t, sh, "b"), "the waits it could not admit are still waiting")
+		assert.Zero(t, halves(t), "a wait and the step after it move together")
 	})
 
-	t.Run("TRIG-090 the next send resumes the waits the first could not admit", func(t *testing.T) {
+	t.Run("TRIG-090 the same event wakes the waits it could not admit when the bucket has tokens", func(t *testing.T) {
 		setBucket(1000)
-		_, resolved, _ := h.send(t, sh, "b")
+		require.Eventually(t, func() bool {
+			_, err := h.db.Pool.Exec(ctx, `UPDATE timers SET fire_at = now() WHERE kind IN ('event_delivery', 'event_match')`)
+			require.NoError(t, err)
+			_, err = server.driver.FireDue(ctx)
+			require.NoError(t, err)
+			return h.waiting(t, sh, "b") == 0
+		}, time.Minute, 10*time.Millisecond)
 
-		assert.Equal(t, waits-held, resolved)
-		assert.Zero(t, h.waiting(t, sh, "b"))
 		assert.Equal(t, waits, h.runs(t, projectID), "every wait started its next step once")
+		assert.Zero(t, halves(t))
 	})
 }

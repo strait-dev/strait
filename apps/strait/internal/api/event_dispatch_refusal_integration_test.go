@@ -145,29 +145,20 @@ func TestEventDispatchKeepsTheEventWhenTheDatabaseRefusesATarget(t *testing.T) {
 		})
 	}
 
-	t.Run("TRIG-096 a second run waiting on a taken event key", func(t *testing.T) {
-		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
+	t.Run("TRIG-096 a second run waiting on a taken event key starts like the first", func(t *testing.T) {
 		rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 			`","name":"waiter","slug":"waiter","steps":[{"step_ref":"wait","step_type":"wait_for_event","event_key":"order-paid"}]}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		pipelineID := jsonField(t, rec.Body.String(), "id")
-		api.subscribedSource(t, projectID, "orders",
-			domain.EventSubscription{TargetType: "pipeline", TargetID: pipelineID}, jobTarget(job.ID))
-		pipelineRuns := func() int {
-			return api.count(t, `SELECT count(*) FROM pipeline_runs WHERE pipeline_id = $1`, pipelineID)
+		api.subscribedSource(t, projectID, "orders", domain.EventSubscription{TargetType: "pipeline", TargetID: pipelineID})
+
+		for _, order := range []string{"order-1", "order-2"} {
+			status, response := api.dispatch(t, projectID, delivery("orders", order))
+			require.Equal(t, http.StatusOK, status)
+			require.Equal(t, 1, response.Dispatched)
 		}
 
-		status, response := api.dispatch(t, projectID, delivery("orders", "order-1"))
-		require.Equal(t, http.StatusOK, status)
-		require.Equal(t, 2, response.Dispatched)
-
-		status, response = api.dispatch(t, projectID, delivery("orders", "order-2"))
-
-		require.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, 1, response.Dispatched)
-		assert.Equal(t, 2, runsOf(t, job.ID))
-		assert.Equal(t, 1, pipelineRuns(), "the refused pipeline run leaves nothing")
-		assert.Equal(t, 1, events(t, "order-2"))
+		assert.Equal(t, 2, api.count(t, `SELECT count(*) FROM run_waits WHERE project_id = $1 AND event_key = 'order-paid' AND status = 'waiting'`, projectID))
 	})
 
 	t.Run("TRIG-097 an event whose every target the database refused", func(t *testing.T) {

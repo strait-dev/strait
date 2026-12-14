@@ -44,7 +44,7 @@ func newSleepDrain(b *testing.B, db *testutil.TestDB) func(context.Context, func
 	// The seed writes the triggers directly, so it writes their timers too.
 	_, err := db.Pool.Exec(ctx, `
 		INSERT INTO timers (kind, subject_id, project_id, fire_at)
-		SELECT 'sleep', id, project_id, expires_at FROM event_triggers WHERE status = 'waiting';
+		SELECT 'sleep', id, project_id, expires_at FROM run_waits WHERE status = 'waiting';
 		ANALYZE timers`)
 	require.NoError(b, err)
 

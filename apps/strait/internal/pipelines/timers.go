@@ -35,7 +35,7 @@ const (
 // kinds of an owner stays in the table and is reported: a process of an older version must not drop the timers of
 // a newer one.
 var timerKinds = []store.TimerKind{
-	store.TimerSleep, store.TimerEventTimeout,
+	store.TimerSleep, store.TimerEventTimeout, store.TimerEventDelivery, store.TimerEventMatch,
 	store.TimerRunDeadline, store.TimerPipelineTimeout, store.TimerStepAdvance,
 	store.TimerUndo,
 }
@@ -55,6 +55,8 @@ type TimerDriver struct {
 	owners     []TimerOwner
 	// kinds are every kind the driver or an owner fires.
 	kinds []store.TimerKind
+	// waitEnded, when set, hears of every event wait that ended, after the commit.
+	waitEnded func(context.Context, *domain.EventTrigger)
 }
 
 // TakeTimers takes timers out of the table in the transaction q is bound to.
@@ -88,6 +90,13 @@ func NewTimerDriver(
 		queries: queries, callback: callback, sessionURL: sessionURL, logger: logger, batch: timerBatchSize,
 		owners: slices.Clone(owners), kinds: kinds,
 	}
+}
+
+// OnWaitEnded makes the driver tell listen of every event wait that an event or its timeout ended,
+// once that is committed. A process that dies in between tells nobody.
+func (d *TimerDriver) OnWaitEnded(listen func(context.Context, *domain.EventTrigger)) *TimerDriver {
+	d.waitEnded = listen
+	return d
 }
 
 // Run leads when it can and fires timers until ctx ends.
@@ -271,24 +280,17 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 		if taken, err = take(ctx, q); err != nil || len(taken) == 0 {
 			return err
 		}
-		if err := q.LockPipelineRunsOfTimers(ctx, taken); err != nil {
-			return err
-		}
-		if err := d.apply(ctx, q, taken, &fired); err != nil {
-			return err
-		}
-		bound, err := d.callback.bind(ctx, q, transition{effects: pending, queries: q})
+		wakes, err := d.wakesOf(ctx, q, taken)
 		if err != nil {
 			return err
 		}
-		if err := d.advance(ctx, q, bound, &fired); err != nil {
+		if err := q.LockPipelineRunsOfTimers(ctx, slices.Concat(taken, wakes.timers())); err != nil {
 			return err
 		}
-		if err := pending.beforeCommit(ctx); err != nil {
+		if err := d.apply(ctx, q, taken, &wakes, &fired); err != nil {
 			return err
 		}
-		crashpoint.Hit(crashpoint.TimersBeforeCommit)
-		return nil
+		return d.settle(ctx, q, &fired, pending)
 	})
 	if err != nil {
 		return err
@@ -302,6 +304,26 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 	return nil
 }
 
+// settle moves what the timers settled: the job runs back to the queue and the pipelines on. It is
+// the last of the transaction.
+func (d *TimerDriver) settle(ctx context.Context, q *store.Queries, fired *firedTimers, pending *effects) error {
+	bound, err := d.callback.bind(ctx, q, transition{effects: pending, queries: q})
+	if err != nil {
+		return err
+	}
+	if err := d.announceQueued(ctx, q, bound, fired.queued); err != nil {
+		return err
+	}
+	if err := d.advance(ctx, q, bound, fired); err != nil {
+		return err
+	}
+	if err := pending.beforeCommit(ctx); err != nil {
+		return err
+	}
+	crashpoint.Hit(crashpoint.TimersBeforeCommit)
+	return nil
+}
+
 // failed delays a timer that could not be applied, or makes it a dead letter
 // when its last retry is used up. Dead letters are about pipelines, so the timer
 // of an owner is delayed for as long as it fails.
@@ -311,7 +333,12 @@ func (d *TimerDriver) failed(ctx context.Context, due store.Timer, cause error) 
 		"project_id", due.ProjectID, "attempt", due.Attempts+failures, "error", cause)
 	kind := attribute.String("kind", string(due.Kind))
 	pipelineMetrics.timersFired.Add(ctx, 1, metric.WithAttributes(kind, attribute.String("outcome", "error")))
-	if due.Attempts+failures <= maxRetries || !slices.Contains(timerKinds, due.Kind) {
+	delivery := due.Kind == store.TimerEventDelivery
+	if delivery {
+		// The next try gives each wait a timer of its own. The event is never given up.
+		failures = max(failures, 1)
+	}
+	if delivery || due.Attempts+failures <= maxRetries || !slices.Contains(timerKinds, due.Kind) {
 		if err := d.queries.DelayTimer(ctx, due.Kind, due.SubjectID, failures, cause.Error(), delay); err != nil {
 			d.logger.Error("delaying failed timer", "kind", due.Kind, "subject_id", due.SubjectID, "error", err)
 		}
@@ -343,6 +370,9 @@ func (d *TimerDriver) recordFired(ctx context.Context, taken []store.Timer) {
 type firedTimers struct {
 	sleeps       []domain.EventTrigger
 	timedOutWait []domain.EventTrigger
+	// received are the waits an event ended, and queued the job runs among them.
+	received     []domain.EventTrigger
+	queued       []string
 	runs         []domain.JobRun
 	pipelines    []closedRun
 	stepAdvances []string
@@ -350,7 +380,7 @@ type firedTimers struct {
 }
 
 // apply runs the effects of taken on q, the transaction that deleted them.
-func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store.Timer, fired *firedTimers) error {
+func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store.Timer, wakes *eventWakes, fired *firedTimers) error {
 	subjects := make(map[store.TimerKind][]string, len(taken))
 	for _, timer := range taken {
 		subjects[timer.Kind] = append(subjects[timer.Kind], timer.SubjectID)
@@ -368,6 +398,9 @@ func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store
 		if fired.sleeps, err = q.FinishSleeps(ctx, ids); err != nil {
 			return err
 		}
+	}
+	if err := d.matchEvents(ctx, q, wakes, fired); err != nil {
+		return err
 	}
 	if ids := subjects[store.TimerEventTimeout]; len(ids) > 0 {
 		if err := d.timeOutWaits(ctx, q, ids, fired); err != nil {
@@ -388,9 +421,6 @@ func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store
 }
 
 func (d *TimerDriver) timeOutWaits(ctx context.Context, q *store.Queries, ids []string, fired *firedTimers) error {
-	if err := q.LockRunsOfEventWaits(ctx, ids); err != nil {
-		return err
-	}
 	triggers, err := q.TimeOutEventWaits(ctx, ids)
 	if err != nil {
 		return err
@@ -522,6 +552,11 @@ func (d *TimerDriver) advance(ctx context.Context, q *store.Queries, callback *S
 			ended = append(ended, trigger.PipelineStepRunID)
 		}
 	}
+	for i := range fired.received {
+		if id := fired.received[i].PipelineStepRunID; id != "" {
+			ended = append(ended, id)
+		}
+	}
 	if err := callback.advanceEndedSteps(ctx, ended); err != nil {
 		return fmt.Errorf("advance ended steps: %w", err)
 	}
@@ -557,6 +592,16 @@ func (d *TimerDriver) report(ctx context.Context, fired *firedTimers) {
 	for i := range fired.timedOutWait {
 		d.recordWait(ctx, &fired.timedOutWait[i], now)
 	}
+	for i := range fired.received {
+		d.recordWait(ctx, &fired.received[i], now)
+	}
+	if d.waitEnded != nil {
+		for _, waits := range [][]domain.EventTrigger{fired.timedOutWait, fired.received} {
+			for i := range waits {
+				d.waitEnded(ctx, &waits[i])
+			}
+		}
+	}
 }
 
 // recordWait reports a wait that a timer ended: a sleep that is over, or a wait
@@ -570,6 +615,9 @@ func (d *TimerDriver) recordWait(ctx context.Context, trigger *domain.EventTrigg
 	if trigger.Status == domain.EventTriggerStatusTimedOut {
 		d.callback.metrics.EventTriggersTimedOut.Add(ctx, 1, metric.WithAttributes(attrs...))
 	} else {
+		if trigger.TriggerType != domain.TriggerTypeSleep {
+			d.callback.metrics.EventTriggersReceived.Add(ctx, 1, metric.WithAttributes(attrs...))
+		}
 		attrs = append(attrs, attribute.String("trigger_type", trigger.TriggerType))
 	}
 	d.callback.metrics.EventTriggerWaitDuration.Record(ctx, waited.Seconds(), metric.WithAttributes(attrs...))

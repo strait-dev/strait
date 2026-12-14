@@ -1166,7 +1166,10 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
-		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers)),
+		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers).
+			OnWaitEnded(func(ctx context.Context, trigger *domain.EventTrigger) {
+				api.PublishTriggerStatusChange(ctx, deps.publisher, trigger)
+			})),
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -444,11 +443,8 @@ func (e *PipelineEngine) startWaitForEventStep(
 
 	detail := map[string]any{"timeout_secs": timeoutSecs, keyExpiresAt: expiresAt.Format(time.RFC3339)}
 	err = e.waitFor(ctx, stepRun, step, wfRun, now, detail, func(ctx context.Context) error {
-		// The trigger goes first, so a key that cannot be taken leaves the step as it was.
+		// The trigger goes first, so one that cannot be written leaves the step as it was.
 		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
-			if errors.Is(err, store.ErrEventKeyConflict) {
-				return fmt.Errorf("event key %q already in use, use a unique key pattern like {pipeline_id}:{run_id}:{step_ref}: %w", renderedKey, err)
-			}
 			return fmt.Errorf("create event trigger for step %s: %w", step.StepRef, err)
 		}
 		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{fieldStartedAt: now}); err != nil {

@@ -21,7 +21,7 @@ Init ==
   /\ sender = "idle"
   /\ late = FALSE
 
-\* store.ReceiveEventAndCompleteStep.
+\* store.ReceiveEvents, under the lock of the run.
 Send ==
   /\ Atomic
   /\ sender = "idle"

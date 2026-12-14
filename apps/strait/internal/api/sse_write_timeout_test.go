@@ -29,9 +29,9 @@ func TestEVT258_SSEStreamOutlivesServerWriteTimeout(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 1}, nil
 		},
-		GetEventTriggerByEventKeyForProjectFunc: func(context.Context, string, string) (*domain.EventTrigger, error) {
+		ListWaitsOfKeyScopedFunc: waitsOfKey(func(context.Context, string, string) (*domain.EventTrigger, error) {
 			return &domain.EventTrigger{ID: "evt-1", ProjectID: "proj-1", EventKey: "key-1", Status: domain.EventTriggerStatusWaiting}, nil
-		},
+		}),
 	}
 
 	routes := map[string]struct {

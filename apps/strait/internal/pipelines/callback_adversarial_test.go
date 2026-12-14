@@ -1060,68 +1060,6 @@ func TestOnJobRunTerminal_EmptyResult_NoTransform(t *testing.T) {
 
 // emitEventIfConfigured source type branches
 
-func TestEmitEventIfConfigured_JobRunSourceType(t *testing.T) {
-	t.Parallel()
-	var requeued bool
-	ms := &mockCallbackStore{
-		getEventTriggerByEventKeyFn: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:         "evt-1",
-				EventKey:   "my-event",
-				SourceType: domain.EventSourceJobRun,
-				JobRunID:   "jr-waiting",
-				Status:     domain.EventTriggerStatusWaiting,
-			}, nil
-		},
-		updateEventTriggerStatusFn: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			return nil
-		},
-		updateRunStatusFn: func(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
-			if id == "jr-waiting" && from == domain.RunStateWaiting && to == domain.RunStateQueued {
-				requeued = true
-			}
-			return nil
-		},
-	}
-	cb := newTestCallback(ms)
-	stepRun := &domain.PipelineStepRun{
-		ID: "sr-1", StepRef: "emitter", Output: json.RawMessage(`{"ok":true}`),
-	}
-	step := &domain.PipelineStep{StepRef: "emitter", EventEmitKey: "my-event"}
-	wfRun := &domain.PipelineRun{ID: "wr-1", PipelineID: "wf-1", ProjectID: "proj-1"}
-	cb.emitEventIfConfigured(context.Background(), stepRun, step, wfRun)
-	require.True(t, requeued)
-}
-
-func TestEmitEventIfConfigured_JobRunSourceType_EmptyJobRunID(t *testing.T) {
-	t.Parallel()
-	var updateRunCalled bool
-	ms := &mockCallbackStore{
-		getEventTriggerByEventKeyFn: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:         "evt-1",
-				EventKey:   "my-event",
-				SourceType: domain.EventSourceJobRun,
-				JobRunID:   "",
-				Status:     domain.EventTriggerStatusWaiting,
-			}, nil
-		},
-		updateEventTriggerStatusFn: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			return nil
-		},
-		updateRunStatusFn: func(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
-			updateRunCalled = true
-			return nil
-		},
-	}
-	cb := newTestCallback(ms)
-	stepRun := &domain.PipelineStepRun{ID: "sr-1", StepRef: "emitter"}
-	step := &domain.PipelineStep{StepRef: "emitter", EventEmitKey: "my-event"}
-	wfRun := &domain.PipelineRun{ProjectID: "proj-1", ID: "wr-1", PipelineID: "wf-1"}
-	cb.emitEventIfConfigured(context.Background(), stepRun, step, wfRun)
-	require.False(t, updateRunCalled)
-}
-
 // scheduleRunnableSteps concurrency key tests
 
 func TestScheduleRunnableSteps_ConcurrencyKeyBlocking_PIPE077(t *testing.T) {

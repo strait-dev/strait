@@ -65,7 +65,7 @@ Owns `event_outbox` (partitioned by day on the time in the UUIDv7 id, pages fill
 the two marks of a row land on its page), `event_outbox_relay` (the fence) and `event_export_dead`
 (events whose analytics row ClickHouse refused).
 
-Reads runs, `run_events`, `billing_cost_events`, the errors of step runs, `event_triggers`, webhook
+Reads runs, `run_events`, `billing_cost_events`, the errors of step runs, `run_waits`, webhook
 subscriptions, notification channels, which projects have a log drain, and the Record entries a
 `record.appended` event names. Writes `webhook_deliveries`, `notification_deliveries`,
 `run_stats` (finished runs per job, which health scores, adaptive timeouts and SLOs read instead
@@ -78,7 +78,7 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
 | `pipeline_run.*` | triggers on `runs` for kind `pipeline` | realtime, webhooks, analytics |
 | `pipeline_step_run.*` | triggers | analytics; on a `.state_changed` to completed, failed or skipped, notifications for a step whose `stage_notifications` asks (`stage_sinks.go`) |
 | `approval.created`, `.state_changed`, `.escalated` | the statement of `internal/store` that writes the approval | webhooks (`approval.requested`, `.escalated`, and the state it ended in); analytics for the approval of a pipeline step |
-| `event_trigger.*` | triggers on `event_triggers` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
+| `event_trigger.*` | triggers on `run_waits` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
 | `project.*`, `environment.*`, `secret.*`, `connection.*`, `member.*`, `api_key.*`, `role.*` | triggers on the table | none (the Record reads them elsewhere) |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
 | `record.appended` | every Record append except the relay's own, one event per chain | log drain |

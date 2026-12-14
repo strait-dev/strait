@@ -100,7 +100,7 @@ Imports `cache`, `crashpoint`, `domain`, `fanout`, `queue`, `store` and `telemet
 Owns the pipeline tables (`pipelines`, `pipeline_versions`,
 `pipeline_step_runs`, `pipeline_step_decisions`, `pipeline_undo_waits`), `timers` and
 `pipeline_dead_letters`, and the rows of `runs` with kind `pipeline`, whose state
-changes write their own events. Writes the job rows of `runs` through the queue and `event_triggers` for waits. Reads
+changes write their own events. Writes the job rows of `runs` through the queue and `run_waits` and `events` for waits. Reads
 `job_dependencies`.
 
 `pipeline_step_runs.deps_completed` is the number of dependencies counted so far and
@@ -139,18 +139,27 @@ and no more than it has callers. A caller whose context ends leaves the queue, a
 `step_advance` timer. Under no load a group is one end. The measured effect is in
 [pipeline handoff](../../docs/perf/pipeline-handoff.md).
 
-### Event resume
+### Waits and events
 
-An event is also a step ending. `StepCallback.ReceiveEvents` (`callback_event_batch.go`) resumes the waits of
-many steps in transitions of at most 500 (`eventResumeChunk`): one statement locks the pipeline runs in id
-order, one marks the waits received and completes their steps (`store.ReceiveEventsAndCompleteSteps`), and
-the transition then counts those steps, starts what became ready in one enqueue and completes the runs with
-nothing left with one statement per project. The round trips of a transition do not depend on the waits in
-it. A transition commits whole or not at all, so a wait is never received without its pipeline having moved.
-The runs a transition creates are admitted together, so a bucket that holds fewer tokens than the transition
-needs refuses all of them; the transition then runs again on half the waits, down to one, so a send admits
-what the bucket holds and no more, in a number of attempts that grows with the logarithm of the chunk.
-Model: `specs/step-wait-send`.
+A wait of a step or of a job run is a row of `run_waits`. It holds no worker, connection or lock. A sender
+stores its event (a row of `events` with the key and what the sender reaches) and an `event_delivery` timer in
+one statement, takes no lock and waits for nobody. The timer leader does the rest (`waits.go`), in the
+transaction of its batch:
+
+1. `store.NextWaitsOfEvents` waits for the transactions that are opening a wait on the key, reads the next
+   open waits the event reaches, at most 500 in a batch (`eventWakeLimit`), moves the event's cursor past them
+   and arms the timer again when more are left.
+2. It locks the pipeline runs and then the job runs, and reads the waits and their events again. Each wait, the
+   longest open first, takes the oldest event that came after its run was created, fits its filter and was not
+   used by the run before.
+3. `store.ReceiveEvents` ends the waits and completes their steps in one statement. Job runs go back to the
+   queue, and pipeline runs advance in one transition. The round trips do not depend on the waits.
+
+A wait that opens looks for a stored event in its own statement (`store.CreateEventTrigger`) and arms an
+`event_match` timer if there is one. A timeout takes a stored event before it fails the wait, and a cancel locks
+the run first, so the three have one winner. A delivery whose batch failed gives each of its waits an
+`event_match` timer, so a run that cannot move does not hold back the others. An event that a project rate
+limit refuses to admit is tried again by the same timer. Models: `specs/event-wait`, `specs/step-wait-send`.
 
 ### Timers
 
@@ -219,11 +228,10 @@ are applied to that copy.
   go last (`effects`), because the append holds the project's chain until the commit.
 - **Environment-scoped waits.** A wait records its environment when created: `waitEnvironment` for the
   event and sleep waits of a step, and the run's own environment for a wait made through the SDK. An
-  `event_emit_key` step wakes a wait only when the environment of its pipeline equals the one recorded
-  (`emitReachesWait`). A pipeline has no environment of its own: it is in the environment of the jobs it can
+  `event_emit_key` step stores its event with the environment of its pipeline (`emitEvent`), and the event
+  reaches only waits that recorded the same one. A pipeline has no environment of its own: it is in the environment of the jobs it can
   run (`Queries.ListPipelineEnvironmentIDs`), and one whose jobs span environments, or that runs no job, is in
-  none and wakes only waits in none. A failed lookup of the emitter leaves the wait for its own timeout and
-  logs why; it never widens the match.
+  none and wakes only waits in none. It never widens the match.
 - **The job dependents cache holds only "nothing depends on this job".** A new dependency notifies every
   process, which then releases what waits for that job.
 
@@ -244,7 +252,7 @@ are applied to that copy.
 | `WF_STALL_THRESHOLD` | 15 m | Age after which a pipeline run that stopped moving is acted on. |
 | `WF_STALL_ACTION` | `reconcile` | What the scheduler does to a stalled run: `log_only`, `reconcile` or `fail_pipeline`. |
 
-The group size (64), the event chunk (500), the timer batch (500), the retry bounds and `StepAdvanceGrace`
+The group size (64), the waits woken in a batch (500), the timer batch (500), the retry bounds and `StepAdvanceGrace`
 are constants. The most steps one pipeline may have is the `pipeline_steps` usage limit. Handoff latency and
 cost per step are in [pipeline handoff](../../docs/perf/pipeline-handoff.md) and the capacity matrix; they are
 not copied here.
@@ -254,7 +262,7 @@ not copied here.
 Unit tests use mock stores and check decisions: policies, limits, conditions and payloads. Integration tests
 (`-tags integration`) run against Postgres and check atomicity, concurrency and timers. `internal/crash`
 kills processes at `crashpoint.PipelineAfterEventsReceived` and around step transitions. Models:
-`specs/steptransition` (transitions and timers), `specs/step-wait-send` (an event sent to a waiting step),
+`specs/steptransition` (transitions and timers), `specs/event-wait` (how an event finds its waits), `specs/step-wait-send` (an event sent to a waiting step),
 `specs/child-resume`, `specs/spawn-wait`, `specs/wait-lock-order`, `specs/pipelinerun`,
 `specs/pipeline-canary`. Scenario IDs use the `PIPE`, `APPR`, `RUNS` and `DUR` prefixes.
 

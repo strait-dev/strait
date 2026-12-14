@@ -151,7 +151,7 @@ Track an event trigger from creation to resolution:
 GET /v1/events/{eventKey}/stream
 ```
 
-The stream closes automatically when the trigger reaches a terminal state (`received`, `timed_out`, or `cancelled`).
+The stream closes automatically when the trigger reaches a terminal state (`received`, `timed_out`, or `canceled`). When several runs wait on the key, it follows the newest open wait. Add `?trigger_id=` to follow another one.
 
 ## Browser Authentication
 

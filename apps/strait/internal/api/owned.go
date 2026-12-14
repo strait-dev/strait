@@ -216,12 +216,12 @@ func ownedWebhookSubscription(ctx context.Context, subscriptions webhookSubscrip
 // ownedEventTrigger returns the trigger the caller may act on under eventKey. An
 // internal caller that named no project reads by key, and the bypass is recorded
 // for the trigger's project under auditAction and handlerName.
-func (s *Server) ownedEventTrigger(ctx context.Context, eventKey, auditAction, handlerName string) (*domain.EventTrigger, error) {
+func (s *Server) ownedEventTrigger(ctx context.Context, eventKey, triggerID, auditAction, handlerName string) (*domain.EventTrigger, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" && !isInternalCaller(ctx) {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	trigger, err := s.resolveEventTriggerByKey(ctx, eventKey, projectID)
+	trigger, err := s.resolveEventTriggerByKey(ctx, eventKey, projectID, triggerID)
 	if err != nil {
 		return nil, internalError("failed to get event trigger", err)
 	}

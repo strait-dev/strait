@@ -109,7 +109,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		triggering.Wait()
 
 		var triggerID string
-		require.NoError(t, s.DB.QueryRow(ctx, `SELECT id FROM event_triggers WHERE event_key = $1`, "wait-crash-key").
+		require.NoError(t, s.DB.QueryRow(ctx, `SELECT id FROM run_waits WHERE event_key = $1`, "wait-crash-key").
 			Scan(&triggerID), "the wait committed with no process alive")
 		assert.Empty(t, receiver.Received(triggerID))
 
@@ -130,7 +130,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		_, err = s.TriggerPipeline(ctx, pipelineID, uuid.NewString())
 		require.NoError(t, err)
 		require.Eventually(t, func() bool {
-			return s.DB.QueryRow(ctx, `SELECT id FROM event_triggers WHERE event_key = $1 AND status = 'waiting'`,
+			return s.DB.QueryRow(ctx, `SELECT id FROM run_waits WHERE event_key = $1 AND status = 'waiting'`,
 				name+"-key").Scan(&triggerID) == nil
 		}, time.Minute, 100*time.Millisecond)
 		return triggerID
@@ -138,7 +138,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 	closedRowArrives := func(t *testing.T, triggerID, status string) {
 		t.Helper()
 		var committed string
-		require.NoError(t, s.DB.QueryRow(ctx, `SELECT status FROM event_triggers WHERE id = $1`, triggerID).Scan(&committed))
+		require.NoError(t, s.DB.QueryRow(ctx, `SELECT status FROM run_waits WHERE id = $1`, triggerID).Scan(&committed))
 		require.Equal(t, status, committed, "the change committed with no process alive")
 
 		restart(t)
@@ -152,13 +152,8 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		triggerID := startWait(t, "receipt-crash")
 
 		gate := stack.holdAt(ctx, t, AtWaitClosing("received"))
-		sendCtx, stopSending := context.WithCancel(ctx)
-		sending := tasks.New(t)
-		// The call cannot be answered: the API dies while it commits.
-		sending.Go(func() { _ = s.SendEvent(sendCtx, "receipt-crash-key") })
+		require.NoError(t, s.SendEvent(ctx, "receipt-crash-key"))
 		killAll(t, gate)
-		stopSending()
-		sending.Wait()
 
 		closedRowArrives(t, triggerID, "received")
 	})

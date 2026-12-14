@@ -79,10 +79,6 @@ func (t *fuzzCaptureTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.Bat
 	return fakeBatch(ctx, t, batch)
 }
 
-func (tx *eventTriggerTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
-	return fakeBatch(ctx, tx, batch)
-}
-
 func (f *fakeDBTXForSigningKeyCache) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
 	return fakeBatch(ctx, f, batch)
 }

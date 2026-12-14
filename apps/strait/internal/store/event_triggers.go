@@ -17,17 +17,13 @@ import (
 	"strait/internal/domain"
 )
 
-// CreateEventTrigger inserts a new event trigger row.
-func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error {
-	q = q.forRecord(ctx, trigger.ProjectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEventTrigger")
-	defer span.End()
-
-	// A waiting trigger gets its timer in the same statement: a sleep ends when it
-	// is due, and every other wait times out.
-	query := `
+// createEventTriggerSQL inserts a wait. A waiting one gets its timer in the same statement: a sleep ends when it is due, and every
+// other wait times out. An event that came before the wait is taken by a timer that is due at once.
+//
+// run-kinds: job, workflow, agent, external, pipeline. A wait of any run.
+var createEventTriggerSQL = `
 		WITH created AS (
-			INSERT INTO event_triggers (
+			INSERT INTO run_waits (
 				id, event_key, project_id, environment_id, source_type,
 				pipeline_run_id, pipeline_step_run_id, job_run_id,
 				status, request_payload, response_payload,
@@ -35,15 +31,40 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 				notify_url, notify_status, trigger_type, sent_by, filter_expr
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
-			RETURNING id, project_id, environment_id, trigger_type, status, expires_at
+			RETURNING *
 		),
 		timer AS (` + timerInsert(`SELECT CASE WHEN trigger_type = 'sleep' THEN 'sleep' ELSE 'event_timeout' END, id, project_id, environment_id, expires_at
-			FROM created WHERE status = 'waiting'`) + `)
+			FROM created WHERE status = 'waiting'
+			UNION ALL
+			SELECT 'event_match', w.id, w.project_id, w.environment_id, now()
+			FROM created w JOIN runs r ON r.id = w.run_id
+			WHERE $22 AND EXISTS (SELECT 1 FROM events e WHERE `+waitMayUse+`)`) + `)
 		SELECT 1 FROM created`
 
-	if _, err := q.db.Exec(
-		ctx,
-		query,
+// CreateEventTrigger inserts a new event trigger row.
+func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error {
+	q = q.forRecord(ctx, trigger.ProjectID)
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEventTrigger")
+	defer span.End()
+
+	// An event may come at any time, so its key is held while the wait opens.
+	forEvent := trigger.Status == domain.EventTriggerStatusWaiting && defaultIfEmpty(trigger.TriggerType, "event") == "event" &&
+		!strings.HasPrefix(trigger.EventKey, domain.SpawnAwaitEventKeyPrefix)
+	if forEvent {
+		if err := q.holdEventKey(ctx, trigger.ProjectID, trigger.EventKey); err != nil {
+			return fmt.Errorf("create event trigger: %w", err)
+		}
+	}
+
+	if _, err := q.db.Exec(ctx, createEventTriggerSQL, append(eventTriggerArgs(trigger), forEvent)...); err != nil {
+		return fmt.Errorf("create event trigger: %w", err)
+	}
+
+	return nil
+}
+
+func eventTriggerArgs(trigger *domain.EventTrigger) []any {
+	return []any{
 		trigger.ID,
 		trigger.EventKey,
 		trigger.ProjectID,
@@ -65,22 +86,13 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 		defaultIfEmpty(trigger.TriggerType, "event"),
 		defaultIfEmpty(trigger.SentBy, ""),
 		dbscan.NilIfEmptyRawMessage(trigger.FilterExpr),
-	); err != nil {
-		if violatesUnique(err, eventKeyUniqueIndex) {
-			return fmt.Errorf("event key already exists in project: %w", refusedAs(ErrEventKeyConflict, err))
-		}
-		return fmt.Errorf("create event trigger: %w", err)
 	}
-
-	return nil
 }
 
-// GetEventTriggerByEventKey retrieves an event trigger by event key without a
-// project predicate. Event keys are unique per project, not globally (migration
-// 000284 replaced the global UNIQUE(event_key) with UNIQUE(project_id,
-// event_key)), so when two projects share a key this returns an arbitrary
-// matching row. Use it only for the projectless internal-caller path; callers
-// that have a project context must use GetEventTriggerByEventKeyForProject.
+// GetEventTriggerByEventKey retrieves the wait on an event key without a project
+// predicate. Two projects may use one key, so this returns the wait of either of
+// them. Use it only for the projectless internal-caller path; callers that have a
+// project context must use GetEventTriggerByEventKeyForProject.
 func (q *Queries) GetEventTriggerByEventKey(ctx context.Context, eventKey string) (*domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByEventKey")
 	defer span.End()
@@ -91,8 +103,8 @@ func (q *Queries) GetEventTriggerByEventKey(ctx context.Context, eventKey string
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		FROM event_triggers
-		WHERE event_key = $1`
+		FROM run_waits
+		WHERE event_key = $1 ` + openWaitFirst + ` LIMIT 1`
 
 	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, eventKey))
 	if err != nil {
@@ -105,42 +117,57 @@ func (q *Queries) GetEventTriggerByEventKey(ctx context.Context, eventKey string
 	return trigger, nil
 }
 
-// GetEventTriggerByEventKeyScoped is GetEventTriggerByEventKeyForProject for the project of the scope.
-func (q *Queries) GetEventTriggerByEventKeyScoped(ctx context.Context, scope ProjectScope, eventKey string) (*domain.EventTrigger, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByEventKeyScoped")
-	defer span.End()
+// openWaitFirst orders the waits on one key: the open ones first, and the newest of each.
+const openWaitFirst = `ORDER BY (status = 'waiting') DESC, requested_at DESC, id DESC`
 
-	projectID, _, err := bindScope(scope)
-	if err != nil {
-		return nil, fmt.Errorf("get event trigger by event key: %w", err)
-	}
-	return q.GetEventTriggerByEventKeyForProject(ctx, eventKey, projectID)
-}
-
-// GetEventTriggerByEventKeyForProject retrieves an event trigger by event key
-// only when it belongs to the supplied project.
+// GetEventTriggerByEventKeyForProject retrieves the wait of the project on an event key: the newest
+// open one, or the newest of those that ended when none is open.
 func (q *Queries) GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByEventKeyForProject")
 	defer span.End()
 
-	query := `
-		SELECT id, event_key, project_id, environment_id, source_type,
-		       pipeline_run_id, pipeline_step_run_id, job_run_id,
-		       status, request_payload, response_payload,
-		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		FROM event_triggers
-		WHERE event_key = $1 AND project_id = $2`
-
-	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, eventKey, projectID))
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
-		}
-		return nil, fmt.Errorf("get event trigger by event key for project: %w", err)
+	waits, err := q.listWaitsOfKey(ctx, eventKey, projectID, "", "", 1)
+	if err != nil || len(waits) == 0 {
+		return nil, err
 	}
+	return &waits[0], nil
+}
 
-	return trigger, nil
+// ListWaitsOfKeyScoped returns up to limit waits of the project and, when the scope has one, its
+// environment on an event key: the open ones first, and the newest of each. triggerID, when set, names one
+// of them.
+func (q *Queries) ListWaitsOfKeyScoped(ctx context.Context, scope TenantScope, eventKey, triggerID string, limit int) ([]domain.EventTrigger, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWaitsOfKeyScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list waits of event key: %w", err)
+	}
+	return q.listWaitsOfKey(ctx, eventKey, projectID, environmentID, triggerID, limit)
+}
+
+func (q *Queries) listWaitsOfKey(ctx context.Context, eventKey, projectID, environmentID, triggerID string, limit int) ([]domain.EventTrigger, error) {
+	rows, err := q.db.Query(ctx, `
+		SELECT `+eventTriggerReturning+`
+		FROM run_waits
+		WHERE event_key = $1 AND project_id = $2 AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+		  AND ($5::text = '' OR id = $5)
+		`+openWaitFirst+` LIMIT $4`, eventKey, projectID, environmentID, limit, triggerID)
+	if err != nil {
+		return nil, fmt.Errorf("list waits of event key: %w", err)
+	}
+	waits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.EventTrigger, error) {
+		trigger, err := scanEventTrigger(row)
+		if err != nil {
+			return domain.EventTrigger{}, err
+		}
+		return *trigger, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list waits of event key: %w", err)
+	}
+	return waits, nil
 }
 
 // GetEventTriggerByStepRunID retrieves an event trigger by its pipeline step run ID.
@@ -172,7 +199,7 @@ func (q *Queries) getEventTriggerByStepRunID(ctx context.Context, stepRunID, pro
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		FROM event_triggers
+		FROM run_waits
 		WHERE pipeline_step_run_id = $1`
 	if projectID != "" {
 		project := args.add(projectID)
@@ -201,7 +228,7 @@ func (q *Queries) GetEventTriggerByJobRunID(ctx context.Context, jobRunID string
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		FROM event_triggers
+		FROM run_waits
 		WHERE job_run_id = $1`
 
 	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, jobRunID))
@@ -228,7 +255,7 @@ func (q *Queries) UpdateEventTriggerStatus(
 	defer span.End()
 
 	query := `
-		UPDATE event_triggers
+		UPDATE run_waits
 		SET status = $1,
 		    response_payload = $2,
 		    received_at = $3,
@@ -314,14 +341,14 @@ func (q *Queries) moveEventTrigger(
 	errMsg string,
 ) error {
 	query := `
-		UPDATE event_triggers
+		UPDATE run_waits
 		SET status = $1,
 		    response_payload = $2,
 		    received_at = $3,
 		    error = $4
 		WHERE id = $5
 		  AND status = $6`
-	current := `SELECT status FROM event_triggers WHERE id = $1`
+	current := `SELECT status FROM run_waits WHERE id = $1`
 	if len(tenant) > 0 {
 		query += " AND " + eventTriggerInScope(7)
 		current += " AND " + eventTriggerInScope(2)
@@ -353,26 +380,6 @@ func (q *Queries) moveEventTrigger(
 	return fmt.Errorf("%w: event trigger %s from %s actual %s", ErrEventTriggerConflict, id, from, actual)
 }
 
-// SetEventTriggerSentBy records who resolved an event trigger (audit trail).
-func (q *Queries) SetEventTriggerSentBy(ctx context.Context, scope TenantScope, id, sentBy string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetEventTriggerSentBy")
-	defer span.End()
-
-	q, projectID, environmentID, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return fmt.Errorf("set event trigger sent_by: %w", err)
-	}
-	tag, err := q.db.Exec(ctx, `UPDATE event_triggers SET sent_by = $1 WHERE id = $2 AND `+eventTriggerInScope(3),
-		sentBy, id, projectID, environmentID)
-	if err != nil {
-		return fmt.Errorf("set event trigger sent_by: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
-	}
-	return nil
-}
-
 // ListEventTriggersByProjectScoped returns the event triggers of the project, optionally filtered by
 // status, pipeline run ID, and/or source type. A scope of one environment lists the triggers of that
 // environment only, and a soft-deleted project lists none.
@@ -393,7 +400,7 @@ func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope Te
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		FROM event_triggers
+		FROM run_waits
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
@@ -448,54 +455,6 @@ func escapeLikePattern(s string) string {
 	return s
 }
 
-// ListEventTriggersByKeyPrefixScoped returns the waiting triggers of the project whose event_key
-// starts with the given prefix. Uses the text_pattern_ops index for efficient prefix matching.
-func (q *Queries) ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope ProjectScope, prefix string) ([]domain.EventTrigger, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByKeyPrefixScoped")
-	defer span.End()
-
-	projectID, _, err := bindScope(scope)
-	if err != nil {
-		return nil, fmt.Errorf("list event triggers by key prefix: %w", err)
-	}
-	escapedPrefix := escapeLikePattern(prefix) + "%"
-
-	query := `
-		SELECT id, event_key, project_id, environment_id, source_type,
-		       pipeline_run_id, pipeline_step_run_id, job_run_id,
-		       status, request_payload, response_payload,
-		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		FROM event_triggers
-		WHERE event_key LIKE $1 ESCAPE '\'
-		  AND status = 'waiting'
-		  AND project_id = $2 AND ` + liveProject("$2") + `
-		ORDER BY requested_at ASC
-		LIMIT 1000`
-	args := []any{escapedPrefix, projectID}
-
-	rows, err := q.db.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list event triggers by key prefix: %w", err)
-	}
-	defer rows.Close()
-
-	triggers := make([]domain.EventTrigger, 0, 1000)
-	for rows.Next() {
-		trigger, scanErr := scanEventTrigger(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan event trigger by key prefix: %w", scanErr)
-		}
-		triggers = append(triggers, *trigger)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list event triggers by key prefix rows: %w", err)
-	}
-
-	return triggers, nil
-}
-
 // ListReceivedEventTriggersWithStaleSteps returns triggers that are marked 'received' but whose
 // associated step run or job run is still in a non-terminal 'waiting' state. This indicates
 // a crash between the trigger update and step/run completion (reconciliation target).
@@ -513,7 +472,7 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 		       et.status, et.request_payload, et.response_payload,
 		       et.timeout_secs, et.requested_at, et.received_at, et.expires_at, et.error,
 		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by, et.filter_expr
-		FROM event_triggers et
+		FROM run_waits et
 		JOIN pipeline_step_runs wsr ON wsr.id = et.pipeline_step_run_id
 		WHERE et.status = 'received'
 		  AND et.source_type = 'pipeline_step'
@@ -528,7 +487,7 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 		       et.status, et.request_payload, et.response_payload,
 		       et.timeout_secs, et.requested_at, et.received_at, et.expires_at, et.error,
 		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by, et.filter_expr
-		FROM event_triggers et
+		FROM run_waits et
 		JOIN runs r ON r.id = et.job_run_id
 		WHERE et.status = 'received'
 		  AND et.source_type = 'job_run'
@@ -566,7 +525,7 @@ func (q *Queries) CancelEventTriggerByJobRun(ctx context.Context, jobRunID strin
 	defer span.End()
 
 	query := `
-		UPDATE event_triggers
+		UPDATE run_waits
 		SET status = 'canceled', error = 'job run canceled'
 		WHERE job_run_id = $1
 		  AND status = 'waiting'`
@@ -583,7 +542,7 @@ func (q *Queries) UpdateEventTriggerNotifyStatus(ctx context.Context, id, notify
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEventTriggerNotifyStatus")
 	defer span.End()
 
-	query := `UPDATE event_triggers SET notify_status = $1 WHERE id = $2`
+	query := `UPDATE run_waits SET notify_status = $1 WHERE id = $2`
 	tag, err := q.db.Exec(ctx, query, notifyStatus, id)
 	if err != nil {
 		return fmt.Errorf("update event trigger notify status: %w", err)
@@ -594,15 +553,23 @@ func (q *Queries) UpdateEventTriggerNotifyStatus(ctx context.Context, id, notify
 	return nil
 }
 
-// DeleteEventTriggersFinishedBefore deletes terminal event triggers older than the given time.
+// waitNotNeeded is the SQL condition that a run_waits row may go. The wait an event ended says that
+// its run has used the event, so it stays until the run has ended.
+//
+// run-kinds: job, workflow, agent, external, pipeline. A wait of any run.
+const waitNotNeeded = `(matched_event_id IS NULL OR NOT EXISTS (
+	SELECT 1 FROM runs r WHERE r.id = run_waits.run_id AND r.finished_at IS NULL))`
+
+// CountEventTriggersFinishedBefore counts what DeleteEventTriggersFinishedBefore deletes.
 func (q *Queries) CountEventTriggersFinishedBefore(ctx context.Context, before time.Time) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountEventTriggersFinishedBefore")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external, pipeline. A wait of any run.
 	query := `
-		SELECT COUNT(*) FROM event_triggers
+		SELECT COUNT(*) FROM run_waits
 		WHERE status IN ('received', 'timed_out', 'canceled')
-		  AND COALESCE(received_at, expires_at) < $1`
+		  AND COALESCE(received_at, expires_at) < $1 AND ` + waitNotNeeded
 
 	var count int64
 	if err := q.db.QueryRow(ctx, query, before).Scan(&count); err != nil {
@@ -611,16 +578,18 @@ func (q *Queries) CountEventTriggersFinishedBefore(ctx context.Context, before t
 	return count, nil
 }
 
+// DeleteEventTriggersFinishedBefore deletes ended event triggers older than the given time.
 func (q *Queries) DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEventTriggersFinishedBefore")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external, pipeline. A wait of any run.
 	query := `
-		DELETE FROM event_triggers
+		DELETE FROM run_waits
 		WHERE id IN (
-			SELECT id FROM event_triggers
+			SELECT id FROM run_waits
 			WHERE status IN ('received', 'timed_out', 'canceled')
-			  AND COALESCE(received_at, expires_at) < $1
+			  AND COALESCE(received_at, expires_at) < $1 AND ` + waitNotNeeded + `
 			LIMIT $2
 		)`
 
@@ -641,13 +610,14 @@ func (q *Queries) CountEventTriggersFinishedBeforeForProject(ctx context.Context
 		return 0, fmt.Errorf("count old project event triggers: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external, pipeline. A wait of any run.
 	query := `
-		SELECT COUNT(*) FROM event_triggers
+		SELECT COUNT(*) FROM run_waits
 		WHERE project_id = $1
 		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 		  AND ` + liveProject("$1") + `
 		  AND status IN ('received', 'timed_out', 'canceled')
-		  AND COALESCE(received_at, expires_at) < $3`
+		  AND COALESCE(received_at, expires_at) < $3 AND ` + waitNotNeeded
 
 	var count int64
 	if err := q.db.QueryRow(ctx, query, projectID, environmentID, before).Scan(&count); err != nil {
@@ -665,15 +635,16 @@ func (q *Queries) DeleteEventTriggersFinishedBeforeForProject(ctx context.Contex
 		return 0, fmt.Errorf("delete old project event triggers: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external, pipeline. A wait of any run.
 	query := `
-		DELETE FROM event_triggers
+		DELETE FROM run_waits
 		WHERE id IN (
-			SELECT id FROM event_triggers
+			SELECT id FROM run_waits
 			WHERE project_id = $1
 			  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 			  AND ` + liveProject("$1") + `
 			  AND status IN ('received', 'timed_out', 'canceled')
-			  AND COALESCE(received_at, expires_at) < $3
+			  AND COALESCE(received_at, expires_at) < $3 AND ` + waitNotNeeded + `
 			LIMIT $4
 		)`
 
@@ -743,238 +714,6 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 	return &trigger, nil
 }
 
-// ReceiveEventAndRequeueRun atomically marks a trigger as received and
-// re-queues the associated job run (waiting → queued) with checkpoint data.
-// This prevents a crash between the two steps from leaving the system
-// inconsistent. Only applicable to job_run source type triggers.
-func (q *Queries) ReceiveEventAndRequeueRun(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndRequeueRun")
-	defer span.End()
-
-	_, ok := q.db.(TxBeginner)
-	if !ok {
-		// Non-atomic fallback is unsafe: marking the trigger as received and
-		// requeuing the run must happen atomically. Return an error instead
-		// of executing two separate operations that could leave the system
-		// in an inconsistent state if the second one fails.
-		return fmt.Errorf("receive event and requeue run requires transaction support: %w", ErrTransactionUnsupported)
-	}
-
-	// The run is held to the trigger's project: the trigger carries the caller's
-	// environment, and the run it resumes is the one it names.
-	project, err := NewProjectScope(scope.ProjectID())
-	if err != nil {
-		return fmt.Errorf("receive event: %w", err)
-	}
-	within, err := bindRunTenant(ctx, project)
-	if err != nil {
-		return fmt.Errorf("receive event: %w", err)
-	}
-	q, _, _, err = q.forWrite(ctx, scope)
-	if err != nil {
-		return fmt.Errorf("receive event: %w", err)
-	}
-
-	return q.withTx(ctx, func(txQ *Queries) error {
-		state, found, err := txQ.lockRun(ctx, jobRunID)
-		if err != nil {
-			return err
-		}
-		if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
-			return fmt.Errorf("update trigger status: %w", err)
-		}
-		if found && state != domain.RunStateWaiting {
-			return &RunNotWaitingError{State: state}
-		}
-		return txQ.requeueWaitingRun(ctx, jobRunID, payload, within)
-	})
-}
-
-// RunNotWaitingError reports an event sent to a run that has left its wait. It unwraps to
-// ErrRunConflict.
-type RunNotWaitingError struct {
-	State domain.RunStateName
-}
-
-func (e *RunNotWaitingError) Error() string {
-	return fmt.Sprintf("run is %s, not waiting", e.State)
-}
-
-func (e *RunNotWaitingError) Unwrap() error { return ErrRunConflict }
-
-// ReceiveEventAndCompleteStep marks the event wait of a pipeline step received and completes the
-// step with the payload, in one transaction under the pipeline run's row lock, which the paths that
-// advance a pipeline take before they write its steps and waits. It writes nothing and returns
-// ErrEventTriggerConflict when the wait has closed, or ErrStepNotWaiting when the step or its pipeline
-// run has finished.
-func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndCompleteStep")
-	defer span.End()
-
-	q, projectID, _, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return fmt.Errorf("receive event: %w", err)
-	}
-	if _, ok := q.db.(TxBeginner); !ok {
-		return fmt.Errorf("receive event and complete step requires transaction support: %w", ErrTransactionUnsupported)
-	}
-	return q.withTx(ctx, func(txQ *Queries) error {
-		var pipeline domain.PipelineRunStatus
-		err := txQ.db.QueryRow(ctx, `
-			SELECT w.state
-			FROM runs w
-			WHERE w.id = (SELECT pipeline_run_id FROM pipeline_step_runs WHERE id = $1)
-			  AND w.kind = 'pipeline' AND w.project_id = $2
-			FOR NO KEY UPDATE OF w`, stepRunID, projectID).Scan(&pipeline)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrStepNotWaiting
-		}
-		if err != nil {
-			return fmt.Errorf("lock pipeline run: %w", err)
-		}
-		if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
-			return fmt.Errorf("update trigger status: %w", err)
-		}
-		if pipeline.IsTerminal() {
-			return ErrStepNotWaiting
-		}
-		completed, err := txQ.db.Exec(ctx, `
-			UPDATE pipeline_step_runs SET status = 'completed', output = $2, finished_at = $3
-			WHERE id = $1 AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`,
-			stepRunID, dbscan.NilIfEmptyRawMessage(payload), receivedAt)
-		if err != nil {
-			return fmt.Errorf("complete waiting step: %w", err)
-		}
-		if completed.RowsAffected() == 0 {
-			return ErrStepNotWaiting
-		}
-		return nil
-	})
-}
-
-// EventStepWait is the event wait of a pipeline step: the trigger that holds it and the step run it
-// holds.
-type EventStepWait struct {
-	TriggerID string
-	StepRunID string
-}
-
-// ReceiveEventsAndCompleteSteps is ReceiveEventAndCompleteStep for many waits at once, in two
-// statements however many there are: one locks the pipeline runs of the steps in id order, the other
-// marks every wait that can still be received and completes the step it holds. The lock comes
-// first and the write is a statement of its own, so the write reads what the writers that held the
-// locks committed. Two sends over overlapping runs take the locks in the same order and cannot
-// deadlock.
-//
-// A wait that has closed, or whose step or pipeline run has finished, is left alone: it is not in the result, and the others are received. The result
-// lists the waits it received, in the order of waits. It runs on one transaction, so the caller
-// that also advances the steps commits or rolls back both.
-//
-//nolint:cyclop,gocognit,gocyclo,maintidx // One transaction under the pipeline run row locks, for a whole batch.
-func (q *Queries) ReceiveEventsAndCompleteSteps(
-	ctx context.Context,
-	scope TenantScope,
-	waits []EventStepWait,
-	payload json.RawMessage,
-	receivedAt time.Time,
-	sentBy string,
-) ([]EventStepWait, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventsAndCompleteSteps")
-	defer span.End()
-
-	if len(waits) == 0 {
-		return nil, nil
-	}
-	q, projectID, environmentID, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return nil, fmt.Errorf("receive events: %w", err)
-	}
-	if _, ok := q.db.(TxBeginner); !ok {
-		return nil, fmt.Errorf("receive events and complete steps requires transaction support: %w", ErrTransactionUnsupported)
-	}
-
-	triggerIDs := make([]string, len(waits))
-	stepRunIDs := make([]string, len(waits))
-	for i, wait := range waits {
-		triggerIDs[i], stepRunIDs[i] = wait.TriggerID, wait.StepRunID
-	}
-	finished := make([]string, 0, 6)
-	for _, status := range []domain.PipelineRunStatus{
-		domain.WfStatusCompleted, domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
-	} {
-		finished = append(finished, string(status))
-	}
-
-	var received []string
-	err = q.withTx(ctx, func(txQ *Queries) error {
-		if _, err := txQ.db.Exec(ctx, `
-			SELECT w.id FROM runs w
-			WHERE w.project_id = $1 AND w.kind = 'pipeline'
-			  AND w.id IN (SELECT s.pipeline_run_id FROM pipeline_step_runs s WHERE s.id = ANY($2::uuid[]))
-			ORDER BY w.id
-			FOR NO KEY UPDATE OF w`, projectID, stepRunIDs); err != nil {
-			return fmt.Errorf("lock pipeline runs: %w", err)
-		}
-
-		rows, err := txQ.db.Query(ctx, `
-			WITH wanted AS (
-				SELECT * FROM unnest($1::text[], $2::uuid[]) AS w(trigger_id, step_run_id)
-			), eligible AS (
-				SELECT w.trigger_id, w.step_run_id
-				FROM wanted w
-				JOIN pipeline_step_runs s ON s.id = w.step_run_id
-				JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline' AND r.project_id = $3
-				WHERE NOT (r.state = ANY($4::text[]))
-				  AND s.status NOT IN ('completed', 'failed', 'skipped', 'canceled')
-			), received AS (
-				UPDATE event_triggers t
-				SET status = 'received', response_payload = $5, received_at = $6, error = NULL, sent_by = $7
-				FROM eligible e
-				WHERE t.id = e.trigger_id AND t.status = 'waiting'
-				  AND t.project_id = $3
-				  AND ($8::text = '' OR t.environment_id = NULLIF($8::text, '')::uuid)
-				  AND `+liveProject("$3")+`
-				RETURNING t.id, e.step_run_id
-			), completed AS (
-				UPDATE pipeline_step_runs s
-				SET status = 'completed', output = $5, finished_at = $6
-				FROM received r
-				WHERE s.id = r.step_run_id
-				RETURNING s.id
-			)
-			SELECT id FROM received`,
-			triggerIDs, stepRunIDs, projectID, finished, dbscan.NilIfEmptyRawMessage(payload), receivedAt, sentBy, environmentID)
-		if err != nil {
-			return fmt.Errorf("receive waits and complete steps: %w", err)
-		}
-		defer rows.Close()
-		received = received[:0]
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("scan received wait: %w", err)
-			}
-			received = append(received, id)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	byTrigger := make(map[string]struct{}, len(received))
-	for _, id := range received {
-		byTrigger[id] = struct{}{}
-	}
-	out := make([]EventStepWait, 0, len(received))
-	for _, wait := range waits {
-		if _, ok := byTrigger[wait.TriggerID]; ok {
-			out = append(out, wait)
-		}
-	}
-	return out, nil
-}
-
 // lockRun locks the row of a run for the rest of the transaction and returns its state. Every
 // writer that changes a run and one of its event waits takes this lock before it writes the wait,
 // so they cannot deadlock each other and each reads what the one before it committed. It reports
@@ -1017,7 +756,7 @@ func (q *Queries) ResumeFromReceivedWait(ctx context.Context, triggerID, runID s
 		var payload []byte
 		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		err = txQ.db.QueryRow(ctx, `
-			SELECT t.response_payload FROM event_triggers t
+			SELECT t.response_payload FROM run_waits t
 			JOIN runs r ON r.id = t.job_run_id
 			WHERE t.id = $1 AND r.id = $2::uuid AND t.status = 'received' AND t.created_at >= r.started_at`,
 			triggerID, runID).Scan(&payload)
@@ -1061,54 +800,6 @@ func (q *Queries) requeueWaitingRun(ctx context.Context, runID string, payload j
 	return nil
 }
 
-// BatchReceiveEventTriggers atomically marks multiple triggers as received
-// within a single transaction. Returns the list of trigger IDs that were
-// successfully updated. If the underlying DBTX doesn't support transactions,
-// falls back to sequential updates.
-func (q *Queries) BatchReceiveEventTriggers(ctx context.Context, scope TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.BatchReceiveEventTriggers")
-	defer span.End()
-
-	if len(triggerIDs) == 0 {
-		return nil, nil
-	}
-
-	q, _, _, bindErr := q.forWrite(ctx, scope)
-	if bindErr != nil {
-		return nil, fmt.Errorf("receive event triggers: %w", bindErr)
-	}
-
-	do := func(txQ *Queries) ([]string, error) {
-		var resolved []string
-		for _, id := range triggerIDs {
-			if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, id, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
-				if errors.Is(err, ErrEventTriggerConflict) {
-					continue
-				}
-				return resolved, fmt.Errorf("update trigger %s: %w", id, err)
-			}
-			if sentBy != "" {
-				_ = txQ.SetEventTriggerSentBy(ctx, scope, id, sentBy) // non-fatal
-			}
-			resolved = append(resolved, id)
-		}
-		return resolved, nil
-	}
-
-	_, ok := q.db.(TxBeginner)
-	if !ok {
-		return do(q)
-	}
-
-	var resolved []string
-	err := q.withTx(ctx, func(txQ *Queries) error {
-		var txErr error
-		resolved, txErr = do(txQ)
-		return txErr
-	})
-	return resolved, err
-}
-
 func defaultIfEmpty(s, def string) string {
 	if s == "" {
 		return def
@@ -1122,7 +813,7 @@ func (q *Queries) CountActiveEventTriggersByProject(ctx context.Context, project
 
 	var count int
 	err := q.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM event_triggers WHERE project_id = $1 AND status = 'waiting'`,
+		`SELECT COUNT(*) FROM run_waits WHERE project_id = $1 AND status = 'waiting'`,
 		projectID,
 	).Scan(&count)
 	if err != nil {

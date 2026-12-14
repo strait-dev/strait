@@ -1,0 +1,43 @@
+# One event and the waits on its key
+
+## Promise
+
+An event ends every open wait on its key that may take it, also a wait that opens while the event is sent, and
+also after a kill at any point. Each wait ends once, by an event, its timeout or a cancel. A run takes an event
+for one of its waits only.
+
+## What each action stands for
+
+| Action | Code |
+|---|---|
+| `Send` | `store.SendKeyEvent`: the event and its `event_delivery` timer in one statement, with no lock |
+| `TakeKey`, `Insert`, `CommitOpen`, `AbortOpen` | `store.CreateEventTrigger`: the shared lock on the key, then one statement that inserts the wait and looks for a stored event, then the end of the caller's transaction. A wait that saw an event commits with an `event_match` timer. |
+| `ReadBlock` | `store.NextWaitsOfEvents`: the barrier (`store.passEventKeys`) before the first block, then the next waits past the cursor. A block is one wait here and up to 500 in the code. |
+| `CommitBlock` | `TimerDriver.matchEvents` and the commit of its batch: the runs are locked, the waits and events are read again, the waits end and the cursor moves |
+| `KillDelivery` | the leader dies before that commit, and the next one takes the same timer |
+| `FireMatch`, `TimeOut` | the `event_match` and `event_timeout` timers of a wait; a timeout takes a stored event first |
+| `Cancel` | the cancel of a wait or of its run, which locks the run first |
+
+The locks are in [wait-lock-order](../wait-lock-order/README.md) and [lockorder](../lockorder/README.md).
+
+## Run
+
+```sh
+# npm install -g everystate; `make specs` from apps/strait runs every spec
+cd apps/strait/specs/event-wait
+everystate EventWait.tla                                          # exit 0
+everystate -config EventWaitBroken.cfg EventWait.tla              # exit 12, NothingMissed
+everystate -config EventWaitBrokenRecheck.cfg EventWait.tla       # exit 12, OneWinner
+everystate -config EventWaitBrokenCursor.cfg EventWait.tla        # exit 12, NothingMissed
+```
+
+| Constant | Without the guard | Configuration |
+|---|---|---|
+| `Barrier` | a wait whose insert did not see the event commits after the delivery read the open waits, and nobody looks at it again | `EventWaitBroken.cfg` |
+| `Recheck` | a delivery ends a wait that a timeout or a cancel ended after it was read | `EventWaitBrokenRecheck.cfg` |
+| `OneCommit` | the leader dies after the cursor moved past a wait and before the wait ended | `EventWaitBrokenCursor.cfg` |
+
+## Bounds and limits
+
+One event, two waits of one run and one of another, one aborted open and one killed delivery. Filters,
+environments and the choice among several events are left to the integration tests of `internal/pipelines`.

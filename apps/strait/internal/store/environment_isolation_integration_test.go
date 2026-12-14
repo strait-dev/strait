@@ -58,7 +58,8 @@ var environmentUnread = map[string]string{
 	// Their own statements filter on the environment, and their own isolation
 	// tests drive them.
 	"connections":    "event reads filter on the environment",
-	"event_triggers": "event reads filter on the environment",
+	"run_waits":      "event reads filter on the environment",
+	"events":         "read only by the delivery, which holds each event to the environment it reaches",
 	"job_versions":   "read through the environment of the job",
 	"secrets":        "secret reads filter on the environment",
 	"api_keys":       "a bound key is refused a key of another environment",

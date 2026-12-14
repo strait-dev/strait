@@ -73,7 +73,7 @@ func TestIntegration_PipelineRunCancelRoutes(t *testing.T) {
 			assert.Equal(t, route.reason, canceled.Error)
 			var wait string
 			require.NoError(t, f.db.Pool.QueryRow(ctx,
-				`SELECT status FROM event_triggers WHERE pipeline_run_id = $1`, child).Scan(&wait))
+				`SELECT status FROM run_waits WHERE pipeline_run_id = $1`, child).Scan(&wait))
 			assert.Equal(t, domain.EventTriggerStatusCanceled, wait)
 			status, steps := f.status(t, parent)
 			assert.Equal(t, domain.WfStatusFailed, status)

@@ -2757,7 +2757,7 @@ func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
 	evtID := newID()
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO event_triggers (id, event_key, project_id, source_type, expires_at)
+		INSERT INTO run_waits (id, event_key, project_id, source_type, expires_at)
 		VALUES ($1, $2, $3, 'webhook', $4)`,
 		evtID, "evt-key-"+evtID, job.ProjectID, expiresAt,
 	)
@@ -8809,41 +8809,6 @@ func TestEventTriggerCreate_AllowsSameEventKeyAcrossProjects(t *testing.T) {
 	)
 }
 
-func TestEventTriggerCreate_RejectsDuplicateEventKeyWithinProject(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-event-trigger-dupe-key-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
-
-	now := time.Now().UTC()
-	eventKey := "evt-dupe-" + newID()
-	first := &domain.EventTrigger{
-		ID:             newID(),
-		EventKey:       eventKey,
-		ProjectID:      projectID,
-		SourceType:     "job_run",
-		JobRunID:       run.ID,
-		Status:         domain.EventTriggerStatusWaiting,
-		RequestPayload: json.RawMessage(`{"attempt":1}`),
-		TimeoutSecs:    120,
-		RequestedAt:    now,
-		ExpiresAt:      now.Add(2 * time.Minute),
-		TriggerType:    "event",
-	}
-	second := *first
-	second.ID = newID()
-	second.RequestPayload = json.RawMessage(`{"attempt":2}`)
-	require.NoError(t, q.CreateEventTrigger(ctx,
-		first))
-
-	err := q.CreateEventTrigger(ctx, &second)
-	require.ErrorIs(t, err, store.
-		ErrEventKeyConflict)
-	require.NotContains(t, err.Error(), eventKey)
-}
-
 func TestEventTriggerGetByStepRunID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -8975,28 +8940,6 @@ func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
 
 		got.
 			Status)
-}
-
-func TestSetEventTriggerSentBy(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-event-trigger-sent-by-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
-	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-sent-by-"+newID(), time.Now().UTC(), nil, nil)
-	require.NoError(t, q.SetEventTriggerSentBy(ctx, scopedProject(projectID), trigger.
-		ID, "api-key-123",
-	))
-
-	got, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	require.Equal(t, "api-key-123",
-
-		got.
-			SentBy,
-	)
 }
 
 func TestUpdateEventTriggerNotifyStatus(t *testing.T) {
@@ -9181,37 +9124,6 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 		1 || prod.
 		ReceivedCount !=
 		1)
-}
-
-func TestListEventTriggersByKeyPrefix_ProjectScoping(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-event-trigger-list-prefix-" + newID())
-	otherProjectID := testutil.ID("proj-event-trigger-list-prefix-other-" + newID())
-	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
-	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
-
-	prefix := "batch.prefix."
-	now := time.Now().UTC()
-	matchA := mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusWaiting, prefix+"one", now.Add(-3*time.Second), nil, nil)
-	mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusReceived, prefix+"received", now.Add(-2*time.Second), new(now.Add(-time.Second)), nil)
-	mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusWaiting, "other.prefix."+newID(), now.Add(-time.Second), nil, nil)
-	matchOtherProject := mustCreateJobRunEventTrigger(t, ctx, q, otherProjectID, runB.ID, domain.EventTriggerStatusWaiting, prefix+"two", now, nil, nil)
-
-	scoped, err := q.ListEventTriggersByKeyPrefixScoped(ctx, scopedProject(projectID), prefix)
-	require.NoError(t, err)
-	require.Len(t, scoped, 1)
-	require.Equal(t, matchA.ID, scoped[0].ID)
-
-	otherScoped, err := q.ListEventTriggersByKeyPrefixScoped(ctx, scopedProject(otherProjectID), prefix)
-	require.NoError(t, err)
-	require.Len(t, otherScoped, 1)
-	require.Equal(t, matchOtherProject.ID, otherScoped[0].ID)
-
-	_, err = q.ListEventTriggersByKeyPrefixScoped(ctx, store.ProjectScope{}, prefix)
-	require.ErrorIs(t, err, store.ErrMissingScope)
 }
 
 func TestListEventTriggersByProject_Cursor(t *testing.T) {
@@ -9484,137 +9396,6 @@ func TestDeleteEventTriggersFinishedBefore(t *testing.T) {
 
 			"waiting trigger should exist")
 	}
-}
-
-func TestBatchReceiveEventTriggers(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-event-trigger-batch-receive-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
-	now := time.Now().UTC()
-	triggerA := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-batch-a-"+newID(), now.Add(-2*time.Minute), nil, nil)
-	triggerB := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-batch-b-"+newID(), now.Add(-time.Minute), nil, nil)
-
-	payload := json.RawMessage(`{"batched":true}`)
-	receivedAt := time.Now().UTC().Truncate(time.Microsecond)
-	updatedIDs, err := q.BatchReceiveEventTriggers(ctx, scopedProject(projectID), []string{triggerA.ID, triggerB.ID}, payload, receivedAt, "batch-sender")
-	require.NoError(t, err)
-	require.Len(t, updatedIDs,
-
-		2)
-
-	gotA, err := q.GetEventTriggerByEventKey(ctx, triggerA.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, gotA)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		gotA.
-			Status)
-	require.Equal(t, "batch-sender",
-
-		gotA.SentBy,
-	)
-	require.True(t, jsonEqual(gotA.ResponsePayload,
-
-		payload,
-	))
-
-	gotB, err := q.GetEventTriggerByEventKey(ctx, triggerB.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, gotB)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		gotB.
-			Status)
-	require.False(t, gotB.ReceivedAt ==
-		nil ||
-		!gotB.ReceivedAt.
-			Equal(receivedAt))
-}
-
-func TestReceiveEventAndRequeueRun(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-event-trigger-requeue-run-" + newID())
-	runStatus := domain.RunStateWaiting
-	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: new(runStatus)})
-	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-requeue-"+newID(), time.Now().UTC().Add(-time.Minute), nil, nil)
-
-	var beforeGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT ready_generation
-		FROM runs
-		WHERE id = $1`,
-
-		run.ID).Scan(&beforeGeneration))
-
-	payload := json.RawMessage(`{"checkpoint":"resume"}`)
-	receivedAt := time.Now().UTC()
-	require.NoError(t, q.ReceiveEventAndRequeueRun(ctx, scopedProject(projectID), trigger.
-		ID, payload,
-		receivedAt,
-		run.
-			ID))
-
-	updatedRun, err := q.GetRun(ctx, run.ID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		RunStateQueued,
-		updatedRun.
-			Status,
-	)
-
-	var stateStatus domain.RunStateName
-	var afterGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT state, ready_generation
-		FROM runs
-		WHERE id = $1`,
-
-		run.ID).Scan(&stateStatus, &afterGeneration))
-	require.Equal(t, domain.
-		RunStateQueued,
-		stateStatus,
-	)
-	require.Equal(t, beforeGeneration+
-		1, afterGeneration,
-	)
-
-	checkpoint, err := q.GetLatestCheckpoint(ctx, run.ID)
-	require.NoError(t, err)
-	require.NotNil(t, checkpoint)
-	require.Equal(t, "event_trigger",
-
-		checkpoint.
-			Source)
-	require.True(t, jsonEqual(checkpoint.
-		State,
-		payload))
-
-	updatedTrigger, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, updatedTrigger)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		updatedTrigger.
-			Status,
-	)
-	require.True(t, jsonEqual(updatedTrigger.
-		ResponsePayload,
-
-		payload))
 }
 
 func TestCountActiveEventTriggersByProject(t *testing.T) {

@@ -52,14 +52,14 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, COALESCE(octet_length($16::jsonb::text), 0), NULLIF($17, ''),
 			COALESCE(
 				(SELECT jr.project_id FROM runs jr WHERE jr.id = $2),
-				(SELECT et.project_id FROM event_triggers et WHERE et.id = $13),
+				(SELECT et.project_id FROM run_waits et WHERE et.id = $13),
 				(SELECT j.project_id  FROM jobs j           WHERE j.id  = $3),
 				(SELECT ws.project_id FROM webhook_subscriptions ws WHERE ws.id = $14),
 				'00000000-0000-0000-0000-000000000000'::uuid
 			),
 			CASE WHEN $2::uuid IS NOT NULL THEN (SELECT jr.environment_id FROM runs jr WHERE jr.id = $2)
 			     ELSE COALESCE(
-			         (SELECT et.environment_id FROM event_triggers et WHERE et.id = $13),
+			         (SELECT et.environment_id FROM run_waits et WHERE et.id = $13),
 			         (SELECT j.environment_id  FROM jobs j           WHERE j.id  = $3),
 			         (SELECT ws.environment_id FROM webhook_subscriptions ws WHERE ws.id = $14))
 			END)

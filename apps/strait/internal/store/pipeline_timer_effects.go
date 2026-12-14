@@ -27,7 +27,7 @@ func (q *Queries) FinishSleeps(ctx context.Context, triggerIDs []string) ([]doma
 
 	return q.settleWaits(ctx, "finish sleeps", `
 		WITH fired AS (
-			UPDATE event_triggers SET status = 'received', received_at = now(), updated_at = now(),
+			UPDATE run_waits SET status = 'received', received_at = now(), updated_at = now(),
 				response_payload = jsonb_build_object(
 					'slept_for_secs', round(extract(epoch FROM now() - requested_at)::numeric, 1),
 					'completed_at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
@@ -50,7 +50,7 @@ func (q *Queries) TimeOutEventWaits(ctx context.Context, triggerIDs []string) ([
 
 	return q.settleWaits(ctx, "time out event waits", `
 		WITH fired AS (
-			UPDATE event_triggers t SET status = 'timed_out', error = 'event trigger timed out', updated_at = now()
+			UPDATE run_waits t SET status = 'timed_out', error = 'event trigger timed out', updated_at = now()
 			WHERE t.id = ANY($1) AND t.status = 'waiting'
 			RETURNING *
 		),

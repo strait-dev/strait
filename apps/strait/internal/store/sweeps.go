@@ -174,7 +174,7 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 		}
 		// The waits a run opened go with it.
 		if _, err := tq.db.Exec(ctx,
-			`DELETE FROM event_triggers WHERE job_run_id = ANY($1::uuid[]) AND project_id = $2`, ids, projectID); err != nil {
+			`DELETE FROM run_waits WHERE job_run_id = ANY($1::uuid[]) AND project_id = $2`, ids, projectID); err != nil {
 			return fmt.Errorf("delete waits of runs: %w", err)
 		}
 		// run-kinds: job, workflow, agent, external. sweepRunIDs chose the runs with the conditions above.
@@ -429,8 +429,9 @@ func (q *Queries) SweepDeadLetterEvents(ctx context.Context, system SystemScope,
 }
 
 // SweepRetainedEvents deletes up to limit inbound events older than their
-// project's event retention, each project's oldest first. A soft-deleted project
-// keeps its events until the purge.
+// project's event retention, each project's oldest first. An event with a key stays
+// while a run of the project that is older than it has not ended, because that run
+// may still wait for it. A soft-deleted project keeps its events until the purge.
 func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepRetainedEvents")
 	defer span.End()
@@ -442,6 +443,8 @@ func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, l
 	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
 		// held walks the index from one project to the next, so a pass costs one
 		// probe per project with events instead of a read of every kept event.
+		//
+		// run-kinds: job, workflow, agent, external, pipeline. Any run may wait for an event.
 		tag, err := tq.db.Exec(ctx, `
 			WITH RECURSIVE held(project_id) AS (
 				(SELECT project_id FROM events ORDER BY project_id LIMIT 1)
@@ -460,6 +463,10 @@ func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, l
 					SELECT e.id FROM events e
 					WHERE e.project_id = h.project_id
 					  AND e.received_at < now() - make_interval(days => COALESCE(s.retention_events_days, $1))
+					  AND (e.event_key IS NULL OR NOT EXISTS (
+						SELECT 1 FROM runs r
+						WHERE r.project_id = h.project_id AND r.created_at <= e.received_at
+						  AND (r.index_state IN `+runUnfinishedIndexStates+` OR r.index_state IN `+pipelineRunOpenIndexStates+`)))
 					ORDER BY e.received_at
 					LIMIT $2) due
 				WHERE h.project_id IS NOT NULL AND `+liveProject("h.project_id")+`

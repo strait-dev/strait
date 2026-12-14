@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/domain"
 	"strait/internal/testutil"
 )
 
@@ -30,9 +29,6 @@ func TestIntegration_EnqueueThrottledAnswers(t *testing.T) {
 	require.NoError(t, err)
 	_, err = h.db.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'failed', failure_reason = 'job_error', finished_at = now() WHERE id = $1`, ended.ID)
 	require.NoError(t, err)
-
-	waiting := h.newShape(t, projectID, job, "a job step follows the wait", "throttled", true)
-	h.park(t, waiting, "b", 3)
 
 	// Another server spent the bucket, and this one holds no lease of it.
 	server := h.withoutLeases(t)
@@ -73,7 +69,6 @@ func TestIntegration_EnqueueThrottledAnswers(t *testing.T) {
 		{"a bulk trigger with a key", "/v1/jobs/" + job.ID + "/trigger/bulk", `{"items":[{"payload":{},"idempotency_key":"k"},{"payload":{}}]}`},
 		{"a pipeline trigger", "/v1/pipelines/" + pipeline.ID + "/trigger", `{"project_id":"` + projectID + `"}`},
 		{"a retry of a pipeline run", "/v1/pipeline-runs/" + ended.ID + "/retry", `{}`},
-		{"an event send to a prefix that resumes nothing", "/v1/events/prefix/throttled-b-/send", `{"payload":{}}`},
 	} {
 		t.Run("REST-090 "+tt.name+" over the enqueue rate answers like a job trigger", func(t *testing.T) {
 			assert.Equal(t, want, send(t, tt.path, tt.body))
@@ -83,8 +78,5 @@ func TestIntegration_EnqueueThrottledAnswers(t *testing.T) {
 	t.Run("REST-090 a refused start leaves nothing behind", func(t *testing.T) {
 		assert.Equal(t, runs, h.runs(t, projectID))
 		assert.Equal(t, pipelineRuns, h.count(t, `SELECT count(*)::int FROM pipeline_runs WHERE project_id = $1`, projectID))
-		assert.Equal(t, 3, h.waiting(t, waiting, "b"))
-		assert.Equal(t, 3, h.count(t, `SELECT count(*)::int FROM event_triggers WHERE project_id = $1 AND status = $2`,
-			projectID, domain.EventTriggerStatusWaiting))
 	})
 }

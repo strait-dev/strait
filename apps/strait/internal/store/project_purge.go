@@ -273,7 +273,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("log_drains"),
 	// With its drains gone the relay appends nothing more.
 	purgeOwned("log_drain_feed"),
-	purgeOwned("event_triggers"),
+	purgeOwned("run_waits"),
 	purgeRows("event_subscriptions", purgeOfSources),
 	purgeOwned("events"),
 	purgeOwned("event_sources"),

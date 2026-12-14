@@ -182,28 +182,40 @@ func (s *StepCallback) applyFinished(
 			continue
 		}
 		s.recordFinished(ctx, f)
+		if err := s.emitEvent(ctx, wc, f); err != nil {
+			return false, false, err
+		}
 		if f.step.Status != domain.StepFailed {
 			continue
 		}
-		step, ok := wc.stepByRef[f.step.StepRef]
-		if !ok {
-			return false, false, fmt.Errorf("step definition not found for %s", f.step.StepRef)
+		policy, err := s.applyFailurePolicy(ctx, wc, f)
+		if err != nil {
+			return false, false, err
 		}
-		switch step.OnFailure {
-		case domain.Continue:
-		case domain.SkipDependents:
-			if err := s.skipDependentSteps(ctx, wc.run.ID, wc, f.step.StepRef); err != nil {
-				return false, false, fmt.Errorf("process failed step %s: skip dependents: %w", f.step.StepRef, err)
-			}
-			open = false
-		default:
-			if err := s.failPipelineAndCancel(ctx, wc.run, &f.step); err != nil {
-				return false, false, fmt.Errorf("process failed step %s: %w", f.step.StepRef, err)
-			}
-			failed = true
-		}
+		open = open && policy != domain.SkipDependents
+		failed = failed || (policy != domain.SkipDependents && policy != domain.Continue)
 	}
 	return open, failed, nil
+}
+
+// applyFailurePolicy does to the run what the failed step f asks for, and returns the policy.
+func (s *StepCallback) applyFailurePolicy(ctx context.Context, wc *wfCtx, f *finishedStep) (domain.FailurePolicy, error) {
+	step, ok := wc.stepByRef[f.step.StepRef]
+	if !ok {
+		return "", fmt.Errorf("step definition not found for %s", f.step.StepRef)
+	}
+	switch step.OnFailure {
+	case domain.Continue:
+	case domain.SkipDependents:
+		if err := s.skipDependentSteps(ctx, wc.run.ID, wc, f.step.StepRef); err != nil {
+			return "", fmt.Errorf("process failed step %s: skip dependents: %w", f.step.StepRef, err)
+		}
+	default:
+		if err := s.failPipelineAndCancel(ctx, wc.run, &f.step); err != nil {
+			return "", fmt.Errorf("process failed step %s: %w", f.step.StepRef, err)
+		}
+	}
+	return step.OnFailure, nil
 }
 
 func (f *finishedStep) resolution() storepkg.StepResolution {

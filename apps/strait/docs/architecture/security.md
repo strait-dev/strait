@@ -42,8 +42,8 @@ of the jobs the pipeline can run (`PipelineEngine.waitEnvironment`,
 `Queries.ListPipelineEnvironmentIDs`). The emitter is read the same way from its pipeline. A
 pipeline whose jobs span environments, that runs no job, or whose job is in no environment sits
 in none: a wait recorded in none is woken only by a step in none, and a step in none wakes no
-wait in an environment. A failed lookup of the emitter wakes nothing
-(`StepCallback.emitReachesWait`).
+wait in an environment. The event is stored with the environment of its
+emitter (`StepCallback.emitEvent`), and its delivery compares the two.
 
 `/v1/deployments` is not limited by environment: an environment key creates, lists,
 finalizes, promotes, and rolls back the versions of any environment of its project. Nothing

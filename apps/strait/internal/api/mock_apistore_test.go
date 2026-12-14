@@ -52,9 +52,6 @@ var _ APIStore = &APIStoreMock{}
 //			AssignMemberRoleFunc: func(ctx context.Context, m *domain.ProjectMemberRole) error {
 //				panic("mock out the AssignMemberRole method")
 //			},
-//			BatchReceiveEventTriggersFunc: func(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error) {
-//				panic("mock out the BatchReceiveEventTriggers method")
-//			},
 //			BatchUpdateJobsEnabledFunc: func(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error) {
 //				panic("mock out the BatchUpdateJobsEnabled method")
 //			},
@@ -352,11 +349,23 @@ var _ APIStore = &APIStoreMock{}
 //			GetEventSubscriptionFunc: func(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error) {
 //				panic("mock out the GetEventSubscription method")
 //			},
+//			ListWaitsOfKeyScopedFunc: func(ctx context.Context, scope store.TenantScope, eventKey string, triggerID string, limit int) ([]domain.EventTrigger, error) {
+//				panic("mock out the ListWaitsOfKeyScoped method")
+//			},
+//			LockRunOfEventWaitFunc: func(ctx context.Context, triggerID string) error {
+//				panic("mock out the LockRunOfEventWait method")
+//			},
+//			SendKeyEventFunc: func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
+//				panic("mock out the SendKeyEvent method")
+//			},
+//			SendPrefixEventsFunc: func(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error) {
+//				panic("mock out the SendPrefixEvents method")
+//			},
+//			AddressEventFunc: func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
+//				panic("mock out the AddressEvent method")
+//			},
 //			GetEventTriggerByEventKeyFunc: func(ctx context.Context, eventKey string) (*domain.EventTrigger, error) {
 //				panic("mock out the GetEventTriggerByEventKey method")
-//			},
-//			GetEventTriggerByEventKeyForProjectFunc: func(ctx context.Context, eventKey string, projectID string) (*domain.EventTrigger, error) {
-//				panic("mock out the GetEventTriggerByEventKeyForProject method")
 //			},
 //			GetEventTriggerStatsFunc: func(ctx context.Context, projectID string, environmentID string) (*store.EventTriggerStats, error) {
 //				panic("mock out the GetEventTriggerStats method")
@@ -709,12 +718,6 @@ var _ APIStore = &APIStoreMock{}
 //			QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
 //				panic("mock out the QueueStats method")
 //			},
-//			ReceiveEventAndCompleteStepFunc: func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
-//				panic("mock out the ReceiveEventAndCompleteStep method")
-//			},
-//			ReceiveEventAndRequeueRunFunc: func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error {
-//				panic("mock out the ReceiveEventAndRequeueRun method")
-//			},
 //			RemoveMemberRoleFunc: func(ctx context.Context, projectID string, userID string) error {
 //				panic("mock out the RemoveMemberRole method")
 //			},
@@ -772,9 +775,6 @@ var _ APIStore = &APIStoreMock{}
 //			SetAuditExportRowCapFunc: func(ctx context.Context, projectID string, rowCap int64) error {
 //				panic("mock out the SetAuditExportRowCap method")
 //			},
-//			SetEventTriggerSentByFunc: func(ctx context.Context, scope store.TenantScope, id string, sentBy string) error {
-//				panic("mock out the SetEventTriggerSentBy method")
-//			},
 //			SetProjectSuspendedFunc: func(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error) {
 //				panic("mock out the SetProjectSuspended method")
 //			},
@@ -822,9 +822,6 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			UpdateEventSourceFunc: func(ctx context.Context, sourceID string, projectID string, patch map[string]any) error {
 //				panic("mock out the UpdateEventSource method")
-//			},
-//			UpdateEventTriggerStatusFunc: func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
-//				panic("mock out the UpdateEventTriggerStatus method")
 //			},
 //			UpdateEventTriggerStatusFromScopedFunc: func(ctx context.Context, scope store.TenantScope, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
 //				panic("mock out the UpdateEventTriggerStatusFromScoped method")
@@ -943,9 +940,6 @@ type APIStoreMock struct {
 
 	// AssignMemberRoleFunc mocks the AssignMemberRole method.
 	AssignMemberRoleFunc func(ctx context.Context, m *domain.ProjectMemberRole) error
-
-	// BatchReceiveEventTriggersFunc mocks the BatchReceiveEventTriggers method.
-	BatchReceiveEventTriggersFunc func(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
 
 	// BatchUpdateJobsEnabledFunc mocks the BatchUpdateJobsEnabled method.
 	BatchUpdateJobsEnabledFunc func(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error)
@@ -1255,11 +1249,23 @@ type APIStoreMock struct {
 	// GetEventSubscriptionFunc mocks the GetEventSubscription method.
 	GetEventSubscriptionFunc func(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error)
 
+	// ListWaitsOfKeyScopedFunc mocks the ListWaitsOfKeyScoped method.
+	ListWaitsOfKeyScopedFunc func(ctx context.Context, scope store.TenantScope, eventKey string, triggerID string, limit int) ([]domain.EventTrigger, error)
+
+	// LockRunOfEventWaitFunc mocks the LockRunOfEventWait method.
+	LockRunOfEventWaitFunc func(ctx context.Context, triggerID string) error
+
+	// SendKeyEventFunc mocks the SendKeyEvent method.
+	SendKeyEventFunc func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error
+
+	// SendPrefixEventsFunc mocks the SendPrefixEvents method.
+	SendPrefixEventsFunc func(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error)
+
+	// AddressEventFunc mocks the AddressEvent method.
+	AddressEventFunc func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error
+
 	// GetEventTriggerByEventKeyFunc mocks the GetEventTriggerByEventKey method.
 	GetEventTriggerByEventKeyFunc func(ctx context.Context, eventKey string) (*domain.EventTrigger, error)
-
-	// GetEventTriggerByEventKeyForProjectFunc mocks the GetEventTriggerByEventKeyForProject method.
-	GetEventTriggerByEventKeyForProjectFunc func(ctx context.Context, eventKey string, projectID string) (*domain.EventTrigger, error)
 
 	// GetEventTriggerStatsFunc mocks the GetEventTriggerStats method.
 	GetEventTriggerStatsFunc func(ctx context.Context, projectID string, environmentID string) (*store.EventTriggerStats, error)
@@ -1612,12 +1618,6 @@ type APIStoreMock struct {
 	// QueueStatsFunc mocks the QueueStats method.
 	QueueStatsFunc func(ctx context.Context) (*store.QueueStats, error)
 
-	// ReceiveEventAndCompleteStepFunc mocks the ReceiveEventAndCompleteStep method.
-	ReceiveEventAndCompleteStepFunc func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
-
-	// ReceiveEventAndRequeueRunFunc mocks the ReceiveEventAndRequeueRun method.
-	ReceiveEventAndRequeueRunFunc func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
-
 	// RemoveMemberRoleFunc mocks the RemoveMemberRole method.
 	RemoveMemberRoleFunc func(ctx context.Context, projectID string, userID string) error
 
@@ -1675,9 +1675,6 @@ type APIStoreMock struct {
 	// SetAuditExportRowCapFunc mocks the SetAuditExportRowCap method.
 	SetAuditExportRowCapFunc func(ctx context.Context, projectID string, rowCap int64) error
 
-	// SetEventTriggerSentByFunc mocks the SetEventTriggerSentBy method.
-	SetEventTriggerSentByFunc func(ctx context.Context, scope store.TenantScope, id string, sentBy string) error
-
 	// SetProjectSuspendedFunc mocks the SetProjectSuspended method.
 	SetProjectSuspendedFunc func(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error)
 
@@ -1725,9 +1722,6 @@ type APIStoreMock struct {
 
 	// UpdateEventSourceFunc mocks the UpdateEventSource method.
 	UpdateEventSourceFunc func(ctx context.Context, sourceID string, projectID string, patch map[string]any) error
-
-	// UpdateEventTriggerStatusFunc mocks the UpdateEventTriggerStatus method.
-	UpdateEventTriggerStatusFunc func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 
 	// UpdateEventTriggerStatusFromFunc mocks the UpdateEventTriggerStatusFrom method.
 	UpdateEventTriggerStatusFromScopedFunc func(ctx context.Context, scope store.TenantScope, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
@@ -1927,21 +1921,6 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// M is the m argument value.
 			M *domain.ProjectMemberRole
-		}
-		// BatchReceiveEventTriggers holds details about calls to the BatchReceiveEventTriggers method.
-		BatchReceiveEventTriggers []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// TriggerIDs is the triggerIDs argument value.
-			TriggerIDs []string
-			// Payload is the payload argument value.
-			Payload json.RawMessage
-			// ReceivedAt is the receivedAt argument value.
-			ReceivedAt time.Time
-			// SentBy is the sentBy argument value.
-			SentBy string
 		}
 		// BatchUpdateJobsEnabled holds details about calls to the BatchUpdateJobsEnabled method.
 		BatchUpdateJobsEnabled []struct {
@@ -2790,21 +2769,61 @@ type APIStoreMock struct {
 			// SubID is the subID argument value.
 			SubID string
 		}
+		// ListWaitsOfKeyScoped holds details about calls to the ListWaitsOfKeyScoped method.
+		ListWaitsOfKeyScoped []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
+			// EventKey is the eventKey argument value.
+			EventKey string
+			// TriggerID is the triggerID argument value.
+			TriggerID string
+			// Limit is the limit argument value.
+			Limit int
+		}
+		// LockRunOfEventWait holds details about calls to the LockRunOfEventWait method.
+		LockRunOfEventWait []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// TriggerID is the triggerID argument value.
+			TriggerID string
+		}
+		// SendKeyEvent holds details about calls to the SendKeyEvent method.
+		SendKeyEvent []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Event is the event argument value.
+			Event *domain.KeyEvent
+		}
+		// SendPrefixEvents holds details about calls to the SendPrefixEvents method.
+		SendPrefixEvents []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Prefix is the prefix argument value.
+			Prefix string
+			// Event is the event argument value.
+			Event *domain.KeyEvent
+		}
+		// AddressEvent holds details about calls to the AddressEvent method.
+		AddressEvent []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Event is the event argument value.
+			Event *domain.KeyEvent
+		}
 		// GetEventTriggerByEventKey holds details about calls to the GetEventTriggerByEventKey method.
 		GetEventTriggerByEventKey []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// EventKey is the eventKey argument value.
 			EventKey string
-		}
-		// GetEventTriggerByEventKeyForProject holds details about calls to the GetEventTriggerByEventKeyForProject method.
-		GetEventTriggerByEventKeyForProject []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// EventKey is the eventKey argument value.
-			EventKey string
-			// ProjectID is the projectID argument value.
-			ProjectID string
 		}
 		// GetEventTriggerStats holds details about calls to the GetEventTriggerStats method.
 		GetEventTriggerStats []struct {
@@ -3995,36 +4014,6 @@ type APIStoreMock struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 		}
-		// ReceiveEventAndCompleteStep holds details about calls to the ReceiveEventAndCompleteStep method.
-		ReceiveEventAndCompleteStep []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// TriggerID is the triggerID argument value.
-			TriggerID string
-			// Payload is the payload argument value.
-			Payload json.RawMessage
-			// ReceivedAt is the receivedAt argument value.
-			ReceivedAt time.Time
-			// StepRunID is the stepRunID argument value.
-			StepRunID string
-		}
-		// ReceiveEventAndRequeueRun holds details about calls to the ReceiveEventAndRequeueRun method.
-		ReceiveEventAndRequeueRun []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// TriggerID is the triggerID argument value.
-			TriggerID string
-			// Payload is the payload argument value.
-			Payload json.RawMessage
-			// ReceivedAt is the receivedAt argument value.
-			ReceivedAt time.Time
-			// JobRunID is the jobRunID argument value.
-			JobRunID string
-		}
 		// RemoveMemberRole holds details about calls to the RemoveMemberRole method.
 		RemoveMemberRole []struct {
 			// Ctx is the ctx argument value.
@@ -4200,17 +4189,6 @@ type APIStoreMock struct {
 			// RowCap is the rowCap argument value.
 			RowCap int64
 		}
-		// SetEventTriggerSentBy holds details about calls to the SetEventTriggerSentBy method.
-		SetEventTriggerSentBy []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// ID is the id argument value.
-			ID string
-			// SentBy is the sentBy argument value.
-			SentBy string
-		}
 		// SetProjectSuspended holds details about calls to the SetProjectSuspended method.
 		SetProjectSuspended []struct {
 			// Ctx is the ctx argument value.
@@ -4362,21 +4340,6 @@ type APIStoreMock struct {
 			ProjectID string
 			// Patch is the patch argument value.
 			Patch map[string]any
-		}
-		// UpdateEventTriggerStatus holds details about calls to the UpdateEventTriggerStatus method.
-		UpdateEventTriggerStatus []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// ID is the id argument value.
-			ID string
-			// Status is the status argument value.
-			Status string
-			// ResponsePayload is the responsePayload argument value.
-			ResponsePayload json.RawMessage
-			// ReceivedAt is the receivedAt argument value.
-			ReceivedAt *time.Time
-			// ErrMsg is the errMsg argument value.
-			ErrMsg string
 		}
 		// UpdateEventTriggerStatusFromScoped holds details about calls to the UpdateEventTriggerStatusFromScoped method.
 		UpdateEventTriggerStatusFromScoped []struct {
@@ -4736,7 +4699,6 @@ type APIStoreMock struct {
 	lockAwaitRunChild                               sync.RWMutex
 	lockAreJobDependenciesSatisfied                 sync.RWMutex
 	lockAssignMemberRole                            sync.RWMutex
-	lockBatchReceiveEventTriggers                   sync.RWMutex
 	lockBatchUpdateJobsEnabled                      sync.RWMutex
 	lockBulkCancelRunsScoped                        sync.RWMutex
 	lockBulkReplayDeadLetterRuns                    sync.RWMutex
@@ -4836,8 +4798,12 @@ type APIStoreMock struct {
 	lockGetEventSource                              sync.RWMutex
 	lockGetEventSourceByName                        sync.RWMutex
 	lockGetEventSubscription                        sync.RWMutex
+	lockListWaitsOfKeyScoped                        sync.RWMutex
+	lockLockRunOfEventWait                          sync.RWMutex
+	lockSendKeyEvent                                sync.RWMutex
+	lockSendPrefixEvents                            sync.RWMutex
+	lockAddressEvent                                sync.RWMutex
 	lockGetEventTriggerByEventKey                   sync.RWMutex
-	lockGetEventTriggerByEventKeyForProject         sync.RWMutex
 	lockGetEventTriggerStats                        sync.RWMutex
 	lockGetJob                                      sync.RWMutex
 	lockGetJobBySlug                                sync.RWMutex
@@ -4955,8 +4921,6 @@ type APIStoreMock struct {
 	lockProvisionProject                            sync.RWMutex
 	lockPurgeDLQRun                                 sync.RWMutex
 	lockQueueStats                                  sync.RWMutex
-	lockReceiveEventAndCompleteStep                 sync.RWMutex
-	lockReceiveEventAndRequeueRun                   sync.RWMutex
 	lockRemoveMemberRole                            sync.RWMutex
 	lockRemoveOrgMember                             sync.RWMutex
 	lockReplayDeadLetterRun                         sync.RWMutex
@@ -4976,7 +4940,6 @@ type APIStoreMock struct {
 	lockRotateWebhookSecret                         sync.RWMutex
 	lockSeedProjectSystemRoles                      sync.RWMutex
 	lockSetAuditExportRowCap                        sync.RWMutex
-	lockSetEventTriggerSentBy                       sync.RWMutex
 	lockSetProjectSuspended                         sync.RWMutex
 	lockStreamAuditEvents                           sync.RWMutex
 	lockStreamJobs                                  sync.RWMutex
@@ -4993,7 +4956,6 @@ type APIStoreMock struct {
 	lockUpdateCanaryDeploymentTraffic               sync.RWMutex
 	lockUpdateEnvironment                           sync.RWMutex
 	lockUpdateEventSource                           sync.RWMutex
-	lockUpdateEventTriggerStatus                    sync.RWMutex
 	lockUpdateEventTriggerStatusFromScoped          sync.RWMutex
 	lockUpdateHeartbeat                             sync.RWMutex
 	lockUpdateJob                                   sync.RWMutex
@@ -5419,62 +5381,6 @@ func (mock *APIStoreMock) AssignMemberRoleCalls() []struct {
 	mock.lockAssignMemberRole.RLock()
 	calls = mock.calls.AssignMemberRole
 	mock.lockAssignMemberRole.RUnlock()
-	return calls
-}
-
-// BatchReceiveEventTriggers calls BatchReceiveEventTriggersFunc.
-func (mock *APIStoreMock) BatchReceiveEventTriggers(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error) {
-	callInfo := struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerIDs []string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		SentBy     string
-	}{
-		Ctx:        ctx,
-		Scope:      scope,
-		TriggerIDs: triggerIDs,
-		Payload:    payload,
-		ReceivedAt: receivedAt,
-		SentBy:     sentBy,
-	}
-	mock.lockBatchReceiveEventTriggers.Lock()
-	mock.calls.BatchReceiveEventTriggers = append(mock.calls.BatchReceiveEventTriggers, callInfo)
-	mock.lockBatchReceiveEventTriggers.Unlock()
-	if mock.BatchReceiveEventTriggersFunc == nil {
-		var (
-			stringsOut []string
-			errOut     error
-		)
-		return stringsOut, errOut
-	}
-	return mock.BatchReceiveEventTriggersFunc(ctx, scope, triggerIDs, payload, receivedAt, sentBy)
-}
-
-// BatchReceiveEventTriggersCalls gets all the calls that were made to BatchReceiveEventTriggers.
-// Check the length with:
-//
-//	len(mockedAPIStore.BatchReceiveEventTriggersCalls())
-func (mock *APIStoreMock) BatchReceiveEventTriggersCalls() []struct {
-	Ctx        context.Context
-	Scope      store.TenantScope
-	TriggerIDs []string
-	Payload    json.RawMessage
-	ReceivedAt time.Time
-	SentBy     string
-} {
-	var calls []struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerIDs []string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		SentBy     string
-	}
-	mock.lockBatchReceiveEventTriggers.RLock()
-	calls = mock.calls.BatchReceiveEventTriggers
-	mock.lockBatchReceiveEventTriggers.RUnlock()
 	return calls
 }
 
@@ -9697,6 +9603,127 @@ func (mock *APIStoreMock) GetEventSubscriptionCalls() []struct {
 	return calls
 }
 
+// ListWaitsOfKeyScoped calls ListWaitsOfKeyScopedFunc.
+func (mock *APIStoreMock) ListWaitsOfKeyScoped(ctx context.Context, scope store.TenantScope, eventKey string, triggerID string, limit int) ([]domain.EventTrigger, error) {
+	callInfo := struct {
+		Ctx       context.Context
+		Scope     store.TenantScope
+		EventKey  string
+		TriggerID string
+		Limit     int
+	}{
+		Ctx:       ctx,
+		Scope:     scope,
+		EventKey:  eventKey,
+		TriggerID: triggerID,
+		Limit:     limit,
+	}
+	mock.lockListWaitsOfKeyScoped.Lock()
+	mock.calls.ListWaitsOfKeyScoped = append(mock.calls.ListWaitsOfKeyScoped, callInfo)
+	mock.lockListWaitsOfKeyScoped.Unlock()
+	if mock.ListWaitsOfKeyScopedFunc == nil {
+		var (
+			eventTriggersOut []domain.EventTrigger
+			errOut           error
+		)
+		return eventTriggersOut, errOut
+	}
+	return mock.ListWaitsOfKeyScopedFunc(ctx, scope, eventKey, triggerID, limit)
+}
+
+// LockRunOfEventWait calls LockRunOfEventWaitFunc.
+func (mock *APIStoreMock) LockRunOfEventWait(ctx context.Context, triggerID string) error {
+	callInfo := struct {
+		Ctx       context.Context
+		TriggerID string
+	}{
+		Ctx:       ctx,
+		TriggerID: triggerID,
+	}
+	mock.lockLockRunOfEventWait.Lock()
+	mock.calls.LockRunOfEventWait = append(mock.calls.LockRunOfEventWait, callInfo)
+	mock.lockLockRunOfEventWait.Unlock()
+	if mock.LockRunOfEventWaitFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.LockRunOfEventWaitFunc(ctx, triggerID)
+}
+
+// SendKeyEvent calls SendKeyEventFunc.
+func (mock *APIStoreMock) SendKeyEvent(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Event *domain.KeyEvent
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		Event: event,
+	}
+	mock.lockSendKeyEvent.Lock()
+	mock.calls.SendKeyEvent = append(mock.calls.SendKeyEvent, callInfo)
+	mock.lockSendKeyEvent.Unlock()
+	if mock.SendKeyEventFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.SendKeyEventFunc(ctx, scope, event)
+}
+
+// SendPrefixEvents calls SendPrefixEventsFunc.
+func (mock *APIStoreMock) SendPrefixEvents(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error) {
+	callInfo := struct {
+		Ctx    context.Context
+		Scope  store.ProjectScope
+		Prefix string
+		Event  *domain.KeyEvent
+	}{
+		Ctx:    ctx,
+		Scope:  scope,
+		Prefix: prefix,
+		Event:  event,
+	}
+	mock.lockSendPrefixEvents.Lock()
+	mock.calls.SendPrefixEvents = append(mock.calls.SendPrefixEvents, callInfo)
+	mock.lockSendPrefixEvents.Unlock()
+	if mock.SendPrefixEventsFunc == nil {
+		var (
+			nOut   int64
+			errOut error
+		)
+		return nOut, errOut
+	}
+	return mock.SendPrefixEventsFunc(ctx, scope, prefix, event)
+}
+
+// AddressEvent calls AddressEventFunc.
+func (mock *APIStoreMock) AddressEvent(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Event *domain.KeyEvent
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		Event: event,
+	}
+	mock.lockAddressEvent.Lock()
+	mock.calls.AddressEvent = append(mock.calls.AddressEvent, callInfo)
+	mock.lockAddressEvent.Unlock()
+	if mock.AddressEventFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.AddressEventFunc(ctx, scope, event)
+}
+
 // GetEventTriggerByEventKey calls GetEventTriggerByEventKeyFunc.
 func (mock *APIStoreMock) GetEventTriggerByEventKey(ctx context.Context, eventKey string) (*domain.EventTrigger, error) {
 	callInfo := struct {
@@ -9719,6 +9746,110 @@ func (mock *APIStoreMock) GetEventTriggerByEventKey(ctx context.Context, eventKe
 	return mock.GetEventTriggerByEventKeyFunc(ctx, eventKey)
 }
 
+// ListWaitsOfKeyScopedCalls gets all the calls that were made to ListWaitsOfKeyScoped.
+// Check the length with:
+//
+//	len(mockedAPIStore.ListWaitsOfKeyScopedCalls())
+func (mock *APIStoreMock) ListWaitsOfKeyScopedCalls() []struct {
+	Ctx       context.Context
+	Scope     store.TenantScope
+	EventKey  string
+	TriggerID string
+	Limit     int
+} {
+	var calls []struct {
+		Ctx       context.Context
+		Scope     store.TenantScope
+		EventKey  string
+		TriggerID string
+		Limit     int
+	}
+	mock.lockListWaitsOfKeyScoped.RLock()
+	calls = mock.calls.ListWaitsOfKeyScoped
+	mock.lockListWaitsOfKeyScoped.RUnlock()
+	return calls
+}
+
+// LockRunOfEventWaitCalls gets all the calls that were made to LockRunOfEventWait.
+// Check the length with:
+//
+//	len(mockedAPIStore.LockRunOfEventWaitCalls())
+func (mock *APIStoreMock) LockRunOfEventWaitCalls() []struct {
+	Ctx       context.Context
+	TriggerID string
+} {
+	var calls []struct {
+		Ctx       context.Context
+		TriggerID string
+	}
+	mock.lockLockRunOfEventWait.RLock()
+	calls = mock.calls.LockRunOfEventWait
+	mock.lockLockRunOfEventWait.RUnlock()
+	return calls
+}
+
+// SendKeyEventCalls gets all the calls that were made to SendKeyEvent.
+// Check the length with:
+//
+//	len(mockedAPIStore.SendKeyEventCalls())
+func (mock *APIStoreMock) SendKeyEventCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+	Event *domain.KeyEvent
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Event *domain.KeyEvent
+	}
+	mock.lockSendKeyEvent.RLock()
+	calls = mock.calls.SendKeyEvent
+	mock.lockSendKeyEvent.RUnlock()
+	return calls
+}
+
+// SendPrefixEventsCalls gets all the calls that were made to SendPrefixEvents.
+// Check the length with:
+//
+//	len(mockedAPIStore.SendPrefixEventsCalls())
+func (mock *APIStoreMock) SendPrefixEventsCalls() []struct {
+	Ctx    context.Context
+	Scope  store.ProjectScope
+	Prefix string
+	Event  *domain.KeyEvent
+} {
+	var calls []struct {
+		Ctx    context.Context
+		Scope  store.ProjectScope
+		Prefix string
+		Event  *domain.KeyEvent
+	}
+	mock.lockSendPrefixEvents.RLock()
+	calls = mock.calls.SendPrefixEvents
+	mock.lockSendPrefixEvents.RUnlock()
+	return calls
+}
+
+// AddressEventCalls gets all the calls that were made to AddressEvent.
+// Check the length with:
+//
+//	len(mockedAPIStore.AddressEventCalls())
+func (mock *APIStoreMock) AddressEventCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+	Event *domain.KeyEvent
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Event *domain.KeyEvent
+	}
+	mock.lockAddressEvent.RLock()
+	calls = mock.calls.AddressEvent
+	mock.lockAddressEvent.RUnlock()
+	return calls
+}
+
 // GetEventTriggerByEventKeyCalls gets all the calls that were made to GetEventTriggerByEventKey.
 // Check the length with:
 //
@@ -9734,50 +9865,6 @@ func (mock *APIStoreMock) GetEventTriggerByEventKeyCalls() []struct {
 	mock.lockGetEventTriggerByEventKey.RLock()
 	calls = mock.calls.GetEventTriggerByEventKey
 	mock.lockGetEventTriggerByEventKey.RUnlock()
-	return calls
-}
-
-// GetEventTriggerByEventKeyForProject calls GetEventTriggerByEventKeyForProjectFunc.
-func (mock *APIStoreMock) GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey string, projectID string) (*domain.EventTrigger, error) {
-	callInfo := struct {
-		Ctx       context.Context
-		EventKey  string
-		ProjectID string
-	}{
-		Ctx:       ctx,
-		EventKey:  eventKey,
-		ProjectID: projectID,
-	}
-	mock.lockGetEventTriggerByEventKeyForProject.Lock()
-	mock.calls.GetEventTriggerByEventKeyForProject = append(mock.calls.GetEventTriggerByEventKeyForProject, callInfo)
-	mock.lockGetEventTriggerByEventKeyForProject.Unlock()
-	if mock.GetEventTriggerByEventKeyForProjectFunc == nil {
-		var (
-			eventTriggerOut *domain.EventTrigger
-			errOut          error
-		)
-		return eventTriggerOut, errOut
-	}
-	return mock.GetEventTriggerByEventKeyForProjectFunc(ctx, eventKey, projectID)
-}
-
-// GetEventTriggerByEventKeyForProjectCalls gets all the calls that were made to GetEventTriggerByEventKeyForProject.
-// Check the length with:
-//
-//	len(mockedAPIStore.GetEventTriggerByEventKeyForProjectCalls())
-func (mock *APIStoreMock) GetEventTriggerByEventKeyForProjectCalls() []struct {
-	Ctx       context.Context
-	EventKey  string
-	ProjectID string
-} {
-	var calls []struct {
-		Ctx       context.Context
-		EventKey  string
-		ProjectID string
-	}
-	mock.lockGetEventTriggerByEventKeyForProject.RLock()
-	calls = mock.calls.GetEventTriggerByEventKeyForProject
-	mock.lockGetEventTriggerByEventKeyForProject.RUnlock()
 	return calls
 }
 
@@ -15197,116 +15284,6 @@ func (mock *APIStoreMock) QueueStatsCalls() []struct {
 	return calls
 }
 
-// ReceiveEventAndCompleteStep calls ReceiveEventAndCompleteStepFunc.
-func (mock *APIStoreMock) ReceiveEventAndCompleteStep(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
-	callInfo := struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerID  string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		StepRunID  string
-	}{
-		Ctx:        ctx,
-		Scope:      scope,
-		TriggerID:  triggerID,
-		Payload:    payload,
-		ReceivedAt: receivedAt,
-		StepRunID:  stepRunID,
-	}
-	mock.lockReceiveEventAndCompleteStep.Lock()
-	mock.calls.ReceiveEventAndCompleteStep = append(mock.calls.ReceiveEventAndCompleteStep, callInfo)
-	mock.lockReceiveEventAndCompleteStep.Unlock()
-	if mock.ReceiveEventAndCompleteStepFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.ReceiveEventAndCompleteStepFunc(ctx, scope, triggerID, payload, receivedAt, stepRunID)
-}
-
-// ReceiveEventAndCompleteStepCalls gets all the calls that were made to ReceiveEventAndCompleteStep.
-// Check the length with:
-//
-//	len(mockedAPIStore.ReceiveEventAndCompleteStepCalls())
-func (mock *APIStoreMock) ReceiveEventAndCompleteStepCalls() []struct {
-	Ctx        context.Context
-	Scope      store.TenantScope
-	TriggerID  string
-	Payload    json.RawMessage
-	ReceivedAt time.Time
-	StepRunID  string
-} {
-	var calls []struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerID  string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		StepRunID  string
-	}
-	mock.lockReceiveEventAndCompleteStep.RLock()
-	calls = mock.calls.ReceiveEventAndCompleteStep
-	mock.lockReceiveEventAndCompleteStep.RUnlock()
-	return calls
-}
-
-// ReceiveEventAndRequeueRun calls ReceiveEventAndRequeueRunFunc.
-func (mock *APIStoreMock) ReceiveEventAndRequeueRun(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error {
-	callInfo := struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerID  string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		JobRunID   string
-	}{
-		Ctx:        ctx,
-		Scope:      scope,
-		TriggerID:  triggerID,
-		Payload:    payload,
-		ReceivedAt: receivedAt,
-		JobRunID:   jobRunID,
-	}
-	mock.lockReceiveEventAndRequeueRun.Lock()
-	mock.calls.ReceiveEventAndRequeueRun = append(mock.calls.ReceiveEventAndRequeueRun, callInfo)
-	mock.lockReceiveEventAndRequeueRun.Unlock()
-	if mock.ReceiveEventAndRequeueRunFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.ReceiveEventAndRequeueRunFunc(ctx, scope, triggerID, payload, receivedAt, jobRunID)
-}
-
-// ReceiveEventAndRequeueRunCalls gets all the calls that were made to ReceiveEventAndRequeueRun.
-// Check the length with:
-//
-//	len(mockedAPIStore.ReceiveEventAndRequeueRunCalls())
-func (mock *APIStoreMock) ReceiveEventAndRequeueRunCalls() []struct {
-	Ctx        context.Context
-	Scope      store.TenantScope
-	TriggerID  string
-	Payload    json.RawMessage
-	ReceivedAt time.Time
-	JobRunID   string
-} {
-	var calls []struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerID  string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		JobRunID   string
-	}
-	mock.lockReceiveEventAndRequeueRun.RLock()
-	calls = mock.calls.ReceiveEventAndRequeueRun
-	mock.lockReceiveEventAndRequeueRun.RUnlock()
-	return calls
-}
-
 // RemoveMemberRole calls RemoveMemberRoleFunc.
 func (mock *APIStoreMock) RemoveMemberRole(ctx context.Context, projectID string, userID string) error {
 	callInfo := struct {
@@ -16140,53 +16117,6 @@ func (mock *APIStoreMock) SetAuditExportRowCapCalls() []struct {
 	return calls
 }
 
-// SetEventTriggerSentBy calls SetEventTriggerSentByFunc.
-func (mock *APIStoreMock) SetEventTriggerSentBy(ctx context.Context, scope store.TenantScope, id string, sentBy string) error {
-	callInfo := struct {
-		Ctx    context.Context
-		Scope  store.TenantScope
-		ID     string
-		SentBy string
-	}{
-		Ctx:    ctx,
-		Scope:  scope,
-		ID:     id,
-		SentBy: sentBy,
-	}
-	mock.lockSetEventTriggerSentBy.Lock()
-	mock.calls.SetEventTriggerSentBy = append(mock.calls.SetEventTriggerSentBy, callInfo)
-	mock.lockSetEventTriggerSentBy.Unlock()
-	if mock.SetEventTriggerSentByFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.SetEventTriggerSentByFunc(ctx, scope, id, sentBy)
-}
-
-// SetEventTriggerSentByCalls gets all the calls that were made to SetEventTriggerSentBy.
-// Check the length with:
-//
-//	len(mockedAPIStore.SetEventTriggerSentByCalls())
-func (mock *APIStoreMock) SetEventTriggerSentByCalls() []struct {
-	Ctx    context.Context
-	Scope  store.TenantScope
-	ID     string
-	SentBy string
-} {
-	var calls []struct {
-		Ctx    context.Context
-		Scope  store.TenantScope
-		ID     string
-		SentBy string
-	}
-	mock.lockSetEventTriggerSentBy.RLock()
-	calls = mock.calls.SetEventTriggerSentBy
-	mock.lockSetEventTriggerSentBy.RUnlock()
-	return calls
-}
-
 // SetProjectSuspended calls SetProjectSuspendedFunc.
 func (mock *APIStoreMock) SetProjectSuspended(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error) {
 	callInfo := struct {
@@ -16898,61 +16828,6 @@ func (mock *APIStoreMock) UpdateEventSourceCalls() []struct {
 	mock.lockUpdateEventSource.RLock()
 	calls = mock.calls.UpdateEventSource
 	mock.lockUpdateEventSource.RUnlock()
-	return calls
-}
-
-// UpdateEventTriggerStatus calls UpdateEventTriggerStatusFunc.
-func (mock *APIStoreMock) UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
-	callInfo := struct {
-		Ctx             context.Context
-		ID              string
-		Status          string
-		ResponsePayload json.RawMessage
-		ReceivedAt      *time.Time
-		ErrMsg          string
-	}{
-		Ctx:             ctx,
-		ID:              id,
-		Status:          status,
-		ResponsePayload: responsePayload,
-		ReceivedAt:      receivedAt,
-		ErrMsg:          errMsg,
-	}
-	mock.lockUpdateEventTriggerStatus.Lock()
-	mock.calls.UpdateEventTriggerStatus = append(mock.calls.UpdateEventTriggerStatus, callInfo)
-	mock.lockUpdateEventTriggerStatus.Unlock()
-	if mock.UpdateEventTriggerStatusFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.UpdateEventTriggerStatusFunc(ctx, id, status, responsePayload, receivedAt, errMsg)
-}
-
-// UpdateEventTriggerStatusCalls gets all the calls that were made to UpdateEventTriggerStatus.
-// Check the length with:
-//
-//	len(mockedAPIStore.UpdateEventTriggerStatusCalls())
-func (mock *APIStoreMock) UpdateEventTriggerStatusCalls() []struct {
-	Ctx             context.Context
-	ID              string
-	Status          string
-	ResponsePayload json.RawMessage
-	ReceivedAt      *time.Time
-	ErrMsg          string
-} {
-	var calls []struct {
-		Ctx             context.Context
-		ID              string
-		Status          string
-		ResponsePayload json.RawMessage
-		ReceivedAt      *time.Time
-		ErrMsg          string
-	}
-	mock.lockUpdateEventTriggerStatus.RLock()
-	calls = mock.calls.UpdateEventTriggerStatus
-	mock.lockUpdateEventTriggerStatus.RUnlock()
 	return calls
 }
 
@@ -17817,6 +17692,7 @@ func (mock *APIStoreMock) SavePipelineDraftCalls() []struct {
 	mock.lockSavePipelineDraft.RUnlock()
 	return calls
 }
+
 // UpsertDebouncePending calls UpsertDebouncePendingFunc.
 func (mock *APIStoreMock) UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error {
 	callInfo := struct {
@@ -18403,7 +18279,7 @@ func (mock *APIStoreMock) CancelNonTerminalStepRunsScoped(ctx context.Context, s
 	mock.lockCancelNonTerminalStepRunsScoped.Unlock()
 	if mock.CancelNonTerminalStepRunsScopedFunc == nil {
 		var (
-			nOut store.CanceledSteps
+			nOut   store.CanceledSteps
 			errOut error
 		)
 		return nOut, errOut

@@ -715,7 +715,7 @@ var cleanedTables = []string{
 	"cli_device_codes",
 	"job_versions",
 	"run_events",
-	"event_triggers",
+	"run_waits",
 	"record_checkpoints",
 	"record_legal_holds",
 	"audit_events_deadletter",

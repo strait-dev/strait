@@ -145,7 +145,7 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 	deadline := time.Now().Add(60 * time.Second)
 	for parked < s.Accepted && time.Now().Before(deadline) && ctx.Err() == nil {
 		if err := c.query(ctx, func(conn *pgx.Conn) error {
-			return conn.QueryRow(ctx, statementMarker+` SELECT count(*)::int FROM event_triggers WHERE event_key LIKE $1 AND status = 'waiting'`, key+"%").Scan(&parked)
+			return conn.QueryRow(ctx, statementMarker+` SELECT count(*)::int FROM run_waits WHERE event_key LIKE $1 AND status = 'waiting'`, key+"%").Scan(&parked)
 		}); err != nil {
 			return s, err
 		}

@@ -1001,9 +1001,6 @@ type mockCallbackStore struct {
 	areJobDependenciesSatisfiedFn       func(ctx context.Context, run *domain.JobRun) (bool, error)
 	getPipelineRunsByParentFn           func(ctx context.Context, parentPipelineRunID string) ([]domain.PipelineRun, error)
 	getEventTriggerByStepRunIDFn        func(ctx context.Context, stepRunID string) (*domain.EventTrigger, error)
-	getEventTriggerByEventKeyFn         func(ctx context.Context, eventKey string) (*domain.EventTrigger, error)
-	getEventTriggerByEventKeyProjectFn  func(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
-	updateEventTriggerStatusFn          func(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	createPipelineStepDecisionFn        func(ctx context.Context, d *domain.PipelineStepDecision) error
 	scheduleRetryFn                     func(ctx context.Context, runID string, at time.Time, attempt int) error
 	listPipelineEnvironmentIDsFn        func(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) ([]string, error)
@@ -1029,30 +1026,6 @@ func (m *mockCallbackStore) GetEventTriggerByStepRunID(ctx context.Context, step
 		return m.getEventTriggerByStepRunIDFn(ctx, stepRunID)
 	}
 	return nil, nil
-}
-
-func (m *mockCallbackStore) GetEventTriggerByEventKey(ctx context.Context, eventKey string) (*domain.EventTrigger, error) {
-	if m.getEventTriggerByEventKeyFn != nil {
-		return m.getEventTriggerByEventKeyFn(ctx, eventKey)
-	}
-	return nil, nil
-}
-
-func (m *mockCallbackStore) GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
-	if m.getEventTriggerByEventKeyProjectFn != nil {
-		return m.getEventTriggerByEventKeyProjectFn(ctx, eventKey, projectID)
-	}
-	if m.getEventTriggerByEventKeyFn != nil {
-		return m.getEventTriggerByEventKeyFn(ctx, eventKey)
-	}
-	return nil, nil
-}
-
-func (m *mockCallbackStore) UpdateEventTriggerStatus(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
-	if m.updateEventTriggerStatusFn != nil {
-		return m.updateEventTriggerStatusFn(ctx, id, status, responsePayload, receivedAt, errMsg)
-	}
-	return nil
 }
 
 func (m *mockCallbackStore) CreatePipelineStepDecision(ctx context.Context, d *domain.PipelineStepDecision) error {

@@ -13,7 +13,7 @@ else.
 |---|---|
 | `Finish`, `Begin`, `Check`, `Commit` | the statement that ends the child (`RunMoveEffects`), through `end_awaited_child`: lock the parent's row, close the child's own wait, queue the parent when no wait is open |
 | `Forget` | the resume that never happens, which the code had while only the SDK handlers told the parent: a child that the executor, the worker plane or the reaper ended told nobody, and a process that died after the child's final commit did not tell either. No code has it now, because the statement that ends a child resumes its parent |
-| `Send` | the event of a `wait-for-event` call arriving (`store.ReceiveEventAndRequeueRun`), from `POST /v1/events/{key}/send` and from the send by prefix |
+| `Send` | the event of a `wait-for-event` call being delivered (`store.ReceiveEvents`, then `store.MoveRuns`, in one batch of `TimerDriver`) |
 | `SendQueue` | the second transaction of a send in two steps, which no code does any more |
 | `Lose` | a received wait that queued nobody: what the repair is a backstop for |
 | `Claim`, `WaitAgain` | the queued run is claimed and waits again, on another event or snoozed |

@@ -81,9 +81,11 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 	// removing the other project's member cannot remove the caller's.
 	_, err = api.db.Pool.Exec(ctx, `UPDATE project_member_roles SET user_id = 'mine' WHERE project_id = $1`, s.mine)
 	require.NoError(t, err)
-	// What the seeds leave out of the rows the routes read: versions are named by
-	// their version id.
+	// What the seeds leave out of the rows the routes read: a pipeline run, which is in
+	// the table of the job run, and the version id that names a version.
 	for _, query := range []string{
+		`INSERT INTO runs (id, kind, definition_id, job_version, project_id, state, max_parallel_steps)
+		 SELECT uuidv7(), 'pipeline', id, 1, project_id, 'running', 1 FROM pipelines`,
 		`UPDATE job_versions SET version_id = gen_random_uuid()`,
 	} {
 		_, err := api.db.Pool.Exec(ctx, query)
@@ -114,7 +116,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 	}
 	ids := map[string]string{}
 	for name, table := range map[string]string{
-		"secret": "secrets", "budget": "cost_budgets", "job": "jobs", "run": "runs", "group": "job_groups",
+		"secret": "secrets", "budget": "cost_budgets", "job": "jobs", "group": "job_groups",
 		"env": "environments", "batch": "batch_operations", "worker": "workers", "delivery": "webhook_deliveries",
 		"subscription": "webhook_subscriptions", "channel": "notification_channels", "drain": "log_drains",
 		"role": "project_roles", "mapping": "oidc_claim_mappings", "resourcePolicy": "resource_policies",
@@ -130,8 +132,9 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		}
 		ids[name] = one(`SELECT coalesce((SELECT ` + column + `::text FROM ` + table + ` WHERE project_id = $1 LIMIT 1), '')`)
 	}
+	ids["run"] = one(`SELECT id::text FROM runs WHERE project_id = $1 AND kind = 'job'`)
 	ids["apiKey"] = one(`SELECT id::text FROM api_keys WHERE project_id = $1 ORDER BY created_at LIMIT 1`)
-	ids["eventKey"] = one(`SELECT event_key FROM event_triggers WHERE project_id = $1`)
+	ids["eventKey"] = one(`SELECT event_key FROM run_waits WHERE project_id = $1`)
 	ids["sub"] = one(`SELECT s.id::text FROM event_subscriptions s JOIN event_sources e ON e.id = s.source_id WHERE e.project_id = $1`)
 	ids["member"] = "u"
 	ids["stepRef"] = "a"
@@ -410,6 +413,7 @@ func TestAnotherProjectsObjectIsRefused(t *testing.T) {
 			got = strings.ReplaceAll(got, id, "<own "+name+">")
 		}
 	}
+	got = regexp.MustCompile(`"event_id":"[0-9a-f-]+","event_key":"[^"]+"`).ReplaceAllString(got, `<a new event of the caller>`)
 	got = strings.ReplaceAll(strings.ReplaceAll(got, s.theirs, "<their project>"), s.mine, "<own project>")
 
 	t.Run("ACC-184 another project's id is refused as it was", func(t *testing.T) {

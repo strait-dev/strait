@@ -570,6 +570,21 @@ func (q *PgQueQueue) releaseDueRuns(ctx context.Context, tx store.DBTX, limit in
 	return len(runs), nil
 }
 
+// AnnounceQueuedInTx sends the ready events of runs that the caller's transaction moved back to
+// queued, so that a resumed run cannot be left without one.
+func (q *PgQueQueue) AnnounceQueuedInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+	if len(runs) == 0 {
+		return nil
+	}
+	if err := q.ensureRunRoutesInTx(ctx, tx, runs); err != nil {
+		return err
+	}
+	if err := q.sendReadyEvents(ctx, tx, runs); err != nil {
+		return fmt.Errorf("pgque announce queued runs: %w", err)
+	}
+	return nil
+}
+
 // RequeuePausedJobRuns resumes paused pipeline-owned runs. The state change and
 // the ready event share a transaction so resume cannot strand a queued run
 // without a matching PgQue event.

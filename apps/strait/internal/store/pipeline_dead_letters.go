@@ -48,8 +48,9 @@ func (q *Queries) DeadLetterTimer(ctx context.Context, kind TimerKind, subjectID
 		INSERT INTO pipeline_dead_letters (project_id, environment_id, kind, subject_id, pipeline_run_id, attempts, last_error)
 		SELECT project_id, environment_id, kind, subject_id,
 		       CASE kind
-		           WHEN 'sleep' THEN (SELECT pipeline_run_id FROM event_triggers WHERE id = $2)
-		           WHEN 'event_timeout' THEN (SELECT pipeline_run_id FROM event_triggers WHERE id = $2)
+		           WHEN 'sleep' THEN (SELECT pipeline_run_id FROM run_waits WHERE id = $2)
+		           WHEN 'event_match' THEN (SELECT pipeline_run_id FROM run_waits WHERE id = $2)
+		           WHEN 'event_timeout' THEN (SELECT pipeline_run_id FROM run_waits WHERE id = $2)
 		           WHEN 'step_advance' THEN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE id = $3::uuid)
 		           WHEN 'pipeline_timeout' THEN $3::uuid
 		           WHEN 'undo' THEN $3::uuid

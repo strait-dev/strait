@@ -110,7 +110,7 @@ var isolationUnscoped = map[string]string{
 	// system loop. No caller reads them by tenant.
 	"batch_buffer":     "system queue",
 	"debounce_pending": "system queue",
-	"event_triggers":   "P5",
+	"run_waits":        "P5",
 
 	// A device code is looked up by the secret codes of one sign-in, before the
 	// caller has a project.

@@ -123,10 +123,6 @@ func (m *mockCallbackStore) GetEventTriggerByStepRunIDScoped(ctx context.Context
 	return m.GetEventTriggerByStepRunID(ctx, stepRunID)
 }
 
-func (m *mockCallbackStore) GetEventTriggerByEventKeyScoped(ctx context.Context, scope store.ProjectScope, eventKey string) (*domain.EventTrigger, error) {
-	return m.GetEventTriggerByEventKeyForProject(ctx, eventKey, scope.ProjectID())
-}
-
 func (m *mockCallbackStore) GetPipelineStepCompletionSummaryScoped(ctx context.Context, _ store.ProjectScope, pipelineRunID string) (store.PipelineStepCompletionSummary, error) {
 	return m.GetPipelineStepCompletionSummary(ctx, pipelineRunID)
 }

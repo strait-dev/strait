@@ -830,7 +830,7 @@ func (q *Queries) CancelNonTerminalStepRunsScoped(ctx context.Context, scope Pro
 	if err := q.db.QueryRow(ctx, `
 		WITH steps AS (`+cancelStepRunsSQL+` AND `+stepRunOfProject("$1", "$4")+` RETURNING 1),
 		waits AS (
-			UPDATE event_triggers SET status = 'canceled', error = 'pipeline canceled'
+			UPDATE run_waits SET status = 'canceled', error = 'pipeline canceled'
 			WHERE pipeline_run_id = $1 AND status = 'waiting' AND project_id = $4
 		)
 		SELECT (SELECT count(*) FROM steps),

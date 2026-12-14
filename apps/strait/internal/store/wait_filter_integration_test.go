@@ -35,12 +35,6 @@ func TestEventWaitFilterIsStored(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, byKey)
 		assert.JSONEq(t, filter, string(byKey.FilterExpr))
-		scope, err := store.NewProjectScope(projectID)
-		require.NoError(t, err)
-		byPrefix, err := q.ListEventTriggersByKeyPrefixScoped(ctx, scope, "order:")
-		require.NoError(t, err)
-		require.Len(t, byPrefix, 1)
-		assert.JSONEq(t, filter, string(byPrefix[0].FilterExpr))
 	})
 
 	t.Run("TRIG-076 a step keeps its filter in the version a run uses", func(t *testing.T) {

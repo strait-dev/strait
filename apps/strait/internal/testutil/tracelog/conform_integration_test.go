@@ -69,13 +69,37 @@ func (w *stepWait) state(ctx context.Context) (tracelog.State, error) {
 		SELECT r.status, s.status, t.status
 		FROM pipeline_runs r
 		JOIN pipeline_step_runs s ON s.pipeline_run_id = r.id
-		JOIN event_triggers t ON t.pipeline_step_run_id = s.id
+		JOIN run_waits t ON t.pipeline_step_run_id = s.id
 		WHERE r.id = $1`, w.runID).Scan(&run, &step, &wait)
 	return tracelog.State{"pipeline": run, "step": step, "wait": wait}, err
 }
 
+var errNotReceived = errors.New("the wait took no event")
+
+// send stores an event and delivers it to the wait, as a batch of the timer leader does under the
+// lock of the run. The pipeline does not advance, which the model leaves out too.
 func (w *stepWait) send(ctx context.Context) error {
-	return w.q.ReceiveEventAndCompleteStep(ctx, w.scope, w.triggerID, json.RawMessage(`{}`), time.Now(), w.stepRunID)
+	event := &domain.KeyEvent{
+		EventKey: "step:" + w.stepRunID, Payload: json.RawMessage(`{}`), SentBy: "test",
+		Reach: domain.EventReach{AnyEnvironment: true, Pipelines: true},
+	}
+	if err := w.q.SendKeyEvent(ctx, w.scope, event); err != nil {
+		return err
+	}
+	return w.q.WithTxQueries(ctx, func(q *store.Queries) error {
+		if err := q.LockRunOfEventWait(ctx, w.triggerID); err != nil {
+			return err
+		}
+		found, err := q.ListEventCandidates(ctx, []string{w.triggerID}, []string{event.ID}, 1, nil)
+		if err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return errNotReceived
+		}
+		_, err = q.ReceiveEvents(ctx, []store.EventMatch{{WaitID: w.triggerID, EventID: event.ID}})
+		return err
+	})
 }
 
 func (w *stepWait) cancel(ctx context.Context) error {
@@ -83,11 +107,6 @@ func (w *stepWait) cancel(ctx context.Context) error {
 		Status: domain.WfStatusCanceled, Error: "canceled by user",
 	})
 	return err
-}
-
-// refused reports whether the send found its wait, step or run closed.
-func refused(err error) bool {
-	return errors.Is(err, store.ErrEventTriggerConflict) || errors.Is(err, store.ErrStepNotWaiting)
 }
 
 // The run and its steps and waits end in one transaction, which the model splits
@@ -134,8 +153,7 @@ func TestConform_StepWaitSend(t *testing.T) {
 		w := newStepWait(t, db)
 		see(t, &l, w)
 		do(t, &l, w, "CancelRest", w.cancel)
-		err := w.send(t.Context())
-		require.True(t, refused(err), "%v", err)
+		require.ErrorIs(t, w.send(t.Context()), errNotReceived)
 		see(t, &l, w)
 		tracelog.Conform(t, &l, stepWaitSend)
 	})
@@ -160,7 +178,7 @@ func TestConform_StepWaitSend(t *testing.T) {
 			require.NoError(t, err)
 			state["sender"] = "done"
 			if sendErr != nil {
-				require.True(t, refused(sendErr), "%v", sendErr)
+				require.ErrorIs(t, sendErr, errNotReceived)
 				state["sender"] = "idle"
 			}
 			l.See(state)
@@ -177,7 +195,7 @@ func TestConform_StepWaitSend(t *testing.T) {
 		see(t, &l, w)
 		do(t, &l, w, "CancelRest", w.cancel)
 		do(t, &l, w, "Send", func(ctx context.Context) error {
-			_, err := db.Pool.Exec(ctx, `UPDATE event_triggers SET status = 'received' WHERE id = $1`, w.triggerID)
+			_, err := db.Pool.Exec(ctx, `UPDATE run_waits SET status = 'received' WHERE id = $1`, w.triggerID)
 			return err
 		})
 		o := &failure{TB: t}

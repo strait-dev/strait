@@ -55,10 +55,9 @@ var schemaIndexesNotByProject = map[string][]string{
 	"a GIN index over a document column": {
 		"idx_jobs_default_run_metadata_gin", "idx_jobs_tags",
 	},
-	"event triggers, reshaped with pipelines in phase 5": {
-		"idx_event_triggers_event_key_prefix", "idx_event_triggers_job_run", "idx_event_triggers_job_run_waiting",
-		"idx_event_triggers_reconcile", "idx_event_triggers_status_expires", "idx_event_triggers_step_run",
-		"idx_event_triggers_pipeline_run",
+	"the waits of one run or step, or of every project for the timer leader and the sweeps": {
+		"idx_run_waits_job_run", "idx_run_waits_job_run_waiting", "idx_run_waits_pipeline_run", "idx_run_waits_reconcile",
+		"idx_run_waits_run_event", "idx_run_waits_status_expires", "idx_run_waits_step_run",
 	},
 	"workers, reshaped in phase 4": {
 		"idx_worker_tasks_gateway", "idx_worker_tasks_open_run_owner", "idx_worker_tasks_run", "idx_worker_tasks_worker",
@@ -98,8 +97,11 @@ var schemaIndexesByProjectOnly = map[string][]string{
 		"idx_billing_cost_events_project_run", "idx_canary_deployments_pipeline_latest",
 		"idx_cost_reservations_project", "idx_event_outbox_backoff", "idx_run_parked_project",
 	},
+	"an event and its key, which a project-wide sender reaches in every environment": {
+		"idx_events_key", "idx_events_received", "idx_events_source", "idx_run_waits_open_key", "idx_run_waits_project_key",
+	},
 	"an environment table from before environment scoping, whose reads this order serves": {
-		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_event_triggers_project",
+		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_run_waits_project",
 		"idx_jobs_project_enabled_created", "record_entries_project_action_id", "record_entries_project_actor_created",
 		"record_entries_project_created", "record_entries_project_run_seq",
 		"record_entries_project_subject_created",

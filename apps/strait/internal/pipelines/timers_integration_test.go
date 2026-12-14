@@ -347,14 +347,14 @@ func TestTimerDriver(t *testing.T) {
 		require.Equal(t, domain.StepCompleted, finished.Status)
 		receivedAt := func() (at time.Time) {
 			require.NoError(t, s.db.Pool.QueryRow(ctx,
-				`SELECT received_at FROM event_triggers WHERE pipeline_run_id = $1`, run.ID).Scan(&at))
+				`SELECT received_at FROM run_waits WHERE pipeline_run_id = $1`, run.ID).Scan(&at))
 			return at
 		}
 		firstReceived := receivedAt()
 
 		_, err := s.db.Pool.Exec(ctx,
 			`INSERT INTO timers (kind, subject_id, project_id, fire_at)
-			 SELECT 'sleep', id, project_id, now() FROM event_triggers WHERE pipeline_run_id = $1`, run.ID)
+			 SELECT 'sleep', id, project_id, now() FROM run_waits WHERE pipeline_run_id = $1`, run.ID)
 		require.NoError(t, err)
 		require.Equal(t, 1, s.fire(t, store.TimerSleep))
 
@@ -541,7 +541,7 @@ func TestTimerDriver(t *testing.T) {
 		var lag float64
 		require.NoError(t, s.db.Pool.QueryRow(ctx,
 			`SELECT extract(epoch FROM s.finished_at - t.expires_at)::float8
-			 FROM pipeline_step_runs s JOIN event_triggers t ON t.pipeline_step_run_id = s.id
+			 FROM pipeline_step_runs s JOIN run_waits t ON t.pipeline_step_run_id = s.id
 			 WHERE s.pipeline_run_id = $1`, run.ID).Scan(&lag))
 		assert.Less(t, lag, 0.5)
 		assert.Greater(t, lag, -0.05, "a timer never fires early")

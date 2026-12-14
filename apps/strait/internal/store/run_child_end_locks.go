@@ -43,7 +43,7 @@ awaited AS (
 	WHERE c.id IN (SELECT id FROM end_picked)
 	  AND c.state IN ` + runUnfinishedStates + `
 	  AND EXISTS (
-		SELECT 1 FROM event_triggers t
+		SELECT 1 FROM run_waits t
 		WHERE t.job_run_id IS NOT NULL AND t.job_run_id IS NOT DISTINCT FROM c.parent_run_id AND t.status = 'waiting'
 		  AND t.event_key = '` + domain.SpawnAwaitEventKeyPrefix + `' || c.id::text)
 ),

@@ -57,7 +57,7 @@ func readHeldRun(ctx context.Context, t *testing.T, s *Stack, runID string) held
 	require.NoError(t, s.DB.QueryRow(ctx, `
 		SELECT r.state, e.status,
 		       (SELECT count(*) FROM run_events v WHERE v.run_id = r.id AND v.data->>'to' = 'timed_out')
-		FROM runs r JOIN event_triggers e ON e.job_run_id = r.id
+		FROM runs r JOIN run_waits e ON e.job_run_id = r.id
 		WHERE r.id = $1`, runID).Scan(&held.Run, &held.Wait, &held.Ends))
 	return held
 }

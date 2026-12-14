@@ -317,26 +317,26 @@ func TestOwnedEventTriggerRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 	t.Parallel()
 	trigger := &domain.EventTrigger{ID: "evt-1", EventKey: "order", ProjectID: "proj-a", EnvironmentID: "env-staging"}
 	srv := newTestServer(t, &APIStoreMock{
-		GetEventTriggerByEventKeyForProjectFunc: func(context.Context, string, string) (*domain.EventTrigger, error) {
+		ListWaitsOfKeyScopedFunc: waitsOfKey(func(context.Context, string, string) (*domain.EventTrigger, error) {
 			return trigger, nil
-		},
+		}),
 	}, &mockQueue{}, nil)
 
 	t.Run("ACC-196 an event trigger of another project or environment", func(t *testing.T) {
 		t.Parallel()
 		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
-			got, err := srv.ownedEventTrigger(caller, "order", "test.project_match", "test")
+			got, err := srv.ownedEventTrigger(caller, "order", "", "test.project_match", "test")
 
 			assert.Nil(t, got)
 			assertRefusal(t, err, http.StatusNotFound, "event trigger not found")
 		}
-		got, err := srv.ownedEventTrigger(callerOf("proj-a", "env-staging"), "order", "test.project_match", "test")
+		got, err := srv.ownedEventTrigger(callerOf("proj-a", "env-staging"), "order", "", "test.project_match", "test")
 		require.NoError(t, err)
 		assert.Equal(t, trigger, got)
 	})
 	t.Run("ACC-196 a caller with no project that is not internal", func(t *testing.T) {
 		t.Parallel()
-		_, err := srv.ownedEventTrigger(callerOf("", ""), "order", "test.project_match", "test")
+		_, err := srv.ownedEventTrigger(callerOf("", ""), "order", "", "test.project_match", "test")
 
 		assertRefusal(t, err, http.StatusBadRequest, "project context is required -- authenticate with an API key")
 	})

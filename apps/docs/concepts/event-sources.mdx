@@ -14,7 +14,7 @@ Event sources define where external events come from, such as third-party servic
 ## Event Sources vs Event Triggers
 
 - **Event Sources** are inbound channels for receiving external events and routing them to jobs or pipelines. They are always-on endpoints that evaluate subscriptions on every dispatch.
-- **Event Triggers** are durable waits used by pipeline steps and runs to pause execution until a matching event arrives. They are created by in-flight runs and consumed once.
+- **Event Triggers** are durable waits used by pipeline steps and runs to pause execution until a matching event arrives. They are created by in-flight runs, and each one ends once.
 
 <Note>
 Event Sources push events into the system. Event Triggers wait for events from within the system.
@@ -68,9 +68,9 @@ Send events into the system via `POST /v1/events/dispatch`:
 | `project_id` | Project that owns the source. |
 | `payload` | The event itself. It becomes the payload of every run the event starts. |
 | `dedupe_key` | Optional, up to 256 characters. Names the event. The `Idempotency-Key` header is used when it is absent. |
-| `event_key` | Optional. Also delivers the payload to the [wait](/concepts/event-triggers) registered under this key. |
+| `event_key` | Optional. Also sends the payload to every [wait](/concepts/event-triggers) on this key. |
 
-Strait stores the accepted event once, then hands it to each enabled subscription whose filter matches and to the named wait. One target that fails does not stop the others.
+Strait stores the accepted event once, then hands it to each enabled subscription whose filter matches and sends it to the waits on `event_key`. One target that fails does not stop the others.
 
 ```json
 {
@@ -90,7 +90,7 @@ Strait stores the accepted event once, then hands it to each enabled subscriptio
 | Result | Meaning |
 |---|---|
 | `started` | A run of the target was created. |
-| `woke` | The wait received the payload. |
+| `sent` | The event was sent to the waits on `event_key`. They end right after the answer. |
 | `rejected` | The target will not take this event: it is paused, disabled or gone, the filter cannot be evaluated, or a limit was reached. `reason` says which. Each rejected subscription is also published as a `trigger.rejected` event. |
 | `failed` | A fault stopped this target. For an event with a dedupe key or a signature the dispatch answers `503`, and sending the event again retries the target. Otherwise it answers `200`. |
 

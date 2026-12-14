@@ -2,7 +2,6 @@ package pipelines
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -35,8 +34,8 @@ func (m *mockCallbackStore) LockPipelineStepsByJobRunIDs(context.Context, []stri
 	return nil, nil, m.lockStepsErr
 }
 
-func (m *mockCallbackStore) ReceiveEventsAndCompleteSteps(context.Context, storepkg.TenantScope, []storepkg.EventStepWait, json.RawMessage, time.Time, string) ([]storepkg.EventStepWait, error) {
-	return nil, nil
+func (m *mockCallbackStore) SendKeyEvent(context.Context, storepkg.ProjectScope, *domain.KeyEvent) error {
+	return nil
 }
 
 func (m *mockCallbackStore) RetryStepAdvances(context.Context, []string, int, string, time.Duration) error {

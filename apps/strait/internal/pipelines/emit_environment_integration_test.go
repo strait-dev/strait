@@ -113,6 +113,7 @@ func TestEmitEventEnvironment(t *testing.T) {
 			ID: step.JobRunID, JobID: jobID, ProjectID: s.project, PipelineStepRunID: step.ID,
 			Status: domain.RunStateCompleted,
 		}))
+		s.deliver(t)
 	}
 	triggerStatus := func(t *testing.T, s *timerStack, waiting *domain.PipelineStepRun) string {
 		t.Helper()
@@ -170,7 +171,7 @@ func TestWaitRecordsEnvironment(t *testing.T) {
 		t.Helper()
 		var env string
 		require.NoError(t, s.db.Pool.QueryRow(ctx,
-			`SELECT COALESCE(t.environment_id::text, '') FROM event_triggers t
+			`SELECT COALESCE(t.environment_id::text, '') FROM run_waits t
 			 JOIN pipeline_step_runs sr ON sr.id = t.pipeline_step_run_id
 			 WHERE sr.pipeline_run_id = $1 AND sr.step_ref = $2`, run.ID, ref).Scan(&env))
 		return env
@@ -237,6 +238,7 @@ func TestEmitEventEnvironmentJobRunWait(t *testing.T) {
 		require.NoError(t, s.callback.OnJobRunTerminal(ctx, &domain.JobRun{
 			ID: step.JobRunID, JobID: jobID, ProjectID: s.project, PipelineStepRunID: step.ID, Status: domain.RunStateCompleted,
 		}))
+		s.deliver(t)
 	}
 	status := func(t *testing.T, s *timerStack, key string) string {
 		t.Helper()
@@ -288,6 +290,7 @@ func TestEmitEventEnvironmentNone(t *testing.T) {
 		require.NoError(t, s.callback.OnJobRunTerminal(ctx, &domain.JobRun{
 			ID: step.JobRunID, JobID: steps[0].JobID, ProjectID: s.project, PipelineStepRunID: step.ID, Status: domain.RunStateCompleted,
 		}))
+		s.deliver(t)
 	}
 	trigger := func(t *testing.T, waiting *domain.PipelineStepRun) string {
 		t.Helper()

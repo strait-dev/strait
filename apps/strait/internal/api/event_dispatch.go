@@ -42,7 +42,7 @@ type DispatchEventRequest struct {
 	// window starts nothing that already started. The Idempotency-Key header is
 	// used when it is empty.
 	DedupeKey string `json:"dedupe_key,omitempty" validate:"max=256"`
-	// EventKey also delivers the payload to the wait registered under this key.
+	// EventKey also sends the event to every wait on this key, open now or opened later by a run that exists.
 	EventKey string `json:"event_key,omitempty" validate:"max=512"`
 }
 
@@ -222,7 +222,7 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 			return
 		}
 		switch outcome.Result {
-		case domain.InboundEventStarted, domain.InboundEventWoke:
+		case domain.InboundEventStarted, domain.InboundEventSent:
 		case domain.InboundEventFailed:
 			d.failed++
 		case domain.InboundEventRejected:
@@ -257,7 +257,7 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 			record(outcome, outcome.Reason == eventDispatchPermissionDenied)
 		}
 	}
-	// The wait has no subscription, so it is recorded under the empty id.
+	// The waits have no subscription, so they are recorded under the empty id.
 	if d.eventKey != "" && due("") {
 		record(s.dispatchEventToWait(ctx, d))
 	}
@@ -313,10 +313,7 @@ func (s *Server) eventDispatchVisibleOutcomes(ctx context.Context, d *eventDispa
 	visible := make([]domain.InboundEventOutcome, 0, len(d.outcomes))
 	for _, outcome := range d.outcomes {
 		if outcome.TargetType == eventDispatchWaitTargetType {
-			// An earlier delivery's wait may be anywhere; this one's was checked.
-			if !d.duplicate {
-				visible = append(visible, outcome)
-			}
+			visible = append(visible, outcome)
 			continue
 		}
 		if s.startTargets().CheckEnvironment(ctx, actor, outcome.TargetType, outcome.TargetID) == nil {
@@ -560,56 +557,23 @@ func (s *Server) dispatchEventToPipeline(ctx context.Context, d *eventDispatch, 
 	return outcome
 }
 
-// dispatchEventToWait wakes the wait registered under the event key, under the
-// same checks as sending to it directly. callerRefused reports that this caller
-// may not send to it, whatever the state of the wait.
-//
-//nolint:gocyclo,cyclop // The checks stay beside the durable resolution of the wait.
+// dispatchEventToWait sends the event to the waits on its key as well, with the reach of this caller,
+// as a send to the key does. callerRefused reports that this caller may send to no wait.
 func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) (outcome domain.InboundEventOutcome, callerRefused bool) {
 	outcome = domain.InboundEventOutcome{TargetType: eventDispatchWaitTargetType}
-
-	trigger, err := s.resolveEventTriggerByKey(ctx, d.eventKey, d.source.ProjectID)
-	switch {
-	case err != nil:
-		return eventDispatchError(d, outcome, "lookup_failed", err), false
-	case trigger == nil || trigger.ProjectID != d.source.ProjectID:
-		return eventDispatchRejected(outcome, "wait_not_found"), false
-	case requireEnvironmentMatch(ctx, trigger.EnvironmentID) != nil:
-		return eventDispatchRejected(outcome, "wait_not_found"), true
-	}
-	outcome.TargetID = trigger.ID
-	if s.requireEventTriggerMutationPermission(ctx, trigger, eventTriggerMutationSend) != nil {
+	reach := s.eventReach(ctx)
+	if !reach.Jobs && !reach.Pipelines {
 		return eventDispatchRejected(outcome, eventDispatchPermissionDenied), true
 	}
-	if trigger.Status != domain.EventTriggerStatusWaiting {
-		return eventDispatchRejected(outcome, "not_waiting"), false
-	}
-	match, err := eventfilter.Eval(trigger.FilterExpr, d.event.Payload)
-	if err != nil {
-		slog.Warn("event dispatch: wait filter evaluation failed",
-			"event_trigger_id", trigger.ID, "source_id", d.source.ID, fieldProjectID, d.source.ProjectID, fieldError, err)
-		return eventDispatchRejected(outcome, "filter_error"), false
-	}
-	if !match {
-		return eventDispatchRejected(outcome, "filter_mismatch"), false
-	}
-	switch err := s.requireWaitJobReach(ctx, trigger); {
-	case errors.Is(err, errRunJobOutOfReach):
-		return eventDispatchRejected(outcome, eventDispatchEnvironmentDenied), true
-	case err != nil:
-		return eventDispatchError(d, outcome, "lookup_failed", err), false
-	}
-
-	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, _ store.DBTX) error {
-		return s.deliverEventToWait(txCtx, trigger, d.event.Payload, d.eventKey)
+	err := s.inSavepoint(ctx, nil, func(txCtx context.Context, _ store.DBTX) error {
+		return s.eventSourceStore().AddressEvent(txCtx, d.scope, &domain.KeyEvent{
+			ID: d.event.ID, EventKey: d.eventKey, Reach: reach, SentBy: senderIdentity(ctx),
+		})
 	})
 	if err != nil {
-		return eventDispatchError(d, outcome, "wake_failed", err), false
+		return eventDispatchError(d, outcome, "send_failed", err), false
 	}
-	outcome.Result = domain.InboundEventWoke
-	outcome.RunID = trigger.JobRunID
-	if outcome.RunID == "" {
-		outcome.RunID = trigger.PipelineRunID
-	}
-	return outcome, false
+	outcome.Result = domain.InboundEventSent
+	// A caller that does not reach every wait leaves a failed send due for one that may reach more.
+	return outcome, !reach.AnyEnvironment || !reach.Jobs || !reach.Pipelines
 }

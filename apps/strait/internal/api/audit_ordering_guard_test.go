@@ -102,8 +102,6 @@ var orderingExempt = map[string]string{
 	"handleRetryWebhookDelivery":  "Get before Retry",
 
 	// event trigger: Get then update.
-	"handleSendEvent":          "Get before UpdateEventTriggerStatus",
-	"handleSendEventByPrefix":  "iterate then batch update",
 	"handleCancelEventTrigger": "Get before UpdateEventTriggerStatus",
 	"handlePurgeEventTriggers": "branch-based: dry run vs real delete",
 

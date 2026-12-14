@@ -705,7 +705,7 @@
     },
     "auth.internal_secret_bypass": {
       "type": "object",
-      "description": "Project-scoped handler entered via X-Internal-Secret without a project context. gate names the skipped check, caller is the sender identity (api-key:<id> or 'unknown'), handler names the entry point.",
+      "description": "Project-scoped handler entered via X-Internal-Secret without a project context. gate names the skipped check, caller is the sender identity (api-key:\u003cid\u003e or 'unknown'), handler names the entry point.",
       "properties": {
         "caller": {
           "type": "string",
@@ -1363,7 +1363,7 @@
     },
     "event.sent": {
       "type": "object",
-      "description": "Event sent to a waiting trigger.",
+      "description": "Event stored for the waits on a key.",
       "properties": {
         "event_key": {
           "type": "string",
@@ -1391,7 +1391,7 @@
     },
     "event.sent_by_prefix": {
       "type": "object",
-      "description": "Events sent to all triggers matching a key prefix.",
+      "description": "Events sent to the open waits whose key has a prefix.",
       "properties": {
         "prefix": {
           "type": "string",
@@ -3168,43 +3168,6 @@
       "required": [
         "pipeline_id",
         "expires_at"
-      ],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "pipeline_step.approved": {
-      "type": "object",
-      "description": "Pipeline approval gate approved.",
-      "properties": {
-        "approver": {
-          "type": "string",
-          "description": "required"
-        },
-        "pipeline_run_id": {
-          "type": "string",
-          "description": "required"
-        },
-        "step_ref": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": [
-        "pipeline_run_id",
-        "step_ref",
-        "approver"
       ],
       "x-forbidden-keys": [
         "secret",

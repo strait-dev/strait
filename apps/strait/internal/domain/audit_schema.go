@@ -639,12 +639,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionEventSent: {
 		Required:    []string{"event_key"},
 		Forbidden:   []string{"payload"},
-		Description: "Event sent to a waiting trigger.",
+		Description: "Event stored for the waits on a key.",
 	},
 	AuditActionEventSentByPrefix: {
 		Required:    []string{"prefix"},
 		Forbidden:   []string{"payload"},
-		Description: "Events sent to all triggers matching a key prefix.",
+		Description: "Events sent to the open waits whose key has a prefix.",
 	},
 	AuditActionEventTriggerCancelled: {
 		Required:    []string{"event_key"},

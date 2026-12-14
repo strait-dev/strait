@@ -24,7 +24,7 @@ import (
 var schemaEnvironment = map[string]string{
 	"connections": "required",
 
-	"api_keys": "caller's", "approval_routes": "caller's", "deployment_versions": "caller's", "jobs": "caller's", "log_drains": "caller's",
+	"api_keys": "caller's", "approval_routes": "caller's", "deployment_versions": "caller's", "events": "caller's", "jobs": "caller's", "log_drains": "caller's",
 	"notification_channels": "caller's", "secrets": "caller's", "webhook_subscriptions": "caller's",
 	"workers": "caller's", "pipelines": "caller's",
 
@@ -33,7 +33,7 @@ var schemaEnvironment = map[string]string{
 	"job_stats_hourly": "job's", "job_versions": "job's", "run_stats": "job's", "runs": "job's",
 	"schedules": "job's", "trigger_keys": "job's",
 
-	"approvals": "run's", "billing_cost_events": "run's", "cost_holds": "run's", "cost_reservations": "run's", "event_triggers": "run's",
+	"approvals": "run's", "billing_cost_events": "run's", "cost_holds": "run's", "cost_reservations": "run's", "run_waits": "run's",
 	"log_drain_feed": "run's", "run_attempts": "run's", "run_cost_owed": "run's",
 	"run_parked": "run's", "run_slots": "run's", "timers": "run's", "webhook_deliveries": "run's",
 	"worker_tasks": "run's",
@@ -47,7 +47,7 @@ var schemaEnvironment = map[string]string{
 // schemaProjectLevel is the tables whose rows belong to the whole project.
 var schemaProjectLevel = []string{
 	"approval_settings", "audit_events_deadletter", "audit_signing_keys", "big_value_refs", "big_values", "cli_device_codes", "cost_budgets", "cost_stats_hourly",
-	"environments", "event_sources", "events", "idempotency_keys", "job_groups", "oidc_claim_mappings",
+	"environments", "event_sources", "idempotency_keys", "job_groups", "oidc_claim_mappings",
 	"project_member_roles", "project_rate_limits", "project_roles", "project_settings", "project_tombstones",
 	"record_checkpoints", "record_heads", "record_legal_holds", "resource_policies", "tag_policies",
 	"usage_daily", "usage_leases", "pipeline_policies", "pipeline_undo_waits",

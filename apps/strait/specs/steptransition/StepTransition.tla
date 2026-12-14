@@ -157,7 +157,7 @@ FinishJob(s) ==
 \* the transition. With EnvScoped the wait is resolved only when e is the
 \* environment recorded on the wait, noenv included; otherwise the event is
 \* dropped and the wait keeps waiting.
-\* StepCallback.emitEventIfConfigured and emitReachesWait.
+\* StepCallback.emitEvent stores the event with the environment, and the delivery compares it.
 EventArrives(e) ==
   /\ status["c"] = "started"
   /\ (~EnvScoped \/ e = WaitEnv)

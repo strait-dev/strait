@@ -33,7 +33,7 @@ func TestIntegration_SDKEventTriggerLimit(t *testing.T) {
 	}
 	reset := func(t *testing.T) {
 		t.Helper()
-		_, err := f.db.Pool.Exec(context.Background(), `UPDATE event_triggers SET status = 'canceled' WHERE status = 'waiting'`)
+		_, err := f.db.Pool.Exec(context.Background(), `UPDATE run_waits SET status = 'canceled' WHERE status = 'waiting'`)
 		require.NoError(t, err)
 	}
 

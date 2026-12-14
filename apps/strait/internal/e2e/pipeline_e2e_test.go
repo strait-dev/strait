@@ -50,6 +50,7 @@ func wfSetup(t *testing.T) *api.Server {
 		Queue:            testQueue,
 		PipelineEngine:   engine,
 		PipelineCallback: callback,
+		Approvals:        approvalsOf(t, callback),
 	}))
 }
 
@@ -62,6 +63,12 @@ func closeAfterTest(t *testing.T, srv *api.Server) *api.Server {
 
 func wfDoReq(t *testing.T, srv *api.Server, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return wfProjectReq(t, srv, "", method, path, body)
+}
+
+// wfProjectReq is wfDoReq inside a project.
+func wfProjectReq(t *testing.T, srv *api.Server, projectID, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
 
 	var req *http.Request
 	if body == "" {
@@ -71,6 +78,9 @@ func wfDoReq(t *testing.T, srv *api.Server, method, path, body string) *httptest
 	}
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Actor-Id", "test:e2e-actor")
+	if projectID != "" {
+		req.Header.Set("X-Project-Id", projectID)
+	}
 	req.Header.Set("Content-Type", "application/json")
 
 	w := httptest.NewRecorder()

@@ -21,6 +21,11 @@ const (
 	TimerSleep TimerKind = "sleep"
 	// TimerEventTimeout times out an event wait. The subject is its event trigger.
 	TimerEventTimeout TimerKind = "event_timeout"
+	// TimerEventDelivery wakes the open waits on the key of an event, a block of them at a time.
+	// The subject is the event.
+	TimerEventDelivery TimerKind = "event_delivery"
+	// TimerEventMatch looks for an event that one wait may take. The subject is its event trigger.
+	TimerEventMatch TimerKind = "event_match"
 	// TimerRunDeadline ends a run whose run timeout passed. The subject is the run.
 	TimerRunDeadline TimerKind = "run_deadline"
 	// TimerPipelineTimeout ends a pipeline run whose timeout passed. The subject
@@ -375,7 +380,7 @@ func (q *Queries) LockRunsOfEventWaits(ctx context.Context, triggerIDs []string)
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	if _, err := q.db.Exec(ctx, `
 		SELECT r.id FROM runs r
-		 WHERE r.id IN (SELECT job_run_id FROM event_triggers WHERE id = ANY($1) AND job_run_id IS NOT NULL)
+		 WHERE r.id IN (SELECT job_run_id FROM run_waits WHERE id = ANY($1) AND job_run_id IS NOT NULL)
 		 ORDER BY r.id
 		   FOR NO KEY UPDATE`, triggerIDs); err != nil {
 		return fmt.Errorf("lock runs of event waits: %w", err)

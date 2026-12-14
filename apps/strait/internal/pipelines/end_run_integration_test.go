@@ -131,7 +131,7 @@ func (s *timerStack) assertCanceled(t *testing.T, pipelineRunID string) {
 	assert.Equal(t, domain.StepCanceled, s.step(t, pipelineRunID, "wait").Status)
 	var waiting int
 	require.NoError(t, s.db.Pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM event_triggers WHERE pipeline_run_id = $1 AND status = 'waiting'`, pipelineRunID).Scan(&waiting))
+		`SELECT count(*) FROM run_waits WHERE pipeline_run_id = $1 AND status = 'waiting'`, pipelineRunID).Scan(&waiting))
 	assert.Zero(t, waiting)
 }
 

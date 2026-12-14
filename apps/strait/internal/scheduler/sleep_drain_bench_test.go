@@ -58,7 +58,7 @@ func seedSleeps(b *testing.B, ctx context.Context, db *testutil.TestDB, n int) {
 		SELECT step_run_id, run_id, $1, 'nap', 'waiting', now() FROM bench_sleep`, step.ID)
 	require.NoError(b, err)
 	_, err = conn.Exec(ctx, `
-		INSERT INTO event_triggers (id, event_key, project_id, source_type, trigger_type,
+		INSERT INTO run_waits (id, event_key, project_id, source_type, trigger_type,
 			pipeline_run_id, pipeline_step_run_id, status, timeout_secs, requested_at, expires_at)
 		SELECT 'slp:' || step_run_id, 'sleep:' || run_id || ':nap', $1, 'pipeline_step', 'sleep',
 			run_id, step_run_id, 'waiting', 3600, now(), now() + interval '1 hour'
@@ -147,7 +147,7 @@ func BenchmarkSleepWake(b *testing.B) {
 				UPDATE timers t SET fire_at = start.at + ranked.n * (interval '1 second' / `+strconv.Itoa(rate)+`)
 				  FROM ranked, start WHERE t.kind = 'sleep' AND t.subject_id = ranked.subject_id
 				RETURNING t.subject_id, t.fire_at)
-			UPDATE event_triggers e SET expires_at = moved.fire_at FROM moved WHERE e.id = moved.subject_id`)
+			UPDATE run_waits e SET expires_at = moved.fire_at FROM moved WHERE e.id = moved.subject_id`)
 		require.NoError(b, err)
 		_, err = db.Pool.Exec(ctx, `SELECT pg_notify('strait_timers', '')`)
 		require.NoError(b, err)
@@ -162,7 +162,7 @@ func BenchmarkSleepWake(b *testing.B) {
 		require.NoError(b, db.Pool.QueryRow(ctx, `
 			WITH late AS (
 				SELECT extract(epoch FROM w.at - e.expires_at) * 1000 AS ms
-				  FROM bench_wake w JOIN event_triggers e ON e.pipeline_run_id = w.run_id)
+				  FROM bench_wake w JOIN run_waits e ON e.pipeline_run_id = w.run_id)
 			SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY ms),
 			       percentile_cont(0.99) WITHIN GROUP (ORDER BY ms),
 			       max(ms) FROM late`).Scan(&p50, &p99, &worst))

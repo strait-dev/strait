@@ -595,10 +595,6 @@ func (mock *APIStoreMock) ListEventTriggersByProjectScoped(ctx context.Context, 
 	return mock.ListEventTriggersByProject(ctx, scope.ProjectID(), tenantEnvironmentID(scope), status, pipelineRunID, sourceType, limit, cursor)
 }
 
-func (mock *APIStoreMock) ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope store.ProjectScope, prefix string) ([]domain.EventTrigger, error) {
-	return mock.ListEventTriggersByKeyPrefix(ctx, prefix, scope.ProjectID())
-}
-
 func (mock *APIStoreMock) GetEventTriggerStatsScoped(ctx context.Context, scope store.TenantScope) (*store.EventTriggerStats, error) {
 	return mock.GetEventTriggerStats(ctx, scope.ProjectID(), tenantEnvironmentID(scope))
 }

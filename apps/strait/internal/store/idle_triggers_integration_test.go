@@ -15,7 +15,7 @@ import (
 	"strait/internal/testutil"
 )
 
-// The triggers of runs and event_triggers look for a row they care for before they do their work. The
+// The triggers of runs and run_waits look for a row they care for before they do their work. The
 // look must not skip a statement that has one: a lost wake leaves a run waiting for the next poll, and a
 // lost event is never sent.
 func TestIdleTriggers_SkipOnlyStatementsWithNothingToDo(t *testing.T) {
@@ -79,14 +79,14 @@ func TestIdleTriggers_SkipOnlyStatementsWithNothingToDo(t *testing.T) {
 			_, err := conn.Exec(ctx, sql, id)
 			require.NoError(t, err)
 		}
-		_, err := conn.Exec(ctx, `INSERT INTO event_triggers (id, event_key, project_id, source_type, expires_at)
+		_, err := conn.Exec(ctx, `INSERT INTO run_waits (id, event_key, project_id, source_type, expires_at)
 			VALUES ($1, $1, $2, 'job_run', now() + interval '1 hour')`, id, projectID)
 		require.NoError(t, err)
-		exec(`UPDATE event_triggers SET status = 'received' WHERE id = $1 AND status = 'canceled'`)
-		exec(`UPDATE event_triggers SET error = 'same status' WHERE id = $1`)
+		exec(`UPDATE run_waits SET status = 'received' WHERE id = $1 AND status = 'canceled'`)
+		exec(`UPDATE run_waits SET error = 'same status' WHERE id = $1`)
 		assert.Equal(t, []string{"event_trigger.created"}, topics())
-		exec(`UPDATE event_triggers SET status = 'received' WHERE id = $1`)
-		exec(`DELETE FROM event_triggers WHERE id = $1`)
+		exec(`UPDATE run_waits SET status = 'received' WHERE id = $1`)
+		exec(`DELETE FROM run_waits WHERE id = $1`)
 		assert.Equal(t, []string{"event_trigger.created", "event_trigger.state_changed", "event_trigger.deleted"}, topics())
 	})
 }
