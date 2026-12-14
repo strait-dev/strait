@@ -23,9 +23,13 @@ The run view shows each step:
 - **Input and output**: JSON payloads passed into and returned from each step.
 - **Error details**: error message and class for failed steps.
 - **Attempt count**: which retry attempt this execution represents.
+- **Decisions**: why the step started, was held back, or was skipped, oldest first.
+- **Cost**: the recorded compute cost of the step's run.
 - **Data flow**: what data passed between dependent steps, with byte sizes.
 
-The pipeline debugger works for both completed and in-progress runs. Running pipelines show pending and waiting steps with their current status.
+The pipeline debugger works for both completed and in-progress runs. Running pipelines show pending and waiting steps with their current status, and `expected_completion_at` when Strait can [estimate it](/concepts/durable-pipelines#completion-estimates).
+
+Anyone who may read the run may read its debug view. A key bound to one environment sees only the steps it can reach.
 
 ## Run Comparison
 

@@ -1,6 +1,6 @@
 ---
 title: "Pipeline Simulator"
-description: "Preview the order a pipeline's steps would run in before triggering a real run."
+description: "Play a pipeline run in memory, with injected failures, before triggering a real one."
 sidebarTitle: "Simulator"
 ---
 
@@ -10,51 +10,80 @@ sidebarTitle: "Simulator"
 - [Debug pipelines](/concepts/pipeline-debugger)
 - [Review pipeline test suites](/concepts/pipeline-test-suites)
 
-The pipeline simulator returns the predicted execution order of a pipeline's steps without running anything. It resolves each step's dependencies and reports the order they would run in, so you can sanity-check the wiring before triggering a real run.
+The pipeline simulator plays a run of a pipeline in memory and returns what would happen: the order of the steps, which ones run in parallel, which branches are taken, what a failure does, and what the undo would take back.
 
-This is a static plan based on step dependencies. The simulator does not call your endpoints, execute steps, evaluate conditions, or use a payload.
+It decides with the same rules as the engine, and it calls none of your endpoints and starts no run.
 
 ## When to Use
 
-- After adding or reordering steps, to confirm dependencies resolve into the order you expect.
+- After adding or reordering steps, to confirm the dependencies and conditions do what you expect.
+- To see what a failed step does to the rest of the run before it happens in production.
 - Before triggering the first run of a newly published version.
-- To catch a step that runs earlier or later than intended because of a missing or extra `depends_on`.
 
 ## Simulating a Pipeline
 
 ```bash
-curl -X POST http://localhost:8080/v1/pipelines/order-processing/simulate \
-  -H "Authorization: Bearer $STRAIT_API_KEY"
+curl -X POST http://localhost:8080/v1/pipelines/YOUR_PIPELINE_ID/simulate \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "mode": "failure_injection",
+    "failure_injection": {"charge-payment": "card declined"}
+  }'
 ```
 
-The simulator uses the pipeline's current published version. The response lists the resolved order:
-
-```json
-{
-  "pipeline_id": "order-processing",
-  "version": 3,
-  "predicted_order": [
-    "validate-order",
-    "charge-payment",
-    "reserve-inventory",
-    "send-confirmation"
-  ],
-  "step_count": 4
-}
-```
+The simulator uses the pipeline's current published version. The body takes:
 
 | Field | Description |
 | :--- | :--- |
-| `pipeline_id` | The pipeline that was simulated. |
-| `version` | The published version the order was computed from. |
-| `predicted_order` | Step refs in the order they would run, resolved from `depends_on`. |
-| `step_count` | Number of steps in the pipeline. |
+| `mode` | `dry_run` (the default) completes every step. `failure_injection` makes the named steps fail. `sandbox` is an alias of `dry_run`. |
+| `failure_injection` | The steps that fail, each with its error, at most 1,024 characters. Only with the mode `failure_injection`. |
+| `payload` | Must be valid JSON. Conditions do not read it, and it is not stored. |
 
-## How the Order Is Computed
+A definition with a cycle, an unknown dependency, or no steps gets `400`.
 
-Strait performs a topological sort of the steps' `depends_on` relationships, so a step always appears after the steps it depends on. The order is deterministic: independent steps are returned in a stable, sorted sequence rather than at random.
+## Reading the Result
 
-Steps with no dependency relationship between them can run in parallel at runtime even though `predicted_order` lists them in sequence. To see the full dependency structure, including which steps are independent, use the pipeline graph at `GET /v1/pipelines/{pipelineID}/graph`.
+| Field | Description |
+| :--- | :--- |
+| `status` | How the run would end. |
+| `execution_plan` | Each step in the order the run decides about it, with its `status`, `parallel_group`, `starts_at_ms`, `ends_at_ms`, estimated cost, and `condition_met`. |
+| `condition_results` | Whether each condition held. |
+| `failure_paths` | The steps that failed, with their errors. |
+| `undo_order` | The steps the undo would take back, in its order. |
+| `dag` | The steps and their dependencies, for drawing a graph. |
+| `estimated_duration_secs`, `estimated_cost_microusd` | The time and cost of the whole run. |
+| `predicted_order`, `step_count`, `version` | Step refs in dependency order, the number of steps, and the version simulated. |
+
+Times come from the pipeline's past runs. A step that has none uses its `expected_duration_secs`. Costs come from the past runs of each job.
+
+## Saving and Sharing
+
+`POST /v1/pipelines/{pipelineID}/simulations` takes the same body, and keeps the result for 30 days. Read it again with `GET /v1/pipelines/{pipelineID}/simulations/{simulationID}`.
+
+To show a saved simulation to somebody else in the project, share it:
+
+```bash
+curl -X POST http://localhost:8080/v1/pipelines/YOUR_PIPELINE_ID/simulations/YOUR_SIMULATION_ID/share \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"expires_in_secs": 86400}'
+```
+
+The answer has a `token`, shown once, and `expires_at`. A share lasts 7 days unless you say otherwise, and never outlives the simulation. Sharing again replaces the token, and `DELETE` on the same path ends the share at once.
+
+Read a share by sending its token in the body:
+
+```bash
+curl -X POST http://localhost:8080/v1/pipeline-simulations/shared \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"token": "YOUR_SHARE_TOKEN"}'
+```
+
+A token works only for callers of the same project who may read pipelines. A shared simulation leaves out injected errors, costs, and job IDs.
+
+Each caller can simulate, save, share, and read shares 60 times a minute.
 
 ## Related
 

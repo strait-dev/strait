@@ -10,11 +10,7 @@ sidebarTitle: "Test Suites"
 - [Debug pipelines](/concepts/pipeline-debugger)
 - [Review release docs checklist](/development/release-docs-checklist)
 
-<Note>
-Pipeline test suites are planned. The format below is the intended design; Strait does not run test suites yet.
-</Note>
-
-Test suites will let you define expected pipeline outcomes and check them automatically, in CI, before deploying pipeline changes.
+A test suite says how a pipeline should end for given answers of its steps. Strait plays each test in memory on the [simulator](/concepts/pipeline-simulator), so a suite calls none of your endpoints and starts no run.
 
 ## When to Use
 
@@ -24,7 +20,7 @@ Test suites will let you define expected pipeline outcomes and check them automa
 
 ## Defining a Test Suite
 
-Each test specifies a pipeline, a sample payload, mock responses, and expected outcomes:
+Each test names a pipeline by its slug, mocks answers of its steps, and lists what must hold once the run ended:
 
 ```json
 {
@@ -34,7 +30,7 @@ Each test specifies a pipeline, a sample payload, mock responses, and expected o
       "pipeline": "order-processing",
       "payload": {"order_id": "test-123", "amount": 99.99},
       "mocks": {
-        "payment-service": {
+        "charge-payment": {
           "response": {"status": "charged", "transaction_id": "txn-456"},
           "status_code": 200
         }
@@ -57,22 +53,33 @@ Each test specifies a pipeline, a sample payload, mock responses, and expected o
 | Step status | `step` + `status` | A step reached the expected terminal status |
 | Output contains | `step` + `output_contains` | Step output includes a substring |
 | Pipeline status | `pipeline_status` | The overall pipeline reached the expected outcome |
-| Duration bound | `step` + `duration_under` | Step completed within a time limit |
+| Duration bound | `step` + `duration_under` | The step took less than this time. The step `total` is the whole run |
+
+Every field an assertion sets is checked. A failed one reports the expected and the actual value.
 
 ## Mock Responses
 
-Use mock responses so tests do not call real services. Each mock accepts:
+`mocks` holds the answers of steps, by step ref. A step with no mock completes with no output. Each mock accepts:
 
-- `response`: JSON response body returned to the step.
-- `status_code`: HTTP status code. Defaults to 200.
+- `response`: JSON response body of the step.
+- `status_code`: HTTP status code. Defaults to 200. A status that would fail a real run fails the step.
 - `headers`: response headers.
-- `latency_ms`: simulated response delay in milliseconds.
+- `latency_ms`: how long the step takes on the clock of the simulation. Nobody waits for it.
 
-Mocks keep test results repeatable.
+## Running a Suite
+
+```bash
+curl -X POST "http://localhost:8080/v1/pipeline-test-suites/run" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d @pipeline-tests.json
+```
+
+The answer is `200` when tests fail too, so read `passed`. Add `?filter=payment` to run only the tests whose name contains that text. A suite is JSON, with at most 100 tests and 100 assertions in each, and runs for at most 10 seconds. Each caller can run 30 suites a minute.
 
 ## Running in CI
 
-Test results can be emitted as JUnit XML for CI systems:
+Add `?format=junit` to get JUnit XML that CI systems can read:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -84,11 +91,7 @@ Test results can be emitted as JUnit XML for CI systems:
 </testsuite>
 ```
 
-Exit code 0 when all tests pass, 1 when any test fails. Run a subset of tests by name pattern:
-
-```bash
-strait test --filter "payment failure"
-```
+Suites run against the live version of each pipeline in the key's project, so point CI at a project that has the version you want to check.
 
 ## Related
 

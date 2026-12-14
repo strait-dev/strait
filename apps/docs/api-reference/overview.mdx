@@ -207,7 +207,10 @@ Every error response follows the same shape:
 
 ### Version Analysis
 
-- `POST /v1/pipelines/{pipelineID}/simulate`: Returns snapshot ordering metadata (`predicted_order`, `step_count`).
+- `POST /v1/pipelines/{pipelineID}/simulate`: Plays a run in memory and returns its trace. See [Pipeline Simulator](/concepts/pipeline-simulator).
+- `POST /v1/pipelines/{pipelineID}/simulations`: Simulates and keeps the result for 30 days. `GET .../simulations/{simulationID}` reads it, and `POST` or `DELETE .../simulations/{simulationID}/share` shares it or ends the share.
+- `POST /v1/pipeline-simulations/shared`: Reads a shared simulation by its token.
+- `POST /v1/pipeline-test-suites/run`: Runs a [test suite](/concepts/pipeline-test-suites) and answers with JSON or JUnit XML.
 - `GET /v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID}`: Added/removed step refs between versions.
 - `GET /v1/pipelines/{pipelineID}/versions/{versionID}/impact`: How many sampled runs currently match a version.
 

@@ -77,11 +77,27 @@ This pipeline waits up to 24 hours for payment, pauses for approval on high-valu
 
 ## Completion Estimates
 
-Completion estimates are planned and do not work yet. The API accepts `expected_duration_secs` on a step and saves it with the pipeline, but no run uses it to estimate a finish time, so a run's `expected_completion_at` is not set.
+While a run is running, `GET /v1/pipeline-runs/{pipelineRunID}`, its timeline, and its debug view return `expected_completion_at`: when the run should end.
+
+Strait takes the median time each step needed in the last 20 runs of the pipeline, and adds up the longest path through the steps that have not ended. A step with no past run uses its `expected_duration_secs`. The estimate moves as steps finish, and can be up to 10 seconds old.
+
+The field is missing when nothing is known about the remaining steps, when the run is paused, and after it ends. Lists of runs do not include it.
 
 ## Step Notifications
 
-Step notifications are planned and do not work yet. The API accepts `stage_notifications` on a step and saves it with the pipeline, but Strait sends nothing when that step completes, fails, or is skipped.
+Set `stage_notifications` on a step to tell your [notification channels](/guides/pipeline-approvals#notifications) how it ended:
+
+```json
+{
+  "step_ref": "charge-payment",
+  "job_id": "YOUR_JOB_ID",
+  "stage_notifications": {"on_complete": true, "on_failure": true, "on_skipped": false}
+}
+```
+
+Every enabled channel that covers the run's environment gets `step.completed`, `step.failed`, or `step.skipped`, with the pipeline, the run, the step, and the time. Step inputs, outputs, and errors are not sent.
+
+The notification commits together with the step and goes out afterwards, so a channel that is down is tried again and never holds up the pipeline.
 
 To tell people that a step is waiting for approval, see [approval notifications](/guides/pipeline-approvals#notifications).
 
