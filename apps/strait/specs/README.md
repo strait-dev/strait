@@ -82,6 +82,8 @@ which function or statement each action stands for.
 | [workflowwaitlocks](workflowwaitlocks/README.md) | the lock order of saves, opens of waits, events, wakes and cancels of workflow runs: no deadlock; design of P5, before the code |
 | [stepretry](stepretry/README.md) | the tries of one workflow step: the count, the delay, the window, lost replies and dead calls; design of P5, before the code |
 | [workflowall](workflowall/README.md) | `step.all`: its limit, `failFast`, and the outcome and results a replay must give again; design of P5, before the code |
+| [workflowversion](workflowversion/README.md) | code that changes under a workflow run: the mismatch check, `step.patched`, a version that is gone, `hold`, and the replay of a dead letter; design of P5, before the code |
+| [workflowcleanup](workflowcleanup/README.md) | the cleanups of `step.defer`: the run that carries them out, its start after the last call, the order, and kills; design of P5, before the code |
 | [batch-create](batch-create/README.md) | concurrent batch and single job creates: the order of the inserts and limit locks, slug conflicts, deadlock victims, and jobs of one batch chained to each other |
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of workflow runs and the run limit locks they hold until they commit |
