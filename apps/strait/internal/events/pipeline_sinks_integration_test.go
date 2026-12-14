@@ -48,7 +48,7 @@ func TestRelayPipelineSinksOnPostgres(t *testing.T) {
 	require.NoError(t, f.queries.UpdateStepRunStatus(f.ctx, stepRun.ID, domain.StepFailed,
 		map[string]any{"finished_at": finished, "error": "endpoint returned 500"}))
 	require.NoError(t, f.queries.UpdatePipelineRunStatus(f.ctx, run.ID, domain.WfStatusRunning, domain.WfStatusFailed,
-		map[string]any{"finished_at": finished}))
+		map[string]any{"finished_at": finished, "failure_reason": domain.FailureReasonJobError}))
 
 	analytics := &collectedRecords{}
 	relay, sinks := f.relay(t, func(c *events.Config) { c.Analytics = analytics })

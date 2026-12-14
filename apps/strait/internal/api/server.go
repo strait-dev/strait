@@ -570,6 +570,9 @@ func (s *Server) Close() {
 	if s.workerJobBarrier != nil {
 		s.workerJobBarrier.Stop()
 	}
+	if s.pipelineEstimates != nil {
+		s.pipelineEstimates.close()
+	}
 	s.dbGates.stop()
 	if s.healthSampler != nil {
 		s.healthSampler.Stop()

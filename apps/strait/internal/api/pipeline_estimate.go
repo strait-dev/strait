@@ -39,6 +39,11 @@ func newPipelineEstimates() *pipelineEstimates {
 	}
 }
 
+func (e *pipelineEstimates) close() {
+	e.stepTimes.Close()
+	e.runs.Close()
+}
+
 // typicalStepTimes is how long the steps of a pipeline took in the last runs the caller
 // can see. The map is shared: callers only read it.
 func (s *Server) typicalStepTimes(ctx context.Context, projectID, pipelineID string) (map[string]time.Duration, error) {

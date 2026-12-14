@@ -63,6 +63,9 @@ func (s *Server) handleSimulatePipeline(ctx context.Context, input *SimulatePipe
 
 // simulatePipeline plays the live version of the caller's pipeline in memory.
 func (s *Server) simulatePipeline(ctx context.Context, input *SimulatePipelineInput) (*pipelineSimulationBody, error) {
+	if err := validatePayloadSize(input.Body.Payload); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
 	wf, err := s.ownedPipeline(ctx, input.PipelineID)
 	if err != nil {
 		return nil, err
@@ -75,8 +78,31 @@ func (s *Server) simulatePipeline(ctx context.Context, input *SimulatePipelineIn
 	if err != nil {
 		return nil, internalError("failed to load pipeline steps", err)
 	}
+	req, err := simulateRequestOf(&input.Body, wf, steps)
+	if err != nil {
+		return nil, err
+	}
+	if req.Typical, err = s.typicalStepTimes(ctx, wf.ProjectID, wf.ID); err != nil {
+		return nil, internalError("failed to load step times", err)
+	}
+	costs, err := s.jobCostEstimates(ctx, scope, steps)
+	if err != nil {
+		return nil, internalError("failed to estimate step costs", err)
+	}
+	result, err := pipelines.SimulatePipeline(ctx, steps, req, costs)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	return &pipelineSimulationBody{
+		PipelineID: wf.ID, Version: wf.Version, StepCount: len(steps), PredictedOrder: pipelines.PlanOrder(steps), SimulationResult: *result,
+	}, nil
+}
+
+// simulateRequestOf is what the simulator gets for a caller's request, or a 400 when the request or the
+// graph of the pipeline cannot be played.
+func simulateRequestOf(body *simulatePipelineRequest, wf *domain.Pipeline, steps []domain.PipelineStep) (*pipelines.SimulateRequest, error) {
 	req := &pipelines.SimulateRequest{
-		Mode: input.Body.Mode, Payload: input.Body.Payload, FailureInjection: input.Body.FailureInjection,
+		Mode: body.Mode, Payload: body.Payload, FailureInjection: body.FailureInjection,
 		MaxParallelSteps: wf.MaxParallelSteps, UndoOnFailure: wf.UndoOnFailure,
 	}
 	if req.Mode == "" {
@@ -93,20 +119,7 @@ func (s *Server) simulatePipeline(ctx context.Context, input *SimulatePipelineIn
 	if err := pipelines.ValidateDAG(steps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	if req.Typical, err = s.typicalStepTimes(ctx, wf.ProjectID, wf.ID); err != nil {
-		return nil, internalError("failed to load step times", err)
-	}
-	costs, err := s.jobCostEstimates(ctx, scope, steps)
-	if err != nil {
-		return nil, internalError("failed to estimate step costs", err)
-	}
-	result, err := pipelines.SimulatePipeline(ctx, steps, req, costs)
-	if err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
-	}
-	return &pipelineSimulationBody{
-		PipelineID: wf.ID, Version: wf.Version, StepCount: len(steps), PredictedOrder: pipelines.PlanOrder(steps), SimulationResult: *result,
-	}, nil
+	return req, nil
 }
 
 // jobCostEstimates is what one run of each job of the steps is expected to cost.
