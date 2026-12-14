@@ -67,6 +67,7 @@ func (q *Queries) RecordLateRunResult(ctx context.Context, scope ProjectScope, r
 		return false, fmt.Errorf("record late run result: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	const query = `
 WITH kept AS (
 	UPDATE run_attempts a SET late_result = $4::jsonb

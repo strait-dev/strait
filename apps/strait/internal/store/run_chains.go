@@ -66,6 +66,7 @@ func (q *Queries) ClaimRunChains(ctx context.Context, system SystemScope, limit 
 	var claimed []RunChain
 	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
 		claimed = claimed[:0]
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		rows, err := tq.db.Query(ctx, `
 			WITH due AS (
 				SELECT run_id FROM run_chains

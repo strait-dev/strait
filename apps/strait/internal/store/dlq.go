@@ -14,10 +14,14 @@ import (
 // The dead letter queue is the dead_letter runs no replay has been made of. A
 // replay is a new run that names its original in replay_of_run_id; the original
 // is never written again.
+//
+// run-kinds: all. It is right for a run of any kind.
 const dlqNotReplayed = "NOT EXISTS (SELECT 1 FROM runs replay WHERE replay.replay_of_run_id = r.id)"
 
 // DeadLetterQueuedSQL selects, from runs r, the dead letters still in the queue:
 // not hidden and not replayed. Every depth that is counted uses it.
+//
+// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 const DeadLetterQueuedSQL = "r.state = 'dead_letter' AND r.index_state = 'dead_letter' AND r.visible_until IS NULL AND " + dlqNotReplayed
 
 // ErrRunAlreadyReplayed refuses to replay a dead letter that has left the queue.
@@ -37,6 +41,7 @@ func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope TenantScop
 		limit = 50
 	}
 	args := sqlArgs{projectID}
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
@@ -74,6 +79,7 @@ func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope Te
 	}
 
 	args := sqlArgs{projectID, jobArg, masked}
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
@@ -102,6 +108,7 @@ func (q *Queries) ListDeadLetterRunIDs(ctx context.Context, scope TenantScope, l
 		return nil, fmt.Errorf("list dead letter run ids: %w", err)
 	}
 	args := sqlArgs{projectID}
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `
 		SELECT r.id FROM runs r
 		WHERE r.project_id = $1 AND r.state = 'dead_letter' AND r.index_state = 'dead_letter' AND ` + dlqNotReplayed +
@@ -225,6 +232,7 @@ func (q *Queries) ListDLQDepthByJob(ctx context.Context) ([]DLQJobDepth, error) 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDLQDepthByJob")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `
 		SELECT r.definition_id, COALESCE(j.webhook_url, ''), count(*) AS dlq_count, j.dlq_alert_threshold
 		FROM runs r

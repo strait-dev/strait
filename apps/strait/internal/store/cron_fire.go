@@ -285,6 +285,7 @@ func (q *Queries) CountRunsByProjects(ctx context.Context, system SystemScope, p
 		return nil, fmt.Errorf("count runs by projects: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
 		SELECT unfinished.project_id, unfinished.runs - COALESCE(running.runs, 0), COALESCE(running.runs, 0)
 		FROM (
@@ -330,6 +331,7 @@ func (q *Queries) CountRunsForJobsSince(ctx context.Context, system SystemScope,
 
 	ids := lo.Map(windows, func(w JobWindow, _ int) string { return w.JobID })
 	seconds := lo.Map(windows, func(w JobWindow, _ int) float64 { return w.Window.Seconds() })
+	// run-kinds: job. The statement names the job.
 	return q.countByJob(ctx, `
 		SELECT w.id, count(r.definition_id)
 		FROM unnest($1::uuid[], $2::float8[]) AS w(id, seconds)
@@ -350,6 +352,7 @@ func (q *Queries) CountActiveRunsForJobs(ctx context.Context, system SystemScope
 	if excludeRunIDs == nil {
 		excludeRunIDs = []string{}
 	}
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	return q.countByJob(ctx, `
 		SELECT definition_id, count(*)
 		FROM runs

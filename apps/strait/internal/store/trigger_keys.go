@@ -154,6 +154,7 @@ func (q *Queries) GetRunByIdempotencyKey(ctx context.Context, jobID, idempotency
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunByIdempotencyKey")
 	defer span.End()
 
+	// run-kinds: job. The statement names the job.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM jobs d
 		JOIN trigger_keys k ON k.project_id = d.project_id AND k.scope_kind = 'job' AND k.scope_id = d.id

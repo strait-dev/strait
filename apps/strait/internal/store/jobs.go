@@ -596,13 +596,11 @@ func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id 
 
 	// Now check for active runs under the job-row lock.
 	var activeCount int
-	err = q.db.QueryRow(ctx,
-		`SELECT COUNT(*)
+	// run-kinds: job. The statement names the job.
+	err = q.db.QueryRow(ctx, `SELECT COUNT(*)
 		 FROM runs jr
 		 WHERE jr.definition_id = $1
-		   AND jr.index_state IN `+runUnfinishedIndexStates,
-		id,
-	).Scan(&activeCount)
+		   AND jr.index_state IN `+runUnfinishedIndexStates, id).Scan(&activeCount)
 	if err != nil {
 		return fmt.Errorf("delete job check active runs: %w", err)
 	}
@@ -612,6 +610,7 @@ func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id 
 
 	// Delete related data before removing the job (FK constraints).
 	var deletedRuns int64
+	// run-kinds: job. The statement names the job.
 	deleteRuns := runDeleteSQL(`SELECT id FROM runs WHERE definition_id = $1 ORDER BY id FOR UPDATE`)
 	if err := q.db.QueryRow(ctx, deleteRuns, id).Scan(&deletedRuns); err != nil {
 		return fmt.Errorf("delete job runs: %w", err)
@@ -791,6 +790,7 @@ func (q *Queries) BulkCountExecutingRunsByOrg(ctx context.Context, orgIDs []stri
 		return map[string]int{}, nil
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := q.db.Query(ctx, `
 		SELECT org_ref_of(p.org_id), COUNT(r.id)::int
 		FROM `+RunningRunsSQL+`
@@ -820,6 +820,7 @@ func (q *Queries) ListOrgsWithExecutingRuns(ctx context.Context) ([]string, erro
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOrgsWithExecutingRuns")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		SELECT DISTINCT org_ref_of(p.org_id)
 		FROM projects p

@@ -258,6 +258,7 @@ func (q *Queries) SweepReadyEvents(ctx context.Context, system SystemScope, limi
 	var deleted int64
 	// A session that cannot see a run must not take its row for a deleted run's.
 	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		tag, err := tq.db.Exec(ctx, `
 			DELETE FROM strait_pgque_ready_events
 			WHERE ctid = ANY(ARRAY(
@@ -294,6 +295,7 @@ func (q *Queries) SweepParkedRuns(ctx context.Context, system SystemScope, limit
 	var deleted int64
 	// A session that cannot see a run must not take its row for a deleted run's.
 	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		tag, err := tq.db.Exec(ctx, `
 			DELETE FROM run_parked
 			WHERE ctid = ANY(ARRAY(

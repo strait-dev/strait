@@ -289,6 +289,7 @@ func (q *Queries) GetJobGroupStats(ctx context.Context, scope ProjectScope, grou
 		return nil, err
 	}
 
+	// run-kinds: job. The statement names the job.
 	query := `
 		SELECT jr.state, COUNT(*)
 		FROM runs jr

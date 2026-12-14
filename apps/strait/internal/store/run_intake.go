@@ -185,6 +185,8 @@ const runInsertState = `(CASE WHEN NOT i.follows_schedule THEN i.state
 // timeout counts from the time the run is due. An attempt timeout of the run's own is held to its
 // version's, which a canary may have chosen after the caller's was checked; a pipeline's run keeps
 // its step's, which may be longer.
+//
+// run-kinds: job. The statement names the job.
 const runInsertValues = `i.id, s.project_id, s.environment_id, s.definition_id, COALESCE(s.version_id, i.version_id), s.version,
 	` + runInsertState + `, i.failure_reason, i.attempt,
 	COALESCE(NULLIF(i.max_attempts, 0), s.max_attempts, 1),
@@ -204,6 +206,8 @@ const runInsertValues = `i.id, s.project_id, s.environment_id, s.definition_id, 
 		ELSE LEAST(i.timeout_secs, s.timeout_secs) END`
 
 // state-ok: idx_runs_idempotency finds the runs of the key.
+//
+// run-kinds: job. The statement names the job.
 const runInsertIdempotencyGuard = `
 	  AND NOT EXISTS (
 		SELECT 1 FROM runs d
@@ -213,6 +217,8 @@ const runInsertIdempotencyGuard = `
 
 // A run its parent spawns is part of the parent's work, so it cannot start after the parent's
 // run timeout. A job chained on the parent's outcome is not.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const runInsertParentDeadlineGuard = `
 	  AND NOT EXISTS (
 		SELECT 1 FROM runs p
@@ -732,6 +738,7 @@ func InsertRuns(ctx context.Context, db DBTX, runs []*domain.JobRun) error {
 func runInsertRefusal(ctx context.Context, db DBTX, run *domain.JobRun) error {
 	if isSpawnedChild(run) {
 		var late bool
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1::uuid AND project_id = $2::uuid AND deadline_at <= now())`,
 			run.ParentRunID, run.ProjectID).Scan(&late); err != nil {
 			return fmt.Errorf("look up parent of run: %w", err)

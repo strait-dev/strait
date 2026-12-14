@@ -88,6 +88,7 @@ func (q *Queries) GetRunTokenState(ctx context.Context, id string) (RunTokenStat
 	defer span.End()
 
 	var run RunTokenState
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	err := q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation, project_id FROM runs WHERE id = $1`, id).
 		Scan(&run.State, &run.Attempt, &run.ClaimGeneration, &run.ProjectID)
 	if err != nil {
@@ -169,6 +170,7 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FindRecentRunByPayload")
 	defer span.End()
 
+	// run-kinds: job. The statement names the job.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r
 		WHERE r.definition_id = $1
@@ -188,6 +190,7 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	return run, nil
 }
 
+// run-kinds: job. The statement names the job.
 const countRunsForJobSinceSQL = `SELECT count(*) FROM runs WHERE definition_id = $1 AND created_at >= $2`
 
 // CountRunsForJobSince counts the runs of a job created since the given time.
@@ -209,6 +212,7 @@ func (q *Queries) CountActiveRunsForJob(ctx context.Context, jobID string) (int,
 	defer span.End()
 
 	var count int
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs
 		WHERE definition_id = $1 AND index_state IN `+runUnfinishedIndexStates,
@@ -264,6 +268,7 @@ func (q *Queries) ListRunsByJob(ctx context.Context, jobID string, limit, offset
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByJob")
 	defer span.End()
 
+	// run-kinds: job. The statement names the job.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r WHERE r.definition_id = $1
 		ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`
@@ -436,6 +441,8 @@ func (q *Queries) ListStaleRuns(ctx context.Context, threshold time.Duration) ([
 	defer span.End()
 
 	// state-ok: the open attempts are read through their own partial index, and each names its run.
+	//
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `/* action=reaper */ SELECT ` + RunColumns("r", "a.heartbeat_at") + `, r.ready_generation
 		FROM runs r
 		JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
@@ -460,6 +467,7 @@ func (q *Queries) ListDueRuns(ctx context.Context) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDueRuns")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r WHERE r.state = 'scheduled' AND r.index_state = 'scheduled' AND r.scheduled_at <= now()
 		ORDER BY r.scheduled_at LIMIT 1000`
@@ -473,6 +481,7 @@ func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListExpiredRuns")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r WHERE r.state = 'queued' AND r.index_state = 'active' AND r.expires_at <= now()
 		  AND ` + RunNeverStarted("r") + `
@@ -510,6 +519,7 @@ func (q *Queries) ListQueueDepthByJob(ctx context.Context) ([]QueueJobDepth, err
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListQueueDepthByJob")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `
 		SELECT j.id, active.runs - running.runs, j.queue_depth_alert_threshold
 		FROM jobs j
@@ -711,6 +721,7 @@ func (q *Queries) CreateRunIterationForActiveRun(ctx context.Context, iter *doma
 		iter.ID = uuid.Must(uuid.NewV7()).String()
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		WITH active_run AS (
 			SELECT id FROM runs

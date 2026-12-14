@@ -242,6 +242,8 @@ const openTaskClaim = `COALESCE((wt.call ->> 'claim')::bigint, 0) AS claim`
 // at now.
 func requeueLostWorkerRunsSQL(openTasks, reason string) string {
 	// state-ok: the open tasks name their runs by id.
+	//
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	return `
 WITH open_tasks AS (` + openTasks + `),
 candidates AS (
@@ -394,6 +396,7 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 	}
 
 	tag, err := q.db.Exec(ctx,
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`WITH sent AS (
 			UPDATE run_attempts a SET target = COALESCE(a.target, '`+string(CallWorker)+`:' || a.claim_generation)
 			FROM runs r
@@ -596,6 +599,7 @@ func (q *Queries) RecordLateWorkerAnswer(ctx context.Context, answer WorkerAnswe
 		Attempt: answer.Attempt, Status: domain.WorkerTaskStatusResultReceived,
 	}
 	err = q.db.QueryRow(ctx,
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`UPDATE worker_tasks t
 		 SET status = 'result_received',
 		     result_status = $1,

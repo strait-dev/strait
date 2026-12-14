@@ -335,6 +335,7 @@ func (q *Queries) LockRunsOfEventWaits(ctx context.Context, triggerIDs []string)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockRunsOfEventWaits")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	if _, err := q.db.Exec(ctx, `
 		SELECT r.id FROM runs r
 		 WHERE r.id IN (SELECT job_run_id FROM event_triggers WHERE id = ANY($1) AND job_run_id IS NOT NULL)

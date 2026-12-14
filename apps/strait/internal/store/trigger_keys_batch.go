@@ -206,6 +206,7 @@ func (q *Queries) ListRunsByIdempotencyKeys(ctx context.Context, scope ProjectSc
 	if err != nil {
 		return nil, fmt.Errorf("get runs by idempotency keys: %w", err)
 	}
+	// run-kinds: job. The statement names the job.
 	rows, err := q.db.Query(ctx, `
 		SELECT k.key, r.id::text, r.state
 		FROM jobs d
@@ -261,6 +262,7 @@ func (q *Queries) ListRecentRunsByPayloads(
 	for i, payload := range payloads {
 		documents[i] = payload
 	}
+	// run-kinds: job. The statement names the job.
 	rows, err := q.db.Query(ctx, `
 		WITH asked AS MATERIALIZED (
 			SELECT payload, ord::int AS ord FROM unnest($2::jsonb[]) WITH ORDINALITY AS a(payload, ord)

@@ -418,6 +418,7 @@ func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, 
 }
 
 func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain.JobRun, error) {
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	rows, err := db.Query(ctx, `
 		SELECT r.id, r.definition_id, r.project_id, r.state, r.attempt, r.priority,
 		       r.dispatch_mode, r.queue_name

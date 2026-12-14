@@ -1,5 +1,6 @@
-// Package runstatelint rejects a query that finds runs by state without index_state. The state
-// indexes of runs name index_state, so a query that names state alone reads the whole table.
+// Package runstatelint rejects a query that finds runs by state without index_state, and a statement
+// on runs that does not say which run kinds it covers. The state indexes of runs name index_state, so
+// a query that names state alone reads the whole table.
 package runstatelint
 
 import (
@@ -31,6 +32,8 @@ type Problem struct {
 	File    string
 	Line    int
 	Message string
+	// In is the function or package-level name that holds a statement whose kinds are open.
+	In string
 }
 
 // String formats a problem as "file:line message".
@@ -55,10 +58,14 @@ func Check(root string) ([]Problem, error) {
 	for _, src := range sources {
 		problems = append(problems, src.problems(texts)...)
 	}
+	sortProblems(problems)
+	return problems, nil
+}
+
+func sortProblems(problems []Problem) {
 	slices.SortFunc(problems, func(a, b Problem) int {
 		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line))
 	})
-	return problems, nil
 }
 
 type source struct {
@@ -144,21 +151,35 @@ func (src source) packageValues() []*ast.ValueSpec {
 	return values
 }
 
-// problems checks every string expression of the file once, at its outermost concatenation.
-func (src source) problems(texts map[string]ast.Expr) []Problem {
-	line := func(pos token.Pos) int { return src.fset.Position(pos).Line }
-	marks := src.exemptions()
-	var problems []Problem
+// statement is one string expression of a file. nodes are the expression and the nodes around it.
+type statement struct {
+	sql   string
+	pos   token.Pos
+	nodes []ast.Node
+}
+
+// statements returns every string expression of the file once, at its outermost concatenation.
+func (src source) statements(texts map[string]ast.Expr) []statement {
+	var all []statement
 	ast.PreorderStack(src.file, nil, func(n ast.Node, parents []ast.Node) bool {
-		expr, ok := n.(ast.Expr)
-		if !ok || !isText(expr) || partOfText(parents) {
-			return true
-		}
-		if findsRunsByStateAlone(src.render(expr, texts, 0)) && !marks.cover(append(slices.Clone(parents), n), line) {
-			problems = append(problems, Problem{File: src.name, Line: line(expr.Pos()), Message: missingIndexState})
+		if expr, ok := n.(ast.Expr); ok && isText(expr) && !partOfText(parents) {
+			all = append(all, statement{sql: src.render(expr, texts, 0), pos: expr.Pos(), nodes: append(slices.Clone(parents), n)})
 		}
 		return true
 	})
+	return all
+}
+
+// problems checks every string expression of the file once, at its outermost concatenation.
+func (src source) problems(texts map[string]ast.Expr) []Problem {
+	line := func(pos token.Pos) int { return src.fset.Position(pos).Line }
+	marks := src.exemptions(exemptionMark)
+	var problems []Problem
+	for _, text := range src.statements(texts) {
+		if findsRunsByStateAlone(text.sql) && !marks.cover(text.nodes, line) {
+			problems = append(problems, Problem{File: src.name, Line: line(text.pos), Message: missingIndexState})
+		}
+	}
 	for _, mark := range marks {
 		switch {
 		case mark.reason == "":
@@ -179,10 +200,11 @@ type exemption struct {
 
 type exemptions []*exemption
 
-func (src source) exemptions() exemptions {
+// exemptions returns the comments of the file that hold mark.
+func (src source) exemptions(mark string) exemptions {
 	var marks exemptions
 	for _, group := range src.file.Comments {
-		_, reason, found := strings.Cut(group.Text(), exemptionMark)
+		_, reason, found := strings.Cut(group.Text(), mark)
 		if found {
 			marks = append(marks, &exemption{line: src.fset.Position(group.End()).Line, reason: strings.TrimSpace(reason)})
 		}

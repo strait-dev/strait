@@ -250,6 +250,7 @@ func (q *Queries) listStepRunsByPipelineRun(ctx context.Context, pipelineRunID s
 // stepRunInEnvironment holds the step runs of a query over pipeline_step_runs to the environment
 // bound at param. A step without a job run belongs to its pipeline run.
 func stepRunInEnvironment(param string) string {
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	return `
 		AND (pipeline_step_runs.job_run_id IS NULL OR CASE
 			WHEN EXISTS (SELECT 1 FROM runs r WHERE r.id = pipeline_step_runs.job_run_id)
@@ -977,6 +978,7 @@ func (q *Queries) ListOrphanedStepRuns(ctx context.Context) ([]OrphanedStepRun, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOrphanedStepRuns")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		SELECT wsr.id, wsr.step_ref, wsr.pipeline_run_id, jr.id AS job_run_id, jr.state AS job_status
 		FROM pipeline_step_runs wsr

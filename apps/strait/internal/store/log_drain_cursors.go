@@ -200,6 +200,7 @@ func (q *Queries) ListLogDrainBatch(
 		return nil, fmt.Errorf("list log drain batch: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	const query = `
 		SELECT f.seq, f.created_at, e.id::text, e.run_id::text, e.type, COALESCE(e.level, ''),
 		       COALESCE(e.message, ''), e.data, e.created_at

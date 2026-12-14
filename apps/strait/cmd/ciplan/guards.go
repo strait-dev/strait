@@ -63,7 +63,9 @@ var sourceGuards = []guard{
 	{dir: "internal/queue", tests: []string{
 		"TestReaderDiscipline_ASTWalkHasNoPanic", "TestReaderDiscipline_RunSelectsFilterVisibility",
 	}},
-	{dir: "internal/runstatelint", tests: []string{"TestRepositoryFindsRunsByIndexState"}},
+	{dir: "internal/runstatelint", tests: []string{
+		"TestRepositoryFindsRunsByIndexState", "TestRepositoryStatementsSayTheirRunKinds",
+	}},
 	{dir: "internal/scheduler", tests: []string{"TestTRIG034_EveryLeaderLockIsInTheLivenessTable"}},
 	{dir: "internal/skiplocklint", tests: []string{"TestRepositoryUsesOnlyTheAllowList"}},
 	{dir: "internal/store", tests: []string{

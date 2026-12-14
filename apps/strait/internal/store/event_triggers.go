@@ -506,6 +506,7 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListReceivedEventTriggersWithStaleSteps")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		(SELECT et.id, et.event_key, et.project_id, et.environment_id, et.source_type,
 		       et.pipeline_run_id, et.pipeline_step_run_id, et.job_run_id,
@@ -1014,6 +1015,7 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 // false when the run, or its live project, does not exist.
 func (q *Queries) lockRun(ctx context.Context, runID string) (domain.RunStateName, bool, error) {
 	var state domain.RunStateName
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	err := q.db.QueryRow(ctx, `
 		WITH `+runProjectLock("(SELECT project_id FROM runs WHERE id = $1::uuid)")+`
 		SELECT r.state FROM runs r
@@ -1047,6 +1049,7 @@ func (q *Queries) ResumeFromReceivedWait(ctx context.Context, triggerID, runID s
 			return err
 		}
 		var payload []byte
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		err = txQ.db.QueryRow(ctx, `
 			SELECT t.response_payload FROM event_triggers t
 			JOIN runs r ON r.id = t.job_run_id

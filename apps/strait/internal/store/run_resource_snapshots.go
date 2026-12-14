@@ -56,6 +56,7 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sco
 		snapshot.ID = uuid.Must(uuid.NewV7()).String()
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		WITH active_run AS (
 			SELECT jr.id

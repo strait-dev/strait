@@ -277,6 +277,8 @@ const (
 )`
 
 	// state-ok: each input row names its run by id.
+	//
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	runBatchCandidates = `SELECT r.id, i.* FROM runs r
 	JOIN input i ON i.run_id = r.id
 	WHERE r.state = i.from_state
@@ -408,6 +410,7 @@ func runBatchShape(rows []runMoveRow, deliveries runDeliveryRows) int {
 // runRepeatStatement writes the side rows of moves that had already happened. A delivery that is
 // there, from the first report of the move or from the outbox relay, is not written again.
 var runRepeatStatement = "WITH input AS (\n\tSELECT * FROM unnest($1::int[], $2::uuid[], $3::text[]) AS i(ord, run_id, circuit)\n),\n" +
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	runDeliveryInsert(4, `JOIN input i ON i.ord = d.ord
 	JOIN runs m ON m.id = i.run_id
 	WHERE NOT EXISTS (
@@ -601,6 +604,7 @@ type runPosition struct {
 func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, results []error) error {
 	ids := lo.Map(refused, func(row runMoveRow, _ int) string { return row.move.RunID })
 	cursor, err := q.db.Query(ctx,
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`SELECT id, state, attempt, ready_generation FROM runs WHERE id = ANY($1::uuid[])`, ids)
 	if err != nil {
 		return fmt.Errorf("move runs: read refused: %w", err)

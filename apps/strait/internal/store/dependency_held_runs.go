@@ -49,6 +49,7 @@ func (q *Queries) ListHeldRuns(ctx context.Context, system SystemScope, after *H
 			keyset = " AND (r.created_at, r.id) > ($2, $3)"
 			args = append(args, after.CreatedAt, after.ID)
 		}
+		// run-kinds: job. The statement names the job.
 		rows, err := tq.db.Query(ctx, `SELECT `+runSelectColumns()+`
 			FROM runs r
 			WHERE r.state = 'waiting' AND r.index_state = 'waiting' AND r.next_retry_at IS NULL AND r.started_at IS NULL

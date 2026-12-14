@@ -66,6 +66,7 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, scope Pro
 }
 
 func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *domain.RunCheckpoint, projectID string, attempt int) error {
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	lockQuery := `
 		SELECT id
 		FROM runs
@@ -73,6 +74,7 @@ func (q *Queries) createRunCheckpointLocked(ctx context.Context, checkpoint *dom
 		FOR UPDATE`
 	args := []any{checkpoint.RunID}
 	if projectID != "" {
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		lockQuery = `
 			SELECT jr.id
 			FROM runs jr
@@ -178,6 +180,7 @@ func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID stri
 		WHERE run_id = $1`
 	if projectID != "" {
 		project := args.add(projectID)
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		query += ` AND EXISTS (SELECT 1 FROM runs r WHERE r.id = run_checkpoints.run_id AND r.project_id = ` +
 			project + ` AND ` + liveProject(project) + `)`
 	}
@@ -270,6 +273,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, scope Project
 		output.ID = uuid.Must(uuid.NewV7()).String()
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		WITH active_run AS MATERIALIZED (
 			SELECT jr.id
