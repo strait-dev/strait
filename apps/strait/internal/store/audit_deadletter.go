@@ -31,7 +31,7 @@ func (q *Queries) CreateAuditEventDeadletter(ctx context.Context, ev *domain.Aud
 	if ev.ID == "" {
 		ev.ID = uuid.Must(uuid.NewV7()).String()
 	}
-	details := ev.Details
+	details := RedactAuditDetails(ev.Details)
 	if len(details) == 0 {
 		details = json.RawMessage(`{}`)
 	}
