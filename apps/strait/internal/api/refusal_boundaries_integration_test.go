@@ -167,7 +167,7 @@ func TestBulkPipelineReplaysInOppositeOrders(t *testing.T) {
 		}
 	}
 	slices.Reverse(second)
-	api.slowInsert(t, "pipeline_runs", "", 50*time.Millisecond)
+	api.slowInsert(t, "runs", `WHEN (NEW.kind = 'pipeline')`, 50*time.Millisecond)
 
 	logs := captureRunsLogs(t)
 	answers := make([]bulkReplayAnswer, 2)

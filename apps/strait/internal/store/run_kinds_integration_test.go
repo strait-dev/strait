@@ -101,7 +101,7 @@ func (k *runKinds) pipelineRows(t *testing.T) (rows string, side int) {
 			(SELECT count(*) FROM run_attempts WHERE run_id IN (SELECT id FROM p)) +
 			(SELECT count(*) FROM run_events WHERE run_id IN (SELECT id FROM p)) +
 			(SELECT count(*) FROM strait_pgque_ready_events WHERE run_id IN (SELECT id FROM p)) +
-			(SELECT count(*) FROM event_outbox WHERE aggregate_id IN (SELECT id::text FROM p))
+			(SELECT count(*) FROM event_outbox WHERE aggregate_type = 'run' AND aggregate_id IN (SELECT id::text FROM p))
 		FROM p`).Scan(&rows, &side))
 	return rows, side
 }

@@ -400,6 +400,9 @@ func BuildPipelineRun(pipelineID string, opts *PipelineRunOpts) *domain.Pipeline
 	}
 	if opts.Status != nil {
 		wfRun.Status = *opts.Status
+		if wfRun.Status == domain.WfStatusFailed {
+			wfRun.FailureReason = domain.FailureReasonJobError
+		}
 	}
 	if opts.TriggeredBy != nil {
 		wfRun.TriggeredBy = *opts.TriggeredBy

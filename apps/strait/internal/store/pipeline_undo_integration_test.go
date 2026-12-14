@@ -38,6 +38,9 @@ func TestPipelineUndoRows(t *testing.T) {
 	newRun := func(t *testing.T, status domain.PipelineRunStatus) *domain.PipelineRun {
 		t.Helper()
 		run := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, PipelineVersion: wf.Version, ProjectID: project, Status: status, TriggeredBy: domain.TriggerManual}
+		if status == domain.WfStatusFailed {
+			run.FailureReason = domain.FailureReasonJobError
+		}
 		require.NoError(t, q.CreatePipelineRun(ctx, run))
 		return run
 	}

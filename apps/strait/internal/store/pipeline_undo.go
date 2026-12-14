@@ -351,7 +351,8 @@ func (q *Queries) StartRunsHeldByUndo(ctx context.Context, scope ProjectScope, p
 	rows, err := q.db.Query(ctx, `
 		WITH held AS MATERIALIZED (
 			SELECT id FROM pipeline_runs
-			WHERE project_id = $2 AND waits_for_undo_of = $1 AND started_at IS NULL AND status IN ('running', 'paused')
+			WHERE id IN (SELECT run_id FROM pipeline_undo_waits WHERE project_id = $2 AND waits_for_undo_of = $1)
+			  AND project_id = $2 AND started_at IS NULL AND status IN ('running', 'paused')
 			ORDER BY id FOR NO KEY UPDATE
 		),
 		started AS (

@@ -27,6 +27,7 @@ var (
 	purgeDeletedTable = regexp.MustCompile(`DELETE FROM ([a-z_]+)`)
 	purgeCreatedTable = regexp.MustCompile(`(?s)CREATE TABLE ([a-z_0-9]+) \((.*?)\n\)`)
 	purgeRenamedTable = regexp.MustCompile(`(?m)^ALTER TABLE ([a-z_0-9]+) RENAME TO ([a-z_0-9]+);`)
+	purgeDroppedTable = regexp.MustCompile(`(?m)^DROP TABLE ([a-z_0-9]+);`)
 	purgeProjectCol   = regexp.MustCompile(`(?m)^\s+project_id\s`)
 )
 
@@ -74,6 +75,9 @@ func TestPurgeCoversEveryProjectTable(t *testing.T) {
 			if i := slices.Index(owned, m[1]); i >= 0 {
 				owned[i] = m[2]
 			}
+		}
+		for _, m := range purgeDroppedTable.FindAllStringSubmatch(string(body), -1) {
+			owned = slices.DeleteFunc(owned, func(table string) bool { return table == m[1] })
 		}
 	}
 	require.Greater(t, len(owned), 40, "the schema parse found too few project tables")

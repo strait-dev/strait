@@ -330,7 +330,7 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 	srows, err := s.DB.Query(ctx, `
 		SELECT sr.id, sr.pipeline_run_id, sr.step_ref, sr.status, COALESCE(sr.job_run_id::text, ''),
 		       COALESCE(rs.state, ''), COALESCE(rs.attempt, 0),
-		       (SELECT count(*) FROM runs j WHERE j.project_id = $1 AND j.pipeline_step_run_id = sr.id),
+		       (SELECT count(*) FROM runs j WHERE j.project_id = $1 AND j.pipeline_step_run_id = sr.id AND j.kind <> 'pipeline'),
 		       COALESCE(a.status, ''), COALESCE(sr.output::text, ''), COALESCE(sr.error, '')
 		FROM pipeline_step_runs sr
 		JOIN pipeline_runs wr ON wr.id = sr.pipeline_run_id

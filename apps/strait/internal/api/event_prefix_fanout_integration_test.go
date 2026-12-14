@@ -262,7 +262,7 @@ func (h *fanoutHarness) count(t *testing.T, query string, args ...any) int {
 
 func (h *fanoutHarness) runs(t *testing.T, projectID string) int {
 	t.Helper()
-	return h.count(t, `SELECT count(*)::int FROM runs WHERE project_id = $1`, projectID)
+	return h.count(t, `SELECT count(*)::int FROM runs WHERE project_id = $1 AND kind <> 'pipeline'`, projectID)
 }
 
 func (h *fanoutHarness) waiting(t *testing.T, sh fanoutShape, batch string) int {

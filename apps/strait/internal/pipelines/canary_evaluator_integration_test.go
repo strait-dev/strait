@@ -84,7 +84,7 @@ func (e canaryEnv) finish(t *testing.T, w canaryPipeline, version, n int, status
 	for range n {
 		run := testutil.MustCreatePipelineRun(t, ctx, e.queries, w.id, &testutil.PipelineRunOpts{ProjectID: new(e.project)})
 		_, err := e.db.Pool.Exec(ctx, `UPDATE pipeline_runs
-			SET pipeline_version = $2, status = $3, started_at = NOW() - make_interval(secs => $4), finished_at = NOW()
+			SET pipeline_version = $2, status = $3, failure_reason = CASE $3 WHEN 'failed' THEN 'job_error' END, started_at = NOW() - make_interval(secs => $4), finished_at = NOW()
 			WHERE id = $1`, run.ID, version, string(status), took.Seconds())
 		require.NoError(t, err)
 	}

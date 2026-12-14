@@ -32,7 +32,7 @@ time, so a new row lands at the end of its index.
 | A process names itself | `workers.gateway_id`, `worker_tasks.gateway_id` and `engine_id` |
 | The pipeline engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id`, `pipeline_step_approvals.id` |
 | A snapshot id is built from the pipeline id, version and step | `pipeline_versions.id`, `pipeline_version_steps.id` and `pipeline_version_id` |
-| Version ids are short random strings | `version_id`, `runs.version_id`, `pipeline_runs.pipeline_version_id` |
+| Version ids are short random strings | `version_id`, `runs.version_id`, `runs.pipeline_version_id` |
 | One column names rows of several kinds | `resource_id`, audit `shard_id` |
 
 ### Primary keys that are not a UUIDv7 `id`
@@ -152,7 +152,7 @@ bound key.
 | `job_stats_hourly` | environment | job's | Totals of one job. |
 | `job_versions` | environment | job's | A copy of the job row. |
 | `run_stats` | environment | job's | Totals of one job. |
-| `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. |
+| `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. A pipeline run takes the pipeline's, else the caller's, else the parent pipeline run's. |
 | `schedules` | environment | job's | The cron of one job or pipeline. |
 | `trigger_keys` | environment | job's | A trigger is deduplicated within its environment. |
 | `approvals` | environment | run's | A request for a person to let one run go on. |
@@ -176,7 +176,6 @@ bound key.
 | `notification_deliveries` | environment | parent's | The channel it was sent through. |
 | `record_entries` | environment | parent's | The environment the action touched; `NULL` for a project action. |
 | `pipeline_dead_letters` | environment | parent's | The pipeline run of the failed step. |
-| `pipeline_runs` | environment | parent's | The pipeline, else the caller, else the parent pipeline run. |
 | `pipeline_simulations` | environment | parent's | The pipeline. |
 | `pipeline_snapshots` | environment | parent's | The pipeline. |
 | `pipeline_versions` | environment | parent's | The pipeline. |
@@ -207,6 +206,7 @@ bound key.
 | `usage_daily` | project | none | Usage totals of the project. |
 | `usage_leases` | project | none | Metered allowance of the project. |
 | `pipeline_policies` | project | none | Pipeline policy of the project. |
+| `pipeline_undo_waits` | project | none | The run whose undo a held pipeline run waits for; the run has the environment. |
 
 An index of a table with `project_id` leads with it, and an index of an environment-level table
 leads with `(project_id, environment_id)`. A list that a project-wide caller pages in time order

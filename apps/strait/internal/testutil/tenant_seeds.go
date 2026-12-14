@@ -63,7 +63,7 @@ var TenantSeeds = []TenantSeed{
 	{"pipeline_steps", `INSERT INTO pipeline_steps (pipeline_id, step_ref, job_id) VALUES ('{pipeline}', 'a', '{job}')`},
 	{"pipeline_versions", `INSERT INTO pipeline_versions (id, pipeline_id, version, project_id, name, slug, enabled, timeout_secs, max_concurrent_runs) VALUES ('{pipeline}:v1', '{pipeline}', 1, '{p}', 'w', 'w', true, 0, 0)`},
 	{"pipeline_version_steps", `INSERT INTO pipeline_version_steps (id, pipeline_version_id, step_ref, job_id) VALUES ('{pipeline}:v1:a', '{pipeline}:v1', 'a', '{job}')`},
-	{"pipeline_runs", `INSERT INTO pipeline_runs (pipeline_id, project_id) VALUES ('{pipeline}', '{p}')`},
+	{"pipeline_undo_waits", `INSERT INTO pipeline_undo_waits (run_id, project_id, waits_for_undo_of) VALUES ('{run}', '{p}', uuidv7())`},
 	{"schedules", `INSERT INTO schedules (target_kind, target_id, project_id, next_fire_at) VALUES ('job', '{job}', '{p}', now())`},
 	{"timers", `INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('sleep', '{p}', '{p}', now() + interval '1 hour')`},
 	{"pipeline_dead_letters", `INSERT INTO pipeline_dead_letters (project_id, kind, subject_id, attempts, last_error) VALUES ('{p}', 'sleep', '{p}', 11, 'failed')`},

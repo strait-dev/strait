@@ -112,7 +112,7 @@ func TestEnvironmentIsolationHarness(t *testing.T) {
 	rows, err := testDB.Pool.Query(ctx, `
 		SELECT c.relname FROM pg_class c
 		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'environment_id' AND NOT a.attisdropped
-		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v') AND NOT c.relispartition
 		ORDER BY 1`)
 	require.NoError(t, err)
 	var tables []string

@@ -702,7 +702,7 @@ var cleanedTables = []string{
 	"timers",
 	"pipeline_dead_letters",
 	"pipeline_step_runs",
-	"pipeline_runs",
+	"pipeline_undo_waits",
 	"pipeline_version_steps",
 	"pipeline_versions",
 	"pipeline_steps",

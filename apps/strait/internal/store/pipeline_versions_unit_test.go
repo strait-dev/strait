@@ -226,7 +226,7 @@ func TestCountRunningPipelineRuns(t *testing.T) {
 
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "status = 'running'")
+				require.Contains(t, sql, "index_state = 'pipeline_running'")
 				require.Equal(t, []any{"pipeline-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*int](dest[0]) = 3

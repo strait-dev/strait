@@ -243,7 +243,7 @@ func (q *Queries) CountRunningPipelineRunsScoped(ctx context.Context, scope Proj
 // project.
 func (q *Queries) countRunningPipelineRuns(ctx context.Context, pipelineID, projectID string) (int, error) {
 	args := sqlArgs{pipelineID}
-	query := `SELECT COUNT(*) FROM pipeline_runs WHERE pipeline_id = $1 AND status = 'running'`
+	query := `SELECT COUNT(*) FROM pipeline_runs WHERE pipeline_id = $1 AND index_state = 'pipeline_running'`
 	if projectID != "" {
 		project := args.add(projectID)
 		query += " AND project_id = " + project + " AND " + liveProject(project)

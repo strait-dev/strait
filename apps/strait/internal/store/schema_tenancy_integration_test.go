@@ -40,7 +40,7 @@ var schemaEnvironment = map[string]string{
 
 	"approval_decisions": "parent's", "event_export_dead": "parent's", "event_outbox": "parent's", "log_drain_cursors": "parent's",
 	"notification_deliveries": "parent's", "record_entries": "parent's", "pipeline_dead_letters": "parent's",
-	"pipeline_runs": "parent's", "pipeline_simulations": "parent's", "pipeline_snapshots": "parent's",
+	"pipeline_simulations": "parent's", "pipeline_snapshots": "parent's",
 	"pipeline_versions": "parent's",
 }
 
@@ -50,7 +50,7 @@ var schemaProjectLevel = []string{
 	"environments", "event_sources", "events", "idempotency_keys", "job_groups", "oidc_claim_mappings",
 	"project_member_roles", "project_rate_limits", "project_roles", "project_settings", "project_tombstones",
 	"record_checkpoints", "record_heads", "record_legal_holds", "resource_policies", "tag_policies",
-	"usage_daily", "usage_leases", "pipeline_policies",
+	"usage_daily", "usage_leases", "pipeline_policies", "pipeline_undo_waits",
 }
 
 // schemaProjectOptional is the tables where a row may name no project.

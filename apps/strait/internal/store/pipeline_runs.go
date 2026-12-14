@@ -21,11 +21,11 @@ import (
 )
 
 // cronFireRunIndex is the unique index on the fire key of cron pipeline runs.
-const cronFireRunIndex = "idx_pipeline_runs_cron_fire_key"
+const cronFireRunIndex = "idx_runs_pipeline_cron_fire"
 
 // chainSourceRunIndex is the unique index on the source run of the pipeline runs that a job chain
 // starts.
-const chainSourceRunIndex = "idx_pipeline_runs_chain_source"
+const chainSourceRunIndex = "idx_runs_pipeline_chain_source"
 
 //nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the defaults and encodings of its columns.
 func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun) error {
@@ -77,26 +77,36 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 		}
 	}
 
+	// The run holds the row of its pipeline, as a foreign key would: a pipeline that is being deleted
+	// takes no run. undo_on_failure is not written, for the run reads it from its pipeline version.
 	query := `
-		WITH created AS (
+		WITH pipeline AS (
+			SELECT environment_id FROM pipelines WHERE id = $2 FOR KEY SHARE
+		),
+		created AS (
 			INSERT INTO pipeline_runs (
 				id, pipeline_id, project_id, status, triggered_by, payload,
 				pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
 				retry_of_run_id, parent_pipeline_run_id, parent_step_run_id,
 				tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id,
-				expected_completion_at, environment_id, undo_on_failure, waits_for_undo_of
+				expected_completion_at, environment_id, failure_reason
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+			SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14::uuid, $15::uuid,
 				$16::jsonb, $17, $18, $19::jsonb, $20, $21,
 				COALESCE(
-					(SELECT w.environment_id FROM pipelines w WHERE w.id = $2),
+					pipeline.environment_id,
 					NULLIF($22::text, '')::uuid,
 					(SELECT p.environment_id FROM pipeline_runs p WHERE p.id = $14)),
-				$23, $24)
-			RETURNING id, project_id, environment_id, expires_at, started_at, waits_for_undo_of, created_at
+				NULLIF($24::text, '')
+			FROM pipeline
+			RETURNING id, project_id, environment_id, expires_at, started_at, created_at
+		),
+		waits AS (
+			INSERT INTO pipeline_undo_waits (run_id, project_id, waits_for_undo_of)
+			SELECT id, project_id, $23::uuid FROM created WHERE $23::uuid IS NOT NULL
 		),
 		timer AS (` + timerInsert(`SELECT 'pipeline_timeout', id::text, project_id, environment_id, expires_at
-			FROM created WHERE expires_at IS NOT NULL AND (waits_for_undo_of IS NULL OR started_at IS NOT NULL)`) + `)
+			FROM created WHERE expires_at IS NOT NULL AND ($23::uuid IS NULL OR started_at IS NOT NULL)`) + `)
 		SELECT created_at FROM created`
 
 	err := q.db.QueryRow(
@@ -124,9 +134,12 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 		dbscan.NilIfEmptyString(run.PipelineSnapshotID),
 		run.ExpectedCompletionAt,
 		callerEnvironment(ctx),
-		run.UndoOnFailure,
 		dbscan.NilIfEmptyString(run.WaitsForUndoOf),
+		string(run.FailureReason),
 	).Scan(&run.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("create pipeline run: %w", ErrPipelineNotFound)
+	}
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == cronFireRunIndex {
@@ -141,11 +154,22 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 	return nil
 }
 
-// pipelineRunSelect is the columns scanPipelineRun reads.
-const pipelineRunSelect = `
-		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
-		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
+// The index states of the pipeline runs that have not ended, of all of them, and of those that have. The indexes of
+// runs name index_state and never state, which a claim writes, so a statement that looks pipeline
+// runs up by their state compares these.
+const (
+	pipelineRunOpenIndexStates  = `('pipeline_running', 'pipeline_paused')`
+	pipelineRunIndexStates      = `ARRAY['pipeline_running', 'pipeline_paused', 'pipeline_completed', 'pipeline_failed', 'pipeline_timed_out', 'pipeline_canceled']`
+	pipelineRunFinalIndexStates = `('pipeline_completed', 'pipeline_failed', 'pipeline_timed_out', 'pipeline_canceled')`
+)
+
+// pipelineRunColumns is what scanPipelineRun reads.
+const pipelineRunColumns = `id, pipeline_id, project_id, status, triggered_by, payload,
+	pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
+	retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of`
+
+// pipelineRunSelect reads the columns of scanPipelineRun.
+const pipelineRunSelect = `SELECT ` + pipelineRunColumns + `
 		FROM pipeline_runs`
 
 func (q *Queries) GetPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error) {
@@ -171,9 +195,7 @@ func (q *Queries) GetPipelineRunWithCacheVersion(ctx context.Context, id string)
 	defer span.End()
 
 	query := `
-		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
-		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of, cache_version
+		SELECT ` + pipelineRunColumns + `, cache_version
 		FROM pipeline_runs
 		WHERE id = $1`
 
@@ -218,9 +240,7 @@ func (q *Queries) listRunsOfPipeline(ctx context.Context, pipelineID, projectID,
 		inProject = " AND project_id = " + args.add(projectID)
 	}
 	query := `
-		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
-		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
+		SELECT ` + pipelineRunColumns + `
 		FROM pipeline_runs
 		WHERE pipeline_id = $1` + inProject + inEnvironment(&args, "environment_id", environmentID) +
 		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
@@ -259,43 +279,37 @@ func (q *Queries) ListPipelineRunsByProjectScoped(ctx context.Context, scope Ten
 		return nil, fmt.Errorf("list pipeline runs by project: %w", err)
 	}
 
-	baseQuery := `
-		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
-		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
-		FROM pipeline_runs
-		WHERE project_id = $1 AND ` + liveProject("$1")
-
 	args := sqlArgs{projectID}
-	baseQuery += inEnvironment(&args, "environment_id", environmentID)
-
+	states := pipelineRunIndexStates
 	if status != nil {
-		baseQuery += " AND status = " + args.add(*status)
+		states = "ARRAY['pipeline_' || " + args.add(*status) + "::text]"
 	}
-
-	baseQuery += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
-	baseQuery += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
-
-	rows, err := q.db.Query(ctx, baseQuery, args...)
+	rows, err := q.db.Query(ctx, pipelineRunPageSQL(states, inEnvironment(&args, "environment_id", environmentID), &args, cursor, limit), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list pipeline runs by project: %w", err)
 	}
-	defer rows.Close()
+	return collectList(rows, "list pipeline runs by project", limit, scanPipelineRun)
+}
 
-	runs := make([]domain.PipelineRun, 0, 16)
-	for rows.Next() {
-		run, scanErr := scanPipelineRun(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list pipeline runs by project scan: %w", scanErr)
-		}
-		runs = append(runs, *run)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list pipeline runs by project rows: %w", err)
-	}
-
-	return runs, nil
+// pipelineRunPageSQL is one page, newest first, of the pipeline runs of the live project bound to $1
+// that are in one of states and match where. The index of runs by project and creation time holds the
+// job runs too, which a project can have many more of, so the page is made of the newest runs of each
+// state, read from the index that names the state.
+func pipelineRunPageSQL(states, where string, args *sqlArgs, cursor *domain.PageCursor, limit int) string {
+	after := keysetAfter(args, cursor, "created_at", "id", newestFirst)
+	order := keysetOrder("created_at", "id", newestFirst)
+	page := order + " LIMIT " + args.add(limit)
+	return pipelineRunSelect + `
+		WHERE id = ANY(ARRAY(
+			SELECT id FROM (
+				SELECT newest.id, newest.created_at
+				FROM unnest(` + states + `) AS s(name)
+				CROSS JOIN LATERAL (
+					SELECT id, created_at FROM pipeline_runs
+					WHERE project_id = $1 AND index_state = s.name AND ` + liveProject("$1") + where + after + page + `
+				) newest
+			) found` + page + `
+		))` + order
 }
 
 func (q *Queries) DeletePipelineRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
@@ -310,7 +324,7 @@ func (q *Queries) DeletePipelineRunsFinishedBefore(ctx context.Context, before t
 	if err := q.db.QueryRow(ctx, deletePipelineRunsSQL(`
 			SELECT id
 			FROM pipeline_runs
-			WHERE status IN ('completed', 'failed', 'timed_out', 'canceled')
+			WHERE index_state IN ` + pipelineRunFinalIndexStates + `
 			  AND undo_state IS DISTINCT FROM 'running'
 			  AND finished_at IS NOT NULL
 			  AND finished_at < $1
@@ -724,7 +738,7 @@ func (q *Queries) lockRunningPipelineRuns(ctx context.Context, scope ProjectScop
 	}
 	var running int
 	if err := q.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM pipeline_runs WHERE project_id = $1 AND pipeline_id = $2 AND status = 'running'`,
+		`SELECT COUNT(*) FROM pipeline_runs WHERE project_id = $1 AND pipeline_id = $2 AND index_state = 'pipeline_running'`,
 		projectID, pipelineID,
 	).Scan(&running); err != nil {
 		return 0, fmt.Errorf("count running pipeline runs: %w", err)
@@ -761,11 +775,9 @@ func (q *Queries) ListStalledPipelineRuns(ctx context.Context, threshold time.Du
 	defer span.End()
 
 	query := `
-		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
-		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
+		SELECT ` + pipelineRunColumns + `
 		FROM pipeline_runs wr
-		WHERE wr.status = 'running'
+		WHERE wr.index_state = 'pipeline_running'
 		  AND wr.started_at IS NOT NULL
 		  AND wr.started_at < NOW() - ($1::interval)
 		  AND NOT EXISTS (
@@ -808,15 +820,17 @@ func (q *Queries) ListPipelineRunsByTagScoped(ctx context.Context, scope TenantS
 		return nil, fmt.Errorf("list pipeline runs by tag: %w", err)
 	}
 
-	query := `
-		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
-		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
-		FROM pipeline_runs
-		WHERE project_id = $1 AND ` + liveProject("$1")
-	return listTagged(ctx, q.db, taggedQuery[domain.PipelineRun]{
-		op: "list pipeline runs by tag", query: query, scan: scanPipelineRun, environmentID: environmentID,
-	}, sqlArgs{projectID, tagKey}, tagValue, limit, cursor)
+	args := sqlArgs{projectID, tagKey}
+	tagged := " AND tags ? $2"
+	if tagValue != "" {
+		tagged = " AND tags ->> $2 = " + args.add(tagValue)
+	}
+	tagged += inEnvironment(&args, "environment_id", environmentID)
+	rows, err := q.db.Query(ctx, pipelineRunPageSQL(pipelineRunIndexStates, tagged, &args, cursor, limit), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list pipeline runs by tag: %w", err)
+	}
+	return collectList(rows, "list pipeline runs by tag", limit, scanPipelineRun)
 }
 
 // CountActivePipelineRunsByVersion returns the number of non-terminal pipeline runs for a specific version.
@@ -830,8 +844,7 @@ func (q *Queries) CountActivePipelineRunsByVersion(ctx context.Context, pipeline
 		FROM pipeline_runs
 		WHERE pipeline_id = $1
 		  AND pipeline_version_id = $2
-		  AND status IN ('running', 'paused')
-	`, pipelineID, versionID).Scan(&count)
+		  AND index_state IN `+pipelineRunOpenIndexStates, pipelineID, versionID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count active pipeline runs by version: %w", err)
 	}
@@ -886,7 +899,7 @@ func (q *Queries) listActivePipelineVersions(ctx context.Context, pipelineID, pr
 			COUNT(*) AS total
 		FROM pipeline_runs
 		WHERE pipeline_id = $1
-		  AND status IN ('running', 'paused')`+within+`
+		  AND index_state IN `+pipelineRunOpenIndexStates+within+`
 		GROUP BY pipeline_version_id, pipeline_version
 		ORDER BY pipeline_version DESC
 	`, args...)

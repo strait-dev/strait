@@ -21,10 +21,6 @@ var ErrStepRunStarted = errors.New("pipeline step run already started")
 // above the sum of the resource class limits, so a freed slot finds a step.
 const readyStepsPerRun = 200
 
-const lockedPipelineRunColumns = `id, pipeline_id, project_id, status, triggered_by, payload,
-	pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-	retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of`
-
 // LockPipelineRuns locks the runs until the transaction ends and returns them.
 // Every step transition of a run takes this lock first, so two steps of one run
 // are never advanced at the same time. Runs are locked in id order, so two
@@ -37,11 +33,11 @@ func (q *Queries) LockPipelineRuns(ctx context.Context, ids []string) ([]domain.
 }
 
 func (q *Queries) lockPipelineRuns(ctx context.Context, where string, args ...any) ([]domain.PipelineRun, error) {
-	return q.queryLockedPipelineRuns(ctx, `SELECT `+lockedPipelineRunColumns+`
+	return q.queryLockedPipelineRuns(ctx, `SELECT `+pipelineRunColumns+`
 		FROM pipeline_runs WHERE `+where+` ORDER BY id FOR NO KEY UPDATE`, args...)
 }
 
-// queryLockedPipelineRuns runs a locking select of lockedPipelineRunColumns.
+// queryLockedPipelineRuns runs a locking select of pipelineRunColumns.
 func (q *Queries) queryLockedPipelineRuns(ctx context.Context, query string, args ...any) ([]domain.PipelineRun, error) {
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -115,7 +111,7 @@ func (q *Queries) LockPipelineRunsOfBulkCancelScoped(ctx context.Context, scope 
 	var args sqlArgs
 	where, project := f.where(&args, projectID, environmentID)
 	_, err = q.lockPipelineRunTrees(ctx, false, `id IN (
-			SELECT pipeline_run_id FROM pipeline_step_runs WHERE job_run_id IN (SELECT id FROM runs WHERE `+where+`)
+			SELECT pipeline_run_id FROM pipeline_step_runs WHERE job_run_id IN (SELECT id FROM runs WHERE kind <> 'pipeline' AND `+where+`)
 		) AND project_id = `+project, args...)
 	if err != nil {
 		return fmt.Errorf("lock pipeline runs of bulk cancel: %w", err)
@@ -154,7 +150,7 @@ func (q *Queries) lockPipelineRunTrees(ctx context.Context, withChildren bool, w
 			WHERE a.depth < 1000
 		),
 		depths AS (SELECT run_id, max(depth) AS depth FROM ancestry GROUP BY run_id)
-		SELECT ` + lockedPipelineRunColumns + `
+		SELECT ` + pipelineRunColumns + `
 		FROM pipeline_runs JOIN depths ON depths.run_id = pipeline_runs.id
 		ORDER BY depths.depth DESC, pipeline_runs.id
 		FOR NO KEY UPDATE OF pipeline_runs`
@@ -211,7 +207,7 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 			UNION ALL
 			SELECT s.pipeline_run_id FROM runs r
 			JOIN pipeline_step_runs s ON s.id = r.pipeline_step_run_id
-			WHERE r.id = ANY($4::uuid[])
+			WHERE r.id = ANY($4::uuid[]) AND r.kind <> 'pipeline'
 			UNION ALL
 			SELECT unnest($5::uuid[])
 		)
@@ -242,7 +238,7 @@ func (q *Queries) LockPipelineStepByJobRunID(ctx context.Context, jobRunID strin
 // lockStep takes the column that identifies the step, which is one of the two
 // literals above and never input.
 func (q *Queries) lockStep(ctx context.Context, column, value string) (*domain.PipelineRun, *domain.PipelineStepRun, error) {
-	lockRun := `SELECT ` + lockedPipelineRunColumns + `
+	lockRun := `SELECT ` + pipelineRunColumns + `
 		FROM pipeline_runs
 		WHERE id = (SELECT pipeline_run_id FROM pipeline_step_runs WHERE ` + column + ` = $1)
 		FOR NO KEY UPDATE`
@@ -294,7 +290,7 @@ func (q *Queries) LockPipelineStepsByJobRunIDs(ctx context.Context, jobRunIDs []
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockPipelineStepsByJobRunIDs")
 	defer span.End()
 
-	lockRuns := `SELECT ` + lockedPipelineRunColumns + `
+	lockRuns := `SELECT ` + pipelineRunColumns + `
 		FROM pipeline_runs
 		WHERE id IN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE job_run_id = ANY($1::uuid[]))
 		ORDER BY id
@@ -426,7 +422,7 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 			SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::timestamptz[])
 				AS i(run_id, id, from_status, to_status, output, error, finished_at)
 		),
-		runs AS (SELECT DISTINCT run_id FROM input),
+		advanced_runs AS (SELECT DISTINCT run_id FROM input),
 		done AS (
 			UPDATE pipeline_step_runs s
 			SET status = i.to_status,
@@ -463,7 +459,7 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 		FROM counted WHERE deps_completed >= deps_required
 		UNION ALL
 		SELECT 'held', r.run_id, h.id, h.step_ref, h.status, h.deps_completed, h.deps_required, h.created_at
-		FROM runs r CROSS JOIN LATERAL (
+		FROM advanced_runs r CROSS JOIN LATERAL (
 			SELECT id, step_ref, status, deps_completed, deps_required, created_at
 			FROM pipeline_step_runs
 			WHERE pipeline_run_id = r.run_id AND status IN ('pending', 'waiting')
@@ -474,11 +470,11 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 		) h
 		UNION ALL
 		SELECT 'running', s.pipeline_run_id, s.id, s.step_ref, s.status, 0, 0, s.created_at
-		FROM runs r JOIN pipeline_step_runs s ON s.pipeline_run_id = r.run_id AND s.status = 'running'
+		FROM advanced_runs r JOIN pipeline_step_runs s ON s.pipeline_run_id = r.run_id AND s.status = 'running'
 		WHERE s.id NOT IN (SELECT id FROM done)
 		UNION ALL
 		SELECT 'open', r.run_id, r.run_id, '', '', 0, 0, now()
-		FROM runs r
+		FROM advanced_runs r
 		WHERE EXISTS (
 			SELECT 1 FROM pipeline_step_runs s
 			WHERE s.pipeline_run_id = r.run_id AND s.status IN ('pending', 'waiting', 'running')

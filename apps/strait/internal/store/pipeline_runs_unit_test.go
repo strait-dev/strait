@@ -315,7 +315,7 @@ func TestPipelineRunListQueries(t *testing.T) {
 		status := domain.WfStatusRunning
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "status = $2")
+				require.Contains(t, sql, "ARRAY['pipeline_' || $2::text]")
 				require.Contains(t, sql, "created_at < $3")
 				require.Contains(t, sql, "LIMIT $4")
 				require.Equal(t, []any{unitScopeProjectID, status, cursor, 5}, args)

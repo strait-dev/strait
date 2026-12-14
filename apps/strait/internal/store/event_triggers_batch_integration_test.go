@@ -92,7 +92,7 @@ func TestReceiveEventsAndCompleteSteps(t *testing.T) {
 
 		_, err := testDB.Pool.Exec(ctx, `UPDATE event_triggers SET status = 'canceled' WHERE id = $1`, closed.wait.TriggerID)
 		require.NoError(t, err)
-		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'failed' WHERE id = $1`, finishedPipeline.wfRunID)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'failed', failure_reason = 'job_error' WHERE id = $1`, finishedPipeline.wfRunID)
 		require.NoError(t, err)
 		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_step_runs SET status = 'completed' WHERE id = $1`, endedStep.wait.StepRunID)
 		require.NoError(t, err)

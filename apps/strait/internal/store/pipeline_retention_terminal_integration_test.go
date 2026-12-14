@@ -32,6 +32,9 @@ func TestDeletePipelineRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing
 	deletedIDs := make([]string, 0, len(terminalStatuses))
 	for _, status := range terminalStatuses {
 		run := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: status, TriggeredBy: domain.TriggerManual}
+		if status == domain.WfStatusFailed {
+			run.FailureReason = domain.FailureReasonJobError
+		}
 		require.NoError(t, q.CreatePipelineRun(ctx,
 			run))
 
@@ -43,7 +46,7 @@ func TestDeletePipelineRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing
 		deletedIDs = append(deletedIDs, run.ID)
 	}
 
-	active := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusFailed, TriggeredBy: domain.TriggerManual}
+	active := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusFailed, FailureReason: domain.FailureReasonJobError, TriggeredBy: domain.TriggerManual}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		active))
 

@@ -3782,11 +3782,12 @@ func TestPipelineRun_CRUD(t *testing.T) {
 
 	time.Sleep(5 * time.Millisecond)
 	run3 := &domain.PipelineRun{
-		PipelineID: pipeline.ID,
-		ProjectID:  pipeline.ProjectID,
-		Status:     domain.WfStatusFailed,
-		Error:      "boom",
-		Payload:    json.RawMessage(`{"input":"three"}`),
+		PipelineID:    pipeline.ID,
+		ProjectID:     pipeline.ProjectID,
+		Status:        domain.WfStatusFailed,
+		FailureReason: domain.FailureReasonJobError,
+		Error:         "boom",
+		Payload:       json.RawMessage(`{"input":"three"}`),
 	}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		run3))

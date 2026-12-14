@@ -221,9 +221,10 @@ func purgeUntilEmpty(steps ...purgeStep) purgeStep {
 }
 
 // purgeRuns deletes runs in every state with their child rows. No run.deleted
-// event is written: nothing of the project is left to hear it.
+// event is written: nothing of the project is left to hear it. It leaves the
+// pipeline runs, whose steps the purge deletes in batches of their own first.
 func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (deleted int64, done bool, err error) {
-	ids, err := q.sweepRunIDs(ctx, `r.project_id = $1`, "id", projectID, int(limit))
+	ids, err := q.sweepRunIDs(ctx, `r.project_id = $1 AND r.kind <> 'pipeline'`, "id", projectID, int(limit))
 	if err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}
@@ -239,13 +240,14 @@ func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (
 			return 0, false, fmt.Errorf("purge %s: %w", table, err)
 		}
 	}
+	// run-kinds: job, workflow, agent, external. sweepRunIDs chose the runs with the condition above.
 	if _, err := q.db.Exec(ctx, `DELETE FROM runs WHERE id = ANY($1::uuid[])`, ids); err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}
 	// The batch may have been cut short by the timeline budget rather than by
 	// running out of runs.
 	var more bool
-	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE project_id = $1)`, projectID).Scan(&more); err != nil {
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE project_id = $1 AND kind <> 'pipeline')`, projectID).Scan(&more); err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}
 	return int64(len(ids)), more, nil
@@ -253,7 +255,7 @@ func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (
 
 const (
 	purgeOfSources     = `t.source_id IN (SELECT id FROM event_sources WHERE project_id = $1)`
-	purgeOfPipelineRun = `t.pipeline_run_id IN (SELECT id FROM pipeline_runs WHERE project_id = $1)`
+	purgeOfPipelineRun = `t.pipeline_run_id IN (SELECT id FROM runs WHERE project_id = $1 AND kind = 'pipeline')`
 	purgeOfJob         = `t.job_id IN (SELECT id FROM jobs WHERE project_id = $1)`
 )
 
@@ -293,13 +295,10 @@ var purgeSteps = []purgeStep{
 	purgeRows("pipeline_step_approvals", purgeOfPipelineRun),
 	purgeRows("compensation_runs", purgeOfPipelineRun),
 	purgeRows("pipeline_run_labels", purgeOfPipelineRun),
-	// A child pipeline run points at its parent's step run.
-	purgeUntilEmpty(
-		purgeRows("pipeline_step_runs", purgeOfPipelineRun+
-			` AND NOT EXISTS (SELECT 1 FROM pipeline_runs child WHERE child.parent_step_run_id = t.id)`),
-		purgeRows("pipeline_runs", `t.project_id = $1
-			AND NOT EXISTS (SELECT 1 FROM pipeline_step_runs s WHERE s.pipeline_run_id = t.id)`),
-	),
+	purgeRows("pipeline_step_runs", purgeOfPipelineRun),
+	purgeOwned("pipeline_undo_waits"),
+	// A pipeline run goes once its rows above are gone, so deleting it cascades to none of them.
+	purgeRows("runs", `t.project_id = $1 AND t.kind = 'pipeline'`),
 	purgeOwned("pipeline_simulations"),
 	purgeOwned("canary_deployments"),
 	purgeOwned("pipeline_policies"),

@@ -33,19 +33,13 @@ var schemaStateColumns = map[string][]string{
 	"endpoint_circuit_state.state": stateNames(domain.CircuitStates()),
 	"idempotency_keys.status":      stateNames(domain.IdempotencyKeyStatuses()),
 	"outbox_claims.status":         stateNames(domain.OutboxClaimStatuses()),
-	"pipeline_runs.failure_reason": stateNames(domain.FailureReasons()),
-	"pipeline_runs.status": stateNames([]domain.PipelineRunStatus{
-		domain.WfStatusRunning, domain.WfStatusPaused, domain.WfStatusCompleted,
-		domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
-	}),
-	"pipeline_runs.undo_state": stateNames(domain.UndoStates()),
-	"run_attempts.outcome":     stateNames(domain.AttemptOutcomes()),
-	"run_stats.outcome":        stateNames(domain.RunStatsOutcomes()),
-	"runs.failure_reason":      stateNames(domain.FailureReasons()),
-	"runs.undo_state":          stateNames(domain.UndoStates()),
-	"runs.state":               stateNames(domain.RunStates()),
-	"worker_tasks.status":      stateNames(domain.WorkerTaskStatuses()),
-	"workers.status":           stateNames(domain.WorkerStatuses()),
+	"run_attempts.outcome":         stateNames(domain.AttemptOutcomes()),
+	"run_stats.outcome":            stateNames(domain.RunStatsOutcomes()),
+	"runs.failure_reason":          stateNames(domain.FailureReasons()),
+	"runs.undo_state":              stateNames(domain.UndoStates()),
+	"runs.state":                   stateNames(domain.RunStates()),
+	"worker_tasks.status":          stateNames(domain.WorkerTaskStatuses()),
+	"workers.status":               stateNames(domain.WorkerStatuses()),
 }
 
 // schemaUncheckedStateColumns are the state columns of tables a later phase

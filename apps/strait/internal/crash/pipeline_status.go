@@ -23,8 +23,8 @@ import (
 // and nothing it would have done after the commit can have happened.
 func AtPipelineStatusWrite(status domain.PipelineRunStatus) RelayPoint {
 	return RelayPoint{
-		table: "pipeline_runs", timing: triggerAfterUpdate, level: triggerRowLevel,
-		when:     fmt.Sprintf("WHEN (NEW.status = '%s' AND OLD.status IS DISTINCT FROM NEW.status)", status),
+		table: "runs", timing: triggerAfterUpdate, level: triggerRowLevel,
+		when:     fmt.Sprintf("WHEN (NEW.kind = 'pipeline' AND NEW.state = '%s' AND OLD.state IS DISTINCT FROM NEW.state)", status),
 		atCommit: true,
 	}
 }

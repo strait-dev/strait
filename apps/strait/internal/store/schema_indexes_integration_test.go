@@ -65,10 +65,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_workers_last_seen", "idx_workers_stream_lease_expires_at",
 	},
 	"pipelines, reshaped in phase 5": {
-		"idx_pipeline_runs_expected_completion", "idx_pipeline_runs_parent_step_run_id",
-		"idx_pipeline_runs_parent_pipeline_run_id", "idx_pipeline_runs_retry_of_run_id",
-		"idx_pipeline_runs_status_expires", "idx_pipeline_runs_status_finished", "idx_pipeline_runs_tags",
-		"idx_pipeline_runs_pipeline_status_created", "idx_pipeline_simulations_user",
+		"idx_pipeline_simulations_user",
 		"idx_pipeline_snapshots_wf_version_definition", "idx_pipeline_snapshots_pipeline_id",
 		"idx_pipeline_versions_pipeline_id", "idx_pipelines_enabled_cron", "idx_pipelines_tags",
 		"idx_pipelines_version_id", "pipeline_dead_letters_subject_key", "pipeline_versions_pipeline_id_version_key",
@@ -97,12 +94,10 @@ var schemaIndexesByProjectOnly = map[string][]string{
 		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
 		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_pipeline_finished", "idx_runs_project_created",
 		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_pipeline_dead_letters_project",
-		"idx_pipeline_runs_project_created", "idx_pipeline_runs_project_status",
 	},
 	"read by the id of a run, job, pipeline or aggregate, which is in one environment": {
 		"idx_billing_cost_events_project_run", "idx_canary_deployments_pipeline_latest",
 		"idx_cost_reservations_project", "idx_event_outbox_backoff", "idx_run_parked_project",
-		"idx_pipeline_runs_waits_for_undo",
 	},
 	"an environment table from before environment scoping, whose reads this order serves": {
 		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_event_triggers_project",

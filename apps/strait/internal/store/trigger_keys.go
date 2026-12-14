@@ -213,14 +213,14 @@ func (q *Queries) DeleteExpiredIdempotencyEntries(ctx context.Context, limit int
 	// a trigger took over while the delete waited for it.
 	//
 	// run-kinds: all. A run of any kind holds its key while it is open, so the states are those of
-	// state and not of index_state.
+	// state and not of index_state. Only a pipeline run has an undo.
 	tag, err := q.db.Exec(ctx, `
 		DELETE FROM trigger_keys
 		WHERE id IN (
 			SELECT k.id FROM trigger_keys k
 			WHERE k.expires_at <= NOW()
-			  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = k.run_id AND r.state IN `+triggerKeyHeldRunStates+`)
-			  AND NOT EXISTS (SELECT 1 FROM pipeline_runs r WHERE r.id = k.run_id AND `+triggerKeyHeldPipeline+`)
+			  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = k.run_id
+				AND (r.state IN `+triggerKeyHeldRunStates+` OR r.undo_state = 'running'))
 			ORDER BY k.expires_at
 			LIMIT $1
 		)

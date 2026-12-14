@@ -58,6 +58,7 @@ var schemaNaturalKeys = map[string]string{
 	"usage_daily":               "project_id,day,meter,shard",
 	"usage_lease_shards":        "lease_id,shard",
 	"pipeline_run_labels":       "pipeline_run_id,label_key",
+	"pipeline_undo_waits":       "run_id",
 }
 
 // Tables whose id is not a uuid, with the type it has instead.
@@ -103,7 +104,6 @@ var schemaTextReferences = map[string]bool{
 	"pipeline_snapshots.version_id":              true,
 	"pipeline_versions.version_id":               true,
 	"pipelines.version_id":                       true,
-	"pipeline_runs.pipeline_version_id":          true,
 	"runs.pipeline_version_id":                   true,
 	"pipeline_version_steps.pipeline_version_id": true,
 	"webhook_deliveries.event_trigger_id":        true,

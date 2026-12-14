@@ -311,7 +311,7 @@ func TestBulkPipelineReplaysTakeEveryRunLimitInOneOrder(t *testing.T) {
 	childRun, otherRun, parentRun := canceledRun(t, child), canceledRun(t, other), canceledRun(t, parent)
 
 	t.Run("DUR-348 replays do not deadlock on the run limit of a sub-pipeline", func(t *testing.T) {
-		api.slowWrite(t, "AFTER INSERT", "pipeline_runs", "NEW.pipeline_id = '"+other+"'", holdFor)
+		api.slowWrite(t, "AFTER INSERT", "runs", "NEW.kind = 'pipeline' AND NEW.definition_id = '"+other+"'", holdFor)
 
 		one, two := api.overlap(t, replay(t, otherRun, parentRun), replay(t, childRun, otherRun))
 
@@ -320,7 +320,7 @@ func TestBulkPipelineReplaysTakeEveryRunLimitInOneOrder(t *testing.T) {
 	})
 
 	t.Run("DUR-349 a replay and a start of the parent take parent and child in one order", func(t *testing.T) {
-		api.slowWrite(t, "AFTER INSERT", "pipeline_runs", "NEW.pipeline_id = '"+parent+"'", holdFor)
+		api.slowWrite(t, "AFTER INSERT", "runs", "NEW.kind = 'pipeline' AND NEW.definition_id = '"+parent+"'", holdFor)
 
 		one, two := api.overlap(t, trigger(parent), replay(t, childRun, parentRun))
 

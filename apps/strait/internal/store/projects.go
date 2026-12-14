@@ -351,7 +351,8 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 	}
 
 	var active bool
-	// run-kinds: all. It names the open states of a pipeline run beside those of the other kinds.
+	// run-kinds: all. It names the open states of a pipeline run beside those of the other kinds, and
+	// the undo only a pipeline run has.
 	err = q.db.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
@@ -360,10 +361,11 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 		) OR EXISTS (
 			SELECT 1
 			FROM runs
-			WHERE project_id = $1 AND index_state IN ('pipeline_running', 'pipeline_paused')
+			WHERE project_id = $1 AND index_state IN `+pipelineRunOpenIndexStates+`
 		) OR EXISTS (
-			SELECT 1 FROM pipeline_runs
-			WHERE project_id = $1 AND (status IN ('running', 'paused') OR undo_state = 'running')
+			SELECT 1
+			FROM runs
+			WHERE project_id = $1 AND index_state IN `+pipelineRunFinalIndexStates+` AND undo_state = 'running'
 		)`, id,
 	).Scan(&active)
 	if err != nil {

@@ -137,8 +137,8 @@ func BenchmarkSleepWake(b *testing.B) {
 			CREATE TABLE bench_wake (run_id uuid, at timestamptz);
 			CREATE FUNCTION bench_wake() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN INSERT INTO bench_wake VALUES (NEW.id, clock_timestamp()); RETURN NULL; END $$;
-			CREATE CONSTRAINT TRIGGER bench_wake AFTER UPDATE ON pipeline_runs
-				DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'completed')
+			CREATE CONSTRAINT TRIGGER bench_wake AFTER UPDATE ON runs
+				DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'pipeline' AND NEW.state = 'completed')
 				EXECUTE FUNCTION bench_wake();
 			ANALYZE`)
 		require.NoError(b, err)
@@ -169,7 +169,7 @@ func BenchmarkSleepWake(b *testing.B) {
 			SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY ms),
 			       percentile_cont(0.99) WITHIN GROUP (ORDER BY ms),
 			       max(ms) FROM late`).Scan(&p50, &p99, &worst))
-		_, err = db.Pool.Exec(ctx, `DROP TRIGGER bench_wake ON pipeline_runs; DROP FUNCTION bench_wake(); DROP TABLE bench_wake`)
+		_, err = db.Pool.Exec(ctx, `DROP TRIGGER bench_wake ON runs; DROP FUNCTION bench_wake(); DROP TABLE bench_wake`)
 		require.NoError(b, err)
 	}
 	b.ReportMetric(p50, "p50-wake-ms")

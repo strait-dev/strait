@@ -29,7 +29,7 @@ func TestIntegration_EnqueueThrottledAnswers(t *testing.T) {
 	require.NoError(t, h.q.CreatePipelineVersionSnapshot(ctx, pipeline.ID, pipeline.Version))
 	ended, err := h.engine.TriggerPipeline(ctx, pipeline.ID, projectID, nil, "test", nil, nil)
 	require.NoError(t, err)
-	_, err = h.db.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'failed', finished_at = now() WHERE id = $1`, ended.ID)
+	_, err = h.db.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'failed', failure_reason = 'job_error', finished_at = now() WHERE id = $1`, ended.ID)
 	require.NoError(t, err)
 
 	waiting := h.newShape(t, projectID, job, "a job step follows the wait", "throttled", true)

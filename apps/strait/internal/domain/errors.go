@@ -27,11 +27,11 @@ var (
 	ErrParentDeadlinePassed = errors.New("invalid trigger: the parent run is past its run timeout deadline")
 
 	// ErrCronFireAlreadyRun is returned when a pipeline run for a schedule's fire
-	// time already exists (idx_pipeline_runs_cron_fire_key).
+	// time already exists (idx_runs_pipeline_cron_fire).
 	ErrCronFireAlreadyRun = errors.New("schedule fire already has a pipeline run")
 
 	// ErrChainAlreadyStarted is returned when a pipeline run for the end of a job run already
-	// exists (idx_pipeline_runs_chain_source), so a second start of the same chain has nothing
+	// exists (idx_runs_pipeline_chain_source), so a second start of the same chain has nothing
 	// to create.
 	ErrChainAlreadyStarted = errors.New("chain already has a pipeline run")
 

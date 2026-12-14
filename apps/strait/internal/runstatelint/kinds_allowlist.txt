@@ -4,8 +4,3 @@
 #
 # The list only shrinks: compare kind in the statement, or write its // run-kinds: comment, then lower
 # or remove the line. No new line is added.
-internal/store/pipeline_dead_letters.go DeadLetterTimer 1 P5-10
-internal/store/pipeline_transition.go LockPipelineRunsOfBulkCancelScoped 1 P5-10
-internal/store/pipeline_transition.go LockPipelineRunsOfTimers 1 P5-10
-internal/store/pipeline_transition.go ResolveStepRuns 1 P5-10
-internal/store/project_purge.go purgeRuns 2 P5-10

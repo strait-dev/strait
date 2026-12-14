@@ -171,8 +171,9 @@ func TestPipelineRunStatus_ValidTransition_RunningToFailed(t *testing.T) {
 
 	// running -> failed with error message
 	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
-		"error":       "step timeout exceeded",
-		"finished_at": time.Now().UTC(),
+		"failure_reason": domain.FailureReasonJobError,
+		"error":          "step timeout exceeded",
+		"finished_at":    time.Now().UTC(),
 	})
 	require.NoError(t, err)
 
@@ -266,8 +267,9 @@ func TestPipelineRunStatus_ConcurrentUpdates(t *testing.T) {
 	wg.Go(func() {
 		results <- store.New(testDB.Pool).UpdatePipelineRunStatus(ctx, run.ID,
 			domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
-				"error":       "concurrent failure",
-				"finished_at": time.Now().UTC(),
+				"failure_reason": domain.FailureReasonJobError,
+				"error":          "concurrent failure",
+				"finished_at":    time.Now().UTC(),
 			})
 	})
 

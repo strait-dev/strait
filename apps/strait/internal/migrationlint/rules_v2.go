@@ -33,7 +33,7 @@ const v2BaselineMarker = "000001_extensions_pgque.up.sql"
 // factor settings are tuned on purpose.
 var hotTables = tableSet(
 	"actions", "event_outbox", "outbox", "run_attempts", "run_child_waits", "run_events", "run_slots", "run_timeline_counts", "runs", "timers", "worker_tasks", "workers",
-	"webhook_deliveries", "pipeline_runs", "pipeline_step_runs",
+	"webhook_deliveries", "pipeline_step_runs",
 )
 
 // bigTables carry no foreign keys: the application keeps them consistent and
