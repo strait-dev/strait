@@ -22,8 +22,8 @@ ALTER TABLE runs
     ADD CONSTRAINT runs_undo_state_check CHECK (undo_state IN ('running', 'done', 'failed')),
     ADD CONSTRAINT runs_dispatch_mode_check CHECK (dispatch_mode IN ('http', 'worker')),
     ADD CONSTRAINT runs_definition_check CHECK (kind = 'external' OR definition_id IS NOT NULL),
-    ADD CONSTRAINT runs_one_payload_check CHECK (payload IS NULL OR payload_ref IS NULL) NOT VALID,
-    ADD CONSTRAINT runs_one_result_check CHECK (result IS NULL OR result_ref IS NULL) NOT VALID;
+    ADD CONSTRAINT runs_one_payload_check CHECK (payload IS NULL OR payload_ref IS NULL),
+    ADD CONSTRAINT runs_one_result_check CHECK (result IS NULL OR result_ref IS NULL);
 
 DROP FUNCTION run_index_state(text, text);
 DROP FUNCTION run_rules_hold(text, text, text, text, text, uuid, jsonb, jsonb, jsonb, jsonb);
