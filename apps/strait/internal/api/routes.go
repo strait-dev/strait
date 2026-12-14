@@ -258,6 +258,17 @@ func (s *Server) routes() chi.Router {
 		r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/chunks", s.handleRunChunkStream)
 	})
 
+	// The payload and the result of a run as files. Outside /v1, whose transaction, time limit and JSON
+	// Accept gate do not fit the streaming of a large value.
+	r.Group(func(r chi.Router) {
+		r.Use(s.apiKeyOrSecretAuth)
+		r.Use(s.projectContextMiddleware)
+		r.Use(s.projectRateLimit)
+		r.Use(s.requirePermission(domain.ScopeRunsRead))
+		r.Get("/v1/runs/{runID}/payload", s.handleReadRunPayload)
+		r.Get("/v1/runs/{runID}/result", s.handleReadRunResult)
+	})
+
 	// Project activity stream (SSE, no timeout -- connections stay open).
 	r.Route("/v1/projects/{projectID}/activity/stream", func(r chi.Router) {
 		r.Use(s.sseTokenAuth)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -157,6 +158,50 @@ func setValueHeaders(header http.Header, size int64) {
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Length", strconv.FormatInt(size, 10))
 	header.Set("Cache-Control", "private, no-store")
+}
+
+func (s *Server) handleReadRunPayload(w http.ResponseWriter, r *http.Request) {
+	s.downloadRunValue(w, r, "payload", func(run *domain.JobRun) (json.RawMessage, *domain.ValueRef) {
+		return run.Payload, run.PayloadRef
+	})
+}
+
+func (s *Server) handleReadRunResult(w http.ResponseWriter, r *http.Request) {
+	s.downloadRunValue(w, r, "result", func(run *domain.JobRun) (json.RawMessage, *domain.ValueRef) {
+		return run.Result, run.ResultRef
+	})
+}
+
+// downloadRunValue sends the payload or the result of a run to a caller that may read the run, as a file
+// that a browser saves and never renders. name says which of the two it is. A value in object storage
+// passes through this server: no address of the storage leaves it.
+func (s *Server) downloadRunValue(w http.ResponseWriter, r *http.Request, name string, valueOf func(*domain.JobRun) (json.RawMessage, *domain.ValueRef)) {
+	run, err := s.ownedRun(r.Context(), chi.URLParam(r, "runID"))
+	if err != nil {
+		writeTypedError(w, r, err)
+		return
+	}
+	s.emitInternalSecretBypassAuditIfProjectless(r.Context(), run.ProjectID, "read_run_value.project_match", "downloadRunValue", "run", run.ID)
+	inline, ref := valueOf(run)
+	if ref == nil && len(inline) == 0 {
+		respondError(w, r, http.StatusNotFound, "run has no "+name)
+		return
+	}
+	// Object storage may take long to answer, and what is left for the database is one read.
+	releaseDBAdmission(w)
+	ctx, cancel := context.WithDeadline(r.Context(), valueDeadline(w))
+	defer cancel()
+	// The id comes from the row, so it holds nothing that could end the quoted name.
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="run-%s-%s.json"`, run.ID, name))
+	if ref != nil {
+		s.sendValue(ctx, w, r, store.RunValueOwner(run.ProjectID, run.ID), *ref)
+		return
+	}
+	setValueHeaders(w.Header(), int64(len(inline)))
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(inline); err != nil {
+		slog.WarnContext(ctx, "value not sent whole", fieldRunID, run.ID, fieldError, err)
+	}
 }
 
 // valueDeadline gives the connection the time a value may take, and returns when it is over.

@@ -369,5 +369,21 @@ func (w *dbAdmissionWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, errors.New("response writer does not support hijacking")
 }
 
+// releaseDBAdmission gives the slot of a request back before its response starts, for one that is about to
+// wait for something other than the database. What the request does afterwards runs without a slot.
+func releaseDBAdmission(w http.ResponseWriter) {
+	for w != nil {
+		if admitted, ok := w.(*dbAdmissionWriter); ok {
+			admitted.ticket.Release()
+			return
+		}
+		wrapped, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = wrapped.Unwrap()
+	}
+}
+
 // Unwrap lets http.ResponseController reach the writer underneath.
 func (w *dbAdmissionWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

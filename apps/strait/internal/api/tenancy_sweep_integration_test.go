@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -53,6 +54,13 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 	queries, ok := api.srv.store.(*store.Queries)
 	require.True(t, ok)
 	api.srv.budgetService = usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default())
+	runs := approvals.NewPipelineRuns(queries, func(context.Context, *store.Queries, []approvals.Outcome) error { return nil })
+	service, err := approvals.New(approvals.Config{
+		Permission: domain.ScopePipelinesWrite, Reads: queries, Runs: runs, Channels: []approvals.Channel{approvals.Dashboard{}},
+		CallerRecordsRefusals: true,
+	})
+	require.NoError(t, err)
+	api.srv.approvals = service
 	s := &tenancySweep{
 		api: api, mine: testutil.ID("sweep-mine"), theirs: testutil.ID("sweep-theirs"),
 		myOrg: testutil.ID("sweep-my-org"), theirOrg: testutil.ID("sweep-their-org"),
@@ -70,7 +78,7 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 
 	// Both projects seed the same member name; the caller's own gets another, so
 	// removing the other project's member cannot remove the caller's.
-	_, err := api.db.Pool.Exec(ctx, `UPDATE project_member_roles SET user_id = 'mine' WHERE project_id = $1`, s.mine)
+	_, err = api.db.Pool.Exec(ctx, `UPDATE project_member_roles SET user_id = 'mine' WHERE project_id = $1`, s.mine)
 	require.NoError(t, err)
 	// What the seeds leave out of the rows the routes read: versions are named by
 	// their version id.
@@ -114,6 +122,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		"pipelineRun": "pipeline_runs", "pipelineVersion": "pipeline_versions", "deployment": "deployment_versions",
 		"source": "event_sources", "deadLetter": "pipeline_dead_letters", "auditDeadLetter": "audit_events_deadletter",
 		"auditEvent": "record_entries", "value": "big_values",
+		"approval": "approvals", "approvalRoute": "approval_routes",
 	} {
 		column := "id"
 		if table == "job_versions" || table == "pipeline_versions" {
@@ -178,6 +187,7 @@ func (s *tenancySweep) tenancyRoute(pattern, param string, ids map[string]string
 		"pipelineID": "pipeline", "deploymentID": "deployment", "sourceID": "source", "subID": "sub",
 		"depID": "dependency", "eventKey": "eventKey", "prefix": "eventKey", "deadLetterID": "deadLetter",
 		"pipelineRunID": "pipelineRun", "stepRef": "stepRef", "key": "stateKey", "valueID": "value",
+		"approvalID": "approval", "routeID": "approvalRoute",
 	}
 	if name, ok := names[param]; ok {
 		return ids[name]
@@ -230,6 +240,8 @@ func (s *tenancySweep) body(method, pattern string) string {
 		"POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/approve":        `{"approver":"u"}`,
 		"POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/skip":           `{"reason":"r"}`,
 		"POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/force-complete": `{"output":{}}`,
+		"POST /v1/approvals/{approvalID}/decide":                                `{"verdict":"approve","reason_code":"ok"}`,
+		"PUT /v1/approval-routes/{routeID}":                                     `{"name":"taken","risk_tier":"write","approvers":["u"],"timeout_secs":60}`,
 		"POST /v1/admin/dlq/{run_id}/replay":                                    `{"reason":"r"}`,
 		"POST /v1/admin/dlq/{run_id}/unmask":                                    `{"reason":"r"}`,
 		"POST /v1/admin/dlq/{run_id}/purge":                                     `{"reason":"r"}`,
@@ -417,8 +429,9 @@ func TestAnotherProjectsObjectIsRefused(t *testing.T) {
 				strings.Contains(c.pattern, "stream") || strings.HasPrefix(c.pattern, "/v1/organizations/") || platformRoute(c.pattern) {
 				continue
 			}
-			// These two read something the row may not have.
-			if strings.HasSuffix(c.pattern, "/compensation-plan") || c.pattern == "/v1/pipelines/{pipelineID}/canary" {
+			// These read something the row may not have.
+			if strings.HasSuffix(c.pattern, "/compensation-plan") || c.pattern == "/v1/pipelines/{pipelineID}/canary" ||
+				c.pattern == "/v1/runs/{runID}/payload" || c.pattern == "/v1/runs/{runID}/result" {
 				continue
 			}
 			answer := s.send("owner", c.method, c.path, "")
