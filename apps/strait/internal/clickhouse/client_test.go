@@ -220,7 +220,6 @@ func TestExporter_InsertBatch_NilClient(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	err := e.insertBatch(context.Background(), []any{RunEventRecord{EventID: "evt-1"}})
@@ -330,7 +329,6 @@ func TestExporter_FlushRequeuesOnError(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})
@@ -354,7 +352,6 @@ func TestExporter_FlushDropsAfterMaxRetries(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})
@@ -375,7 +372,6 @@ func TestExporter_FlushResetsOnSuccess(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})

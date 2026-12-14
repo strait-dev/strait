@@ -6,7 +6,6 @@ func NewTestExporter() *Exporter {
 	return &Exporter{
 		config: ExporterConfig{BatchSize: 1000, Enabled: true},
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
 }
 
