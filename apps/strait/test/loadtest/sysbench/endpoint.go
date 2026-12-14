@@ -60,7 +60,7 @@ func startEndpoint(keepBodies bool) (*endpoint, error) {
 		keepBodies: keepBodies,
 	}
 	e.srv = &http.Server{Handler: e, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = e.srv.Serve(listener) }()
+	serve("the customer endpoint", e.srv, listener)
 	return e, nil
 }
 

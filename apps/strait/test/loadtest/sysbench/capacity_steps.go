@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 )
 
 // maxInflightOffers bounds the requests a paced load keeps open at once.
@@ -17,26 +17,51 @@ const maxInflightOffers = 512
 // pace calls fn load times a second for hold, each call on its own goroutine up
 // to maxInflightOffers at once, and returns when every call has returned. A
 // load below one a second spaces the calls out further. It returns how many
-// calls it started and when the first and the last one started.
-func pace(ctx context.Context, load float64, hold time.Duration, fn func(i int)) (n int, first, last time.Time) {
+// calls it started and when the first and the last one started. A call that panics ends the
+// load with its error.
+func pace(ctx context.Context, load float64, hold time.Duration, fn func(i int)) (n int, first, last time.Time, err error) {
 	interval := time.Duration(float64(time.Second) / load)
-	p := pool.New().WithMaxGoroutines(maxInflightOffers)
 	start := time.Now()
 	first = start
-	for i := 0; ; i++ {
-		due := start.Add(time.Duration(i) * interval)
-		if due.Sub(start) >= hold || ctx.Err() != nil {
-			break
+	_, err = tick.Run(context.WithoutCancel(ctx), maxInflightOffers, func(group context.Context, g *tick.Group) (tick.None, error) {
+		// A worker makes one call and then waits for the next. A new one starts only when none
+		// is idle, because starting a task costs more than handing over a call.
+		next := make(chan int)
+		defer close(next)
+		workers := 0
+		for i := 0; ctx.Err() == nil && group.Err() == nil; i++ {
+			due := start.Add(time.Duration(i) * interval)
+			if due.Sub(start) >= hold {
+				break
+			}
+			if wait := time.Until(due); wait > 0 {
+				time.Sleep(wait)
+			}
+			last = time.Now()
+			n++
+			select {
+			case next <- i:
+				continue
+			default:
+			}
+			if workers < maxInflightOffers {
+				workers++
+				g.Go("offer", func(context.Context) (tick.None, error) {
+					for call, more := i, true; more; call, more = <-next {
+						fn(call)
+					}
+					return tick.None{}, nil
+				})
+				continue
+			}
+			select {
+			case next <- i:
+			case <-group.Done():
+			}
 		}
-		if wait := time.Until(due); wait > 0 {
-			time.Sleep(wait)
-		}
-		last = time.Now()
-		n++
-		p.Go(func() { fn(i) })
-	}
-	p.Wait()
-	return n, first, last
+		return tick.None{}, nil
+	})
+	return n, first, last, err
 }
 
 // jobLoad is the step function of an area whose load is job triggers a second
@@ -259,14 +284,13 @@ func (c *cell) workflowLoad(project, workflowID string, steps []workflowStep, ki
 		began := time.Now()
 		var offered int
 		if kind == kindBurst {
-			p := pool.New().WithMaxGoroutines(maxInflightOffers)
 			offered = int(load)
-			for i := range offered {
-				p.Go(func() { offer(i) })
-			}
-			p.Wait()
+			err = each(ctx, maxInflightOffers, "offer", offered, offer)
 		} else {
-			offered, _, _ = pace(ctx, load, hold, offer)
+			offered, _, _, err = pace(ctx, load, hold, offer)
+		}
+		if err != nil {
+			return s, err
 		}
 		offerEnd := time.Now()
 		s.applyCodes(codes, offered)

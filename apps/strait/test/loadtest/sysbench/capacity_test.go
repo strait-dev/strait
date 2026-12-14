@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -372,8 +373,9 @@ func TestPace(t *testing.T) {
 
 		var calls atomic.Int64
 
-		n, first, last := pace(t.Context(), 100, 300*time.Millisecond, func(int) { calls.Add(1) })
+		n, first, last, err := pace(t.Context(), 100, 300*time.Millisecond, func(int) { calls.Add(1) })
 
+		require.NoError(t, err)
 		assert.Equal(t, int(calls.Load()), n)
 		assert.InDelta(t, 30, n, 3)
 		assert.False(t, last.Before(first))
@@ -383,8 +385,9 @@ func TestPace(t *testing.T) {
 	t.Run("LOAD-033 a load under one a second spaces the calls out", func(t *testing.T) {
 		t.Parallel()
 
-		n, _, _ := pace(t.Context(), 4, 900*time.Millisecond, func(int) {})
+		n, _, _, err := pace(t.Context(), 4, 900*time.Millisecond, func(int) {})
 
+		require.NoError(t, err)
 		assert.Equal(t, 4, n)
 	})
 
@@ -394,9 +397,36 @@ func TestPace(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		n, _, _ := pace(ctx, 1000, time.Second, func(int) {})
+		n, _, _, err := pace(ctx, 1000, time.Second, func(int) {})
 
+		require.NoError(t, err)
 		assert.Zero(t, n)
+	})
+
+	t.Run("LOAD-033 a call that panics ends the load with its error", func(t *testing.T) {
+		t.Parallel()
+
+		n, _, _, err := pace(t.Context(), 1000, time.Minute, func(i int) {
+			if i == 3 {
+				panic("broken offer")
+			}
+		})
+
+		_, panicked := errors.AsType[*tick.PanicError](err)
+		assert.True(t, panicked, "the error is %v", err)
+		assert.Less(t, n, 1000)
+	})
+
+	t.Run("LOAD-033 every call of a burst starts after the context ended", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		var calls atomic.Int64
+
+		require.NoError(t, each(ctx, 4, "offer", 100, func(int) { calls.Add(1) }))
+
+		assert.EqualValues(t, 100, calls.Load())
 	})
 }
 

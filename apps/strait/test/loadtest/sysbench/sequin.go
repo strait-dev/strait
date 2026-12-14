@@ -52,7 +52,7 @@ func startFakeSequin() (*fakeSequin, error) {
 		listener: listener,
 		server:   &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second},
 	}
-	go func() { _ = s.server.Serve(listener) }()
+	serve("the fake sequin", s.server, listener)
 	return s, nil
 }
 

@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc/pool"
+	"github.com/leonardomso/tick"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -96,25 +96,16 @@ func startWorkers(ctx context.Context, addr string, keys []string, count int) (*
 		}
 		w.conns = append(w.conns, conn)
 	}
-	var mu sync.Mutex
-	var firstErr error
-	p := pool.New().WithMaxGoroutines(connectWorkers)
-	for i := range count {
-		p.Go(func() {
-			key := keys[(i/streamsPerKey)%len(keys)]
-			if err := w.connect(ctx, wctx, w.conns[i/streamsPerConn], key, fmt.Sprintf("cap-worker-%05d", i)); err != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = fmt.Errorf("worker %d: %w", i, err)
-				}
-				mu.Unlock()
-			}
-		})
-	}
-	p.Wait()
-	if firstErr != nil {
+	err := tick.ForEachIndex(ctx, connectWorkers, "connect worker", count, func(ctx context.Context, i int) error {
+		key := keys[(i/streamsPerKey)%len(keys)]
+		if err := w.connect(ctx, wctx, w.conns[i/streamsPerConn], key, fmt.Sprintf("cap-worker-%05d", i)); err != nil {
+			return fmt.Errorf("worker %d: %w", i, err)
+		}
+		return nil
+	})
+	if err != nil {
 		w.close()
-		return nil, firstErr
+		return nil, err
 	}
 	return w, nil
 }

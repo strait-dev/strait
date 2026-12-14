@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"sync"
 	"time"
-
-	"github.com/sourcegraph/conc/pool"
 )
 
 const (
@@ -59,43 +57,39 @@ type workflowRun struct {
 }
 
 // startWorkflowRuns triggers count runs of a workflow from a bounded pool and
-// returns the ones the engine accepted.
-func (e *env) startWorkflowRuns(ctx context.Context, project, workflowID, prefix string, count int) (started []workflowRun, refused int) {
+// returns the ones the engine accepted. An error means that the pool itself broke.
+func (e *env) startWorkflowRuns(ctx context.Context, project, workflowID, prefix string, count int) (started []workflowRun, refused int, err error) {
 	var mu sync.Mutex
 	runs := make([]workflowRun, 0, count)
 	failed := 0
-	p := pool.New().WithMaxGoroutines(triggerWorkers)
-	for i := range count {
+	err = each(ctx, triggerWorkers, "trigger workflow", count, func(i int) {
 		name := fmt.Sprintf("%s%04d", prefix, i)
-		p.Go(func() {
-			sent := time.Now()
-			var err error
-			// A client told to retry later waits as told, so a burst the
-			// server sheds is delayed, not lost.
-			for attempt := 0; attempt < triggerAttempts; attempt++ {
-				sent = time.Now()
-				_, err = e.client.triggerWorkflow(ctx, project, workflowID, map[string]any{"run": name})
-				var refused *statusError
-				if !errors.As(err, &refused) || refused.Status != http.StatusTooManyRequests {
-					break
-				}
-				select {
-				case <-time.After(clampBackoff(refused.RetryAfter)):
-				case <-ctx.Done():
-					attempt = triggerAttempts
-				}
+		sent := time.Now()
+		var err error
+		// A client told to retry later waits as told, so a burst the
+		// server sheds is delayed, not lost.
+		for attempt := 0; attempt < triggerAttempts; attempt++ {
+			sent = time.Now()
+			_, err = e.client.triggerWorkflow(ctx, project, workflowID, map[string]any{"run": name})
+			var refused *statusError
+			if !errors.As(err, &refused) || refused.Status != http.StatusTooManyRequests {
+				break
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				failed++
-				return
+			select {
+			case <-time.After(clampBackoff(refused.RetryAfter)):
+			case <-ctx.Done():
+				attempt = triggerAttempts
 			}
-			runs = append(runs, workflowRun{Name: name, SentAt: sent})
-		})
-	}
-	p.Wait()
-	return runs, failed
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			failed++
+			return
+		}
+		runs = append(runs, workflowRun{Name: name, SentAt: sent})
+	})
+	return runs, failed, err
 }
 
 // stepRef is the ref of step i of a chain.
@@ -131,7 +125,10 @@ func runChain(ctx context.Context, e *env, res *result) error {
 		return err
 	}
 	started := time.Now()
-	runs, failed := e.startWorkflowRuns(ctx, project, workflowID, "chain", chains)
+	runs, failed, err := e.startWorkflowRuns(ctx, project, workflowID, "chain", chains)
+	if err != nil {
+		return err
+	}
 	triggered := time.Now()
 	res.Requests, res.Accepted = chains, len(runs)
 	res.Codes = map[string]int{"201": len(runs), "0": failed}
