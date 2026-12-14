@@ -19,26 +19,40 @@ var ErrNoSteps = errors.New("workflow must have at least one step")
 // stepGraph is the dependency graph of a list of steps, by position in the list. A dependency
 // listed twice is one edge, and a dependency that no step has is no edge.
 type stepGraph struct {
-	steps    []domain.WorkflowStep
-	index    map[string]int // position of the first step with each ref
-	children [][]int        // direct dependents of each step, in list order
-	waits    []int          // how many steps each step depends on
-	unknown  []bool         // the step names a dependency that no step has
+	steps      []domain.WorkflowStep
+	index      map[string]int // position of the first step with each ref
+	childStart []int          // offset of each step's dependents in childList, len(steps)+1
+	childList  []int          // direct dependents of each step, in list order
+	waits      []int          // how many steps each step depends on
+	unknown    []bool         // the step names a dependency that no step has
+}
+
+// children returns the direct dependents of step i, in list order.
+func (g *stepGraph) children(i int) []int {
+	return g.childList[g.childStart[i]:g.childStart[i+1]]
 }
 
 func newStepGraph(steps []domain.WorkflowStep) *stepGraph {
+	n := len(steps)
 	g := &stepGraph{
-		steps:    steps,
-		index:    make(map[string]int, len(steps)),
-		children: make([][]int, len(steps)),
-		waits:    make([]int, len(steps)),
-		unknown:  make([]bool, len(steps)),
+		steps:      steps,
+		index:      make(map[string]int, n),
+		childStart: make([]int, n+1),
+		waits:      make([]int, n),
+		unknown:    make([]bool, n),
 	}
 	for i := range steps {
 		if _, ok := g.index[steps[i].StepRef]; !ok {
 			g.index[steps[i].StepRef] = i
 		}
 	}
+	counts := make([]int, n)
+	lastChild := make([]int, n)
+	for i := range lastChild {
+		lastChild[i] = -1
+	}
+	// Count each step's distinct dependents first, so the edges live in one
+	// flat array instead of a slice allocation per step.
 	for i := range steps {
 		for _, ref := range steps[i].DependsOn {
 			dep, ok := g.index[ref]
@@ -46,12 +60,34 @@ func newStepGraph(steps []domain.WorkflowStep) *stepGraph {
 				g.unknown[i] = true
 				continue
 			}
-			// Steps are added in list order, so a repeated dependency is the last child.
-			if kids := g.children[dep]; len(kids) > 0 && kids[len(kids)-1] == i {
+			if lastChild[dep] == i {
 				continue
 			}
-			g.children[dep] = append(g.children[dep], i)
+			lastChild[dep] = i
+			counts[dep]++
 			g.waits[i]++
+		}
+	}
+	total := 0
+	for i := range counts {
+		g.childStart[i] = total
+		total += counts[i]
+	}
+	g.childStart[n] = total
+	g.childList = make([]int, total)
+	for i := range counts {
+		counts[i] = g.childStart[i]
+		lastChild[i] = -1
+	}
+	for i := range steps {
+		for _, ref := range steps[i].DependsOn {
+			dep, ok := g.index[ref]
+			if !ok || lastChild[dep] == i {
+				continue
+			}
+			lastChild[dep] = i
+			g.childList[counts[dep]] = i
+			counts[dep]++
 		}
 	}
 	return g
@@ -71,7 +107,7 @@ func (g *stepGraph) walk(waits []int, smallestFirst bool) []int {
 	slices.SortFunc(order, byRef)
 	for head := 0; head < len(order); head++ {
 		added := len(order)
-		for _, child := range g.children[order[head]] {
+		for _, child := range g.children(order[head]) {
 			waits[child]--
 			if waits[child] == 0 {
 				order = append(order, child)

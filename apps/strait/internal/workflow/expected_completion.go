@@ -42,7 +42,7 @@ func expectedAfter(g *stepGraph, waits []int, from time.Time) *time.Time {
 		}
 	}
 	for _, i := range g.walk(slices.Clone(waits), false) {
-		for _, child := range g.children[i] {
+		for _, child := range g.children(i) {
 			finish[child] = max(finish[child], finish[i]+g.steps[child].ExpectedDurationSecs)
 		}
 	}
