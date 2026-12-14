@@ -66,6 +66,36 @@ const EVENTS = [
     label: "SLO budget warning",
     description: "Fired when SLO error budget is running low",
   },
+  {
+    value: "approval.requested",
+    label: "Approval requested",
+    description: "Fired when an approval starts to wait for an answer",
+  },
+  {
+    value: "approval.escalated",
+    label: "Approval escalated",
+    description: "Fired when the escalation list may answer an approval",
+  },
+  {
+    value: "approval.approved",
+    label: "Approval approved",
+    description: "Fired when an approval is approved",
+  },
+  {
+    value: "approval.rejected",
+    label: "Approval rejected",
+    description: "Fired when an approval is rejected",
+  },
+  {
+    value: "approval.expired",
+    label: "Approval expired",
+    description: "Fired when nobody answered an approval in time",
+  },
+  {
+    value: "approval.canceled",
+    label: "Approval canceled",
+    description: "Fired when the run of an approval ended first",
+  },
 ] as const;
 
 const createWebhookSchema = z.object({

@@ -77,6 +77,7 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
 | `run.created`, `.state_changed`, `.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, run log drains, audit, job stats, SLO wake, analytics |
 | `pipeline_run.*` | triggers on `pipeline_runs` | realtime, webhooks, analytics |
 | `pipeline_step_run.*`, `pipeline_step_approval.*` | triggers | analytics |
+| `approval.created`, `.state_changed`, `.escalated` | the statement of `internal/store` that writes the approval | webhooks (`approval.requested`, `.escalated`, and the state it ended in) |
 | `event_trigger.*` | triggers on `event_triggers` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
 | `project.*`, `environment.*`, `secret.*`, `connection.*`, `member.*`, `api_key.*`, `role.*` | triggers on the table | none (the Record reads them elsewhere) |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |

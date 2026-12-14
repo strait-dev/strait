@@ -26,6 +26,8 @@ type batchEvent struct {
 	run *runPayload
 	// pipeline is set for a pipeline run entering a state.
 	pipeline *pipelineRunPayload
+	// approval is set for an approval that was asked for, escalated or ended.
+	approval *approvalNews
 	// waitID is set for an event wait being created.
 	waitID string
 	// stale is set for an event that makes a cached value stale.
@@ -64,6 +66,9 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 	if run, ok := decodePipelineRun(event); ok {
 		e.pipeline = &run
 	}
+	if news, ok := decodeApprovalNews(event); ok {
+		e.approval = &news
+	}
 	if id, ok := decodeNewWait(event); ok {
 		e.waitID = id
 	}
@@ -88,6 +93,9 @@ func (e *batchEvent) finished() bool {
 // mayDeliver reports whether a subscription, a channel or a log drain could ask
 // for the event.
 func (e *batchEvent) mayDeliver() bool {
+	if e.approval != nil {
+		return true
+	}
 	if e.pipeline != nil {
 		_, announced := pipelineWebhookType(e.pipeline.State)
 		return announced
@@ -141,13 +149,7 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 	if err != nil {
 		return nil, err
 	}
-	var created []string
-	for _, e := range events {
-		if e.waitID != "" {
-			created = append(created, e.waitID)
-		}
-	}
-	waits, err := listWaits(ctx, tx, created)
+	waits, err := listWaits(ctx, tx, createdWaits(events))
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +168,8 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 			e.err = r.build(e, detail, due)
 		case e.pipeline != nil:
 			e.err = r.buildPipeline(e, due)
+		case e.approval != nil:
+			e.err = r.buildApproval(e, due)
 		case e.waitID != "":
 			e.err = r.buildWait(e, waits[e.waitID], due)
 		}
@@ -204,6 +208,10 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 		}
 		if e.pipeline != nil {
 			e.hooks = pipelineHooks(hooks[e.event.ProjectID], e.pipeline.State)
+			continue
+		}
+		if e.approval != nil {
+			e.hooks = approvalHooks(hooks[e.event.ProjectID], e.approval.eventType)
 			continue
 		}
 		_, logDrained := drained[e.event.ProjectID]
@@ -251,6 +259,17 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 		return nil, fmt.Errorf("load run details: %w", err)
 	}
 	return details, nil
+}
+
+// createdWaits are the ids of the event waits the events create.
+func createdWaits(events []*batchEvent) []string {
+	var ids []string
+	for _, e := range events {
+		if e.waitID != "" {
+			ids = append(ids, e.waitID)
+		}
+	}
+	return ids
 }
 
 // listWaits reads the event waits with the ids, which it may reorder.

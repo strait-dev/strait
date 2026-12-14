@@ -36,6 +36,13 @@ const (
 	WebhookEventPipelineCompleted = "pipeline.completed"
 	WebhookEventPipelineFailed    = "pipeline.failed"
 	WebhookEventSLOBudgetWarning  = "slo.budget_warning"
+
+	WebhookEventApprovalRequested = "approval.requested"
+	WebhookEventApprovalEscalated = "approval.escalated"
+	WebhookEventApprovalApproved  = "approval.approved"
+	WebhookEventApprovalRejected  = "approval.rejected"
+	WebhookEventApprovalExpired   = "approval.expired"
+	WebhookEventApprovalCanceled  = "approval.canceled"
 )
 
 const (
