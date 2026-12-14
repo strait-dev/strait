@@ -39,7 +39,7 @@ bound the socket and a hung Redis holds the command for the read timeout.
 
 ## Hides
 
-The breaker library, the half-open probe, and the handshake commands go-redis sends through its
+The breaker of `tick/guard`, the half-open probe, and the handshake commands go-redis sends through its
 hooks.
 
 ## Seams
