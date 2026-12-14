@@ -113,8 +113,7 @@ A call is still open when the server did not see the old stream end, such as aft
 Version 1.0 defines these messages and fields, but this server does not act on them yet:
 
 - It accepts and ignores `credits` and `tool_catalog`. They never close a stream.
-- It does not set `run_kind`, `saved_results` or `payload_ref` in an assignment.
-- It refuses `output_ref`. See [Outputs](#outputs).
+- It does not set `run_kind` or `saved_results` in an assignment.
 - It does not apply the limits for saved results, credits and tools below.
 
 A worker sends these two messages, `drain` and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
@@ -139,12 +138,16 @@ A worker sends these two messages, `drain` and `token_refresh` only after it rec
 
 A worker sends the output of a call as JSON in `output_json`, up to 1 MiB. Check the size before you send it: a larger message than the whole-message limit below closes the stream.
 
-Strait refuses a successful result whose output is larger, or that carries an `output_ref`, because references are not supported yet. The stream stays open and the worker gets an `error` message:
+For a larger output, upload it and send its reference in `output_ref` instead, with `output_json` empty. See [Large Values](/concepts/large-values). `uri` is the `key` of the reference, `size_bytes` its `size`, and `sha256` the 32 bytes that its hex `sha256` stands for.
+
+An assignment with a large payload has the same three fields in `payload_ref`, and an empty `payload_json`. Its `hmac_signature` then covers the reference as JSON, with the keys `key`, `size` and `sha256` in this order and no spaces.
+
+Strait refuses a successful result whose `output_json` is larger, or whose `output_ref` is malformed or comes with an `output_json`. The stream stays open and the worker gets an `error` message:
 
 - `ERROR_CODE_OUTPUT_TOO_LARGE` with the field `task_result.output_json` for an output over 1 MiB.
-- `ERROR_CODE_INVALID_MESSAGE` with the field `task_result.output_ref` for a reference.
+- `ERROR_CODE_INVALID_MESSAGE` with the field `task_result.output_ref` for the reference.
 
-The run fails with the reason `non_retryable` and the same text, because another attempt would return the same output. To return more, store the value yourself and return its address.
+The run fails with the reason `non_retryable` and the same text, because another attempt would return the same output. A well formed reference to a value that the run does not have fails the attempt with `job_error`.
 
 The same rules hold for `in_flight_tasks`. A registration carries all of its outputs in one message. Report as many calls as fit; a call you leave out runs again.
 

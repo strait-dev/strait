@@ -219,29 +219,31 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `SESSION_AUDIENCE` | - | Expected audience of session tokens. Must differ from `OIDC_AUDIENCE`. |
 | `ENCRYPTION_KEY_OLD` | - | Comma-separated old encryption keys used during key rotation. |
 | `KEY_PROVIDER` | `local` | Key provider for envelope encryption: `local`, a key derived from `SECRET_ENCRYPTION_KEY` (or `ENCRYPTION_KEY` when it is unset), or `aws-kms`. It wraps the data key of every stored secret, environment variable, and connection token. With `local`, the server does not start when that key is shorter than 32 bytes. |
-| `KMS_REQUIRED` | `false` | When `true`, the server does not start unless `KEY_PROVIDER` is `aws-kms`. |
+| `KMS_REQUIRED` | `false` | When `true`, the server does not start unless `KEY_PROVIDER` is `aws-kms`, and `BLOB_S3_KMS_KEY_ID` is set when there is a `BLOB_S3_BUCKET`. |
 | `KMS_KEY_ID` | - | Default KMS key id or ARN; an environment may name its own key. Required with `aws-kms`, and refused with `local`. Region and credentials come from the standard AWS variables, such as `AWS_REGION`. |
 
 ## Object storage
 
-A bucket for values that are too large for a database row (over 256 KB, up to 10 MB). No API
-endpoint stores a value there, so these settings can stay empty.
+A bucket for [large values](/concepts/large-values): payloads and results over 256 KB, up to 10 MB. Without a
+bucket an upload is refused, and nothing else changes.
 
 | Variable | Default | Description |
 |---|---|---|
 | `BLOB_S3_BUCKET` | - | Bucket name. Empty means no object storage. The other `BLOB_S3_` variables are refused without it. |
 | `BLOB_S3_ENDPOINT` | - | `http` or `https` URL of an S3-compatible store, addressed path style. It cannot carry credentials or a query. Empty means AWS S3. |
 | `BLOB_S3_REGION` | - | Region of the bucket. Empty uses `AWS_REGION`. |
-| `BLOB_S3_KMS_KEY_ID` | - | KMS key that encrypts each object (SSE-KMS). Empty leaves encryption to the bucket default. |
+| `BLOB_S3_KMS_KEY_ID` | - | KMS key that encrypts each object (SSE-KMS). Empty leaves encryption to the bucket default. Required with `KMS_REQUIRED=true`. |
 
 Credentials come from the standard AWS variables, such as `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, or from an attached role. They need to put, tag, and get objects, and to
-list the bucket so that a missing object is reported as missing.
+`AWS_SECRET_ACCESS_KEY`, or from an attached role. They need `s3:PutObject`, `s3:GetObject` and
+`s3:DeleteObject` on the objects, and `s3:ListBucket` on the bucket so that a missing object is reported
+as missing. With a KMS key they also need `kms:GenerateDataKey` and `kms:Decrypt`. Give every process the
+same settings.
 
-Every object is uploaded with the tag `retention=<days>`, so the store must accept object tags on
-upload, and not every S3-compatible store does. Strait never deletes an object: add one lifecycle
-rule to the bucket for each retention value. A rule counts from the upload, so set its expiry
-longer than the tag value by the longest time a record can wait before its retention starts.
+Do not add a lifecycle rule that expires objects. Such a rule counts from the upload and does not know that a
+run still uses the value, which can be months later. Strait deletes each object after its last run, and uploads
+that no run used after 24 hours. In a bucket with versions, add a rule that expires noncurrent versions only. See
+[Large Value Cleanup](/operations/large-value-cleanup) when objects stay.
 
 ## Monitoring
 

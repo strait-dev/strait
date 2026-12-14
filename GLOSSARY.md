@@ -221,6 +221,12 @@ A secret wrapped so that printing, logging, or encoding it shows `[sealed]`.
 _Avoid_: Masked value, redacted string
 _In code today_: `domain.SealedValue`.
 
+**Large value**:
+A payload or a result kept in object storage, with a reference (key, size and SHA-256) in its place.
+Each event, step and run that refers to it is an **owner**, and it is deleted after its last owner.
+_Avoid_: Blob, attachment, artifact
+_In code today_: `domain.ValueRef` and [bigvalue](apps/strait/internal/bigvalue/README.md), where it is a big value.
+
 ## Engine
 
 **Mode**:

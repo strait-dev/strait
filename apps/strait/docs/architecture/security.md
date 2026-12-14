@@ -182,8 +182,8 @@ provider unwraps them in one operation, and KMS gets one decrypt per value, a fe
 | `aws-kms` | The key in `environments.kms_key_arn`, else `KMS_KEY_ID` | The id of the KMS key material | KMS key rotation; old material stays usable |
 
 The KMS provider sends the project and environment ids as the encryption context, so KMS
-logs which scope each decrypt was for. `KMS_REQUIRED=true` refuses the local provider: the
-server does not start. The local key must be at least 32 bytes of random data, because it is
+logs which scope each decrypt was for. `KMS_REQUIRED=true` refuses the local provider, and a
+bucket without `BLOB_S3_KMS_KEY_ID`: the server does not start. The local key must be at least 32 bytes of random data, because it is
 not stretched.
 
 ### Failures
@@ -244,6 +244,11 @@ again in its own statement or transaction. A spawn with `await_completion` write
 move to `waiting`, the child and the event the parent waits on in one transaction. Only a stream
 chunk, which is published and not stored, is checked before it goes out and not with it. See
 [run-lifecycle.md](run-lifecycle.md#the-claim).
+
+A run token also uploads and reads the large values of its run (`/sdk/v1/runs/{runID}/values`). A run reads what it
+uploaded, its payload and its result; any other key is not found, also one of the same project. The bytes pass through
+the server, so there is no link to the bucket that could outlive the token, and the key of a reference is never used as
+an address. A reference customer code sends counts only with the size and hash that were stored.
 
 ## Worker connection tokens
 

@@ -105,7 +105,8 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    chained jobs whose pending row was never started, `DebouncePoller` and `BatchFlusher` fire
    buffered triggers, `DelayedPoller` releases scheduled runs, retries and
    snoozes whose time came, and `PriorityPromoter` raises the priority of old queued runs so they
-   are not starved.
+   are not starved. `BigValueSweep` deletes the objects of large values that nothing refers to any more, with
+   the metrics and the alerts of a backlog; it runs only with object storage.
 6. **Retention** (`retention.go`). Eight jobs, each under its own lock and in short transactions
    that take one project at a time, and a ninth that trims the Record when `internal/record` gives
    one: finished runs past each project's retention, capped by the

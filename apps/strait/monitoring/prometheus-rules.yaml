@@ -230,6 +230,41 @@ groups:
             the end of a run and the start of its chained run is not
             repaired until the relay catches up.
 
+  - name: strait.big_values
+    interval: 30s
+    rules:
+      - alert: StraitBigValueSweepBehind
+        expr: max(strait_scheduler_big_values_oldest_due_seconds) > 1800
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Large values that nothing uses are not being deleted
+          runbook_url: https://docs.strait.dev/operations/large-value-cleanup
+          description: |
+            A value in object storage has been due for the sweep for more than
+            30 minutes. The sweep runs every minute. It is not running on any
+            node, cannot delete objects, or cannot keep up. No run is affected,
+            but the bytes of deleted runs stay in the bucket until it catches
+            up.
+
+      - alert: StraitBigValueDeleteFailing
+        expr: sum(increase(strait_scheduler_big_values_swept_total{outcome="failed"}[30m])) > 0
+        for: 30m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Object storage refuses deletes of large values
+          runbook_url: https://docs.strait.dev/operations/large-value-cleanup
+          description: |
+            The sweep could not delete objects for an hour. It tries each one
+            again every 10 minutes. Check that the credentials may delete
+            objects of the bucket.
+
   - name: strait.secrets
     interval: 30s
     rules:

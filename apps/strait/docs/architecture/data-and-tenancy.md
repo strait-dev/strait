@@ -131,6 +131,7 @@ bound key.
 | Table | Level | `environment_id` | Why |
 |---|---|---|---|
 | `api_keys` | environment | caller's | A key may be bound to one environment; `NULL` is a project-wide key. |
+| `approval_routes` | environment | caller's | Who answers the approvals of one environment; `NULL` applies to all of them. |
 | `connections` | environment | required | A signed-in account belongs to one environment. |
 | `deployment_versions` | environment | caller's | A deploy made by a key of one environment. |
 | `jobs` | environment | caller's | A job is in one environment, or in none and then belongs to the project. |
@@ -154,6 +155,7 @@ bound key.
 | `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. |
 | `schedules` | environment | job's | The cron of one job or pipeline. |
 | `trigger_keys` | environment | job's | A trigger is deduplicated within its environment. |
+| `approvals` | environment | run's | A request for a person to let one run go on. |
 | `billing_cost_events` | environment | run's | The cost of one run. |
 | `cost_holds` | environment | run's | A budget hold on one run. |
 | `cost_reservations` | environment | run's | Money reserved for one run. |
@@ -167,6 +169,7 @@ bound key.
 | `timers` | environment | run's | A deadline of one run, pipeline step, approval or event wait. |
 | `webhook_deliveries` | environment | run's | A delivery about one run, else its event wait, job or subscription. |
 | `worker_tasks` | environment | run's | One run handed to a worker. |
+| `approval_decisions` | environment | parent's | The approval it answers. |
 | `event_export_dead` | environment | parent's | The outbox event that could not be exported. |
 | `event_outbox` | environment | parent's | The environment of the change; `NULL` for a change to the project. |
 | `log_drain_cursors` | environment | parent's | The drain whose position it is. |
@@ -177,9 +180,11 @@ bound key.
 | `pipeline_simulations` | environment | parent's | The pipeline. |
 | `pipeline_snapshots` | environment | parent's | The pipeline. |
 | `pipeline_versions` | environment | parent's | The pipeline. |
+| `approval_settings` | project | none | Approval rules of the project. |
 | `audit_events_deadletter` | project | none | Entries on their way into the project Record. |
 | `audit_signing_keys` | project | none | The Record is one chain per project. |
-| `big_values` | project | none | A value belongs to one run, and is read and written only through that run, which has the environment. |
+| `big_value_refs` | project | none | One owner of a large value: a run, a step or an event, which has the environment. |
+| `big_values` | project | none | A large value, read and written only through an owner, which has the environment. |
 | `cli_device_codes` | project | none | A sign-in picks a project, not an environment. |
 | `cost_budgets` | project | none | A limit on an organization, a project or a job. |
 | `cost_stats_hourly` | project | none | Cost totals of the project. |
@@ -630,7 +635,8 @@ platform chain with the seq and hash the chain ended at. A held chain stays unti
 released, and record retention leaves a purged chain alone.
 
 A new table with a `project_id` joins the purge in `internal/store/project_purge.go`;
-`TestPurgeCoversEveryProjectTable` fails until it does.
+`TestPurgeCoversEveryProjectTable` fails until it does. `big_values` is kept: the purge only releases its rows, and the
+sweep deletes each one after its object.
 
 ## The Record
 
@@ -652,24 +658,24 @@ a batch of one.
 
 ## Big values
 
-A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). Above that it
-lives in object storage and the row keeps a reference: the object key, the size and the SHA-256.
-Nothing above `domain.MaxValueSize` (10 MB) is accepted. Two pieces of code handle such values, and no
-server code builds either:
+A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). A larger one lives in object storage, and
+the run keeps a reference in `payload_ref` or `result_ref`: the object key, the size and the SHA-256, with the column of
+the value itself `NULL`. Nothing above `domain.MaxValueSize` (10 MB) is accepted. Without `BLOB_S3_BUCKET` there are no
+such values, and an upload is refused.
 
-- [`internal/bigvalue`](../../internal/bigvalue/README.md) streams a value of a run, follows it with a
-  row in `big_values`, and deletes the object with the run. A reference works for its project and run
-  only. Its README has the order of the writes and what a crash leaves behind.
-- `store.BigValues` places a value that is already in memory. It writes no `big_values` row, so nothing
-  finds its objects again, and only the bucket's lifecycle rules delete them, by the tag
-  `retention=<days>`. A rule counts from the upload and row retention counts from when the record
-  finishes, so a rule must expire later than its tag value.
+- Customer code uploads and reads a value with its run token (`internal/api/run_values.go`). The bytes pass through the
+  server, so nobody gets a link to the bucket, and the access ends with the token.
+- An answer over HTTP is a reference when it has the content type `dispatch.ValueRefContentType`, and over a worker
+  stream when it sets `output_ref`. The run takes the value, with its size and hash checked, before it ends. A step of a
+  pipeline cannot answer with one yet.
+- A run has the value of its payload and of its result, and what it uploaded. Any other key is not found, whoever owns it.
+- Each owner (a run, and later a step or an event) has a row in `big_value_refs`. The statement that deletes runs removes
+  theirs, for retention, a job delete and dead letters, and so does the project purge. The sweep (`big_value_sweep`)
+  deletes the object when no owner is left.
+- A chained run and a replay share the value. A spawned child or a continued run gets a copy.
+- A row of `big_values` outlives its run and its project until the sweep has deleted the object.
 
-Both use keys of the form `values/<project id>/<uuidv7>`, refuse a key outside the caller's project as
-not found, and return the whole value or an error. `*BigValueUnavailableError` means the object cannot
-be read (it wraps `ErrBlobNotFound` when it is gone), and `*BigValueIntegrityError` means its size or
-hash differs from the reference.
+The bucket must have no lifecycle rule for current objects. A rule counts from the upload, and nothing bounds how long a
+value stays in use: a run can be open for months and is then kept for its retention.
 
-A row of `big_values` outlives its run and its project until a sweep has deleted the object, so a
-delete of runs or a project purge moves the rows to state `deleting` (`Release` and `ReleaseProject`)
-and does not delete them.
+[`internal/bigvalue`](../../internal/bigvalue/README.md) has the order of the writes and what a crash leaves behind.
