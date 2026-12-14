@@ -34,35 +34,25 @@ func renderTemplateVars(payload, variables json.RawMessage) json.RawMessage {
 	if err := decodeKeepingNumbers(variables, &vars); err != nil {
 		return payload
 	}
-	if len(vars) == 0 {
+	if len(vars) == 0 || !json.Valid(payload) {
 		return payload
 	}
 
-	var data any
-	if err := decodeKeepingNumbers(payload, &data); err != nil {
-		return payload
-	}
-
-	rendered, changed := walkAndRender(data, vars, &placeholderMemo{})
+	renderer := templatePayloadRenderer{payload: payload, vars: vars}
+	rendered, changed := renderer.render()
 	if !changed {
 		return payload
 	}
-
-	out, err := json.Marshal(rendered)
-	if err != nil {
-		return payload
-	}
-	return out
+	return rendered
 }
 
 func payloadHasResolvableTemplateJSON(payload, variables []byte) bool {
-	text := string(payload)
 	for start := 0; ; {
-		open, _, name, ok := nextTemplateVar(text, start)
+		open, _, name, ok := nextTemplateVarBytes(payload, start)
 		if !ok {
 			return false
 		}
-		if gjson.GetBytes(variables, name).Exists() {
+		if gjson.GetBytes(variables, string(name)).Exists() {
 			return true
 		}
 		start = open + len("{{")
@@ -81,45 +71,365 @@ func decodeKeepingNumbers(raw []byte, v any) error {
 	return decoder.Decode(v)
 }
 
-// walkAndRender recursively walks a parsed JSON value and renders template
-// variables in any string values encountered.
-func walkAndRender(v any, vars map[string]any, memo *placeholderMemo) (any, bool) {
-	switch val := v.(type) {
-	case map[string]any:
-		changedAny := false
-		for k, child := range val {
-			rendered, changed := walkAndRender(child, vars, memo)
-			if changed {
-				val[k] = rendered
-				changedAny = true
-			}
-		}
-		return val, changedAny
-	case []any:
-		changedAny := false
-		for i, child := range val {
-			rendered, changed := walkAndRender(child, vars, memo)
-			if changed {
-				val[i] = rendered
-				changedAny = true
-			}
-		}
-		return val, changedAny
-	case string:
-		rendered := renderStringValue(val, vars, memo)
-		if renderedString, ok := rendered.(string); ok && renderedString == val {
-			return val, false
-		}
-		return rendered, true
-	default:
-		return v, false
+// templatePayloadRenderer walks the payload's raw JSON and renders placeholders
+// in string values in place. Untouched values keep their original bytes, so an
+// object with a few templated strings does not pay to decode and re-encode the
+// whole document.
+type templatePayloadRenderer struct {
+	payload []byte
+	vars    map[string]any
+	memo    placeholderMemo
+	out     []byte
+	scratch []byte
+	copied  int
+	changed bool
+}
+
+// maxTemplatePayloadDepth matches encoding/json's decoder nesting limit.
+const maxTemplatePayloadDepth = 10000
+
+func (r *templatePayloadRenderer) render() (json.RawMessage, bool) {
+	if _, ok := r.walkValue(0, 0); !ok {
+		return nil, false
 	}
+	if !r.changed {
+		return r.payload, false
+	}
+	r.out = append(r.out, r.payload[r.copied:]...)
+	return r.out, true
+}
+
+// walkValue advances past one JSON value, rendering any templated string it
+// contains.
+func (r *templatePayloadRenderer) walkValue(i, depth int) (int, bool) {
+	b := r.payload
+	i = skipJSONSpace(b, i)
+	if i >= len(b) {
+		return 0, false
+	}
+	switch b[i] {
+	case '{':
+		return r.walkObject(i, depth)
+	case '[':
+		return r.walkArray(i, depth)
+	case '"':
+		end, ok := scanJSONString(b, i)
+		if !ok {
+			return 0, false
+		}
+		if templateStringCandidate(b[i:end]) {
+			if !r.renderStringToken(i, end) {
+				return 0, false
+			}
+		}
+		return end, true
+	default:
+		start := i
+		for i < len(b) && !isJSONDelimiter(b[i]) {
+			i++
+		}
+		if i == start {
+			return 0, false
+		}
+		return i, true
+	}
+}
+
+//nolint:gocognit,gocyclo,cyclop // the JSON object grammar stays explicit in one parser loop
+func (r *templatePayloadRenderer) walkObject(i, depth int) (int, bool) {
+	b := r.payload
+	i = skipJSONSpace(b, i+1)
+	if i < len(b) && b[i] == '}' {
+		return i + 1, true
+	}
+	depth++
+	if depth > maxTemplatePayloadDepth {
+		return 0, false
+	}
+	for {
+		i = skipJSONSpace(b, i)
+		if i >= len(b) || b[i] != '"' {
+			return 0, false
+		}
+		var ok bool
+		i, ok = scanJSONString(b, i)
+		if !ok {
+			return 0, false
+		}
+		i = skipJSONSpace(b, i)
+		if i >= len(b) || b[i] != ':' {
+			return 0, false
+		}
+		i, ok = r.walkValue(i+1, depth)
+		if !ok {
+			return 0, false
+		}
+		i = skipJSONSpace(b, i)
+		if i >= len(b) {
+			return 0, false
+		}
+		switch b[i] {
+		case ',':
+			i++
+		case '}':
+			return i + 1, true
+		default:
+			return 0, false
+		}
+	}
+}
+
+func (r *templatePayloadRenderer) walkArray(i, depth int) (int, bool) {
+	b := r.payload
+	i = skipJSONSpace(b, i+1)
+	if i < len(b) && b[i] == ']' {
+		return i + 1, true
+	}
+	depth++
+	if depth > maxTemplatePayloadDepth {
+		return 0, false
+	}
+	for {
+		var ok bool
+		i, ok = r.walkValue(i, depth)
+		if !ok {
+			return 0, false
+		}
+		i = skipJSONSpace(b, i)
+		if i >= len(b) {
+			return 0, false
+		}
+		switch b[i] {
+		case ',':
+			i++
+		case ']':
+			return i + 1, true
+		default:
+			return 0, false
+		}
+	}
+}
+
+func (r *templatePayloadRenderer) renderStringToken(start, end int) bool {
+	b := r.payload
+	inner := b[start+1 : end-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		return r.renderStringValueToken(string(inner), start, end)
+	}
+	var value string
+	if err := json.Unmarshal(b[start:end], &value); err != nil {
+		return false
+	}
+	return r.renderStringValueToken(value, start, end)
+}
+
+func (r *templatePayloadRenderer) renderStringValueToken(value string, start, end int) bool {
+	open, tokenEnd, name, ok := nextTemplateVar(value, 0)
+	if !ok {
+		return true
+	}
+	if open == 0 && tokenEnd == len(value) {
+		return r.replaceWholeVariable(value, name, start, end)
+	}
+	return r.replaceEmbeddedVariables(value, start, end)
+}
+
+func (r *templatePayloadRenderer) replaceWholeVariable(value, name string, start, end int) bool {
+	val, found := resolveVar(r.vars, name)
+	if !found {
+		return true
+	}
+	if renderedString, isString := val.(string); isString {
+		if renderedString == value {
+			return true
+		}
+		r.beginChange(len(renderedString) + 16)
+		r.out = append(r.out, r.payload[r.copied:start]...)
+		r.out = appendJSONQuoted(r.out, renderedString)
+		r.copied = end
+		return true
+	}
+	encoded, err := json.Marshal(val)
+	if err != nil {
+		return false
+	}
+	return r.commitEncoded(encoded, start, end)
+}
+
+func (r *templatePayloadRenderer) replaceEmbeddedVariables(value string, start, end int) bool {
+	open, tokenEnd, name, ok := nextTemplateVar(value, 0)
+	r.scratch = r.scratch[:0]
+	prev := 0
+	replaced := false
+	for ok {
+		r.scratch = append(r.scratch, value[prev:open]...)
+		if val, found := r.memo.lookupMap(name, r.vars); found {
+			r.scratch = append(r.scratch, val...)
+			replaced = true
+		} else {
+			r.scratch = append(r.scratch, value[open:tokenEnd]...)
+		}
+		prev = tokenEnd
+		open, tokenEnd, name, ok = nextTemplateVar(value, tokenEnd)
+	}
+	r.scratch = append(r.scratch, value[prev:]...)
+	if !replaced {
+		return true
+	}
+	r.beginChange(len(r.scratch) + 16)
+	r.out = append(r.out, r.payload[r.copied:start]...)
+	r.out = appendJSONQuoted(r.out, r.scratch)
+	r.copied = end
+	return true
+}
+
+func (r *templatePayloadRenderer) commitEncoded(encoded []byte, start, end int) bool {
+	r.beginChange(len(encoded))
+	r.out = append(r.out, r.payload[r.copied:start]...)
+	r.out = append(r.out, encoded...)
+	r.copied = end
+	return true
+}
+
+func (r *templatePayloadRenderer) beginChange(extra int) {
+	if r.changed {
+		return
+	}
+	r.out = make([]byte, 0, len(r.payload)+extra)
+	r.changed = true
+}
+
+var jsonHexDigits = "0123456789abcdef"
+
+// appendJSONQuoted appends s as a JSON string using the same escapes the
+// standard encoder emits for HTML-sensitive characters.
+//
+//nolint:gocyclo,cyclop // one switch case per JSON escape class
+func appendJSONQuoted[T ~string | ~[]byte](dst []byte, s T) []byte {
+	dst = append(dst, '"')
+	start := 0
+	for i := range len(s) {
+		c := s[i]
+		if c >= 0x20 && c != '"' && c != '\\' && c != '<' && c != '>' && c != '&' {
+			continue
+		}
+		dst = append(dst, s[start:i]...)
+		switch c {
+		case '"':
+			dst = append(dst, '\\', '"')
+		case '\\':
+			dst = append(dst, '\\', '\\')
+		case '\n':
+			dst = append(dst, '\\', 'n')
+		case '\r':
+			dst = append(dst, '\\', 'r')
+		case '\t':
+			dst = append(dst, '\\', 't')
+		case '<':
+			dst = append(dst, `\u003c`...)
+		case '>':
+			dst = append(dst, `\u003e`...)
+		case '&':
+			dst = append(dst, `\u0026`...)
+		default:
+			dst = append(dst, '\\', 'u', '0', '0', jsonHexDigits[c>>4], jsonHexDigits[c&0xf])
+		}
+		start = i + 1
+	}
+	dst = append(dst, s[start:]...)
+	return append(dst, '"')
+}
+
+func templateStringCandidate(raw []byte) bool {
+	// A brace can come from a raw brace or a unicode escape; check both so an
+	// escaped template marker is not skipped.
+	return bytes.Contains(raw, templateMarker) || bytes.Contains(raw, []byte(`\u`))
+}
+
+func scanJSONString(b []byte, i int) (int, bool) {
+	for i++; i < len(b); i++ {
+		switch b[i] {
+		case '\\':
+			i++
+			if i >= len(b) {
+				return 0, false
+			}
+		case '"':
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
+
+func skipJSONSpace(b []byte, i int) int {
+	for i < len(b) {
+		switch b[i] {
+		case ' ', '\t', '\n', '\r':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func isJSONDelimiter(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\r', ',', ']', '}':
+		return true
+	default:
+		return false
+	}
+}
+
+func nextTemplateVarBytes(s []byte, start int) (open, end int, name []byte, ok bool) {
+	for start < len(s) {
+		relOpen := bytes.Index(s[start:], templateMarker)
+		if relOpen < 0 {
+			return 0, 0, nil, false
+		}
+		open = start + relOpen
+		nameStart := open + len("{{")
+		relClose := bytes.Index(s[nameStart:], []byte("}}"))
+		if relClose < 0 {
+			return 0, 0, nil, false
+		}
+		nameEnd := nameStart + relClose
+		end = nameEnd + len("}}")
+		name = s[nameStart:nameEnd]
+		if isTemplateVarNameBytes(name) {
+			return open, end, name, true
+		}
+		start = open + len("{{")
+	}
+	return 0, 0, nil, false
+}
+
+func isTemplateVarNameBytes(name []byte) bool {
+	if len(name) == 0 || !isTemplateVarStart(name[0]) {
+		return false
+	}
+	previousDot := false
+	for i := 1; i < len(name); i++ {
+		c := name[i]
+		if c == '.' && !previousDot && i != len(name)-1 {
+			previousDot = true
+			continue
+		}
+		if !isTemplateVarChar(c) {
+			return false
+		}
+		previousDot = false
+	}
+	return true
 }
 
 // renderStringValue handles template variable substitution in a single string.
 // If the entire string is a single "{{var_name}}", the variable's native type
 // is preserved (e.g. number stays a number). Otherwise, variables are converted
 // to their string representation and interpolated.
+//
+//nolint:unparam // callers that stringify the result still need the native type
 func renderStringValue(s string, vars map[string]any, memo *placeholderMemo) any {
 	open, end, name, ok := nextTemplateVar(s, 0)
 	if !ok {
@@ -131,13 +441,29 @@ func renderStringValue(s string, vars map[string]any, memo *placeholderMemo) any
 		}
 		return s
 	}
-	return renderPlaceholders(s, memo, func(name string) (string, bool) {
-		val, found := resolveVar(vars, name)
-		if !found {
-			return "", false
+	return renderMapPlaceholders(s, vars, memo)
+}
+
+func renderMapPlaceholders(s string, vars map[string]any, memo *placeholderMemo) string {
+	open, end, name, ok := nextTemplateVar(s, 0)
+	if !ok {
+		return s
+	}
+	var buf strings.Builder
+	buf.Grow(len(s))
+	prev := 0
+	for ok {
+		buf.WriteString(s[prev:open])
+		if val, found := memo.lookupMap(name, vars); found {
+			buf.WriteString(val)
+		} else {
+			buf.WriteString(s[open:end])
 		}
-		return stringify(val), true
-	})
+		prev = end
+		open, end, name, ok = nextTemplateVar(s, end)
+	}
+	buf.WriteString(s[prev:])
+	return buf.String()
 }
 
 // renderStringTemplate renders {{var}} placeholders in a plain string (not JSON)
@@ -186,17 +512,41 @@ type placeholderMemo struct {
 }
 
 func (m *placeholderMemo) lookup(name string, value func(name string) (string, bool)) (string, bool) {
-	for i := range m.count {
-		if m.names[i] == name {
-			return m.values[i], m.found[i]
-		}
+	if val, found, ok := m.cached(name); ok {
+		return val, found
 	}
 	val, found := value(name)
+	m.store(name, val, found)
+	return val, found
+}
+
+func (m *placeholderMemo) lookupMap(name string, vars map[string]any) (string, bool) {
+	if val, found, ok := m.cached(name); ok {
+		return val, found
+	}
+	var val string
+	found := false
+	if v, ok := resolveVar(vars, name); ok {
+		val, found = stringify(v), true
+	}
+	m.store(name, val, found)
+	return val, found
+}
+
+func (m *placeholderMemo) cached(name string) (value string, found, ok bool) {
+	for i := range m.count {
+		if m.names[i] == name {
+			return m.values[i], m.found[i], true
+		}
+	}
+	return "", false, false
+}
+
+func (m *placeholderMemo) store(name, val string, found bool) {
 	if m.count < len(m.names) {
 		m.names[m.count], m.values[m.count], m.found[m.count] = name, val, found
 		m.count++
 	}
-	return val, found
 }
 
 // resolveVar looks up a variable name in the vars map. Supports dot-separated
