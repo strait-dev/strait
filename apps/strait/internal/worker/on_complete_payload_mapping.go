@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 
 	"github.com/tidwall/gjson"
 )
@@ -37,24 +37,16 @@ func appendMappedFields(out []byte, result json.RawMessage, paths []payloadMappi
 	out = append(out, '{')
 	fieldCount := 0
 	for i := range paths {
-		val := gjson.GetBytes(result, paths[i].path)
-		if !val.Exists() || val.Type == gjson.Null {
+		raw, found := extractRawJSONPath(result, paths[i].path)
+		if !found || isRawJSONNull(raw) {
 			continue
 		}
 		if fieldCount > 0 {
 			out = append(out, ',')
 		}
-		key, err := json.Marshal(paths[i].key)
-		if err != nil {
-			return nil, fmt.Errorf("marshal mapped payload key: %w", err)
-		}
-		out = append(out, key...)
+		out = appendJSONStringNoHTML(out, paths[i].key)
 		out = append(out, ':')
-		if val.Raw != "" {
-			out = append(out, val.Raw...)
-		} else {
-			out = append(out, mappedPayloadFieldRaw(val)...)
-		}
+		out = append(out, raw...)
 		fieldCount++
 	}
 	out = append(out, '}')
@@ -104,8 +96,15 @@ func parsePayloadMapping(mapping json.RawMessage) ([]payloadMappingPath, bool, e
 	if parseErr != nil {
 		return nil, false, parseErr
 	}
-	sort.Slice(paths, func(i, j int) bool {
-		return paths[i].key < paths[j].key
+	slices.SortFunc(paths, func(a, b payloadMappingPath) int {
+		switch {
+		case a.key < b.key:
+			return -1
+		case a.key > b.key:
+			return 1
+		default:
+			return 0
+		}
 	})
 	return paths, hasEmptyPath, nil
 }
