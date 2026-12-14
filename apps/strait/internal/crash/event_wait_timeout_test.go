@@ -68,8 +68,8 @@ func readHeldRun(ctx context.Context, t *testing.T, s *Stack, runID string) held
 func TestEventWaitTimeoutAcrossCrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(4*time.Minute))
 	defer cancel()
-	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "worker-1", Mode: ModeWorker}}})
-	worker := s.Process("worker-1")
+	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}}})
+	worker := s.Process("engine-1")
 	point := crashpoint.TimersBeforeWaitedRunTimeout
 
 	t.Run("DUR-090 an event wait timeout survives a crash between its writes", func(t *testing.T) {

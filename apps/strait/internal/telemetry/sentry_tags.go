@@ -71,7 +71,8 @@ const (
 
 const (
 	ModeAPI     = "api"
-	ModeWorker  = "worker"
+	ModeEngine  = "engine"
+	ModeGateway = "gateway"
 	ModeAll     = "all"
 	ModeUnknown = "unknown"
 )
@@ -203,8 +204,10 @@ func NormalizeMode(mode string) string {
 	switch strings.ToLower(NormalizeSentryTagValue(mode)) {
 	case ModeAPI:
 		return ModeAPI
-	case ModeWorker:
-		return ModeWorker
+	case ModeEngine:
+		return ModeEngine
+	case ModeGateway:
+		return ModeGateway
 	case ModeAll:
 		return ModeAll
 	default:

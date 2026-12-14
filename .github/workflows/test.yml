@@ -123,6 +123,12 @@ jobs:
           fi
           go test "${args[@]}" "${packages[@]}" | tee integration-test.jsonl
 
+      # An api process may reach PostgreSQL through a transaction-mode PgBouncer.
+      - name: Run API tests through PgBouncer
+        if: ${{ !inputs.race && contains(matrix.shard.packages, 'strait/internal/api') }}
+        working-directory: apps/strait
+        run: ./scripts/pooler-tests.sh
+
       - name: Publish integration test summary
         if: ${{ !cancelled() }}
         working-directory: apps/strait

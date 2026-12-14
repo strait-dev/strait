@@ -30,7 +30,7 @@ func TestJobRunsAndReadyEventsUnderRandomKills(t *testing.T) {
 		JobOptions{Fields: map[string]any{"run_ttl_secs": 3600}})
 	require.NoError(t, err)
 	api := s.Process("api")
-	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	workers := []*Process{s.Process("engine-1"), s.Process("engine-2")}
 	for _, w := range workers {
 		require.NoError(t, w.Kill())
 	}

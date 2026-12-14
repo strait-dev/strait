@@ -35,6 +35,9 @@ const (
 	NotificationQueue = "strait_notification_wake"
 	// Timers wakes the timer leader for a timer due before its next look.
 	Timers = "strait_timers"
+	// DueRuns wakes the leader that releases scheduled runs, retries and snoozes, for
+	// one due before its next look.
+	DueRuns = "strait_due_runs"
 )
 
 const (
@@ -75,6 +78,7 @@ const (
 	logDrainQueueBit
 	timersBit
 	notificationQueueBit
+	dueRunsBit
 )
 
 var byBit = [...]struct {
@@ -87,6 +91,7 @@ var byBit = [...]struct {
 	{bit: logDrainQueueBit, name: LogDrainQueue},
 	{bit: timersBit, name: Timers},
 	{bit: notificationQueueBit, name: NotificationQueue},
+	{bit: dueRunsBit, name: DueRuns},
 }
 
 func bitOf(name string) channels {

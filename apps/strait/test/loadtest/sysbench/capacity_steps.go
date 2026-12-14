@@ -105,11 +105,15 @@ func (c *cell) jobLoadSeen(targets []target, obs seen) stepFunc {
 			s.DrainSecs = max(final.LastDone.Sub(out.Ended).Seconds(), 0)
 		}
 		s.Cost = end(s.Accepted)
-		if _, ok := obs.(endpointSeen); ok {
-			// The stages read the run rows the database stamped, which only v2 has.
-			for name, stage := range e.startStages(ctx, out.Samples) {
-				s.lat(name, stage)
+		// The stages read the run rows the database stamped, which only v2 has.
+		stages := e.startStages
+		if _, ok := obs.(endpointSeen); !ok {
+			stages = func(ctx context.Context, samples []sample) map[string][]time.Duration {
+				return e.workerStages(ctx, samples, obs)
 			}
+		}
+		for name, stage := range stages(ctx, out.Samples) {
+			s.lat(name, stage)
 		}
 		return s, nil
 	}

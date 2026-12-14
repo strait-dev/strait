@@ -17,7 +17,7 @@ import (
 
 // TestP0BarPipelineKills puts pipeline runs in the P0 kill mix: a job load and
 // a pipeline load (a branch and an approval step) run together while the API
-// and worker processes die at kill points and at random times. The endpoint
+// and engine processes die at kill points and at random times. The endpoint
 // honors the key and fails one call in ten, so step retries are in the mix.
 func TestP0BarPipelineKills(t *testing.T) {
 	kills := KillsFromEnv(t, defaultPullRequestKills)
@@ -28,8 +28,8 @@ func TestP0BarPipelineKills(t *testing.T) {
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI, Env: map[string]string{crashpoint.EnvVar: mixAPISpec}},
-			{Name: "worker-1", Mode: ModeWorker, Env: workerArmed},
-			{Name: "worker-2", Mode: ModeWorker, Env: workerArmed},
+			{Name: "engine-1", Mode: ModeEngine, Env: workerArmed},
+			{Name: "engine-2", Mode: ModeEngine, Env: workerArmed},
 		},
 		Endpoint: EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})

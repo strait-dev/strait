@@ -245,6 +245,28 @@ move to `waiting`, the child and the event the parent waits on in one transactio
 chunk, which is published and not stored, is checked before it goes out and not with it. See
 [run-lifecycle.md](run-lifecycle.md#the-claim).
 
+## Worker connection tokens
+
+A worker opens its stream with an API key, and the key decides at every moment whether the stream
+may live. The gateway adds a connection token, an HS256 JWT signed with `JWT_SIGNING_KEY` and
+minted and parsed by `crypto.SignConnectionToken` and `crypto.ParseConnectionToken`. It has its
+own issuer and audience, so it passes for no other token of Strait and no other token passes for
+it. It names the project, the environment, the worker id and the API key id of one stream.
+
+- It lives 5 minutes counted from before the key was read, and never past the end of the key.
+- A refresh compares the token with its own stream and then reads the key from the database,
+  past the auth cache. The project, the environment, the scope and the lifetime must still hold.
+- A stream whose token ends is closed. That bounds how long a stream outlives a revocation whose
+  Redis message was lost, also when the node saw no gap: one token life, and up to
+  `API_KEY_CACHE_TTL` more when the connect itself read a cached key.
+- It opens nothing. A connect takes the API key only, so a stolen token gives no access without a
+  stream that is already authenticated as the same worker with the same key. It does show the ids
+  it names.
+
+`specs/streamauth` checks these rules against refreshes, revocations, rotations and expiries that
+cross each other. A key that cannot connect a worker gets one answer whatever the reason, and the
+log holds the reason. No log, audit event or worker row holds a token.
+
 ## Secrets in output
 
 Key material and signing secrets travel as `crypto.Secret`, which prints `[redacted]` through

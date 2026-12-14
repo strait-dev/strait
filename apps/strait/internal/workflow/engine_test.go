@@ -2,7 +2,6 @@
 package workflow
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2908,10 +2907,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 			"sr-1", details["step_run_id"])
 	})
 
-	t.Run("audit failure is non-fatal", func(t *testing.T) {
+	t.Run("WRK-265 an approval whose audit event is refused is refused too", func(t *testing.T) {
 		t.Parallel()
-		var logs bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&logs, nil))
 		ms := &mockCallbackStore{
 			getStepRunByRunAndRefFn: func(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{ID: "sr-1", WorkflowRunID: "wr-1", StepRef: "s1", Status: domain.StepWaiting}, nil
@@ -2944,14 +2941,8 @@ func TestStepCallback_ApproveStep_PIPE115_PIPE116(t *testing.T) {
 				return nil
 			},
 		}
-		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, logger), logger)
-		require.NoError(
-			t, cb.ApproveStep(context.Background(),
-				"wr-1",
-				"s1", "alice",
-			))
-		require.Contains(t,
-			logs.String(), "failed to create approval audit event")
+		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
+		require.ErrorContains(t, cb.ApproveStep(context.Background(), "wr-1", "s1", "alice"), "audit down")
 	})
 
 	t.Run("cost gate timeout approvals are audited as system decisions", func(t *testing.T) {
@@ -3734,10 +3725,8 @@ func TestStepCallback_SkipStep_PIPE123(t *testing.T) {
 		)
 	})
 
-	t.Run("reject audit failure is non-fatal", func(t *testing.T) {
+	t.Run("WRK-265 a rejection whose audit event is refused is refused too", func(t *testing.T) {
 		t.Parallel()
-		var logs bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&logs, nil))
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", ProjectID: "proj-1", Status: domain.WfStatusRunning}, nil
@@ -3767,15 +3756,8 @@ func TestStepCallback_SkipStep_PIPE123(t *testing.T) {
 				return nil, nil
 			},
 		}
-		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, logger), logger)
-		require.NoError(
-			t, cb.SkipStep(context.Background(), "wr-1",
-
-				"s1", "manual",
-				"user_admin",
-			))
-		require.Contains(t,
-			logs.String(), "failed to create approval audit event")
+		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
+		require.ErrorContains(t, cb.SkipStep(context.Background(), "wr-1", "s1", "manual", "user_admin"), "audit down")
 	})
 }
 

@@ -93,7 +93,7 @@ func TestProjectLimitsAreReadOnlyForProjectCallers(t *testing.T) {
 		}, map[string]string{"proj-1": "org-A"})
 		srv := newUsageTestServer(t, ms, &mockCostService{})
 
-		body := `{"max_key_lifetime_days":30,"max_jobs":999999,"retention_days":99999,"rate_limit_per_minute":999999,"max_members":999999}`
+		body := `{"max_key_lifetime_days":30,"max_jobs":999999,"max_workers":999999,"max_workers_per_key":999999,"worker_messages_per_second":999999,"serve_callbacks_per_second":999999,"retention_days":99999,"rate_limit_per_minute":999999,"max_members":999999}`
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, apiKeyRequest(http.MethodPut, "/v1/projects/proj-1/settings", body, "proj-1"))
 

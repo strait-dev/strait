@@ -1,0 +1,6 @@
+{
+  "drain": {
+    "reason": "deploy",
+    "graceMs": "15000"
+  }
+}

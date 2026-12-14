@@ -50,7 +50,7 @@ below.
 | `static checks` | gitleaks, commitlint | anything in a pull request |
 | | the scan of every tracked file, Markdown and workflows included, for the removed change feed and for a new em or en dash | anything, and every push |
 | | actionlint, zizmor | `.github/` |
-| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, nilaway, the tests of the load framework that need no running server, the guards | Go inputs: `apps/strait`, `packages/configs`, compose files, `.env.example`, `.env.selfhost.example`, the root `Makefile` and `packages/scripts/selfhost-init.sh`, but no `.md` file |
+| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, the generated protocol code and `buf breaking` against the released protocol, nilaway, the tests of the load framework that need no running server, the guards | Go inputs: `apps/strait`, `packages/configs`, compose files, `.env.example`, `.env.selfhost.example`, the root `Makefile` and `packages/scripts/selfhost-init.sh`, but no `.md` file |
 | | docs lint, and the repository checks of `internal/docscheck` (READMEs, links, service image and Go releases, dependency policy, specs) | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files, `packages/configs` and `.env.selfhost.example` |
@@ -95,7 +95,7 @@ while the label stays.
 | Label | Runs |
 |---|---|
 | `ci:test` | the whole unit suite, once, with the race detector and coverage |
-| `ci:integration` | the integration suite |
+| `ci:integration` | the integration suite, and the API tests that run as the application role again through PgBouncer (`scripts/pooler-tests.sh`, a step of the shard that holds `internal/api`) |
 | `ci:e2e` | the Playwright suite in two shards, and the dashboard image build and smoke test |
 | `ci:crash` | the crash suite at 200 kills, but for the [shards with their own count](../testing.md#in-ci) |
 | `ci:load` | the Vegeta tests, the quick validation, the `internal/e2e` load tests, and the quick P0 baseline |
@@ -184,8 +184,8 @@ The workflows name the Postgres and Redis releases in one place,
 those of the other services, are also pinned in:
 
 - `docker-compose.base.yml`, `docker-compose.selfhost.yml` and `apps/strait/docker-compose.yml`
-- `apps/strait/internal/testutil` (`testdb.go`, `testredis.go`, `testclickhouse.go`) and
-  `apps/strait/internal/store/pgbouncer_integration_test.go`
+- `apps/strait/internal/testutil` (`testdb.go`, `testredis.go`, `testclickhouse.go`,
+  `testpooler.go`)
 - the chaos stack (`apps/strait/Makefile` and `apps/strait/internal/loadtest/chaos.go`),
   `apps/strait/test/loadtest/sysbench/stack.go` and `apps/strait/monitoring/grafana/smoke.sh`
 - `apps/app/scripts/dogfood-local.mjs`, `apps/docs/guides/self-hosting.mdx` and

@@ -21,8 +21,6 @@ import (
 // retention via the visible_until column. The caps count only unmasked
 // rows, so masking frees room under them.
 
-const dlqAgeOutAdvisoryLockID int64 = 0x5374446C5130 // "StDlQ0"
-
 // DLQAgeOutStore is the minimal store interface the archiver needs.
 type DLQAgeOutStore interface {
 	MaskOldDLQRows(ctx context.Context, retention time.Duration, limit int) (int64, error)

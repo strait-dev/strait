@@ -12,6 +12,7 @@ import (
 	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/queue"
+	"strait/internal/telemetry"
 	"strait/internal/usage"
 )
 
@@ -78,7 +79,6 @@ func startUsageReconcile(g *pool.ContextPool, rt *usageRuntime) {
 }
 
 // startUsageLeases runs this node's usage leases until ctx ends, then gives them back.
-// Every mode enqueues runs, so every mode leases.
 func startUsageLeases(g *pool.ContextPool, rt *usageRuntime) {
 	if rt == nil {
 		return
@@ -95,9 +95,9 @@ func startUsageLeases(g *pool.ContextPool, rt *usageRuntime) {
 const budgetReleaseInterval = 15 * time.Second
 
 // startBudgetRelease queues runs that cost budgets hold once the budgets have room, until
-// ctx ends. It runs on the nodes that execute runs; several may run it at once.
-func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets) {
-	if budgets == nil || (mode != modeWorker && mode != modeAll) {
+// ctx ends. Several nodes may run it at once.
+func startBudgetRelease(g *pool.ContextPool, budgets *usage.Budgets) {
+	if budgets == nil {
 		return
 	}
 	goPlatform(g, usageWork, func(ctx context.Context) error {
@@ -113,14 +113,23 @@ func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets
 	})
 }
 
+// startGatewayLimits keeps the limits of the projects this gateway serves current, until ctx
+// ends.
+func startGatewayLimits(g *pool.ContextPool, limits *usage.GatewayLimits) {
+	goPlatform(g, usageWork, func(ctx context.Context) error {
+		return everyInterval(ctx, usage.GatewayLimitsRefreshInterval, func() {
+			telemetry.RunRecovered("gateway limits refresh", func() { limits.Refresh(ctx) })
+		})
+	})
+}
+
 // runCostSweepInterval is how often finished runs whose cost was not recorded are looked for.
 const runCostSweepInterval = 30 * time.Second
 
 // startRunCostSweep records the cost of runs that finished while the process that moved them
-// died before it wrote the cost, until ctx ends. It runs on the nodes that execute runs;
-// several may run it at once.
-func startRunCostSweep(g *pool.ContextPool, mode string, recorder *usage.RunCostRecorder) {
-	if recorder == nil || (mode != modeWorker && mode != modeAll) {
+// died before it wrote the cost, until ctx ends. Several nodes may run it at once.
+func startRunCostSweep(g *pool.ContextPool, recorder *usage.RunCostRecorder) {
+	if recorder == nil {
 		return
 	}
 	g.Go(func(ctx context.Context) error {

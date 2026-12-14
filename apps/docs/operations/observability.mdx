@@ -22,6 +22,8 @@ curl http://localhost:8080/metrics \
   -H "X-Internal-Secret: $INTERNAL_SECRET"
 ```
 
+When Strait runs as [separate processes](/guides/deployment#process-modes), scrape every one of them. An `engine` and a `gateway` serve `/metrics` on `OPS_PORT` (`8081`), with the same secret. The queue, scheduler, webhook, and database watchdog series come from the engines, and the `strait_grpc_worker_*` series from the gateways.
+
 Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and workflow throughput, API ingress, triggers and webhooks, and audit events.
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
@@ -36,7 +38,7 @@ Gauges lost the `_ratio` suffix. For example, `strait_queue_depth_ratio` is now 
 | --- | --- |
 | Queue | `strait_queue_depth`, `strait_queue_depth_per_job`, `strait_dlq_depth`, `strait_queue_backpressure_tokens_available`, `strait_queue_pgque_consumer_lag_ticks`, `strait_queue_index_dead_items` |
 | Workers | `strait_worker_pool_active`, `strait_worker_pool_idle`, `strait_worker_pool_running`, `strait_worker_pool_waiting` |
-| Database and Redis | `strait_db_pool_acquired`, `strait_db_pool_idle`, `strait_db_pool_total`, `strait_db_pool_wait_count`, `strait_db_idle_in_txn_count`, `strait_db_oldest_xmin_age_txids`, `strait_db_stale_replication_slots`, `strait_redis_pool_active` |
+| Database and Redis | `strait_db_pool_acquired_conns`, `strait_db_pool_idle_conns`, `strait_db_pool_total_conns`, `strait_db_pool_max_conns`, `strait_db_pool_acquire_waits_total`, `strait_db_pool_acquire_wait_seconds_total`, `strait_db_idle_in_txn_count`, `strait_db_oldest_xmin_age_txids`, `strait_db_stale_replication_slots`, `strait_redis_pool_active` |
 | Delivery and export | `strait_webhook_backlog_depth`, `strait_clickhouse_exporter_pending` |
 | Audit | `strait_audit_siem_breaker_state`, `strait_audit_drainer_queue_depth`, `strait_audit_drainer_queue_capacity` |
 
@@ -126,7 +128,7 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | Tag | Source | Cardinality | Notes |
 | --- | --- | --- | --- |
 | `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `workflow`, `scheduler`, `webhook`, `events`, `logdrain`, or `unknown`. |
-| `mode` | Process config | Low | `api`, `worker`, `all`, or `unknown`. |
+| `mode` | Process config | Low | `api`, `engine`, `gateway`, `all`, or `unknown`. |
 | `region` | Process config | Low | Deployment region. Defaults to `unknown` when unset. |
 | `version` | Build metadata | Low | Binary or release version. Defaults to `unknown` when unset. |
 | `route` | HTTP API | Low | Chi route pattern or request path fallback. |

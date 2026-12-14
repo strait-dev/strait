@@ -115,6 +115,9 @@ func ScopedProject(ctx context.Context) (string, bool) {
 type ScopedPool struct {
 	own      *pgxpool.Pool
 	platform *pgxpool.Pool
+	// trigger serves the work of a TriggerContext in place of own. It is nil when
+	// triggers have no pool apart.
+	trigger *pgxpool.Pool
 	// platformSessions says the platform pool's sessions have the platform
 	// scope already. Otherwise each statement and transaction names it.
 	platformSessions bool
@@ -132,6 +135,28 @@ var (
 // closes the pools.
 func NewScopedPool(own, platform *pgxpool.Pool, platformSessions bool) *ScopedPool {
 	return &ScopedPool{own: own, platform: platform, platformSessions: platformSessions}
+}
+
+// WithTriggerPool sends the work of a TriggerContext to pool instead of the path's
+// own pool, with the same scope. The caller closes the pool.
+func (p *ScopedPool) WithTriggerPool(pool *pgxpool.Pool) *ScopedPool {
+	p.trigger = pool
+	return p
+}
+
+type triggerContextKey struct{}
+
+// TriggerContext marks ctx as work of a request that creates runs. Everything the
+// request does on its path's own pool then runs on the trigger pool, so it holds
+// connections of one pool only: see specs/path-pools.
+func TriggerContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, triggerContextKey{}, true)
+}
+
+// InTriggerContext reports whether ctx was marked by TriggerContext.
+func InTriggerContext(ctx context.Context) bool {
+	marked, _ := ctx.Value(triggerContextKey{}).(bool)
+	return marked
 }
 
 const (
@@ -268,17 +293,26 @@ func (p *ScopedPool) route(ctx context.Context) (*pgxpool.Pool, *pgx.QueuedQuery
 	case scope.platform == PlatformCredential:
 		// Authentication of every request must not wait on background work, so
 		// it stays on the path's own pool.
-		return p.own, &pgx.QueuedQuery{SQL: enterPlatformSQL}
+		return p.ownFor(ctx), &pgx.QueuedQuery{SQL: enterPlatformSQL}
 	case scope.platform.name != "":
 		if p.platformSessions {
 			return p.platform, nil
 		}
 		return p.platform, &pgx.QueuedQuery{SQL: enterPlatformSQL}
 	case scope.project != "":
-		return p.own, &pgx.QueuedQuery{SQL: setProjectSQL, Arguments: []any{scope.project}}
+		return p.ownFor(ctx), &pgx.QueuedQuery{SQL: setProjectSQL, Arguments: []any{scope.project}}
 	default:
-		return p.own, nil
+		return p.ownFor(ctx), nil
 	}
+}
+
+// ownFor returns the pool of the path for ctx: the trigger pool for the work of a
+// trigger, when there is one.
+func (p *ScopedPool) ownFor(ctx context.Context) *pgxpool.Pool {
+	if p.trigger != nil && InTriggerContext(ctx) {
+		return p.trigger
+	}
+	return p.own
 }
 
 // appliesContextScope reports that each statement runs under the scope its

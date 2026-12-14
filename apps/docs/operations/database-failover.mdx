@@ -1,0 +1,114 @@
+---
+title: "Database Failover"
+description: "Promote a PostgreSQL standby when the primary is lost, and check that Strait reconnected and lost no accepted run."
+icon: "database-backup"
+---
+
+Use this runbook when the PostgreSQL primary is gone and you promote a standby, or after your provider did it for you.
+
+While there is no primary, triggers fail, no run starts, and readiness answers `503` on every process. Strait needs no restart: each process keeps trying and goes on when the database answers. Schedules, timers and the event relay find a new process by themselves.
+
+In ten tests that killed the primary under load and promoted a synchronous standby five seconds later, triggers and claims worked again 6.4 to 6.5 seconds after the kill, and no accepted run was lost.
+
+## Prerequisites
+
+- A standby that streams from the primary. See [Run a standby](/guides/deployment#run-a-standby).
+- Superuser access to the standby, or your provider's failover command
+- Database URLs that point at an address which follows the primary, such as a DNS name or a virtual IP
+- The metrics and logs of every Strait process
+
+## 1. Confirm That the Primary Is Gone
+
+Try to connect from the network of a Strait process:
+
+```bash
+psql "$DATABASE_URL" -c "SELECT pg_is_in_recovery(), now()"
+```
+
+| Answer | Meaning |
+|---|---|
+| `f` | The primary works. Look at the network of the process that failed, or at [Database Saturation](/operations/database-saturation). Do not promote. |
+| `t` | The address points at a standby. Go to step 4. |
+| No connection, from every host | The primary is gone. Go on. |
+
+Expected result: you know that the primary itself is lost, and not the path from one host.
+
+## 2. Keep the Old Primary Down
+
+Stop the old server, or cut it off from the network, before you promote. Two primaries accept different runs, and they cannot be merged.
+
+Expected result: nothing can write to the old primary, even if it starts again.
+
+## 3. Promote the Standby
+
+With more than one standby, pick the one that received the most. Run this on each:
+
+```sql
+SELECT pg_last_wal_receive_lsn();
+```
+
+Promote the one with the highest value:
+
+```sql
+SELECT pg_promote();
+```
+
+Expected result: `SELECT pg_is_in_recovery()` on it answers `f`.
+
+With synchronous replication, the new primary also waits for its own standbys. If it inherits `synchronous_standby_names` and none of the named standbys is connected, every write waits. Attach a standby, or empty the setting for now and accept that a second failure can lose runs:
+
+```sql
+ALTER SYSTEM SET synchronous_standby_names = '';
+SELECT pg_reload_conf();
+```
+
+## 4. Move the Address
+
+Point the address in `DATABASE_URL` at the new primary, and the ones in `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL` and `DATABASE_PURGE_URL` if you set them. If an `api` process goes through a pooler, point the pooler at it too.
+
+If an address cannot follow the primary, change the variables and restart the processes.
+
+Expected result: the query of step 1 answers `f`.
+
+## 5. Validate Recovery
+
+| Check | Expected |
+|---|---|
+| `/health/ready` on `api` and `all`, `/readyz` on `engine` and `gateway` | `200` on every process |
+| `min by (singleton) (strait_scheduler_singleton_gap_seconds)` | Back under the bound of each loop within 45 seconds. If not, follow [Leader Gap](/operations/leader-gap). |
+| `strait_events_outbox_oldest_unpublished_seconds` | Falls to near zero |
+| A test trigger | It is accepted, and the run completes |
+
+`StraitCircuitBreakerOpen` can fire during the outage: the engines stop asking for work while the database does not answer, and try again at most 15 seconds after it does.
+
+Runs that were going on when the primary died finish normally when their result can be stored in time. The others lose their heartbeat and are retried while attempts remain, so a handler can see the same run twice.
+
+## 6. Find What Was Lost
+
+With synchronous replication, an accepted run is on the standby, and nothing is lost.
+
+With asynchronous replication, everything the standby had not received is gone, including runs whose trigger was answered. In one test that was 52 to 65 of about 2,057 runs, with a standby one second behind. Compare the triggers your services sent in the last seconds before the failure with the runs that exist, and send the missing ones again. A trigger with the same idempotency key does not create a second run.
+
+See [What a Crash Can Lose](/operations/crash-data-loss#a-promoted-standby).
+
+## 7. Restore the Standby
+
+Rebuild the old primary as a standby of the new one before you put it back on the network, and set `synchronous_standby_names` again.
+
+Expected result: `SELECT application_name, sync_state FROM pg_stat_replication` on the primary shows a standby with `sync` or `quorum`.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| Errors say `cannot execute ... in a read-only transaction` | The process still talks to a standby. Check the address. Pooled connections live up to `DB_MAX_CONN_LIFETIME` (30 minutes), so end the sessions on the old server or restart the process. |
+| Every write hangs after the promotion | The new primary waits for a synchronous standby that is not there. See step 3. |
+| `too many connections` on the new primary | Every process reconnects at once. Set `max_connections` on the standby to the same value as on the primary. |
+| One process stays unready | It cached the old address or cannot reach the new one. Test from its host, then restart it. |
+| The old primary came back and took writes | Cut it off at once. Keep its disk: the runs it accepted are only there. |
+
+## Next
+
+- [Leader Gap](/operations/leader-gap)
+- [What a Crash Can Lose](/operations/crash-data-loss)
+- [Backup and Restore](/guides/self-host-backup-restore)

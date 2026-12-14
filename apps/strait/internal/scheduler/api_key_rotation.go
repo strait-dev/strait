@@ -28,12 +28,10 @@ const rotatedKeyGracePeriod = 24 * time.Hour
 type AutoRotateAPIKeysStore interface {
 	ListAPIKeysDueRotation(ctx context.Context) ([]domain.APIKey, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
-	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
-	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
-	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
-	RevokeAPIKey(ctx context.Context, scope store.ProjectScope, id string) error
+	StartAPIKeyRotation(ctx context.Context, scope store.ProjectScope, oldKeyID string, newKey *domain.APIKey) error
+	FinishAPIKeyRotation(ctx context.Context, scope store.ProjectScope, oldKeyID, newKeyID string, graceExpiresAt time.Time, entry domain.AuditEvent) error
+	AbandonAPIKeyRotation(ctx context.Context, scope store.ProjectScope, oldKeyID, newKeyID string) error
 	DisableAPIKeyAutoRotation(ctx context.Context, id string) error
-	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 }
 
 // SecretDecryptor decrypts at-rest secrets such as rotation webhook signing
@@ -100,7 +98,12 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 			continue
 		}
 
-		expiresAt, err := autoRotatedAPIKeyExpiry(ctx, rotateStore, oldKey)
+		scope, err := store.NewProjectScope(oldKey.ProjectID)
+		if err != nil {
+			r.logger.Error("skipping api key auto-rotation without a project", "key_id", oldKey.ID, "error", err)
+			continue
+		}
+		expiresAt, err := autoRotatedAPIKeyExpiry(ctx, rotateStore, scope, oldKey)
 		if err != nil {
 			r.logger.Warn("skipping api key auto-rotation that violates lifetime policy", "key_id", oldKey.ID, "project_id", oldKey.ProjectID, "error", err)
 			continue
@@ -135,7 +138,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 		}
 
 		graceExpiresAt := time.Now().Add(rotatedKeyGracePeriod)
-		if err := rotateStore.CreateAPIKey(ctx, newKey); err != nil {
+		if err := rotateStore.StartAPIKeyRotation(ctx, scope, oldKey.ID, newKey); err != nil {
 			r.logger.Error("failed to create auto-rotated api key before webhook delivery", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", err)
 			continue
 		}
@@ -156,45 +159,58 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 				"new_key_id", newKey.ID,
 				"error", err,
 			)
-			if revokeErr := revokeRotatedKey(ctx, rotateStore, newKey); revokeErr != nil {
+			if revokeErr := rotateStore.AbandonAPIKeyRotation(ctx, scope, oldKey.ID, newKey.ID); revokeErr != nil {
 				r.logger.Error("failed to revoke undelivered auto-rotated api key", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", revokeErr)
 			}
 			continue
 		}
 
-		if err := rotateStore.MarkAPIKeyRotated(ctx, oldKey.ID, newKey.ID, graceExpiresAt); err != nil {
+		if err := finishRotation(ctx, rotateStore, scope, oldKey.ID, newKey.ID, graceExpiresAt); err != nil {
 			r.logger.Error("failed to mark old api key rotated; revoking delivered replacement", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", err)
-			if revokeErr := revokeRotatedKey(ctx, rotateStore, newKey); revokeErr != nil {
+			if revokeErr := rotateStore.AbandonAPIKeyRotation(ctx, scope, oldKey.ID, newKey.ID); revokeErr != nil {
 				r.logger.Error("failed to revoke auto-rotated api key after mark failure", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", revokeErr)
 			}
 			continue
 		}
 
 		r.logger.Info("auto-rotated api key", "old_key_id", oldKey.ID, "new_key_id", newKey.ID)
-
-		// Record audit event.
-		details, _ := json.Marshal(map[string]any{ //nolint:errchkjson // two strings and a current time always marshal
-			"old_key_id":       oldKey.ID,
-			"new_key_id":       newKey.ID,
-			"grace_expires_at": graceExpiresAt,
-		})
-		_ = rotateStore.AppendAuditEvents(ctx, &domain.AuditEvent{
-			ProjectID:    oldKey.ProjectID,
-			ActorID:      "system",
-			ActorType:    "system",
-			Action:       "api_key.auto_rotated",
-			ResourceType: "api_key",
-			ResourceID:   oldKey.ID,
-			Details:      details,
-		})
 	}
 }
 
-func autoRotatedAPIKeyExpiry(ctx context.Context, rotateStore AutoRotateAPIKeysStore, oldKey domain.APIKey) (*time.Time, error) {
-	scope, err := store.NewProjectScope(oldKey.ProjectID)
+// finishRotationWindow is how long finishRotation starts new tries. Other keys wait for it.
+const finishRotationWindow = 20 * time.Second
+
+// finishRotation puts the new key in the place of the old one together with the audit event that says so.
+func finishRotation(ctx context.Context, keys AutoRotateAPIKeysStore, scope store.ProjectScope, oldKeyID, newKeyID string, graceExpiresAt time.Time) error {
+	details, err := json.Marshal(map[string]any{
+		"old_key_id":       oldKeyID,
+		"new_key_id":       newKeyID,
+		"grace_expires_at": graceExpiresAt,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("scope project: %w", err)
+		return fmt.Errorf("encode audit details: %w", err)
 	}
+	entry := domain.AuditEvent{
+		ProjectID:    scope.ProjectID(),
+		ActorID:      "system",
+		ActorType:    "system",
+		Action:       "api_key.auto_rotated",
+		ResourceType: "api_key",
+		ResourceID:   oldKeyID,
+		Details:      details,
+	}
+	// The customer has the new key by now, so a chain that another writer holds, or a database that is
+	// away for a moment, is no reason to revoke it.
+	until := time.Now().Add(finishRotationWindow)
+	for waits := 0; ; waits++ {
+		err := keys.FinishAPIKeyRotation(ctx, scope, oldKeyID, newKeyID, graceExpiresAt, entry)
+		if !store.AuditWriteUnanswered(err) || !time.Now().Before(until) || !store.WaitAuditRetry(ctx, store.AuditRetryDelays, waits) {
+			return err
+		}
+	}
+}
+
+func autoRotatedAPIKeyExpiry(ctx context.Context, rotateStore AutoRotateAPIKeysStore, scope store.ProjectScope, oldKey domain.APIKey) (*time.Time, error) {
 	quota, err := rotateStore.GetProjectQuota(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("load project quota: %w", err)
@@ -328,13 +344,4 @@ func canonicalRotationWebhookSecret(plaintext []byte) []byte {
 	copy(out, "whsec_")
 	hex.Encode(out[len("whsec_"):], plaintext)
 	return out
-}
-
-// revokeRotatedKey revokes a replacement key that must not stay usable.
-func revokeRotatedKey(ctx context.Context, keys AutoRotateAPIKeysStore, key *domain.APIKey) error {
-	scope, err := store.NewProjectScope(key.ProjectID)
-	if err != nil {
-		return fmt.Errorf("revoke rotated api key: %w", err)
-	}
-	return keys.RevokeAPIKey(ctx, scope, key.ID)
 }

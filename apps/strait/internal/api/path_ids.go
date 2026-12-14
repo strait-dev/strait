@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 )
 
@@ -18,6 +19,9 @@ import (
 // route added later is checked without being told. These are text: a key, a
 // reference, and ids a caller, the sign-in service or a worker chooses.
 var textPathParams = []string{"eventKey", "prefix", fieldKey, "stepRef", "orgID", "userID", "workerID", "fromVersionID", "toVersionID"}
+
+// pathParamRunID is the parameter of every route about one run.
+const pathParamRunID = "runID"
 
 // isTextPathParam reports whether the parameter takes any text. A workflow
 // version is addressed by text; a job version of the same name is a UUID.
@@ -48,7 +52,7 @@ func (s *Server) requireUUIDPath(next http.Handler) http.Handler {
 				if name == "*" || isTextPathParam(pattern, name) {
 					continue
 				}
-				id, ok := canonicalPathID(r, rctx.URLParams.Values[i])
+				id, ok := canonicalPathID(r, name, rctx.URLParams.Values[i])
 				if !ok {
 					respondError(w, r, http.StatusBadRequest, store.MalformedIDMessage)
 					return
@@ -136,8 +140,9 @@ func canonicalIDList(value string) string {
 // canonicalPathID reads the value of a path parameter as a UUID and returns it in
 // canonical form. chi matches the encoded path of a request that keeps one, and
 // then hands out values still encoded: those are decoded once, so that an id is
-// read the same whichever of its characters the client chose to encode.
-func canonicalPathID(r *http.Request, value string) (string, bool) {
+// read the same whichever of its characters the client chose to encode. A run may
+// also be named by its public id, which is how a worker knows it.
+func canonicalPathID(r *http.Request, name, value string) (string, bool) {
 	if r.URL.RawPath != "" {
 		decoded, err := url.PathUnescape(value)
 		if err != nil {
@@ -145,7 +150,34 @@ func canonicalPathID(r *http.Request, value string) (string, bool) {
 		}
 		value = decoded
 	}
+	if name == pathParamRunID {
+		value = runUUID(value)
+	}
 	return canonicalUUID(value)
+}
+
+// runUUID reads a run's public id as the UUID it stands for. Any other text is
+// left for the check that follows.
+func runUUID(value string) string {
+	id, err := domain.ParseID(domain.IDPrefixRun, value)
+	if err != nil {
+		return value
+	}
+	return id.String()
+}
+
+// readRunIDList is checkIDList for a list of runs, each of which may be named by
+// its public id as it may be in a path. It leaves sent as it is, so that an answer
+// about a run can name it as the caller did.
+func (s *Server) readRunIDList(sent []string) ([]string, error) {
+	ids := make([]string, len(sent))
+	for i, id := range sent {
+		ids[i] = runUUID(id)
+	}
+	if err := s.checkIDList(ids); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // idCheckedRouter registers every endpoint behind check, ahead of the

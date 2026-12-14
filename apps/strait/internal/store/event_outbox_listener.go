@@ -14,9 +14,9 @@ import (
 const (
 	// outboxChannel is notified after a transaction that wrote events commits.
 	outboxChannel = wake.Outbox
-	// outboxRelayLockID is the session advisory lock that makes one relay the
-	// leader.
-	outboxRelayLockID int64 = 900_100_040
+	// OutboxRelayLockID is the session advisory lock that makes one relay the
+	// leader. It is in the registry of scheduler.Singletons.
+	OutboxRelayLockID int64 = 900_100_040
 
 	outboxDialTimeout = 10 * time.Second
 	// outboxDrainWindow is how long a wake gathers further notifications.
@@ -37,6 +37,8 @@ type OutboxListener struct {
 	live LockSessionLiveness
 	// lastSent is when the session last made a round trip.
 	lastSent time.Time
+	// leading is set while the session holds the leader lock.
+	leading bool
 }
 
 // DialOutboxListener opens a session at databaseURL with the default liveness.
@@ -46,6 +48,8 @@ func DialOutboxListener(ctx context.Context, databaseURL string) (*OutboxListene
 
 // DialOutboxListenerWith opens a session at databaseURL that follows live.
 func DialOutboxListenerWith(ctx context.Context, databaseURL string, live LockSessionLiveness) (*OutboxListener, error) {
+	// The session serves nothing but leading, so a failed dial is a failed ask.
+	leaders.asks(OutboxRelayLockID)
 	live = live.orDefault()
 	cfg, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
@@ -72,10 +76,12 @@ func DialOutboxListenerWith(ctx context.Context, databaseURL string, live LockSe
 // lasts until the session ends.
 func (l *OutboxListener) TryLead(ctx context.Context) (bool, error) {
 	var leader bool
-	if err := l.conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, outboxRelayLockID).Scan(&leader); err != nil {
+	if err := l.conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, OutboxRelayLockID).Scan(&leader); err != nil {
 		return false, fmt.Errorf("take outbox relay lock: %w", err)
 	}
 	l.lastSent = time.Now()
+	l.leading = leader
+	leaders.answered(OutboxRelayLockID, leader)
 	return leader, nil
 }
 
@@ -139,6 +145,10 @@ func (l *OutboxListener) Keepalive(ctx context.Context) error {
 
 // Close ends the session, which releases the leader lock.
 func (l *OutboxListener) Close(ctx context.Context) error {
+	if l.leading {
+		l.leading = false
+		leaders.gaveUp(OutboxRelayLockID, l.conn.IsClosed())
+	}
 	if err := l.conn.Close(ctx); err != nil {
 		return fmt.Errorf("close outbox listener: %w", err)
 	}

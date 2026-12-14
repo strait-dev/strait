@@ -28,7 +28,7 @@ Expected result: the worker drains the same queue as the job.
 
 ## 2. Check Authentication
 
-Confirm the worker uses a valid project API key with worker access.
+Confirm the worker uses an active project API key with the `workers:connect` scope. The worker gets the same error for every key that cannot connect. The server log names the reason: `revoked`, `expired` or `no_worker_scope`.
 
 If the key was rotated or revoked, create a new key and restart the worker.
 
@@ -46,7 +46,7 @@ Allow long-lived HTTP/2 streams between the worker and Strait.
 
 ## 5. Watch Run Recovery
 
-If a worker disconnects while executing a run, Strait reclaims unfinished work after heartbeat expiry and retries according to the job policy.
+If the stream of a worker ends while it executes a run, Strait ends the attempt and retries according to the job policy. If a `gateway` process died, the worker can [connect again and keep its calls](/guides/private-workers#failure-behavior).
 
 Expected result: the run is either completed by a healthy worker or retried.
 
@@ -58,6 +58,9 @@ Expected result: the run is either completed by a healthy worker or retried.
 | Worker authenticates but claims nothing | Queue mismatch or no matching jobs. |
 | Runs retry after worker exit | Worker stopped during execution. |
 | All workers rejected | API key project or scopes are wrong. |
+| Rejected with `ERROR_CODE_UPGRADE_REQUIRED` or `ERROR_CODE_VERSION_INVALID` | The SDK is too old. See [Protocol Compatibility](/reference/protocol-compat). |
+| Disconnected with `ERROR_CODE_DRAINING` | The gateway shuts down. This is normal during a deploy: the worker connects to another gateway. |
+| Disconnected with `ERROR_CODE_STREAM_STALLED` | The worker did not read its stream, send heartbeats or refresh its [connection token](/reference/worker-protocol#the-connection-token). |
 
 ## Next
 

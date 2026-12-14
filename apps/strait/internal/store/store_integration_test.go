@@ -4701,39 +4701,11 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 	),
 	)
 
+	// The overdue scheduled run is not listed: its start window begins when it is queued.
 	runs, err := q.ListExpiredRuns(ctx)
 	require.NoError(t, err)
-	require.Len(t, runs, 2)
-
-	got := map[string]bool{}
-	for _, run := range runs {
-		got[run.ID] = true
-	}
-	require.False(t, !got[expiredDelayed.
-		ID] ||
-		!got[expiredQueued.
-			ID])
-
-	t.Run("R5 a delayed run past its deadline is listed and can expire", func(t *testing.T) {
-		delayed := baseRun(job, newID())
-		delayed.Status = domain.RunStateScheduled
-		delayed.ScheduledAt = new(time.Now().UTC().Add(time.Hour))
-		delayed.ExpiresAt = new(time.Now().UTC().Add(-time.Second))
-		require.NoError(t, q.CreateRun(ctx, delayed))
-
-		listed, err := q.ListExpiredRuns(ctx)
-		require.NoError(t, err)
-		var found *domain.JobRun
-		for i := range listed {
-			if listed[i].ID == delayed.ID {
-				found = &listed[i]
-			}
-		}
-		require.NotNil(t, found)
-		require.Equal(t, domain.RunStateScheduled, found.Status, "a delayed run reads as it is stored")
-		require.NoError(t, q.UpdateRunStatus(ctx, found.ID, found.Status, domain.RunStateExpired,
-			map[string]any{"finished_at": time.Now().UTC()}))
-	})
+	require.Len(t, runs, 1)
+	require.Equal(t, expiredQueued.ID, runs[0].ID)
 }
 
 func TestAnalytics_FindRecentRunByPayload(t *testing.T) {

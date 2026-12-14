@@ -149,10 +149,19 @@ type fanoutHarness struct {
 
 func newFanoutHarness(t *testing.T) *fanoutHarness {
 	t.Helper()
-	ctx := context.Background()
 	db := getTriggerLimitTestDB(t)
-	require.NoError(t, db.CleanTables(ctx))
+	require.NoError(t, db.CleanTables(context.Background()))
+	return startFanoutHarness(t, db)
+}
 
+// withoutLeases is another server on the same database, which holds no tokens of any bucket yet.
+func (h *fanoutHarness) withoutLeases(t *testing.T) *Server {
+	t.Helper()
+	return startFanoutHarness(t, h.db).srv
+}
+
+func startFanoutHarness(t *testing.T, db *testutil.TestDB) *fanoutHarness {
+	t.Helper()
 	statements := &statementCounter{}
 	requests := countingAppRolePool(t, db, statements)
 	q := store.NewWithContextRouting(requests)

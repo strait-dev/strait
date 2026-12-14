@@ -19,6 +19,9 @@ integration, end-to-end and crash test uses it; no product code imports it. Most
 - `PostgresImage`, `PostgresCommand()`: the server release and settings test databases run on
   (production settings, except `fsync` is off). `STRAIT_TEST_POSTGRES_ARGS` changes the settings.
   `STRAIT_TEST_CONTAINER_SCOPE` isolates containers between test binaries.
+- `StartPooler`, `(*TestDB).AppPoolerURL`: a PgBouncer in transaction mode, of a test's own or shared in
+  front of the shared server. `PoolerProtocol` reads `STRAIT_TEST_POOLER`, which sends the tests that
+  connect as the application role through it.
 - Builders: `BuildJob`, `MustCreateJob`, `BuildRun`, `MustCreateRun`, `MustEnqueueRun`,
   `MustAwaitChild`, `BuildWorkflow...`, `MustCreateWorkflow...`, `MustCreateEvent`, `Ptr`, and `ID(label)`
   for a deterministic id.

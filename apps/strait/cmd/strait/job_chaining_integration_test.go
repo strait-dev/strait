@@ -93,7 +93,7 @@ func newChainingEnv(t *testing.T) chainingEnv {
 		queue:          env.queue,
 		stepCallback:   steps,
 		workflowEngine: engine,
-		dispatch: dispatchRuntime{
+		dispatch: pathRuntime{
 			dataPath: dataPath{
 				pool: chainingDB.Pool, db: store.NewScopedPool(chainingDB.Pool, chainingDB.Pool, false),
 				queries: env.queries, queue: env.queue,

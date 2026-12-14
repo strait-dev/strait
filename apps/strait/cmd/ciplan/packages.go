@@ -19,7 +19,7 @@ import (
 const moduleRoot = "apps/strait"
 
 // allTags builds every file that a test suite of the repository builds.
-const allTags = "integration,crash,loadtest,longtest"
+const allTags = "integration,crash,loadtest,longtest,planetscale"
 
 // goPackage is one package as go list reports it, with its directory relative to
 // the module.
@@ -169,6 +169,8 @@ var readers = []struct {
 	{isComposeInput, []string{straitPkg, configPkg, "strait/internal/events"}},
 	{func(p string) bool { return oneOf(p, ".env.example") }, []string{configPkg, straitPkg}},
 	{under("apps/docs/examples/"), []string{apiPkg}},
+	// The runbooks the alert rules link to.
+	{under("apps/docs/operations/", "apps/docs/guides/"), []string{"strait/internal/telemetry"}},
 	{func(p string) bool { return oneOf(p, "apps/docs/concepts/webhooks.mdx") }, []string{"strait/internal/webhook"}},
 	{
 		func(p string) bool { return oneOf(p, "apps/docs/configuration/environment-variables.mdx") },
@@ -178,6 +180,9 @@ var readers = []struct {
 		func(p string) bool { return oneOf(p, "apps/docs/api-reference/openapi.json") },
 		[]string{"strait/scripts/dump-openapi"},
 	},
+	// The worker protocol: its generated docs tables, its fixtures and the released baseline.
+	{under("apps/docs/reference/"), []string{"strait/cmd/protocompat"}},
+	{under(moduleRoot + "/testdata/protocol/"), []string{"strait/cmd/protocompat", "strait/internal/workers/protocol"}},
 	// The dashboard server's environment is checked against the compose files.
 	{under("apps/app/"), []string{straitPkg}},
 	{under("apps/app/", "packages/"), repositoryScans},

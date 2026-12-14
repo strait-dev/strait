@@ -48,7 +48,15 @@ func TestHealthSamplerReportsTheDepthOfEachState(t *testing.T) {
 	sampler.SampleOnce(ctx)
 
 	t.Run("DB-158 queued and running runs are counted apart", func(t *testing.T) {
-		assert.Equal(t, map[string]int64{"queued": 3, "running": 2, "waiting": 1}, depthByStatus(t, ctx, reader))
+		assert.Equal(t, map[string]int64{"queued": 3, "running": 2, "waiting": 1, "scheduled": 0, "dead_letter": 0},
+			depthByStatus(t, ctx, reader))
+	})
+
+	t.Run("OBS-104 a state with no runs left reports zero", func(t *testing.T) {
+		mustClean(t, ctx)
+		sampler.SampleOnce(ctx)
+		assert.Equal(t, map[string]int64{"queued": 0, "running": 0, "waiting": 0, "scheduled": 0, "dead_letter": 0},
+			depthByStatus(t, ctx, reader))
 	})
 }
 

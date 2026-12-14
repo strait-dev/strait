@@ -158,7 +158,7 @@ bun run generate:api-fields
 |---|---|---|---|
 | `limit` | integer | Yes |  |
 | `project_id` | string | Yes |  |
-| `run_ids` | array | Yes |  |
+| `run_ids` | array | Yes | Runs to replay, at most 500, in place of project_id. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q. |
 
 ### Bulk replay runs
 
@@ -166,7 +166,7 @@ bun run generate:api-fields
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `run_ids` | array | Yes |  |
+| `run_ids` | array | Yes | Runs to replay, at most 100. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q. |
 
 ### Bulk cancel runs
 
@@ -174,7 +174,7 @@ bun run generate:api-fields
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `run_ids` | array | Yes |  |
+| `run_ids` | array | Yes | Runs to cancel, at most 100. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q. |
 
 ## Webhooks
 

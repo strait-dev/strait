@@ -136,8 +136,8 @@ func TestScopedPoolRunsStatementsUnderTheContextScope(t *testing.T) {
 			appRolePool(t, ctx, pgx.QueryExecModeCacheStatement, nil),
 			appRolePool(t, ctx, pgx.QueryExecModeCacheStatement, platformSessions), true)},
 		{name: "transaction pooler protocol", pool: store.NewScopedPool(
-			appRolePool(t, ctx, pgx.QueryExecModeSimpleProtocol, nil),
-			appRolePool(t, ctx, pgx.QueryExecModeSimpleProtocol, platformSessions), true)},
+			appRolePool(t, ctx, pgx.QueryExecModeCacheDescribe, nil),
+			appRolePool(t, ctx, pgx.QueryExecModeCacheDescribe, platformSessions), true)},
 		{name: "one pool for every path", pool: store.NewScopedPool(one, one, false)},
 	} {
 		pool := mode.pool

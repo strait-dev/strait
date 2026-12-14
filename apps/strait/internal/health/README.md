@@ -1,7 +1,7 @@
 # health
 
-Decides what `/health` and `/health/ready` answer. `cmd/strait` registers the checks, and `api`
-samples them.
+Decides what `/health`, `/health/ready` and the ops listener's `/readyz` answer. `cmd/strait`
+registers the checks, and `api` samples them.
 
 ## Interface
 

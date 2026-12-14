@@ -1,9 +1,9 @@
 # scheduler
 
-The background loops of the `worker` and `all` modes: the schedule leader that fires cron
+The background loops of the `engine` and `all` modes: the schedule leader that fires cron
 schedules, the reaper that recovers runs a dead executor left behind, the ready-run reconciler that repairs lost ready
-events, the debounce, batch and dependency sweeps, and the retention deletes. `cmd/strait` builds it
-with `scheduler.New`, adds the other jobs, and starts it; the loops call the store, the queue, and
+events, the debounce, batch and dependency sweeps, the retention deletes, and the upkeep of indexes and partitions.
+`cmd/strait` builds it with `scheduler.New`, adds the other jobs, and starts it; the loops call the store, the queue, and
 the pipeline engine's callbacks. It executes nothing itself: a run it creates or recovers is claimed
 and dispatched by `internal/worker`.
 
@@ -19,15 +19,24 @@ and dispatched by `internal/worker`.
   passes sooner than its interval when that names work due earlier. A component gives its
   `Job()`, `Retention.Jobs` gives one per delete, and `CanaryJob` wraps the canary evaluator.
 - Options: `WithJobs` adds jobs; a job with no pass does not start. `New` builds the jobs every
-  worker runs (poller, the reaper's three, index maintainer, debounce, batch, stats) and
-  `cmd/strait` adds the
+  engine runs (the reaper's three, index maintainer, debounce, batch, stats) and `cmd/strait` adds the
   rest. `WithTimers` (the timer leader of `internal/workflow`) and `WithSLOEvaluator` have loops of
-  their own, as the schedule leader does, because they also wake between ticks.
+  their own, as the schedule leader and `DelayedPoller` do, because they also wake between ticks.
+- `WithDueRunLeader(sessionURL)` lets `DelayedPoller` lead. Without it, it releases only runs that
+  are overdue by an interval.
+- `WithTimerPath` moves the schedule leader and `DelayedPoller` to a store and a queue on the timer pool,
+  so a full background pool makes nothing that is due at a time late.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
   both; a nil locker runs the loop unlocked, which only tests do.
+- `Singletons()` (`singletons.go`): the registry of every loop that runs on one process at a time, also
+  the outbox relay and the timer leader, whose code is in `events` and `workflow`. Each entry has the
+  name, lock id, owner module, the component of `cmd/strait` that starts it, its modes, and its bound:
+  the longest it goes without a holder after the holder's process is killed.
+  `Singleton.FailsOverInTarget` tells the loops that another process leads within `FailoverTarget` (45 s)
+  from those whose work waits for the next pass.
 - `Reaper.ReapOnce` and `CronScheduler.FireDue` run one pass for integration tests.
 - Narrow store interfaces per loop (`CronStore`, `ReaperStore`, `RetentionStore`, ...): each loop
-  declares only what it reads and writes, and `SchedulerStore` is their union.
+  declares only what it reads and writes, and `SchedulerStore` is the union for the loops `New` builds.
 
 ## Hides
 
@@ -48,24 +57,28 @@ ticks, and the order of the passes in each reaper job.
 ## Edges
 
 Imports `config`, `crashpoint`, `crypto`, `deadletter`, `domain`, `fanout`, `httputil`,
-`insights`, `queue`, `runs`, `store`, `telemetry` and `usage`. `cmd/strait` is the only importer. Run creation
+`insights`, `queue`, `runs`, `store`, `telemetry` and `usage`. Only `cmd/strait`
+imports it, and the crash tests in `internal/crash`, which read the registry of singletons. Run creation
 goes through `internal/runs`, never through the store directly.
 
 ## Data
 
 Owns no table. It writes through the store: `runs` and their attempts, `schedules`, the debounce and
 batch buffers, the pending chain rows, parked and gated runs, audit dead letters, API key rotation, and
-the retention deletes, which also empty the enqueue outbox that nothing writes anymore, and its history
-partitions. It reads `jobs` and the pipeline tables to decide moves.
+the retention deletes. The housekeeping of the reaper also empties the history of the enqueue outbox,
+which nothing writes anymore. It reads `jobs` and the pipeline tables to decide moves.
 
 ## How it works
 
 1. **Singleton loops.** Every loop below that must run on one node takes a session advisory lock
-   through `runWithOptionalAdvisoryLock`. The lock is held on a connection the store pings; a
+   through `runWithOptionalAdvisoryLock`, except the timer leader, the due-run leader and the outbox
+   relay, which hold theirs on a session of their own. The lock is held on a connection the store pings; a
    holder whose session dies silently stops within a bound and a standby takes over
-   ([specs/leader-failover](../../specs/leader-failover/README.md)). Lock ids are constants in
-   each file; a new loop adds its id to the `leaderLocks` table that the liveness test reads. A job whose
-   pass can run for minutes sets `Job.Long`: such passes share half of the lock sessions.
+   ([specs/leader-failover](../../specs/leader-failover/README.md)). Lock ids are constants of
+   `singletons.go`, and a new loop adds its entry to `Singletons` there. A job whose
+   pass can run for minutes sets `Job.Long`: such passes share half of the lock sessions that the
+   schedule leader and the queue ticker leave. A loop that leads for as long as it lives runs under
+   `RunAsLeader` and keeps its session all that time, so a new one raises `config.DBResidentLockSessions`.
 2. **Schedule leader** (`cron_leader.go`, `cron_batch.go`). The holder of `cronLeaderLockID` takes
    due rows of `schedules` in batches. One transaction per batch moves each schedule to its next
    time, claims each fire's idempotency key, admits against the project run quota, and writes the
@@ -78,7 +91,7 @@ partitions. It reads `jobs` and the pipeline tables to decide moves.
 3. **Reaper** (`reaper.go`). Three jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
    recovers runs: stale runs (heartbeat lost) are requeued with backoff or ended with failure reason
    `crash` once their attempts are spent, using batched run moves; expired runs end; stuck webhook
-   deliveries are reset; API keys due are rotated (`api_key_rotation.go`). Stale detection runs on shorter scan ticks than
+   deliveries are reset; API keys due are rotated (`api_key_rotation.go`): the mark and its audit event are one transaction, and a rotation that ended early is made again, which revokes the key it left (`specs/auditedchange`). Stale detection runs on shorter scan ticks than
    the rest so a lost run is found within a quarter of the stale threshold. `pipeline_repair`
    handles approval reminders, stalled pipelines, orphaned step runs and received events a step
    missed. `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
@@ -86,27 +99,49 @@ partitions. It reads `jobs` and the pipeline tables to decide moves.
 4. **Ready-run reconciler** (`ready_run_reconciler.go`). Every 10 s it re-emits ready events for
    `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint
    gates that opened. It is the repair for a crash between a run's row and its event.
+   It takes no lock and runs on every engine, as the canary evaluator and the backpressure sampler do.
 5. **Sweeps.** `DependencyRelease` queues runs held on job dependencies, `ChainRelay` starts
    chained jobs whose pending row was never started, `DebouncePoller` and `BatchFlusher` fire
-   buffered triggers, `DelayedPoller` releases delayed runs, retries and snoozes whose time came, and `PriorityPromoter` raises the priority of
-   old queued runs so they are not starved.
+   buffered triggers, `DelayedPoller` releases scheduled runs, retries and
+   snoozes whose time came, and `PriorityPromoter` raises the priority of old queued runs so they
+   are not starved.
 6. **Retention** (`retention.go`). Eight jobs, each under its own lock and in short transactions
    that take one project at a time, and a ninth that trims the Record when `internal/record` gives
    one: finished runs past each project's retention, capped by the
    deployment's limit (waiting for the analytics export when it lags), idempotency keys, ready-event rows, engine tables, project
    purges, revoked connections, stale buffers and the project delete alert.
+7. **Upkeep and alerts.** `SLOEvaluator` and `AnomalyMonitor` raise alerts, `StatsAggregator` writes the
+   hourly totals, the index maintainer keeps the indexes healthy, `PartitionEnsurer` creates the next monthly
+   partitions of the enqueue outbox history and `PartitionReclaimer` drops old ones when
+   `PARTITION_RECLAIM_ENABLED` is set, `PlanDriftMonitor` watches the plans of the hot queries, and
+   `DLQAgeOut` masks old dead letters so they stop counting toward the caps. Each has one holder. So does
+   `late_worker_results`, which `cmd/strait` builds: it applies the worker results whose engine died.
 
 ## Invariants and gotchas
 
+- The store remembers when this process last saw a holder of each lock it asks for
+  (`store.LeaderLockSight`), and `singleton_metrics.go` reports it by the `singleton` label:
+  `strait_scheduler_singleton_gap_seconds`, `strait_scheduler_singleton_bound_seconds` and
+  `strait_scheduler_singleton_holder_changes_total`. One process sees its own asks only, so the gap
+  of the fleet is the smallest of its processes:
+  `min by (singleton) (strait_scheduler_singleton_gap_seconds)`. It is too long above the bound plus the
+  20 s lease of a silent session.
+- A loop that passes less often than `FailoverTarget` does not fail over sooner than its next pass on
+  another process. A pass its holder did not finish waits until then.
 - A loop that does work outside its lock is a bug: every pass runs inside the `fn` handed to the
   lock runner, on the context it provides, which is canceled when the session is lost. Take no new
   session lock outside `RunWithAdvisoryLock`; a test fails for it.
 - The reaper only moves a run it saw stale, fenced on the claim generation it read. A run that
   moved on first answers `ErrRunConflict` and is skipped, not an error.
-- `DelayedPoller` sleeps until the next due time in the table, and looks at least once per
-  `POLLER_INTERVAL` for rows written since. A run is released on its time when it was written at
-  least one interval before it (every retry is, by default); one written later can be up to one
-  interval late.
+- `DelayedPoller` has one leader (`store.LeadDueRuns`, a session with its own lock). It releases due
+  runs a batch at a time, sleeps until the next due time, and is woken when a commit makes a run due
+  within two seconds (`wake.DueRuns`). It also looks once per `POLLER_INTERVAL`, at most a second
+  apart, because a wake can be lost. The other processes ask to lead once a second and release only
+  what is overdue by an interval, so a frozen leader delays a run by about that. No run depends on
+  the lock: a release checks the state on the row it locked
+  ([specs/activation](../../specs/activation/README.md)).
+- The start window of a scheduled run (`expires_at`) begins when the run is queued. A scheduled run
+  never expires, however late its release is; the reaper expires queued runs only.
 - `DebouncePoller` fires due triggers a page at a time, projects in turn and oldest first, up to 16
   pages a pass. It fires two projects at once, each on one pool connection beside the one that holds
   the advisory lock. A refusal puts the refused trigger off by 5 minutes and leaves the ones behind it
@@ -141,15 +176,18 @@ partitions. It reads `jobs` and the pipeline tables to decide moves.
 - Crash tests in `internal/crash` kill the process at `SchedulerAfterScheduleAdvance`,
   `SchedulerBeforeFireCommit`, `SchedulerBeforeStaleMoves` and `SchedulerAfterStaleMoves`
   (`schedules_crash_test.go`, `run_batch_test.go`, `kill_matrix_jobs_test.go`).
-- Specs: `schedules`, `cron-shards`, `leader-failover`, `lock-sessions`, `depwait`,
-  `job-chain`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
+- Specs: `schedules`, `cron-shards`, `leader-failover`, `lock-sessions`, `activation`, `depwait`,
+  `dependency-release`, `job-chain`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
   in `runs`, `claim` and `lockorder`.
 - Scenario prefixes: `TRIG` for schedules and triggers, `RUNS` and `DUR` for recovery.
 
 ## Changing it
 
-A new periodic pass: a store interface of its own, a `Job` added in `cmd/strait`, a lock id in the
-leader liveness table, a metric and a log line for each pass, a spec if two nodes could both run it,
+How a singleton fails over, and which mode runs what, is in
+[services](../../docs/architecture/services.md).
+
+A new periodic pass: a store interface of its own, a `Job` added in `cmd/strait`, a lock id and an
+entry in `Singletons`, a metric and a log line for each pass, a spec if two nodes could both run it,
 and an integration test. A change to a move the reaper makes also changes
 [run lifecycle](../../docs/architecture/run-lifecycle.md), the `runs` spec, and the crash tests
 that cover it. A new `SCHEDULER_*` setting goes in `internal/config`, `.env.example`, and the

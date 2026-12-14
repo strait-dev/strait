@@ -11,7 +11,7 @@ func TestSharedPackages(t *testing.T) {
 	t.Parallel()
 
 	open := []string{
-		"internal/domain", "internal/store", "internal/api/grpc/proto/workerv1", "internal/crypto",
+		"internal/domain", "internal/store", "internal/workers/proto/workerv1", "internal/crypto",
 		"internal/config", "internal/telemetry", "internal/testutil", "internal/errors",
 	}
 

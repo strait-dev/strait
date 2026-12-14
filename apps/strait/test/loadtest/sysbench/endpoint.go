@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"strait/internal/dispatch"
 )
 
 // call is what the endpoint saw of one run: when its first request arrived,
@@ -37,10 +39,18 @@ type endpoint struct {
 	total      atomic.Int64
 	inflight   atomic.Int64
 	peak       atomic.Int64
+
+	// callbacks, when set, makes the calls of the runs whose job carries callbackTag before
+	// their call is answered, and onArrival is told of every run.
+	callbacks atomic.Pointer[runCallbacks]
+	onArrival atomic.Pointer[func(runID string)]
 }
 
+// callbackTag marks the endpoint of a job whose runs call the API back.
+const callbackTag = "calls"
+
 func startEndpoint(keepBodies bool) (*endpoint, error) {
-	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(serverMachine.Self, "0"))
 	if err != nil {
 		return nil, fmt.Errorf("listen for the endpoint: %w", err)
 	}
@@ -84,6 +94,12 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			e.order = append(e.order, runID)
 		}
 		e.mu.Unlock()
+	}
+	if told := e.onArrival.Load(); told != nil && runID != "" {
+		(*told)(runID)
+	}
+	if callbacks := e.callbacks.Load(); callbacks != nil && tag == callbackTag {
+		callbacks.run(r.Context(), runID, r.Header.Get(dispatch.HeaderRunToken))
 	}
 	if delay > 0 {
 		select {

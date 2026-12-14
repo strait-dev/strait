@@ -5,17 +5,18 @@
 .PHONY: loadtest-concurrency loadtest-endurance loadtest-chaos loadtest-errors
 .PHONY: loadtest-all loadtest-report loadtest-unit loadtest-flush
 .PHONY: loadtest-chaos-stack-up loadtest-chaos-stack-down
-.PHONY: proto
+.PHONY: proto proto-release
 .PHONY: specs
 .PHONY: freshness
 
 DEV_COMPOSE = docker compose -f ../../docker-compose.base.yml -f docker-compose.yml
 
-proto: ## Regenerate gRPC Go code from .proto sources (requires buf, protoc-gen-go, protoc-gen-go-grpc)
+proto: ## Regenerate gRPC Go code from .proto sources (requires buf)
 	buf generate
-	cp internal/api/grpc/proto/worker/v1/worker.pb.go internal/api/grpc/proto/workerv1/worker.pb.go
-	cp internal/api/grpc/proto/worker/v1/worker_grpc.pb.go internal/api/grpc/proto/workerv1/worker_grpc.pb.go
-	rm -rf internal/api/grpc/proto/worker
+
+proto-release: proto ## Record the protocol as released: the buf breaking baseline, the fixtures, the docs tables
+	buf build --exclude-source-info -o testdata/protocol/baseline.binpb
+	go run ./cmd/protocompat
 
 build:
 	go build ./...
@@ -126,6 +127,7 @@ dev-clean:
 LOADTEST_PORT ?= 7676
 
 LOADTEST_ENV = \
+	STRAIT_ENV=development \
 	DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable" \
 	REDIS_URL="redis://localhost:16379" \
 	INTERNAL_SECRET="loadtest-secret-that-is-long-enough" \
@@ -238,4 +240,4 @@ loadtest-report:
 	go run -tags=loadtest ./internal/loadtest/cmd/report -input internal/loadtest/loadtest-results/ -html loadtest-results/report.html -json loadtest-results/report.json
 
 loadtest-unit:
-	go test -tags=loadtest -run "TestReport|TestMetrics|TestLatency|TestChaosVerdict|TestSummarizeOutcomes|TestClockSkewVerdict|TestDUR|TestTrafficSpike|TestTriggerJobRun" -timeout 60s -v ./internal/loadtest/...
+	go test -tags=loadtest -run "TestReport|TestMetrics|TestLatency|TestChaosVerdict|TestSummarizeOutcomes|TestClockSkewVerdict|TestDUR|TestTrafficSpike|TestTriggerJobRun|TestWorkerFleet" -timeout 120s -v ./internal/loadtest/...

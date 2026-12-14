@@ -49,6 +49,10 @@ type Use struct {
 	class  class
 	// ungated calls are sent even when the breaker is open and do not move it.
 	ungated bool
+	// unpooled calls have a connection of their own, outside the pool the others wait for.
+	unpooled bool
+	// kept calls also have the connection that Config.Connections keeps for them.
+	kept bool
 	// labels are the metric labels of its calls that got no answer. Every call
 	// is one during an outage, so they are built once.
 	labels *unansweredLabels
@@ -67,10 +71,8 @@ var (
 	// AuthLockout counts failed authentications. It fails open, so a shorter
 	// deadline would stop enforcing it on a Redis that is only slow.
 	AuthLockout = labelled(Use{name: "auth_lockout", policy: FailOpen, class: classPatient})
-	// ConcurrencyLimit holds advisory concurrency slots.
-	ConcurrencyLimit = labelled(Use{name: "concurrency_limit", policy: FailOpen, class: classFast})
 	// ConnectionLimit leases worker and stream connections.
-	ConnectionLimit = labelled(Use{name: "connection_limit", policy: FailClosed, class: classGuarded})
+	ConnectionLimit = labelled(Use{name: "connection_limit", policy: FailClosed, class: classGuarded, kept: true})
 	// Cache reads and fills the L2 cache and its read models.
 	Cache = labelled(Use{name: "cache", policy: FailOpen, class: classFast})
 	// CacheInvalidate removes or bars a cached value. Skipping one would keep
@@ -91,7 +93,7 @@ var (
 	WebhookBreaker = labelled(Use{name: "webhook_breaker", policy: FailOpen, class: classFast})
 	// Subscribe opens a subscription. Its own supervisor backs off, so the
 	// breaker does not delay a reconnect.
-	Subscribe = labelled(Use{name: "subscribe", policy: CallerDecides, class: classGuarded, ungated: true})
+	Subscribe = labelled(Use{name: "subscribe", policy: CallerDecides, class: classGuarded, ungated: true, unpooled: true})
 
 	unnamed = labelled(Use{name: "other", policy: CallerDecides, class: classGuarded})
 )

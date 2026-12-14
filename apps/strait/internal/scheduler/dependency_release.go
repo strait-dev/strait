@@ -25,11 +25,6 @@ import (
 // oldest 1000 held runs whatever dependency each waits on. This sweep is the repair: one leader
 // pages every held run and queues the ones whose dependencies are met. specs/depwait models both.
 
-// dependencyReleaseLockID makes one process the leader of the sweep. The lock lasts as long as its
-// session, which store.RunWithAdvisoryLock keeps alive and watches, so a leader whose session died
-// stops and a standby takes over.
-const dependencyReleaseLockID int64 = 900_100_070
-
 const (
 	defaultDependencyReleaseInterval     = 5 * time.Second
 	defaultDependencyReleasePageSize     = 200

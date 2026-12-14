@@ -48,22 +48,34 @@ func activeWorkerRefArrays(activeWorkers []ActiveWorkerRef) (workerIDs, projectI
 
 // RegisterWorker upserts a worker record scoped by project_id and worker id,
 // updating last_seen_at and status. Worker IDs are tenant-local identifiers:
-// two projects may use the same worker ID without colliding.
+// two projects may use the same worker ID without colliding. The row names the gateway of
+// the newest registration, or none when the process does not deliver for other engines. A worker
+// with a StreamLeaseExpiresAt gets its stream lease in the same statement.
 func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	q = q.forRecord(ctx, w.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RegisterWorker")
 	defer span.End()
 
 	query := `
-		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, last_seen_at, registered_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, NOW(), NOW())
+		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version,
+		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id, last_seen_at, registered_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8,
+		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid, NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
-		SET queue_name     = EXCLUDED.queue_name,
-		    hostname       = EXCLUDED.hostname,
-		    version        = EXCLUDED.version,
-		    status         = EXCLUDED.status,
-		    environment_id = EXCLUDED.environment_id,
-		    last_seen_at   = NOW()
+		SET queue_name       = EXCLUDED.queue_name,
+		    hostname         = EXCLUDED.hostname,
+		    version          = EXCLUDED.version,
+		    status           = EXCLUDED.status,
+		    environment_id   = EXCLUDED.environment_id,
+		    protocol_version = EXCLUDED.protocol_version,
+		    queues           = EXCLUDED.queues,
+		    job_slugs        = EXCLUDED.job_slugs,
+		    slots_total      = EXCLUDED.slots_total,
+		    slots_carried    = EXCLUDED.slots_carried,
+		    gateway_id       = EXCLUDED.gateway_id,
+		    registration_id  = EXCLUDED.registration_id,
+		    stream_lease_expires_at = COALESCE(EXCLUDED.stream_lease_expires_at, w.stream_lease_expires_at),
+		    last_seen_at     = NOW()
 		WHERE EXCLUDED.environment_id IS NULL
 		   OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
 		   OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
@@ -74,7 +86,8 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		             AND t.environment_id IS DISTINCT FROM EXCLUDED.environment_id))`
 
 	tag, err := q.db.Exec(ctx, query,
-		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID,
+		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
+		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt, w.SlotsCarried, w.RegistrationID,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)
@@ -106,22 +119,6 @@ func (q *Queries) GetWorkerProjectByID(ctx context.Context, workerID string) (pr
 	return projectID, true, nil
 }
 
-// SetWorkerStatus transitions a worker to a new status within one project.
-func (q *Queries) SetWorkerStatus(ctx context.Context, workerID, projectID string, status domain.WorkerStatus) error {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetWorkerStatus")
-	defer span.End()
-
-	_, err := q.db.Exec(ctx,
-		`UPDATE workers SET status = $1, last_seen_at = NOW() WHERE id = $2 AND project_id = $3`,
-		string(status), workerID, projectID,
-	)
-	if err != nil {
-		return fmt.Errorf("set worker status: %w", err)
-	}
-	return nil
-}
-
 // GetWorkerScoped fetches a worker of the project by id. A worker of another project is not found.
 func (q *Queries) GetWorkerScoped(ctx context.Context, scope TenantScope, workerID string) (*domain.Worker, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkerScoped")
@@ -136,10 +133,10 @@ func (q *Queries) GetWorkerScoped(ctx context.Context, scope TenantScope, worker
 	var status string
 	args := sqlArgs{workerID, projectID}
 	err = q.db.QueryRow(ctx,
-		`SELECT id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at
+		`SELECT id, project_id, queue_name, hostname, version, protocol_version, status, last_seen_at, registered_at
 		 FROM workers WHERE id = $1 AND project_id = $2 AND `+liveProject("$2")+inEnvironment(&args, "environment_id", environmentID),
 		args...,
-	).Scan(&w.ID, &w.ProjectID, &w.QueueName, &w.Hostname, &w.Version, &status, &w.LastSeenAt, &w.RegisteredAt)
+	).Scan(&w.ID, &w.ProjectID, &w.QueueName, &w.Hostname, &w.Version, &w.ProtocolVersion, &status, &w.LastSeenAt, &w.RegisteredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrWorkerNotFound
 	}
@@ -161,7 +158,7 @@ func (q *Queries) ListWorkersScoped(ctx context.Context, scope TenantScope, queu
 	}
 
 	args := sqlArgs{projectID}
-	query := `SELECT id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at
+	query := `SELECT id, project_id, queue_name, hostname, version, protocol_version, status, last_seen_at, registered_at
 	          FROM workers WHERE project_id = $1 AND ` + liveProject("$1") + inEnvironment(&args, "environment_id", environmentID)
 	if queueName != "" {
 		query += " AND queue_name = " + args.add(queueName)
@@ -178,7 +175,7 @@ func (q *Queries) ListWorkersScoped(ctx context.Context, scope TenantScope, queu
 	for rows.Next() {
 		var w domain.Worker
 		var status string
-		if err := rows.Scan(&w.ID, &w.ProjectID, &w.QueueName, &w.Hostname, &w.Version, &status, &w.LastSeenAt, &w.RegisteredAt); err != nil {
+		if err := rows.Scan(&w.ID, &w.ProjectID, &w.QueueName, &w.Hostname, &w.Version, &w.ProtocolVersion, &status, &w.LastSeenAt, &w.RegisteredAt); err != nil {
 			return nil, fmt.Errorf("list workers scan: %w", err)
 		}
 		w.Status = domain.WorkerStatus(status)
@@ -225,21 +222,34 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 	return tag.RowsAffected(), nil
 }
 
+// gatewayOfTask is the gateway that delivers for the worker of a worker_tasks row now.
+const gatewayOfTask = `(SELECT w.gateway_id FROM workers w WHERE w.id = worker_tasks.worker_id AND w.project_id = worker_tasks.project_id)`
+
+// openTaskClaim is the claim of the run that the task wt was written for, 0 when the row does not say.
+const openTaskClaim = `COALESCE((wt.call ->> 'claim')::bigint, 0) AS claim`
+
 // requeueLostWorkerRunsSQL builds the statement that gives up open worker tasks. open_tasks
-// selects (id, run_id) of the tasks. A running run with attempts left goes back to the queue with
-// the attempt spent; one on its last attempt keeps running with no open task, and the reaper ends
-// it. reason is the placeholder of the error recorded on the run. It returns the number of tasks
-// and the ids of the runs this statement put back in the queue.
+// selects (id, run_id, attempt, claim) of the tasks, the last one with openTaskClaim. A running run with
+// attempts left goes back to the queue with the attempt spent; one on its last attempt keeps running with
+// no open task, and the reaper ends it. A task of an earlier attempt, or of an earlier claim of the same
+// attempt, is only closed: the run belongs to another worker by now. reason is the placeholder of the
+// error recorded on the run. It returns the number of tasks and the ids of the runs this statement put
+// back in the queue.
 // It names no claim, so it frees one taken while it waited for the run (runLateClaimEffect).
 // The tasks are locked in id order before they are failed, the order every claim of worker tasks
 // uses, so two statements that hold several of them cannot wait on each other.
+// A worker that may still run a task of another process's engine is told to stop, by the gateway it is
+// at now.
 func requeueLostWorkerRunsSQL(openTasks, reason string) string {
+	// state-ok: the open tasks name their runs by id.
 	return `
 WITH open_tasks AS (` + openTasks + `),
 candidates AS (
 	SELECT r.id FROM runs r
 	JOIN jobs j ON j.id = r.definition_id AND j.project_id = r.project_id
-	WHERE r.id IN (SELECT run_id FROM open_tasks) AND r.state = 'running' AND r.attempt < r.max_attempts
+	WHERE (r.id, r.attempt) IN (SELECT run_id, attempt FROM open_tasks) AND r.state = 'running' AND r.attempt < r.max_attempts
+	  AND EXISTS (SELECT 1 FROM open_tasks o WHERE o.run_id = r.id AND o.attempt = r.attempt
+	              AND (o.claim = 0 OR o.claim = r.ready_generation))
 	  AND COALESCE(j.retry_policy -> 'retry_on' ? 'crash', true)
 	ORDER BY r.id
 	FOR UPDATE OF r
@@ -259,7 +269,10 @@ locked_tasks AS MATERIALIZED (
 	CROSS JOIN LATERAL (SELECT wt.id FROM worker_tasks wt WHERE wt.id = o.id FOR UPDATE OF wt) l
 ),
 failed_tasks AS (
-	UPDATE worker_tasks SET status = 'failed', finished_at = now()
+	UPDATE worker_tasks SET
+		status = 'failed', finished_at = now(),
+		cancel_requested_at = CASE WHEN engine_id IS NOT NULL AND delivered_at IS NOT NULL AND ` + gatewayOfTask + ` IS NOT NULL THEN now() END,
+		gateway_id = CASE WHEN engine_id IS NOT NULL THEN COALESCE(` + gatewayOfTask + `, gateway_id) ELSE gateway_id END
 	WHERE id IN (SELECT id FROM locked_tasks)
 	RETURNING id
 )
@@ -293,18 +306,24 @@ func (q *Queries) RecoverStaleWorkerTasksExcept(ctx context.Context, cutoff time
 // node, and may have sent its result to the dead process, so it would never send it again and
 // nothing else would move the run. The lease proves the process is gone; the half is the worker's
 // time to reconnect and report the result itself.
+//
+// A task an engine in another process waits for is never of the first kind: that engine sees the
+// worker's lease end and moves the run itself. It has a third one: the attempt ended before cutoff
+// and the task is still open. A live engine closes its task at once, so this one is dead, and the
+// task would hold a slot of its worker for ever.
 func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []ActiveWorkerRef) (LostWorkerTasks, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecoverStaleWorkerTasks")
 	defer span.End()
 	activeWorkerIDs, activeProjectIDs := activeWorkerRefArrays(activeWorkers)
 
 	query := requeueLostWorkerRunsSQL(`
-	SELECT wt.id, wt.run_id
+	SELECT wt.id, wt.run_id, wt.attempt, `+openTaskClaim+`
 	FROM worker_tasks wt
 	JOIN workers w ON w.id = wt.worker_id AND w.project_id = wt.project_id
 	WHERE wt.status IN ('assigned', 'accepted')
 	  AND ((
-	    w.last_seen_at < $1
+	    wt.engine_id IS NULL
+	    AND w.last_seen_at < $1
 	    AND (w.stream_lease_expires_at IS NULL OR w.stream_lease_expires_at < now())
 	    AND NOT EXISTS (
 	      SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS active(id, project_id)
@@ -314,6 +333,13 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 	    SELECT 1 FROM run_attempts a
 	    WHERE a.run_id = wt.run_id AND a.attempt_number = wt.attempt AND a.outcome IS NULL
 	      AND a.heartbeat_at < now() - 1.5 * a.lease_duration
+	  ) OR (
+	    wt.engine_id IS NOT NULL AND wt.assigned_at < $1
+	    AND NOT EXISTS (
+	      SELECT 1 FROM run_attempts a
+	      WHERE a.run_id = wt.run_id AND a.attempt_number = wt.attempt
+	        AND (a.outcome IS NULL OR a.finished_at >= $1)
+	    )
 	  ))`, "$2")
 
 	var lost LostWorkerTasks
@@ -321,29 +347,6 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 		return LostWorkerTasks{}, fmt.Errorf("recover stale worker tasks: %w", err)
 	}
 	return lost, nil
-}
-
-// RenewWorkerStreamLease records an authoritative cross-replica lease for an
-// active worker stream. Stale recovery must not requeue tasks while this lease
-// remains valid, even if last_seen_at has fallen behind.
-func (q *Queries) RenewWorkerStreamLease(ctx context.Context, workerID, projectID string, expiresAt time.Time) error {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.RenewWorkerStreamLease")
-	defer span.End()
-
-	_, err := q.db.Exec(ctx,
-		`UPDATE workers
-		 SET stream_lease_expires_at = $1
-		 WHERE id = $2
-		   AND project_id = $3`,
-		expiresAt,
-		workerID,
-		projectID,
-	)
-	if err != nil {
-		return fmt.Errorf("renew worker stream lease: %w", err)
-	}
-	return nil
 }
 
 // DeleteStaleOfflineWorkers removes old offline worker rows once they have no
@@ -385,6 +388,11 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 		t.Attempt = 1
 	}
 
+	call, err := encodeWorkerCall(t.Call)
+	if err != nil {
+		return fmt.Errorf("create worker task: %w", err)
+	}
+
 	tag, err := q.db.Exec(ctx,
 		`WITH sent AS (
 			UPDATE run_attempts a SET target = COALESCE(a.target, '`+string(CallWorker)+`:' || a.claim_generation)
@@ -392,11 +400,14 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 			WHERE r.id = $3::uuid AND r.state = 'running'
 			  AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
 		 )
-		 INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at, environment_id)
+		 INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at, environment_id,
+		                           gateway_id, engine_id, call, delivered_at)
 		 SELECT $1::uuid, $2::text, $3::uuid, $4::uuid, $5::int, $6::text, NOW(),
-		        (SELECT environment_id FROM runs WHERE id = $3::uuid)
+		        (SELECT environment_id FROM runs WHERE id = $3::uuid),
+		        NULLIF($7::text, ''), NULLIF($8::text, ''), $9::jsonb, CASE WHEN $10::boolean THEN NOW() END
 		 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE id = $3::uuid AND state = 'canceled')`,
 		t.ID, t.WorkerID, t.RunID, t.ProjectID, t.Attempt, string(t.Status),
+		t.GatewayID, t.EngineID, call, t.Delivered,
 	)
 	if err != nil {
 		return fmt.Errorf("create worker task: %w", err)
@@ -431,11 +442,29 @@ func (q *Queries) UpdateWorkerTaskStatus(ctx context.Context, taskID string, sta
 	return nil
 }
 
+// CloseUnansweredWorkerTask closes a task whose dispatch stopped waiting. A task with a stored answer is
+// left as it is, because the sweep of late answers looks for its status (specs/stoppedcalls).
+func (q *Queries) CloseUnansweredWorkerTask(ctx context.Context, scope ProjectScope, taskID string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CloseUnansweredWorkerTask")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("close unanswered worker task: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `
+		UPDATE worker_tasks SET status = 'failed', finished_at = now()
+		WHERE id = $1 AND project_id = $2 AND status IN ('assigned', 'accepted')`, taskID, projectID); err != nil {
+		return fmt.Errorf("close unanswered worker task: %w", err)
+	}
+	return nil
+}
+
 // AcknowledgeWorkerTask records that a worker took the task it was assigned for a
 // run. It is one conditional update, so a task that moved on while the
 // acknowledgement was on its way (its result arrived, or the dispatch gave up on
 // it) is left as it is.
-func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope, workerID, runID string) error {
+func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope, workerID, runID, taskID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AcknowledgeWorkerTask")
 	defer span.End()
 
@@ -448,10 +477,11 @@ func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope,
 		 WHERE id = (SELECT id FROM worker_tasks
 		             WHERE worker_id = $1 AND project_id = $2 AND run_id = $3
 		               AND status IN ('assigned', 'accepted')
+		               AND ($4::text = '' OR id::text = $4::text)
 		             ORDER BY assigned_at DESC
 		             LIMIT 1)
 		   AND status = 'assigned'`,
-		workerID, projectID, runID,
+		workerID, projectID, runID, taskID,
 	)
 	if err != nil {
 		return fmt.Errorf("acknowledge worker task: %w", err)
@@ -459,37 +489,56 @@ func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope,
 	return nil
 }
 
-// MarkWorkerTaskResultReceivedByAssignment durably records a worker result for
-// one exact assignment before the in-memory dispatch waiter is notified. It
-// closes the assignment to disconnect requeue; the executor moves the row to
+// WorkerTaskReceipt is what storing a worker's result did.
+type WorkerTaskReceipt struct {
+	// Stored is false for a result whose task was closed first, or is not the worker's.
+	Stored bool
+	// EngineID is the engine in another process that waits for the result, "" for none.
+	EngineID string
+}
+
+// WorkerAnswer is what a worker answered for one assignment, and who it has to be to answer it.
+type WorkerAnswer struct {
+	TaskID    string
+	WorkerID  string
+	ProjectID string
+	RunID     string
+	Attempt   int
+	// Claim is the claim generation the worker sent back, 0 from a worker that sends none. One that
+	// is not the task's is refused.
+	Claim int64
+	// GatewayID is the gateway the answer reached, "" for the process that also holds the dispatch.
+	// Nothing is stored once the worker's row names another gateway: the worker has connected there,
+	// and reports on that stream what it still has to answer.
+	GatewayID string
+
+	Status     string
+	Error      string
+	Output     json.RawMessage
+	DurationMS int64
+}
+
+// storedOutput is the output as the column takes it: null for none and for one that is not JSON.
+func (a WorkerAnswer) storedOutput() any {
+	if len(a.Output) == 0 || !json.Valid(a.Output) {
+		return nil
+	}
+	return a.Output
+}
+
+// RecordWorkerAnswer durably records a worker's answer for one exact assignment, before whoever waits
+// for it is told. It closes the assignment to disconnect requeue; the executor moves the row to
 // completed or failed only after the run holds the result.
-func (q *Queries) MarkWorkerTaskResultReceivedByAssignment(
-	ctx context.Context,
-	taskID string,
-	workerID string,
-	projectID string,
-	runID string,
-	attempt int,
-	status string,
-	errorMessage string,
-	output []byte,
-	durationMS int64,
-) (bool, error) {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkWorkerTaskResultReceivedByAssignment")
+func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (WorkerTaskReceipt, error) {
+	q = q.boundTo(answer.ProjectID)
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordWorkerAnswer")
 	defer span.End()
 
-	if attempt <= 0 {
-		return false, nil
+	if answer.Attempt <= 0 {
+		return WorkerTaskReceipt{}, nil
 	}
-	var outputJSON any
-	if len(output) > 0 {
-		if json.Valid(output) {
-			outputJSON = json.RawMessage(output)
-		}
-	}
-
-	tag, err := q.db.Exec(ctx,
+	receipt := WorkerTaskReceipt{Stored: true}
+	err := q.db.QueryRow(ctx,
 		`UPDATE worker_tasks
 		 SET status = $1,
 		     result_status = $2,
@@ -502,22 +551,80 @@ func (q *Queries) MarkWorkerTaskResultReceivedByAssignment(
 		   AND project_id = $8
 		   AND run_id = $9
 		   AND attempt = $10
-		   AND status IN ('assigned', 'accepted')`,
+		   AND status IN ('assigned', 'accepted')
+		   AND ($11::text = '' OR EXISTS (
+		       SELECT 1 FROM workers w WHERE w.id = $7 AND w.project_id = $8 AND w.gateway_id = $11::text))
+		   AND ($12::bigint = 0 OR COALESCE((call->>'claim')::bigint, $12::bigint) = $12::bigint)
+		 RETURNING COALESCE(engine_id, '')`,
 		string(domain.WorkerTaskStatusResultReceived),
-		status,
-		errorMessage,
-		outputJSON,
-		durationMS,
-		taskID,
-		workerID,
-		projectID,
-		runID,
-		attempt,
-	)
-	if err != nil {
-		return false, fmt.Errorf("mark worker task result received by assignment: %w", err)
+		answer.Status,
+		answer.Error,
+		answer.storedOutput(),
+		answer.DurationMS,
+		answer.TaskID,
+		answer.WorkerID,
+		answer.ProjectID,
+		answer.RunID,
+		answer.Attempt,
+		answer.GatewayID,
+		answer.Claim,
+	).Scan(&receipt.EngineID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WorkerTaskReceipt{}, nil
 	}
-	return tag.RowsAffected() == 1, nil
+	if err != nil {
+		return WorkerTaskReceipt{}, fmt.Errorf("record worker answer: %w", err)
+	}
+	return receipt, nil
+}
+
+// RecordLateWorkerAnswer records the answer to a call that was ended without one, once the run of the
+// call has ended. It returns the task it recorded, and false for a call that has an answer, is still open,
+// is not the worker's or belongs to a run that goes on. Whoever ended the call does not wait for the
+// answer, so ClaimRecoverableWorkerTaskResults finds it when the caller does not apply it. It never moves
+// the run, which has ended (specs/workerresult).
+func (q *Queries) RecordLateWorkerAnswer(ctx context.Context, answer WorkerAnswer) (task domain.WorkerTask, recorded bool, err error) {
+	q = q.boundTo(answer.ProjectID)
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordLateWorkerAnswer")
+	defer span.End()
+
+	if answer.Attempt <= 0 {
+		return domain.WorkerTask{}, false, nil
+	}
+	task = domain.WorkerTask{
+		ID: answer.TaskID, WorkerID: answer.WorkerID, RunID: answer.RunID, ProjectID: answer.ProjectID,
+		Attempt: answer.Attempt, Status: domain.WorkerTaskStatusResultReceived,
+	}
+	err = q.db.QueryRow(ctx,
+		`UPDATE worker_tasks t
+		 SET status = 'result_received',
+		     result_status = $1,
+		     result_error = NULLIF($2, ''),
+		     result_output = $3,
+		     result_duration_ms = $4,
+		     result_received_at = NOW()
+		 WHERE t.id = $5
+		   AND t.worker_id = $6
+		   AND t.project_id = $7
+		   AND t.run_id = $8
+		   AND t.attempt = $9
+		   AND t.status = 'failed' AND t.result_received_at IS NULL
+		   AND EXISTS (
+		       SELECT 1 FROM runs r WHERE r.id = $8 AND r.project_id = $7 AND r.state NOT IN `+runUnfinishedStates+`)
+		   AND ($10::text = '' OR EXISTS (
+		       SELECT 1 FROM workers w WHERE w.id = $6 AND w.project_id = $7 AND w.gateway_id = $10::text))
+		   AND ($11::bigint = 0 OR COALESCE((t.call->>'claim')::bigint, $11::bigint) = $11::bigint)
+		 RETURNING t.call`,
+		answer.Status, answer.Error, answer.storedOutput(), answer.DurationMS,
+		answer.TaskID, answer.WorkerID, answer.ProjectID, answer.RunID, answer.Attempt, answer.GatewayID, answer.Claim,
+	).Scan(&task.Call)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.WorkerTask{}, false, nil
+	}
+	if err != nil {
+		return domain.WorkerTask{}, false, fmt.Errorf("record late worker answer: %w", err)
+	}
+	return task, true, nil
 }
 
 // workerTaskFinalizingLease is how long a recovery claim holds a task before another claim may
@@ -534,6 +641,11 @@ var workerTaskFinalizingLease = 5 * time.Minute
 // finalizing with no one to finish them, so a task finalizing past the lease is claimed again
 // and its lease starts over. A claimant that outlives its lease finalizes a task another node
 // also claimed; finalizing a run twice is a move from a state the run has left, which is refused.
+//
+// It claims every answer, whatever became of the run: one whose run has moved on, has ended or is
+// gone has to be closed too, or it keeps the row of its worker for ever. Whether an answer still moves
+// the run is for the finalizer to say, which knows the claim the task was given for
+// (specs/workerresult).
 //
 // Sweeps on several nodes may pick the same tasks without a lock. Each locks
 // its picks in id order, checks them again once the lock is held, and moves
@@ -553,11 +665,9 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		`WITH picked AS MATERIALIZED (
 			SELECT wt.id
 			FROM worker_tasks wt
-			JOIN runs jr ON jr.id = wt.run_id
 			WHERE wt.result_status IS NOT NULL
 			  AND wt.result_received_at IS NOT NULL
 			  AND wt.result_received_at < $2
-			  AND jr.state = 'running'
 			  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < $5))
 			ORDER BY wt.result_received_at ASC
 			LIMIT $3
@@ -581,7 +691,7 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		FROM target
 		WHERE wt.id = target.id
 		RETURNING wt.id, wt.worker_id, wt.run_id, wt.project_id, wt.attempt, wt.status,
-		          wt.assigned_at, wt.accepted_at, wt.finished_at,
+		          wt.assigned_at, wt.accepted_at, wt.finished_at, wt.call,
 		          wt.result_status, wt.result_output, wt.result_error, wt.result_duration_ms, wt.result_received_at`,
 		string(domain.WorkerTaskStatusResultReceived),
 		cutoff,
@@ -604,7 +714,7 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		var resultReceivedAt *time.Time
 		if err := rows.Scan(
 			&task.ID, &task.WorkerID, &task.RunID, &task.ProjectID, &task.Attempt, &status,
-			&task.AssignedAt, &task.AcceptedAt, &task.FinishedAt,
+			&task.AssignedAt, &task.AcceptedAt, &task.FinishedAt, &task.Call,
 			&resultStatus, &resultOutput, &resultError, &resultDurationMS, &resultReceivedAt,
 		); err != nil {
 			return nil, fmt.Errorf("claim recoverable worker task results scan: %w", err)
@@ -682,12 +792,12 @@ func (q *Queries) GetWorkerTask(ctx context.Context, taskID string) (*domain.Wor
 	var resultDurationMS *int64
 	var resultReceivedAt *time.Time
 	err := q.db.QueryRow(ctx,
-		`SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at,
+		`SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at, call,
 		        result_status, result_output, result_error, result_duration_ms, result_received_at
 		 FROM worker_tasks WHERE id = $1`,
 		taskID,
 	).Scan(
-		&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt,
+		&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt, &t.Call,
 		&resultStatus, &resultOutput, &resultError, &resultDurationMS, &resultReceivedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -713,7 +823,7 @@ func (q *Queries) GetOpenWorkerTaskByAssignment(ctx context.Context, taskID, wor
 	var t domain.WorkerTask
 	var status string
 	err := q.db.QueryRow(ctx,
-		`SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at
+		`SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at, call
 		 FROM worker_tasks
 		 WHERE id = $1
 		   AND worker_id = $2
@@ -723,7 +833,7 @@ func (q *Queries) GetOpenWorkerTaskByAssignment(ctx context.Context, taskID, wor
 		   AND status IN ('assigned', 'accepted')
 		 LIMIT 1`,
 		taskID, workerID, projectID, runID, attempt,
-	).Scan(&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt)
+	).Scan(&t.ID, &t.WorkerID, &t.RunID, &t.ProjectID, &t.Attempt, &status, &t.AssignedAt, &t.AcceptedAt, &t.FinishedAt, &t.Call)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil //nolint:nilnil // nil task is the store contract for "no active assignment"
@@ -809,8 +919,11 @@ func (q *Queries) listWorkerTasks(ctx context.Context, workerID, projectID, envi
 
 // RequeueOpenWorkerTasks marks a disconnected worker's open assignments as
 // failed and requeues any still-executing runs they owned.
-func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectID, reason string) (LostWorkerTasks, error) {
-	return q.requeueOpenWorkerTasks(ctx, workerID, projectID, "", reason)
+//
+// registrations are those the caller speaks for. With any, it requeues nothing once the worker's row names
+// another one: the worker has a newer stream, and its open assignments are for that one to settle.
+func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectID, reason string, registrations ...string) (LostWorkerTasks, error) {
+	return q.requeueOpenWorkerTasks(ctx, workerID, projectID, "", reason, registrations)
 }
 
 // RequeueOpenWorkerTask does the same for one assignment and leaves the
@@ -819,27 +932,31 @@ func (q *Queries) RequeueOpenWorkerTask(ctx context.Context, workerID, projectID
 	if taskID == "" {
 		return 0, errors.New("requeue open worker task: task id is required")
 	}
-	lost, err := q.requeueOpenWorkerTasks(ctx, workerID, projectID, taskID, reason)
+	lost, err := q.requeueOpenWorkerTasks(ctx, workerID, projectID, taskID, reason, nil)
 	return lost.Tasks, err
 }
 
 // requeueOpenWorkerTasks requeues every open assignment of the worker, or only
-// taskID when it is set.
-func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string) (LostWorkerTasks, error) {
+// taskID when it is set. It leaves the ones an engine in another process waits for, which moves
+// their runs itself.
+func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string, registrations []string) (LostWorkerTasks, error) {
 	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueOpenWorkerTasks")
 	defer span.End()
 
 	query := requeueLostWorkerRunsSQL(`
-	SELECT id, run_id
-	FROM worker_tasks
+	SELECT wt.id, wt.run_id, wt.attempt, `+openTaskClaim+`
+	FROM worker_tasks wt
 	WHERE worker_id = $1
 	  AND project_id = $2
 	  AND status IN ('assigned', 'accepted')
-	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)`, "$3")
+	  AND engine_id IS NULL
+	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)
+	  AND (COALESCE(cardinality($5::uuid[]), 0) = 0 OR NOT EXISTS (
+	      SELECT 1 FROM workers w WHERE w.id = $1 AND w.project_id = $2 AND w.registration_id <> ALL ($5::uuid[])))`, "$3")
 
 	var lost LostWorkerTasks
-	if err := q.db.QueryRow(ctx, query, workerID, projectID, reason, taskID).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {
+	if err := q.db.QueryRow(ctx, query, workerID, projectID, reason, taskID, registrations).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {
 		return LostWorkerTasks{}, fmt.Errorf("requeue open worker tasks: %w", err)
 	}
 	return lost, nil

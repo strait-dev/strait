@@ -41,7 +41,7 @@ func TestRunCostKilledAfterCall(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Processes: jobKillProcesses(nil), Endpoint: EndpointConfig{Dedupe: true}})
-	owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+	owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "cost-after-call", MaxAttempts: 1})
 	require.NoError(t, err)
 
@@ -54,7 +54,7 @@ func TestRunCostKilledAfterCall(t *testing.T) {
 	wctx, wcancel := context.WithTimeout(ctx, time.Minute)
 	defer wcancel()
 	require.NoError(t, waitExit(wctx, owner))
-	require.True(t, owner.SelfKilled(), "worker-1 exited without its kill point")
+	require.True(t, owner.SelfKilled(), "engine-1 exited without its kill point")
 
 	t.Run("RUNS-305 a run whose worker died after its call is charged once by the reaper", func(t *testing.T) {
 		require.NoError(t, survivor.Resume())
@@ -76,7 +76,7 @@ func runCostKilledAfterResult(t *testing.T, budget bool) {
 	defer cancel()
 
 	s := Start(t, Config{Processes: jobKillProcesses(nil), Endpoint: EndpointConfig{Dedupe: true}})
-	owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+	owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "cost-after-result"})
 	require.NoError(t, err)
 	if budget {
@@ -96,7 +96,7 @@ func runCostKilledAfterResult(t *testing.T, budget bool) {
 	wctx, wcancel := context.WithTimeout(ctx, time.Minute)
 	defer wcancel()
 	require.NoError(t, waitExit(wctx, owner))
-	require.True(t, owner.SelfKilled(), "worker-1 exited without its kill point")
+	require.True(t, owner.SelfKilled(), "engine-1 exited without its kill point")
 
 	type books struct {
 		State  string

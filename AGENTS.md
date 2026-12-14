@@ -13,7 +13,7 @@ module `strait`, Go version in `go.mod`) in a Bun and Turbo monorepo. PostgreSQL
 of truth for run state, ownership, retries, pipelines and workers; a vendored and modified PgQue
 snapshot is the ready-event log, claimed without row locks; Redis carries pub/sub, SSE and
 caches. Strait never runs customer code: it POSTs to a customer HTTP endpoint or streams runs to
-a customer worker over gRPC. The binary runs in `api`, `worker`, or `all` mode. The dashboard is
+a customer worker over gRPC. The binary runs in `api`, `engine`, `gateway`, or `all` mode. The dashboard is
 `apps/app`; the user docs (Mintlify) are `apps/docs`.
 
 ## 2. Strait v2 plan
@@ -37,6 +37,8 @@ they start with `apps/` or `docs/`.
   `ARCHITECTURE.md`.
 - Adding a module, an import between modules, or a mode, or finding where a feature lives:
   `docs/architecture/overview.md`.
+- Changing what a mode runs, adding a loop with one owner, or sizing connection pools:
+  `docs/architecture/services.md`.
 - Moving a run between states, or touching retries, timeouts, or dead letters:
   `docs/architecture/run-lifecycle.md`. The move table lives in `internal/domain` and the
   models in `specs/` are checked against it.

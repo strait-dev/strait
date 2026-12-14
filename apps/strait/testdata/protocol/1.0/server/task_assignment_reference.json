@@ -1,0 +1,23 @@
+{
+  "taskAssignment": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "jobSlug": "send-receipt",
+    "queue": "default",
+    "timeoutMs": "300000",
+    "runTokenJwt": "example-run-token",
+    "hmacSignature": "v1=00",
+    "hmacTimestamp": "1797163200",
+    "metadata": {
+      "source": "api"
+    },
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "attempt": 2,
+    "idempotencyKey": "example-idempotency-key",
+    "claimGeneration": "3",
+    "payloadRef": {
+      "uri": "strait-value://01h455vb4pex5vsknk084sn02q",
+      "sizeBytes": "5000000",
+      "sha256": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  }
+}

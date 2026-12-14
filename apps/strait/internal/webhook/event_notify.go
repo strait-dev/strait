@@ -292,7 +292,7 @@ func (n *DeliveryWorker) RunWorker(ctx context.Context, pollInterval time.Durati
 		case <-ctx.Done():
 			d.drain(sendCtx, abortSends)
 			n.logger.Info("webhook delivery worker stopped")
-			return ctx.Err()
+			return nil
 		case <-n.stop:
 			d.drain(sendCtx, abortSends)
 			n.logger.Info("webhook delivery worker stopped")

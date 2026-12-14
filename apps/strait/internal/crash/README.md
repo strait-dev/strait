@@ -1,6 +1,6 @@
 # crash
 
-The crash harness. It runs the real `strait` binary (`api`, `worker`, or `all` mode) against
+The crash harness. It runs the real `strait` binary (`api`, `engine`, `gateway`, or `all` mode) against
 Postgres and Redis from testcontainers, kills its processes with SIGKILL at kill points and at
 random times, restarts them, and checks from the database that no run is lost, stuck, or
 repeated beyond its idempotency key. Only crash tests call it; no product code imports it.
@@ -13,7 +13,7 @@ Everything except `doc.go` builds only with `-tags crash`.
 
 - `Start(tb, Config) *Stack` brings up Postgres and Redis (shared `testutil` containers), an
   empty database, a fake customer endpoint, and `Config.Processes` (default
-  `DefaultProcesses()`: `api`, `worker-1`, `worker-2`). The first process migrates alone, then
+  `DefaultProcesses()`: `api`, `engine-1`, `engine-2`). The first process migrates alone, then
   the rest start together. `Config.Env` adds environment to every process,
   `ProcessSpec.Env` to one; `Config.ReadyTimeout` bounds each start (60 s).
 - The processes connect as the application role `strait_app` and validate the migrations the
@@ -38,7 +38,7 @@ Everything except `doc.go` builds only with `-tags crash`.
   open transactions, advisory locks, and run state for a failure message.
 - `Running()`, `Exited()`, `SelfKilled()` (the last exit was a kill point), `CrashpointHits()`,
   `RefusedStatementLogs()` (log lines about a statement row level security refused),
-  `Starts()`, `LogTail()`, `SetEnv(key, value)` and `UnsetEnv(key)` (from the next start).
+  `Starts()`, `ExitCode()`, `LogTail()`, `SetEnv(key, value)` and `UnsetEnv(key)` (from the next start).
 
 **Runs and load** (`client.go`, `jobs.go`, `load.go`)
 
@@ -121,13 +121,39 @@ chain reach the endpoint in step order, so `Endpoint.Calls()` gives the handoffs
 its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, `Clock.Set`,
 `Clock.WaitApplied(ctx)`, and `Process.UseClock(binary, clock)` skew one process's wall clock.
 
-**Outages and the fake worker** (`outage.go`, `postgres_failover.go`, `grpcworker.go`)
+**Outages and the fake worker** (`outage.go`, `postgres_failover.go`, `postgres_replica.go`,
+`grpcworker.go`)
 
 - `DatabaseOutage(ctx, down) (OutageStats, error)` and `ProxyPostgres(ctx)` with
   `PostgresProxy.Failover(outage)`, `Stats()`, and `Close()`: see the gotchas for when to use which.
-- `GatewayProcesses(n)`, `CreateAPIKey`, and `StartWorkerClient(ctx, WorkerClientConfig)`: a
+  `PostgresProxy.Cut()` drops and refuses every connection until `Repoint(target)`, which sends all
+  later connections to another server and serves none that was dialed to the old one.
+- `StartOnPair(tb, Config, PairConfig{Async}) (*Stack, *PostgresPair)` is `Start` on a primary and a
+  physical standby of its own, both in containers: the standby comes from `pg_basebackup -R` with a
+  replication slot, and commits wait for it unless `Async`. `KillPrimary(ctx)` SIGKILLs the primary,
+  `PromoteStandby(ctx)` promotes the standby and repoints `PostgresPair.Proxy`, and
+  `StopStreaming(ctx)` leaves the standby behind.
+- `GatewayProcesses(n)` (an `api`, an `engine` and n gateways), `InProcessGateways(n)` (n `all`
+  processes that dispatch to their own streams), `CreateAPIKey`, and `StartWorkerClient(ctx, WorkerClientConfig)`: a
   fake worker over gRPC with `Hold`, `Release`, `DropAfterNextResult`, `DropConnection`, `Kill`,
-  `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`.
+  `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`. `WorkerClientConfig.Work` is
+  how long it takes for a task. `Drain(ctx)` shuts it down as an SDK does, which waits for the gateway's
+  confirmation, and connects it again. `Notices()`
+  are the messages of servers that drain, and `StreamLog()` says when each stream began and ended, and with
+  which code the server ended it.
+- `NewPartition(ctx, target)` is a TCP proxy that carries nothing after `Stop(direction)` and closes no
+  socket, until `Heal(direction)` delivers what waited. `PartitionPostgres(ctx, p)` restarts a process with
+  one between it and Postgres. `Open()` counts the connections that nobody closed.
+- `PostgresProxy` stops traffic by closing connections. `Roll` replaces processes as a deploy does.
+
+**Singletons** (`singletons.go`)
+
+- `ThreeEngines()` is one `api` and three `engine` processes; set `DB_MAX_CONNS` to 16 with it, or the
+  shared Postgres runs out of connections.
+- `ProxyEach(ctx, procs...) (*SessionOwners, error)` restarts each process behind a proxy of its own,
+  which is how `WaitHolder(ctx, lockID, accept)` knows the process and the session that hold a lock.
+  `SilenceSession(ctx, holder)` ends that session on the server without telling the process, so two
+  processes lead until its ping times out. `Stack.Metric(ctx, p, name)` sums a metric of one process.
 
 **Event outbox and relay** (`outbox_relay.go`): drives the processes that publish `event_outbox`.
 
@@ -168,7 +194,7 @@ scanning for readiness and kill point hits.
 Calls `internal/testutil` (shared containers), `internal/crashpoint` (point names and the hit
 marker), `internal/domain` (run states), `internal/store` and `internal/clickhouse`
 (reading what the processes wrote), `internal/events` (publishing and the live update
-channels), and `internal/api/grpc/proto/workerv1` (the gRPC worker plane, for the fake worker),
+channels), and `internal/workers/proto/workerv1` (the gRPC worker plane, for the fake worker),
 and reads Redis for live updates. It talks to the binary through its HTTP API, its gRPC worker plane,
 its environment, signals, and its logs. Nothing imports it.
 
@@ -233,7 +259,9 @@ database.
   until the database reopens. `PostgresProxy.Failover` cuts the TCP path between the processes
   and Postgres, needs the processes restarted through the proxy, and keeps `Stack.DB` alive, so a
   test can read the database during the outage. Use the first for a primary failing over, the
-  second when the check must run while the processes cannot reach Postgres.
+  second when the check must run while the processes cannot reach Postgres. Use `StartOnPair` when
+  the server itself has to die and another one take over. There every connection, `Stack.DB` too,
+  goes through the proxy, so the harness cannot read the database between the kill and the promotion.
 - `ClockBinary` builds the binary with `time.Now` patched through `go build -overlay`, once per
   test binary, in about a minute on 4 vCPU. Only the wall clock moves; monotonic time stays real,
   as when an operating system steps its clock. Go reads the clock through the vDSO, so libfaketime
@@ -245,6 +273,11 @@ database.
   closes the connection instead of signalling a process. Worker-mode runs make no endpoint call,
   so `Report.Problems()` counts them as completed without an effect; check the fake worker's
   ledger instead.
+- The stream of a killed gateway keeps its place in the worker limits for up to 20 s, and
+  one API key may have 100. A test that kills gateways many times takes `roomyGateways`, or its
+  workers are refused after enough kills and reconnect in a loop.
+- An engine picks workers from a view up to 200 ms old, with the few workers a test has. A test that has to
+  know which gateway gets a run waits `routeView` after a worker connected or left.
 - `DeliverySinks` is one receiver for webhook, notification, and log drain requests, keyed by the
   delivery id (or the drain's `Idempotency-Key`), so `TestDeliveryKills` can compare what reached
   the customer with the delivery rows after kills at the six delivery kill points, and
@@ -291,7 +324,12 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   kill (DISP-120). The job crash bars set `barStartWindow` for this reason.
 - `kill_matrix_jobs_test.go`, `runners_test.go`, `signing_test.go`: the job kill matrix, the
   all-process kill (DUR-052), schedules missed during an outage (DUR-058), and the dispatch
-  signature through the job cache.
+  signature through the job cache. On three engines: one killed for good (DUR-051), each replaced in
+  turn under load (DUR-053), and one added to two that are full (DUR-055).
+- `singleton_failover_test.go`: three engines, and the holder of each singleton of
+  `scheduler.Singletons` killed in turn with the shipped intervals, with the time to a new holder in
+  the log (DUR-056); the schedule leader killed around a fire time (DUR-057, TRIG-034); and two
+  schedule leaders across a fire time (TRIG-035).
 - `run_batch_test.go`: kills before, during, and after the statements that move many runs: a
   batch of completions and the reaper's stale-run pass (DUR-018, RUNS-268).
 - `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
@@ -307,6 +345,13 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `p0_timers_test.go`, `waits_test.go`, `clock_test.go`: timers, failover, stalls, and clocks
   (DUR-006 to DUR-011, DUR-088, DUR-089, DUR-092 to DUR-095). `clock_day_test.go`: engine processes
   a day ahead run no retention, budget, or cron action early (DUR-091, DUR-103).
+- `replica_failover_test.go`: the primary killed under 50 runs a second and its standby promoted
+  after 5 s: no acknowledged run lost, every singleton held again, and the downtime (DUR-435). The
+  asynchronous variant only reports what it loses. The victim is Postgres, so no kill point is
+  armed. The singletons come from `scheduler.Singletons`: one that passes less often than the
+  bound only has to have its lock free for the next pass. `postgres_replica_test.go`: the proxy's repoint.
+- `ticker_test.go`: the engine that runs the queue ticker killed three times under load, and a fourth
+  time with its lock kept from the others for 8 s: no run is lost and starts are as fast (DUR-437, DUR-438).
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).
@@ -315,6 +360,22 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `parked_test.go`: a worker killed between freeing a concurrency slot and sending the next parked
   run, before and after the commit (DUR-062, RUNS-185). The test holds the job's park lock to stop
   the transaction there.
+- `mode_smoke_test.go`: one process of each mode on one database, seen from outside: its health, readiness
+  and metrics endpoints, the `strait health` command, and the refused `worker` mode (WRK-217, WRK-218); and an
+  engine and a gateway stopped with a run in flight, and the exit code of a stop in every mode (WRK-219).
+- `gateway_drain_test.go`: both gateways replaced twice under a steady load, and the same with two `all`
+  processes (DUR-048, WRK-112); workers that shut down and start again under load (WRK-113); and calls that
+  outlast the grace (WRK-110, WRK-119).
+- `gateway_test.go`: one kill each at the steps of a task's way to its worker (WRK-076, WRK-124, WRK-128).
+- `gateway_kills_test.go`: a run through three processes (E2E-003), and the gateway killed in rounds while
+  its workers work (RUNS-273, WRK-115, WRK-116), before it takes a task (DUR-044) and after it stored an
+  answer (DUR-442). `gateway_engine_kills_test.go`: the engine killed with the gateway, in both start orders
+  (DUR-049), and alone (DUR-443). `gateway_partition_test.go`: a gateway cut off from its worker and the
+  database while the worker connects to another (WRK-117). `gateway_worker_limit_test.go`: a gateway killed
+  with more than half of the workers its API key may connect (WRK-115). `gateway_failover_test.go`: the primary killed
+  under worker runs on two gateways (DUR-444). What they check of every run is `checkWorkerRuns` in
+  `gateway_rounds_test.go`: the ledgers of the fake workers against the rows.
+- `partition_test.go`: the partition itself, and a gateway behind one (DUR-440).
 - `drain_test.go`: a worker stopped with SIGTERM while it holds every slot of a job with
   `max_concurrency`, with the drain outlasting its calls and ending before them (RUNS-197).
 

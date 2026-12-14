@@ -26,12 +26,17 @@ Two Prometheus rule files back these dashboards:
   Prometheus rules: recording rules (`strait:*`) that pre-aggregate request rate,
   latency percentiles, queue depth, worker dispatch, workflow, scheduler, auth,
   Redis, and cache metrics for the dashboards above, plus the general alerting
-  rules built on top of them.
+  rules built on top of them, and the alert on an audit entry that is lost for good
+  (`StraitAuditEventsLost`).
 - `audit-alerts.yaml` (in this directory) - alert rules scoped to the audit
   subsystem: deadletter growth (`AuditDLQRising`), drainer queue saturation
   (`AuditDrainerSaturated`), SIEM forwarder circuit breaker trips
   (`AuditSIEMForwardFailing`), and audit hash-chain verification failures
   (`AuditChainVerificationFailed`).
+
+An alert with steps to follow carries a `runbook_url` that opens a page of
+`apps/docs`. The page names the alert, and a test in `internal/telemetry` checks
+both directions, so a new runbook and its alert change together.
 
 Prometheus loads both files through its `rule_files:` configuration directive;
 neither is picked up automatically, so a Prometheus deployment must list both

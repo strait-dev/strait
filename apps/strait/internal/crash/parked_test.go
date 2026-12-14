@@ -63,7 +63,7 @@ func TestJobKillBetweenSlotReleaseAndParkedSend(t *testing.T) {
 				Fields:      map[string]any{"max_concurrency": 1},
 			})
 			require.NoError(t, err)
-			owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+			owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 			require.NoError(t, survivor.Pause())
 			gate.Hold()
 

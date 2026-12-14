@@ -18,7 +18,7 @@ Strait never runs customer code. It reaches a job in one of two execution modes
 (`domain.ExecutionMode`):
 
 - `http`: the executor POSTs a signed request to the job's HTTP endpoint.
-- `worker`: a customer worker holds a gRPC stream to the API and receives the run over it.
+- `worker`: a customer worker holds a gRPC stream to a gateway and receives the run over it.
 
 Strait refuses to boot when Postgres or Redis is missing or unreachable.
 
@@ -27,16 +27,25 @@ Strait refuses to boot when Postgres or Redis is missing or unreachable.
 `cmd/strait` reads `--mode` (or `MODE`) and starts only what that mode needs. It holds wiring,
 not product logic: `main.go` connects dependencies, `pools.go` opens
 [one connection pool per path](data-and-tenancy.md#connection-pools), `services.go` holds one
-`start*` function per service, each returning early when the mode does not run it.
+`start*` function per service, and the table in `modes.go` says which modes run each.
 
 | Mode | Starts |
 |---|---|
-| `api` | the HTTP API (chi and Huma, `internal/api`), and when `GRPC_ENABLED` is set the gRPC worker plane (`internal/api/grpc`) with an executor that claims only the worker-mode runs of the queues connected to it |
-| `worker` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the notification and log drain workers, the event relay (`internal/events`) |
+| `api` | the HTTP API (chi and Huma, `internal/api`) |
+| `engine` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the event relay (`internal/events`), the webhook, notification and log drain workers, the queue ticker (on one engine at a time), the usage sweeps, the pass over late worker results, the database watchdog and the queue health sampler |
+| `gateway` | the gRPC worker plane (`internal/workers`), with the loop that delivers the tasks engines address to its workers |
 | `all` | everything above, for local development and small self-host |
 
-Every mode also starts the webhook delivery worker, the cache bus, maintenance, and the database
-and queue samplers.
+Every mode also starts the cache bus, its share of the usage and backpressure leases, the job
+dependents listener, and the connection pool samplers. An `engine` and a `gateway` serve no HTTP
+API, so each opens an ops listener on `OPS_PORT` with `/livez`, `/readyz` and `/metrics`
+(`ops_server.go`).
+
+An `api` or a `gateway` runs no loop that has one owner, and neither claims a run. A worker's stream ends
+in the gateway's memory, so an `engine` sends it a task through a database row: `engine_workers.go` holds the
+sender and `gateway_workers.go` the delivery
+([the contract](../../internal/workers/README.md#sending-a-task-to-another-process)). An `all` process hands
+its own workers their tasks in memory, and sends to the workers of gateways as an engine does.
 
 ## From trigger to run to dispatch
 
@@ -52,12 +61,11 @@ and queue samplers.
    transaction) writes the `runs` row and, when the run is ready, a PgQue ready event in
    the same transaction (`internal/queue/pgque_enqueue.go`).
 3. **Wake and claim.** After the commit the writing node notifies `strait_queue_wake`
-   ([`internal/wake`](../../internal/wake/README.md)). In `worker` mode the executor wakes on it
+   ([`internal/wake`](../../internal/wake/README.md)). The executor of an `engine` wakes on it
    (`queue.NewQueueNotifier`) or on its poll interval, then claims up to its free capacity
    (`internal/worker/executor_dequeue.go`): HTTP runs first, then runs for worker queues that
-   have a connected worker on this replica. Fair-share mode round-robins across partitions. A
-   worker-mode run is claimed by the process that holds the worker's stream, so an `api`
-   process runs an executor limited to those queues (`startWorkerPlaneExecutor`).
+   have a connected worker with a free slot, on this process or on a gateway. Fair-share mode
+   round-robins across partitions.
 4. **Dispatch.** The claimed run is `running`; the executor checks the endpoint guards
    (`executor_dispatch_guards.go`), and calls customer code through
    [`internal/dispatch`](../../internal/dispatch/README.md): a signed POST to an HTTP endpoint,
@@ -72,13 +80,13 @@ and queue samplers.
 
 The scheduler loops recover what the path above can drop: the reaper retries or fails runs
 whose executor went stale and expires old ones (`reaper.go`), the ready-run reconciler re-emits
-missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, the dependency-release sweep queues held runs whose job dependencies are met (`dependency_release.go`), and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
+missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, the dependency-release sweep queues held runs whose job dependencies are met (`dependency_release.go`), and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`); `internal/scheduler/singletons.go` lists every one with its lock, its modes, and how soon another process leads after a kill.
 Schedules are fired by one worker, the holder of the schedule lock
 (`internal/scheduler/cron_leader.go`). Each schedule has a row in `schedules` with the next time
 to look at it; triggers on `jobs` and `workflows` keep the rows. The leader takes due rows in
 batches and, in one transaction per batch, moves them on, claims each fire's key and writes the
-job runs (`internal/scheduler/cron_batch.go`). `CRON_FIRE_WORKERS` workers (3 by default, at most half of the
-background pool, so 3 at the default `DB_MAX_CONNS` of 50; `cronFireWorkers` lowers it at start and logs
+job runs (`internal/scheduler/cron_batch.go`). `CRON_FIRE_WORKERS` workers (3 by default, at most the timer
+pool less two, so 3 at the default `DB_MAX_CONNS` of 50; `cronFireWorkers` lowers it at start and logs
 it) fire batches at once; each takes only the schedules of the projects in its shard
 (`store.TakeDueScheduleShard`), so two workers never wait for the same project's admission lock
 ([specs/cron-shards](../../specs/cron-shards/README.md)). The limit is the database: a fire costs
@@ -118,12 +126,13 @@ itself; check there first.
 
 | Package | Purpose |
 |---|---|
-| `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation; the gRPC worker plane server under `api/grpc/` |
+| `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation |
 | `access/` | Who a caller is and what they may do: credentials, grants, and permission checks the API wires to the store |
 | `apikeycache/` | API key lookup cache |
 | `projects/` | Projects, environments, settings, secrets, connections and members, and the sealing of every secret value |
 | `runs/` | How a run is created, and runs by tenant scope |
 | `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
+| `workers/` | The gRPC worker plane: the streams of connected customer workers, the runs sent to them and their results |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
 | `workflow/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
 | `queue/` | PgQue enqueue and claim, backpressure, the executors' listener |
@@ -159,6 +168,7 @@ itself; check there first.
 | `usage/` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets; see [usage and limits](usage-and-limits.md) |
 | `telemetry/` | OpenTelemetry tracing, Prometheus metrics, Pyroscope, Sentry |
 | `errors/` | Stack-capturing error wrapping for critical paths; no package imports it yet |
+| `groupcommit/` | Calls that arrive together share one statement; the worker plane and the call records of the executor use it |
 | `httputil/` | HTTP client helpers: SSRF guards, timeouts |
 | `config/` | Env var loading through `aconfig` |
 | `docscheck/` | The repository checks: module READMEs and their names and links, dashes, dependency policy |
@@ -170,7 +180,7 @@ itself; check there first.
 | `testutil/` | Test database, factories, assertion helpers |
 
 Outside `internal/`: `cmd/strait/` (entrypoint, wiring, migration runner), `migrations/`
-(embedded SQL), `proto/` (worker-plane protobuf, linted by buf), `schemas/strait.json` (the
+(embedded SQL), `proto/` (the worker protocol, linted by buf), `cmd/protocompat` (the generated parts of its reference pages), `schemas/strait.json` (the
 SDK config schema served at `/schemas/v1/strait.json`), and `monitoring/` (Prometheus rules and
 Grafana dashboards).
 
@@ -204,7 +214,7 @@ Around the table:
 
 - Every module may use the shared packages: `domain`, `store`, the generated worker protocol
   types, `crypto`, `config`, `deadletter`, `telemetry`, `testutil`, `errors`, `redisadapter`,
-  `crashpoint`, `pgtuning`, `wake`, and `dispatch/workertask` (the worker task result `dispatch`
+  `crashpoint`, `groupcommit`, `pgtuning`, `wake`, and `dispatch/workertask` (the worker task result `dispatch`
   and the worker plane exchange). `rules`
   keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
 - `domain`, `crypto`, and `errors` import no module.
@@ -214,7 +224,6 @@ Around the table:
   `cache` and `ratelimit` are imported by `runs`, `rest`, and `access`.
 - `cmd/strait` may import anything, but only its wiring files use the store and the driver.
 - The end-to-end, load, and crash suites, test files, and generated protocol code are exempt.
-- The `workers` module's code is in `internal/api/grpc` today.
 
 Much of the server does not fit the table yet: `api`, `worker`, `queue`, `scheduler`,
 `workflow`, and the other packages that are not modules may use the shared packages, and each

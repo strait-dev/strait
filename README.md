@@ -26,7 +26,7 @@ an HTTP endpoint you expose, or streams the run to a worker you connect over gRP
 
 ## 5 minute start
 
-You need Docker with Compose v2, Git, `make`, `curl`, and `jq`. The first start builds the server
+You need Docker with Compose 2.20 or later, Git, `make`, `curl`, and `jq`. The first start builds the server
 image, which takes a few minutes.
 
 ```bash

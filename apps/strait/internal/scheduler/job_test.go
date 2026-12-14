@@ -118,7 +118,6 @@ func TestJob(t *testing.T) {
 			atStart    bool
 		}
 		jobs := []Job{
-			(&DelayedPoller{}).Job(),
 			(&Reaper{}).Job(),
 			(&IndexMaintainer{}).Job(),
 			(&DebouncePoller{}).Job(),
@@ -142,7 +141,6 @@ func TestJob(t *testing.T) {
 		}
 
 		assert.Equal(t, []shape{
-			{name: "poller", atStart: true},
 			{name: "reaper", loop: "reaper"},
 			{name: "index_maintainer", loop: "index-maintenance"},
 			{name: "debounce_poller"},

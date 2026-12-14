@@ -103,7 +103,7 @@ func TestWakeLatency(t *testing.T) {
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI},
-			{Name: "worker-1", Mode: ModeWorker, Env: slowPoll},
+			{Name: "engine-1", Mode: ModeEngine, Env: slowPoll},
 		},
 		Endpoint: EndpointConfig{Dedupe: true},
 	})
@@ -126,7 +126,7 @@ func TestWakeLatency(t *testing.T) {
 	})
 
 	t.Run("DUR-065 a run whose wake is never sent is claimed by the poll and still reaches the dashboard", func(t *testing.T) {
-		worker := s.Process("worker-1")
+		worker := s.Process("engine-1")
 		worker.SetEnv("POLLER_INTERVAL", "1s")
 		require.NoError(t, worker.Restart(ctx))
 		for trigger, table := range wakeTriggers {

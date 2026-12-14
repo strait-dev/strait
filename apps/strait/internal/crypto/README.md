@@ -27,6 +27,10 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
   generation, and for a worker task the assignment. Both dispatch paths mint here and the API
   verifies here. Parsing checks signature, issuer and expiry; the caller checks the claims
   against the run.
+- **Connection tokens**: `SignConnectionToken(key, ConnectionTokenClaims, issuedAt, expiresAt)` and
+  `ParseConnectionToken(key, token, now)`. The claims name the project, environment, worker and API key
+  of one worker stream. The key is that of the run tokens, and the issuer and audience keep the two
+  apart. `ErrConnectionToken` covers every refusal.
 - **Hashes**: `HashToken(kind, value)` and `HashAPIKey` for secrets looked up by hash;
   `HashHiddenField` with `NewHiddenFieldKey` (`ErrHiddenFieldKey`) for low-entropy values;
   `SHA256Hex` and `SHA256HexReader` for plain digests.
@@ -48,7 +52,7 @@ errors.
 
 ## Edges
 
-Imports only `domain` from this module. `access`, `api`, `api/grpc`, `config`, `dispatch`, `notification`,
+Imports only `domain` from this module. `access`, `api`, `workers`, `config`, `dispatch`, `notification`,
 `projects`, `scheduler`, `store`, `webhook`, `worker` and `cmd/strait` import it.
 
 ## Data

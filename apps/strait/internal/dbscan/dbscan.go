@@ -30,9 +30,11 @@ func ScanClaimedRun(scanner Scanner) (*domain.JobRun, error) {
 }
 
 // ScanQueueClaimedRun is ScanClaimedRun for the row the queue's claim returns, which ends with
-// whether no cost budget could apply to the run when it was claimed.
+// whether no cost budget could apply to the run when it was claimed and how long it was ready.
 func ScanQueueClaimedRun(scanner Scanner) (*domain.JobRun, error) {
-	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.ClaimGeneration, &run.NoCostBudget} })
+	return scanRun(scanner, func(run *domain.JobRun) []any {
+		return []any{&run.ClaimGeneration, &run.NoCostBudget, &run.QueueWait}
+	})
 }
 
 //nolint:cyclop,gocognit,gocyclo,maintidx // one nil check per nullable column

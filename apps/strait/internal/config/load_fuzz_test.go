@@ -41,7 +41,7 @@ func TestCFG039HostileEnvironmentValuesNeverPanic(t *testing.T) {
 				setRequiredEnv(t)
 				t.Setenv(name, value)
 				// Any outcome but a panic is fine: the value loads as text or a typed error is returned.
-				cfg, err := Load()
+				cfg, err := LoadForMode("")
 				if err == nil && cfg == nil {
 					t.Fatal("Load returned neither a config nor an error")
 				}
@@ -74,7 +74,7 @@ func TestCFG039HostileValuesInEveryStringFieldNeverPanicValidate(t *testing.T) {
 func TestCFG039StringSettingsAreNotTrimmed(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("OIDC_ISSUER", "  https://issuer.example  ")
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +97,6 @@ func FuzzCFG039LoadOneVariable(f *testing.F) {
 		}
 		setRequiredEnv(t)
 		t.Setenv(names[which%len(names)], value)
-		_, _ = Load()
+		_, _ = LoadForMode("")
 	})
 }

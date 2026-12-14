@@ -138,7 +138,7 @@ The request body is a JSON array of events. One request can carry the events of 
 | :--- | :--- |
 | `id` | Unique id of the event. It is the same each time the event is sent again. |
 | `run_id` | The run the event belongs to. |
-| `type` | `log`, `state_changed`, `error`, or `progress`. |
+| `type` | `log`, `state_changed`, `error`, or `progress`. An answer that came too late to count is `late_result` or `worker_result_ignored`. |
 | `level` | `debug`, `info`, `warn`, or `error`. Left out when the event has none, which counts as `info`. |
 | `message` | The text of the event. |
 | `data` | Extra JSON the event carries. Left out when the event has none. |

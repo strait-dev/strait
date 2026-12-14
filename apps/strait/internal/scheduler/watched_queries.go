@@ -1,6 +1,9 @@
 package scheduler
 
-import "strait/internal/domain"
+import (
+	"strait/internal/domain"
+	"strait/internal/queue"
+)
 
 // Default watched queries for the plan drift monitor.
 //
@@ -60,9 +63,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 		},
 		{
 			Name: "OldestQueuedAge",
-			SQL: `SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))), 0)
-				FROM runs
-				WHERE state = ` + queued + ` AND index_state = 'active'`,
+			SQL:  queue.OldestReadyRunSQL,
 		},
 	}
 }

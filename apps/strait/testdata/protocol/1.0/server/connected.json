@@ -1,0 +1,10 @@
+{
+  "connected": {
+    "protocolVersion": "1.0",
+    "connectionToken": {
+      "token": "example-connection-token",
+      "expiresAt": "2026-12-13T12:05:00Z",
+      "refreshAfterMs": "200000"
+    }
+  }
+}

@@ -4,7 +4,10 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -130,6 +134,8 @@ func TestSaturatedBackgroundPoolLeavesClaimsAndHeartbeats(t *testing.T) {
 	holdAll(t, h.pools.background)
 	holdAll(t, h.pools.locks)
 	holdAll(t, h.pools.analytics)
+	holdAll(t, h.pools.timer)
+	holdAll(t, h.pools.trigger)
 
 	waiting, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -146,6 +152,122 @@ func TestSaturatedBackgroundPoolLeavesClaimsAndHeartbeats(t *testing.T) {
 	t.Run("DB-095 heartbeat p99 stays flat while the background pool is full", func(t *testing.T) {
 		assert.Less(t, saturated.heartbeat, 3*idle.heartbeat+slack)
 	})
+	t.Run("DB-108 claims and heartbeats go on while the timer pool is full", func(t *testing.T) {
+		require.Equal(t, h.pools.timer.Config().MaxConns, h.pools.timer.Stat().AcquiredConns())
+		assert.Less(t, saturated.claim, 3*idle.claim+slack)
+		assert.Less(t, saturated.heartbeat, 3*idle.heartbeat+slack)
+	})
+}
+
+// A run due at a time is released and claimed while retention, the relay and the
+// deliveries hold every background connection.
+func TestFullBackgroundPoolDelaysNoTimer(t *testing.T) {
+	h := newPathsHarness(t, 24)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	job := testutil.MustCreateJob(t, ctx, h.paths.api.queries, nil)
+	due := time.Now().Add(200 * time.Millisecond)
+	run := testutil.MustEnqueueRun(t, ctx, h.paths.api.queue, job, &testutil.RunOpts{ScheduledAt: &due})
+	holdAll(t, h.pools.background)
+
+	time.Sleep(time.Until(due))
+	opCtx, opCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer opCancel()
+	released, err := h.paths.timer.queue.ActivateDueRuns(opCtx, 10)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, released)
+
+	var claimed []domain.JobRun
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		claimed, err = h.paths.dispatch.queue.DequeueN(opCtx, 1)
+		require.NoError(c, err)
+		require.Len(c, claimed, 1, "DB-108 a scheduled run is released on the timer pool")
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, run.ID, claimed[0].ID)
+}
+
+// poolServer is an API server on the harness's pools, with the admission settings a
+// server starts with.
+func poolServer(t *testing.T, h pathsHarness) *api.Server {
+	t.Helper()
+	apiStats, triggerStats, analyticsStats := h.pools.requestPoolStats()
+	srv := api.NewServer(api.ServerDeps{
+		Config: &config.Config{
+			InternalSecret: "test-secret-value", JWTSigningKey: "aaaa-test-jwt-signing-key-00000000",
+			MaxBulkTriggerItems:          500,
+			DBBackpressureSampleInterval: 100 * time.Millisecond, DBBackpressureAcquireWaitThreshold: 50 * time.Millisecond,
+			DBBackpressureOccupancyThreshold: 0.9, DBBackpressureReadOccupancyThreshold: 0.85,
+			DBBackpressureMaxWait: 75 * time.Millisecond,
+		},
+		Store: h.paths.api.queries, Queue: h.paths.api.queue, TxPool: h.paths.api.db, AnalyticsDB: h.pools.analyticsDB,
+		PoolStatter: apiStats, TriggerPoolStatter: triggerStats, AnalyticsPoolStatter: analyticsStats,
+	})
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestRequestPoolsAreIsolated(t *testing.T) {
+	const answersWithin = 5 * time.Second
+	for _, tc := range []struct {
+		name string
+		full func(*databasePools) *pgxpool.Pool
+		// triggers and reads are the status each gets.
+		triggers, reads int
+	}{
+		{
+			name: "DB-104 a full trigger pool answers triggers 429 at once and leaves reads working",
+			full: func(p *databasePools) *pgxpool.Pool { return p.trigger }, triggers: http.StatusTooManyRequests, reads: http.StatusOK,
+		},
+		{
+			name: "DB-105 a full API pool answers reads 429 at once and leaves triggers working",
+			full: func(p *databasePools) *pgxpool.Pool { return p.api }, triggers: http.StatusCreated, reads: http.StatusTooManyRequests,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPathsHarness(t, 24)
+			job := testutil.MustCreateJob(t, t.Context(), h.paths.api.queries, nil)
+			srv := poolServer(t, h)
+			call := func(method, path, body string) (*httptest.ResponseRecorder, time.Duration) {
+				ctx, cancel := context.WithTimeout(t.Context(), answersWithin)
+				defer cancel()
+				req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+				req.Header.Set("X-Internal-Secret", "test-secret-value")
+				req.Header.Set("X-Project-Id", job.ProjectID)
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				started := time.Now()
+				srv.ServeHTTP(w, req)
+				return w, time.Since(started)
+			}
+			trigger := func() (*httptest.ResponseRecorder, time.Duration) {
+				return call(http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1}}`)
+			}
+			read := func() (*httptest.ResponseRecorder, time.Duration) {
+				return call(http.MethodGet, "/v1/jobs/"+job.ID, "")
+			}
+
+			w, _ := trigger()
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			w, _ = read()
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+			holdAll(t, tc.full(h.pools))
+
+			for path, request := range map[string]struct {
+				send func() (*httptest.ResponseRecorder, time.Duration)
+				want int
+			}{"trigger": {trigger, tc.triggers}, "read": {read, tc.reads}} {
+				for range 5 {
+					w, took := request.send()
+					require.Equal(t, request.want, w.Code, "%s: %s", path, w.Body.String())
+					if request.want == http.StatusTooManyRequests {
+						assert.Less(t, took, 100*time.Millisecond, path)
+						assert.NotEmpty(t, w.Header().Get("Retry-After"), path)
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestLeaderLocksUseTheirOwnSessions(t *testing.T) {
@@ -237,10 +359,11 @@ func TestPathScopesUnderTheApplicationRole(t *testing.T) {
 		mode     string
 		maxConns int32
 		// unscoped is how many projects each path sees naming no scope.
-		api, dispatch, background, analytics, service int
+		api, dispatch, timer, background, analytics, service int
 	}{
-		{name: "a pool per path", mode: "all", maxConns: 20, dispatch: 2, background: 2},
-		{name: "a worker process", mode: "worker", maxConns: 20, api: 2, dispatch: 2, background: 2, analytics: 2, service: 2},
+		{name: "a pool per path", mode: "all", maxConns: 20, dispatch: 2, timer: 2, background: 2},
+		{name: "an engine process", mode: config.ModeEngine, maxConns: 20, api: 2, dispatch: 2, timer: 2, background: 2, analytics: 2, service: 2},
+		{name: "a gateway process", mode: config.ModeGateway, maxConns: 20, api: 2, dispatch: 2, timer: 2, background: 2, analytics: 2, service: 2},
 		{name: "one pool for every path", mode: "all", maxConns: 8},
 	} {
 		pools, err := connectDatabasePools(ctx,
@@ -258,6 +381,7 @@ func TestPathScopesUnderTheApplicationRole(t *testing.T) {
 		}{
 			"api":        {db: pools.apiDB, unscoped: tc.api},
 			"dispatch":   {db: pools.dispatchDB, unscoped: tc.dispatch},
+			"timer":      {db: pools.timerDB, unscoped: tc.timer},
 			"background": {db: pools.backgroundDB, unscoped: tc.background},
 			"analytics":  {db: pools.analyticsDB, unscoped: tc.analytics},
 			"service":    {db: pools.serviceDB, unscoped: tc.service},
@@ -270,6 +394,7 @@ func TestPathScopesUnderTheApplicationRole(t *testing.T) {
 				}
 				assert.Equal(t, want.unscoped, count(ctx), "no scope")
 				assert.Equal(t, 1, count(store.ProjectScopedContext(ctx, projectA)), "one project")
+				assert.Equal(t, 1, count(store.ProjectScopedContext(store.TriggerContext(ctx), projectA)), "a trigger of one project")
 				assert.Equal(t, 2, count(store.PlatformContext(ctx, store.PlatformScheduler)), "platform work")
 				assert.Equal(t, 2, count(store.PlatformContext(ctx, store.PlatformCredential)), "credential lookup")
 				assert.Equal(t, want.unscoped, count(ctx), "nothing stays on a connection")

@@ -257,7 +257,7 @@ func TestLateResults(t *testing.T) {
 			}}
 			exec := newDeadlineExecutor(t, store, nil)
 
-			status, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, workertask.StatusSuccess, "", json.RawMessage(`{"ok":true}`))
+			status, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), workertask.Result{Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)})
 
 			require.NoError(t, err)
 			assert.Equal(t, domain.WorkerTaskStatusCompleted, status, "the worker task closes")

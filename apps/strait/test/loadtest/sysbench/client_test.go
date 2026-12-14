@@ -24,7 +24,7 @@ func TestClientDo(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		status, err := newClient(srv.URL, 4).do(t.Context(), http.MethodGet, "/x", "", nil, nil)
+		status, err := newClient([]string{srv.URL}, 4).do(t.Context(), http.MethodGet, "/x", "", nil, nil)
 
 		assert.Equal(t, http.StatusTooManyRequests, status)
 		var refused *statusError
@@ -45,7 +45,7 @@ func TestClientDo(t *testing.T) {
 			_, _ = w.Write([]byte(`{}`))
 		}))
 		t.Cleanup(srv.Close)
-		c := newClient(srv.URL, 4)
+		c := newClient([]string{srv.URL}, 4)
 
 		for range 3 {
 			_, err := c.do(context.Background(), http.MethodGet, "/x", "", nil, nil)
@@ -70,7 +70,7 @@ func TestClientDo(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		_, err := newClient(srv.URL, 4).do(t.Context(), http.MethodGet, "/x", "proj-1", nil, nil)
+		_, err := newClient([]string{srv.URL}, 4).do(t.Context(), http.MethodGet, "/x", "proj-1", nil, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, internalSecret, secret)
@@ -149,7 +149,7 @@ func TestClientCreateJob(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 
-		id, err := newClient(srv.URL, 4).createJob(t.Context(), jobSpec{Project: "p", Name: "j", EndpointURL: "http://x"})
+		id, err := newClient([]string{srv.URL}, 4).createJob(t.Context(), jobSpec{Project: "p", Name: "j", EndpointURL: "http://x"})
 
 		require.NoError(t, err)
 		assert.Equal(t, "job_1", id)

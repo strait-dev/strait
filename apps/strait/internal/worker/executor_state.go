@@ -26,7 +26,7 @@ type Executor struct {
 	gates       GateParker
 	wake        <-chan struct{}
 	store       ExecutorStore
-	calls       callRecorder
+	calls       *callRecorder
 	completions *completionCoalescer // nil without a database pool
 	httpClient  *http.Client
 	// endpointGuard is the deployment's outbound guard, for the URLs the executor
@@ -86,6 +86,8 @@ type Executor struct {
 	stop                         chan struct{}
 	done                         chan struct{}
 	stopOnce                     sync.Once
+	drained                      chan struct{} // closed when a drain ended
+	drainedOnce                  sync.Once
 	pollWG                       sync.WaitGroup
 	bgWG                         conc.WaitGroup
 	callbackWG                   afterRunWork // the workflow callbacks queued and in flight
@@ -100,11 +102,9 @@ type Executor struct {
 	saturationLastWarn           map[eventChannelKind]time.Time
 	// queueSnapshotter returns the set of queue names with active workers on
 	// this replica. When non-nil, poll performs a second dequeue pass for
-	// worker-mode runs filtered to those queues. Injected from the gRPC
-	// ConnectionRegistry via QueueSnapshotter interface (no circular import).
+	// worker-mode runs filtered to those queues. Injected through
+	// the QueueSnapshotter interface (no circular import).
 	queueSnapshotter QueueSnapshotter
-	// workerQueuesOnly drops the HTTP and partition passes of a claim.
-	workerQueuesOnly bool
 	// queueMetrics caches the process-wide queue metrics handle so the
 	// hot-path lifecycle emit/drop paths avoid a sync.Once + error-check
 	// lookup per event. Resolved once in NewExecutor; may be nil if the

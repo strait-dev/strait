@@ -32,8 +32,8 @@ func moreAreas() []area {
 		webhooksArea(),
 		logDrainsArea(),
 		apiReadsArea(),
-		sseArea("11-sse-1000", "Live updates: 1,000 SSE streams", 1000),
-		sseArea("11-sse-10000", "Live updates: 10,000 SSE streams", 10000),
+		sseArea("11-sse-1000", "Live updates: 1,000 SSE streams", 1000, 2000, 4000, 8000),
+		sseArea("11-sse-10000", "Live updates: 10,000 SSE streams", 10000, 15000, 20000, 25000),
 	}
 }
 
@@ -74,12 +74,12 @@ func (c *cell) runsTable(ctx context.Context) (string, error) {
 // parks its runs.
 const parkers = 16
 
-// eventWaitsArea is area 7: N workflow runs wait on one event, one send
-// resumes all of them. A step is one batch of N waiting runs.
+// eventWaitsArea is area 7: N workflow runs wait on one event, which is sent
+// until all of them are resumed, once for each 1,000. A step is one batch of N waiting runs.
 func eventWaitsArea() area {
 	return area{
 		Name: "07-event-waits", Title: "Event send that resumes N waiting runs", Unit: "waiting runs resumed by one event",
-		Kind: kindBurst, Steps: []float64{100, 300, 1000, 2000}, KeepBodies: true, Budget: 30 * time.Second,
+		Kind: kindBurst, Steps: []float64{100, 300, 1000, 1500, 2000, 3000, 5000, 8000, 12000, 16000, 24000}, KeepBodies: true, Budget: 30 * time.Second,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -170,14 +170,18 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 		return s, err
 	}
 	sent := time.Now()
-	var answer struct {
-		Resolved int `json:"resolved"`
-	}
-	status, sendErr := e.client.do(ctx, http.MethodPost, "/v1/events/prefix/"+key+"/send", project, map[string]any{"payload": map[string]any{"go": true}}, &answer)
+	resolved, sends, sendErr := sendUntilResolved(parked, func() (int, error) {
+		var answer struct {
+			Resolved int `json:"resolved"`
+		}
+		_, err := e.client.do(ctx, http.MethodPost, "/v1/events/prefix/"+key+"/send", project, map[string]any{"payload": map[string]any{"go": true}}, &answer)
+		return answer.Resolved, err
+	})
 	s.val("send_ms", millis(time.Since(sent)))
-	s.val("resolved", float64(answer.Resolved))
+	s.val("sends", float64(sends))
+	s.val("resolved", float64(resolved))
 	if sendErr != nil {
-		s.notef("send answered %d: %v", status, sendErr)
+		s.notef("send %d: %v", sends, sendErr)
 	}
 	s.Units = s.Accepted
 	wait := stepDrain + time.Duration(s.Units/200)*time.Second
@@ -204,12 +208,31 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 	return s, nil
 }
 
+// sendUntilResolved sends an event until want waits are resolved. One request
+// resolves at most 1,000 waits and its answer does not say that more are left, so
+// a larger batch takes several. A send that resolves none ends it: what is left
+// shows as unfinished runs.
+func sendUntilResolved(want int, send func() (int, error)) (resolved, sends int, err error) {
+	for resolved < want {
+		n, err := send()
+		sends++
+		if err != nil {
+			return resolved, sends, err
+		}
+		if n == 0 {
+			break
+		}
+		resolved += n
+	}
+	return resolved, sends, nil
+}
+
 // jobChainArea is area 8: a job whose completion triggers a second job. Load is
 // first jobs a second; each trigger makes two runs.
 func jobChainArea() area {
 	return area{
 		Name: "08-job-chaining", Title: "Job chaining: a completed job triggers the next", Unit: "chains/s", Kind: kindRate,
-		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400}, Tuned: true, Warmup: true,
+		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400, 600, 800}, Tuned: true, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -313,7 +336,7 @@ type sink struct {
 }
 
 func startSink() (*sink, error) {
-	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(serverMachine.Self, "0"))
 	if err != nil {
 		return nil, fmt.Errorf("listen for the webhook sink: %w", err)
 	}
@@ -362,7 +385,7 @@ func (s *sink) count(ids []string) int {
 func webhooksArea() area {
 	return area{
 		Name: "09-webhooks", Title: "Webhook deliveries: run completed to first attempt", Unit: "triggers/s", Kind: kindRate,
-		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400}, Warmup: true,
+		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200}, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -469,7 +492,7 @@ var readRoutes = []struct{ name, path string }{
 func apiReadsArea() area {
 	return area{
 		Name: "10-api-reads", Title: "API reads under load: run list, run detail, dashboard", Unit: "reads/s", Kind: kindRate,
-		Steps: []float64{100, 200, 400, 800, 1600}, Warmup: true,
+		Steps: []float64{100, 200, 400, 800, 1600, 3200}, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -509,7 +532,7 @@ func (c *cell) readLoad(project string, runs []string) stepFunc {
 			if path == "" {
 				path = "/v1/runs/" + runs[(i*37)%len(runs)]
 			}
-			urls = append(urls, e.server.URL+path)
+			urls = append(urls, e.server.apiURL(i)+path)
 		}
 	}
 	return func(ctx context.Context, load float64, hold time.Duration) (stepOut, error) {
@@ -569,12 +592,12 @@ func routeName(url string) string {
 	}
 }
 
-// sseArea is area 11: n server-sent streams, one per run, open together. The
+// sseArea is area 11: server-sent streams open together, as many as the step. The
 // runs wait on a slow endpoint so every stream is open before its run ends,
 // and a stream's figure is how long after its run ended the event arrived.
-func sseArea(name, title string, streams int) area {
+func sseArea(name, title string, streams ...float64) area {
 	return area{
-		Name: name, Title: title, Unit: "streams open together", Kind: kindBurst, Steps: []float64{float64(streams)},
+		Name: name, Title: title, Unit: "streams open together", Kind: kindBurst, Steps: streams,
 		Budget: 60 * time.Second,
 		Env: map[string]string{
 			"SSE_MAX_CONNS":             "30000",
@@ -667,7 +690,7 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 	p := pool.New().WithMaxGoroutines(n)
 	for i := range n {
 		p.Go(func() {
-			url := e.server.URL + "/v1/runs/" + runs[i%len(runs)] + "/stream"
+			url := e.server.apiURL(i) + "/v1/runs/" + runs[i%len(runs)] + "/stream"
 			for range openAttempts {
 				results[i] = readStream(streamCtx, httpClient, url, project, sem)
 				if results[i].status != http.StatusTooManyRequests || streamCtx.Err() != nil {

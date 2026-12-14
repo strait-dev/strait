@@ -2,7 +2,7 @@
 
 Forwards records to endpoints a customer configures. The run log drain sends the events of finished
 runs to each of a project's log drains; the audit SIEM drain forwards Record entries the event relay
-hands it. `cmd/strait` runs both in `worker` and `all` mode.
+hands it. `cmd/strait` runs both in `engine` and `all` mode.
 
 ## Interface
 

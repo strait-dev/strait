@@ -72,7 +72,7 @@ func waitUntil(ctx context.Context, t time.Time) error {
 }
 
 // TestTimersFireOnceWithTwoEngineProcesses schedules many delayed runs on a
-// stack with two worker processes. Every worker runs the delayed poller (it
+// stack with two engine processes. Every worker runs the delayed poller (it
 // has no leader), so the two promote the same due rows at the same time.
 // The endpoint does not dedupe, so a timer that fired twice would show as a
 // second call and a second effect.
@@ -112,7 +112,7 @@ func TestTimersFireOnceWithTwoEngineProcesses(t *testing.T) {
 	})
 }
 
-// TestTimerDueDuringFailover kills the worker processes while their timers
+// TestTimerDueDuringFailover kills the engine processes while their timers
 // come due. The engine has no timer leader: every worker runs the delayed
 // poller, so "the holder" is every live worker. The test kills both workers
 // at the first due time and keeps them down for downtime, then runs a random
@@ -130,7 +130,7 @@ func TestTimerDueDuringFailover(t *testing.T) {
 	s := Start(t, Config{Endpoint: EndpointConfig{Dedupe: true}})
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "timers-failover"})
 	require.NoError(t, err)
-	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	workers := []*Process{s.Process("engine-1"), s.Process("engine-2")}
 
 	// Scheduling 1,000 timers takes about a minute on a stack that has just started, so the
 	// lead covers it with room to spare, as the lead of the two-process test does.

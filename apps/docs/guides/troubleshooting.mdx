@@ -62,8 +62,8 @@ Resolve the underlying SQL error, then restart. Do not edit historical migration
 Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis. If the internal `/health/ready` view shows `redis` as `down`, the instance reports `degraded` and keeps serving; see [When Redis stops answering](/guides/deployment#when-redis-stops-answering).
 
 - Verify `REDIS_URL` and that Redis is reachable.
-- Verify at least one `worker` or `all` mode process is running: it runs the event relay that publishes updates. See [Real-time updates](/concepts/real-time).
-- If `DB_PGBOUNCER_MODE=true`, verify `DATABASE_DIRECT_URL` connects to PostgreSQL directly.
+- Verify at least one `engine` or `all` mode process is running: it runs the event relay that publishes updates. See [Real-time updates](/concepts/real-time).
+- Verify that `engine` and `gateway` processes connect to PostgreSQL directly, and that `DATABASE_DIRECT_URL` does on an `api` process behind a pooler. See [Database Connections](/guides/deployment#database-connections).
 
 ## Runs are stuck or not progressing
 
@@ -88,7 +88,7 @@ Permanently failed deliveries stay available for review and replay, so nothing i
 Worker-mode jobs run over a long-lived gRPC stream. Frequent disconnects usually trace to:
 
 - **An idle proxy or load balancer** closing the connection. Ensure any proxy in front of the gRPC port allows long-lived streams and generous idle timeouts.
-- **Network instability** between the worker and the API. The worker reconnects automatically, but in-flight runs on a dropped connection are reaped and retried.
+- **Network instability** between the worker and the gateway. The worker reconnects automatically, but in-flight runs on a dropped connection are reaped and retried.
 
 See [Execution Modes](/concepts/execution-modes) for how HTTP and worker dispatch differ.
 

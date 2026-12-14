@@ -446,7 +446,7 @@ func TestRequestCodeCannotReachSystemAccess(t *testing.T) {
 var platformAccess = map[string]int{
 	// Background services, each started under its reason, and the checks the
 	// process runs on itself.
-	"cmd/strait/main.go runServe":                       3,
+	"cmd/strait/main.go runServe":                       1,
 	"cmd/strait/pools.go goPlatform":                    1,
 	"cmd/strait/pools.go CountAuditEventsDeadletter":    1,
 	"cmd/strait/services.go registerWorkerHealthChecks": 1,
@@ -458,8 +458,11 @@ var platformAccess = map[string]int{
 	"cmd/strait/services.go startQueueHealthSampler":    1,
 	"cmd/strait/services.go startWebhookWorker":         2,
 	"cmd/strait/services.go startExecutor":              3,
-	"cmd/strait/services.go startWorker":                1,
+	"cmd/strait/services.go startScheduler":             1,
+	"cmd/strait/ticker.go startQueueTicker":             1,
+	"cmd/strait/services.go startJobDependentsListener": 1,
 	"cmd/strait/usage.go startBudgetRelease":            1,
+	"cmd/strait/usage.go startGatewayLimits":            1,
 	"cmd/strait/usage.go startUsageLeases":              1,
 	"cmd/strait/usage.go startUsageReconcile":           1,
 
@@ -472,13 +475,18 @@ var platformAccess = map[string]int{
 
 	// Credentials are looked up before the caller's project is known.
 	"internal/api/auth_prefetch.go lookup":           1,
-	"internal/api/grpc/auth.go queryAPIKeyResolver":  1,
+	"internal/workers/auth.go queryAPIKeyResolver":   1,
 	"internal/api/middleware.go apiKeyAuth":          1,
 	"internal/api/middleware.go lookupAPIKeyForAuth": 1,
 	"internal/api/sdk.go admitRunToken":              1,
 
 	// The audit drainer writes the entries of every project.
 	"internal/api/audit_emit.go auditWriterContext": 1,
+
+	// An engine routes the worker runs of every project, by statements that check each run's own.
+	"cmd/strait/engine_workers.go startEngineSender":               1,
+	"cmd/strait/gateway_workers.go startTaskDelivery":              1,
+	"internal/workers/selector.go SnapshotWorkerQueueAvailability": 1,
 
 	// One transaction each.
 	"internal/events/export.go copyTimelinePage":                                               1,

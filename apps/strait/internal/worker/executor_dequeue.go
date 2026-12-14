@@ -16,29 +16,18 @@ type workerQueueDequeuer interface {
 	DequeueNForWorkerQueues(ctx context.Context, n int, queues []domain.WorkerQueueRef) ([]domain.JobRun, error)
 }
 
-// QueueSnapshotter returns the environment-qualified queues that have active
-// workers connected to this replica. Implemented by grpc.ConnectionRegistry via
-// an adapter to avoid a circular import.
+// QueueSnapshotter returns the environment-qualified queues whose workers this
+// executor can send runs to: those connected to this process or to any gateway
+// (workers.LocalFirst), or those of every gateway (workers.LiveWorkers).
 type QueueSnapshotter interface {
-	SnapshotWorkerQueues() []domain.WorkerQueueRef
-}
-
-type workerQueueAvailabilitySnapshotter interface {
 	SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability
 }
 
 // dequeueRuns fetches up to capacity runs from the queue in two passes: the
 // HTTP-eligible runs first, then the worker-eligible ones. In fair-share mode
 // the HTTP pass round-robins across the partitions and both passes claim only
-// their projects' runs. An executor limited to worker queues makes only the
-// second pass.
+// their projects' runs.
 func (e *Executor) dequeueRuns(ctx context.Context, capacity int) ([]domain.JobRun, int, error) {
-	if e.workerQueuesOnly {
-		claimed := newClaimedRunBatch(capacity)
-		requested := max(e.appendWorkerRuns(ctx, &claimed), 0)
-		return claimed.runs, requested, nil
-	}
-
 	// Pass 1: HTTP-eligible runs (any replica can dispatch these).
 	claimed := newClaimedRunBatch(capacity)
 	runs, err := e.dequeueHTTPRuns(ctx, claimed.remaining())
@@ -81,16 +70,9 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 	if e.queueSnapshotter == nil {
 		return -1
 	}
-	workerLimit := claimed.remaining()
-	var workerQueues []domain.WorkerQueueRef
-	if snapshotter, ok := e.queueSnapshotter.(workerQueueAvailabilitySnapshotter); ok {
-		availability := snapshotter.SnapshotWorkerQueueAvailability()
-		workerQueues = availability.Queues
-		workerLimit = min(workerLimit, availability.SlotsAvailable)
-	} else {
-		workerQueues = e.queueSnapshotter.SnapshotWorkerQueues()
-	}
-	workerQueues = e.partitionWorkerQueues(workerQueues)
+	availability := e.queueSnapshotter.SnapshotWorkerQueueAvailability()
+	workerLimit := min(claimed.remaining(), availability.SlotsAvailable)
+	workerQueues := e.partitionWorkerQueues(availability.Queues)
 	if len(workerQueues) == 0 {
 		return 0
 	}

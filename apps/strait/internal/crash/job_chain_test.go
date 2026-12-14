@@ -40,8 +40,8 @@ func readChain(ctx context.Context, t *testing.T, s *Stack, sourceRunID string) 
 func TestJobChainAcrossCrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
-	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "worker-1", Mode: ModeWorker}}})
-	worker := s.Process("worker-1")
+	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}}})
+	worker := s.Process("engine-1")
 
 	t.Run("RUNS-236 a chain survives a crash between the commit that ends the run and its start", func(t *testing.T) {
 		// A chain starts only in a project that exists and is not suspended, so the stack's project

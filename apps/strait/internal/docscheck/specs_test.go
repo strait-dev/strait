@@ -39,6 +39,8 @@ func goDeclarations(t *testing.T) map[string]bool {
 	t.Helper()
 	names := map[string]bool{}
 	decl := regexp.MustCompile(`(?m)^\s*(?:func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)|type\s+([A-Za-z_][A-Za-z0-9_]*)|(?:const|var)\s+([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|:=|\([^)]*\)\s*[A-Za-z*\[\]( ,.]*$|\s+[A-Za-z*\[\]][^\n]*$))`)
+	// Without this, a block that holds no other closing parenthesis reads as one call.
+	blockHead := regexp.MustCompile(`(?m)^(?:const|var|type) \($`)
 	for _, root := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(strait, root), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
@@ -48,7 +50,7 @@ func goDeclarations(t *testing.T) map[string]bool {
 			if err != nil {
 				return err
 			}
-			for _, m := range decl.FindAllStringSubmatch(string(body), -1) {
+			for _, m := range decl.FindAllStringSubmatch(blockHead.ReplaceAllString(string(body), ""), -1) {
 				for _, name := range m[1:] {
 					if name != "" {
 						names[name] = true

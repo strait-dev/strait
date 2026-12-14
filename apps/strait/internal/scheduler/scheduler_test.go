@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
@@ -365,6 +366,35 @@ func TestScheduler_New(t *testing.T) {
 	require.NotNil(t, s)
 }
 
+// What is due at a time runs on the timer path, and nothing else moves there.
+func TestWithTimerPathMovesOnlyTheTimeBoundLoops(t *testing.T) {
+	t.Parallel()
+
+	newStore := func() *mockSchedulerStore {
+		return &mockSchedulerStore{
+			cron: &mockCronStore{}, poller: &mockPollerStore{}, reaper: &mockReaperStore{}, index: &mockIndexMaintenanceStore{},
+		}
+	}
+	background, timer := newStore(), newStore()
+	backgroundQueue, timerQueue := &mockQueue{}, &mockQueue{}
+
+	s := New(context.Background(), testSchedulerConfig(), background, backgroundQueue, nil, nil,
+		WithTimerPath(TimerPath{Store: timer, Queue: timerQueue}))
+
+	t.Run("DB-108 the schedule leader and the release of scheduled runs use the timer path", func(t *testing.T) {
+		t.Parallel()
+		assert.Same(t, timer, s.cron.store)
+		assert.Same(t, timerQueue, s.cron.queue)
+		assert.Same(t, timer, s.poller.store)
+	})
+	t.Run("DB-108 the other loops keep the background path", func(t *testing.T) {
+		t.Parallel()
+		assert.Same(t, background, s.reaper.store)
+		assert.Same(t, background, s.debouncePoller.store)
+		assert.Same(t, backgroundQueue, s.debouncePoller.queue)
+	})
+}
+
 func TestScheduler_Components_RegistersRequiredLoops(t *testing.T) {
 	t.Parallel()
 
@@ -628,19 +658,15 @@ func (*mockSchedulerStore) ListAPIKeysDueRotation(context.Context) ([]domain.API
 	return nil, nil
 }
 
-func (*mockSchedulerStore) CreateAPIKey(context.Context, *domain.APIKey) error {
+func (*mockSchedulerStore) StartAPIKeyRotation(context.Context, store.ProjectScope, string, *domain.APIKey) error {
 	return nil
 }
 
-func (*mockSchedulerStore) CreateRotatedAPIKey(context.Context, string, *domain.APIKey, time.Time) error {
+func (*mockSchedulerStore) FinishAPIKeyRotation(context.Context, store.ProjectScope, string, string, time.Time, domain.AuditEvent) error {
 	return nil
 }
 
-func (*mockSchedulerStore) MarkAPIKeyRotated(context.Context, string, string, time.Time) error {
-	return nil
-}
-
-func (*mockSchedulerStore) RevokeAPIKey(context.Context, store.ProjectScope, string) error {
+func (*mockSchedulerStore) AbandonAPIKeyRotation(context.Context, store.ProjectScope, string, string) error {
 	return nil
 }
 

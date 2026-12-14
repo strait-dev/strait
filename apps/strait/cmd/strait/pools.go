@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	concpool "github.com/sourcegraph/conc/pool"
 
+	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -19,8 +20,12 @@ import (
 // the mode does not run shares the background pool, and a connection budget too
 // small to split is one pool for every path.
 type databasePools struct {
-	api        *pgxpool.Pool
-	dispatch   *pgxpool.Pool
+	api *pgxpool.Pool
+	// trigger is the api pool when triggers have no pool apart.
+	trigger  *pgxpool.Pool
+	dispatch *pgxpool.Pool
+	// timer is the background pool in a process that runs no timers.
+	timer      *pgxpool.Pool
 	background *pgxpool.Pool
 	analytics  *pgxpool.Pool
 	// locks is nil when leader locks are taken on the background pool.
@@ -28,13 +33,15 @@ type databasePools struct {
 	opened []openedPool
 
 	// Statements reach the pools through these, which run each one under the
-	// scope its context names (see store.ScopedPool).
+	// scope its context names (see store.ScopedPool). apiDB and serviceDB send the
+	// work of a trigger request to the trigger pool.
 	apiDB        *store.ScopedPool
 	dispatchDB   *store.ScopedPool
+	timerDB      *store.ScopedPool
 	backgroundDB *store.ScopedPool
 	analyticsDB  *store.ScopedPool
 	// serviceDB is for what every path calls into, such as usage and
-	// backpressure: it runs on the API pool whatever the scope.
+	// backpressure: it runs on the request's pool whatever the scope.
 	serviceDB *store.ScopedPool
 }
 
@@ -68,7 +75,9 @@ func connectDatabasePools(
 		pools.opened = append(pools.opened, openedPool{class: spec.Class, pool: pool})
 	}
 	pools.api = byClass[plan.API]
+	pools.trigger = byClass[plan.Trigger]
 	pools.dispatch = byClass[plan.Dispatch]
+	pools.timer = byClass[plan.Timer]
 	pools.background = byClass[plan.Background]
 	pools.analytics = byClass[plan.Analytics]
 	pools.locks = byClass[plan.Locks]
@@ -93,9 +102,30 @@ func (p *databasePools) Close() {
 func (p *databasePools) scope(plan store.PoolPlan) {
 	p.apiDB = store.NewScopedPool(p.api, p.background, plan.Background.SpansProjects())
 	p.dispatchDB = store.NewScopedPool(p.dispatch, p.dispatch, plan.Dispatch.SpansProjects())
+	p.timerDB = store.NewScopedPool(p.timer, p.timer, plan.Timer.SpansProjects())
 	p.backgroundDB = store.NewScopedPool(p.background, p.background, plan.Background.SpansProjects())
 	p.analyticsDB = store.NewScopedPool(p.analytics, p.analytics, plan.Analytics.SpansProjects())
 	p.serviceDB = store.NewScopedPool(p.api, p.api, plan.API.SpansProjects())
+	if plan.Trigger == store.PoolTrigger {
+		p.apiDB.WithTriggerPool(p.trigger)
+		p.serviceDB.WithTriggerPool(p.trigger)
+	}
+}
+
+// requestPoolStats returns the statistics the API admits requests by, one for each pool
+// that serves them. Triggers and analytics have none apart when they use the api pool.
+func (p *databasePools) requestPoolStats() (apiStats, triggerStats, analyticsStats api.PoolStatter) {
+	if p == nil {
+		return nil, nil, nil
+	}
+	apiStats = poolStatterFromPgxPool(p.api)
+	if p.trigger != p.api {
+		triggerStats = poolStatterFromPgxPool(p.trigger)
+	}
+	if p.analytics != p.api {
+		analyticsStats = poolStatterFromPgxPool(p.analytics)
+	}
+	return apiStats, triggerStats, analyticsStats
 }
 
 // goPlatform runs a background service on g with a context that spans projects
@@ -144,8 +174,8 @@ type workflowRuntime struct {
 	callback *workflow.StepCallback
 }
 
-// dispatchRuntime is what the executor claims, heartbeats and completes with.
-type dispatchRuntime struct {
+// pathRuntime is one path with the workflow engine and step callback that run on it.
+type pathRuntime struct {
 	dataPath
 
 	engine       *workflow.WorkflowEngine
@@ -164,6 +194,7 @@ type dataPath struct {
 type dataPaths struct {
 	api        dataPath
 	dispatch   dataPath
+	timer      dataPath
 	background dataPath
 }
 
@@ -190,7 +221,7 @@ func newDataPaths(
 	}
 	// Only the dispatch queue claims, so the others tell it about new routes.
 	queueConfig.OnNewRoute = dispatch.queue.ForgetWorkerRoutes
-	api, err := newPath(pools.api, pools.apiDB, queueConfig)
+	requests, err := newPath(pools.api, pools.apiDB, queueConfig)
 	if err != nil {
 		return dataPaths{}, err
 	}
@@ -199,7 +230,12 @@ func newDataPaths(
 		return dataPaths{}, err
 	}
 	background.queries.SetLockSessionPool(pools.locks)
-	return dataPaths{api: api, dispatch: dispatch, background: background}, nil
+	timer, err := newPath(pools.timer, pools.timerDB, queueConfig)
+	if err != nil {
+		return dataPaths{}, err
+	}
+	timer.queries.SetLockSessionPool(pools.locks)
+	return dataPaths{api: requests, dispatch: dispatch, timer: timer, background: background}, nil
 }
 
 // newWorkerPressure watches pool against DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD, the wait past

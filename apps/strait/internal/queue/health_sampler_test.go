@@ -127,6 +127,14 @@ func TestHealthSamplerScalarSamplesHandleSuccessAndFailure(t *testing.T) {
 				return nil
 			},
 		},
+		{
+			name:   "tick lag",
+			sample: (*HealthSampler).sampleTickLag,
+			assign: func(dest ...any) error {
+				*dest[0].(*float64) = 12.5
+				return nil
+			},
+		},
 	}
 
 	for _, tt := range tests {

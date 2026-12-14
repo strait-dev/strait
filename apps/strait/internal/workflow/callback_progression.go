@@ -385,7 +385,9 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 	stepRun.Status = domain.StepCompleted
 	s.recordStepDuration(ctx, wc, *stepRun, now)
 
-	s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, approver, "workflow.step.approved", "approved", "")
+	if err := s.recordApproval(ctx, wc.run, stepRun, approval, approver, "workflow.step.approved", "approved", ""); err != nil {
+		return err
+	}
 
 	s.notifyApprovalDecided(ctx, wc.run, map[string]any{
 		keyApprovalID:    approval.ID,
@@ -463,7 +465,9 @@ func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, rea
 		if updErr := s.store.UpdateWorkflowStepApproval(ctx, approval.ID, domain.ApprovalStatusRejected, rejectedBy, &now, reason); updErr != nil {
 			return fmt.Errorf("reject approval on skip: %w", stepMovedError(stepRef, updErr))
 		}
-		s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, actor, "workflow.step.rejected", "rejected", reason)
+		if err := s.recordApproval(ctx, wc.run, stepRun, approval, actor, "workflow.step.rejected", "rejected", reason); err != nil {
+			return err
+		}
 		s.notifyApprovalDecided(ctx, wc.run, map[string]any{
 			keyApprovalID:    approval.ID,
 			keyDecision:      "rejected",

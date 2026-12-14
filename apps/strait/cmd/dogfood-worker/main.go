@@ -24,7 +24,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 type config struct {
@@ -85,6 +86,7 @@ func run(ctx context.Context, cfg config) error {
 	conn, err := grpc.NewClient(
 		cfg.GRPCAddr,
 		grpc.WithTransportCredentials(transportCredentials(cfg.GRPCAddr)),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(protocol.MaxServerMessageBytes)),
 	)
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", cfg.GRPCAddr, err)
@@ -104,7 +106,7 @@ func run(ctx context.Context, cfg config) error {
 	if err := stream.Send(registrationMessage(cfg)); err != nil {
 		return fmt.Errorf("send registration: %w", err)
 	}
-	slog.Info("dogfood worker registered", "worker_id", cfg.WorkerID, "queue", cfg.QueueName)
+	slog.Info("dogfood worker registering", "worker_id", cfg.WorkerID, "queue", cfg.QueueName)
 
 	var wg conc.WaitGroup
 	defer wg.Wait()
@@ -131,6 +133,7 @@ func run(ctx context.Context, cfg config) error {
 		}
 	})
 
+	var tokens protocol.TokenKeeper
 	ticker := time.NewTicker(cfg.HeartbeatInterval)
 	defer ticker.Stop()
 
@@ -148,11 +151,17 @@ func run(ctx context.Context, cfg config) error {
 			if err := stream.Send(heartbeatMessage(cfg)); err != nil {
 				return fmt.Errorf("send heartbeat: %w", err)
 			}
+			if refresh := tokens.Refresh(time.Now()); refresh != nil {
+				if err := stream.Send(refresh); err != nil {
+					return fmt.Errorf("send token refresh: %w", err)
+				}
+			}
 		case msg := <-outbound:
 			if err := stream.Send(msg); err != nil {
 				return fmt.Errorf("send task result: %w", err)
 			}
 		case msg := <-inbound:
+			tokens.Receive(msg, time.Now())
 			switch payload := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
 				assignment := payload.TaskAssignment //nolint:nilaway // the type switch matched a non-nil oneof wrapper
@@ -165,6 +174,12 @@ func run(ctx context.Context, cfg config) error {
 				})
 			case *workerv1.ServerMessage_Ack:
 				slog.Info("dogfood worker ack", "id", payload.Ack.GetId()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
+			case *workerv1.ServerMessage_Connected:
+				slog.Info("dogfood worker connected",
+					"protocol_version", payload.Connected.GetProtocolVersion(), //nolint:nilaway // the type switch matched a non-nil oneof wrapper
+					"upgrade_notice", payload.Connected.GetUpgradeNotice())
+			case *workerv1.ServerMessage_Error:
+				slog.Warn("dogfood worker error", "code", payload.Error.GetCode(), "message", payload.Error.GetMessage()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 			case *workerv1.ServerMessage_CancelTask:
 				slog.Info("dogfood worker cancel", "run_id", payload.CancelTask.GetRunId(), "reason", payload.CancelTask.GetReason()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 			}
@@ -176,15 +191,16 @@ func registrationMessage(cfg config) *workerv1.WorkerMessage {
 	return &workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId:       cfg.WorkerID,
-				Name:           "dogfood-worker",
-				Queues:         []string{cfg.QueueName},
-				JobSlugs:       cfg.JobSlugs,
-				SdkVersion:     "dogfood/1.0",
-				SdkLanguage:    "go",
-				Hostname:       "local-dogfood",
-				SlotsTotal:     cfg.Slots,
-				SlotsAvailable: cfg.Slots,
+				ProtocolVersion: protocol.Current().Protocol.Newest().String(),
+				WorkerId:        cfg.WorkerID,
+				Name:            "dogfood-worker",
+				Queues:          []string{cfg.QueueName},
+				JobSlugs:        cfg.JobSlugs,
+				SdkVersion:      "dogfood/1.0",
+				SdkLanguage:     "go",
+				Hostname:        "local-dogfood",
+				SlotsTotal:      cfg.Slots,
+				SlotsAvailable:  cfg.Slots,
 				Metadata: map[string]string{
 					"mode": "dogfood",
 				},

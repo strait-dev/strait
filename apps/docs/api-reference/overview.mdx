@@ -178,10 +178,10 @@ Every error response follows the same shape:
 |`invalid_run_state`|409|The run's state does not allow the call. The body names the `state` and the `operation` (`cancel`, `pause`, `resume`, `replay`, `send_event`).|
 |`validation_failed`|422|Request body failed schema or field-level validation, see `details`; or an [idempotency key was reused with a different request](/guides/idempotency#reusing-a-key-with-a-different-request).|
 |`rate_limited`|429|Too many requests. Wait and retry.|
-|`enqueue_throttled`|429|Per-job or per-project enqueue throttle exceeded. Retry with backoff.|
+|`enqueue_throttled`|429|The project is over its enqueue rate. Every request that starts runs answers it alike: a job or workflow trigger, a retry, a replay, or an event send. Nothing was written. Wait for `Retry-After` and send it again.|
 |`limit_exceeded`|429, 409|A per-project limit refused the call. The body names the limit. `409` is a full event source (`subscriptions_per_source`). See [Usage API](/api-reference/usage).|
 |`internal_error`|500|Unexpected server-side failure. Quote `request_id` when reporting.|
-|`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff.|
+|`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff. When the message says that the request may or may not have been stored, the database did not confirm it in time: send it again with the same [idempotency key](/guides/idempotency), or check first.|
 |`gateway_timeout`|504|The request ran past `REQUEST_TIMEOUT` and was ended. The work was interrupted. Retry with backoff.|
 |`service_degraded`|503|The usage store could not answer, so a limit could not be checked. Nothing was written. Retry with backoff.|
 
@@ -203,7 +203,7 @@ Every error response follows the same shape:
 ### Bulk Operations
 
 - `POST /v1/jobs/{jobID}/trigger/bulk`: Trigger up to the configured `MAX_BULK_TRIGGER_ITEMS` limit in a single request. Supports per-item payload, dispatch priority within the shared platform range, idempotency keys, and tags. This `priority` field is not the roadmap paid priority-queue entitlement. Returns structured results with per-item status. Rate limited to 5 requests per minute.
-- `POST /v1/runs/bulk-cancel`: Cancel up to 100 runs in a single request. Returns per-run cancel status with error details for runs that could not be canceled.
+- `POST /v1/runs/bulk-cancel`: Cancel up to 100 runs in a single request. Takes UUIDs and [public run IDs](/api-reference/runs#run-ids). Returns per-run cancel status with error details for runs that could not be canceled.
 
 ### Version Analysis
 

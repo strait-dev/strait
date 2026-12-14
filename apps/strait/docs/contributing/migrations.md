@@ -56,10 +56,9 @@ migration, so it never blocks startup.
 
 Before it applies or validates anything, the runner (and `strait migrate`) refuses:
 
-- A `DATABASE_URL` on a connection pooler port (`6432` or `6543`). Migrations hold a session
-  advisory lock, which a transaction pooler does not keep. Connect to the server's direct port,
-  or set `MIGRATION_MODE=manual` on the pooled service and run `strait migrate up` against the
-  direct port.
+- A database URL on a connection pooler port (`6432` or `6543`). Migrations hold a session
+  advisory lock, which a transaction pooler does not keep. They connect to `DATABASE_DIRECT_URL`
+  when it is set, and to `DATABASE_URL` otherwise.
 - A server older than PostgreSQL 19, the only release Strait supports.
 - A database that holds the Strait v1 version table. The startup check refuses it in `manual`
   mode too.

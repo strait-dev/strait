@@ -14,7 +14,7 @@ func TestBlobConfig(t *testing.T) {
 	t.Run("DB-080 object storage is off by default", func(t *testing.T) {
 		setRequiredEnv(t)
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 
 		assert.Zero(t, cfg.BlobConfig)
@@ -27,7 +27,7 @@ func TestBlobConfig(t *testing.T) {
 		t.Setenv("BLOB_S3_REGION", "us-east-1")
 		t.Setenv("BLOB_S3_KMS_KEY_ID", "alias/values")
 
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		require.NoError(t, err)
 
 		assert.Equal(t, BlobConfig{

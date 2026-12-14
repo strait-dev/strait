@@ -16,7 +16,7 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsResult(t *testing.T) {
+func TestIntegration_RecordWorkerAnswer_BindsAndPersistsResult(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t, ctx)
 
@@ -30,6 +30,7 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 		projectID string
 		runID     string
 		attempt   int
+		claim     int64
 	}{
 		{name: "wrong task", taskID: uuid.Must(uuid.NewV7()).String(), workerID: workerID, projectID: projectID, runID: runID, attempt: 3},
 		{name: "wrong worker", taskID: taskID, workerID: "worker-other", projectID: projectID, runID: runID, attempt: 3},
@@ -37,40 +38,25 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 		{name: "wrong run", taskID: taskID, workerID: workerID, projectID: projectID, runID: uuid.Must(uuid.NewV7()).String(), attempt: 3},
 		{name: "wrong attempt", taskID: taskID, workerID: workerID, projectID: projectID, runID: runID, attempt: 2},
 		{name: "missing attempt", taskID: taskID, workerID: workerID, projectID: projectID, runID: runID, attempt: 0},
+		{name: "SDK-078 wrong claim", taskID: taskID, workerID: workerID, projectID: projectID, runID: runID, attempt: 3, claim: seededClaim - 1},
 	}
 	for _, tc := range staleChecks {
 		t.Run(tc.name, func(t *testing.T) {
-			marked, err := q.MarkWorkerTaskResultReceivedByAssignment(
-				ctx,
-				tc.taskID,
-				tc.workerID,
-				tc.projectID,
-				tc.runID,
-				tc.attempt,
-				"success",
-				"",
-				[]byte(`{"stale":true}`),
-				11,
-			)
+			marked, err := q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+				TaskID: tc.taskID, WorkerID: tc.workerID, ProjectID: tc.projectID, RunID: tc.runID, Attempt: tc.attempt, Claim: tc.claim,
+				Status: "success", Output: []byte(`{"stale":true}`), DurationMS: 11,
+			})
 			require.NoError(t, err)
-			require.False(t, marked)
+			require.False(t, marked.Stored)
 		})
 	}
 
-	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(
-		ctx,
-		taskID,
-		workerID,
-		projectID,
-		runID,
-		3,
-		"success",
-		"",
-		[]byte(`{"ok":true}`),
-		42,
-	)
+	marked, err := q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+		TaskID: taskID, WorkerID: workerID, ProjectID: projectID, RunID: runID, Attempt: 3,
+		Status: "success", Output: []byte(`{"ok":true}`), DurationMS: 42,
+	})
 	require.NoError(t, err)
-	require.True(t, marked)
+	require.True(t, marked.Stored)
 
 	task, err := q.GetWorkerTask(ctx, taskID)
 	require.NoError(t, err)
@@ -107,9 +93,12 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedWorkerTaskForBinding(t, ctx, q, 1)
-	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, taskID, workerID, projectID, runID, 1, "success", "", []byte(`{"ok":true}`), 7)
+	marked, err := q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+		TaskID: taskID, WorkerID: workerID, ProjectID: projectID, RunID: runID, Attempt: 1,
+		Status: "success", Output: []byte(`{"ok":true}`), DurationMS: 7,
+	})
 	require.NoError(t, err)
-	require.True(t, marked)
+	require.True(t, marked.Stored)
 
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET result_received_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, taskID); err != nil {
 		require.Failf(t, "test failure",
@@ -245,6 +234,9 @@ func TestIntegration_UpdateWorkerTaskStatus_SkipsDuplicateStatusWrites(t *testin
 		Equal(finishedAt))
 }
 
+// seededClaim is the claim generation of the task seedWorkerTaskForBinding creates.
+const seededClaim = 5
+
 func seedWorkerTaskForBinding(t *testing.T, ctx context.Context, q *store.Queries, attempt int) (projectID, workerID, runID, taskID string) {
 	t.Helper()
 
@@ -281,8 +273,59 @@ func seedWorkerTaskForBinding(t *testing.T, ctx context.Context, q *store.Querie
 
 		ProjectID: projectID, Attempt: attempt, Status: domain.
 				WorkerTaskStatusAssigned,
+		Call: &domain.WorkerCall{Claim: seededClaim},
 	}),
 	)
 
 	return projectID, workerID, runID, taskID
+}
+
+func TestIntegration_WorkerTaskClaim(t *testing.T) {
+	ctx := context.Background()
+	env := mustEnv(t, ctx)
+	q := store.New(env.DB.Pool)
+
+	for name, tc := range map[string]struct{ taskClaim, sent int64 }{
+		"SDK-078 the claim of the task is accepted":                  {taskClaim: seededClaim, sent: seededClaim},
+		"SDK-078 a worker that sends no claim is accepted":           {taskClaim: seededClaim},
+		"a task an older server wrote has no claim to check against": {sent: seededClaim},
+	} {
+		t.Run(name, func(t *testing.T) {
+			projectID, workerID, runID, taskID := seedWorkerTaskForBinding(t, ctx, q, 1)
+			if tc.taskClaim == 0 {
+				_, err := env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET call = NULL WHERE id = $1`, taskID)
+				require.NoError(t, err)
+			}
+
+			receipt, err := q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+				TaskID: taskID, WorkerID: workerID, ProjectID: projectID, RunID: runID, Attempt: 1, Claim: tc.sent, Status: "success",
+			})
+
+			require.NoError(t, err)
+			require.True(t, receipt.Stored)
+		})
+	}
+
+	t.Run("SDK-076 an ack that names its assignment marks that one, and one that does not marks the newest of the run", func(t *testing.T) {
+		projectID, workerID, runID, first := seedWorkerTaskForBinding(t, ctx, q, 1)
+		second := uuid.Must(uuid.NewV7()).String()
+		require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+			ID: second, WorkerID: workerID, RunID: runID, ProjectID: projectID, Attempt: 1, Status: domain.WorkerTaskStatusAssigned,
+		}))
+		scope := scopedProject(projectID)
+		status := func(id string) domain.WorkerTaskStatus {
+			task, err := q.GetWorkerTask(ctx, id)
+			require.NoError(t, err)
+			return task.Status
+		}
+
+		require.NoError(t, q.AcknowledgeWorkerTask(ctx, scope, workerID, runID, uuid.Must(uuid.NewV7()).String()))
+		require.NoError(t, q.AcknowledgeWorkerTask(ctx, scope, "worker-other", runID, first))
+		require.Equal(t, domain.WorkerTaskStatusAssigned, status(first))
+		require.NoError(t, q.AcknowledgeWorkerTask(ctx, scope, workerID, runID, first))
+		require.Equal(t, domain.WorkerTaskStatusAccepted, status(first))
+		require.Equal(t, domain.WorkerTaskStatusAssigned, status(second))
+		require.NoError(t, q.AcknowledgeWorkerTask(ctx, scope, workerID, runID, ""))
+		require.Equal(t, domain.WorkerTaskStatusAccepted, status(second))
+	})
 }

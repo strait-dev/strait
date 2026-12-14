@@ -42,8 +42,8 @@ func EnterLeaderPass(ctx context.Context, lockID int64) (context.Context, func()
 type longPassKey struct{}
 
 // WithLongPass marks a leader pass that may run for minutes and can wait for its
-// turn. Such passes take at most half of the lock sessions, so the loops that run
-// every second find one.
+// turn. Such passes take at most half of the lock sessions that no loop holds all the
+// time, so the loops that run every second find one.
 func WithLongPass(ctx context.Context) context.Context {
 	return context.WithValue(ctx, longPassKey{}, true)
 }

@@ -76,6 +76,10 @@
                   "operations/crash-data-loss",
                   "operations/queue-backlog",
                   "operations/database-saturation",
+                  "operations/database-pool-full",
+                  "operations/database-failover",
+                  "operations/leader-gap",
+                  "operations/gateway-deploy",
                   "operations/live-updates-outage",
                   "operations/job-chain-backlog",
                   "operations/webhook-delivery-backlog",
@@ -197,7 +201,13 @@
               },
               {
                 "group": "Reference",
-                "pages": ["architecture", "glossary", "faq"]
+                "pages": [
+                  "architecture",
+                  "reference/worker-protocol",
+                  "reference/protocol-compat",
+                  "glossary",
+                  "faq"
+                ]
               },
               {
                 "group": "Development",

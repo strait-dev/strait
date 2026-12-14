@@ -17,7 +17,7 @@ import (
 )
 
 type BulkCancelRequest struct {
-	RunIDs []string `json:"run_ids" validate:"required,min=1"`
+	RunIDs []string `json:"run_ids" validate:"required,min=1" doc:"Runs to cancel, at most 100. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q."`
 }
 
 type BulkCancelResult struct {
@@ -47,19 +47,20 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 	if len(req.RunIDs) > 100 {
 		return nil, huma.Error400BadRequest("maximum 100 run IDs per bulk cancel request")
 	}
-	if err := s.checkIDList(req.RunIDs); err != nil {
+	runIDs, err := s.readRunIDList(req.RunIDs)
+	if err != nil {
 		return nil, err
 	}
 
 	// Fetch once, then partition locally so the response preserves the
 	// caller's requested run IDs and reports per-run failures.
-	runsMap, err := s.readBulkRuns(ctx, req.RunIDs)
+	runsMap, err := s.readBulkRuns(ctx, runIDs)
 	if err != nil {
 		return nil, internalError("failed to fetch runs", err)
 	}
 
 	canceled := 0
-	selection := s.selectBulkCancelableRuns(ctx, req.RunIDs, runsMap)
+	selection := s.selectBulkCancelableRuns(ctx, runIDs, runsMap)
 
 	if len(selection.cancelableIDs) > 0 {
 		now := time.Now()
@@ -82,6 +83,8 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 		wordSkipped:  selection.skipped,
 		wordFailed:   selection.failed,
 	})
+
+	selection.nameAsSent(runIDs, req.RunIDs)
 
 	return &BulkCancelRunsOutput{
 		Body: BulkCancelResponse{
@@ -175,6 +178,25 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 		selection.cancelableIDs = append(selection.cancelableIDs, runID)
 	}
 	return selection
+}
+
+// nameAsSent puts the id the caller wrote in the result of each run. A run named
+// twice takes its spellings in the order they came.
+func (s *bulkCancelSelection) nameAsSent(runIDs, sent []string) {
+	spellings := make(map[string][]string, len(runIDs))
+	for i, id := range runIDs {
+		spellings[id] = append(spellings[id], sent[i])
+	}
+	for i, result := range s.results {
+		left := spellings[result.ID]
+		if len(left) == 0 {
+			continue
+		}
+		s.results[i].ID = left[0]
+		if len(left) > 1 {
+			spellings[result.ID] = left[1:]
+		}
+	}
 }
 
 func (s *bulkCancelSelection) appendFailure(id, status, errMsg string) {

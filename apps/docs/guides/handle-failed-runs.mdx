@@ -6,6 +6,8 @@ icon: "rotate-ccw"
 
 Failed runs are normal. A dependency may be down, a payload may be invalid, or an endpoint may time out. Strait keeps run history within your plan's retention window so you can fix the cause and retry the work.
 
+Operators land here from two alerts: `StraitDLQGrowing` (the dead letters of a job past its alert threshold keep rising) and `StraitDLQOldestUnmaskedAged` (a dead letter has waited for more than a day).
+
 For the broader run inspection flow, including events, outputs, checkpoints, and live streams, read [Inspect Runs and Logs](/guides/inspect-runs).
 
 ## 1. Find the Run

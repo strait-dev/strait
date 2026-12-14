@@ -12,6 +12,7 @@ which function or statement each action stands for.
 | [queueroute](queueroute/README.md) | processes setting up a queue route, queue and consumer for the first time at once |
 | [returnbatch](returnbatch/README.md) | the ready events behind a concurrency limit: parking, release, return, redelivery and the reconciler |
 | [gatepark](gatepark/README.md) | runs behind a closed endpoint gate: refusals, the one probe, and the release when the endpoint answers |
+| [projectturns](projectturns/README.md) | claims of the route every project shares: a batch held by one project's backlog, the look ahead for the runs of the others, and the turns they take |
 | [sharedconsumer](sharedconsumer/README.md) | processes receiving under one consumer name while another moves its cursor |
 | [parkorder](parkorder/README.md) | park locks taken by transactions that free slots of several jobs, one statement at a time |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
@@ -20,7 +21,7 @@ which function or statement each action stands for.
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [child-counter](child-counter/README.md) | the counter of a parent's open child waits: concurrent ends, event waits, lock order, crashes |
 | [child-limit](child-limit/README.md) | the limit on the runs one run starts: racing spawns, rollbacks, retention |
-| [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against disconnect cleanup and the lost-worker sweep |
+| [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against reconnects whose row write is lost or late, disconnect cleanup and the lost-worker sweep |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
 | [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |
@@ -48,18 +49,30 @@ which function or statement each action stands for.
 | [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, and when the repair of a received event may |
 | [wait-lock-order](wait-lock-order/README.md) | the row locks of a run and its event wait across a send, a finished child and a timeout |
 | [step-wait-send](step-wait-send/README.md) | an event sent to a workflow step: the wait and its step, a crash and a cancel |
+| [activation](activation/README.md) | a scheduled run from its due time to its start: the leader that releases it, a lost wake, a cancel, and the start window |
 | [dependency-release](dependency-release/README.md) | which waiting run a finished job dependency may queue |
 | [redisadapter](redisadapter/README.md) | a node's Redis subscription (resubscribe, ring drops, L1 flush) and the breaker in front of Redis commands |
 | [ratelease](ratelease/README.md) | a rate limit window in Redis and the slices of it that API nodes lease and spend on their own |
+| [streamauth](streamauth/README.md) | the API key behind an open worker stream: a token refresh against a revocation, a rotation and the key's expiry, with lost messages |
+| [unsentcall](unsentcall/README.md) | a call that reached no worker: the bounded retry of the move of its run to waiting, against an outage, lost answers, the heartbeat, the reaper, a later claim, the open task it may leave behind and a shutdown |
+| [gatewayroute](gatewayroute/README.md) | an engine that sends a run to a worker of another process through one row: re-routes, reconnects, cancels, lost notifications and kills |
+| [gatewaydrain](gatewaydrain/README.md) | a gateway that stops for a deploy while an engine sends and a worker answers: what it gives back, the grace, the reconnect, and the order of the steps; and a worker that shuts down on its own |
+| [workerresult](workerresult/README.md) | the answer of a worker against a requeue of its run, a reconnect to another gateway, the sweep of late answers and kills |
+| [stoppedcalls](stoppedcalls/README.md) | the end of a wait for a worker's answer against an answer that comes at the same moment, what a worker that comes back is told about its calls, and the calls it lost in a restart |
+| [workerslots](workerslots/README.md) | the slots of a worker over reconnects, in a process that dispatches to its workers itself |
+| [gatewayslots](gatewayslots/README.md) | the slots of a worker over reconnects between gateways, with the count in its row that engines choose by |
 | [connlease](connlease/README.md) | a worker stream renewing the connection slot it holds while Redis comes and goes |
+| [streamquota](streamquota/README.md) | worker streams counted against the limit of their project and of their API key at once, across gateways and a Redis outage |
 | [project-state](project-state/README.md) | the cached project state gate on several nodes: a suspension against reads in flight and lost invalidations |
 | [revoke-barrier](revoke-barrier/README.md) | a revoked API key against its shared cache entry: the barrier write, its fallbacks, and what the handler answers |
 | [key-hint](key-hint/README.md) | the guess about an API key's project that lets its quota be read with the key: a wrong guess never applies, and a revoked key is refused whatever the hint says |
 | [lock-sessions](lock-sessions/README.md) | scheduler leader lock sessions against the background connection pool: no pool deadlock |
+| [path-pools](path-pools/README.md) | the pools of API requests, triggers and timers: a full one stops only its own path, and no paths wait for each other |
 | [route-setup](route-setup/README.md) | the first setup of a queue route against callers that hold a transaction and a small pool: no pool deadlock |
 | [admission](admission/README.md) | the last free place of a project run quota, wanted by schedule fires and API triggers: one lock order for both |
 | [cron-shards](cron-shards/README.md) | schedule fire workers that own disjoint projects: no quota overrun, no double fire, no waiting for another worker, no deadlock |
-| [leader-failover](leader-failover/README.md) | a singleton loop whose lock session dies silently: the holder stops within a bound and a standby takes over within another |
+| [leader-failover](leader-failover/README.md) | a singleton loop on three engines, through a silent lock session and a rolling replace: the holder stops within a bound, a standby takes over within another, and two leaders make one run for each fire time |
+| [tickerleader](tickerleader/README.md) | the queue ticker on the one engine that leads: a gap between two leaders hides no committed event from a claim, and two leaders never rotate the event tables twice in a period |
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
 | [job-chain](job-chain/README.md) | a run that chains to another job or workflow: the pending-chain row written with the ending move, a crash before the start, the relay, a start that stalls past its grace, and one start per source run |
 | [workflowrun](workflowrun/README.md) | a workflow run and its step runs against the tables of `internal/domain`: pause, failure policies, timeouts, compensation, retry and the stalled-run pass |
@@ -67,7 +80,9 @@ which function or statement each action stands for.
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of workflow runs and the run limit locks they hold until they commit |
 | [subscription-cap](subscription-cap/README.md) | concurrent subscribes to the event sources of a project against the `subscriptions_per_source` limit |
-| [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, shutdown and crashes |
+| [auditedchange](auditedchange/README.md) | a workflow approval and an automatic API key rotation against the audit event of each: a crash, an outage or a lost answer between the steps, and rotation passes that overlap |
+| [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, events held through an outage and a chain another writer holds, shutdown and crashes |
+| [groupcommit](groupcommit/README.md) | calls that share one statement: one batch for each item, the turn passed on after a panic, and an answer for every caller |
 | [common](common/README.md) | not a model: the run, workflow run, step run and journal step state machines and the failure-reason rule, every one taken from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
 | [steptransition](steptransition/README.md) | one workflow run: step transitions, timers, kills between transactions, retries and the dead letter |

@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -28,9 +26,9 @@ type Config struct {
 
 	DatabaseURL string `env:"DATABASE_URL" secret:"true"`
 	// DatabaseDirectURL reaches PostgreSQL without a transaction-mode pooler, for
-	// the sessions that listen for wakes: the outbox relay's, the executors', the
-	// timer leader's, and the one each process listens on for new job
-	// dependencies. Empty means DatabaseURL is direct.
+	// migrations and the sessions that listen for wakes: the outbox relay's, the
+	// executors', the timer leader's, the due run leader's, and the one each process
+	// listens on for new job dependencies. Empty means DatabaseURL is direct.
 	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
 	// DatabasePlatformURL connects as a role whose sessions have
 	// app.platform_scope on, for work that spans projects. Empty means the server
@@ -56,38 +54,43 @@ type Config struct {
 	RedisBreakerCooldown       time.Duration `env:"REDIS_BREAKER_COOLDOWN" default:"1s"`
 	Mode                       string        `env:"MODE" default:"all"`
 	Port                       int           `env:"PORT" default:"8080"`
-	WorkerConcurrency          int           `env:"WORKER_CONCURRENCY" default:"25"`
-	InternalSecret             string        `env:"INTERNAL_SECRET" secret:"true"`
-	JWTSigningKey              string        `env:"JWT_SIGNING_KEY" secret:"true"`
-	SecretEncryptionKey        string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
-	EncryptionKey              string        `env:"ENCRYPTION_KEY" secret:"true"`
-	EncryptionKeyOld           []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
-	KeyProvider                string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
-	KMSRequired                bool          `env:"KMS_REQUIRED" default:"false"`
-	KMSKeyID                   string        `env:"KMS_KEY_ID" secret:"false"`
-	OIDCEnabled                bool          `env:"OIDC_ENABLED" default:"false"`
-	OIDCIssuer                 string        `env:"OIDC_ISSUER"`
-	OIDCAudience               string        `env:"OIDC_AUDIENCE"`
-	OIDCPublicKeyPEM           string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
-	OIDCJWKSURL                string        `env:"OIDC_JWKS_URL"`
-	SessionJWKSURL             string        `env:"SESSION_JWKS_URL"`
-	SessionIssuer              string        `env:"SESSION_ISSUER"`
-	SessionAudience            string        `env:"SESSION_AUDIENCE"`
-	LogLevel                   string        `env:"LOG_LEVEL" default:"info"`
-	LogFormat                  string        `env:"LOG_FORMAT" default:"json"`
-	DeploymentEnvironment      string        `env:"STRAIT_ENV" default:"production"`
-	HeartbeatInterval          time.Duration `env:"HEARTBEAT_INTERVAL" default:"5s"`
-	ReaperInterval             time.Duration `env:"REAPER_INTERVAL" default:"30s"`
-	StaleThreshold             time.Duration `env:"STALE_THRESHOLD" default:"20s"`
-	PollerInterval             time.Duration `env:"POLLER_INTERVAL" default:"1s"`
-	RunRetentionShort          time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
-	RunRetentionLong           time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
-	OTELEndpoint               string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
-	OTELTracesSampleRate       float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
-	WorkflowRunRetentionDays   int           `env:"WORKFLOW_RUN_RETENTION_DAYS" default:"30"`
-	EventTriggerRetentionDays  int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
-	AuditRetentionDefaultDays  int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
-	AuditAsyncBufferSize       int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
+	OpsBindAddr                string        `env:"OPS_BIND_ADDR" default:"0.0.0.0"`
+	OpsPort                    int           `env:"OPS_PORT" default:"8081"`
+	// WorkerConcurrency is how many runs an executor may have going when it starts, and what it goes
+	// back to when idle. The default is AdaptiveConcurrencyMax: the limit grows one step every three
+	// seconds, so a lower start makes the first burst wait for it.
+	WorkerConcurrency         int           `env:"WORKER_CONCURRENCY" default:"100"`
+	InternalSecret            string        `env:"INTERNAL_SECRET" secret:"true"`
+	JWTSigningKey             string        `env:"JWT_SIGNING_KEY" secret:"true"`
+	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
+	EncryptionKey             string        `env:"ENCRYPTION_KEY" secret:"true"`
+	EncryptionKeyOld          []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
+	KeyProvider               string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
+	KMSRequired               bool          `env:"KMS_REQUIRED" default:"false"`
+	KMSKeyID                  string        `env:"KMS_KEY_ID" secret:"false"`
+	OIDCEnabled               bool          `env:"OIDC_ENABLED" default:"false"`
+	OIDCIssuer                string        `env:"OIDC_ISSUER"`
+	OIDCAudience              string        `env:"OIDC_AUDIENCE"`
+	OIDCPublicKeyPEM          string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
+	OIDCJWKSURL               string        `env:"OIDC_JWKS_URL"`
+	SessionJWKSURL            string        `env:"SESSION_JWKS_URL"`
+	SessionIssuer             string        `env:"SESSION_ISSUER"`
+	SessionAudience           string        `env:"SESSION_AUDIENCE"`
+	LogLevel                  string        `env:"LOG_LEVEL" default:"info"`
+	LogFormat                 string        `env:"LOG_FORMAT" default:"json"`
+	DeploymentEnvironment     string        `env:"STRAIT_ENV" default:"production"`
+	HeartbeatInterval         time.Duration `env:"HEARTBEAT_INTERVAL" default:"5s"`
+	ReaperInterval            time.Duration `env:"REAPER_INTERVAL" default:"30s"`
+	StaleThreshold            time.Duration `env:"STALE_THRESHOLD" default:"20s"`
+	PollerInterval            time.Duration `env:"POLLER_INTERVAL" default:"1s"`
+	RunRetentionShort         time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
+	RunRetentionLong          time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
+	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
+	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
+	WorkflowRunRetentionDays  int           `env:"WORKFLOW_RUN_RETENTION_DAYS" default:"30"`
+	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
+	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
+	AuditAsyncBufferSize      int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
 	// OperatorAlertWebhookURL receives alerts meant for whoever runs the server,
 	// such as a project delete. Empty sends none; the log and the Record stay.
 	OperatorAlertWebhookURL string        `env:"OPERATOR_ALERT_WEBHOOK_URL" secret:"true"`
@@ -114,7 +117,9 @@ type Config struct {
 	DBMaxConns           int32 `env:"DB_MAX_CONNS" default:"50"`
 	DBMinConns           int32 `env:"DB_MIN_CONNS" default:"10"`
 	DBAPIMaxConns        int32 `env:"DB_API_MAX_CONNS" default:"0"`
+	DBTriggerMaxConns    int32 `env:"DB_TRIGGER_MAX_CONNS" default:"0"`
 	DBDispatchMaxConns   int32 `env:"DB_DISPATCH_MAX_CONNS" default:"0"`
+	DBTimerMaxConns      int32 `env:"DB_TIMER_MAX_CONNS" default:"0"`
 	DBBackgroundMaxConns int32 `env:"DB_BACKGROUND_MAX_CONNS" default:"0"`
 	DBAnalyticsMaxConns  int32 `env:"DB_ANALYTICS_MAX_CONNS" default:"0"`
 	DBLockMaxConns       int32 `env:"DB_LOCK_MAX_CONNS" default:"0"`
@@ -144,7 +149,8 @@ type Config struct {
 	// may occupy. DBBackpressureOccupancyThreshold is the share for writes.
 	DBBackpressureReadOccupancyThreshold float64 `env:"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD" default:"0.85"`
 	// DBBackpressureMaxWait is how long a request waits for a slot before it is
-	// shed. Zero sheds a request that finds the pool full without waiting.
+	// shed. Zero sheds a request that finds the pool full without waiting. The
+	// analytics pool has a longer wait of its own, which zero turns off too.
 	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"75ms"`
 
 	// QueuePgQueTickInterval is how often the ready-event log closes a batch.
@@ -413,7 +419,9 @@ type Config struct {
 	ConfigStrict bool `env:"STRAIT_CONFIG_STRICT" default:"false"`
 
 	// gRPC server settings.
-	GRPCEnabled              bool          `env:"GRPC_ENABLED" default:"true"`
+	GRPCEnabled bool `env:"GRPC_ENABLED" default:"true"`
+	// GatewayID names a gateway in the database. Each process adds a random end to it. Empty uses the hostname.
+	GatewayID                string        `env:"GATEWAY_ID"`
 	GRPCBindAddr             string        `env:"GRPC_BIND_ADDR" default:"127.0.0.1"`
 	GRPCPort                 int           `env:"GRPC_PORT" default:"50051"`
 	GRPCAllowPlaintext       bool          `env:"GRPC_ALLOW_PLAINTEXT" default:"false"`
@@ -432,8 +440,10 @@ type Config struct {
 
 const day = 24 * time.Hour
 
-// Load reads configuration from environment variables.
-func Load() (*Config, error) {
+// LoadForMode reads configuration from environment variables, with MODE replaced by
+// modeOverride unless that is empty.
+// The checks that depend on the mode see the one the process runs in.
+func LoadForMode(modeOverride string) (*Config, error) {
 	var cfg Config
 
 	loader := aconfig.LoaderFor(&cfg, aconfig.Config{
@@ -446,6 +456,10 @@ func Load() (*Config, error) {
 
 	if err := checkLegacyEnvNames(slog.Default(), os.LookupEnv); err != nil {
 		return nil, err
+	}
+
+	if modeOverride != "" {
+		cfg.Mode = modeOverride
 	}
 
 	// Post-load: parse comma-separated lists with whitespace trimming.
@@ -490,13 +504,14 @@ func Load() (*Config, error) {
 // validateLoaded runs the post-load validation gauntlet on a populated
 // Config: required fields, enumerated values, URL parsing,
 // CORS policy, and audit subsystem invariants. It mutates cfg in a few
-// well-defined cases (the pre-refactor behavior of Load, and the blank CORS
+// well-defined cases (the pre-refactor behavior of the load, and the blank CORS
 // origins it drops). Returns a *domain.ConfigError pinpointing the offending
 // field, or nil on success.
 func validateLoaded(cfg *Config) error {
 	validators := []func(*Config) error{
 		validateRequiredConfig,
 		validatePortConfig,
+		validateModeConfig,
 		validateProfilingConfig,
 		validateProfilingSecretRequired,
 		validateAuthConfig,
@@ -528,7 +543,7 @@ func validateLoaded(cfg *Config) error {
 
 func validateRequiredConfig(cfg *Config) error {
 	if cfg.DatabaseURL == "" {
-		return &domain.ConfigError{Field: "DATABASE_URL", Message: "is required"}
+		return &domain.ConfigError{Field: databaseURLVar, Message: "is required"}
 	}
 	if cfg.InternalSecret == "" {
 		return &domain.ConfigError{Field: "INTERNAL_SECRET", Message: "is required"}
@@ -566,129 +581,6 @@ func validateMigrationConfig(cfg *Config) error {
 	default:
 		return &domain.ConfigError{Field: "MIGRATION_MODE", Message: "must be auto, manual, or validate"}
 	}
-}
-
-func validateDatabaseConfig(cfg *Config) error {
-	if err := ValidateDatabaseSSLMode(cfg.DatabaseURL, cfg.DeploymentEnvironment, cfg.DatabaseAllowInsecureLocal); err != nil {
-		return err
-	}
-	optional := []struct{ field, url string }{
-		{field: "DATABASE_DIRECT_URL", url: cfg.DatabaseDirectURL},
-		{field: "DATABASE_PLATFORM_URL", url: cfg.DatabasePlatformURL},
-		{field: "DATABASE_PURGE_URL", url: cfg.DatabasePurgeURL},
-	}
-	for _, database := range optional {
-		if database.url == "" {
-			continue
-		}
-		err := validateSSLMode(database.field, database.url, cfg.DeploymentEnvironment, cfg.DatabaseAllowInsecureLocal)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// secureSSLModes are the libpq sslmode values that never use an unencrypted
-// connection. The rest either allow one or fall back to it, as "prefer", the
-// default when sslmode is unset, does.
-var secureSSLModes = map[string]bool{
-	"require":     true,
-	"verify-ca":   true,
-	"verify-full": true,
-}
-
-// databaseSSLMode extracts the (lowercased) sslmode from a postgres URL or a
-// keyword/value DSN. It returns "" when sslmode is not specified at all, and
-// "repeated" for a DSN that gives it twice, which the driver reads differently.
-func databaseSSLMode(databaseURL string) string {
-	if u, err := url.Parse(databaseURL); err == nil && u.Scheme != "" {
-		return strings.ToLower(strings.TrimSpace(u.Query().Get("sslmode")))
-	}
-	mode, seen := "", 0
-	for field := range strings.FieldsSeq(databaseURL) {
-		if k, v, _ := strings.Cut(field, "="); k == "sslmode" {
-			mode = strings.ToLower(v)
-			seen++
-		}
-	}
-	if seen > 1 {
-		return "repeated"
-	}
-	return mode
-}
-
-// ValidateDatabaseSSLMode rejects database URLs that would permit an
-// unencrypted connection outside development. An unset sslmode is rejected as
-// well: libpq treats it as "prefer", which silently uses a plaintext
-// connection when the server does not advertise TLS. allowInsecureLocal permits
-// sslmode=disable, and nothing else, in a URL whose every host is local.
-func ValidateDatabaseSSLMode(databaseURL, environment string, allowInsecureLocal bool) error {
-	return validateSSLMode("DATABASE_URL", databaseURL, environment, allowInsecureLocal)
-}
-
-// validateSSLMode applies the TLS rule to the connection string of the variable
-// named field.
-func validateSSLMode(field, databaseURL, environment string, allowInsecureLocal bool) error {
-	sslMode := databaseSSLMode(databaseURL)
-	if IsRelaxedDeploymentEnvironment(environment) {
-		if sslMode == "disable" {
-			slog.Warn(field + " has sslmode=disable; connections are not encrypted")
-		}
-		return nil
-	}
-	switch {
-	case secureSSLModes[sslMode]:
-		return nil
-	case sslMode == "":
-		return &domain.ConfigError{Field: field, Message: "sslmode must be set to require, verify-ca, or verify-full in non-development environments (an unset sslmode defaults to 'prefer' and can use an unencrypted connection)"}
-	case sslMode == "disable" && allowInsecureLocal:
-		return validateLocalDatabaseHosts(field, databaseURL)
-	default:
-		return &domain.ConfigError{Field: field, Message: "sslmode=" + sslMode + " is not allowed in non-development environments; use require, verify-ca, or verify-full"}
-	}
-}
-
-// validateLocalDatabaseHosts refuses a URL that can reach a server that is not
-// local. It reads the hosts as the driver does: a host parameter replaces the
-// ones before the path, and each of a list is tried. Only a URL is accepted, so
-// that there is one way to read it.
-func validateLocalDatabaseHosts(field, databaseURL string) error {
-	refuse := func(why string) error {
-		return &domain.ConfigError{Field: field, Message: "DATABASE_ALLOW_INSECURE_LOCAL allows sslmode=disable only " + why}
-	}
-	u, err := url.Parse(databaseURL)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		return refuse("in a postgres:// URL")
-	}
-	hosts := u.Host
-	if override := u.Query()["host"]; len(override) > 0 {
-		hosts = override[0]
-	}
-	for hostport := range strings.SplitSeq(hosts, ",") {
-		host, _, err := net.SplitHostPort(hostport)
-		if err != nil {
-			host = strings.Trim(hostport, "[]")
-		}
-		if !localDatabaseHost(host) {
-			return refuse("for loopback, unix socket, or single-label hosts, not " + strconv.Quote(host))
-		}
-	}
-	return nil
-}
-
-// singleLabelHost is a name with no dot, such as a compose service. It starts
-// with a letter, so no numeric form of an address matches.
-var singleLabelHost = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
-
-func localDatabaseHost(host string) bool {
-	if strings.HasPrefix(host, "/") {
-		return true
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.Unmap().IsLoopback()
-	}
-	return singleLabelHost.MatchString(host)
 }
 
 func validateClickHouseConfig(cfg *Config) error {

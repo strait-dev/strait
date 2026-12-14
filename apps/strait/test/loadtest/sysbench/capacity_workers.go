@@ -12,7 +12,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
-	"strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/domain"
+	"strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 const (
@@ -61,6 +63,16 @@ func (w *workerPool) startOf(id string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return v.(time.Time), true
+}
+
+// rawRunID is the UUID behind the prefixed run id of an assignment, which is the id the HTTP API
+// returns. A server of an earlier version sends the UUID itself.
+func rawRunID(sent string) string {
+	id, err := domain.ParseID(domain.IDPrefixRun, sent)
+	if err != nil {
+		return sent
+	}
+	return id.String()
 }
 
 func (w *workerPool) close() {
@@ -119,6 +131,7 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 	reg := &workerv1.WorkerRegistration{
 		WorkerId: id, Name: id, Hostname: "capacity", SdkVersion: "1.0.0", SdkLanguage: "go",
 		Queues: []string{workerQueue}, SlotsTotal: slots, SlotsAvailable: slots,
+		ProtocolVersion: protocol.Current().Protocol.Newest().String(),
 	}
 	if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: reg}}); err != nil {
 		cancel()
@@ -139,6 +152,7 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 		defer sendMu.Unlock()
 		_ = stream.Send(msg)
 	}
+	var tokens protocol.TokenKeeper
 	w.wg.Add(2)
 	go func() {
 		defer w.wg.Done()
@@ -149,11 +163,12 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 			if err != nil {
 				return
 			}
+			tokens.Receive(msg, time.Now())
 			a := msg.GetTaskAssignment()
 			if a == nil {
 				continue
 			}
-			w.started.LoadOrStore(a.GetRunId(), time.Now())
+			w.started.LoadOrStore(rawRunID(a.GetRunId()), time.Now())
 			send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
 				RunId: a.GetRunId(), Status: "success", OutputJson: []byte(`{"ok":true}`), DurationMs: 1,
 				AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(),
@@ -172,6 +187,9 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 				send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{
 					Heartbeat: &workerv1.Heartbeat{SlotsAvailable: slots, TimestampUnix: time.Now().Unix()},
 				}})
+				if refresh := tokens.Refresh(time.Now()); refresh != nil {
+					send(refresh)
+				}
 			}
 		}
 	}()
@@ -181,9 +199,9 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 // workerArea is area 2: worker-mode jobs served by count gRPC streams.
 func workerArea(name, title string, count int) area {
 	return area{
-		Name: name, Title: title, Unit: "triggers/s", Kind: kindRate, GRPC: true, Warmup: true,
-		Steps: []float64{50, 100, 150, 200, 300, 400, 600, 800},
-		Env:   map[string]string{"GRPC_ENABLED": "true", "GRPC_ALLOW_PLAINTEXT": "true", "GRPC_BIND_ADDR": "127.0.0.1"},
+		Name: name, Title: title, Unit: "triggers/s", Kind: kindRate, Warmup: true,
+		Steps: []float64{50, 100, 150, 200, 300, 400, 600, 800, 1200},
+		Env:   map[string]string{"GRPC_ENABLED": "true", "GRPC_ALLOW_PLAINTEXT": "true", "GRPC_BIND_ADDR": serverMachine.Addr},
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			projects := (count + streamsPerProject - 1) / streamsPerProject
 			targets := make([]target, 0, projects)
@@ -210,7 +228,7 @@ func workerArea(name, title string, count int) area {
 				}
 			}
 			began := time.Now()
-			workers, err := startWorkers(ctx, c.grpcAddr, keys, count)
+			workers, err := startWorkers(ctx, c.e.server.grpcAddr(), keys, count)
 			if err != nil {
 				return nil, fmt.Errorf("connect %d streams: %w", count, err)
 			}

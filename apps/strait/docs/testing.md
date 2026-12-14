@@ -68,6 +68,7 @@ Environment the helpers read:
 | `STRAIT_TEST_FRESH_CONTAINER=1` | one container per setup call, the slow path |
 | `STRAIT_TEST_DB_MAX_CONNS` | pool size per test database; CI uses 4 |
 | `STRAIT_TEST_TIMING=1` | log how long each setup step took |
+| `STRAIT_TEST_POOLER` | `prepared` or `unprepared`: the `internal/api` tests that connect as the application role go through a transaction-mode PgBouncer, with prepared statements it tracks or with none. `scripts/pooler-tests.sh` runs both |
 
 Gotchas:
 
@@ -96,7 +97,7 @@ test failed:
 
 ```bash
 cd apps/strait
-scripts/flake-hunt.sh -n 5 -p 4 ./internal/store/ ./internal/api/grpc/   # five fresh runs, four packages at once
+scripts/flake-hunt.sh -n 5 -p 4 ./internal/store/ ./internal/workers/   # five fresh runs, four packages at once
 scripts/flake-hunt.sh -n 1 -c 5 -p 2 ./...                              # five passes inside one process
 scripts/flake-hunt.sh -t crash -n 3 -r 'TestKillMid' ./internal/crash/  # crash tests
 ```
@@ -245,10 +246,13 @@ Five places hold load tests, each with its own harness:
 - `test/loadtest` `TestP0*` (`-tags "loadtest,integration"`): the engine baseline. The
   real `strait` binary runs in `all` mode against test containers and measures trigger to
   start (LOAD-009, DUR-008), the smoke load (LOAD-002), the throughput ceiling (LOAD-001),
-  timer wake (LOAD-010), queue rates (LOAD-025), and that heartbeats stay HOT updates
-  (LOAD-030). `LOADTEST_TIER=quick` (default) takes a few minutes; `LOADTEST_TIER=full` is the
+  timer wake (LOAD-010), queue rates (LOAD-025), that one project's load does not hold up
+  the others (LOAD-027), and that heartbeats stay HOT updates (LOAD-030). `LOADTEST_TIER=quick` (default) takes a few minutes; `LOADTEST_TIER=full` is the
   recorded baseline. LOAD-001 fails when the ceiling per vCPU falls below a floor
-  (`LOADTEST_BASELINE_RUNS_PER_VCPU` overrides it). Run it from `apps/strait`:
+  (`LOADTEST_BASELINE_RUNS_PER_VCPU` overrides it). `LOADTEST_QUEUE_RUNS` sets how many runs
+  LOAD-025 sends through the queue; raise it to compare two builds, since a short run varies by
+  a fifth. `LOADTEST_NOISY_RAISED_RATE` sets the load of the noisy project when its enqueue
+  limit is raised. Run it from `apps/strait`:
 
   ```bash
   LOADTEST_TIER=quick STRAIT_TEST_FRESH_CONTAINER=1 \
@@ -299,6 +303,9 @@ Five places hold load tests, each with its own harness:
   a noisy mark) and writes [capacity.md](perf/capacity.md) and `perf/capacity.json`; `-areas` and
   `-configs` pick part of it, and `-capacity-report` renders the report again from the recorded
   cells.
+- `test/loadtest` `TestGatewayLoad` (`-tags "loadtest,integration"`, run by hand with
+  `LOADTEST_GATEWAY=1`): 10,000 workers on one gateway. Its settings and results are in
+  [perf/gateway.md](perf/gateway.md).
 - `test/loadtest` other tests (`-tags "loadtest,integration"`): Vegeta HTTP load per API
   area against an in-process server on the integration containers. The server is wired like
   the API path of `strait` (`server_test.go`): rate limits are off and database admission

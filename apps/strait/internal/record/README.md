@@ -128,6 +128,14 @@ range.
   a burst takes one append, one head lock and one set of round trips instead of one per event. An
   entry therefore appears in the Record up to 20 ms after its event is queued; the queue is in
   memory either way, and a shutdown ends the wait and appends what is queued.
+- While the database is away (no connection, or a server that is starting, stopping, read-only or
+  out of disk) the API's audit drainer keeps its batch and tries it again until it is written, and
+  the events behind it wait in the queue, so the chain keeps their order. Their `created_at` is the
+  time of the write. Only an event the Record refuses goes to the deadletter table, after its
+  retries. A shutdown ends the wait, and an event that neither table takes by then is logged whole
+  and counted in `strait_audit_events_dropped_total`. The worker plane's group commit
+  (`internal/workers/audit_group.go`) does the same through `store.HoldForAuditDatabase`, without the
+  deadletter table: an event of its own that the Record refuses is logged whole and counted.
 - The hash covers `data` as `jsonb` returns it, not as it was sent.
 - The log drain is best effort. It buffers in memory, so an entry can be lost between the relay's
   commit and delivery. The chain is the durable copy; export it to fill a gap.

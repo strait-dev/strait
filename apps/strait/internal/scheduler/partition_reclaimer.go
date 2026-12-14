@@ -10,8 +10,6 @@ import (
 	"strait/internal/store"
 )
 
-const partitionReclaimerAdvisoryLockID int64 = 0x5374507274526563 // "StPrtRec"
-
 var partitionMonthRe = regexp.MustCompile(`^enqueue_outbox_history_p(\d{4})_(\d{2})$`)
 
 type PartitionReclaimer struct {

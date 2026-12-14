@@ -1,7 +1,7 @@
 # crashpoint
 
 Named kill points on the run, trigger, requeue, recovery, schedule fire, workflow transition, timer,
-and delivery paths. The worker, the queue, the API, the scheduler, the workflow module, and the
+and delivery paths. The worker, the worker plane, the queue, the API, the scheduler, the workflow module, and the
 delivery loops call `Hit(point)` at each point; the crash harness in `internal/crash` arms points to
 kill a process there.
 
@@ -21,6 +21,10 @@ kill a process there.
 |---|---|---|
 | `WorkerAfterClaim` | `worker.after_claim` | after the executor claimed a batch, before the pool gets it |
 | `WorkerBeforeDispatch` | `worker.before_dispatch` | run is `running`, before the endpoint call |
+| `WorkersAfterTaskRow` | `workers.after_task_row` | the row of a worker task committed, neither the worker's stream nor its gateway told |
+| `WorkersAfterDeliveryClaim` | `workers.after_delivery_claim` | a gateway claimed tasks, none of them queued on a stream |
+| `WorkersAfterSend` | `workers.after_send` | an assignment written to a worker's stream, its answer not read |
+| `WorkersAfterResultRow` | `workers.after_result_row` | a gateway stored a worker's answer in the task row, the engine that waits for it not told |
 | `WorkerAfterDispatch` | `worker.after_dispatch` | endpoint replied, result not saved |
 | `WorkerBeforeComplete` | `worker.before_complete` | before the terminal completion write, for every outcome (completed, failed, timed out), so it also fires when the write then fails and is retried |
 | `WorkerAfterComplete` | `worker.after_complete` | only after the terminal completion write succeeded, for every outcome |
@@ -63,7 +67,7 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 ## Edges
 
 Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
-`internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
+`internal/workers` (the task row of a run sent to a worker, and its answer), `internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
 fire transaction), `internal/workflow` (step transition and timer batch), and `internal/webhook`,
 `internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery). Read by
 `internal/crash` for the names and the hit marker.

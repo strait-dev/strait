@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,10 +24,10 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/api"
-	grpcserver "strait/internal/api/grpc"
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
+	"strait/internal/crypto"
 	"strait/internal/deadletter"
 	"strait/internal/debug"
 	"strait/internal/domain"
@@ -51,6 +52,7 @@ import (
 	"strait/internal/wake"
 	"strait/internal/webhook"
 	"strait/internal/worker"
+	"strait/internal/workers"
 	"strait/internal/workflow"
 )
 
@@ -316,6 +318,7 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 			PatientCallTimeout: cfg.RedisReadTimeout,
 			Failures:           cfg.RedisBreakerFailures,
 			Cooldown:           cfg.RedisBreakerCooldown,
+			Connections:        rdb.Options().PoolSize,
 		}))
 		pub := pubsub.NewRedisPublisher(rdb)
 		return pub, rdb, nil
@@ -340,7 +343,7 @@ func retrySleep(ctx context.Context, attempt int) error {
 // left nil: a typed nil in an interface would read as configured.
 func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	cfg := deps.config
-	directURL := listenURL(cfg)
+	directURL := sessionURL(cfg)
 	relayCfg := events.Config{
 		Store: events.NewStore(deps.queries),
 		Dial: func(ctx context.Context) (events.Listener, error) {
@@ -397,15 +400,13 @@ func barrierTTLs(cfg *config.Config) map[string]time.Duration {
 	}
 }
 
-// listenURL is where the sessions that listen for wakes connect: the relay's, the
-// executors' and the timer leader's. LISTEN, like a leader lock, belongs to one server
-// session, which a transaction-mode pooler does not keep, so the direct URL wins
-// when one is set.
-func listenURL(cfg *config.Config) string {
-	if cfg.DatabaseDirectURL != "" {
-		return cfg.DatabaseDirectURL
-	}
-	return cfg.DatabaseURL
+// sessionURL is where everything that needs a server session of its own connects:
+// migrations, and the sessions that listen for wakes, which are the relay's, the
+// executors', the timer leader's and the due run leader's. LISTEN, like an advisory lock, belongs to one
+// server session, which a transaction-mode pooler does not keep, so the direct URL
+// wins when one is set.
+func sessionURL(cfg *config.Config) string {
+	return cmp.Or(cfg.DatabaseDirectURL, cfg.DatabaseURL)
 }
 
 func startOutboxRelay(deps workerRuntimeDeps) {
@@ -430,6 +431,47 @@ func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
 	)
 }
 
+// startJobDependentsListener drops the cached dependents of a job when another
+// process changes them.
+func startJobDependentsListener(g *pool.ContextPool, cfg *config.Config, dependents *workflow.StepCallback) {
+	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
+		dependents.ListenForJobDependencies(ctx, sessionURL(cfg))
+		return nil
+	})
+}
+
+// newEventNotifier builds the worker that delivers webhooks.
+func newEventNotifier(p *process) *webhook.DeliveryWorker {
+	cfg := p.cfg
+	webhookBreaker := webhook.NewRedisWebhookCircuitBreaker(p.redis, true)
+	if err := p.metrics.ObserveWebhookBreakers(otel.Meter("strait"), webhookBreaker); err != nil {
+		slog.Warn("failed to register webhook breaker metrics", "error", err)
+	}
+	webhookOptions := []webhook.DeliveryWorkerOption{
+		webhook.WithCircuitBreaker(webhookBreaker),
+		webhook.WithMetrics(p.metrics),
+		webhook.WithMaxPayloadBytes(cfg.WebhookMaxPayloadBytes),
+		webhook.WithConcurrency(cfg.WebhookConcurrency),
+		webhook.WithHostConcurrency(cfg.WebhookHostConcurrency),
+		webhook.WithChExporter(p.analytics),
+		webhook.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
+		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),
+		webhook.WithBatchByURL(cfg.WebhookBatchEnabled),
+		webhook.WithMaxBatchSize(cfg.WebhookMaxBatchSize),
+	}
+	// Webhook signing secrets are stored encrypted at rest when an
+	// encryption key is configured, so the delivery worker must decrypt
+	// before computing the outbound HMAC. Without this the signature is
+	// computed over the AES-GCM ciphertext and cannot be verified by
+	// subscribers.
+	if webhookEnc, encErr := crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...); cfg.EncryptionKey != "" && encErr == nil {
+		webhookOptions = append(webhookOptions, webhook.WithSecretDecryptor(webhookEnc))
+	} else if cfg.EncryptionKey != "" && encErr != nil {
+		slog.Warn("failed to create encryptor for webhook secrets; webhook signature decryption disabled", "error", encErr)
+	}
+	return webhook.NewEventNotifier(p.paths.background.queries, slog.Default(), webhookOptions...)
+}
+
 func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
 	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
 		return eventNotifier.RunWorker(ctx, webhook.DefaultPollInterval)
@@ -437,7 +479,7 @@ func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *
 
 	// A committed delivery wakes this node's worker at once. The poll covers a
 	// lost wake and the deliveries that fall due later.
-	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.WebhookQueue)
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.WebhookQueue)
 	g.Go(func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
@@ -472,15 +514,7 @@ func forwardWakes(ctx context.Context, wakes <-chan struct{}, wakeWorker func())
 	}
 }
 
-func notificationWorkerEnabled(mode string) bool {
-	return mode == modeWorker || mode == modeAll
-}
-
 func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
-	if cfg == nil || !notificationWorkerEnabled(cfg.Mode) {
-		return
-	}
-
 	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints)
 	httpClient := &http.Client{
 		Timeout:   15 * time.Second,
@@ -502,7 +536,7 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 
 	// A committed notification wakes this node's worker at once. The poll covers
 	// a lost wake and the retries.
-	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.NotificationQueue)
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.NotificationQueue)
 	g.Go(func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
@@ -553,10 +587,6 @@ func parseLogDrainAllowlist(cfg *config.Config) (*httputil.PrivateAllowlist, err
 }
 
 func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputil.PrivateAllowlist, queries *store.Queries, metrics *telemetry.Metrics) {
-	if cfg == nil || !notificationWorkerEnabled(cfg.Mode) {
-		return
-	}
-
 	svc := logdrain.NewService(httputil.Allowing(allow)).WithRetryBackoff(logDrainRetryDelay, logDrainRetryMaxDelay)
 	w := logdrain.NewWorker(queries, svc, cfg.LogDrainWorkerInterval)
 	if metrics != nil {
@@ -570,7 +600,7 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputi
 
 	// A committed feed wakes this node's worker at once. The poll covers a lost
 	// wake and the drains that are waiting to try again.
-	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.LogDrainQueue)
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.LogDrainQueue)
 	g.Go(func(ctx context.Context) error {
 		listener.Run(ctx)
 		return nil
@@ -594,8 +624,8 @@ type apiServerDeps struct {
 	config  *config.Config
 	queries *store.Queries
 	txPool  store.TxBeginner
-	// dbPool is the pool requests wait on.
-	dbPool             *pgxpool.Pool
+	// pools are the ones requests wait on.
+	pools              *databasePools
 	analyticsDB        *store.ScopedPool
 	queue              queue.Queue
 	publisher          pubsub.Publisher
@@ -662,12 +692,15 @@ func startAPIServer(deps apiServerDeps) {
 	cfg := deps.config
 	queries := deps.queries
 
-	if cfg.Mode != modeAPI && cfg.Mode != modeAll {
-		return
-	}
-
 	costService := usage.NewCostService(usage.NewCostPGStore(deps.analyticsDB))
 	anomalyService := insights.NewService(insights.NewPgStore(deps.analyticsDB))
+
+	apiStats, triggerStats, analyticsStats := deps.pools.requestPoolStats()
+	if deps.analyticsStore != nil {
+		// ClickHouse answers these requests, so the size of the Postgres pool says nothing
+		// about them.
+		analyticsStats = nil
+	}
 
 	srv := api.NewServer(api.ServerDeps{
 		Config:               cfg,
@@ -681,7 +714,9 @@ func startAPIServer(deps apiServerDeps) {
 		WorkflowCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback),
 		WorkflowEngine:       deps.workflowEngine,
 		TxPool:               deps.txPool,
-		PoolStatter:          poolStatterFromPgxPool(deps.dbPool),
+		PoolStatter:          apiStats,
+		TriggerPoolStatter:   triggerStats,
+		AnalyticsPoolStatter: analyticsStats,
 		AnalyticsDB:          deps.analyticsDB,
 		RedisClient:          deps.redisClient,
 		CacheBus:             deps.cacheBus,
@@ -865,14 +900,9 @@ func profilingManagementAddr(cfg *config.Config) string {
 	return net.JoinHostPort(cfg.ProfilingManagementBindAddr, strconv.Itoa(cfg.ProfilingManagementPort))
 }
 
-// startGRPCServer starts the gRPC server for the Worker streaming API.
-// It is symmetric to startAPIServer: the server shuts down before the HTTP
-// server on SIGTERM so that connected workers can reconnect to other replicas
-// before the HTTP surface disappears.
-func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor grpcserver.SecretDecryptor, extra ...grpcserver.ServerOption) (*grpcserver.Server, error) {
-	if cfg.Mode != modeAPI && cfg.Mode != modeAll {
-		return nil, nil //nolint:nilnil // no server and no error means this mode runs no worker plane
-	}
+// startGRPCServer starts the gRPC server for the Worker streaming API. On SIGTERM
+// it tells connected workers to leave, so they reconnect to other replicas.
+func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor workers.SecretDecryptor, extra ...workers.ServerOption) (*workers.Server, error) {
 	if !cfg.GRPCEnabled {
 		return nil, nil //nolint:nilnil // no server and no error means the worker plane is off
 	}
@@ -889,17 +919,17 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 	}
 	slog.Info("service.startup.gate", "component", "pubsub", "result", "ok")
 
-	opts := []grpcserver.ServerOption{
-		grpcserver.WithAuthLimiter(ratelimit.NewAuthLimiter(rdb, true)),
-		grpcserver.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
-		grpcserver.WithVersion(version),
-		grpcserver.WithSecretDecryptor(decryptor),
+	opts := []workers.ServerOption{
+		workers.WithAuthLimiter(ratelimit.NewAuthLimiter(rdb, true)),
+		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
+		workers.WithVersion(version),
+		workers.WithSecretDecryptor(decryptor),
 	}
-	if readyRunQueue, ok := q.(grpcserver.ReadyRunEnqueuer); ok {
-		opts = append(opts, grpcserver.WithReadyRunEnqueuer(readyRunQueue))
+	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
+		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
 	}
 	opts = append(opts, extra...)
-	srv, err := grpcserver.NewServer(cfg, queries, pub, opts...)
+	srv, err := workers.NewServer(cfg, queries, pub, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("grpc server: %w", err)
 	}
@@ -949,7 +979,7 @@ func waitForPubsubReady(ctx context.Context, pub pubsub.Publisher, budget time.D
 }
 
 // workerRuntimeDeps is what a worker runs on. The database fields are the
-// background path; the executor runs on dispatch.
+// background path; the executor runs on dispatch, and what is due at a time on timer.
 type workerRuntimeDeps struct {
 	group              *pool.ContextPool
 	config             *config.Config
@@ -957,7 +987,8 @@ type workerRuntimeDeps struct {
 	txPool             store.TxBeginner
 	db                 *store.ScopedPool
 	analyticsDB        *store.ScopedPool
-	dispatch           dispatchRuntime
+	dispatch           pathRuntime
+	timer              pathRuntime
 	queue              scheduler.CronQueue
 	backpressure       *queue.Backpressure
 	publisher          pubsub.Publisher
@@ -969,9 +1000,11 @@ type workerRuntimeDeps struct {
 	workflowEngine     *workflow.WorkflowEngine
 	healthRegistry     *health.Registry
 	clickHouseExporter *clickhouse.Exporter
-	workerPlane        *grpcserver.Server
+	workerPlane        *workers.Server
 	encryptor          api.Encryptor
 	usage              *usageRuntime
+	// lateResults is set by the executor and used by the scheduler.
+	lateResults *lateResultFinalizer
 	// sloEvaluator is shared by the scheduler, which runs it, and the outbox
 	// relay, which wakes it.
 	sloEvaluator *scheduler.SLOEvaluator
@@ -980,9 +1013,13 @@ type workerRuntimeDeps struct {
 	auditDrain *logdrain.AuditSIEMDrain
 }
 
-func startCacheBus(g *pool.ContextPool, pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {
+func newCacheBus(pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {
 	registry := straitcache.NewRegistry(straitcache.RegistryConfig{})
-	bus := straitcache.NewBus(pub, straitcache.BusConfig{Origin: registry.Origin()})
+	return registry, straitcache.NewBus(pub, straitcache.BusConfig{Origin: registry.Origin()})
+}
+
+// startCacheBus applies the invalidations of other processes to registry.
+func startCacheBus(g *pool.ContextPool, registry *straitcache.Registry, bus *straitcache.Bus) {
 	g.Go(func(ctx context.Context) error {
 		return bus.Run(ctx, registry)
 	})
@@ -990,40 +1027,13 @@ func startCacheBus(g *pool.ContextPool, pub pubsub.Publisher) (*straitcache.Regi
 		"channel", bus.Channel(),
 		"origin", registry.Origin(),
 	)
-	return registry, bus
 }
 
-// startWorker starts the job executor, worker pool, and scheduler goroutines.
-func startWorker(deps workerRuntimeDeps) {
-	g := deps.group
-	cfg := deps.config
-	queries := deps.queries
-
-	if cfg.Mode != modeWorker && cfg.Mode != modeAll {
-		return
-	}
-
-	deps.sloEvaluator = newSLOEvaluator(queries)
-	startOutboxRelay(deps)
-
-	observeExecutor(deps, startExecutor(deps, false))
-
-	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
+// startScheduler starts the scheduler and every loop that has one owner.
+func startScheduler(deps workerRuntimeDeps) {
+	goPlatform(deps.group, store.PlatformScheduler, func(ctx context.Context) error {
 		return runWorkerScheduler(ctx, deps)
 	})
-}
-
-// startWorkerPlaneExecutor runs, in an api process, the executor of the runs
-// only that process can dispatch: worker-mode runs of the queues whose workers
-// hold a stream to its gRPC server. A worker process has no streams, so without
-// this a split deployment never dispatches them. It claims nothing else, and
-// reports its executor and the backlog as a worker process does.
-func startWorkerPlaneExecutor(deps workerRuntimeDeps) {
-	if deps.config.Mode != modeAPI || deps.workerPlane == nil {
-		return
-	}
-	p := startExecutor(deps, true)
-	observeExecutor(deps, p)
 }
 
 // observeExecutor registers the health checks and backlog metrics of a process
@@ -1037,7 +1047,7 @@ func observeExecutor(deps workerRuntimeDeps, p *worker.Pool) {
 // and returns the pool.
 //
 //nolint:maintidx // the start order of one executor and the drain that stops it
-func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
+func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	g := deps.group
 	cfg := deps.config
 	metrics := deps.metrics
@@ -1058,7 +1068,7 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 	)
 
 	p := worker.NewPool(poolConcurrency, poolOpts...)
-	notifier := queue.NewQueueNotifier(listenURL(cfg), slog.Default())
+	notifier := queue.NewQueueNotifier(sessionURL(cfg), slog.Default())
 	wakeCh := notifier.Wake()
 	g.Go(func(ctx context.Context) error {
 		notifier.Run(ctx)
@@ -1067,12 +1077,13 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 	slog.Info("worker queue listen/notify enabled", "channel", queue.QueueWakeChannel)
 
 	execCfg := buildExecutorConfig(deps, p, wakeCh, notifier, adaptive)
-	execCfg.WorkerQueuesOnly = workerQueuesOnly
+	stopGateways := applyWorkersToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
 	if workerPlane != nil {
 		workerPlane.SetRunResultFinalizer(exec)
 	}
+	deps.lateResults.set(exec)
 
 	registerWorkerSubscribers(exec, metrics)
 	registerPoolMetrics(metrics, p)
@@ -1098,6 +1109,7 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 	})
 
 	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
+		defer stopGateways()
 		<-ctx.Done()
 		shutdownStartedAt := time.Now()
 		inFlightRuns := p.RunningWorkers()
@@ -1143,7 +1155,12 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	defer closePurger()
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
-		scheduler.WithTimers(workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
+		scheduler.WithTimers(workflow.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default())),
+		scheduler.WithDueRunLeader(sessionURL(cfg)),
+		scheduler.WithTimerPath(scheduler.TimerPath{
+			Store: deps.timer.queries, Queue: deps.timer.queue, WorkflowTrigger: deps.timer.engine,
+			WorkflowCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback),
+		}))
 
 	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
 	schedOpts = append(schedOpts, scheduler.WithJobs(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
@@ -1379,6 +1396,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 			Logger:   slog.Default(),
 		}).WithAdvisoryLocker(queries).Job(),
 		scheduler.CanaryJob(workflow.NewCanaryEvaluator(queries, slog.Default())),
+		newLateResultsJob(deps),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
 		jobs = append(jobs,
@@ -1509,7 +1527,6 @@ func buildExecutorConfig(
 		DeadLetterCap:            newDeadLetterCap(cfg, deps.dispatch.queries),
 	}
 	applyUsageToExecutorConfig(&execCfg, deps)
-	applyWorkerPlaneToExecutorConfig(&execCfg, deps.workerPlane, cfg.JWTSigningKey)
 	return execCfg
 }
 
@@ -1546,7 +1563,7 @@ func registerPoolMetrics(metrics *telemetry.Metrics, p *worker.Pool) {
 	}
 }
 
-// registerWorkerMetrics records what a worker process measures about the whole
+// registerWorkerMetrics records what a process with an executor measures about the whole
 // queue and delivery backlog.
 func registerWorkerMetrics(
 	g *pool.ContextPool,
@@ -1600,14 +1617,6 @@ func recordWorkerBacklogMetrics(
 			}
 		}
 	}
-}
-
-func applyWorkerPlaneToExecutorConfig(execCfg *worker.ExecutorConfig, workerPlane *grpcserver.Server, jwtSigningKey string) {
-	if execCfg == nil || workerPlane == nil {
-		return
-	}
-	execCfg.QueueSnapshotter = workerPlane.Registry()
-	execCfg.WorkerDispatcher = workerPlane.WorkerDispatcher(jwtSigningKey)
 }
 
 func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {

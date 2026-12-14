@@ -16,7 +16,9 @@ import (
 // client talks to one Strait server with the internal secret, as every
 // scenario's setup and its API clients do.
 type client struct {
-	base string
+	// apis are the URLs of the server's API processes, which take the requests in turn.
+	apis []string
+	next atomic.Uint64
 	http *http.Client
 
 	// spread gives each request its own forwarded client address. The job
@@ -28,9 +30,14 @@ type client struct {
 	seq    atomic.Uint64
 }
 
-func newClient(base string, conns int) *client {
+// nextAPI returns the API processes in turn.
+func (c *client) nextAPI() string {
+	return c.apis[(c.next.Add(1)-1)%uint64(len(c.apis))]
+}
+
+func newClient(apis []string, conns int) *client {
 	c := &client{
-		base: base,
+		apis: apis,
 		http: &http.Client{
 			Timeout: 60 * time.Second,
 			Transport: &http.Transport{
@@ -72,7 +79,7 @@ func (c *client) do(ctx context.Context, method, path, project string, body, out
 		}
 		reader = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, c.nextAPI()+path, reader)
 	if err != nil {
 		return 0, fmt.Errorf("build %s %s: %w", method, path, err)
 	}

@@ -77,7 +77,7 @@ a unit test can replace it.
 ## Edges
 
 Imports `internal/domain`, `internal/testutil` (the deterministic `ID` for fixture ids), and the
-generated worker-plane protobuf package (`api/grpc/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
+generated worker-plane protobuf package (`workers/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
 by its own tests and `cmd/report`. It does not import `internal/api`, so a harness bug cannot
 share a defect with the code it measures.
 
@@ -187,7 +187,8 @@ scenarios), `tenant_simulator.go` (multi-tenant traffic), `endurance.go` (stabil
 detection), `chaos.go` (scenario actions and runner), `chaos_outcome.go` (ledger, outcome
 reads, `chaosExpectations`, `evaluateChaos`), `server.go` (customer endpoint), `metrics.go`
 (Go runtime, Postgres pool, and Redis samples), `report.go` and `markdown_report.go` (reports),
-`worker_scenario.go` (worker-mode load), `audit_loadtest.go` (audit emit harness),
+`worker_scenario.go` (worker-mode load), `workerfleet*.go` (a fleet of idle
+workers for one gateway, also a command in [cmd/workerfleet](cmd/workerfleet/README.md)), `audit_loadtest.go` (audit emit harness),
 `queue_bloat_gate.go` and `queue_benchmark_report.go` (queue engine acceptance),
 `performance_baseline_report.go` and `runtime_profiles.go` (baseline report and pprof capture).
 

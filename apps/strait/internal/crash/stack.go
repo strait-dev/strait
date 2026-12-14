@@ -112,7 +112,7 @@ func Binary(tb testing.TB) string {
 // Config describes a stack.
 type Config struct {
 	// Processes are started in order. The default is one API process and two
-	// worker processes.
+	// engine processes.
 	Processes []ProcessSpec
 	// Env is added to every process, after the harness defaults.
 	Env map[string]string
@@ -120,14 +120,32 @@ type Config struct {
 	Endpoint EndpointConfig
 	// ReadyTimeout bounds each process start. The default is 60 s.
 	ReadyTimeout time.Duration
+	// postgres, when set, is the server the stack's database lives on in place
+	// of the shared container (StartOnPair).
+	postgres *testutil.TestDB
 }
 
-// DefaultProcesses is one API process and two worker processes.
+// dependencies brings up the Postgres and Redis of a stack.
+func (c Config) dependencies(ctx context.Context, migrations string) (*testutil.TestEnv, error) {
+	if c.postgres == nil {
+		return testutil.SetupSharedTestEnv(ctx, migrations, "crash")
+	}
+	redis, err := testutil.SetupSharedTestRedis(ctx, "crash")
+	if err != nil {
+		return nil, err
+	}
+	return &testutil.TestEnv{DB: c.postgres, Redis: redis}, nil
+}
+
+// apiName is the name of the API process in every split stack.
+const apiName = "api"
+
+// DefaultProcesses is one API process and two engine processes.
 func DefaultProcesses() []ProcessSpec {
 	return []ProcessSpec{
-		{Name: "api", Mode: ModeAPI},
-		{Name: "worker-1", Mode: ModeWorker},
-		{Name: "worker-2", Mode: ModeWorker},
+		{Name: apiName, Mode: ModeAPI},
+		{Name: "engine-1", Mode: ModeEngine},
+		{Name: "engine-2", Mode: ModeEngine},
 	}
 }
 
@@ -204,7 +222,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	binary := Binary(tb)
 	ctx := context.Background()
 
-	env, err := testutil.SetupSharedTestEnv(ctx, migrationsPath(tb), "crash")
+	env, err := cfg.dependencies(ctx, migrationsPath(tb))
 	if err != nil {
 		tb.Fatalf("crash harness: setup postgres and redis: %v", err)
 	}
@@ -372,6 +390,7 @@ func (s *Stack) baseEnv() map[string]string {
 		"LOG_LEVEL":                   "info",
 		"ALLOW_PRIVATE_ENDPOINTS":     trueValue,
 		"GRPC_ENABLED":                "false",
+		"OPS_BIND_ADDR":               "127.0.0.1",
 		"RATE_LIMIT_REQUESTS":         "0",
 		"TRIGGER_RATE_LIMIT_REQUESTS": "0",
 		// Short timings so a killed process's runs are found quickly. The

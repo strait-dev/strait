@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	batchAdvisoryLockID int64 = 900002
 	// batchFlushMaxPages bounds one pass, so that a backlog does not hold the
 	// advisory lock for ever. The next pass goes on from the oldest batch left.
 	batchFlushMaxPages = 16

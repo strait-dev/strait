@@ -36,6 +36,7 @@ func (q *PgQueQueue) routeState(routeKey string) *pgQueRouteState {
 	state := q.routeStates[routeKey]
 	if state == nil {
 		state = newPgQueRouteState(pgQueQueueName(routeKey))
+		state.manyProjects = routeKey == pgQueHTTPRouteKey
 		q.routeStates[routeKey] = state
 	}
 	return state

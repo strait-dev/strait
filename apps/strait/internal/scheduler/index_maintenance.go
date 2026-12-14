@@ -9,11 +9,6 @@ import (
 	"strait/internal/store"
 )
 
-// indexMaintainerAdvisoryLockID is the pg_advisory_lock key used to ensure
-// only one worker instance runs REINDEX per cycle when multiple workers
-// share a database. Equals "StraitIx" packed into an int64.
-const indexMaintainerAdvisoryLockID int64 = 0x5374726169744978
-
 // defaultReindexTargets are the partial indexes that accumulate bloat fastest
 // because they churn on queue state transitions. They benefit most from
 // periodic REINDEX CONCURRENTLY.

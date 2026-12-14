@@ -239,7 +239,7 @@ func dueWorkflows(shard, n int) store.DueSchedules {
 	return due
 }
 
-// The fire workers are clamped to what the background pool can spare, and a
+// The fire workers are clamped to what the timer pool can spare, and a
 // workflow start takes a connection as a fire transaction does.
 func TestWorkflowStartsStayInsideTheFireWorkers_TRIG122(t *testing.T) {
 	t.Parallel()

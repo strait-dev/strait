@@ -51,28 +51,43 @@ func TestRLSTxMiddleware_CommitFailureDoesNotLeakSuccessResponse_REST100(t *test
 	)
 }
 
-func TestRLSTxMiddleware_TimeoutCommitFailureReturnsRetryable429(t *testing.T) {
+// A caller repeats a refused request freely. A commit that was sent and not answered may be stored,
+// and a caller told that it was refused starts the run twice.
+func TestRLSTxMiddleware_CommitWithoutAnAnswerIsNotRefused(t *testing.T) {
 	t.Parallel()
 
-	tx := &fakeRLSTx{commitErr: context.DeadlineExceeded}
-	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
-	srv.txPool = fakeTxBeginner{tx: tx}
-	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Test-Header", "success")
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte("success body"))
-	}))
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
-	req = req.WithContext(ctx)
+	for _, tt := range []struct {
+		name       string
+		err        error
+		wantStatus int
+	}{
+		{"DB-166 no answer in time may be stored", context.DeadlineExceeded, http.StatusServiceUnavailable},
+		{"DB-166 a connection lost after the commit was sent may be stored", errors.New("unexpected EOF"), http.StatusServiceUnavailable},
+		{"DB-166 a commit the server refused is not stored", &pgconn.PgError{Code: "57014"}, http.StatusTooManyRequests},
+		{"DB-166 a commit that was never sent is not stored", retryableAdmissionErr{}, http.StatusTooManyRequests},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+			srv.txPool = fakeTxBeginner{tx: &fakeRLSTx{commitErr: tt.err}}
+			handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-Test-Header", "success")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte("success body"))
+			}))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+			req = req.WithContext(context.WithValue(req.Context(), ctxProjectIDKey, "proj-1"))
 
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, req)
-	require.Equal(t, http.StatusTooManyRequests, w.Code)
-	require.Equal(t, "1", w.Header().Get("Retry-After"))
-	require.Empty(t, w.Header().Get("X-Test-Header"))
-	require.NotEqual(t, "success body", w.Body.String())
-	require.True(t, tx.setProjectContext)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+
+			require.Equal(t, tt.wantStatus, w.Code, w.Body.String())
+			require.Equal(t, "1", w.Header().Get("Retry-After"))
+			require.Empty(t, w.Header().Get("X-Test-Header"))
+			require.NotContains(t, w.Body.String(), "success body")
+			require.Equal(t, tt.wantStatus == http.StatusServiceUnavailable, strings.Contains(w.Body.String(), "may or may not have been stored"))
+		})
+	}
 }
 
 // A commit that fails because the request context ended never committed, or its
@@ -86,8 +101,8 @@ func TestRLSTxMiddleware_CanceledCommitReturnsError(t *testing.T) {
 		backpressure bool
 		wantStatus   int
 	}{
-		{name: "REST-100 a canceled commit answers a retryable 429", backpressure: true, wantStatus: http.StatusTooManyRequests},
-		{name: "REST-100 a canceled commit answers 500 without backpressure", wantStatus: http.StatusInternalServerError},
+		{name: "REST-100 a canceled commit answers 503", backpressure: true, wantStatus: http.StatusServiceUnavailable},
+		{name: "REST-100 a canceled commit answers 503 without backpressure", wantStatus: http.StatusServiceUnavailable},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -148,7 +163,9 @@ func TestRLSTxMiddleware_UsesAdmissionTimeoutForDatabaseBoundaries(t *testing.T)
 	require.Equal(t, http.StatusCreated, w.Code)
 	requireAdmissionDeadline(t, beginDeadline)
 	requireAdmissionDeadline(t, execDeadline)
-	requireAdmissionDeadline(t, commitDeadline)
+	require.True(t, commitDeadline.ok)
+	require.Greater(t, time.Until(commitDeadline.deadline), databaseAdmissionOperationTimeout,
+		"a commit that was sent is waited for")
 }
 
 func TestRLSTxMiddleware_RetryableBeginFailureReturns429(t *testing.T) {

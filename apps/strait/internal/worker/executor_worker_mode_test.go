@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/workers"
 )
 
 // fakeWorkerDispatcher is a test double for WorkerRunDispatcher. It answers every
@@ -136,7 +136,7 @@ func TestFinalizeWorkerRunResult_SuccessUsesExecutorCompletionPath(t *testing.T)
 	}
 	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
-	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "success", "", json.RawMessage(`{"ok":true}`))
+	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), workertask.Result{Status: "success", Output: json.RawMessage(`{"ok":true}`)})
 	require.NoError(
 		t, err)
 	require.Equal(t,
@@ -175,7 +175,7 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 	}
 	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
-	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, "failed", "boom", nil)
+	taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), workertask.Result{Status: "failed", Error: "boom"})
 	require.NoError(
 		t, err)
 	require.Equal(t,
@@ -203,7 +203,7 @@ func TestFinalizeWorkerRunResult_AbandonedTask(t *testing.T) {
 		}
 		exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{})
 
-		taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, workertask.StatusAbandoned, "stream lost", nil)
+		taskStatus, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), workertask.Result{Status: workertask.StatusAbandoned, Error: "stream lost"})
 
 		require.NoError(t, err)
 		assert.Equal(t, domain.WorkerTaskStatusFailed, taskStatus)
@@ -459,6 +459,7 @@ func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *t
 			}
 			return nil
 		},
+		getRunFn: func(context.Context, string) (*domain.JobRun, error) { return testRun(1), nil },
 	}
 	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
 
@@ -566,12 +567,12 @@ func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081(t *testing.T) {
 	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
-// TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker asserts that the
+// TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker_RUNS276 asserts that the
 // existing "no worker available" path requeues the run unchanged.
-func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
+func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker_RUNS276(t *testing.T) {
 	t.Parallel()
 	dispatcher := &fakeWorkerDispatcher{
-		err: fmt.Errorf("dispatcher busy: %w", workergrpc.ErrNoWorkerAvailable),
+		err: fmt.Errorf("dispatcher busy: %w", workers.ErrNoWorkerForQueue),
 	}
 
 	ms := &mockExecutorStore{
@@ -587,6 +588,53 @@ func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
 
 	requeue := requireRetryTransition(t, ms.statusUpdates())
 	assertQueuedResetFields(t, requeue.fields)
+}
+
+// WRK-063: a run whose job no live worker runs stays out of the queue for a moment and spends no
+// attempt. Requeued at once it would be claimed and refused in a loop.
+func TestExecuteWorkerMode_WaitsForAWorkerOfTheJob_WRK063(t *testing.T) {
+	t.Parallel()
+	ms := &mockExecutorStore{}
+	exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{err: fmt.Errorf("pick: %w", workers.ErrNoWorkerForJob)})
+	run := testRun(1)
+	run.Status = domain.RunStateRunning
+	before := time.Now()
+	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
+
+	updates := ms.statusUpdates()
+	require.NotEmpty(t, updates)
+	last := updates[len(updates)-1]
+	assert.Equal(t, domain.RunStateWaiting, last.to)
+	assert.NotContains(t, last.fields, "attempt")
+	wakeAt, ok := last.fields["next_retry_at"].(*time.Time)
+	require.True(t, ok)
+	assert.WithinDuration(t, before.Add(noWorkerForJobWait), *wakeAt, time.Second)
+}
+
+// WRK-251: a call that reached no worker costs no attempt, whatever kept it from one, and the run waits
+// a moment, so that it is not claimed and refused in a loop.
+func TestExecuteWorkerMode_CallNotSentKeepsTheAttempt_WRK251_RUNS276(t *testing.T) {
+	t.Parallel()
+	for name, cause := range map[string]error{
+		"refused":       workers.ErrNoWorkerForQueue,
+		"database away": fmt.Errorf("record task: %w", context.DeadlineExceeded),
+	} {
+		ms := &mockExecutorStore{}
+		exec, _ := newWorkerModeExecutor(t, ms, &fakeWorkerDispatcher{err: fmt.Errorf("%w: %w", workers.ErrCallNotSent, cause)})
+		run := testRun(1)
+		run.Status = domain.RunStateRunning
+		before := time.Now()
+		exec.executeWorkerMode(context.Background(), run, workerModeJob(1))
+
+		updates := ms.statusUpdates()
+		require.NotEmpty(t, updates, name)
+		last := updates[len(updates)-1]
+		assert.Equal(t, domain.RunStateWaiting, last.to, name)
+		assert.NotContains(t, last.fields, "attempt", name)
+		wakeAt, ok := last.fields["next_retry_at"].(*time.Time)
+		require.True(t, ok, name)
+		assert.WithinDuration(t, before.Add(time.Second), *wakeAt, 500*time.Millisecond, name)
+	}
 }
 
 // TestExecuteWorkerMode_RegistersHeartbeatWhileDispatchInFlight verifies that
@@ -722,7 +770,7 @@ func assertQueuedResetFields(t *testing.T, fields map[string]any) {
 
 func TestExecuteWorkerMode_DisconnectRequeueLeavesRunAlone(t *testing.T) {
 	t.Parallel()
-	dispatcher := &fakeWorkerDispatcher{err: workergrpc.ErrWorkerTaskRequeued}
+	dispatcher := &fakeWorkerDispatcher{err: workers.ErrWorkerTaskRequeued}
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil

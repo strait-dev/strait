@@ -675,19 +675,15 @@ func (*mockReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*s
 	return nil, nil
 }
 
-func (*mockReaperStore) CreateAPIKey(context.Context, *domain.APIKey) error {
+func (*mockReaperStore) StartAPIKeyRotation(context.Context, store.ProjectScope, string, *domain.APIKey) error {
 	return nil
 }
 
-func (*mockReaperStore) CreateRotatedAPIKey(context.Context, string, *domain.APIKey, time.Time) error {
+func (*mockReaperStore) FinishAPIKeyRotation(context.Context, store.ProjectScope, string, string, time.Time, domain.AuditEvent) error {
 	return nil
 }
 
-func (*mockReaperStore) MarkAPIKeyRotated(context.Context, string, string, time.Time) error {
-	return nil
-}
-
-func (*mockReaperStore) RevokeAPIKey(context.Context, store.ProjectScope, string) error {
+func (*mockReaperStore) AbandonAPIKeyRotation(context.Context, store.ProjectScope, string, string) error {
 	return nil
 }
 

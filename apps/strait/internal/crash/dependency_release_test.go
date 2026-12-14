@@ -43,7 +43,7 @@ func TestDependencyHeldRunSurvivesWorkerKill(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, status)
 
-	owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+	owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 	require.NoError(t, survivor.Pause())
 
 	// The dependent run is created first, so its gate reads the dependency unmet and holds it.
@@ -59,7 +59,7 @@ func TestDependencyHeldRunSurvivesWorkerKill(t *testing.T) {
 	wctx, wcancel := context.WithTimeout(ctx, time.Minute)
 	defer wcancel()
 	require.NoError(t, waitExit(wctx, owner))
-	require.True(t, owner.SelfKilled(), "worker-1 exited without its kill point")
+	require.True(t, owner.SelfKilled(), "engine-1 exited without its kill point")
 	require.Positive(t, owner.CrashpointHits()[crashpoint.WorkerAfterComplete], "kill point did not fire")
 
 	t.Run("DEPREL-030 the dependency completed and the callback never ran, so the run is still held", func(t *testing.T) {

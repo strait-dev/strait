@@ -25,7 +25,7 @@ type Job struct {
 	// pass under this loop label.
 	Loop string
 	// Long marks a job whose pass may run for minutes and may wait for its turn. Long
-	// passes take at most half of the lock sessions (store.WithLongPass).
+	// passes take a share of the lock sessions (store.WithLongPass).
 	Long bool
 	// Pass does the work. A Job with a nil Pass is not registered.
 	Pass func(ctx context.Context) error

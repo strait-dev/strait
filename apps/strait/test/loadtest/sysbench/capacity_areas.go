@@ -9,11 +9,11 @@ import (
 // allAreas is the rows of the capacity report, in report order.
 func allAreas() []area {
 	chain := workflowArea("03-chain-50", "Workflow chain of 50 steps", "chains/s", kindRate,
-		[]float64{0.5, 1, 2, 4, 8}, chainShape(50), 0)
+		[]float64{0.5, 1, 2, 4, 8, 12, 16, 24, 32}, chainShape(50), 0)
 	chain.Tuned = true
 	chain.Hold = 20 * time.Second
 	diamond := workflowArea("05-dag-diamond", "Workflow DAG: a diamond", "runs/s", kindRate,
-		[]float64{5, 10, 25, 50, 75, 100, 200}, diamondShape, 0)
+		[]float64{5, 10, 25, 50, 75, 100, 200, 300}, diamondShape, 0)
 	diamond.Tuned = true
 	areas := make([]area, 0, 24)
 	areas = append(areas,
@@ -21,10 +21,10 @@ func allAreas() []area {
 		tenantsArea(),
 		chain,
 		workflowArea("04-fanout-1000", "Workflow fan-out 1,000 wide", "fan-outs started together", kindBurst,
-			[]float64{1, 2, 3, 4}, fanShape(998), 1002),
+			[]float64{1, 2, 3, 4, 6, 8, 12, 16, 24}, fanShape(998), 1002),
 		diamond,
 		workflowArea("05-dag-5level", "Workflow DAG: 5 levels with fan-in", "runs/s", kindRate,
-			[]float64{2, 5, 10, 20, 40, 80}, fiveLevelShape, 0),
+			[]float64{2, 5, 10, 20, 40, 80, 120, 160, 240}, fiveLevelShape, 0),
 		schedulesArea(),
 	)
 	areas = append(areas, moreAreas()...)
@@ -35,7 +35,7 @@ func allAreas() []area {
 func httpRunsArea() area {
 	return area{
 		Name: "01-http-runs", Title: "HTTP job runs, trigger to start to complete", Unit: "triggers/s", Kind: kindRate,
-		Steps: []float64{50, 100, 150, 200, 300, 400, 500, 800, 1200}, Tuned: true, Warmup: true,
+		Steps: []float64{50, 100, 150, 200, 300, 400, 500, 650, 800, 1200, 1600}, Tuned: true, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -56,7 +56,7 @@ func httpRunsArea() area {
 func tenantsArea() area {
 	return area{
 		Name: "12-tenants", Title: "Multi-tenant: 10 projects with run limits", Unit: "triggers/s", Kind: kindRate,
-		Steps: []float64{50, 100, 150, 200, 300, 500, 800}, Tuned: true, Warmup: true,
+		Steps: []float64{50, 100, 150, 200, 300, 500, 800, 1200}, Tuned: true, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			targets := make([]target, 0, 10)
 			for i := range 10 {

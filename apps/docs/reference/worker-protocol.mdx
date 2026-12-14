@@ -1,0 +1,215 @@
+---
+title: "Worker Protocol"
+description: "The messages a worker and Strait exchange on a gRPC stream, with their rules, limits and error codes."
+icon: "cable"
+---
+
+Read this page when you write a worker without a Strait SDK, or when you need the meaning of an error code. To run workers with an SDK, see [Run Private Workers](/guides/private-workers).
+
+The protocol is defined in [`worker.proto`](https://github.com/strait-dev/strait/blob/master/apps/strait/proto/worker/v1/worker.proto), which is the source of truth for field names and types. The current version is in [Protocol Compatibility](/reference/protocol-compat).
+
+## The Stream
+
+A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and sends its API key in the `authorization` metadata as `Bearer <key>`. The key needs the `workers:connect` scope. No message body carries the key.
+
+1. The worker sends `registration` first, with the `protocol_version` it speaks. Any other first message is refused, and a stream that sends nothing for 10 seconds is closed. A version outside [the support rule](/reference/protocol-compat#the-support-rule) is refused before the worker is registered. So is a `worker_id`, queue or job slug that holds a control character, with `ERROR_CODE_INVALID_MESSAGE` and the name of the field. In `hostname` and `sdk_version` a control character becomes a space.
+2. Strait answers with `ack`, whose `id` is the worker ID, then with `connected`, and then starts to send `task_assignment`.
+3. The worker sends `ack` with the run ID, runs the call, and sends `heartbeat` while the stream is open.
+4. The worker sends `task_result` with the `run_id`, `assignment_id`, `attempt` and `claim_generation` of the assignment.
+5. After a lost stream, the worker connects again and reports its calls in `in_flight_tasks`. Strait gives up a call that a gateway had sent and the worker does not report, and the run is retried as its job allows. A reported call that is no longer open gets a `cancel_task` right after `connected`.
+
+To stop a worker, send the last results, close your side of the stream, and read until the stream ends. An end with the status `OK` says that Strait has stored every result you sent. With any other status, connect again and report the calls you answered in `in_flight_tasks`. A worker that exits without waiting can lose its last result, and that run is then retried.
+
+`cancel_task` carries the `assignment_id` of the call to stop. Two attempts of one run can be on a worker at the same time, so stop that call only. The `reason` is text for your log.
+
+A result for a call that is not open is dropped: Strait ended the call, gave the run to another attempt, or has an answer already. The stream stays open and the worker gets an `error` message with `ERROR_CODE_STALE_ASSIGNMENT` and the `run_id` and `assignment_id` of the result. This message and the `cancel_task` after a reconnect say the same for a call that does not exist and for one that belongs to another worker. The first late result of a run that has ended is kept for its history and gets no message.
+
+Every API key that cannot connect a worker gets the same answer, `ERROR_CODE_AUTH_FAILED`: an unknown key, a revoked or expired one, and one without the scope. The server log names the reason.
+
+## Queues and Jobs
+
+`queues` names the queues a worker serves, and `job_slugs` the jobs it runs. Strait sends a worker only runs of those jobs.
+
+- An empty `job_slugs` takes every job of the worker's queues.
+- A run of a job that no connected worker lists stays `queued` until a worker that takes it connects. Nothing fails, so check the lists when a run does not start.
+- List every job the process has a handler for, 256 at most. When you add a job, deploy the workers that list it before you trigger it.
+
+## The Connection Token
+
+`connected` holds a connection token. It proves that the stream's API key was checked a short time ago, and it lives at most 5 minutes and never longer than the key.
+
+1. Wait for `refresh_after_ms` from the moment the token arrived. That is two thirds of its life.
+2. Send `token_refresh` with the token.
+3. Strait reads the API key again and answers with `connection_token`, which holds the next token. Go back to step 1.
+
+| What happens | Answer |
+|---|---|
+| The key was revoked or expired, or lost its scope | The stream closes with `ERROR_CODE_CREDENTIAL_ENDED`. |
+| The token is not one of this stream, or it ended | The stream closes with `ERROR_CODE_AUTH_FAILED`, or `ERROR_CODE_STREAM_STALLED` when it ended. |
+| Strait cannot read the key now | An `error` message with `ERROR_CODE_UNAVAILABLE`. Wait `retry_after_ms` and send `token_refresh` again. |
+| No refresh before the token ends | The stream closes with `ERROR_CODE_STREAM_STALLED`. Connect again. |
+
+Send at most one `token_refresh` each second. The token works only on its own stream. It does not open a stream and it is not an API credential, so a worker always connects with its API key. Keep the token in memory and out of your logs.
+
+A revoked key closes its streams at once. The token covers the case where that signal is lost.
+
+## Shutting Down
+
+**The worker shuts down.**
+
+1. Send `drain`. Strait shows the worker as `draining`.
+2. Wait for `drain_confirmed`. An assignment that was already on its way arrives before it, and none arrives after it on this stream. The confirmation does not wait for your running calls.
+3. Finish the calls and send their results.
+4. Close your side of the stream, and wait until the stream has ended. Strait does not confirm a result, so the end of the stream is the sign that the results arrived.
+
+A server that is older than this message sends no new call either, but it does not answer. Wait 5 seconds for `drain_confirmed` at most, then go on with step 3. The worker becomes active again when it registers anew.
+
+**The server shuts down.** It sends `drain` with a `reason` and `grace_ms`, the time your calls have left, and no new call. Keep sending heartbeats and results. Once the worker has no call left, the server closes the stream with `ERROR_CODE_DRAINING`. Connect again, and another gateway takes the stream. When the time is over the server closes the stream anyway, and calls without a result are tried again as their job allows. A registration that reaches a server in its drain gets the same code.
+
+## Messages from a Worker
+
+| Message | Meaning |
+|---|---|
+| `registration` | Who the worker is, the [queues and jobs](#queues-and-jobs) it serves, how many calls it can hold, and the calls it still has from an earlier stream. |
+| `heartbeat` | The worker is alive. A stream that stays silent is closed. |
+| `task_result` | The outcome of one call. |
+| `log_line` | One log line of a running call. |
+| `ack` | The worker received an assignment. |
+| `credits` | How many calls the worker can hold at once, as a total. `0` pauses the worker. |
+| `token_refresh` | Asks for a new connection token. |
+| `drain` | The worker is shutting down and wants no new calls. |
+| `tool_catalog` | Every typed tool the worker serves. A later catalog replaces it. |
+
+## Messages from Strait
+
+| Message | Meaning |
+|---|---|
+| `task_assignment` | One call to run. |
+| `cancel_task` | Stop a call. |
+| `ack` | Strait received a message. |
+| `connected` | The registration was accepted. It holds the server's protocol version and a connection token. |
+| `connection_token` | The answer to `token_refresh`. |
+| `drain` | This server is shutting down. Finish the running calls, then connect again. |
+| `drain_confirmed` | The answer to the worker's `drain`. No assignment follows on this stream. |
+| `error` | Something was refused and the stream stays open. |
+
+## Reconnecting with Calls
+
+A registration names every call the worker still has in `in_flight_tasks`. Each entry has the `run_id`, `assignment_id`, `attempt` and `claim_generation` of the assignment, and a `status`:
+
+| `status` | Meaning | What Strait does |
+|---|---|---|
+| `running` | The worker still works on the call. | The call goes on if it is still open. Send its `task_result` on the new stream. |
+| `completed` | The call succeeded. `output_json` holds its output. | Stores the result. |
+| `failed` | The call failed. `error_message` and `failure_reason` say why. | Stores the result. |
+| `abandoned` | The worker lost the call and has no answer. | Ends the attempt, and the run is retried as its job allows. |
+
+Any other word counts as `running`, and the server logs a warning. Older servers log it for `running` too.
+
+A call is still open when the server did not see the old stream end, such as after a break in the network or the crash of a gateway. Register on the new stream without closing the old one first: a server that sees a stream end gives its unanswered calls up. Count the calls that still run as taken in `slots_available`.
+
+## Messages Not in Use Yet
+
+Version 1.0 defines these messages and fields, but this server does not act on them yet:
+
+- It accepts and ignores `credits` and `tool_catalog`. They never close a stream.
+- It does not set `run_kind`, `saved_results` or `payload_ref` in an assignment.
+- It refuses `output_ref`. See [Outputs](#outputs).
+- It does not apply the limits for saved results, credits and tools below.
+
+A worker sends these two messages, `drain` and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
+
+`drain_confirmed` joined version 1.0 later. A worker that does not know it ignores it, and a worker that waits for it needs a time limit, as in [Shutting Down](#shutting-down).
+
+## Rules
+
+- **IDs** are opaque text. Send them back unchanged.
+- **`run_id`** is the public ID of the run: `run_` and 26 lowercase letters and digits, such as `run_01m9qqrmjgf0kbh3n1vwrszxad`. API answers show the same run with its UUID. The run routes of the API accept both forms, in the path and in the `run_ids` of [the bulk routes](/api-reference/runs#run-ids), so you can use the ID a worker logged. Do not parse it as a UUID.
+- **Durations** are whole milliseconds in a field that ends in `_ms`. **Points in time** are `google.protobuf.Timestamp`. `timeout_secs`, `timestamp_unix` and `timestamp_unix_ms` are older than version 1.0. `timeout_ms`, `sent_at` and `logged_at` win when both are set.
+- **Unknown fields and messages** must be ignored. A new server can send them.
+- **`idempotency_key`** is the same on every attempt of a run. Use it to make a handler safe to run twice.
+- **`claim_generation`** in a result is the value from the assignment. Strait refuses a result with another one. A run can be paused and started again on the same attempt, and only this number tells the two calls apart.
+- **`failure_reason`** says why a call with the status `failed` failed, in `task_result` and in `in_flight_tasks`. `FAILURE_REASON_JOB_ERROR` lets the run follow its retry policy. `FAILURE_REASON_NON_RETRYABLE` ends the run without another attempt, with the reason `non_retryable` and your `error_message`. No reason, or a value Strait does not know, counts as a job error. On any other status the field has no effect. Strait decides every other reason a run can fail for.
+- **Hidden fields** of a tool are JSON Pointers into its input, such as `/card/number`. `*` stands for every item of a list, as in `/items/*/ssn`. Each must exist in the input schema.
+
+## Outputs
+
+A worker sends the output of a call as JSON in `output_json`, up to 1 MiB. Check the size before you send it: a larger message than the whole-message limit below closes the stream.
+
+Strait refuses a successful result whose output is larger, or that carries an `output_ref`, because references are not supported yet. The stream stays open and the worker gets an `error` message:
+
+- `ERROR_CODE_OUTPUT_TOO_LARGE` with the field `task_result.output_json` for an output over 1 MiB.
+- `ERROR_CODE_INVALID_MESSAGE` with the field `task_result.output_ref` for a reference.
+
+The run fails with the reason `non_retryable` and the same text, because another attempt would return the same output. To return more, store the value yourself and return its address.
+
+The same rules hold for `in_flight_tasks`. A registration carries all of its outputs in one message. Report as many calls as fit; a call you leave out runs again.
+
+## Rate and Stream Limits
+
+A project may have 1,000 worker streams open at once and an API key 100, unless the [deployment](/configuration/environment-variables#usage-limits) sets other limits. A stream over a limit is refused before its registration is read, with `ERROR_CODE_QUOTA_EXCEEDED` and `retry_after_ms`. The same numbers are in the gRPC trailers `x-ratelimit-limit`, `x-ratelimit-remaining` and `retry-after` (seconds).
+
+One stream may send 200 `log_line` and `tool_catalog` messages per second, with a burst of 400. Over that, Strait reads the stream more slowly, so `send` blocks in the worker. It drops nothing and does not close the stream for it. Heartbeats and results are not counted, but messages arrive in order: one sent behind a flood of log lines waits for them.
+
+A handler that writes 2,000 log lines at once and then returns holds its result back for about 8 seconds: 400 lines pass at once, and the other 1,600 at 200 a second. The run is not over for that time, so it can reach its timeout, and a heartbeat that waits too long closes the stream. To avoid it:
+
+- Keep a worker below 200 log lines a second, all of its calls together.
+- Put many lines in one `log_line`, with line breaks in `message`, or leave debug lines out.
+- Send a large log to your own log system and return its address.
+
+## Limits
+
+Let your gRPC client read messages of the gateway's size: most clients stop at 4 MiB. The payload of an assignment is JSON as the database writes it, with a space after each comma and colon, so it can be larger than what the trigger sent. A payload too large for one message fails the run with the reason `non_retryable`.
+
+{/* generated:limits, do not edit: run make proto-release in apps/strait */}
+
+| What | Largest |
+|---|---|
+| `task_result` or `registration`, whole message | 2 MiB |
+| Any other message from a worker | 1 MiB |
+| Message from a gateway | 8 MiB |
+| Output of one call | 1 MiB |
+| Saved step results of one assignment, together | 1 MiB |
+| Credits of one worker | 1024 |
+| Tools of one worker | 128 |
+| Tool catalog | 512 KiB |
+| Input schema of one tool | 64 KiB |
+| Nesting of an input schema | 64 levels |
+| Description of one tool | 4 KiB |
+| Hidden fields of one tool | 64 |
+| Timeout of one tool | 24 hours |
+
+{/* end generated:limits */}
+
+## Error Codes
+
+When Strait closes a stream, the details of the gRPC status hold an `ErrorDetail`. An `error` message carries the same detail on a stream that stays open. Act on the code, not on the text of the message.
+
+{/* generated:errors, do not edit: run make proto-release in apps/strait */}
+
+| Code | Kind | gRPC status | Reconnect | What the worker does |
+|---|---|---|---|---|
+| `ERROR_CODE_AUTH_FAILED` | auth | `Unauthenticated` | No | Stop. Check that the API key is active and has the `workers:connect` scope. |
+| `ERROR_CODE_CREDENTIAL_ENDED` | auth | `Unauthenticated` | No | Stop. Start the worker again with a new API key. |
+| `ERROR_CODE_VERSION_INVALID` | version | `InvalidArgument` | No | Stop. Send `protocol_version` as `major.minor`. |
+| `ERROR_CODE_UPGRADE_REQUIRED` | version | `FailedPrecondition` | No | Stop. Upgrade the SDK to one that speaks `minimum_version` or later. |
+| `ERROR_CODE_SERVER_OLDER` | version | `FailedPrecondition` | No | Stop. Upgrade the server, or use an SDK that speaks `maximum_version`. |
+| `ERROR_CODE_QUOTA_EXCEEDED` | quota | `ResourceExhausted` | No | Stop, unless `retry_after_ms` is set: then wait that long and connect again. |
+| `ERROR_CODE_INVALID_MESSAGE` | protocol | `InvalidArgument` | No | Do not send the message again. `field` names what broke the rule. |
+| `ERROR_CODE_OUTPUT_TOO_LARGE` | protocol | `InvalidArgument` | No | Do not send the output again. It is over the largest size a result carries, and the run failed. |
+| `ERROR_CODE_STALE_ASSIGNMENT` | protocol | `FailedPrecondition` | No | Drop the call. Strait already gave it to another attempt or ended it. |
+| `ERROR_CODE_WORKER_ID_IN_USE` | protocol | `AlreadyExists` | No | Stop. Give this worker its own `worker_id`. |
+| `ERROR_CODE_STREAM_STALLED` | protocol | `DeadlineExceeded` | Yes | Connect again with backoff. Read the stream and send heartbeats while calls run. |
+| `ERROR_CODE_UNAVAILABLE` | unavailable | `Unavailable` | Yes | Connect again with backoff, and report unfinished calls in `in_flight_tasks`. |
+| `ERROR_CODE_DRAINING` | unavailable | `Unavailable` | Yes | Connect again. Another gateway takes the stream. |
+| `ERROR_CODE_DISCONNECTED` | unavailable | `Unavailable` | Yes | Connect again with backoff. |
+
+{/* end generated:errors */}
+
+When a stream ends with no detail, use the gRPC status: connect again with backoff on `Unavailable` and `DeadlineExceeded`, and stop on any other status in the table.
+
+## Related
+
+- [Protocol Compatibility](/reference/protocol-compat)
+- [Run Private Workers](/guides/private-workers)
+- [Private Worker Disconnected](/guides/troubleshooting-private-worker)

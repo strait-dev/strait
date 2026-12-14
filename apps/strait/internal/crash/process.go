@@ -22,6 +22,7 @@ import (
 
 	"github.com/sourcegraph/conc"
 
+	"strait/internal/config"
 	"strait/internal/crashpoint"
 )
 
@@ -29,14 +30,19 @@ import (
 type Mode string
 
 const (
-	ModeAPI    Mode = "api"
-	ModeWorker Mode = "worker"
-	ModeAll    Mode = "all"
+	ModeAPI     Mode = config.ModeAPI
+	ModeEngine  Mode = config.ModeEngine
+	ModeGateway Mode = config.ModeGateway
+	ModeAll     Mode = config.ModeAll
 )
 
-// workerReadyLog is the log message a worker or all process writes once its
-// executor polls the queue.
-const workerReadyLog = "executor started"
+// executorReadyLog is the log message a process writes once its executor polls
+// the queue. Only engine and all processes run an executor.
+const executorReadyLog = "executor started"
+
+// gatewayReadyLog is the log message of a gateway process, which has no executor, once workers can
+// connect to it.
+const gatewayReadyLog = "grpc server listening"
 
 const logTailLines = 200
 
@@ -115,7 +121,8 @@ func (p *Process) Name() string { return p.spec.Name }
 // ServesAPI reports whether the process serves the HTTP API.
 func (p *Process) ServesAPI() bool { return p.spec.Mode == ModeAPI || p.spec.Mode == ModeAll }
 
-// BaseURL is the HTTP API address of a process that serves the API.
+// BaseURL is the address of the HTTP API, or of the ops listener of a process
+// that serves no API.
 func (p *Process) BaseURL() string { return fmt.Sprintf("http://127.0.0.1:%d", p.port) }
 
 // SetEnv sets an environment variable for the next start, over the spec.
@@ -188,6 +195,23 @@ func (p *Process) Exited() <-chan struct{} {
 	return p.done
 }
 
+// ExitCode is what the last incarnation exited with: 0 for a clean exit, and -1 when a signal
+// ended it or it has not exited.
+func (p *Process) ExitCode() int {
+	if p.Running() {
+		return -1
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.exitErr == nil {
+		return 0
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](p.exitErr); ok {
+		return exit.ExitCode()
+	}
+	return -1
+}
+
 // SelfKilled reports whether the last incarnation died at a kill point.
 func (p *Process) SelfKilled() bool {
 	p.mu.Lock()
@@ -196,8 +220,8 @@ func (p *Process) SelfKilled() bool {
 }
 
 // Start launches the process and waits until it is ready: an API process
-// answers /health, a worker process logged that its executor started. It
-// fails if the process is already running.
+// answers /health, an engine process logged that its executor started, and a
+// gateway that it listens. It fails if the process is already running.
 //
 //nolint:maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (p *Process) Start(ctx context.Context) error {
@@ -215,7 +239,10 @@ func (p *Process) Start(ctx context.Context) error {
 	maps.Copy(env, p.spec.Env)
 	maps.Copy(env, p.extraEnv)
 	p.mu.Unlock()
+	// A process opens one HTTP listener: the API's, or the ops listener of a mode
+	// without one.
 	env["PORT"] = strconv.Itoa(p.port)
+	env["OPS_PORT"] = strconv.Itoa(p.port)
 	cmd.Env = os.Environ()
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -415,6 +442,13 @@ func (p *Process) writeLogFile(line string) {
 	_, _ = p.logFile.WriteString(line + "\n")
 }
 
+func (p *Process) readyLog() string {
+	if p.spec.Mode == ModeGateway {
+		return gatewayReadyLog
+	}
+	return executorReadyLog
+}
+
 func (p *Process) scanLogs(r io.Reader, markReady func()) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -434,7 +468,7 @@ func (p *Process) scanLogs(r io.Reader, markReady func()) {
 			p.selfKilled = true
 		}
 		p.mu.Unlock()
-		if strings.Contains(line, workerReadyLog) {
+		if strings.Contains(line, p.readyLog()) {
 			markReady()
 		}
 	}

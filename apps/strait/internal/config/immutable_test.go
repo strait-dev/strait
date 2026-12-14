@@ -15,9 +15,9 @@ func TestCFG041ConfigIsReadOnceAndCopiesAreIndependent(t *testing.T) {
 		t.Setenv("CORS_ALLOWED_ORIGINS", "https://a.example,https://b.example")
 		t.Setenv("ENCRYPTION_KEY_OLD", "old-1,old-2")
 
-		first, err := Load()
+		first, err := LoadForMode("")
 		require.NoError(t, err)
-		second, err := Load()
+		second, err := LoadForMode("")
 		require.NoError(t, err)
 		require.Equal(t, first, second)
 

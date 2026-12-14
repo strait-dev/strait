@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -431,6 +432,45 @@ func TestAreas(t *testing.T) {
 		}
 	})
 
+	t.Run("LOAD-033 the ladders reach past the loads the last matrix held", func(t *testing.T) {
+		t.Parallel()
+
+		held := map[string]float64{
+			"03-chain-50": 8, "04-fanout-1000": 4, "06-schedules": 10000, "11-sse-1000": 1000, "11-sse-10000": 10000,
+		}
+		for _, a := range areas {
+			if top, ok := held[a.Name]; ok {
+				assert.Greater(t, slices.Max(a.Steps), top, a.Name)
+				assert.Contains(t, a.Steps, top, "%s keeps the load the older cells were read at", a.Name)
+			}
+			if a.Always != 0 {
+				assert.Contains(t, a.Steps, a.Always, a.Name)
+			}
+		}
+	})
+
+	t.Run("LOAD-033 a step that broke ends the ladder but for the load the report carries", func(t *testing.T) {
+		t.Parallel()
+
+		a := area{Steps: []float64{1, 2, 3, 4}, Always: 3}
+		broke := []stepOut{{Load: 1, Held: false}}
+
+		assert.True(t, a.runsNext(nil, 1), "the first step always runs")
+		assert.False(t, a.runsNext(broke, 2))
+		assert.True(t, a.runsNext(broke, 3))
+		assert.False(t, a.runsNext([]stepOut{{Load: 1, Held: false}, {Load: 3, Held: false}}, 4))
+		assert.True(t, a.runsNext([]stepOut{{Load: 1, Held: true}}, 2))
+	})
+
+	t.Run("LOAD-033 longer steps get a longer cell", func(t *testing.T) {
+		t.Parallel()
+
+		a := area{Timeout: 25 * time.Minute}
+
+		assert.Equal(t, cellTimeout, (&area{}).timeout(scale{Duration: 0.1}), "a quick pass keeps the bound")
+		assert.Equal(t, 50*time.Minute, a.timeout(scale{Duration: 2}))
+	})
+
 	t.Run("LOAD-033 an unknown area is refused", func(t *testing.T) {
 		t.Parallel()
 
@@ -458,6 +498,62 @@ func TestAreas(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, got[0].Needs("master"))
 	})
+}
+
+func TestParseLoads(t *testing.T) {
+	t.Parallel()
+
+	t.Run("LOAD-033 loads are read in the order given", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := parseLoads("300, 450.5")
+
+		require.NoError(t, err)
+		assert.Equal(t, []float64{300, 450.5}, got)
+	})
+
+	t.Run("LOAD-033 no loads leave the ladders as they are", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := parseLoads("")
+
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for _, list := range []string{"fast", "0", "-5", "300,"} {
+		t.Run("LOAD-033 refuses "+list, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseLoads(list)
+
+			assert.Error(t, err)
+		})
+	}
+}
+
+func TestCapacityReportHealth(t *testing.T) {
+	t.Parallel()
+
+	health := seriesOf("runs.dead_ratio", 0.01, 0.01, 0.04)
+	health.Verdict, health.Failures = healthFail, []string{"runs.dead_ratio rose from 0.01 to 0.04"}
+	step := stepOut{Load: 50, Held: true, Health: health}
+	cell := &cellResult{
+		Area: "01-http-runs", Title: "HTTP job runs", Unit: "triggers/s", Kind: string(kindRate), Binary: "v2-final", Config: "default", Round: 1,
+		Steps: []stepOut{step}, Common: &step, MaxLoad: 50,
+	}
+
+	rep := buildCapacity([]*cellResult{cell}, nil, 8)
+	var md strings.Builder
+	require.NoError(t, renderCapacityMarkdown(rep, &md))
+
+	assert.Contains(t, md.String(), "## Queue health", "LOAD-040 the report has the numbers of the highest load held")
+	assert.Contains(t, md.String(), "| HTTP job runs | 50 | 0.01 to 0.04 |")
+	assert.Contains(t, md.String(), "fail: runs.dead_ratio rose from 0.01 to 0.04")
+	trimmed := rep.Areas[0].Configs["default"].Cells["D"].Steps[0].Health
+	assert.Empty(t, trimmed.Samples, "LOAD-040 capacity.json leaves the readings out")
+	assert.InDelta(t, 0.04, trimmed.Metrics["runs.dead_ratio"].Last, 1e-9)
+	assert.Len(t, cell.Steps[0].Health.Samples, 3, "LOAD-040 the recorded cell keeps them")
 }
 
 func TestSink(t *testing.T) {
@@ -1012,5 +1108,41 @@ func TestFnum(t *testing.T) {
 
 	for v, want := range map[float64]string{0: "0", 0.456: "0.46", 12.34: "12.3", 123.4: "123", 12345.6: "12346", 50: "50", 1: "1"} {
 		assert.Equal(t, want, fnum(v))
+	}
+}
+
+// LOAD-033: one send resolves a page of waits, so the event area sends until all are resolved, and it
+// stops when a send resolves none.
+func TestSendUntilResolved(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("refused")
+	for _, tc := range []struct {
+		name     string
+		want     int
+		answers  []int
+		err      error
+		resolved int
+		sends    int
+	}{
+		{name: "one page", want: 1000, answers: []int{1000}, resolved: 1000, sends: 1},
+		{name: "two pages", want: 1500, answers: []int{1000, 500}, resolved: 1500, sends: 2},
+		{name: "waits that cannot be resolved", want: 1500, answers: []int{1000, 0}, resolved: 1000, sends: 2},
+		{name: "nothing waits", want: 0},
+		{name: "a refused send", want: 1500, answers: []int{1000}, err: refused, resolved: 1000, sends: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			resolved, sends, err := sendUntilResolved(tc.want, func() (int, error) {
+				calls++
+				if calls > len(tc.answers) {
+					return 0, tc.err
+				}
+				return tc.answers[calls-1], nil
+			})
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.resolved, resolved)
+			assert.Equal(t, tc.sends, sends)
+		})
 	}
 }

@@ -48,7 +48,7 @@ func TestBudgetCountersKilledBetweenReserveAndSettle(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Processes: jobKillProcesses(nil), Endpoint: EndpointConfig{Dedupe: true}})
-	owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+	owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "budgeted"})
 	require.NoError(t, err)
 	scope, err := store.NewProjectScope(s.ProjectID())
@@ -69,7 +69,7 @@ func TestBudgetCountersKilledBetweenReserveAndSettle(t *testing.T) {
 		wctx, wcancel := context.WithTimeout(ctx, time.Minute)
 		defer wcancel()
 		require.NoError(t, waitExit(wctx, owner))
-		require.True(t, owner.SelfKilled(), "worker-1 exited without its kill point")
+		require.True(t, owner.SelfKilled(), "engine-1 exited without its kill point")
 		require.NoError(t, survivor.Resume())
 		status, err := s.WaitRunStatus(ctx, runID, isTerminal)
 		require.NoError(t, err)

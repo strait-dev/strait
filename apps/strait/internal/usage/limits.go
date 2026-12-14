@@ -37,6 +37,10 @@ const (
 	LimitRESTRequestsPerMinute  = domain.UsageLimitRESTRequestsPerMinute
 	LimitMaxDispatchPriority    = domain.UsageLimitMaxDispatchPriority
 	LimitPipelineSteps          = domain.UsageLimitPipelineSteps
+
+	LimitWorkersPerKey           = domain.UsageLimitWorkersPerKey
+	LimitWorkerMessagesPerSecond = domain.UsageLimitWorkerMessagesPerSecond
+	LimitServeCallbacksPerSecond = domain.UsageLimitServeCallbacksPerSecond
 )
 
 // Enforcement modes.

@@ -29,7 +29,7 @@ import (
 // With one pool for every path, all platform work has to ask. The pool is one
 // short of the size that splits: every leader loop holds a connection for its
 // advisory lock, so a smaller one leaves nothing for statements. With a pool per
-// path, the dispatch and background pools carry the scope from the connection.
+// path, the dispatch, timer and background pools carry the scope from the connection.
 func TestServerStatementsAllHaveAScope(t *testing.T) {
 	for _, pools := range []struct{ name, maxConns string }{
 		// One short of the size that splits the pool. Each leader loop holds a
@@ -50,7 +50,7 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI},
-			{Name: "worker", Mode: ModeWorker},
+			{Name: "engine", Mode: ModeEngine},
 		},
 		Env: map[string]string{
 			"DB_MAX_CONNS": maxConns,

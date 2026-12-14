@@ -2,9 +2,8 @@
 
 The ready path of a run: inserting a run with its ready event, and claiming runs from PgQue. It
 also owns enqueue backpressure (the per-project token bucket and the leases cut from it), the
-enqueue outbox writer, the parking of runs that cannot start, and the wake listener that tells an
-executor to look. PostgreSQL holds the run; PgQue's ready-event log only says "this run, at this
-generation, is ready", and a claim moves the run to `running` in the same statement that reads it.
+parking of runs that cannot start, and the wake listener that tells an executor to look. PostgreSQL
+holds the run; PgQue's ready-event log only says "this run, at this generation, is ready", and a claim moves the run to `running` in the same statement that reads it.
 The API, the worker, the scheduler, the workflow engine and `cmd/strait` call it.
 
 ## Interface
@@ -65,24 +64,27 @@ Imports `store`, `domain`, `dbscan`, `usage`, `wake` and `crashpoint`. Imported 
 ## Data
 
 Writes `runs`, `run_attempts`, `run_slots`, `run_parked`, `strait_pgque_ready_events`,
-`strait_pgque_routes` and `project_rate_limits`, and reads `jobs` and the endpoint
-circuit and health tables. The `pgque` schema is the vendored SQL installed by migration
-`000001_extensions_pgque`; Strait's own functions over it (`pgque.nack_many`, `queue_receive`,
-`queue_release_parked`, `queue_purge_dead_letter`) are at the end of that file and in `000025`.
+`strait_pgque_routes` and `project_rate_limits`, and reads `jobs`,
+`projects`, `cost_budgets` and the endpoint circuit and health tables. The `pgque` schema is the
+vendored SQL installed by migration `000001_extensions_pgque`; Strait's own functions over it (`pgque.nack_many`, `queue_receive`,
+`queue_release_parked`, `queue_force_tick`, `queue_purge_dead_letter`) are at the end of that file and in
+`000025`, `000028` and `000061`. A later file can replace a function of an earlier one, so read the last.
 
 ## How it works
 
 1. **Enqueue.** The insert creates the run and sends one `run.ready` event naming the run and its ready
    generation to the queue of its route (HTTP, or one per worker queue). For an HTTP run one statement
    inserts, sends the event, marks it and counts the run (`store.RunWrite`).
-2. **Tick.** A tick turns the events committed since the last tick into one batch. `RunTicker` ticks
+2. **Tick.** A tick turns the events committed since the last tick into one batch. `RunTicker` runs on
+   one engine at a time, the holder of the `queue_ticker` lock (`cmd/strait/ticker.go`), and ticks
    every `QUEUE_PGQUE_TICK_INTERVAL` (50 ms) while its runs make ticks and backs off to
    `QUEUE_PGQUE_TICK_IDLE_INTERVAL` (1 s) when they do not. The ticker sends no notification
    (the vendored PgQue baseline, `000001`): nothing listens on `pgque_<queue>`, and a notification wakes every
    listening backend of the database. A claim also forces a tick so that what committed is
    visible: at most one per `ForcedTickGap` (10 ms) for a route, and a claim that comes sooner waits out
    the rest of the gap instead of skipping the tick. It forces none when ticks are still unread, when
-   another claim's tick began after it did, or when it already holds runs.
+   another claim's tick began after it did, or when it already holds runs. So no claim waits for the
+   ticker, and a gap between two leaders hides no committed event ([specs/tickerleader](../../specs/tickerleader/README.md)).
 3. **Wake and poll gap.** A claim pays the same fixed statements for one run as for a hundred, so the
    executor polls on a wake at most once per `QUEUE_WAKE_POLL_GAP` (40 ms; the first wake after a quiet
    spell polls at once), and the wakes between polls become one poll. The gap doubles up to
@@ -93,7 +95,8 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
 4. **Claim.** PgQue gives a consumer one batch at a time, so the claims of a process share it
    (`pgque_batch.go`): each takes a slice of as many events as it has room for, several run at once, and
    no event is in two slices. When the batch has more events than a claim asked for, one query puts them
-   in claim order by the runs' current priority, then age; the order is read again after 5 s. A slice is
+   in claim order: the projects take turns (`takeTurns`), and the runs of one project go by their current
+   priority, then age; the order is read again after 5 s. A slice is
    claimed in one round trip, which costs what the slice holds and not the batch: the claim moves a
    run to `running` only while it is queued at the generation its event names. It also says whether any
    cost budget covers the run's project or organization (`JobRun.NoCostBudget`), so budget admission
@@ -101,9 +104,17 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
    The claim statement writes only what a move from queued into running can have (`store.RunClaimEffects`:
    timeline, outbox, slot and attempt), not the child, slot release, wait, chain and step effects of a general
    move, because each CTE costs the statement its table's setup and triggers even when it writes nothing.
-5. **Park.** When a run of a limited, paused or disabled job stays queued, a second round trip parks the
+5. **Look ahead.** The HTTP jobs of every project share one route, and the batch after this one is out of
+   reach until this one is acked. So while a batch has more events than a claim asked for, a claim reads a few
+   queued runs of the projects the batch has nothing of from `runs` (`lookAhead` in `pgque_turns.go`) and they
+   take the next turn. Their events stay in the log and are dropped as stale when they are read. One claim at a
+   time looks, 10 ms after the batch came, then every 10 ms while looks find runs and up to every 40 ms while
+   they do not, and never more often than a tenth of the time. A look costs what the jobs with unfinished runs
+   cost, not what their backlogs do. A claim for one project (`DequeueNByProject`) does not look. Model:
+   `specs/projectturns`.
+6. **Park.** When a run of a limited, paused or disabled job stays queued, a second round trip parks the
    runs the job has no room for, and their events are done with. A claim that leaves no such run skips it.
-6. **Acknowledge or return.** When a slice yields at least one claim, the events of the other runs still
+7. **Acknowledge or return.** When a slice yields at least one claim, the events of the other runs still
    queued go back to the batch for another claim. When it yields none they are all returned for redelivery
    after `NackDelay` (1 s), with two exceptions that keep the events in the batch. One is a claim whose
    runs were gone: another process reads the same batch and won them, so the claim tries the next slice.
@@ -189,6 +200,10 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 - **The database clock decides due.** A run created with no state is queued or scheduled by the database
   clock in the insert. The process's guess (`normalizePgQueEnqueueStatus`) only decides whether to set a
   route up first, and the ready event is sent for the runs the insert left `queued`.
+- **A priority orders the runs of one project.** It does not put a run before those of another project: the
+  first run of each project goes before the second of any (`takeTurns`).
+- **A run found ahead of its event is not an event of the batch.** It is never returned to PgQue and never
+  keeps the batch open (`withoutEarly`, `pgQueActiveBatch.Early`). Anything added to the batch must keep that.
 - **A stale event is dropped.** An event whose run left the generation it names is dropped with its batch.
 - **Route setup waits on nobody.** The first run of a route sets it up on a pool connection of its own,
   once per process. Inside a transaction set it up before the transaction begins (`PrepareRouteForJob`,
@@ -217,6 +232,10 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 - **Receive with `queue_receive`**, never `pgque.receive`. Every process receives under one consumer name,
   and PgQue's own locking raises `does not see tick <NULL>` when another process moves the cursor meanwhile
   (`specs/sharedconsumer`).
+- **A claim never relies on the ticker.** It runs on one engine, so nobody ticks for about a second after that
+  engine dies, and for up to 21 s when its network goes silent. Returned events wait that long for their
+  redelivery. `HealthSampler` reports the time since the last tick as `strait_queue_pgque_tick_lag_seconds`:
+  an idle queue is ticked once a minute, and `StraitQueueTickLagHigh` fires past two minutes.
 - **A forced tick is one statement.** `queue_force_tick` (migration 000061) runs PgQue's forced tick
   and the ticker together with its caller's rights, so the application role needs no new grant.
 - **The lag read after a full batch is throttled.** It feeds only a gauge, so it runs at most once a
@@ -258,6 +277,9 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 - A database that stops answering opens the `DBCircuit` the executor wraps its claim in, so a poll skips
   until a half-open probe succeeds. The wait between probes doubles from 2 s to at most 15 s, which bounds how
   long a poller stays idle after the database is back.
+- `strait_queue_oldest_queued_age_seconds` and `strait_queue_lag_seconds` count from when a run became ready:
+  queued, due after its delay, or given room at its job's limit. The first is the longest wait now, sampled;
+  the second is the wait of each claimed run. Runs that wait on purpose are in neither.
 - Metrics to watch: `strait_queue_runs_parked_total` and `strait_queue_parked_runs` by `reason`,
   `strait_queue_parked_swept_total` (a steady rate means releases are being missed),
   `strait_queue_pgque_returned_events_total` by `reason` (`not_claimable`, `invalid`; any `invalid` is a
@@ -268,7 +290,7 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 
 | Variable | Default | Effect |
 |---|---|---|
-| `QUEUE_PGQUE_TICK_INTERVAL` | 50 ms | How often the ready-event log closes a batch while events arrive. |
+| `QUEUE_PGQUE_TICK_INTERVAL` | 50 ms | How often the one ticker of a deployment closes a batch while events arrive. |
 | `QUEUE_PGQUE_TICK_IDLE_INTERVAL` | 1 s | Longest wait between ticker runs when they make no tick; it doubles from the tick interval and resets after a tick. |
 | `QUEUE_WAKE_POLL_GAP` | 40 ms | Least time between two polls a wake causes. |
 | `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | How wide the gap may grow while polls claim many runs. |
@@ -292,13 +314,16 @@ Unit tests drive the dequeue through a mock `store.DBTX`; `-tags integration` ru
 processes around claims (`TestStepHandoffLatency`, with a poll of 20 s, holds the forced tick wait).
 Models: `specs/claim` (claim, acknowledgement, retry release), `specs/returnbatch` (parking, release and
 returning the rest of a batch, with a lost return and a crash), `specs/queueroute`, `specs/route-setup`,
-`specs/parkorder`, `specs/gatepark`, `specs/sharedconsumer`, `specs/rowclaim`, `specs/wake`. Benchmarks:
+`specs/parkorder`, `specs/gatepark`, `specs/sharedconsumer`, `specs/tickerleader`, `specs/projectturns`,
+`specs/rowclaim`, `specs/wake`. `TestP0NoisyNeighbor` in `test/loadtest` measures what a project's backlog costs the others.
+Benchmarks:
 `BenchmarkDecodePgQueReadyEvent`, `BenchmarkLimitBoundCycle` and `BenchmarkTriggerOneProject`.
 Scenario ID prefix: `RUNS`.
 
 ## Changing it
 
-A change to the claim or the acknowledgement changes `specs/claim`; one to parking or releasing changes
+A change to the claim or the acknowledgement changes `specs/claim`; one to the order of a batch or the look
+ahead changes `specs/projectturns`; one to parking or releasing changes
 `specs/returnbatch`; one to route setup changes `specs/queueroute` and `specs/route-setup`. A change to
 the payload keeps the old form readable while events written by the previous release can still be
 delivered. A new setting goes through `internal/config`, `.env.example` and the env page in `apps/docs`.

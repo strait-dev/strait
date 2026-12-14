@@ -844,6 +844,7 @@
             "type": "string"
           },
           "run_ids": {
+            "description": "Runs to cancel, at most 100. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q.",
             "items": {
               "type": "string"
             },
@@ -972,6 +973,7 @@
             "type": "string"
           },
           "run_ids": {
+            "description": "Runs to replay, at most 500, in place of project_id. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q.",
             "items": {
               "type": "string"
             },
@@ -1001,6 +1003,7 @@
             "type": "string"
           },
           "run_ids": {
+            "description": "Runs to replay, at most 100. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q.",
             "items": {
               "type": "string"
             },
@@ -8597,6 +8600,9 @@
           "project_id": {
             "type": "string"
           },
+          "protocol_version": {
+            "type": "string"
+          },
           "queue_name": {
             "type": "string"
           },
@@ -8617,6 +8623,7 @@
           "queue_name",
           "hostname",
           "version",
+          "protocol_version",
           "status",
           "last_seen_at",
           "registered_at"

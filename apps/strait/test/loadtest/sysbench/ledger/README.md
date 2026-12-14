@@ -20,6 +20,8 @@ what each run measured and what to trust in it.
 | 2026-12-08, 200 connections | `ac094a3c8` | `950e5aa80` (v2-old), `280f54ffd` (v2-new, one connection trigger), `798bf1640` (v2-head) | same host | [report](2026-12-08-pool200/report.md) |
 | 2026-12-08, sharded usage rows | `7250b0541` (v2-local) | `9f77c1ddc` (v2-p3-perf-admission-3) | same host | the section below; raw files not kept |
 | 2026-12-09, budget counter shards | `304f87829` (v2-local) | `df73d0b92` (v2-p3-perf-admission-4) | same host | raw files in [2026-12-09](2026-12-09) and [2026-12-09-rerun](2026-12-09-rerun); the section below |
+| 2026-12-13, capacity of one process | none | `7a73570ca` | 4 vCPU, 8 GB sandbox; Postgres 19 and Redis in Docker on the same host | [report](2026-12-13/capacity.md); raw files not kept |
+| 2026-12-13, split processes, ticks, pools, slots and long runs | none | `7a73570ca` | the server, Postgres 19 and Redis on one such sandbox, the load on another | [capacity notes](../../../../docs/perf/capacity-notes.md#split-processes-ticks-pools-and-a-long-run); raw files not kept |
 
 ## Method that applies to every run
 

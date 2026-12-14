@@ -298,6 +298,333 @@ pass, and 10.7 percent of the busy readings in the earlier one).
 - The harness leaves the default project limit (1,000 burst, 500 a second refill), so HTTP runs above 500
   a second may be bucket-bound, not CPU-bound, in these cells.
 
+## Trigger group commit and the sizes of the request pools
+
+Measured on the default 4 vCPU sandbox with the `g-paths` scenarios of `sysbench`: single triggers, run
+reads, run lists and the SDK calls of the runs (heartbeat, checkpoint, complete) at once, for one
+project. Five paired rounds, binaries in turn, fsync on (about 0.1 ms each on this disk), with no added
+delay and with 3 ms to PostgreSQL. A figure is the median of the rounds. Nothing was measured at 16 vCPU.
+
+### Grouping single triggers does not pay
+
+`single` is the code today. `group` collects the triggers of a project for 2 ms, at most 64, and commits
+them in one transaction before it answers any. `no request tx` has no grouping: the trigger is one
+statement that commits by itself.
+
+| Delay, triggers/s | Trigger p50 ms: single / group / no request tx | Trigger p99 ms | Commits per run | Statements per run |
+|---|---|---|---|---|
+| 0 ms, 50 | 1.53 / 3.74 / 1.39 | 3.6 / 5.7 / 3.1 | 21.3 / 21.4 / 21.2 | 46.8 / 46.9 / 46.8 |
+| 0 ms, 100 | 1.51 / 3.75 / 1.43 | 4.4 / 7.3 / 3.8 | 16.3 / 16.3 / 16.4 | 35.4 / 35.4 / 35.4 |
+| 0 ms, 300 | 1.59 / 3.82 / 1.52 | 8.1 / 10.6 / 7.0 | 10.6 / 10.6 / 10.6 | 23.1 / 23.1 / 23.1 |
+| 0 ms, 500 | 2.48 / 4.97 / 2.13 | 14.4 / 17.7 / 22.6 | 9.1 / 8.7 / 9.1 | 20.0 / 20.8 / 20.0 |
+| 3 ms, 50 | 7.96 / 7.28 / 4.73 | 13.0 / 11.1 / 8.4 | 19.4 / 19.5 / 19.4 | 41.1 / 41.1 / 41.0 |
+| 3 ms, 100 | 7.62 / 6.90 / 4.43 | 11.8 / 10.2 / 8.4 | 15.0 / 15.2 / 15.2 | 31.3 / 31.3 / 31.4 |
+| 3 ms, 300 | 8.11 / 7.09 / 4.72 | 13.7 / 24.9 / 9.5 | 9.6 / 9.6 / 9.6 | 20.8 / 20.9 / 20.8 |
+| 3 ms, 500 | 9.22 / 21.23 / 5.41 | 18.3 / 36.2 / 14.2 | 8.0 / 7.7 / 8.1 | 17.4 / 18.3 / 17.8 |
+
+A trigger is one of the 8 to 21 commits of a run, and at these rates 2 ms rarely holds two triggers of a
+project, so a group saves at most 5 percent of the commits and every trigger pays the wait. What helps
+with a distant database is the round trip, not the commit: a trigger without a request transaction makes
+one instead of two. It was not built either, because a trigger that fails after its insert would then
+leave a run behind.
+
+### The API pool needs about as many connections as the trigger pool
+
+`all` mode, `DB_MAX_CONNS=50`, 3 ms to PostgreSQL. The columns are trigger / API connections; `shared` is
+one pool of 22 for both. Refusals are 429 answers a round, of 3,000 heartbeats and 9,000 triggers at 300
+a second and 5,000 and 15,000 at 500.
+
+| Triggers/s | | shared | 18 / 5 | 14 / 9 | 11 / 12 |
+|---|---|---|---|---|---|
+| 300 | heartbeats refused | 0 | 1,099 | 0 | 0 |
+| 300 | run read p50, p99 ms | 4.6, 8.9 | 23.4, 78.9 | 4.3, 38.1 | 4.4, 8.2 |
+| 300 | triggers refused | 6 | 0 | 0 | 18 |
+| 500 | heartbeats refused | 14 | 3,223 | 1,642 | 719 |
+| 500 | run read p50, p99 ms | 6.1, 30.5 | 25.2, 80.3 | 15.3, 76.5 | 6.1, 18.3 |
+| 500 | triggers refused | 85 | 41 | 90 | 71 |
+
+A second run of five rounds compared 11 / 12 with smaller trigger pools: at 300 a second 9 / 14 refused
+282 triggers and 8 / 15 refused 151, where 11 / 12 refused 17 and the shared pool 7. With no delay 11 / 12
+is level with the shared pool or better at 300, 500 and 800 a second. One path stays worse than the
+shared pool: SDK calls at 500 a second with 3 ms, where the runs need more than 12 connections (719
+heartbeats refused against 14 in the first run, 698 against 551 in the second). Such a node needs a
+larger `DB_MAX_CONNS`.
+
+In `api` mode, with an `engine` process on the same box, 20 / 19 was level with one pool of 35 at 300 and
+500 a second with and without the delay, and refused fewer triggers (43 against 144 at 500 with 3 ms).
+27 / 12 refused 811 heartbeats there, and 24 / 15 made run reads slower in four rounds of five.
+
+### Measure on analyzed tables
+
+On an empty table Postgres plans to read all of it, and a prepared statement keeps that plan until the
+table is analyzed. SDK completions then read thousands of buffers each and a round cost 1.7 times the
+Postgres CPU of the next. The scenarios now fill and analyze the tables before they measure. The dispatch
+pool is safe from this (`enable_seqscan=off`), the API and trigger pools are not.
+
+## Split processes, ticks, pools and a long run
+
+Measured on commit `7a73570ca` for ticket P4-20, on default sandboxes of 4 vCPU and 8 GB. Nothing was
+measured at 16 vCPU. Unless a line says otherwise the server, Postgres and Redis had one sandbox and the
+load generator and the customer endpoint another on the same host, 0.5 to 0.8 ms away over a private link
+(`-server-host`). Postgres ran with fsync off. Rounds are paired: the shapes or settings took turns, and a
+figure is the median with the range in brackets where it matters.
+
+Two things about the boxes decided numbers before the server did, so check them first:
+
+- **The disk.** With fsync on, 1 in 100 flushes took 16 ms or more and the worst 104 ms. In worker mode
+  the claim wait p99 was then 0.3 to 2.2 s, `e1` and `e2` missed 600 runs a second and no shape held 800.
+  With fsync off every shape held 800.
+- **The neighbours.** One sandbox lost 25 to 45% of its CPU to its host for half an hour. It held 100
+  worker runs a second where another held 800. A capacity step now records `box_stolen_pct`, and a
+  cell whose step broke while the host took more than 5% is invalid.
+
+### Shapes
+
+`e1`, `e2` and `e3` are `api=1,engine=1..3,gateway=1`; `all` is one process. HTTP runs, three rounds of 24
+seconds. Server and Postgres CPU are ms per run.
+
+| Runs/s | Shape | Claim wait p50, p99 ms | Start p99 ms | Triggers refused | Statements / commits per run | Server / Postgres CPU ms | Box busy |
+|---|---|---|---|---|---|---|---|
+| 300 | all | 7.1, 13 | 17 (16 to 20) | 0 | 8.2 / 4.0 | 1.27 / 2.5 | 30% |
+| 300 | e1 | 7.1, 13 | 16 (16 to 19) | 0 | 8.4 / 4.2 | 1.46 / 2.4 | 30% |
+| 300 | e2 | 4.8, 13 | 20 (20 to 21) | 0 | 11.2 / 6.1 | 1.76 / 3.7 | 42% |
+| 300 | e3 | 5.3, 17 | 31 (23 to 48) | 0 | 13.6 / 7.6 | 1.94 / 4.7 | 52% |
+| 600 | all | 7.1, 14 | 20 (19 to 29) | 0 | 5.2 / 2.5 | 1.03 / 1.6 | 42% |
+| 600 | e1 | 7.2, 16 | 23 (21 to 37) | 0 | 5.3 / 2.6 | 1.04 / 1.7 | 42% |
+| 600 | e2 | 5.4, 31 | 46 (42 to 64) | 0 | 7.0 / 3.9 | 1.32 / 2.6 | 61% |
+| 600 | e3 | 7.0, 86 | 118 (117 to 149) | 0 | 8.3 / 4.6 | 1.37 / 3.1 | 69% |
+| 800 | all | 7.5, 24 | 31 (30 to 74) | 0 | 4.4 / 2.2 | 0.94 / 1.4 | 50% |
+| 800 | e1 | 7.5, 47 | 54 (34 to 178) | 0 | 4.5 / 2.2 | 1.00 / 1.4 | 52% |
+| 800 | e2 | 6.4, 115 | 150 (129 to 191) | 0 | 5.8 / 3.2 | 1.15 / 2.1 | 70% |
+| 800 | e3 | 9.5, 231 | 288 (158 to 302) | 0.06% | 6.6 / 3.7 | 1.14 / 2.6 | 78% |
+| 1,200 | all | 8.5, 54 | 64 (49 to 82) | 0.03% | 3.9 / 2.0 | 0.83 / 1.4 | 68% |
+| 1,200 | e1 | 10, 151 | 164 (97 to 201) | 0.15% | 4.0 / 2.0 | 0.93 / 1.5 | 74% |
+| 1,200 | e2 | 13, 250 | 274 (167 to 333) | 0.17% | 4.6 / 2.4 | 0.95 / 1.8 | 86% |
+| 1,200 | e3 | 24, 354 | 391 (376 to 675) | 0.40% | 4.7 / 2.5 | 0.97 / 1.9 | 89% |
+
+Worker runs over 100 streams, four rounds of 18 seconds:
+
+| Runs/s | Shape | Claim wait p50, p99 ms | Start p99 ms | Statements / commits per run | Server / Postgres CPU ms | Box busy |
+|---|---|---|---|---|---|---|
+| 300 | all | 21, 41 | 45 (45 to 46) | 12.9 / 4.4 | 1.20 / 2.05 | 25% |
+| 300 | e1 | 22, 42 | 48 (48 to 49) | 14.7 / 6.3 | 1.57 / 2.46 | 31% |
+| 300 | e2 | 15, 40 | 47 (46 to 71) | 16.7 / 7.9 | 1.83 / 3.37 | 40% |
+| 300 | e3 | 12, 37 | 46 (45 to 48) | 18.6 / 9.6 | 2.04 / 3.89 | 46% |
+| 600 | all | 19, 42 | 48 (47 to 115) | 11.4 / 3.9 | 1.14 / 2.01 | 49% |
+| 600 | e1 | 21, 95 | 105 (55 to 134) | 13.0 / 5.6 | 1.30 / 2.13 | 53% |
+| 600 | e2 | 17, 157 | 178 (49 to 279) | 13.5 / 6.0 | 1.46 / 2.89 | 67% |
+| 600 | e3 | 14, 139 | 179 (104 to 623) | 14.4 / 6.7 | 1.55 / 3.22 | 74% |
+| 800 | all | 31, 78 | 83 (57 to 127) | 11.3 / 4.0 | 1.12 / 1.91 | 63% |
+| 800 | e1 | 29, 173 | 181 (57 to 425) | 12.3 / 5.1 | 1.21 / 1.89 | 64% |
+| 800 | e2 | 22, 250 | 280 (85 to 840) | 12.5 / 5.3 | 1.34 / 2.41 | 77% |
+| 800 | e3 | 23, 286 | 324 (176 to 430) | 13.2 / 5.8 | 1.37 / 2.70 | 84% |
+
+What follows from it (ADR 0011 of the v2 plan holds the decisions):
+
+- One `engine` beside an `api` and a `gateway` costs what `all` costs for HTTP runs. In worker mode it
+  costs about 1.6 statements and 1.5 commits more a run, because the task reaches the gateway through a
+  row and a `NOTIFY` and not through memory.
+- Each further engine makes the batches smaller (6.2 events at 600 a second with one, 3.8 with two, 2.9
+  with three) and so adds statements, commits and Postgres CPU to every run. On one box that lengthens the
+  p99. The engines do not wait for each other: the median claim wait falls with two.
+- An engine used 47% of one core at 1,200 runs a second, the `api` process 63%. Add an engine for
+  failover, and beyond two only for CPU.
+- `all` sends its worker tasks through the same rows as the split. That costs it 2.2 statements and 0.57 ms
+  of Postgres CPU a run: the insert, shared by a batch, and one update each for the result and the end. The
+  split adds 0.4 statements, the claim by the gateway.
+- With no load `all` commits 33 times a second, `e1` 46 and `e3` 96. At 50 runs a second a run costs 11.4,
+  12.5 and 18.6 commits. In `e3` the extra ones at rest are attempts at leader locks another engine
+  holds (about 28 of 114 transactions a second) and the pollers every engine runs (webhook claims, log
+  drains, debounces, batches, timers). At 50 runs a second they are forced ticks, empty receives and
+  `NOTIFY`.
+
+### Capacity of one process, with higher ladders
+
+The matrix of this file again, on `7a73570ca` with the same shape: one process, one box for the server,
+Postgres, Redis and the load, default settings, fsync off. The top rungs went up, and the project limit of
+500 runs a second is lifted, because most areas of column D had reached their last rung or that limit. "Then"
+is column D, which was recorded and not run again. Figures other than the maximum are at the load D held,
+and they are the medians of the new rounds against the one cell of D that `capacity.json` keeps.
+
+| Area | Then | Now, each round | What breaks first | p99 ms then, now | Commits per unit then, now | Postgres CPU ms per unit then, now |
+|---|---|---|---|---|---|---|
+| HTTP runs a second | 500 | 800, 1,600, 800 | triggers refused at 1,200: 10%, 1.5% | start 19, 18 | 6.9, 2.8 | 2.6, 1.9 |
+| Worker runs a second, 100 streams | 200 | 600, 1,200, 800 | triggers refused at 800 and 1,200 | start 121, 46 | 9.4, 4.9 | 9.5, 2.8 |
+| Worker runs a second, 1,000 streams | 200 | 800, 800, 1,200 | refused 6.5%, start p99 1.04 s at 1,200 | start 204, 47 | 10, 5.5 | 10, 2.9 |
+| Ten tenants, runs a second | 500 | 800, 800, 800 | start p99 5 to 9 s at 1,200 | start 211, 21 | 6.3, 2.9 | 3.2, 2.2 |
+| Chains of 50 steps started a second | 8 | 16, 32, 32 | handoff p99 1.5 s at 24; 32 is the last rung, 800 to 870 steps a second | handoff 190, 71 | 6.2, 3.8 | 6.0, 3.7 |
+| Fan-outs 1,000 wide at once | 4 | 8, 8 | starts refused at 12 | | 3.2, 3.3 | 4.7, 2.7 |
+| DAG of 5 levels, a second | 40 | 80, 80 | handoff p99 2 to 4 s at 120 | handoff 303, 120 | 6.2, 3.7 | 5.2, 2.8 |
+| Diamond, a second | 75 | 200, 200, 100 | handoff p99 over 1 s at 200 or 300 | handoff 208, 39 | 6.1, 5.0 | 7.9, 4.7 |
+| Schedules due at once | 10,000 | 50,000 | not found: 18 s of the 30 s allowed | start 23,233, 3,529 | 7.2, 3.6 | 5.0, 0.5 |
+| Waits resumed by one event | 1,000 | 24,000, 8,000 | 1 error in 12,000 in one round; the last rung in the other | resume 3,572, 797 | 4.3, 1.0 | 7.2, 1.5 |
+| Job chains a second | 100 | 600, 800, 300 | start p99 over 1 s at 400 to 800 | start 168, 17 | 12, 8.1 | 13, 4.1 |
+| Runs with a webhook a second | 200 | 600, 600 | delivery p99 3 s at 800 | delivery 100, 145 | 12, 6.4 | 8.4, 5.6 |
+| API reads a second | 800 | 800, 1,600 | reads refused 8% at the next rung | read 6, 14 (5 to 20) | 1.6, 1.5 | 1.0, 1.4 |
+| SSE streams, 1,000 area | 1,000 | 8,000, 8,000 | not found | stream 54, 40 | 5.1, 3.7 | 2.3, 1.3 |
+| SSE streams, 10,000 area | 10,000 | 25,000, 25,000 | not found: p99 0.6 to 1.0 s at the last rung | stream 230, 158 | 2.4, 2.2 | 0.9, 0.1 |
+
+- Every area holds more than it did, 1.6 to 8 times as much; API reads hold the same or twice. No commit or
+  Postgres figure is clearly worse. The two latencies that are higher are the webhook delivery (100 to 145 ms)
+  and the API read, whose first round ran while the box was busier and whose second gave 5 ms.
+- Workflow steps make 10 to 60% more statements than they did (fan-out 5.9 to 9.4, chain 9.9 to 11, diamond 15
+  to 18) for less Postgres CPU. It was not looked into.
+- One rung is 1.3 to 2 times the one below, and the rounds of one area differ by up to one or two rungs, so a
+  maximum is a range. The box runs the load too: with the generator on a box of its own the same process held
+  1,200 HTTP runs a second in every round.
+- The start at 100 slots made no difference here, in one paired round of seven areas (HTTP 1,200 against
+  800, job chains 600 against 300, 1,000 streams 800 against 1,200, the rest the same or one rung). A ladder
+  climbs slowly enough for the limit to grow with it.
+- Log drains were not measured: a drain refuses a receiver on the box of the server.
+
+The cells are summed up in
+[the ledger](../../test/loadtest/sysbench/ledger/2026-12-13/capacity.md), as column D.
+
+### Tick period
+
+One `all` process, generator on the same box, three rounds. `adaptive` doubles the pause up to a second
+while ticks find nothing.
+
+| Load | | adaptive from 50 ms (default) | adaptive from 20 ms | fixed 50 ms | fixed 20 ms |
+|---|---|---|---|---|---|
+| idle | commits/s | 32 | 33 | 51 | 78 |
+| 10 runs/s | start p50, p99 ms | 12.5, 37 | 12.0, 36 | 12.7, 30 | 12.0, 31 |
+| 10 runs/s | commits per run | 26.3 | 26.5 | 28.3 | 30.8 |
+| 50 runs/s | start p50, p99 ms | 16.1, 28 | 16.1, 39 | 16.1, 34 | 15.8, 28 |
+| 50 runs/s | commits per run | 11.3 | 11.1 | 11.5 | 12.3 |
+| 300 runs/s | start p50, p99 ms | 15.3, 65 | 15.2, 69 | 15.9, 198 | 15.1, 47 |
+| 600 runs/s | start p50, p99 ms | 35, 221 | 33, 802 | 39, 387 | 30, 291 |
+
+The p99 at 300 and 600 differs more between the rounds of one setting than between the settings. A claim
+forces its own tick, so the period does not decide when a run starts. The default stays: 50 ms, backing
+off to 1 s.
+
+### Where the claim tail of the split came from
+
+An earlier run had a claim wait p99 of about 340 ms on the split at 600 worker runs a second, against 69 ms
+in `all`. Two causes, neither of them the split itself:
+
+- **Flushes.** That run had fsync on and the generator on the same box. See the disk above.
+- **Slots.** An executor started with 25 slots (`WORKER_CONCURRENCY`) and grew the limit one step every
+  three seconds, up to 100 (`ADAPTIVE_CONCURRENCY_MAX`). A run holds its slot for longer in the split,
+  because the task goes to the gateway and back through Postgres, so the split needed more slots than `all`
+  and met the limit first. Watched ten times a second, runs queued while Postgres sat idle, until the next
+  step of the limit came.
+
+The default start is now the maximum, 100. One engine, one gateway, rounds in turn:
+
+| Load | | Start at 25 | Claims of 100 runs, not 50 | Start at 100 | Start and maximum at 200 |
+|---|---|---|---|---|---|
+| worker, 800 runs/s, six rounds | claim wait p99 ms | 47 (42 to 100) | 56 (43 to 137) | 43 (42 to 44) | |
+| worker, 800 runs/s, six rounds | start p99 ms | 59 (51 to 112) | 69 (55 to 144) | 56 (54 to 61) | |
+| HTTP, 1,200 runs/s | start p99 ms | 171 (145 to 1,148) | 114 (91 to 185) | 118 (118 to 166) | |
+| every path, 800 runs/s, 3 ms to Postgres | start p50 ms | 1,344 | 1,766 | 164 | 51 |
+| every path, 800 runs/s, 3 ms to Postgres | start p99 ms | 1,984 | 2,076 | 602 (356 to 847) | 151 (151 to 152) |
+
+Claims of 100 runs had three worker rounds. Their HTTP and 3 ms figures were paired with rounds of their
+own at 50, which gave 176 ms (108 to 248) and 1,720 ms (1,645 to 2,001). That is no clear gain without the
+delay and none with it, so `MAX_DEQUEUE_BATCH_SIZE` stays 50.
+
+In `all` a start at 100 took the HTTP start p99 at 1,200 a second from 62 to 45 ms. CPU, memory, statements
+and commits a run were level or lower. With a distant database 100 slots are still few: a run holds one for
+about 0.1 s there, so one engine stops near 900 runs a second while its CPU and its connections are free.
+Raise `ADAPTIVE_CONCURRENCY_MAX` there. The default maximum did not move, because it is also the most calls
+one process makes at once to the services of customers.
+
+### Pool shares of every mode
+
+`g-paths` at 600 and 800 triggers a second, with 200 reads a second and the SDK calls of a third of the
+runs. Two rounds; refusals are a round's, of 18,000 and 24,000 triggers and 6,000 and 8,000 of each SDK
+call. A budget of 50 connections a process, so 50 in `all` and 150 in `e1`. Slots started at 25.
+
+| Delay, triggers/s | | `all` 50 | `all` 80 | `e1` |
+|---|---|---|---|---|
+| 0 ms, 600 | start p99 ms; anything refused | 60; 0 | | 140; 0 |
+| 0 ms, 800 | start p99 ms; triggers refused | 252; 27 (0 to 54) | | 367; 0 |
+| 3 ms, 600 | triggers; heartbeats refused | 0 to 282; 1,159 | 0; 0 | 0; 0 |
+| 3 ms, 600 | start p99 ms | 1,257 | 422 | 674 |
+| 3 ms, 800 | triggers; heartbeats refused | 0 to 40; 3,352 | 0; 1,174 | 52; 1,418 |
+| 3 ms, 800 | start p99 ms | 1,769 | 1,415 | 2,267 |
+
+The most connections each pool had in use at a reading, in any of these loads or the worker ones:
+
+| Pool | `all` 50 | `api` | `engine` | `gateway` |
+|---|---|---|---|---|
+| `trigger` | 10 of 11, refuses in worker mode at 3 ms | 18 of 20, refuses 1% there at 800 | | |
+| `api` | 12 of 12, refuses | 19 of 19, refuses at 800 | | |
+| `dispatch` | 10 of 10, waits of 4 to 6 ms | | 27 of 27, waits of 4 ms | 23 of 35 |
+| `background` | 3 of 3, waits of 8 ms | 1 of 7 | 8 of 8, waits of 4 to 13 ms | 2 of 15 |
+
+- **`engine` and `gateway`: nothing to change.** With no delay the dispatch pool of an engine never had more
+  than 18 connections out. It filled only for worker runs at 600 and 800 a second with 3 ms, where 4,500
+  acquires over 25,000 runs waited 4 ms each and nothing was refused. The gateway always had connections
+  left.
+- **`all` and `api`: the shares stay.** With no delay nothing was refused below 800. With 3 ms the API pool
+  fills first because an SDK call makes several round trips, and the trigger pool has no connections to give
+  it: smaller trigger pools refused triggers when they were measured for the section above. What helps is the
+  budget. A database 3 ms away needs `DB_MAX_CONNS=80` for 600 runs a second in one process, or a split.
+- **A worker trigger costs a distant database more.** The trigger of an HTTP job is one statement. That of a
+  worker job is a transaction of about seven round trips, because its route follows from the version the
+  insert pins. At 600 a second with 3 ms `all` refused 18% of the worker triggers and `e1`, with 20
+  connections for them, 0.01%; at 800 `e1` refused 1%.
+
+### Half an hour on split processes
+
+`api=1,engine=2,gateway=1` with 100 slots an engine, at 800 HTTP runs a second, which is about 70% of the
+1,200 this shape held, with 100 inbound events a second on top. The limits of [queue health](queue-health.md)
+were on, and the verdict was a pass. No limit moved.
+
+| | |
+|---|---|
+| Runs | 1,434,953 in 30 minutes; 0.35% of the triggers refused, all accepted runs finished |
+| Start p50, p99 | 27, 108 ms |
+| Claim wait p99 | 66 ms |
+| Box CPU; `api` and each engine | 76%; 50% and 39% of a core |
+| A run | 5.6 statements, 2.8 commits, 21 kB of WAL |
+| Unread ticks | 2 at most |
+| Oldest snapshot | 0.33 s at most |
+
+The refusals came in bursts of about a second, with the checkpoints: at 17 MB of WAL a second the default
+`max_wal_size` of 1 GB starts one about every 23 seconds. Raise it for a load like this one.
+
+On disk the 1.44 million runs took 5.6 GB in `event_outbox`, 2.0 GB in `runs` and 473 MB in `run_events`.
+`event_outbox` has a partition a day, so its rows go with a partition and not one by one.
+
+### Dead rows of `run_events` and `events`
+
+The question was whether either needs partitions: yes if dead rows end above 20% of the live ones, or if
+vacuum cannot keep the oldest snapshot under 60 seconds. Three loads of 800 runs and 100 inbound events a
+second. The rows of a finished run stay for whole days, so a short load deletes nothing by itself. In the
+third, every row finished after 280 seconds was dated 32 days back, and the retention passes then deleted
+them while the load went on.
+
+| Load | `run_events` dead, end and highest | `events` dead, end and highest | Oldest snapshot |
+|---|---|---|---|
+| 30 minutes | 0%, 0% | 0.5%, 5.4% | 0.33 s |
+| 15 minutes | 0%, 0% | 2.1%, 5.8% | 0.48 s |
+| 17 minutes with a delete of everything old | 0%, 296% | 1.3%, 101% | 0.50 s |
+
+The highest values leave out the first minute, when the tables are nearly empty. **Neither table is
+partitioned.** Rows of `run_events` are only inserted, so the one thing that makes them dead is retention.
+The third load is the worst case of that: 212,319 runs, more than were left, went in one pass of about a
+minute. The next vacuum had removed every dead row of `run_events` within 40 seconds of the pass, and those
+of `events` within 40 seconds of theirs. The claim wait p99 went from a median of 30 ms before to 53 ms
+during the pass. In steady use a pass removes what five minutes of load left behind, which is 0.35% of
+the table with one day of retention.
+
+That pass also shows the limit of retention: it may work for a minute in every five, so it deletes about 700
+runs a second at most. An installation that runs more than that all day keeps more than its retention says.
+The third load reads "not held" in its own report, because the harness counts a deleted run as one that never
+finished. 0.04% of its triggers were refused.
+
+### Alert thresholds
+
+| Alert | Checked against | Result |
+|---|---|---|
+| A database pool refuses more than 1 request a second | the 30 minute load, which is healthy | fired: the five minute rate was above 1 for 645 s and reached 10.7. Changed to above 1 a second and above 1% of all requests |
+| Half the worker streams lost in 15 minutes | 100 streams under load in every shape | none lost; kept |
+| Oldest queued run 60 s | every held load | under 2 s; kept |
+
 ## Decisions taken without asking
 
 - One round for schedules, the 5 level DAG, job chaining, both SSE areas and tenants, for time

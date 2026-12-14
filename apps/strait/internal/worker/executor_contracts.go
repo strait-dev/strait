@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
@@ -53,6 +52,7 @@ type ExecutorStore interface {
 	RecordCallSent(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) (bool, error)
 	RecordCallsSent(ctx context.Context, system store.SystemScope, calls []store.SentCall) ([]bool, error)
 	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
+	SettleIgnoredWorkerAnswer(ctx context.Context, scope store.ProjectScope, answer store.AnsweredClaim) (held bool, err error)
 }
 
 type existingRunEnqueuer interface {
@@ -96,14 +96,12 @@ type WorkflowCallback interface {
 
 // WorkerRunDispatcher is the worker plane as the executor uses it: dispatch
 // sends the run, and the executor closes the assignment once the run holds the
-// result. Injected via ExecutorConfig.WorkerDispatcher; grpc.WorkerDispatcher
-// satisfies it.
+// result. cmd/strait injects it through ExecutorConfig.WorkerDispatcher:
+// workers.LocalFirst or workers.Sender.
 type WorkerRunDispatcher interface {
 	dispatch.Workers
 	CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error
 }
-
-var _ WorkerRunDispatcher = (*workergrpc.WorkerDispatcher)(nil)
 
 type SecretDecryptor interface {
 	Decrypt(ciphertext []byte) ([]byte, error)

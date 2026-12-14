@@ -613,11 +613,33 @@ func (q *PgQueQueue) releaseAsLeader(ctx context.Context, lock, op string, relea
 	})
 }
 
+// maxRoutesPerRelease bounds how many routes one release sets up. The next pass goes on with the rest.
+const maxRoutesPerRelease = 32
+
+// releaseInTx runs release in a transaction of its own and commits. release starts again after
+// a rollback when it needs a route that is not set up: the pool may have no second connection
+// for the setup while the transaction holds one.
 func (q *PgQueQueue) releaseInTx(ctx context.Context, op string, release func(store.DBTX) (int, error)) (int64, error) {
 	beginner, ok := q.db.(store.TxBeginner)
 	if !ok {
 		return 0, fmt.Errorf("pgque %s requires transaction support", op)
 	}
+	count, err := q.releaseOnce(ctx, beginner, op, release)
+	// One pass names one route at a time, and each retry sets up another.
+	for range maxRoutesPerRelease {
+		var unprepared *UnpreparedRoutesError
+		if !errors.As(err, &unprepared) {
+			break
+		}
+		if err := q.PrepareRoutes(ctx, unprepared.RouteKeys); err != nil {
+			return 0, fmt.Errorf("pgque %s: %w", op, err)
+		}
+		count, err = q.releaseOnce(ctx, beginner, op, release)
+	}
+	return count, err
+}
+
+func (*PgQueQueue) releaseOnce(ctx context.Context, beginner store.TxBeginner, op string, release func(store.DBTX) (int, error)) (int64, error) {
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("pgque %s: begin tx: %w", op, err)

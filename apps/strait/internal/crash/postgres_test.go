@@ -121,7 +121,7 @@ func TestPostgresKeyOutlivesRetention(t *testing.T) {
 	require.NoError(t, sweepAgeRun(ctx, s, inside, 23*time.Hour))
 	require.NoError(t, sweepAgeRun(ctx, s, past, 25*time.Hour))
 
-	require.NoError(t, KillAll(ctx, []*Process{s.Process("worker-1"), s.Process("worker-2")}))
+	require.NoError(t, KillAll(ctx, []*Process{s.Process("engine-1"), s.Process("engine-2")}))
 	require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM runs WHERE id = $1`, past))
 
 	t.Run("DUR-077 retention keeps a run until its key window ends, so the key starts nothing new", func(t *testing.T) {

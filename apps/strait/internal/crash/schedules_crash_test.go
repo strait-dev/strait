@@ -15,9 +15,6 @@ import (
 	"strait/internal/crashpoint"
 )
 
-// scheduleLeaderLockID is the advisory lock of the schedule leader.
-const scheduleLeaderLockID = 900_100_061
-
 // TestScheduleLeaderKilledMidBatch kills the schedule leader inside a fire
 // transaction, after it moved the schedules and again after it wrote the runs,
 // while a second worker stands by. The standby must find the time still due and
@@ -28,7 +25,7 @@ func TestScheduleLeaderKilledMidBatch(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Endpoint: EndpointConfig{Dedupe: true}})
-	leader, standby := s.Process("worker-1"), s.Process("worker-2")
+	leader, standby := s.Process("engine-1"), s.Process("engine-2")
 
 	jobIDs := make([]string, jobs)
 	for i := range jobIDs {
@@ -46,7 +43,7 @@ func TestScheduleLeaderKilledMidBatch(t *testing.T) {
 			SELECT count(*)::int FROM pg_locks
 			WHERE locktype = 'advisory' AND granted AND classid = 0 AND objid = $1::oid
 			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
-			scheduleLeaderLockID).Scan(&n))
+			singletonLock("cron_leader")).Scan(&n))
 		return n
 	}
 

@@ -86,19 +86,77 @@ func (e *Executor) snoozeRun(ctx context.Context, run *domain.JobRun, reason str
 // endpoint takes, a backlog is not ended as a system error. The run still
 // expires at its start deadline.
 func (e *Executor) waitRun(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
-	e.moveToWaiting(ctx, run, map[string]any{
+	e.moveToWaiting(ctx, run, waitFields(reason), retryAt)
+}
+
+func waitFields(reason string) map[string]any {
+	return map[string]any{
 		fieldError:      reason,
 		fieldStartedAt:  nil,
 		fieldFinishedAt: nil,
-	}, retryAt)
+	}
 }
 
 func (e *Executor) moveToWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) {
+	e.finishSnooze(ctx, run, domain.RunStateWaiting, e.writeWaiting(ctx, run, fields, retryAt))
+}
+
+func (e *Executor) writeWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) error {
 	fields[fieldNextRetryAt] = new(snoozeWakeAt(retryAt, time.Now()))
 	// A start deadline that falls first wakes the run, so that it can expire.
 	fields["next_retry_before_expiry"] = true
-	err := e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, fields)
+	return e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, fields)
+}
+
+const (
+	// unsentMoveWindow is how long moveUnsent tries. With one missed heartbeat before it, it stays under
+	// the default STALE_THRESHOLD, after which the run is recovered at the price of an attempt.
+	unsentMoveWindow = 10 * time.Second
+	// unsentMoveTry bounds one try, so that a database that says nothing does not use up the window.
+	unsentMoveTry = 3 * time.Second
+)
+
+// waitUnsent is waitRun for a run whose call reached no worker. What kept the call from a worker is often
+// a database that is away, and a run left running is taken for lost and loses an attempt, so the move
+// is tried again while the database does not answer. The caller keeps the heartbeat of the run
+// registered, and the claim in ctx keeps a late try off a run that another executor holds
+// (specs/unsentcall).
+func (e *Executor) waitUnsent(ctx context.Context, run *domain.JobRun, reason string, wait time.Duration) {
+	err := e.moveUnsent(ctx, func(ctx context.Context) error {
+		retryAt := time.Now().Add(wait)
+		return e.writeWaiting(ctx, run, waitFields(reason), &retryAt)
+	})
 	e.finishSnooze(ctx, run, domain.RunStateWaiting, err)
+}
+
+// moveUnsent calls move until the database answers it, for at most unsentMoveWindow.
+func (e *Executor) moveUnsent(ctx context.Context, move func(ctx context.Context) error) error {
+	window, cancel := context.WithTimeout(ctx, unsentMoveWindow)
+	defer cancel()
+	for waits := 0; ; waits++ {
+		try, stop := context.WithTimeout(window, unsentMoveTry)
+		err := move(try)
+		stop()
+		// The server may still hold the row for a try that was cut.
+		again := store.AuditWriteUnanswered(err) || waits > 0 && errors.Is(err, store.ErrRunLocked)
+		if !again || !e.waitForNextTry(window, waits) {
+			return err
+		}
+	}
+}
+
+// waitForNextTry reports false when ctx or the drain of the executor ended first.
+func (e *Executor) waitForNextTry(ctx context.Context, waits int) bool {
+	timer := time.NewTimer(store.AuditRetryDelays[min(waits, len(store.AuditRetryDelays)-1)])
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-e.drained:
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // holdAtGate keeps a run whose endpoint's gate is closed until the gate lets it

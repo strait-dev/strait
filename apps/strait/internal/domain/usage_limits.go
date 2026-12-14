@@ -49,7 +49,22 @@ const (
 	UsageLimitMaxDispatchPriority UsageLimitKey = "max_dispatch_priority"
 	// UsageLimitPipelineSteps is the most steps one pipeline may have.
 	UsageLimitPipelineSteps UsageLimitKey = "pipeline_steps"
+	// UsageLimitWorkersPerKey caps the worker streams open under one API key.
+	UsageLimitWorkersPerKey UsageLimitKey = "workers_per_key"
+	// UsageLimitWorkerMessagesPerSecond caps the log lines and tool messages of one worker
+	// stream. Heartbeats and results are never counted.
+	UsageLimitWorkerMessagesPerSecond UsageLimitKey = "worker_messages_per_second"
+	// UsageLimitServeCallbacksPerSecond caps the callbacks of a project's serve() handlers.
+	UsageLimitServeCallbacksPerSecond UsageLimitKey = "serve_callbacks_per_second"
 )
+
+// DefaultWorkerMessagesPerSecond is the built-in message limit of one worker stream.
+const DefaultWorkerMessagesPerSecond = 200
+
+// MinWorkerMessagesPerSecond is the lowest message limit in effect. A heartbeat waits behind the
+// log lines sent before it, at most the 2,600 or so a stream's buffers hold, and has to arrive
+// within the worker's lease of 90 seconds.
+const MinWorkerMessagesPerSecond = 50
 
 // usageUnlimitedWord spells "no limit" in config. Zero is rejected at load (CFG-Q6).
 const usageUnlimitedWord = "unlimited"
@@ -63,12 +78,24 @@ var usageResourceKeys = []UsageLimitKey{
 // usageBuiltinLimits apply to a project when neither it nor the instance default sets the
 // key. "unlimited" in config lifts one.
 var usageBuiltinLimits = UsageLimitSet{
-	UsageLimitSubscriptionsPerSource: {Value: 100},
+	UsageLimitSubscriptionsPerSource:  {Value: 100},
+	UsageLimitWorkers:                 {Value: 1000},
+	UsageLimitWorkersPerKey:           {Value: 100},
+	UsageLimitWorkerMessagesPerSecond: {Value: DefaultWorkerMessagesPerSecond},
+	UsageLimitServeCallbacksPerSecond: {Value: DefaultWorkerMessagesPerSecond},
+}
+
+// BuiltinUsageLimit returns the limit that applies when config does not set key. The second
+// result is false when there is none.
+func BuiltinUsageLimit(key UsageLimitKey) (UsageLimit, bool) {
+	lim, ok := usageBuiltinLimits[key]
+	return lim, ok
 }
 
 var usageValueKeys = []UsageLimitKey{
 	UsageLimitConcurrency, UsageLimitRunRetentionDays, UsageLimitRecordRetentionDays, UsageLimitRESTRequestsPerMinute,
 	UsageLimitMaxDispatchPriority, UsageLimitPipelineSteps,
+	UsageLimitWorkersPerKey, UsageLimitWorkerMessagesPerSecond, UsageLimitServeCallbacksPerSecond,
 }
 
 // UsageMeterLimitKey returns the key of the limit on meter m in period p, such as
@@ -122,16 +149,24 @@ func NoUsageLimits() *UsageLimits {
 // instance default, else the built-in one. The second result is false when there is no
 // limit: none of the three sets one, or config set it to unlimited (USE-Q15).
 func (l *UsageLimits) Lookup(projectID string, key UsageLimitKey) (int64, bool) {
-	if l != nil {
-		if lim, ok := l.projects[projectID][key]; ok {
-			return lim.Value, !lim.Unlimited
-		}
-		if lim, ok := l.defaults[key]; ok {
-			return lim.Value, !lim.Unlimited
-		}
+	lim, ok := l.Configured(projectID, key)
+	if !ok {
+		lim, ok = usageBuiltinLimits[key]
 	}
-	lim, ok := usageBuiltinLimits[key]
 	return lim.Value, ok && !lim.Unlimited
+}
+
+// Configured returns what config sets for key: the project's value, else the instance
+// default. The second result is false when it sets neither.
+func (l *UsageLimits) Configured(projectID string, key UsageLimitKey) (UsageLimit, bool) {
+	if l == nil {
+		return UsageLimit{}, false
+	}
+	if lim, ok := l.projects[projectID][key]; ok {
+		return lim, true
+	}
+	lim, ok := l.defaults[key]
+	return lim, ok
 }
 
 // Projects returns the project ids that have their own limit set, sorted.

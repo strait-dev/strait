@@ -39,6 +39,11 @@ Bounds: three writes, two nodes, one listener.
 
 ## Left out
 
+`Nodes`, which wakes one process that another left work for, such as an engine or a gateway. A notification
+of it that fails or panics is dropped and the listener polls, so for its work it is the `Crash` of this model:
+`PickedUp` is the promise that is left, and [gatewayroute](../gatewayroute/README.md) loses any of its wakes.
+That a panic in `Nodes.pass` does not end the loop is a test of `internal/wake`.
+
 The coalescing window and the relay's `PassSpacing`, a pause before the relay waits for a
 notification (both timing only: the model has no clock, and a delay is a stutter step, so the
 promises hold with or without it; that the pause drops no wake is covered by

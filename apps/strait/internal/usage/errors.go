@@ -51,6 +51,10 @@ func (e *OverLimitError) Is(target error) bool { return target == ErrOverLimit }
 // Code is the stable machine code for the REST body.
 func (e *OverLimitError) Code() string { return CodeLimitExceeded }
 
+// OverLimit names the limit that was hit and its maximum, for callers that do not import
+// this module.
+func (e *OverLimitError) OverLimit() (kind string, limit int64) { return e.Kind, e.Limit }
+
 // DegradedError says the usage store could not answer, so a hard limit could not be
 // checked. Hard limits fail closed (USE-Q8). REST maps it to 503. It matches
 // ErrServiceDegraded with errors.Is and unwraps to the store error.

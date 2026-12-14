@@ -67,7 +67,7 @@ var logDrainWorkerPoints = []crashpoint.Point{
 }
 
 func workerPoints(points []crashpoint.Point) map[string][]crashpoint.Point {
-	return map[string][]crashpoint.Point{"worker-1": points, "worker-2": points}
+	return map[string][]crashpoint.Point{"engine-1": points, "engine-2": points}
 }
 
 // leaseWatch samples the leases that have expired without their holder settling
@@ -443,7 +443,7 @@ func TestLogDrainKills(t *testing.T) {
 	drainID, err := s.AddLogDrain(ctx, sinks)
 	require.NoError(t, err)
 	watch := startLeaseWatch(ctx, s, expiredDrainLeases)
-	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	workers := []*Process{s.Process("engine-1"), s.Process("engine-2")}
 
 	load := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 20})
 	stats, killErr := RunSharedKills(ctx, SharedKillPlan{

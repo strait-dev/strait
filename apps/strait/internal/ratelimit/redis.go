@@ -65,10 +65,14 @@ type RedisRateLimiter struct {
 	enabled bool
 	local   *localLimiter
 	leased  *leases
+	buckets *localBuckets
 }
 
 func NewRedisRateLimiter(client *redis.Client, enabled bool) *RedisRateLimiter {
-	return &RedisRateLimiter{client: client, enabled: enabled, local: newLocalLimiter(time.Now), leased: newLeases(time.Now)}
+	return &RedisRateLimiter{
+		client: client, enabled: enabled, local: newLocalLimiter(time.Now), leased: newLeases(time.Now),
+		buckets: &localBuckets{now: time.Now, maxKeys: maxLocalKeys, full: map[string]time.Time{}},
+	}
 }
 
 // Allow checks whether the request is within the rate limit. Returns the result

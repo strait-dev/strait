@@ -187,7 +187,18 @@ func (e *Executor) Drain(ctx context.Context) (poolErr, err error) {
 		e.completions.hurry()
 	}
 	poolErr = e.pool.Shutdown(ctx)
+	e.endRetries()
 	return poolErr, e.Shutdown(ctx)
+}
+
+// endRetries ends the retries of waitUnsent. A drain calls it once its pool is empty or its budget is
+// spent, because the context of a run outlives the signal.
+func (e *Executor) endRetries() {
+	e.drainedOnce.Do(func() {
+		if e.drained != nil {
+			close(e.drained)
+		}
+	})
 }
 
 // stopClaiming ends the poll loop and waits, until ctx ends, for the poll in flight.

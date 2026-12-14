@@ -34,6 +34,11 @@ type pgQueActiveBatch struct {
 	// are handed out again only when Ready has nothing for a claim, so they never hold
 	// back the events behind them.
 	Passed []pgQueCandidate
+	// Early are runs found ahead of their events, in claim order. They are handed out beside
+	// Ready and dropped with the batch.
+	Early []pgQueCandidate
+	// turn is the turn the claims have come to.
+	turn int32
 	// Invalid are the ids of the events whose payload names no run.
 	Invalid []int64
 	// InFlight counts the slices that claims hold.
@@ -157,10 +162,7 @@ func (b *pgQueActiveBatch) take(request *pgQueSliceRequest) []pgQueCandidate {
 		return taken
 	}
 	if request.ProjectID == "" {
-		n := min(request.Size, len(b.Ready))
-		taken := b.Ready[:n:n]
-		b.Ready = b.Ready[n:]
-		return taken
+		return b.takeFirst(request.Size)
 	}
 	taken := make([]pgQueCandidate, 0, min(request.Size, len(b.Ready)))
 	rest := make([]pgQueCandidate, 0, len(b.Ready))
@@ -179,13 +181,17 @@ func (b *pgQueActiveBatch) take(request *pgQueSliceRequest) []pgQueCandidate {
 	return taken
 }
 
-// putBack returns events to Ready at their place in the claim order.
+// putBack returns events at their place in the claim order.
 func (b *pgQueActiveBatch) putBack(candidates []pgQueCandidate) {
-	if len(candidates) == 0 {
-		return
+	early, events := lo.FilterReject(candidates, func(c pgQueCandidate, _ int) bool { return c.early })
+	if len(early) > 0 {
+		b.Early = append(early, b.Early...)
+		slices.SortStableFunc(b.Early, compareClaimOrder)
 	}
-	b.Ready = slices.Concat(candidates, b.Ready)
-	b.sortReady()
+	if len(events) > 0 {
+		b.Ready = slices.Concat(events, b.Ready)
+		b.sortReady()
+	}
 }
 
 // sortReady restores the claim order, or records that it must be read again because an
@@ -215,12 +221,22 @@ func (b *pgQueActiveBatch) applyOrder(order pgQueBatchOrder) {
 	clear(b.Ready[len(kept):])
 	b.Ready = kept
 	b.orderedAt = time.Now()
-	b.sortReady()
+	if slices.ContainsFunc(b.Ready, func(c pgQueCandidate) bool { return !c.ordered() }) {
+		b.orderedAt = time.Time{}
+		return
+	}
+	takeTurns(b.Ready, b.turn)
 }
 
-// compareClaimOrder is the order of the claim statement: highest priority first, then
-// oldest first.
+// compareClaimOrder is the order the events of a batch are handed out in: turn by turn, and
+// within a turn as compareRunOrder has it.
 func compareClaimOrder(a, b pgQueCandidate) int {
+	return cmp.Or(cmp.Compare(a.turn, b.turn), compareRunOrder(a, b))
+}
+
+// compareRunOrder is the order of the claim statement: highest priority first, then oldest
+// first.
+func compareRunOrder(a, b pgQueCandidate) int {
 	return cmp.Or(
 		cmp.Compare(b.priority, a.priority),
 		cmp.Compare(a.createdAt, b.createdAt),
@@ -252,6 +268,8 @@ func (q *PgQueQueue) reserveFromActiveBatch(
 			err = q.orderBatch(ctx, state, next.batch, next.events)
 		case pgQueSliceAwaitOrder:
 			err = awaitBatchChange(ctx, next.changed, time.Time{})
+		case pgQueSliceLook:
+			q.lookAhead(ctx, state, next.batch, next.projects)
 		case pgQueSliceAwaitSlices:
 			if deadline.IsZero() {
 				deadline = time.Now().Add(pgQueSliceWait)
@@ -300,6 +318,8 @@ const (
 	pgQueSliceAwaitOrder
 	// pgQueSliceAwaitSlices is to wait for the claims that hold the last events.
 	pgQueSliceAwaitSlices
+	// pgQueSliceLook is to look ahead for runs of projects the batch has none of.
+	pgQueSliceLook
 )
 
 type pgQueSliceStep struct {
@@ -309,6 +329,8 @@ type pgQueSliceStep struct {
 	// batch and events are what to order.
 	batch  *pgQueActiveBatch
 	events []pgQueCandidate
+	// projects are the ones a look ahead leaves out.
+	projects []string
 }
 
 // takeSlice reserves a slice of the active batch. It only moves events between slices in
@@ -332,6 +354,10 @@ func takeSlice(state *pgQueRouteState, request pgQueSliceRequest) (pgQueBatchRes
 	}
 	if !batch.hasSliceFor(&request) {
 		return pgQueBatchReservation{}, pgQueSliceStep{}
+	}
+	if state.lookIsDue(&request) {
+		state.looking = true
+		return pgQueBatchReservation{}, pgQueSliceStep{action: pgQueSliceLook, batch: batch, projects: batch.projectsInReach()}
 	}
 	reservation := pgQueBatchReservation{Batch: batch, Candidates: batch.take(&request), Invalid: batch.Invalid}
 	reservation.More = len(batch.Ready) > 0
@@ -520,6 +546,9 @@ func (q *PgQueQueue) receiveBatch(ctx context.Context, state *pgQueRouteState, q
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	state.activeBatch = batch
+	if first := time.Now().Add(pgQueLookGap); state.nextLook.Before(first) {
+		state.nextLook = first
+	}
 	return nil
 }
 

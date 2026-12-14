@@ -24,10 +24,6 @@ internal/api strait/internal/ratelimit P7 rest
 internal/api strait/internal/usage P7 rest
 internal/api strait/internal/webhook P6 events
 internal/api strait/internal/workflow P5 pipelines
-internal/api/grpc strait/internal/apikeycache P4 workers
-internal/api/grpc strait/internal/cache P4 workers
-internal/api/grpc strait/internal/pubsub P4 workers
-internal/api/grpc strait/internal/ratelimit P4 workers
 internal/apikeycache strait/internal/cache P3 access
 internal/cache strait/internal/pubsub P6 events
 internal/insights github.com/jackc/pgx/v5 P6 insights
@@ -52,9 +48,12 @@ internal/usage github.com/jackc/pgx/v5/pgconn P3 usage
 internal/usage github.com/jackc/pgx/v5/pgxpool P3 usage
 internal/webhook strait/internal/clickhouse P6 events
 internal/worker github.com/jackc/pgx/v5/pgconn P3 runs
-internal/worker strait/internal/api/grpc P4 workers
 internal/worker strait/internal/cache P3 runs
 internal/worker strait/internal/httputil P3 dispatch
 internal/worker strait/internal/queue P3 runs
+internal/workers strait/internal/apikeycache P4 workers
+internal/workers strait/internal/cache P4 workers
+internal/workers strait/internal/pubsub P4 workers
+internal/workers strait/internal/ratelimit P4 workers
 internal/workflow strait/internal/cache P5 pipelines
 internal/workflow strait/internal/queue P5 pipelines

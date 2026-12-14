@@ -19,6 +19,15 @@ import (
 	"strait/internal/testutil"
 )
 
+// intLeadDueRuns leads with a session of its own, as the server does.
+func intLeadDueRuns(t *testing.T) scheduler.DueRunLead {
+	t.Helper()
+	url := getTestDB(t).ConnStr
+	return func(ctx context.Context) (scheduler.DueRunSession, bool, error) {
+		return store.LeadDueRuns(ctx, url)
+	}
+}
+
 func intCreateDelayedRun(t *testing.T, ctx context.Context, st *store.Queries, job *domain.Job, scheduledAt time.Time) *domain.JobRun {
 	t.Helper()
 	run := &domain.JobRun{
@@ -80,7 +89,7 @@ func TestIntegration_DelayedPoller_ImmediateActivation(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	concWG.Go(func() {
-		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).Job().Run(runCtx)
+		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).Run(runCtx)
 		close(done)
 	})
 
@@ -89,7 +98,7 @@ func TestIntegration_DelayedPoller_ImmediateActivation(t *testing.T) {
 	<-done
 }
 
-func TestIntegration_DelayedPoller_DrainsMultipleBatchesPerTick(t *testing.T) {
+func TestIntegration_DelayedPoller_DrainsABacklogInBatches(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
@@ -106,40 +115,13 @@ func TestIntegration_DelayedPoller_DrainsMultipleBatchesPerTick(t *testing.T) {
 	concWG.Go(func() {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(3).
-			WithMaxBatchesPerTick(3).
-			Job().Run(runCtx)
+			Run(runCtx)
 		close(done)
 	})
 
 	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 7)
 	cancel()
 	<-done
-}
-
-func TestIntegration_DelayedPoller_RespectsPerTickBound(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	ctx := context.Background()
-	st := intTestStore(t)
-	intTestClean(t, ctx)
-	job := intCreateJob(t, ctx, st, testutil.ID("proj-poller-bound"))
-	for range 8 {
-		intCreateDelayedRun(t, ctx, st, job, time.Now().Add(-time.Minute))
-	}
-
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	poller := scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
-		WithBatchLimit(3).
-		WithMaxBatchesPerTick(2).
-		Job()
-	require.NoError(t, poller.RunOnce(runCtx))
-
-	require.Equal(t, 6, intCountRunsByStatus(t, ctx, st, job.ID, domain.RunStateQueued))
-	require.Equal(t, 2, intCountRunsByStatus(t, ctx,
-		st, job.ID,
-		domain.RunStateScheduled,
-	))
 }
 
 // A poller that looks on a fixed interval starts a run up to one interval after
@@ -166,7 +148,7 @@ func TestTRIG121_DelayedRunsAndRetriesStartOnTheirTime(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	concWG.Go(func() {
-		scheduler.NewDelayedPoller(st, slog.Default(), time.Second).WithPromoter(q).Job().Run(runCtx)
+		scheduler.NewDelayedPoller(st, slog.Default(), time.Second).WithPromoter(q).WithLead(intLeadDueRuns(t)).Run(runCtx)
 	})
 
 	var released time.Time
@@ -193,6 +175,59 @@ func TestTRIG121_DelayedRunsAndRetriesStartOnTheirTime(t *testing.T) {
 	assert.GreaterOrEqual(t, retryLate, time.Duration(0), "a retry does not start early")
 }
 
+// The leader sleeps up to a second. A run made due sooner than the time it sleeps to has to wake it.
+func TestTRIG121_ARunMadeDueSoonerWakesTheLeader(t *testing.T) {
+	ctx := context.Background()
+	st := intTestStore(t)
+	intTestClean(t, ctx)
+	url := getTestDB(t).ConnStr
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-poller-wake"))
+	run := intCreateDelayedRun(t, ctx, st, job, time.Now().Add(time.Hour))
+
+	session, leads, err := store.LeadDueRuns(ctx, url)
+	require.NoError(t, err)
+	require.True(t, leads)
+	defer func() { _ = session.Close(ctx) }()
+
+	t.Run("TRIG-121 one session leads at a time, and not for the timers", func(t *testing.T) {
+		second, leads, err := store.LeadDueRuns(ctx, url)
+		require.NoError(t, err)
+		assert.False(t, leads)
+		assert.Nil(t, second)
+
+		timers, leads, err := store.LeadTimers(ctx, url)
+		require.NoError(t, err)
+		require.True(t, leads, "the timer driver has a lock of its own")
+		require.NoError(t, timers.Close(ctx))
+	})
+
+	t.Run("TRIG-121 a run rescheduled to a sooner time wakes the leader", func(t *testing.T) {
+		waking := store.New(testutil.WakingPool(t, url))
+		scope, err := store.NewProjectScope(job.ProjectID)
+		require.NoError(t, err)
+		require.NoError(t, waking.RescheduleRun(ctx, scope, run.ID, time.Now().Add(time.Second), nil))
+
+		start := time.Now()
+		require.NoError(t, session.Wait(ctx, 5*time.Second))
+		assert.Less(t, time.Since(start), time.Second)
+	})
+
+	t.Run("TRIG-034 a leader whose server session ended stops leading and another takes over", func(t *testing.T) {
+		_, err := getTestDB(t).Pool.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+			WHERE application_name = 'strait-due-runs' AND datname = current_database()`)
+		require.NoError(t, err)
+
+		require.Error(t, session.Wait(ctx, 2*time.Second), "the leader sees its session gone")
+		require.Eventually(t, func() bool {
+			next, leads, err := store.LeadDueRuns(ctx, url)
+			if err == nil && leads {
+				_ = next.Close(ctx)
+			}
+			return err == nil && leads
+		}, 5*time.Second, 50*time.Millisecond, "the lock went with the session")
+	})
+}
+
 func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
@@ -213,7 +248,7 @@ func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {
 	concWG.Go(func() {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(10).
-			Job().Run(runCtx)
+			Run(runCtx)
 		close(done)
 	})
 
@@ -245,15 +280,13 @@ func TestIntegration_DelayedPoller_ConcurrentPollersShareBacklog(t *testing.T) {
 	concWG.Go(func() {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(3).
-			WithMaxBatchesPerTick(4).
-			Job().Run(runCtx)
+			Run(runCtx)
 		close(doneA)
 	})
 	concWG.Go(func() {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(3).
-			WithMaxBatchesPerTick(4).
-			Job().Run(runCtx)
+			Run(runCtx)
 		close(doneB)
 	})
 

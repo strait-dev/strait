@@ -1,85 +1,172 @@
 --------------------------- MODULE LeaderFailover ---------------------------
 (***************************************************************************)
-(* A singleton loop leads while its session holds an advisory lock. The   *)
-(* network to the session dies silently. The leader notices when its ping *)
-(* times out (DetectAfter minutes of silence) and stops; the server frees *)
-(* the lock when its TCP keepalive gives up (ReleaseAfter). A standby     *)
-(* takes the lock once it is free.                                        *)
+(* A singleton loop leads while its session holds an advisory lock, on one *)
+(* of several engine processes. Three things end a leader: its process     *)
+(* stops (a kill, or a deploy that replaces the processes one by one), or  *)
+(* the network to its session dies silently. Then the leader notices when  *)
+(* its ping times out (DetectAfter minutes of silence) and stops, and the  *)
+(* server frees the lock when the session has been idle for its lease      *)
+(* (ReleaseAfter). A standby takes the lock once it is free.               *)
+(*                                                                         *)
+(* The work of the loop is the schedule leader's: it reads the next time   *)
+(* that is due, and commits its run in a transaction on another session.   *)
+(* That session does not know whether the lock is still held, so a leader  *)
+(* that is replaced without knowing it can still commit. The fence is the  *)
+(* fire key, which is unique: a second run for one time is refused.        *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-    Processes,    \* the loops that may lead
+    Processes,    \* the engine processes
     DetectAfter,  \* silence after which a leader drops its session and stops
     ReleaseAfter, \* silence after which the server ends the session
-    MaxSilence
+    MaxSilence,
+    Cuts,         \* how many lock sessions lose their network
+    Stops,        \* how often each process is stopped and started again
+    Rolling,      \* a process is stopped only while every other one is up
+    Times,        \* the schedule's fire times are 1..Times
+    FireKey       \* a fire claims its unique key in the transaction of its run
 
 VARIABLES
-    holder,       \* session holding the lock on the server
+    holder,       \* process whose session holds the lock on the server
     working,      \* processes whose loop is running as leader
     cut,          \* the process whose lock session lost its network, or none
     silence,      \* ticks since the network was lost
-    pc
+    cutsLeft,
+    pc,
+    stopsLeft,
+    due,          \* the next fire time no run was committed for
+    firing,       \* the fire time a process read and has not committed, or 0
+    runs          \* committed runs of each fire time
 
-vars == <<holder, working, cut, silence, pc>>
+vars == <<holder, working, cut, silence, cutsLeft, pc, stopsLeft, due, firing, runs>>
 
 None == "none"
+Fires == 1..Times
 
 Init ==
-    /\ holder = None /\ working = {} /\ cut = None /\ silence = 0
+    /\ holder = None /\ working = {} /\ cut = None /\ silence = 0 /\ cutsLeft = Cuts
     /\ pc = [p \in Processes |-> "standby"]
+    /\ stopsLeft = [p \in Processes |-> Stops]
+    /\ due = 1 /\ firing = [p \in Processes |-> 0] /\ runs = [t \in Fires |-> 0]
 
 \* RunWithAdvisoryLock: pg_try_advisory_lock succeeds, fn starts.
 Acquire(p) ==
     /\ pc[p] = "standby" /\ holder = None
     /\ holder' = p /\ working' = working \cup {p}
     /\ pc' = [pc EXCEPT ![p] = "leading"]
-    /\ UNCHANGED <<cut, silence>>
+    /\ UNCHANGED <<cut, silence, cutsLeft, stopsLeft, due, firing, runs>>
 
-\* The network to the leader's session goes silent.
+\* The network to the leader's session goes silent. Its other sessions still work.
 Cut ==
-    /\ cut = None /\ holder # None
-    /\ cut' = holder
-    /\ UNCHANGED <<holder, working, silence, pc>>
+    /\ cutsLeft > 0 /\ cut = None /\ holder # None /\ pc[holder] = "leading"
+    /\ cut' = holder /\ silence' = 0 /\ cutsLeft' = cutsLeft - 1
+    /\ UNCHANGED <<holder, working, pc, stopsLeft, due, firing, runs>>
 
-\* Time passes only while no leader is overdue in noticing: DetectAfter is the
+\* Time passes only while the cut leader is not overdue in noticing: DetectAfter is the
 \* latest a ping can time out, ReleaseAfter the earliest the server can give up.
 Tick ==
     /\ cut # None /\ silence < MaxSilence
-    /\ \A p \in Processes : pc[p] = "leading" => silence < DetectAfter
+    /\ pc[cut] = "leading" => silence < DetectAfter
     /\ silence' = silence + 1
-    /\ UNCHANGED <<holder, working, cut, pc>>
+    /\ UNCHANGED <<holder, working, cut, cutsLeft, pc, stopsLeft, due, firing, runs>>
 
-\* The watcher's ping times out: the leader cancels fn and closes the session.
+\* The watcher's ping times out: the leader cancels fn and closes the session. A commit
+\* that is already on its way can still land (Commit).
 Detect(p) ==
     /\ cut = p /\ pc[p] = "leading" /\ silence >= DetectAfter
     /\ working' = working \ {p}
     /\ pc' = [pc EXCEPT ![p] = "lost"]
-    /\ UNCHANGED <<holder, cut, silence>>
+    /\ cut' = IF holder = p THEN cut ELSE None
+    /\ UNCHANGED <<holder, silence, cutsLeft, stopsLeft, due, firing, runs>>
 
 \* idle_session_timeout ends the session, and with it the lock.
 ServerReleases ==
     /\ cut # None /\ holder = cut /\ silence >= ReleaseAfter
     /\ holder' = None
-    /\ UNCHANGED <<working, cut, silence, pc>>
+    /\ cut' = IF pc[cut] = "leading" THEN cut ELSE None
+    /\ UNCHANGED <<working, silence, cutsLeft, pc, stopsLeft, due, firing, runs>>
+
+\* A process that stopped leading asks for the lock again on a new session.
+Rejoin(p) ==
+    /\ pc[p] = "lost" /\ firing[p] = 0
+    /\ pc' = [pc EXCEPT ![p] = "standby"]
+    /\ UNCHANGED <<holder, working, cut, silence, cutsLeft, stopsLeft, due, firing, runs>>
+
+\* A kill or a deploy ends the process. Its sockets close, so the server frees its lock at
+\* once, unless the session's network is gone; its open transaction rolls back.
+Stop(p) ==
+    /\ pc[p] # "down" /\ stopsLeft[p] > 0
+    /\ Rolling => \A q \in Processes \ {p} : pc[q] # "down"
+    /\ pc' = [pc EXCEPT ![p] = "down"]
+    /\ stopsLeft' = [stopsLeft EXCEPT ![p] = @ - 1]
+    /\ working' = working \ {p}
+    /\ firing' = [firing EXCEPT ![p] = 0]
+    /\ holder' = IF holder = p /\ cut # p THEN None ELSE holder
+    /\ cut' = IF cut = p /\ holder # p THEN None ELSE cut
+    /\ UNCHANGED <<silence, cutsLeft, due, runs>>
+
+Start(p) ==
+    /\ pc[p] = "down"
+    /\ pc' = [pc EXCEPT ![p] = "standby"]
+    /\ UNCHANGED <<holder, working, cut, silence, cutsLeft, stopsLeft, due, firing, runs>>
+
+\* FireDue reads the schedule row: the next time no run was committed for.
+Read(p) ==
+    /\ p \in working /\ firing[p] = 0 /\ due <= Times
+    /\ firing' = [firing EXCEPT ![p] = due]
+    /\ UNCHANGED <<holder, working, cut, silence, cutsLeft, pc, stopsLeft, due, runs>>
+
+\* One transaction claims the fire key, writes the run and moves the row on. With the
+\* key taken it writes no run.
+Commit(p) ==
+    /\ firing[p] # 0
+    /\ LET t == firing[p] IN
+        /\ runs' = [runs EXCEPT ![t] = IF FireKey /\ @ > 0 THEN @ ELSE @ + 1]
+        /\ due' = IF due > t THEN due ELSE t + 1
+    /\ firing' = [firing EXCEPT ![p] = 0]
+    /\ UNCHANGED <<holder, working, cut, silence, cutsLeft, pc, stopsLeft>>
+
+\* The canceled context of a leader that lost its session rolls the transaction back.
+RollBack(p) ==
+    /\ firing[p] # 0 /\ pc[p] = "lost"
+    /\ firing' = [firing EXCEPT ![p] = 0]
+    /\ UNCHANGED <<holder, working, cut, silence, cutsLeft, pc, stopsLeft, due, runs>>
 
 Next ==
-    \/ \E p \in Processes : Acquire(p) \/ Detect(p)
+    \/ \E p \in Processes :
+        Acquire(p) \/ Detect(p) \/ Rejoin(p) \/ Stop(p) \/ Start(p) \/ Read(p) \/ Commit(p) \/ RollBack(p)
     \/ Cut \/ Tick \/ ServerReleases
 
-Fairness == WF_vars(Tick) /\ WF_vars(ServerReleases)
-            /\ \A p \in Processes : WF_vars(Detect(p)) /\ WF_vars(Acquire(p))
+Fairness ==
+    /\ WF_vars(Tick) /\ WF_vars(ServerReleases)
+    /\ \A p \in Processes :
+        /\ WF_vars(Acquire(p)) /\ WF_vars(Detect(p)) /\ WF_vars(Rejoin(p)) /\ WF_vars(Start(p))
+        /\ WF_vars(Read(p)) /\ WF_vars(Commit(p))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 TypeOK ==
     /\ holder \in Processes \cup {None}
-    /\ working \subseteq Processes
+    /\ working = {p \in Processes : pc[p] = "leading"}
     /\ cut \in Processes \cup {None} /\ silence \in 0..MaxSilence
+    /\ cutsLeft \in 0..Cuts /\ stopsLeft \in [Processes -> 0..Stops]
+    /\ pc \in [Processes -> {"standby", "leading", "lost", "down"}]
+    /\ due \in 1..(Times + 1) /\ firing \in [Processes -> 0..Times]
+    /\ runs \in [Fires -> Nat]
 
 \* The loop of a leader runs only while no other loop can run.
 AtMostOneLeader == Cardinality(working) <= 1
 
-\* After the network is lost, some loop leads again.
-FailsOver == (cut # None) ~> (\E p \in Processes : p # cut /\ holder = p /\ p \in working)
+\* A fire time has at most one run, whoever thinks it leads.
+AtMostOneRunPerTime == \A t \in Fires : runs[t] <= 1
+
+\* Some process can take the lock or has it, through a deploy that meets a lost session.
+SomeProcessCanLead == \E p \in Processes : pc[p] \in {"standby", "leading"}
+
+\* Whenever the lock has no holder that works, some loop leads again.
+FailsOver == (holder = None \/ cut # None) ~> (holder # None /\ cut = None /\ holder \in working)
+
+\* No fire time is lost.
+EveryTimeRuns == <>(\A t \in Fires : runs[t] >= 1)
 ===============================================================================

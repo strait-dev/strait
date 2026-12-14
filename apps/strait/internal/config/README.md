@@ -1,16 +1,19 @@
 # config
 
-The one place the process environment becomes typed, validated settings. `Load` reads every
+The one place the process environment becomes typed, validated settings. `LoadForMode` reads every
 variable into a `Config` through `aconfig`, rejects a start that cannot work, and hands the struct
 to `cmd/strait`, which passes the fields each module needs. No other package reads the environment
 (a test enforces it). Every module with a setting calls it indirectly, through its constructor.
 
 ## Interface
 
-- `Load() (*Config, error)`: loads from the environment only (no files, no flags), applies the
+- `LoadForMode(mode) (*Config, error)`: loads from the environment only (no files, no flags), applies the
   legacy and removed-variable rules, validates, and logs one summary line. A failure is a
   `*domain.ConfigError` naming the variable, or an `errors.Join` of every violated invariant from
   `Config.Validate`.
+  `mode` is that of the `--mode` flag, which wins over `MODE`; empty leaves `MODE` as it is.
+- `mode.go`: the mode names (`ModeAPI`, `ModeEngine`, `ModeGateway`, `ModeAll`), `ParseMode`, which refuses
+  the old name `worker`, `OpsAddr`, and `LocalReadinessURL`, the endpoint a container's health check asks.
 - `Config`: one field per variable, with `env`, `default` and `secret:"true"` tags. A field tagged
   secret is replaced by `[REDACTED]` in `Redacted`, `String`, `%v`, JSON and slog output; a new
   secret is hidden by tagging it, never by editing a list.
@@ -31,7 +34,7 @@ None. Tests change the environment with `t.Setenv`.
 
 ## Edges
 
-Imports `crypto`, `deadletter` and `domain`. Imported by `api`, `api/grpc`,
+Imports `crypto`, `deadletter` and `domain`. Imported by `api`, `workers`,
 `scheduler`, `store`, `cmd/strait` and `scripts/dump-openapi`; other packages take their settings as values.
 
 ## Data
@@ -64,8 +67,10 @@ None.
   local provider are an error, not silently unused.
 - Outside development, `sslmode=disable` is refused unless `DATABASE_ALLOW_INSECURE_LOCAL` is set
   and the host is local.
-- `DATABASE_DIRECT_URL` is required with `DB_PGBOUNCER_MODE`: the outbox relay, executors and timer
-  leader listen for wakes on sessions that cannot go through a transaction pooler.
+- Only `api` mode may connect through a transaction pooler (`DB_PGBOUNCER_MODE`, with
+  `DATABASE_DIRECT_URL`). `engine`, `gateway` and `all` hold session locks and listen on their
+  connections, so `directConnectionErrors` refuses the setting there, and a pooler port
+  (`IsPoolerPort`) in any of their URLs. A pooler on another port cannot be told from a server.
 - `DATABASE_PLATFORM_URL` and `DATABASE_PURGE_URL` select the roles that may span projects and
   delete a purged project's Record. Empty means the server uses the application role and keeps the
   Record. Do not widen what these roles do here; the grants live in migrations.

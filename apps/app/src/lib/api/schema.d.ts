@@ -5653,6 +5653,7 @@ export type components = {
              * @example http://localhost:8080/schemas/BulkCancelRequest.json
              */
             readonly $schema?: string;
+            /** @description Runs to cancel, at most 100. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q. */
             run_ids: string[] | null;
         };
         BulkCancelResponse: {
@@ -5699,6 +5700,7 @@ export type components = {
             /** Format: int64 */
             limit: number;
             project_id: string;
+            /** @description Runs to replay, at most 500, in place of project_id. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q. */
             run_ids: string[] | null;
         };
         BulkReplayRunsRequest: {
@@ -5708,6 +5710,7 @@ export type components = {
              * @example http://localhost:8080/schemas/BulkReplayRunsRequest.json
              */
             readonly $schema?: string;
+            /** @description Runs to replay, at most 100. Each is a run's UUID or its public id, such as run_01h455vb4pex5vsknk084sn02q. */
             run_ids: string[] | null;
         };
         BulkReplayWorkflowRunsRequest: {
@@ -8644,6 +8647,7 @@ export type components = {
             /** Format: date-time */
             last_seen_at: string;
             project_id: string;
+            protocol_version: string;
             queue_name: string;
             /** Format: date-time */
             registered_at: string;

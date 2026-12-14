@@ -510,6 +510,10 @@ type JobRun struct {
 	// its project, organization or job, so admitting it against budgets has nothing to read.
 	// False says nothing: the run may not have come from a claim.
 	NoCostBudget bool `json:"-"`
+	// QueueWait is how long the run was ready before the claim that handed it over took it, on the
+	// database's clock: since it was queued, became due or got room at its limit, whichever was
+	// last. Zero for a run that was not read by a claim.
+	QueueWait time.Duration `json:"-"`
 }
 
 // AttemptBudget is the number of attempts the run may make. Every stored run carries its own, so
@@ -1622,13 +1626,30 @@ type Worker struct {
 	ProjectID string `json:"project_id"`
 	// EnvironmentID is the environment the worker's API key is bound to, "" for a
 	// key of the whole project.
-	EnvironmentID string       `json:"-"`
-	QueueName     string       `json:"queue_name"`
-	Hostname      string       `json:"hostname"`
-	Version       string       `json:"version"`
-	Status        WorkerStatus `json:"status"`
-	LastSeenAt    time.Time    `json:"last_seen_at"`
-	RegisteredAt  time.Time    `json:"registered_at"`
+	EnvironmentID string `json:"-"`
+	QueueName     string `json:"queue_name"`
+	Hostname      string `json:"hostname"`
+	Version       string `json:"version"`
+	// ProtocolVersion is the worker protocol version of its newest stream, "" for a
+	// worker that last connected before versions were stored.
+	ProtocolVersion string `json:"protocol_version"`
+	// Queues, JobSlugs and SlotsTotal are what the worker said when it connected, for an
+	// engine in another process. No JobSlugs means every job.
+	Queues     []string `json:"-"`
+	JobSlugs   []string `json:"-"`
+	SlotsTotal int      `json:"-"`
+	// SlotsCarried is how many of the slots calls of earlier streams hold that no open task accounts for.
+	SlotsCarried int `json:"-"`
+	// GatewayID is the gateway that delivers the tasks of other processes to the worker, "" for none.
+	GatewayID string `json:"-"`
+	// RegistrationID names the registration that writes the row, a UUID, "" for none.
+	RegistrationID string `json:"-"`
+	// StreamLeaseExpiresAt is when the lease of the worker's stream ends. RegisterWorker keeps the
+	// stored lease when it is nil.
+	StreamLeaseExpiresAt *time.Time   `json:"-"`
+	Status               WorkerStatus `json:"status"`
+	LastSeenAt           time.Time    `json:"last_seen_at"`
+	RegisteredAt         time.Time    `json:"registered_at"`
 }
 
 // WorkerTaskStatus is the lifecycle state of a task assigned to a worker.
@@ -1655,6 +1676,41 @@ type WorkerTask struct {
 	AcceptedAt *time.Time        `json:"accepted_at,omitempty"`
 	FinishedAt *time.Time        `json:"finished_at,omitempty"`
 	Result     *WorkerTaskResult `json:"result,omitempty"`
+
+	// GatewayID is the process that delivers the task, EngineID the one that waits for its
+	// answer when that is another process, and Call what the first needs from the second.
+	GatewayID string      `json:"-"`
+	EngineID  string      `json:"-"`
+	Call      *WorkerCall `json:"-"`
+	// Delivered marks a task written by the process that also sends it, which needs no claim.
+	Delivered bool `json:"-"`
+}
+
+// Claim is the claim generation of the run the task was given for, 0 for a task that does not say.
+func (t *WorkerTask) Claim() int64 {
+	if t.Call == nil {
+		return 0
+	}
+	return t.Call.Claim
+}
+
+// WorkerCall is what an engine knows of a call and a gateway cannot read from the run or its job.
+// It is stored with the task, so it holds no secret and no token: the gateway signs both itself.
+type WorkerCall struct {
+	JobSlug string `json:"job_slug"`
+	Queue   string `json:"queue"`
+	// JobVersion is the version of the job the run is pinned to, whose signing secret applies.
+	JobVersion int `json:"job_version"`
+	// Signed is true when the job has a signing secret, so a gateway that finds none refuses the
+	// task instead of sending it unsigned.
+	Signed bool `json:"signed,omitempty"`
+	// Claim is the claim generation the run token is bound to.
+	Claim int64 `json:"claim"`
+	// Deadline is when the engine stops waiting for the attempt.
+	Deadline time.Time `json:"deadline"`
+	// TokenExpiresAt is when the run token ends.
+	TokenExpiresAt time.Time `json:"token_expires_at"`
+	IdempotencyKey string    `json:"idempotency_key"`
 }
 
 // WorkerTaskResult is the durable TaskResult payload accepted from the worker

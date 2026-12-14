@@ -27,8 +27,9 @@ type guard struct {
 // fails while one is not here.
 var sourceGuards = []guard{
 	{dir: "cmd/ciplan"},
+	{dir: "cmd/protocompat", tests: []string{"TestCommittedPagesAreCurrent", "TestRunWritesWhatIsStale"}},
 	{dir: "cmd/strait", tests: []string{
-		"TestComposeRuntimeContract", "TestDevComposeRunsTheServerAsTheAppRole_CFG070",
+		"TestComposeRuntimeContract", "TestDevComposeRunsTheServerAsTheAppRole_CFG070", "TestWRK220_SelfhostSplitProfile",
 		"TestMigrateCreateNumbersAfterTheEmbeddedHistory",
 	}},
 	{dir: "internal/api", tests: []string{
@@ -36,7 +37,9 @@ var sourceGuards = []guard{
 		"TestEveryAuditActionConstHasCallSite_REC011", "TestSecurityCIGates", "TestSecurityFindingRegistry",
 		"TestSecurityPentestMapping",
 	}},
-	{dir: "internal/api/grpc", tests: []string{"TestProtocolMessages"}},
+	{dir: "internal/worker", tests: []string{"TestDUR095_DueTimesDoNotComeFromTheProcessClock"}},
+	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent_PROTO043", "TestProtocolMessages"}},
+	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures"}},
 	{dir: "internal/config", tests: []string{
 		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable",
 		"TestEnvExample_ListsAllAuditVars",
@@ -61,6 +64,7 @@ var sourceGuards = []guard{
 		"TestReaderDiscipline_ASTWalkHasNoPanic", "TestReaderDiscipline_RunSelectsFilterVisibility",
 	}},
 	{dir: "internal/runstatelint", tests: []string{"TestRepositoryFindsRunsByIndexState"}},
+	{dir: "internal/scheduler", tests: []string{"TestTRIG034_EveryLeaderLockIsInTheLivenessTable"}},
 	{dir: "internal/skiplocklint", tests: []string{"TestRepositoryUsesOnlyTheAllowList"}},
 	{dir: "internal/store", tests: []string{
 		"TestBigValuePlacement", "TestDB087EveryPoolGoesThroughNewPoolConfig", "TestEngineUnscopedReadsAreListed",
@@ -70,15 +74,15 @@ var sourceGuards = []guard{
 		"TestUsageDailyShardMatchesTheConstraint",
 	}},
 	{dir: "internal/telemetry", tests: []string{
-		"TestAuditAlerts_PromQLParses", "TestAuditAlerts_RequiredAlertsPresent", "TestAuditDashboardDrift",
+		"TestAlertRules", "TestAuditAlerts_PromQLParses", "TestAuditAlerts_RequiredAlertsPresent", "TestAuditDashboardDrift",
 		"TestAuditDashboard_JSONValid_OBS045", "TestExportedMetricNames",
 		"TestGrafanaDashboards_DatasourceAndIntervalVariables", "TestGrafanaDashboards_JSONValidAndRegisteredMetrics",
 		"TestGrafanaDashboards_MetricRefsRegistered", "TestGrafanaDashboards_PromQLShape",
 		"TestGrafanaProvisioningFiles", "TestGrafanaSmokeScriptSyntax", "TestMetricIDLabels",
 		"TestMetricsPolicy_HistogramSuffixes", "TestMetricsPolicy_NamingConvention_OBS021",
-		"TestPrometheusRules_MetricsExist_OBS044", "TestPrometheusRules_Promtool",
-		"TestPrometheusRules_RecordingRulesPresent", "TestPrometheusRules_Shape", "TestQueueDepthQueries",
-		"TestSecuritySpanAttributes",
+		"TestPrometheusRules_MetricsExist_OBS044", "TestPrometheusRules_PoolSheddingComparesRefusalsWithRequests_OBS108",
+		"TestPrometheusRules_Promtool", "TestPrometheusRules_RecordingRulesPresent", "TestPrometheusRules_Shape",
+		"TestQueueDepthQueries", "TestSecuritySpanAttributes",
 	}},
 	{dir: "internal/webhook", tests: []string{"TestSecurityConstantTimeCompare", "TestSecurityOutboundSignature"}},
 }

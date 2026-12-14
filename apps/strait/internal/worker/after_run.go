@@ -10,7 +10,7 @@ import (
 
 // afterRunLimit is how many workflow callbacks, and how many cost records, run
 // at once. Each holds a connection of the dispatch pool while it writes, and
-// that pool, 11 connections of the default DB_MAX_CONNS, also serves the claims,
+// that pool, 10 connections of the default DB_MAX_CONNS, also serves the claims,
 // the heartbeats and the completions. Four of each leave those their share
 // when a burst of runs ends together.
 const afterRunLimit = 4

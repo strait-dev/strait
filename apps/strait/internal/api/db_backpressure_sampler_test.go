@@ -263,12 +263,12 @@ func TestDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *testing.T) {
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(0, 100) // occupancy clear, so the verdict is driven purely by the sampler
 	srv := newGateServer(t, ps, config.Config{DBBackpressureMaxWait: time.Second})
-	srv.poolBackpressure = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
+	srv.dbGates.api.sampler = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 
 	// Seed shedding=true via one synchronous sample tick.
 	ps.set(10, 1*time.Second) // avg 100ms wait
-	srv.poolBackpressure.sampleOnce()
-	require.True(t, srv.poolBackpressure.Shedding())
+	srv.dbGates.api.sampler.sampleOnce()
+	require.True(t, srv.dbGates.api.sampler.Shedding())
 
 	const fanout = 200
 	var admitted atomic.Int32
@@ -294,7 +294,7 @@ func TestDBBackpressure_HighOccupancyShedsWithoutWait(t *testing.T) {
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(91, 100)
 	srv := newGateServer(t, ps, config.Config{DBBackpressureOccupancyThreshold: 0.9, DBBackpressureReadOccupancyThreshold: 0.9})
-	srv.poolBackpressure = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
+	srv.dbGates.api.sampler = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 
 	ran, status := serveThroughGate(srv, http.MethodPost)
 
@@ -361,10 +361,10 @@ func TestDBBackpressureMetric_RecordsAcquireWaitReason(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	srv.poolBackpressure.Stop()
+	srv.dbGates.api.sampler.Stop()
 	statter.emptyAcquire.Store(10)
 	statter.emptyAcquireWait.Store(int64(time.Second))
-	srv.poolBackpressure.sampleOnce()
+	srv.dbGates.api.sampler.sampleOnce()
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", nil))

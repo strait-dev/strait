@@ -16,8 +16,11 @@ modules.
 - **Usage limits** come from the `USAGE_LIMITS` config, loaded once at start. There are no
   plans, tiers, or entitlements in Strait; pricing lives outside the repo and reads the meters
   through the API.
-- A project with no limit in config, and no instance default, has no limit. The meter is still
-  recorded.
+- A project with no limit in config, and no instance default, has no limit, except where a limit has
+  a built-in value (`domain.BuiltinUsageLimit`). The meter is still recorded.
+- **Gateway limits** are the worker streams of a project and of an API key, the messages of a
+  stream, and the `serve()` callbacks of a project. `usage.GatewayLimits` takes each from the
+  project's `project_settings` row, else `USAGE_LIMITS`, else the built-in value.
 - **Cost budgets** are set through the API and stored in `cost_budgets`. A budget caps what an
   organization, a project, or a job spends per run, per day, or per month, and says what happens
   once it is used up: `block`, `hold`, or `warn`.
@@ -92,7 +95,7 @@ claims, past the project setting `max_reported_cost_per_run_microusd` is refused
 (`run_cost_cap_exceeded`) and records nothing.
 
 **A held run is released.** `POST /v1/cost-holds/{runID}/approve` lets the run pass the budgets
-that held it; a budget that blocks still applies at its next claim. A sweep in `worker` and `all`
+that held it; a budget that blocks still applies at its next claim. A sweep in `engine` and `all`
 modes (`usage.Budgets.ReleaseHeld`, every 15 s) queues held runs whose budgets have room again,
 because a limit was raised, a budget removed, or a new period began. Either way the run is queued
 once.
@@ -113,8 +116,20 @@ usage module README for how each caller treats a refusal.
 cron schedule create handlers call `usage.AdmitCreate` with the request's own transaction. The
 two SDK calls that open an event wait (wait-for-event and an awaited spawn) call it for
 `event_triggers` in the transaction that writes the wait, which counts the waits job runs still
-hold open; waits a workflow step opens are neither counted nor refused. A worker stream registers through
-`usage.ConnectionLimiter`.
+hold open; waits a workflow step opens are neither counted nor refused. 
+
+**A worker connects.** Right after authentication the gateway calls
+`usage.ConnectionLimiter.ReserveConnection`, the only count of worker streams. One Redis script checks
+the project and the API key and takes a lease in both ([specs/streamquota](../../specs/streamquota/README.md)).
+The connects that wait at the same moment share one call to Redis, in which the projects take turns.
+The reservation carries the stream's message limit, which `internal/workers/interceptors_limits.go`
+enforces from memory for each message. The first connect of a project reads its settings; every gateway
+reads the settings of the projects it serves again every 10 seconds. A read that fails keeps the last
+known limits, or those of a project with no setting. The columns are for the operator: no API writes
+them, so a project cannot raise its own limits.
+
+**A serve() handler calls back.** `usage.CallbackLimiter` gives each project a token bucket in Redis, apart
+from its REST requests and its worker messages. No route uses it yet.
 
 ## Events
 
@@ -132,7 +147,8 @@ read the meters through the API.
 Hard limits fail closed, and so do cost budgets that block or hold. If the usage store cannot
 answer, `Admit` and `AdmitResource` return `*DegradedError` (REST 503 `service_degraded`) and the
 caller writes nothing. `warn` mode lets the call through and reports the breach; `disabled` mode
-skips the check but still records. The mode applies to usage limits, not to cost budgets, which
+skips the check but still records. For the gateway limits both modes keep refusing past the larger
+of the configured and the built-in value. The mode applies to usage limits, not to cost budgets, which
 each carry their own `on_breach`.
 
 ## Errors to HTTP

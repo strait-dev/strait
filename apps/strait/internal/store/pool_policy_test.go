@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,7 +25,7 @@ func defaultServerConfig(t *testing.T) *config.Config {
 	t.Setenv("STRAIT_ENV", "development")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
-	cfg, err := config.Load()
+	cfg, err := config.LoadForMode("")
 	require.NoError(t, err)
 	return cfg
 }
@@ -65,6 +66,17 @@ func TestDB086DefaultPoolCarriesTimeouts(t *testing.T) { //nolint:paralleltest /
 			assert.NotContains(t, pc.ConnConfig.RuntimeParams, name)
 		}
 		assert.Nil(t, pc.AfterConnect)
+		assert.Equal(t, pgx.QueryExecModeCacheStatement, pc.ConnConfig.DefaultQueryExecMode)
+	})
+
+	t.Run("DB-074 a pooler that tracks no prepared statements gets none", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.
+		cfg := defaultServerConfig(t)
+		cfg.DBPgBouncerMode = true
+
+		pc, err := NewPoolConfig(cfg)
+		require.NoError(t, err)
+
+		assert.Equal(t, pgx.QueryExecModeCacheDescribe, pc.ConnConfig.DefaultQueryExecMode)
 	})
 
 	t.Run("DB-086 a pool outside a pooler sets transaction_timeout after connecting", func(t *testing.T) { //nolint:paralleltest // It sets environment variables.

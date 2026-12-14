@@ -83,12 +83,9 @@ type ExecutorConfig struct {
 	// QueueSnapshotter provides the set of queue names with active workers on
 	// this replica. When set, the poll loop performs a second dequeue pass
 	// for worker-mode runs filtered to those queues.
-	// Typically injected from grpc.ConnectionRegistry via the QueueSnapshotter
+	// Typically injected from package workers via the QueueSnapshotter
 	// interface to avoid a circular import.
 	QueueSnapshotter QueueSnapshotter
-	// WorkerQueuesOnly limits claims to the queues QueueSnapshotter reports, for
-	// a process that holds worker streams and runs no HTTP dispatch.
-	WorkerQueuesOnly bool
 	// WorkerDispatcher handles gRPC-based dispatch for ExecutionModeWorker runs.
 	// Injected from the gRPC server to avoid a circular import.
 	WorkerDispatcher WorkerRunDispatcher
@@ -181,6 +178,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		gates:                    gateParkerOf(cfg.Queue),
 		wake:                     cfg.Wake,
 		store:                    cfg.Store,
+		calls:                    newCallRecorder(cfg.Store),
 		httpClient:               httpClient,
 		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints),
 		pollInterval:             cfg.PollInterval,
@@ -243,11 +241,11 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		).WithLedger(cfg.ChainLedger),
 		stop:                 make(chan struct{}),
 		done:                 make(chan struct{}),
+		drained:              make(chan struct{}),
 		degradedPollInterval: resolveDegradedPollInterval(cfg.DegradedPollInterval),
 		degraded:             cfg.Degraded,
 		dbCircuit:            queue.NewDBCircuit(cfg.DBCircuitConfig),
 		queueSnapshotter:     cfg.QueueSnapshotter,
-		workerQueuesOnly:     cfg.WorkerQueuesOnly,
 		workerDispatcher:     cfg.WorkerDispatcher,
 		queueMetrics:         queueMetrics,
 	}

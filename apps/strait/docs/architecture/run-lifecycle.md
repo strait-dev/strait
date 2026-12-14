@@ -315,7 +315,7 @@ claimed, more than 1,000 runs freed at once, and a run parked while its job was 
 
 | Move | Made by |
 |---|---|
-| `scheduled` to `queued` | The delayed poller, when the run is due. |
+| `scheduled` to `queued` | The delayed poller, when the run is due. The start window (`expires_at`) begins here. |
 | `queued` to `running` | The queue claim. |
 | `running` to `paused` or `dead_letter` | A `hold` or `block` [cost budget](#cost-budgets). |
 | `running` to `completed` | The executor, or the SDK `complete` call. |
@@ -325,7 +325,7 @@ claimed, more than 1,000 runs freed at once, and a run parked while its job was 
 | `waiting` to `timed_out` | The timer leader, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
 | `queued`, `running`, or `paused` to `timed_out` | The timer leader, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. A budget hold ends as [below](#cost-budgets). |
-| `scheduled` or `queued` to `expired` | The reaper, for a run that has not started. |
+| `queued` to `expired` | The reaper, for a run that did not start in its window. The table also allows it from `scheduled`, but the reaper never ends a run that was not queued yet. |
 | any open state to `canceled` | A cancel call. |
 
 A `paused` run is unfinished: it keeps its idempotency key, a cancel of its job's runs cancels
@@ -345,7 +345,7 @@ growing delay, spending no attempt.
 
 A held run is queued again when a person approves it
 (`POST /v1/cost-holds/{runID}/approve`), or when its budgets have room again: a limit raised, a
-budget removed, or a new period. The server looks every 15 seconds in `worker` and `all` modes.
+budget removed, or a new period. The server looks every 15 seconds in `engine` and `all` modes.
 Budgets that block still apply at the next claim. The resume call also queues a held run, but
 passes no budget, so the next claim can hold it again.
 
@@ -412,7 +412,7 @@ endpoint is not interrupted; its answer is recorded as a late result.
 |---|---|---|---|
 | Attempt timeout | The job's `timeout_secs`, or the endpoint override; a trigger's `timeout_secs` (up to 86400 and no longer than the run timeout) or a workflow step with its own timeout replaces it, stored as `runs.timeout_secs_override`. With `ADAPTIVE_TIMEOUT_ENABLED`, an HTTP call gets 1.5 times the job's recent p95 when that is longer, unless the trigger set the timeout. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
 | Run timeout | The job's `run_timeout_secs`, or the trigger's. Zero means none; the most is 30 days. | The whole run, retries and waits included, from the time it is due. Stored as `runs.deadline_at`; a reschedule moves it. | The run ends `timed_out`, with no further attempt. |
-| Start deadline | The trigger's `ttl_secs` (`runs.expires_at`); a trigger without one gets the job's attempt timeout plus 60 seconds. | The wait for the first start only. | The run ends `expired`. |
+| Start deadline | The trigger's `ttl_secs` (`runs.expires_at`); a trigger without one gets the job's attempt timeout plus 60 seconds. | The wait for the first start only, from the moment the run is queued. | The run ends `expired`. |
 
 A run has started once a claim of it got as far as a call. A run handed back to the queue before
 any call (a snooze, or no worker free) has not, and its attempt row ends `canceled`. A retry, a

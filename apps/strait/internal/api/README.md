@@ -1,16 +1,19 @@
 # api
 
-The HTTP API (chi routing, Huma OpenAPI) and, in `api/grpc`, the gRPC worker plane. It
+The HTTP API (chi routing, Huma OpenAPI). The gRPC worker plane is [workers](../workers/README.md). It
 authenticates a caller, decides which project the request may touch, admits it against the
 database and the enqueue bucket, runs a typed handler inside a project-scoped transaction, and
 answers. It owns the contract customers and the dashboard see; run creation, queueing,
 dispatch and the workflow engine live in other modules that its handlers call. `cmd/strait`
-builds one `Server` per `api` or `all` process.
+builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine` or `gateway`.
 
 ## Interface
 
 - `NewServer(ServerDeps)` builds the `Server`, an `http.Handler` through `ServeHTTP`. Routes and middleware
   are assembled in `routes.go`.
+- `NewOpsHandler(OpsHandlerDeps)` (`ops.go`): `/livez`, `/readyz` and `/metrics` for a process with no HTTP API.
+  `SetReady` opens readiness, `Drain` refuses it for good. `/metrics` asks for the internal secret with the
+  same lockout as here.
 - `TypedHandler[I, O](s, status, handler)` wraps a handler `func(ctx, *I) (*O, error)`, and
   `RegisterTypedOp` in `huma_registry.go` registers the same function for OpenAPI, so the spec is
   derived from the real input and output types. A route without an entry in the registry is missing from
@@ -24,14 +27,11 @@ builds one `Server` per `api` or `all` process.
 - Response contracts a client relies on: `Idempotency-Key` replay, `Retry-After` on 429 (including a request the database admission gate sheds),
   the `X-Strait-Usage-Meter`, `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining` and `X-Strait-Usage-Reset` headers for the
   tightest run limit, and typed errors mapped in `huma_error.go`.
-- `api/grpc`: `Server`, the `WorkerService.StreamTasks` bidirectional stream, `ConnectionRegistry`,
-  `WorkerDispatcher` (called by the executor for worker-mode jobs), and
-  `WorkerRunResultFinalizer`.
 
 ## Hides
 
 How a caller is authenticated and cached, which pool a statement uses, how admission queues, how the
-OpenAPI document is generated and cached, and how worker streams are tracked.
+OpenAPI document is generated and cached.
 
 ## Seams
 
@@ -86,8 +86,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    (`prepareLeaseBeforeTx`), so the runs of its first steps spend lease tokens and the request does not
    lock the project's bucket row until it commits; a bulk trigger that spends tokens (an item has a key, or
    a limit counts the runs of the job) reserves one for each item (`reserveBulkBeforeTx`) and gives back
-   what it did not use once the transaction ended; the database admission gate (`db_admission_gate.go`) bounds writers by pool size and
-   answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
+   what it did not use once the transaction ended; the database admission gate (`db_admission_gate.go`) bounds requests by the size of the pool they run on
+   (API, trigger or analytics, `db_pool_gates.go`) and answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
    project set as the row level security scope (`store.BeginRequestTx`, which sends both with the first
    statement of the handler).
 
@@ -100,16 +100,19 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.
 6. **Commit and reply**: the middleware commits a response below 400; a failure to commit is a 500,
-   never a 2xx. A response of 400 or more rolls the transaction back, so a refused request keeps none
+   never a 2xx. The commit is waited for up to 10 s, past the end of the request. One that was sent and
+   got no answer is a 503 saying that the work may be stored, not the 429 of a request turned away. A response of 400 or more rolls the transaction back, so a refused request keeps none
    of its writes (a 5xx from a handler that called `commitRequestTxOnServerError` is the one
    exception). An audit entry about a refused request is written outside that transaction by
-   `emitAuditEventAsync`. The response buffered under the transaction is released only after the
+   `emitAuditEventAsync`, whose committer holds its events in memory through a database outage
+   (`audit_emit.go`). The response buffered under the transaction is released only after the
    commit or rollback. The idempotency key's result is stored in the same transaction. A handler
    returns a failed call as `internalError(message, err)` (`internal_error.go`), and `answerOf`
    (`error_answer.go`) reads it for `writeTypedError`, `respondServerError` and each item of a bulk
    request. When `err` is a statement the database refused (a duplicate, a missing or referenced row,
    a value it cannot store) the answer is the client error `store.RefusalOf` names, so no handler maps
-   a constraint by hand. A deadlock, a serialization failure or a lock wait that timed out answers 503
+   a constraint by hand. A run that was not admitted (the enqueue rate, a limit of the project, a route
+   not set up yet) answers as it does at a job trigger (`admissionAPIError`). A deadlock, a serialization failure or a lock wait that timed out answers 503
    asking for a retry, the usage lock of a limit check included, and a workflow run refused because
    its project cannot run answers 404. Any other failure is a 500, logged with its cause and request
    id. A 4xx or a 503 a handler chose is never rewritten.
@@ -119,7 +122,7 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    server failed an item.
 7. **Streams** (`/v1/runs/{id}/stream`, event and activity streams) skip the timeout and the
    buffered transaction and use the project context only, so the handler must filter by project.
-8. **Worker plane** (`api/grpc`): a worker authenticates with an API key over gRPC metadata,
+8. **Worker plane** (`internal/workers`): a worker authenticates with an API key over gRPC metadata,
    registers its queues, and receives `TaskAssignment`s on the stream. Heartbeats are batched into
    one database statement per interval. Results come back on the same stream and are finalized by the
    `WorkerRunResultFinalizer`, which owns the run transition for results that arrive outside the wait.

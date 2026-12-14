@@ -86,7 +86,7 @@ func TestRunsHeldByAnOpenCircuitAndTheirStartWindow(t *testing.T) {
 
 	// The circuit is still cooling, so the first claim after this point is the probe. Both
 	// workers die at their next claim: the probe is lost to a kill.
-	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	workers := []*Process{s.Process("engine-1"), s.Process("engine-2")}
 	for _, w := range workers {
 		w.SetEnv(crashpoint.EnvVar, string(crashpoint.WorkerAfterClaim)+"=1")
 		require.NoError(t, w.Restart(ctx))

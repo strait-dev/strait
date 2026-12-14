@@ -16,7 +16,7 @@ import (
 func TestLoad_MVCCGuardrailDefaults_CFG018(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(
 		t, err)
 
@@ -49,7 +49,7 @@ func TestLoad_MVCCGuardrailOverrides(t *testing.T) {
 	t.Setenv("DB_WATCHDOG_INTERVAL", "45s")
 	t.Setenv("DB_WATCHDOG_ENABLED", "false")
 
-	cfg, err := Load()
+	cfg, err := LoadForMode("")
 	require.NoError(
 		t, err)
 	assert.Equal(t,
@@ -85,7 +85,7 @@ func TestLoad_MVCCGuardrailZeroRejected(t *testing.T) {
 	t.Setenv("DB_LOCK_TIMEOUT", "0")
 	t.Setenv("DB_TRANSACTION_TIMEOUT", "0")
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.Error(t,
 		err)
 }
@@ -117,7 +117,7 @@ func FuzzDurationParsing_CFG006(f *testing.F) {
 				require.Failf(t, "Load panicked", "%q: %v", raw, r)
 			}
 		}()
-		cfg, err := Load()
+		cfg, err := LoadForMode("")
 		if err != nil {
 			return
 		}

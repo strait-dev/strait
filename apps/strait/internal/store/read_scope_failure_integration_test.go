@@ -20,8 +20,8 @@ import (
 // be able to answer as if it had read everything.
 func TestReadScopeRemembersAFailedStatement_DB100(t *testing.T) {
 	for name, mode := range map[string]pgx.QueryExecMode{
-		"prepared statements": pgx.QueryExecModeCacheStatement,
-		"simple protocol":     pgx.QueryExecModeSimpleProtocol,
+		"prepared statements":    pgx.QueryExecModeCacheStatement,
+		"no prepared statements": pgx.QueryExecModeCacheDescribe,
 	} {
 		t.Run(name, func(t *testing.T) { testReadScopeFailures(t, mode) })
 	}

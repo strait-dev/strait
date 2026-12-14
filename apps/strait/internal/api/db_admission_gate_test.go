@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
+	"strait/internal/store"
 )
 
 // newTestGate builds a gate over a pool of max connections. Thresholds are the
@@ -429,9 +430,13 @@ func TestDBAdmissionClassOf(t *testing.T) {
 //nolint:gocritic // Each test hands the builder its own copy of the settings.
 func newGateServer(t *testing.T, ps PoolStatter, cfg config.Config) *Server {
 	t.Helper()
-	srv := &Server{poolStatter: ps, config: &cfg}
-	srv.dbAdmission = newDBAdmissionGate(srv.dbAdmissionConfig())
-	return srv
+	shares := newPoolShares(&cfg)
+	return &Server{config: &cfg, dbGates: poolGates{api: &poolGate{pool: store.PoolAPI, admission: newDBAdmissionGate(dbAdmissionConfig{
+		Stats:          func() PoolBackpressureStats { return poolBackpressureStats(ps) },
+		ReadThreshold:  shares.read,
+		WriteThreshold: shares.write,
+		MaxWait:        cfg.DBBackpressureMaxWait,
+	})}}}
 }
 
 func TestDBBackpressureMiddlewareGate(t *testing.T) {
@@ -522,7 +527,7 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 			DBBackpressureReadOccupancyThreshold: 0.5,
 			DBBackpressureMaxWait:                20 * time.Millisecond,
 		})
-		lane := &srv.dbAdmission.lanes[dbAdmissionWrite]
+		lane := &srv.dbGates.api.admission.lanes[dbAdmissionWrite]
 		lane.mu.Lock()
 		lane.inflight = 2
 		lane.service = 5 * time.Second
@@ -544,10 +549,10 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 
 		ps := newMockPoolStatter(0, 100)
 		srv := newGateServer(t, ps, config.Config{DBBackpressureMaxWait: 2 * time.Second})
-		srv.poolBackpressure = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
+		srv.dbGates.api.sampler = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 		ps.emptyAcquire.Store(10)
 		ps.emptyAcquireWait.Store(int64(time.Second))
-		srv.poolBackpressure.sampleOnce()
+		srv.dbGates.api.sampler.sampleOnce()
 		handler := srv.dbBackpressure(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 			assert.Fail(t, "a shed request reached the handler")
 		}))

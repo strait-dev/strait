@@ -20,7 +20,7 @@ module may import which is under
 ```mermaid
 flowchart LR
     client([Client, SDK, dashboard]) --> api[api]
-    cworker([Customer worker]) <-->|gRPC| grpc[api/grpc]
+    cworker([Customer worker]) <-->|gRPC| grpc[workers]
 
     api --> runs
     api --> workflow
@@ -92,12 +92,13 @@ each step, is in
 
 ## Modes and the one build
 
-`--mode` (or `MODE`) picks what a process runs: `api`, `worker`, or `all`. The
+`--mode` (or `MODE`) picks what a process runs: `api`, `engine`, `gateway`, or `all`. The
 [modes table](apps/strait/docs/architecture/overview.md#modes) lists what each starts.
 
-Worker streams live in the memory of the process that accepted them, so jobs in `worker`
-execution mode are dispatched only by an `all` process with `GRPC_ENABLED` set. HTTP jobs run
-under any split of `api` and `worker` processes.
+Every run is claimed and owned by an `engine` or `all` process. Worker streams live in the memory of the
+process that accepted them, so an engine sends a worker-mode run through a database row to the `gateway`
+its worker is connected to ([the contract](apps/strait/internal/workers/README.md#sending-a-task-to-another-process)).
+The workers connected to an `all` process get their runs from that process only.
 
 There is one edition and one build, `go build`, with no build tags in the product. Meters and
 per-project limits come from config; pricing is outside this repository

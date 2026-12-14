@@ -6,8 +6,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,8 +17,6 @@ import (
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	"strait/internal/config"
 	"strait/internal/store"
@@ -27,19 +25,16 @@ import (
 )
 
 const (
-	pgbouncerImage    = "edoburu/pgbouncer:v1.26.1-p0"
 	pgbouncerRole     = "pgb_probe"
 	pgbouncerPassword = "pgb-probe-password"
 )
 
 // pgbouncerEndpoint starts a transaction-mode PgBouncer in front of a database of
 // its own and returns that database and the URL that reaches it through the
-// pooler as the probe role. The pooler tracks protocol-level prepared statements
-// (PgBouncer 1.21 or newer with max_prepared_statements), which is the mode the
-// server supports behind a pooler. poolSize is the number of server connections
-// the pooler may open. The database has its own container so the pooler can reach it
-// by container address.
-func pgbouncerEndpoint(t *testing.T, poolSize int) (*testutil.TestDB, string) {
+// pooler as the probe role. prepared says whether the pooler tracks protocol-level
+// prepared statements, and poolSize is the number of server connections it may open.
+// The database has its own container so the pooler can reach it by container address.
+func pgbouncerEndpoint(t *testing.T, poolSize int, prepared bool) (*testutil.TestDB, string) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -66,49 +61,21 @@ func pgbouncerEndpoint(t *testing.T, poolSize int) (*testutil.TestDB, string) {
 		require.NoError(t, err, stmt)
 	}
 
-	ini := fmt.Sprintf(`[databases]
-* = host=%s port=5432
-
-[pgbouncer]
-listen_addr = 0.0.0.0
-listen_port = 6432
-auth_type = plain
-auth_file = /etc/pgbouncer/userlist.txt
-pool_mode = transaction
-default_pool_size = %d
-max_client_conn = 500
-max_prepared_statements = 200
-ignore_startup_parameters = extra_float_digits
-admin_users = %s
-`, upstreamIP, poolSize, pgbouncerRole)
-	userlist := fmt.Sprintf("\"%s\" \"%s\"\n", pgbouncerRole, pgbouncerPassword)
-
-	pooler, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		Image:        pgbouncerImage,
-		ExposedPorts: []string{"6432/tcp"},
-		Files: []testcontainers.ContainerFile{
-			{Reader: strings.NewReader(ini), ContainerFilePath: "/etc/pgbouncer/pgbouncer.ini", FileMode: 0o644},
-			{Reader: strings.NewReader(userlist), ContainerFilePath: "/etc/pgbouncer/userlist.txt", FileMode: 0o644},
-		},
-		WaitingFor: wait.ForListeningPort("6432/tcp").WithStartupTimeout(60 * time.Second),
-		Started:    true,
+	pooler, err := testutil.StartPooler(ctx, testutil.PoolerConfig{
+		Upstream: upstreamIP, Users: map[string]string{pgbouncerRole: pgbouncerPassword}, Conns: poolSize,
+		PreparedStatements: prepared,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pooler.Terminate(context.Background()) })
 
-	host, err := pooler.Host(ctx)
-	require.NoError(t, err)
-	port, err := pooler.MappedPort(ctx, "6432/tcp")
-	require.NoError(t, err)
-
-	pooled := fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", pgbouncerRole, pgbouncerPassword, net.JoinHostPort(host, port.Port()), dbName)
+	pooled := pooler.URL(pgbouncerRole, dbName)
 	// The pooler listens before it can reach the database behind it.
 	require.NoError(t, testutil.WaitForPostgres(ctx, pooled))
 	return upstreamDB, pooled
 }
 
 // pgbouncerServerConfig is the server configuration pointed at the pooler.
-func pgbouncerServerConfig(t *testing.T, databaseURL string) *config.Config {
+func pgbouncerServerConfig(t *testing.T, databaseURL string, prepared bool) *config.Config {
 	t.Helper()
 	t.Setenv("DATABASE_URL", databaseURL)
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
@@ -117,11 +84,12 @@ func pgbouncerServerConfig(t *testing.T, databaseURL string) *config.Config {
 	t.Setenv("STRAIT_ENV", "development")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
+	t.Setenv("MODE", config.ModeAPI)
 	t.Setenv("DB_PGBOUNCER_MODE", "true")
-	t.Setenv("DB_PGBOUNCER_PREPARED_STATEMENTS", "true")
+	t.Setenv("DB_PGBOUNCER_PREPARED_STATEMENTS", strconv.FormatBool(prepared))
 	t.Setenv("DB_MAX_CONNS", "20")
 	t.Setenv("DB_MIN_CONNS", "0")
-	cfg, err := config.Load()
+	cfg, err := config.LoadForMode("")
 	require.NoError(t, err)
 	return cfg
 }
@@ -158,9 +126,16 @@ func wakingPgbouncerPool(t *testing.T, cfg *config.Config) *pgxpool.Pool {
 }
 
 func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
+	for name, prepared := range map[string]bool{"prepared statements": true, "no prepared statements": false} {
+		t.Run(name, func(t *testing.T) { testStoreThroughPooler(t, prepared) })
+	}
+}
+
+func testStoreThroughPooler(t *testing.T, prepared bool) {
+	t.Helper()
 	ctx := context.Background()
-	upstreamDB, endpoint := pgbouncerEndpoint(t, 2)
-	cfg := pgbouncerServerConfig(t, endpoint)
+	upstreamDB, endpoint := pgbouncerEndpoint(t, 2, prepared)
+	cfg := pgbouncerServerConfig(t, endpoint, prepared)
 	pool := pgbouncerPool(t, cfg)
 	q := store.New(pool)
 
@@ -218,8 +193,8 @@ func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
 
 func TestDB075TimeoutsThroughTransactionModePooler(t *testing.T) {
 	ctx := context.Background()
-	upstreamDB, endpoint := pgbouncerEndpoint(t, 1)
-	cfg := pgbouncerServerConfig(t, endpoint)
+	upstreamDB, endpoint := pgbouncerEndpoint(t, 1, true)
+	cfg := pgbouncerServerConfig(t, endpoint, true)
 	cfg.DBStatementTimeout = 400 * time.Millisecond
 	cfg.DBLockTimeout = 300 * time.Millisecond
 	cfg.DBIdleInTransactionTimeout = 30 * time.Second
@@ -318,8 +293,8 @@ func TestPgBouncerOutboxNotifyReachesTheListener(t *testing.T) {
 	t.Run("EVT-023 EVT-024 a pooled writer wakes a direct listener", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		upstreamDB, endpoint := pgbouncerEndpoint(t, 2)
-		cfg := pgbouncerServerConfig(t, endpoint)
+		upstreamDB, endpoint := pgbouncerEndpoint(t, 2, true)
+		cfg := pgbouncerServerConfig(t, endpoint, true)
 		pooled := wakingPgbouncerPool(t, cfg)
 
 		direct, err := upstreamDB.Pool.Acquire(ctx)

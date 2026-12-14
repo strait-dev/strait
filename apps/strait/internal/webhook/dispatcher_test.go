@@ -180,7 +180,9 @@ func runWorker(t *testing.T, store DeliveryStore, opts ...DeliveryWorkerOption) 
 		append([]DeliveryWorkerOption{WithAllowPrivateEndpoints(true)}, opts...)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg conc.WaitGroup
-	wg.Go(func() { _ = worker.RunWorker(ctx, time.Hour) })
+	wg.Go(func() {
+		assert.NoError(t, worker.RunWorker(ctx, time.Hour), "a worker that was told to stop did not fail")
+	})
 	t.Cleanup(func() {
 		cancel()
 		wg.Wait()

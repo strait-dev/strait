@@ -24,9 +24,9 @@ Strait is a job orchestration and workflow platform shipped as a single Go binar
 Strait never runs your code itself. Job code lives on your infrastructure and is reached one of two ways:
 
 - HTTP dispatch: Strait sends an HTTP POST to an endpoint you expose.
-- Worker plane: a long-lived worker process connects to the API over gRPC and streams runs back, keeping your code inside a private network with no inbound ports.
+- Worker plane: a long-lived worker process connects to Strait over gRPC and streams runs back, keeping your code inside a private network with no inbound ports.
 
-The binary runs in `api`, `worker`, or `all` mode, so a single deployment can serve the API and process work, or the roles can scale independently. Strait is self-hosted only. Customer job code always runs on customer infrastructure.
+The binary runs in `api`, `engine`, `gateway`, or `all` mode, so a single deployment can serve the API and process work, or the roles can scale independently. Strait is self-hosted only. Customer job code always runs on customer infrastructure.
 
 Learn more: https://docs.strait.dev/architecture
 

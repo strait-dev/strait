@@ -8,7 +8,7 @@ Strait ships as a single Go binary, so self-hosting is mostly a matter of runnin
 
 Self-hosting does not include vendor support or roadmap features such as SSO/SAML.
 
-For production scaling, region strategy, and splitting API and worker capacity, read [Deployment](/guides/deployment) after you have a stack running.
+For production scaling, region strategy, and splitting Strait into separate processes, read [Deployment](/guides/deployment) after you have a stack running.
 
 ## Full Docker stack
 
@@ -16,7 +16,7 @@ This is the fastest way to get everything running on one host.
 
 ### Prerequisites
 
-- [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2 or newer
+- [Docker](https://docs.docker.com/get-docker/) and Docker Compose 2.20 or later. The Compose files use `depends_on.required`, which an older one refuses. Check yours with `docker compose version`
 - 2 GB RAM minimum, 4 GB recommended
 - Ports 3000 and 8080 free
 
@@ -82,9 +82,9 @@ Both are required. Strait fails fast when PostgreSQL or Redis is missing or unre
 |---|---|---|
 | Laptop / development | 2 CPU, 2-4 GB RAM | `WORKER_CONCURRENCY=10`, `DB_MAX_CONNS=30` |
 | Small self-host | 2 CPU, 4 GB RAM | `WORKER_CONCURRENCY=25`, `DB_MAX_CONNS=50` |
-| Production single node | 4 CPU, 8 GB RAM | `WORKER_CONCURRENCY=50`, `DB_MAX_CONNS=100` |
+| Production single node | 4 CPU, 8 GB RAM | `WORKER_CONCURRENCY=100`, `DB_MAX_CONNS=100` |
 
-`DB_MAX_CONNS` is split into [one pool per path](/configuration/environment-variables#connection-pools): API requests, run dispatch, background work, and analytics. A worker holds a database connection only while it runs a statement, not while it waits for your endpoint, so raise `DB_DISPATCH_MAX_CONNS` or `DB_MAX_CONNS` when `strait_db_pool_*` shows the dispatch pool full. Add headroom for migrations and the dashboard. If you scale Strait horizontally, multiply `DB_MAX_CONNS` by the number of Strait containers and make sure PostgreSQL `max_connections` can handle the total.
+`DB_MAX_CONNS` is split into [one pool per path](/configuration/environment-variables#connection-pools): triggers, other API requests, run dispatch, timers, background work, and analytics. A worker holds a database connection only while it runs a statement, not while it waits for your endpoint, so raise `DB_DISPATCH_MAX_CONNS` or `DB_MAX_CONNS` when `strait_db_pool_*` shows the dispatch pool full. Add headroom for migrations and the dashboard. If you scale Strait horizontally, multiply `DB_MAX_CONNS` by the number of Strait containers and make sure PostgreSQL `max_connections` can handle the total.
 
 ## Configuration
 
@@ -100,7 +100,7 @@ The variables teams change most often:
 
 | Variable | Default | Description |
 |---|---|---|
-| `WORKER_CONCURRENCY` | `25` | Maximum concurrent job executions |
+| `WORKER_CONCURRENCY` | `25` | Runs the server may have going when it starts. It grows to `ADAPTIVE_CONCURRENCY_MAX` under load |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
 | `RATE_LIMIT_REQUESTS` | `100` | Requests per minute per IP for requests with no API key. `0` turns the limit off |
 | `DEFAULT_JOB_TIMEOUT_SECS` | `300` | Default job timeout |
@@ -131,11 +131,12 @@ A deleted project is purged 30 days after the delete, and its audit log with it.
 
 | Profile | Included services | Command |
 |---|---|---|
-| `core` | PostgreSQL, Redis, migrations, Strait API/worker | `make selfhost-core` |
+| `core` | PostgreSQL, Redis, migrations, and Strait as one process | `make selfhost-core` |
+| `split` | The same, with Strait as one `api`, one `engine`, and one `gateway` process, and the dashboard | `make selfhost-split` |
 | `dashboard` | Dashboard and dashboard migrations | `make selfhost` |
 | `observability` | Prometheus scrape endpoint | `make selfhost-observability` |
 
-The default `make selfhost` command starts `core` and `dashboard`. Use `make selfhost-core` for an API-only host.
+The default `make selfhost` command starts `core` and `dashboard`. Use `make selfhost-core` for an API-only host. Use `split` in place of `core`, never both: each server process is a service of its own, so `--scale strait-engine=2` adds an engine. `API_DB_MAX_CONNS`, `ENGINE_DB_MAX_CONNS`, and `GATEWAY_DB_MAX_CONNS` size their connection pools.
 
 ## Your first job
 

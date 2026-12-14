@@ -184,10 +184,12 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 		RunID:    run.ID, ProjectID: projectID, Status: domain.WorkerTaskStatusAssigned,
 	}))
 
-	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, testutil.ID("task-disconnect-result-received"),
-		workerID, projectID, run.ID, 1, "success", "", nil, 0)
+	marked, err := q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
+		TaskID: testutil.ID("task-disconnect-result-received"), WorkerID: workerID, ProjectID: projectID, RunID: run.ID, Attempt: 1,
+		Status: "success",
+	})
 	require.NoError(t, err)
-	require.True(t, marked)
+	require.True(t, marked.Stored)
 
 	lost, err := q.RequeueOpenWorkerTasks(ctx, workerID, projectID, "worker disconnected before reporting result")
 	require.NoError(t, err)
@@ -530,6 +532,8 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 		QueueName: "default", Hostname: "host", Version: "1.0",
 
 		Status: domain.WorkerStatusActive,
+
+		StreamLeaseExpiresAt: new(time.Now().Add(5 * time.Minute)),
 	}))
 
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID); err != nil {
@@ -537,13 +541,6 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 
 			"age worker: %v", err)
 	}
-	require.NoError(t, q.RenewWorkerStreamLease(
-		ctx, workerID,
-		projectID,
-
-		time.Now().Add(5*time.
-			Minute)))
-
 	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{ID: new(testutil.ID("run-stale-leased-recovery")), Status: &executing})
 	run.ExecutionMode = domain.ExecutionModeWorker

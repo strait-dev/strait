@@ -124,9 +124,6 @@ func TestPrometheusRules_Shape(t *testing.T) {
 				if strings.TrimSpace(rule.Annotations["description"]) == "" {
 					assert.Failf(t, "alert is missing description annotation", "%s", rule.Alert)
 				}
-				if _, ok := rule.Annotations["runbook_url"]; ok {
-					assert.Failf(t, "alert has runbook_url annotation; runbooks are intentionally deferred", "%s", rule.Alert)
-				}
 			case rule.Record != "":
 				if _, exists := records[rule.Record]; exists {
 					assert.Failf(t, "duplicate recording rule name", "%q", rule.Record)
@@ -159,6 +156,7 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 		"strait:http_error_rate5m":                    {},
 		"strait:queue_depth":                          {},
 		"strait:pgque_consumer_lag_ticks":             {},
+		"strait:pgque_tick_lag_seconds":               {},
 		"strait:queue_oldest_queued_p95_seconds5m":    {},
 		"strait:queue_claim_p95_seconds5m":            {},
 		"strait:worker_dispatch_p95_seconds5m":        {},
@@ -253,4 +251,24 @@ func moduleRoot(t *testing.T) string {
 	}
 	require.Failf(t, "could not locate apps/strait module root", "%s", wd)
 	return ""
+}
+
+// A load the server holds is refused in bursts of a second, which average to more than one refusal a
+// second over five minutes, so the alert on a full pool compares the refusals with the requests too.
+func TestPrometheusRules_PoolSheddingComparesRefusalsWithRequests_OBS108(t *testing.T) {
+	t.Parallel()
+
+	var found bool
+	for _, group := range loadPrometheusRuleDoc(t).Groups {
+		for _, rule := range group.Rules {
+			if rule.Alert != "StraitDatabasePoolShedding" {
+				continue
+			}
+			found = true
+			assert.Contains(t, rule.Expr, "> 1\n")
+			assert.Contains(t, rule.Expr, "0.01 * strait:http_request_rate5m")
+			assert.Equal(t, "5m", rule.For)
+		}
+	}
+	assert.True(t, found, "the alert is gone")
 }

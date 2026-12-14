@@ -27,66 +27,103 @@ func poolSizes(plan store.PoolPlan) map[store.PoolClass]int32 {
 	return sizes
 }
 
+// pathPools is the pool that serves each path of a plan.
+func pathPools(plan store.PoolPlan) map[string]store.PoolClass {
+	return map[string]store.PoolClass{
+		"api": plan.API, "trigger": plan.Trigger, "dispatch": plan.Dispatch, "timer": plan.Timer,
+		"background": plan.Background, "analytics": plan.Analytics, "locks": plan.Locks,
+	}
+}
+
 func TestPlanPools(t *testing.T) {
 	t.Parallel()
 
-	t.Run("DB-092 every path of a process has a pool and the sizes add up to DB_MAX_CONNS", func(t *testing.T) {
-		t.Parallel()
-		plan := store.PlanPools(splitConfig("all", 50))
-		assert.Equal(t, map[store.PoolClass]int32{
-			store.PoolAPI: 23, store.PoolDispatch: 11, store.PoolBackground: 6,
-			store.PoolAnalytics: 4, store.PoolLocks: 6,
-		}, poolSizes(plan))
-		assert.Equal(t, store.PoolAPI, plan.API)
-		assert.Equal(t, store.PoolDispatch, plan.Dispatch)
-		assert.Equal(t, store.PoolBackground, plan.Background)
-		assert.Equal(t, store.PoolAnalytics, plan.Analytics)
-		assert.Equal(t, store.PoolLocks, plan.Locks)
-	})
+	for _, tc := range []struct {
+		name, mode string
+		total      int32
+		sizes      map[store.PoolClass]int32
+		// elsewhere names the paths the background pool serves, or that have none.
+		elsewhere map[string]store.PoolClass
+	}{
+		{
+			name: "DB-092 every path of a process has a pool", mode: config.ModeAll, total: 50,
+			sizes: map[store.PoolClass]int32{
+				store.PoolTrigger: 11, store.PoolAPI: 12, store.PoolDispatch: 10, store.PoolTimer: 5,
+				store.PoolBackground: 3, store.PoolAnalytics: 3, store.PoolLocks: 6,
+			},
+		},
+		{
+			name: "DB-095 a mixed node with 70 connections gives requests about half of them", mode: config.ModeAll, total: 70,
+			sizes: map[store.PoolClass]int32{
+				store.PoolTrigger: 16, store.PoolAPI: 17, store.PoolDispatch: 14, store.PoolTimer: 7,
+				store.PoolBackground: 4, store.PoolAnalytics: 4, store.PoolLocks: 8,
+			},
+		},
+		{
+			name: "DB-092 an api node runs no timers, no scheduler and no runs", mode: config.ModeAPI, total: 50,
+			sizes: map[store.PoolClass]int32{
+				store.PoolTrigger: 20, store.PoolAPI: 19, store.PoolBackground: 7, store.PoolAnalytics: 4,
+			},
+			elsewhere: map[string]store.PoolClass{"dispatch": store.PoolBackground, "timer": store.PoolBackground, "locks": ""},
+		},
+		{
+			name: "DB-092 an engine node gives the request shares to the paths it runs", mode: config.ModeEngine, total: 50,
+			sizes: map[store.PoolClass]int32{
+				store.PoolDispatch: 27, store.PoolTimer: 9, store.PoolBackground: 8, store.PoolLocks: 6,
+			},
+			elsewhere: map[string]store.PoolClass{
+				"api": store.PoolBackground, "trigger": store.PoolBackground, "analytics": store.PoolBackground,
+			},
+		},
+		{
+			name: "DB-092 a gateway only holds worker streams", mode: config.ModeGateway, total: 50,
+			sizes: map[store.PoolClass]int32{store.PoolDispatch: 35, store.PoolBackground: 15},
+			elsewhere: map[string]store.PoolClass{
+				"api": store.PoolBackground, "trigger": store.PoolBackground, "analytics": store.PoolBackground,
+				"timer": store.PoolBackground, "locks": "",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			plan := store.PlanPools(splitConfig(tc.mode, tc.total))
+			assert.Equal(t, tc.sizes, poolSizes(plan))
+			for path, pool := range pathPools(plan) {
+				want, elsewhere := tc.elsewhere[path]
+				if !elsewhere {
+					want = store.PoolClass(path)
+				}
+				assert.Equal(t, want, pool, path)
+			}
+		})
+	}
 
-	t.Run("DB-092 an api node runs no scheduler and opens no lock sessions", func(t *testing.T) {
+	t.Run("DB-092 in every mode no pool is empty and the sizes add up to DB_MAX_CONNS", func(t *testing.T) {
 		t.Parallel()
-		plan := store.PlanPools(splitConfig("api", 50))
-		assert.Equal(t, map[store.PoolClass]int32{
-			store.PoolAPI: 35, store.PoolDispatch: 5, store.PoolBackground: 5, store.PoolAnalytics: 5,
-		}, poolSizes(plan))
-		assert.Empty(t, plan.Locks)
+		for _, mode := range config.Modes() {
+			for total := int32(config.DBMinConnsForPoolSplit); total <= 200; total++ {
+				var sum int32
+				for _, spec := range store.PlanPools(splitConfig(mode, total)).Pools {
+					assert.Positive(t, spec.MaxConns, "%s of %d in %s", spec.Class, total, mode)
+					sum += spec.MaxConns
+				}
+				assert.Equal(t, total, sum, mode)
+			}
+		}
 	})
 
 	t.Run("DB-095 an api node gives most of its connections to requests", func(t *testing.T) {
 		t.Parallel()
 		for _, total := range []int32{config.DBMinConnsForPoolSplit, 30, 50, 100} {
-			sizes := poolSizes(store.PlanPools(splitConfig("api", total)))
-			assert.GreaterOrEqual(t, sizes[store.PoolAPI]*100, total*70, "api pool of %d", total)
-			for _, class := range []store.PoolClass{store.PoolDispatch, store.PoolBackground, store.PoolAnalytics} {
-				assert.Positive(t, sizes[class], "%s of %d", class, total)
-			}
+			plan := store.PlanPools(splitConfig(config.ModeAPI, total))
+			assert.GreaterOrEqual(t, (plan.Size(store.PoolAPI)+plan.Size(store.PoolTrigger))*100, total*70, "requests of %d", total)
 		}
-	})
-
-	t.Run("DB-095 a mixed node with 70 connections gives the API pool about half of them", func(t *testing.T) {
-		t.Parallel()
-		sizes := poolSizes(store.PlanPools(splitConfig("all", 70)))
-		assert.Equal(t, map[store.PoolClass]int32{
-			store.PoolAPI: 32, store.PoolDispatch: 15, store.PoolBackground: 9,
-			store.PoolAnalytics: 6, store.PoolLocks: 8,
-		}, sizes)
-	})
-
-	t.Run("DB-092 a worker node gives the API shares to the paths it runs", func(t *testing.T) {
-		t.Parallel()
-		plan := store.PlanPools(splitConfig("worker", 50))
-		assert.Equal(t, map[store.PoolClass]int32{
-			store.PoolDispatch: 27, store.PoolBackground: 17, store.PoolLocks: 6,
-		}, poolSizes(plan))
-		assert.Equal(t, store.PoolBackground, plan.API)
-		assert.Equal(t, store.PoolBackground, plan.Analytics)
 	})
 
 	t.Run("DB-092 minimum connections follow the shares", func(t *testing.T) {
 		t.Parallel()
 		var total int32
-		for _, spec := range store.PlanPools(splitConfig("all", 50)).Pools {
+		for _, spec := range store.PlanPools(splitConfig(config.ModeAll, 50)).Pools {
 			assert.LessOrEqual(t, spec.MinConns, spec.MaxConns, spec.Class)
 			if spec.Class == store.PoolLocks {
 				assert.Zero(t, spec.MinConns, "lock sessions open only while a pass runs")
@@ -97,41 +134,35 @@ func TestPlanPools(t *testing.T) {
 		assert.Positive(t, total)
 	})
 
-	t.Run("DB-092 the smallest split total leaves every path a connection", func(t *testing.T) {
-		t.Parallel()
-		plan := store.PlanPools(splitConfig("all", config.DBMinConnsForPoolSplit))
-		var total int32
-		for _, spec := range plan.Pools {
-			assert.Positive(t, spec.MaxConns, spec.Class)
-			total += spec.MaxConns
-		}
-		assert.Equal(t, int32(config.DBMinConnsForPoolSplit), total)
-	})
-
 	t.Run("DB-093 too few connections to split are shared by every path", func(t *testing.T) {
 		t.Parallel()
-		plan := store.PlanPools(splitConfig("all", config.DBMinConnsForPoolSplit-1))
+		plan := store.PlanPools(splitConfig(config.ModeAll, config.DBMinConnsForPoolSplit-1))
 		require.Len(t, plan.Pools, 1)
 		assert.Equal(t, store.PoolSpec{
 			Class: store.PoolShared, MaxConns: config.DBMinConnsForPoolSplit - 1, MinConns: 3,
 		}, plan.Pools[0])
-		for _, class := range []store.PoolClass{plan.API, plan.Dispatch, plan.Background, plan.Analytics} {
-			assert.Equal(t, store.PoolShared, class)
+		for path, pool := range pathPools(plan) {
+			if path == "locks" {
+				assert.Empty(t, pool)
+				continue
+			}
+			assert.Equal(t, store.PoolShared, pool, path)
 		}
-		assert.Empty(t, plan.Locks)
 	})
 
 	t.Run("DB-094 a configured size replaces that pool's share", func(t *testing.T) {
 		t.Parallel()
-		cfg := splitConfig("all", 50)
+		cfg := splitConfig(config.ModeAll, 50)
 		cfg.DBAPIMaxConns = 40
+		cfg.DBTriggerMaxConns = 20
+		cfg.DBTimerMaxConns = 9
 		cfg.DBDispatchMaxConns = 30
 		cfg.DBBackgroundMaxConns = 2
 		cfg.DBAnalyticsMaxConns = 3
 		cfg.DBLockMaxConns = 12
 		assert.Equal(t, map[store.PoolClass]int32{
-			store.PoolAPI: 40, store.PoolDispatch: 30, store.PoolBackground: 2,
-			store.PoolAnalytics: 3, store.PoolLocks: 12,
+			store.PoolAPI: 40, store.PoolTrigger: 20, store.PoolDispatch: 30, store.PoolTimer: 9,
+			store.PoolBackground: 2, store.PoolAnalytics: 3, store.PoolLocks: 12,
 		}, poolSizes(store.PlanPools(cfg)))
 		for _, spec := range store.PlanPools(cfg).Pools {
 			assert.LessOrEqual(t, spec.MinConns, spec.MaxConns, spec.Class)
@@ -144,7 +175,7 @@ func TestNewClassPoolConfig(t *testing.T) {
 
 	t.Run("DB-092 a class pool carries its size, its name and the pool timeouts", func(t *testing.T) {
 		t.Parallel()
-		cfg := splitConfig("all", 50)
+		cfg := splitConfig(config.ModeAll, 50)
 		cfg.DBStatementTimeout = 30e9
 		got, err := store.NewClassPoolConfig(cfg, store.PoolSpec{Class: store.PoolDispatch, MaxConns: 7, MinConns: 2})
 		require.NoError(t, err)
@@ -157,7 +188,7 @@ func TestNewClassPoolConfig(t *testing.T) {
 
 	t.Run("DB-092 an application name in the URL is kept", func(t *testing.T) {
 		t.Parallel()
-		cfg := splitConfig("all", 50)
+		cfg := splitConfig(config.ModeAll, 50)
 		cfg.DatabaseURL += "?application_name=mine"
 		got, err := store.NewClassPoolConfig(cfg, store.PoolSpec{Class: store.PoolAPI, MaxConns: 3})
 		require.NoError(t, err)
@@ -176,7 +207,7 @@ func TestNewClassPoolConfig(t *testing.T) {
 			{class: store.PoolBackground},
 			{class: store.PoolShared},
 		} {
-			cfg := splitConfig("all", 50)
+			cfg := splitConfig(config.ModeAll, 50)
 			cfg.DBPgBouncerMode = tc.pgBouncer
 			got, err := store.NewClassPoolConfig(cfg, store.PoolSpec{Class: tc.class, MaxConns: 3})
 			require.NoError(t, err)

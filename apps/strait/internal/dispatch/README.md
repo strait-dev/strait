@@ -26,6 +26,8 @@ Errors, tested with `errors.Is` and `errors.As`:
 | `TargetRejectedError` | The target answered and did not accept the call. `Retryable` says whether another attempt can help. |
 | `ErrTargetBlocked` | The SSRF guard refused the address. Nothing was sent. |
 | `ErrNoWorkerAvailable` | No connected worker can take the call. Nothing was sent and no attempt is spent. |
+| `ErrNoWorkerForJob` | Also an `ErrNoWorkerAvailable`: the queue has workers, but none of them runs the job. |
+| `ErrCallRequeued` | Also an `ErrTargetUnreachable`: the worker was lost, and its gateway already put the run back in the queue. |
 | `ErrBadResult` | The output does not match the result schema. It is not returned. |
 | `SetupError` | The call could not be built, so nothing was sent. It never counts against the target. |
 
@@ -39,13 +41,14 @@ the shape of transport errors, and how the worker plane reports a lost worker.
 
 ## Seams
 
-`Target` is the seam, with two adapters: HTTP and worker. `Workers` is the part of the worker plane `WorkerTarget` uses; `grpc.WorkerDispatcher`
-satisfies it.
+`Target` is the seam, with two adapters: HTTP and worker. `Workers` is the part of the worker plane `WorkerTarget` uses, with three
+adapters: `workers.WorkerDispatcher` for the streams of this process, `workers.Sender` for those of
+others, and `workers.LocalFirst`, which prefers the first to the second.
 
 ## Edges
 
-Imports `api/grpc` (the worker plane), `workertask`, `crypto`, `domain` and `httputil`. Imported
-by `worker`. `api/grpc` cannot import this package: both sign with `crypto.SignRequest`, the
+Imports `workers` (the worker plane), `workertask`, `crypto`, `domain` and `httputil`. Imported
+by `worker`. `workers` cannot import this package: both sign with `crypto.SignRequest`, the
 worker plane receives the idempotency key on the context, and it answers with a
 `workertask.Result`.
 

@@ -136,9 +136,6 @@ type AdvisoryLockRunner interface {
 	RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (bool, error)
 }
 
-// reaperAdvisoryLockID is the pg_advisory_lock key for single-leader reaper.
-const reaperAdvisoryLockID int64 = 0x5374726169745265 // "StraitRe" as int64
-
 // ApprovalReminderStore queries the approvals past their reminder point.
 type ApprovalReminderStore interface {
 	ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.WorkflowStepApproval, error)
@@ -321,20 +318,14 @@ func reaperScanTicks(interval, staleThreshold time.Duration) (tick time.Duration
 	return interval / time.Duration(cycleEach), cycleEach
 }
 
-// The reaper's passes run as three jobs, each under its own lock, so a slow
-// delete or pipeline repair does not hold up the look for stale runs.
-const (
-	pipelineRepairLockID     int64 = 900_100_071
-	reaperHousekeepingLockID int64 = 900_100_072
-)
-
 // Jobs returns the reaper's passes: run recovery, pipeline repair and
-// housekeeping.
+// housekeeping. Each has its own lock, so a slow delete or pipeline repair does
+// not hold up the look for stale runs.
 func (r *Reaper) Jobs() []Job {
 	return []Job{
 		r.Job(),
 		{
-			Name: "pipeline_repair", Loop: "pipeline_repair", Interval: r.interval, Logger: r.logger,
+			Name: pipelineRepairName, Loop: pipelineRepairName, Interval: r.interval, Logger: r.logger,
 			LockID: pipelineRepairLockID, Locker: r.advisoryLocker,
 			Pass: func(ctx context.Context) error {
 				r.repairPipelines(ctx)
@@ -342,7 +333,7 @@ func (r *Reaper) Jobs() []Job {
 			},
 		},
 		{
-			Name: "reaper_housekeeping", Long: true, Loop: "reaper_housekeeping", Interval: r.interval, Logger: r.logger,
+			Name: reaperHousekeepingName, Long: true, Loop: reaperHousekeepingName, Interval: r.interval, Logger: r.logger,
 			LockID: reaperHousekeepingLockID, Locker: r.advisoryLocker,
 			Pass: func(ctx context.Context) error {
 				r.keepHouse(ctx)
@@ -363,7 +354,7 @@ func (r *Reaper) Job() Job {
 	// reads or writes it.
 	ticks := 0
 	return Job{
-		Name: "reaper", Loop: "reaper", Interval: tick, Logger: r.logger,
+		Name: reaperName, Loop: reaperName, Interval: tick, Logger: r.logger,
 		LockID: reaperAdvisoryLockID, Locker: r.advisoryLocker,
 		Pass: func(ctx context.Context) error {
 			ticks++

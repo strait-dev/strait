@@ -275,7 +275,7 @@ func (p clockProbe) retries(ctx context.Context, t *testing.T, s *Stack, prefix 
 	return res
 }
 
-// clockStack starts api, worker-1, and worker-2 from the clock binary, each
+// clockStack starts api, engine-1, and engine-2 from the clock binary, each
 // with its own clock at zero offset.
 func clockStack(ctx context.Context, t *testing.T) (s *Stack, clocks map[string]*Clock) {
 	t.Helper()
@@ -347,10 +347,10 @@ func TestEngineProcessClocks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	s, clocks := clockStack(ctx, t)
-	w1, w2 := s.Process("worker-1"), s.Process("worker-2")
+	w1, w2 := s.Process("engine-1"), s.Process("engine-2")
 
 	t.Run("DUR-092 clocks a few seconds off keep the lease, the stall window, and one fire per timer", func(t *testing.T) {
-		reset := setClocks(t, clocks, map[string]time.Duration{"worker-1": 5 * time.Second, "worker-2": -5 * time.Second})
+		reset := setClocks(t, clocks, map[string]time.Duration{"engine-1": 5 * time.Second, "engine-2": -5 * time.Second})
 		defer reset()
 		p := newClockProbe(ctx, t, s, "skew5")
 
@@ -391,7 +391,7 @@ func TestEngineProcessClocks(t *testing.T) {
 		_, err := s.ScheduleRuns(ctx, p.okJob, scheduleSpread("jump", 300, first, 10*time.Second))
 		require.NoError(t, err)
 		require.NoError(t, waitUntil(ctx, first.Add(-8*time.Second)))
-		reset := setClocks(t, clocks, map[string]time.Duration{"worker-1": -time.Hour, "worker-2": -time.Hour})
+		reset := setClocks(t, clocks, map[string]time.Duration{"engine-1": -time.Hour, "engine-2": -time.Hour})
 		defer reset()
 		rr := p.retries(ctx, t, s, "jump-retry", 20)
 		rr.check(ctx, t, s, "DUR-093")
@@ -422,7 +422,7 @@ func TestEngineProcessClocks(t *testing.T) {
 	})
 
 	t.Run("DUR-094 two engine processes with clocks 10 s apart fire each timer once", func(t *testing.T) {
-		reset := setClocks(t, clocks, map[string]time.Duration{"worker-1": 10 * time.Second})
+		reset := setClocks(t, clocks, map[string]time.Duration{"engine-1": 10 * time.Second})
 		defer reset()
 		p := newClockProbe(ctx, t, s, "apart")
 		wakes := p.delayed(ctx, t, s, "apart", 500, 10*time.Second)
@@ -447,7 +447,7 @@ func TestEngineProcessClocks(t *testing.T) {
 	})
 
 	t.Run("DUR-095 expiry and due decisions use the database clock, not the engine process clock", func(t *testing.T) {
-		reset := setClocks(t, clocks, map[string]time.Duration{"worker-1": -time.Hour, "worker-2": -time.Hour})
+		reset := setClocks(t, clocks, map[string]time.Duration{"engine-1": -time.Hour, "engine-2": -time.Hour})
 		defer reset()
 		p := newClockProbe(ctx, t, s, "dbclock")
 

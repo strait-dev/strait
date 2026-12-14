@@ -97,7 +97,7 @@ func notCompleted(wakes []TimerWake) []string {
 }
 
 // TestP0BarTimerWake schedules ten thousand delayed runs due within one
-// minute, with dispatch running on two worker processes, and measures how
+// minute, with dispatch running on two engine processes, and measures how
 // late each one wakes. A timer wakes when the delayed poller promotes its run
 // to queued; both times come from the database clock. The poll interval is
 // the harness's tuned 100 ms.
@@ -240,7 +240,7 @@ func ownedRuns(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID,
 }
 
 // TestP0BarFailover measures failover after a hard kill with the shipped
-// lease timings. In each round one worker process holds every in-flight call
+// lease timings. In each round one engine process holds every in-flight call
 // of a batch of runs; the test kills it with SIGKILL and measures how long the
 // surviving worker takes to call the endpoint again for those runs. The
 // killed worker stays down until every run moved, so only the survivor can
@@ -259,7 +259,7 @@ func TestP0BarFailover(t *testing.T) {
 	ep := s.NewEndpoint(EndpointConfig{})
 	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "failover", TimeoutSecs: 600}, JobOptions{EndpointURL: ep.URL()})
 	require.NoError(t, err)
-	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	workers := []*Process{s.Process("engine-1"), s.Process("engine-2")}
 
 	first := make([]time.Duration, 0, rounds)
 	all := make([]time.Duration, 0, rounds*perKill)
@@ -372,7 +372,7 @@ func stall(ctx context.Context, t *testing.T, s *Stack, ep *Endpoint, jobID, pre
 	return res
 }
 
-// TestP0BarStalledEngineProcess pauses a worker process with SIGSTOP while it
+// TestP0BarStalledEngineProcess pauses an engine process with SIGSTOP while it
 // owns in-flight runs, then resumes it with SIGCONT. The stack runs with a
 // 37 s claim lease (STALE_THRESHOLD), so the row's 30 s pause stays inside
 // the lease and its 40 s pause goes past it. Job runs only: the pipeline
@@ -383,7 +383,7 @@ func TestP0BarStalledEngineProcess(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Env: stallLeaseEnv})
-	victim, survivor := s.Process("worker-1"), s.Process("worker-2")
+	victim, survivor := s.Process("engine-1"), s.Process("engine-2")
 
 	t.Run("DUR-011 a process paused inside its lease keeps its runs and repeats no call", func(t *testing.T) {
 		ep := s.NewEndpoint(EndpointConfig{})

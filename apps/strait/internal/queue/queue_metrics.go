@@ -47,6 +47,7 @@ type QueueMetrics struct {
 	ParkedRuns                    metric.Int64Gauge
 	GateReleasedTotal             metric.Int64Counter
 	PgQueConsumerLag              metric.Int64Gauge
+	PgQueTickLag                  metric.Float64Gauge
 	ExecutorDrainWakeRequested    metric.Int64Counter
 	ExecutorDrainWakeDelivered    metric.Int64Counter
 	ExecutorDrainWakeCoalesced    metric.Int64Counter
@@ -84,7 +85,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 
 	oldestAge, err := meter.Float64Histogram(
 		"strait_queue_oldest_queued_age_seconds",
-		metric.WithDescription("Age in seconds of the oldest queued run observed at dequeue time"),
+		metric.WithDescription("Time the longest waiting run has been ready for a claim, sampled; runs held by a retry delay or a job limit are left out"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 5, 10, 30, 60, 300, 900, 3600),
 	)
@@ -299,6 +300,14 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pgque consumer lag gauge: %w", err)
 	}
+	pgqueTickLag, err := meter.Float64Gauge(
+		"strait_queue_pgque_tick_lag_seconds",
+		metric.WithDescription("Time since the last tick of the queue that waits longest for one; the ticker leader ticks an idle queue once a minute"),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("pgque tick lag gauge: %w", err)
+	}
 	executorDrainWakeRequested, err := meter.Int64Counter(
 		"strait_worker_drain_wake_requested_total",
 		metric.WithDescription("Number of internal executor drain wakes requested after a full dequeue batch"),
@@ -360,6 +369,7 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		ParkedRuns:                  parkedRuns,
 		GateReleasedTotal:           gateReleasedTotal,
 		PgQueConsumerLag:            pgqueConsumerLag,
+		PgQueTickLag:                pgqueTickLag,
 		ExecutorDrainWakeRequested:  executorDrainWakeRequested,
 		ExecutorDrainWakeDelivered:  executorDrainWakeDelivered,
 		ExecutorDrainWakeCoalesced:  executorDrainWakeCoalesced,

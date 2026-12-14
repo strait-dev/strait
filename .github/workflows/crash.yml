@@ -48,7 +48,7 @@ on:
       jobs:
         description: JSON list of the job numbers of crash-shards.json to run
         type: string
-        default: "[1,2,3,4,5]"
+        default: "[1,2,3,4,5,6]"
       lanes:
         description: Shards a job runs at once; the timing limits are measured with one at this kill count
         type: number

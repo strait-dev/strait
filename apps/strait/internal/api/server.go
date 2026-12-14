@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +20,6 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/access"
@@ -223,11 +221,9 @@ type Server struct {
 	actorSyncs                 store.Cooldown
 	validate                   *validator.Validate
 	maxRequestBodySize         int64
-	poolStatter                PoolStatter
 	analyticsDB                store.DBTX
 	ignoredReadFailures        metric.Int64Counter
-	poolBackpressure           *poolBackpressureSampler
-	dbAdmission                *dbAdmissionGate
+	dbGates                    poolGates
 	permCache                  *permissionCache
 	quotaCache                 *quotaCache
 	apiKeyCache                *apiKeyCache
@@ -331,7 +327,11 @@ type ServerDeps struct {
 	Metrics          *telemetry.Metrics
 	TxPool           store.TxBeginner // Optional: enables transactional event trigger sends.
 	ActorSyncer      ActorSyncer
-	PoolStatter      PoolStatter // Optional: enables DB pool backpressure middleware.
+	PoolStatter      PoolStatter // Optional: the API pool, enables DB pool backpressure middleware.
+	// TriggerPoolStatter and AnalyticsPoolStatter are the pools that triggers and
+	// analytics reads run on. Nil admits those requests with the API pool's.
+	TriggerPoolStatter   PoolStatter
+	AnalyticsPoolStatter PoolStatter
 	// AnalyticsDB, when set, is the pool /v1/analytics reads run on.
 	AnalyticsDB          store.DBTX
 	RedisClient          *redis.Client         // Required in production startup; enables rate limiting.
@@ -418,7 +418,6 @@ func NewServer(deps ServerDeps) *Server {
 		actorSyncer:        deps.ActorSyncer,
 		validate:           newRequestValidator(),
 		maxRequestBodySize: maxBody,
-		poolStatter:        deps.PoolStatter,
 		analyticsDB:        deps.AnalyticsDB,
 		cacheBus:           deps.CacheBus,
 		workerJobBarrier:   newWorkerJobBarrier(workerJobBarrierTTL(deps.Config), deps.RedisClient),
@@ -465,13 +464,6 @@ func oidcVerifierOrDisabled(cfg *config.Config) *oidcVerifier {
 		return &oidcVerifier{enabled: false}
 	}
 	return verifier
-}
-
-func validOccupancy(value, fallback float64) float64 {
-	if value <= 0 || value > 1 {
-		return fallback
-	}
-	return value
 }
 
 type dbBackpressureReason string
@@ -565,9 +557,7 @@ func (s *Server) Close() {
 	if s.workerJobBarrier != nil {
 		s.workerJobBarrier.Stop()
 	}
-	if s.poolBackpressure != nil {
-		s.poolBackpressure.Stop()
-	}
+	s.dbGates.stop()
 	if s.healthSampler != nil {
 		s.healthSampler.Stop()
 	}
@@ -695,23 +685,24 @@ func (s *Server) setAuditAsync(deps ServerDeps) {
 
 // startSamplers starts the pool backpressure and health samplers.
 func (s *Server) startSamplers(deps ServerDeps) {
-	if s.poolStatter != nil && !deps.Config.DBBackpressureDisabled {
-		s.poolBackpressure = newPoolBackpressureSampler(
-			s.poolStatter,
-			deps.Config.DBBackpressureSampleInterval,
-			deps.Config.DBBackpressureAcquireWaitThreshold,
-		)
-		s.poolBackpressure.Start()
-		s.dbAdmission = newDBAdmissionGate(s.dbAdmissionConfig())
+	if deps.PoolStatter != nil && !deps.Config.DBBackpressureDisabled {
+		s.dbGates = newPoolGates(deps)
 	}
 
 	if deps.HealthRegistry != nil {
-		s.healthSampler = health.NewSampler(deps.HealthRegistry, health.SamplerConfig{
-			Interval: deps.Config.HealthSampleInterval,
-			Timeout:  deps.Config.HealthCheckTimeout,
-		})
-		s.healthSampler.Start()
+		s.healthSampler = startHealthSampler(deps.HealthRegistry, deps.Config)
 	}
+}
+
+// startHealthSampler starts the samples the health endpoints answer from. The
+// caller stops it.
+func startHealthSampler(registry *health.Registry, cfg *config.Config) *health.Sampler {
+	sampler := health.NewSampler(registry, health.SamplerConfig{
+		Interval: cfg.HealthSampleInterval,
+		Timeout:  cfg.HealthCheckTimeout,
+	})
+	sampler.Start()
+	return sampler
 }
 
 func (s *Server) initProjectStates(registry *straitcache.Registry) {
@@ -739,86 +730,6 @@ func (s *Server) acquireSSEConn(projectID string) bool {
 // releaseSSEConn releases an SSE connection slot for the given project.
 func (s *Server) releaseSSEConn(projectID string) {
 	s.sseConns.release(projectID)
-}
-
-func (s *Server) dbBackpressure(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isOperationalHealthPath(r.URL.Path) || s.dbAdmission == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-		class := dbAdmissionClassOf(r)
-		if s.poolBackpressure != nil && s.poolBackpressure.Shedding() {
-			// The pool is already slow to hand out connections, so waiting in
-			// line would only add to it.
-			s.shedForDatabase(w, r, class, dbAdmissionVerdict{
-				Reason:            dbBackpressureReasonAcquireWait,
-				RetryAfterSeconds: s.dbAdmission.retryAfter(class),
-			})
-			return
-		}
-		ticket, verdict := s.dbAdmission.acquire(r.Context(), class)
-		s.recordDBAdmission(r.Context(), class, verdict)
-		if !verdict.Admitted {
-			if verdict.Reason == dbBackpressureReasonCanceled {
-				return
-			}
-			s.shedForDatabase(w, r, class, verdict)
-			return
-		}
-		defer ticket.Release()
-		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, ticket: ticket}, r)
-	})
-}
-
-func (s *Server) shedForDatabase(w http.ResponseWriter, r *http.Request, class dbAdmissionClass, verdict dbAdmissionVerdict) {
-	if s.metrics != nil && s.metrics.DBBackpressureShed != nil {
-		s.metrics.DBBackpressureShed.Add(r.Context(), 1, metric.WithAttributes(
-			attribute.String(fieldReason, string(verdict.Reason)),
-			attribute.String("class", class.String()),
-		))
-	}
-	retryAfter := max(verdict.RetryAfterSeconds, 1)
-	w.Header().Set(headerRetryAfter, strconv.Itoa(retryAfter))
-	respondError(w, r, http.StatusTooManyRequests, APIError{
-		Code:    ErrorCodeRateLimited,
-		Message: "database admission control throttled",
-		Details: []string{
-			"retry_after_seconds=" + strconv.Itoa(retryAfter),
-		},
-	})
-}
-
-func (s *Server) recordDBAdmission(ctx context.Context, class dbAdmissionClass, verdict dbAdmissionVerdict) {
-	if s.metrics == nil || verdict.Reason == dbBackpressureReasonCanceled {
-		return
-	}
-	classAttr := attribute.String("class", class.String())
-	if verdict.Waited > 0 && s.metrics.DBAdmissionWait != nil {
-		outcome := "shed"
-		if verdict.Admitted {
-			outcome = "admitted"
-		}
-		s.metrics.DBAdmissionWait.Record(ctx, verdict.Waited.Seconds(),
-			metric.WithAttributes(classAttr, attribute.String("outcome", outcome)))
-	}
-	if verdict.Waited > 0 && s.metrics.DBAdmissionQueueDepth != nil {
-		s.metrics.DBAdmissionQueueDepth.Record(ctx, int64(verdict.QueueDepth), metric.WithAttributes(classAttr))
-	}
-}
-
-func (s *Server) dbAdmissionConfig() dbAdmissionConfig {
-	cfg := dbAdmissionConfig{
-		Stats:          func() PoolBackpressureStats { return poolBackpressureStats(s.poolStatter) },
-		ReadThreshold:  0.85,
-		WriteThreshold: 0.9,
-	}
-	if s.config != nil {
-		cfg.ReadThreshold = validOccupancy(s.config.DBBackpressureReadOccupancyThreshold, cfg.ReadThreshold)
-		cfg.WriteThreshold = validOccupancy(s.config.DBBackpressureOccupancyThreshold, cfg.WriteThreshold)
-		cfg.MaxWait = s.config.DBBackpressureMaxWait
-	}
-	return cfg
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

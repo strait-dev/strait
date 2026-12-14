@@ -13,7 +13,7 @@ read in `loadConfig`. It stops on SIGINT and SIGTERM.
 
 ## Invariants and gotchas
 
-- It speaks `workerv1` from `internal/api/grpc/proto/workerv1`; regenerate that code with `make proto`
+- It speaks `workerv1` from `internal/workers/proto/workerv1`; regenerate that code with `make proto`
   when the `.proto` changes, and keep this client compiling.
 - It is not part of the product and carries no tests of the plane; the plane is tested in
-  `internal/api/grpc` and `internal/crash`.
+  `internal/workers` and `internal/crash`.

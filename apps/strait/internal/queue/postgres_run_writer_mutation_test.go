@@ -348,28 +348,6 @@ func TestEnqueueBatchConsumesBackpressureAndSerializesMetadata(t *testing.T) {
 	require.JSONEq(t, `{"source":"bulk"}`, string(metadata[1]))
 }
 
-func TestRecordClaimMetricsHandlesRetryLagBoundaries(t *testing.T) {
-	t.Parallel()
-
-	q := NewPostgresRunWriter(&mockDBTX{})
-	pastRetry := time.Now().Add(-time.Second)
-	futureRetry := time.Now().Add(time.Hour)
-
-	require.NotPanics(t, func() {
-		q.recordClaimMetrics(context.Background(), &domain.JobRun{
-			ID:          "run-past",
-			CreatedAt:   time.Now().Add(-time.Minute),
-			NextRetryAt: &pastRetry,
-		})
-		q.recordClaimMetrics(context.Background(), &domain.JobRun{
-			ID:          "run-future",
-			CreatedAt:   time.Now().Add(time.Hour),
-			NextRetryAt: &futureRetry,
-		})
-		q.recordClaimMetrics(context.Background(), nil)
-	})
-}
-
 func TestPostgresRunWriterRefusesKeyHeldByAnotherRun(t *testing.T) {
 	t.Parallel()
 

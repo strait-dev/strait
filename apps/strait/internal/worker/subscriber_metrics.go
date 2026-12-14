@@ -74,7 +74,7 @@ func recordTerminalMetrics(ctx context.Context, m *telemetry.Metrics, event RunL
 		}
 	}
 
-	// Queue lag: time the run waited before execution began.
+	// Queue lag: time the run was ready before its claim.
 	if event.QueueWait > 0 && run.ProjectID != "" {
 		m.QueueLag.Record(ctx, event.QueueWait.Seconds(), metric.WithAttributes())
 	}

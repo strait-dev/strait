@@ -37,6 +37,11 @@ func lateWorkerResults(t *testing.T, reader *sdkmetric.ManualReader, state domai
 	return total
 }
 
+// answeredTask is the task of the run's current attempt.
+func answeredTask(run *domain.JobRun) domain.WorkerTask {
+	return domain.WorkerTask{ID: "task-1", RunID: run.ID, ProjectID: run.ProjectID, Attempt: run.Attempt}
+}
+
 //nolint:paralleltest // swaps the global meter provider
 func TestWorkerResultForAnEndedRun(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
@@ -57,7 +62,7 @@ func TestWorkerResultForAnEndedRun(t *testing.T) {
 			before := lateWorkerResults(t, reader, state)
 
 			for _, result := range []workertask.Result{answered, failed} {
-				status, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, result.Status, result.Error, result.Output)
+				status, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), result)
 				require.NoError(t, err)
 				want := domain.WorkerTaskStatusCompleted
 				if !result.Succeeded() {

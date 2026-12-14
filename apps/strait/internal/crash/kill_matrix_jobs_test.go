@@ -26,13 +26,13 @@ import (
 // interval, counted from the worker start, plus the claim and the call.
 const readyRunReconcileBound = 7 * time.Minute
 
-// jobKillProcesses is one API process and two worker processes, so one worker
+// jobKillProcesses is one API process and two engine processes, so one worker
 // can die or stall while the other survives.
 func jobKillProcesses(workerEnv map[string]string) []ProcessSpec {
 	return []ProcessSpec{
 		{Name: "api", Mode: ModeAPI},
-		{Name: "worker-1", Mode: ModeWorker, Env: workerEnv},
-		{Name: "worker-2", Mode: ModeWorker},
+		{Name: "engine-1", Mode: ModeEngine, Env: workerEnv},
+		{Name: "engine-2", Mode: ModeEngine},
 	}
 }
 
@@ -89,7 +89,7 @@ func TestJobKillMidCall(t *testing.T) {
 	gate := s.NewGate()
 	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "mid-call"}, JobOptions{EndpointURL: gate.URL()})
 	require.NoError(t, err)
-	owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+	owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 
 	require.NoError(t, survivor.Pause())
 	gate.Hold()
@@ -139,7 +139,7 @@ func TestJobKillClaimHolder(t *testing.T) {
 	gate := s.NewGate()
 	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "claim-holder"}, JobOptions{EndpointURL: gate.URL()})
 	require.NoError(t, err)
-	owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+	owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 	accepted := make(map[string]string)
 
 	// killOwner triggers one run with only the owner polling, waits for the
@@ -155,7 +155,7 @@ func TestJobKillClaimHolder(t *testing.T) {
 		defer wcancel()
 		require.NoError(t, waitExit(wctx, owner))
 		killedAt := time.Now()
-		require.True(t, owner.SelfKilled(), "worker-1 exited without its kill point")
+		require.True(t, owner.SelfKilled(), "engine-1 exited without its kill point")
 		require.Positive(t, owner.CrashpointHits()[point], "kill point %s did not fire", point)
 		require.NoError(t, survivor.Resume())
 		return runID, killedAt
@@ -260,7 +260,7 @@ func TestJobStalledWorker(t *testing.T) {
 	gate := s.NewGate()
 	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "stalled"}, JobOptions{EndpointURL: gate.URL()})
 	require.NoError(t, err)
-	stalled, survivor := s.Process("worker-1"), s.Process("worker-2")
+	stalled, survivor := s.Process("engine-1"), s.Process("engine-2")
 
 	require.NoError(t, survivor.Pause())
 	gate.Hold()
@@ -283,7 +283,7 @@ func TestJobStalledWorker(t *testing.T) {
 	callsBefore := len(gate.Calls())
 
 	require.NoError(t, stalled.Resume())
-	t.Logf("worker-1 paused %s", time.Since(pausedAt).Round(time.Millisecond))
+	t.Logf("engine-1 paused %s", time.Since(pausedAt).Round(time.Millisecond))
 	time.Sleep(10 * time.Second)
 	after, err := readRunSnapshot(ctx, s, runID)
 	require.NoError(t, err)
@@ -317,7 +317,7 @@ func TestJobGracefulDrain(t *testing.T) {
 		Processes: jobKillProcesses(nil),
 		Endpoint:  EndpointConfig{Dedupe: true, MaxLatency: 2 * time.Second},
 	})
-	draining, other := s.Process("worker-1"), s.Process("worker-2")
+	draining, other := s.Process("engine-1"), s.Process("engine-2")
 	accepted := make(map[string]string)
 
 	t.Run("DUR-022 in-flight jobs finish inside the drain grace and nothing is lost", func(t *testing.T) {
@@ -418,7 +418,7 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 
 	// Kill one worker just after each fire time, while the schedulers fire,
 	// then restart it. The other worker keeps its scheduler up.
-	victims := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+	victims := []*Process{s.Process("engine-1"), s.Process("engine-2")}
 	fireTimes := make([]time.Time, 0, fires)
 	for i := range fires {
 		next := time.Now().Truncate(time.Minute).Add(time.Minute)
@@ -513,7 +513,7 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 func TestJobRunWithoutReadyEvent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), readyRunReconcileBound+3*time.Minute)
 	defer cancel()
-	g := startGatewayStack(ctx, t, 1)
+	g := startGatewayStack(ctx, t, InProcessGateways, 1)
 	// The default start deadline (job timeout plus 60 s) expires a stuck
 	// queued run before the reconciler's first tick, so this job gets an hour.
 	jobID, err := g.CreateJobWith(ctx, JobSpec{Name: "worker-job-long-ttl", TimeoutSecs: 60}, JobOptions{
@@ -614,8 +614,8 @@ func TestJobCountersAfterKills(t *testing.T) {
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI},
-			{Name: "worker-1", Mode: ModeWorker, Env: armed},
-			{Name: "worker-2", Mode: ModeWorker, Env: armed},
+			{Name: "engine-1", Mode: ModeEngine, Env: armed},
+			{Name: "engine-2", Mode: ModeEngine, Env: armed},
 		},
 		Endpoint: EndpointConfig{Dedupe: true, MaxLatency: 50 * time.Millisecond},
 	})
@@ -814,8 +814,8 @@ func TestJobTriggerResponseLost(t *testing.T) {
 // workerQueue is the queue every worker-mode job and fake worker uses.
 const workerQueue = "crash"
 
-// gatewayStack starts n gateway processes, a worker-mode job, and an API key
-// for fake workers.
+// gatewayStack is a stack with gateways, a worker-mode job, and an API key for
+// fake workers.
 type gatewayStack struct {
 	*Stack
 
@@ -824,9 +824,13 @@ type gatewayStack struct {
 	jobID  string
 }
 
-func startGatewayStack(ctx context.Context, t *testing.T, n int) gatewayStack {
+// startGatewayStack starts the processes of GatewayProcesses or
+// InProcessGateways, with n gateways.
+func startGatewayStack(
+	ctx context.Context, t *testing.T, processes func(n int) ([]ProcessSpec, []string, error), n int,
+) gatewayStack {
 	t.Helper()
-	specs, addrs, err := GatewayProcesses(n)
+	specs, addrs, err := processes(n)
 	require.NoError(t, err)
 	s := Start(t, Config{Processes: specs, Endpoint: EndpointConfig{Dedupe: true}})
 	key, err := s.CreateAPIKey(ctx, "crash-worker", []string{WorkerScope})
@@ -880,7 +884,7 @@ func answered(tasks []Task) int {
 func TestJobWorkerKilled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
-	g := startGatewayStack(ctx, t, 1)
+	g := startGatewayStack(ctx, t, GatewayProcesses, 1)
 
 	dying := g.worker(ctx, t, "worker-dying", g.addrs, nil)
 	dying.Hold()
@@ -928,7 +932,7 @@ func TestJobWorkerKilled(t *testing.T) {
 func TestJobGatewayKilled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
-	g := startGatewayStack(ctx, t, 2)
+	g := startGatewayStack(ctx, t, GatewayProcesses, 2)
 	first := g.Process("gateway-1")
 
 	w := g.worker(ctx, t, "worker-roaming", g.addrs, nil)
@@ -973,7 +977,7 @@ func TestJobWorkerResultThenDrop(t *testing.T) {
 	const settle = 4 * time.Minute
 	ctx, cancel := context.WithTimeout(context.Background(), settle+3*time.Minute)
 	defer cancel()
-	g := startGatewayStack(ctx, t, 1)
+	g := startGatewayStack(ctx, t, GatewayProcesses, 1)
 	w := g.worker(ctx, t, "worker-dropping", g.addrs, nil)
 
 	runIDs := make([]string, 0, runs)
@@ -1028,7 +1032,7 @@ func TestJobWorkerStaleReconnect(t *testing.T) {
 	const dispatchWait = 30 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	g := startGatewayStack(ctx, t, 1)
+	g := startGatewayStack(ctx, t, GatewayProcesses, 1)
 	noReconnect := func(queue string) func(*WorkerClientConfig) {
 		return func(c *WorkerClientConfig) {
 			c.NoReconnect = true
@@ -1120,7 +1124,7 @@ func TestJobWorkerNoCapacity(t *testing.T) {
 	const wait = 10 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	g := startGatewayStack(ctx, t, 1)
+	g := startGatewayStack(ctx, t, InProcessGateways, 1)
 	w := g.worker(ctx, t, "worker-full", g.addrs, nil)
 	w.Hold()
 

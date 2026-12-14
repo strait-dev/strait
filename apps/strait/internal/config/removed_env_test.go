@@ -32,7 +32,7 @@ func TestLoad_CFG034_EachSequinVariableWarnsOnce(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	_, err := Load()
+	_, err := LoadForMode("")
 	require.NoError(t, err, "CFG-034 a removed variable never blocks startup")
 
 	out := logs.String()

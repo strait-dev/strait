@@ -80,11 +80,11 @@ A few entries are written a moment after the answer, to keep busy calls fast, an
 - rejected run tokens
 - requests with the internal secret that wrote outside any other audit entry, or that named no project
 
-The run or event exists, without its audit entry. Verification cannot show this, because the entry was never in the chain. A server that stops normally writes what it holds first. See [What a Crash Can Lose](/operations/crash-data-loss) for the full list.
+The run or event exists, without its audit entry. Verification cannot show this, because the entry was never in the chain. A server that stops normally writes what it holds first. While the database is away, a running server keeps these entries and writes them once it is back. See [What a Crash Can Lose](/operations/crash-data-loss) for the full list.
 
 ## Forwarding to SIEM
 
-Operators can forward persisted audit events to an external security platform by setting `AUDIT_SIEM_ENDPOINT` on the nodes that run in `worker` or `all` mode. Events are forwarded after they commit and are batched as newline-delimited JSON.
+Operators can forward persisted audit events to an external security platform by setting `AUDIT_SIEM_ENDPOINT` on the nodes that run in `engine` or `all` mode. Events are forwarded after they commit and are batched as newline-delimited JSON.
 
 Forwarding is best effort: a destination that stays unreachable, or a node that stops, can lose forwarded copies. It never blocks or fails the change being recorded. The Record keeps every event, so use an export to fill a gap.
 

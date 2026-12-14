@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 
-	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/workers"
 )
 
-// Workers is the worker plane as dispatch uses it. grpc.WorkerDispatcher
-// satisfies it.
+// Workers is the worker plane as dispatch uses it. workers.WorkerDispatcher sends to
+// the streams of its own process, workers.Sender to those of gateways, and
+// workers.LocalFirst to both.
 type Workers interface {
 	// WorkerDispatch sends the run to a connected worker and waits for its
 	// result. The idempotency key travels on ctx.
@@ -19,7 +20,9 @@ type Workers interface {
 }
 
 var (
-	_ Workers = (*workergrpc.WorkerDispatcher)(nil)
+	_ Workers = (*workers.WorkerDispatcher)(nil)
+	_ Workers = (*workers.Sender)(nil)
+	_ Workers = (*workers.LocalFirst)(nil)
 	_ Target  = (*WorkerTarget)(nil)
 )
 
@@ -38,7 +41,7 @@ func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (
 	run.Payload = payload
 	run.Attempt = opts.Attempt
 
-	task, err := t.Workers.WorkerDispatch(workergrpc.WithIdempotencyKey(ctx, opts.Key), &run, t.Job)
+	task, err := t.Workers.WorkerDispatch(workers.WithIdempotencyKey(ctx, opts.Key), &run, t.Job)
 	if err != nil {
 		return Result{}, workerError(err)
 	}
@@ -57,10 +60,16 @@ func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (
 
 func workerError(err error) error {
 	switch {
-	case errors.Is(err, workergrpc.ErrNoWorkerAvailable):
+	case errors.Is(err, workers.ErrNoWorkerForJob):
+		return fmt.Errorf("%w: %w", ErrNoWorkerForJob, err)
+	case errors.Is(err, workers.ErrCallNotSent):
+		return fmt.Errorf("%w: %w", ErrCallNotSent, err)
+	case errors.Is(err, workers.ErrNoWorkerForQueue):
 		return fmt.Errorf("%w: %w", ErrNoWorkerAvailable, err)
-	case errors.Is(err, workergrpc.ErrWorkerTaskRequeued):
-		return fmt.Errorf("%w: %w", ErrTargetUnreachable, err)
+	case errors.Is(err, workers.ErrWorkerTaskRequeued):
+		return fmt.Errorf("%w: %w", ErrCallRequeued, err)
+	case errors.Is(err, workers.ErrWorkerLost):
+		return fmt.Errorf("%w: %w", ErrWorkerLost, err)
 	default:
 		return err
 	}

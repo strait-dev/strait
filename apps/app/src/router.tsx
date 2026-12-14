@@ -9,7 +9,7 @@ import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query
 import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { PostHogProvider } from "@/components/providers/posthog-provider";
-import { shouldRetryQuery } from "@/lib/query-retry";
+import { queryRetryDelay, shouldRetryQuery } from "@/lib/query-retry";
 import { captureException, initializeSentry } from "@/lib/sentry";
 import { routeTree } from "./routeTree.gen";
 
@@ -40,6 +40,7 @@ export const getRouter = () => {
     defaultOptions: {
       queries: {
         retry: shouldRetryQuery,
+        retryDelay: queryRetryDelay,
         staleTime: 5 * 60 * 1000,
       },
     },

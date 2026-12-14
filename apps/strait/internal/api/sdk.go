@@ -253,9 +253,9 @@ func (s *Server) runTokenClaims(w http.ResponseWriter, r *http.Request) (*strait
 	}
 	// This runs before requireUUIDPath, and must compare the same id the
 	// handler gets from it.
-	urlRunID := chi.URLParam(r, "runID")
+	urlRunID := chi.URLParam(r, pathParamRunID)
 	if s.txPool != nil {
-		if id, ok := canonicalPathID(r, urlRunID); ok {
+		if id, ok := canonicalPathID(r, pathParamRunID, urlRunID); ok {
 			urlRunID = id
 		}
 	}

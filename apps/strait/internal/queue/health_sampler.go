@@ -83,6 +83,7 @@ func (h *HealthSampler) SampleOnce(ctx context.Context) {
 	h.sampleOldestQueued(ctx)
 	h.sampleQueueDepthByStatus(ctx)
 	h.sampleParkedRuns(ctx)
+	h.sampleTickLag(ctx)
 	h.sampleIndexHealth(ctx)
 }
 
@@ -96,6 +97,26 @@ func (h *HealthSampler) sampleParkedRuns(ctx context.Context) {
 	}
 	h.metrics.ParkedRuns.Record(ctx, limit, metric.WithAttributes(attribute.String("reason", parkedByLimit)))
 	h.metrics.ParkedRuns.Record(ctx, gate, metric.WithAttributes(attribute.String("reason", parkedByGate)))
+}
+
+// sampleTickLag records how long the queue that waits longest has been without a tick. The
+// ticker leader ticks an idle queue once a minute (ticker_idle_period), so more than that says
+// that nobody runs the background of the ready-event log: returned events are not redelivered
+// and the event tables do not rotate. Claims go on, because each forces its own tick.
+func (h *HealthSampler) sampleTickLag(ctx context.Context) {
+	var lag float64
+	if err := h.db.QueryRow(ctx, `
+		SELECT COALESCE(max(EXTRACT(EPOCH FROM now() - last.tick_time)), 0)
+		FROM pgque.queue q
+		CROSS JOIN LATERAL (
+			SELECT t.tick_time FROM pgque.tick t
+			WHERE t.tick_queue = q.queue_id ORDER BY t.tick_id DESC LIMIT 1
+		) last
+		WHERE NOT q.queue_ticker_paused`).Scan(&lag); err != nil {
+		h.logger.Debug("queue health sample: tick lag failed", "error", err)
+		return
+	}
+	h.metrics.PgQueTickLag.Record(ctx, max(lag, 0))
 }
 
 func (h *HealthSampler) samplePartitions(ctx context.Context) {
@@ -135,18 +156,25 @@ WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_parked', 'run_events
 
 func (h *HealthSampler) sampleQueueDepthByStatus(ctx context.Context) {
 	// Queued and running runs share an index_state, so the queued are the active less the running.
+	// Every state has a row, with or without runs: a gauge keeps its last value, so a state left out
+	// would go on reporting the runs it had.
 	const q = `
-WITH running AS (SELECT count(*) AS runs FROM ` + store.RunningRunsSQL + `)
-SELECT depth.state, depth.runs FROM (
-	SELECT 'queued' AS state, (SELECT count(*) FROM runs WHERE index_state = 'active') - running.runs AS runs FROM running
-	UNION ALL
-	SELECT 'running', running.runs FROM running
-	UNION ALL
-	SELECT r.index_state, count(*) FROM runs r WHERE r.index_state IN ('scheduled', 'waiting') GROUP BY r.index_state
-	UNION ALL
-	SELECT 'dead_letter', count(*) FROM runs r WHERE ` + store.DeadLetterQueuedSQL + `
-) depth
-WHERE depth.runs > 0
+WITH running AS (SELECT count(*) AS runs FROM ` + store.RunningRunsSQL + `),
+unfinished AS (
+	SELECT count(*) FILTER (WHERE index_state = 'active') AS active,
+	       count(*) FILTER (WHERE index_state = 'scheduled') AS scheduled,
+	       count(*) FILTER (WHERE index_state = 'waiting') AS waiting
+	FROM runs WHERE index_state IN ('active', 'scheduled', 'waiting')
+)
+SELECT 'queued' AS state, GREATEST(unfinished.active - running.runs, 0) AS runs FROM unfinished, running
+UNION ALL
+SELECT 'running', runs FROM running
+UNION ALL
+SELECT 'scheduled', scheduled FROM unfinished
+UNION ALL
+SELECT 'waiting', waiting FROM unfinished
+UNION ALL
+SELECT 'dead_letter', count(*) FROM runs r WHERE ` + store.DeadLetterQueuedSQL + `
 `
 	rows, err := h.db.Query(ctx, q)
 	if err != nil {
@@ -166,14 +194,20 @@ WHERE depth.runs > 0
 	}
 }
 
+// OldestReadyRunSQL reads the seconds that the run that is ready the longest has waited for a
+// claim. A run is ready since it was queued, became due or got room at its limit, whichever was
+// last. A run held by its retry delay or by the limit of its job waits on purpose and is left out.
+const OldestReadyRunSQL = `
+SELECT COALESCE(EXTRACT(EPOCH FROM (now() - min(GREATEST(r.queued_at, r.next_retry_at, p.released_at)))), 0)
+FROM runs r
+LEFT JOIN run_parked p ON p.run_id = r.id AND p.ready_generation = r.ready_generation
+WHERE r.state = 'queued' AND r.index_state = 'active'
+  AND (r.next_retry_at IS NULL OR r.next_retry_at <= now())
+  AND (p.run_id IS NULL OR p.released_at IS NOT NULL)`
+
 func (h *HealthSampler) sampleOldestQueued(ctx context.Context) {
-	const q = `
-SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))), 0)
-FROM runs
-WHERE state = 'queued' AND index_state = 'active'
-`
 	var age float64
-	if err := h.db.QueryRow(ctx, q).Scan(&age); err != nil {
+	if err := h.db.QueryRow(ctx, OldestReadyRunSQL).Scan(&age); err != nil {
 		h.logger.Debug("queue health sample: oldest queued query failed", "error", err)
 		return
 	}

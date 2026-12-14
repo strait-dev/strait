@@ -7,7 +7,7 @@ export LC_ALL=C
 
 # Test binaries and every tag set are roots, so a function that only a tagged
 # test calls is alive.
-found="$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test -tags=integration,crash,loadtest,longtest \
+found="$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test -tags=integration,crash,loadtest,longtest,planetscale \
   -f='{{range .Funcs}}{{$.Path}}.{{.Name}}{{println}}{{end}}' ./...)"
 found="$(sed '/^$/d' <<<"$found" | sort -u)"
 allowed="$(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' deadcode.allow | sort -u)"

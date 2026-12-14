@@ -111,7 +111,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `Replay` | `newReplayRun`, `internal/api/replay.go`; `Queries.ReplayDeadLetter`, `internal/store/dlq.go` |
 | `Pause` | `handlePauseRun`, `internal/api/runs.go`; `MarkJobRunsPausedByWorkflowRun`, `internal/store/run_moves.go` |
 | `Resume` | `handleResumeRun`, `internal/api/runs.go`; `store.RequeuePausedRuns`, `internal/store/run_promotion.go` |
-| `AssignTask` | `CreateWorkerTask`, `internal/api/grpc/dispatch.go` |
+| `AssignTask` | `CreateWorkerTask`, `internal/workers/dispatch.go` |
 | `SweepRecover` | `requeueLostWorkerRunsSQL`, `internal/store/workers.go` |
 | `FailLast` with `Ends` | `deadLetterTarget`, `Cap.Target`, `internal/worker/executor_failure.go`, `internal/deadletter/deadletter.go` |
 | `FailNow` | `refuseRun`, `internal/worker/executor_limits.go`; `handleSystemFailure`; a failure the retry policy never retries, `internal/domain/retry_policy.go` |

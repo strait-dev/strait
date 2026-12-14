@@ -29,6 +29,7 @@ time, so a new row lands at the end of its index.
 | Why | Columns |
 |---|---|
 | Someone else issues the value | `organizations.external_ref`, `org_id` outside `projects` and `org_members`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `run_attempts.worker_id`, `known_actors.id`, idempotency and event keys |
+| A process names itself | `workers.gateway_id`, `worker_tasks.gateway_id` and `engine_id` |
 | The workflow engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id`, `workflow_step_approvals.id` |
 | A snapshot id is built from the workflow id, version and step | `workflow_versions.id`, `workflow_version_steps.id` and `workflow_version_id` |
 | Version ids are short random strings | `version_id`, `runs.version_id`, `workflow_runs.workflow_version_id` |
@@ -247,7 +248,7 @@ through a `store.ScopedPool`, which runs them under the scope their context name
 |---|---|
 | `store.ProjectScopedContext(ctx, id)` | The statement or transaction names `id` |
 | `store.PlatformContext(ctx, reason)` | Every project |
-| Neither | What the pool's sessions have: every project on the dispatch and background pools, nothing anywhere else |
+| Neither | What the pool's sessions have: every project on the dispatch, timer and background pools, nothing anywhere else |
 
 The last scope put on a context wins. A scope is named by `set_config(..., true)` as the first
 statement of the same implicit or explicit transaction, so it ends with the statement and never
@@ -255,9 +256,11 @@ stays on a connection that a pooler hands to someone else. `store.SetProjectCont
 on a transaction that other code opens, and `EnterPlatformScope` lifts one transaction to every
 project.
 
-The dispatch and background pools connect with `app.platform_scope=on` as a startup parameter, to
-`DATABASE_DIRECT_URL` when it is set. A transaction-mode pooler does not carry startup parameters,
-so behind one with no direct URL, `DATABASE_PLATFORM_URL` names a role that has the setting. Below
+The dispatch, timer and background pools connect with `app.platform_scope=on` as a startup parameter, to
+`DATABASE_DIRECT_URL` when it is set. `DATABASE_PLATFORM_URL` names a role that has the setting, for a
+database that refuses the parameter. Only an `api` process may reach PostgreSQL through a
+transaction-mode pooler, which carries no startup parameters and no session state, and it needs
+`DATABASE_DIRECT_URL` (`internal/config` refuses the rest). Below
 16 `DB_MAX_CONNS` one pool serves every path without the parameter, and platform work names the
 scope statement by statement. The server refuses to start unless each pool's sessions reach every
 project exactly when its class says so (`CheckPoolScope`).
@@ -267,10 +270,19 @@ Where a statement that spans projects runs:
 | Path | Runs on |
 |---|---|
 | API requests, workflow progression they drive | The background pool |
-| API key and run token lookups | The API pool, so authentication never waits on background work |
-| Usage and backpressure, which every path calls | The API pool |
+| API key and run token lookups | The request's own pool, so authentication never waits on background work |
+| Usage and backpressure, which every path calls | The request's own pool; the API pool outside a request |
 | Analytics reads and the anomaly monitor | The analytics pool |
-| Dispatch and background work | Its own pool |
+| Dispatch, timer and background work | Its own pool |
+
+A request that creates runs (a single, bulk or workflow trigger, or an event send) has the trigger pool
+for its own, and every other request the API pool. `markTriggers` in `internal/api` puts a
+`store.TriggerContext` on the first kind, and everything the request does then goes there, so it never
+holds a connection of one of the two pools while it waits for the other
+([specs/path-pools](../../specs/path-pools/README.md)). The two pools are about the same size
+(`internal/store/pool_split.go`): a run costs one trigger, and its SDK calls (heartbeats, checkpoints,
+the completion) are requests of the API pool, so a small API pool refuses them under a burst of
+triggers the trigger pool accepts.
 
 - A request runs under the caller's project. The internal secret naming no project, and an
   organization route of a caller naming none, span projects (`databaseScope` in `internal/api`). A
@@ -460,13 +472,17 @@ path its own `store.Queries`, queue and workflow engine.
 
 | Pool | What runs on it |
 |---|---|
-| `api` | HTTP requests, triggers included, and the usage meter |
-| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, workflow progression, the queue ticker |
-| `background` | the scheduler's loops, the event relay, webhook, notification and log drain delivery, samplers |
+| `api` | HTTP requests other than the ones below, and the usage meter |
+| `trigger` | the requests that create runs: single, bulk and workflow triggers, and event sends |
+| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, workflow progression, the queue ticker of the engine that leads it |
+| `timer` | what is due at a time: step timers, the release of scheduled runs, the fires of schedules |
+| `background` | the scheduler's other loops, the event relay, webhook, notification and log drain delivery, samplers |
 | `analytics` | `/v1/analytics`, cost and anomaly queries |
 | `locks` | the sessions of the scheduler's leader locks, and nothing else |
 
-A worker has no `api` or `analytics` pool, and a budget under 16 connections is one pool. The
+A path a mode has no pool for runs on the background pool: an `engine` has no `api`, `trigger` or
+`analytics` pool, a `gateway` only `dispatch` and `background`, and an `api` node no `dispatch` or `timer`
+pool. Only a process with a scheduler has `locks`, and a budget under 16 connections is one pool. `poolsOfMode` in `internal/store` is the one place that says which. The
 database health check runs on one further connection, outside the budget (`connectProbeDatabase`).
 
 - Leader locks have a pool of their own because a pass keeps its lock session while it takes other
@@ -474,8 +490,9 @@ database health check runs on one further connection, outside the budget (`conne
   ([specs/lock-sessions](../../specs/lock-sessions/README.md)). A pass must not take a second
   leader lock: `store.EnterLeaderPass` refuses one asked for on the pass's context with
   `ErrNestedLeaderLock`, and panics in a test binary. Housekeeping passes, which can run for minutes
-  (`Job.Long`: retention, index and partition upkeep), take at most half of the pool, so the loops that run
-  every second find a session.
+  (`Job.Long`: retention, index and partition upkeep), take at most half of what the schedule leader and the
+  queue ticker leave, so the loops that run every second find a session. Those two keep a session for as
+  long as they lead, so an engine needs at least three (`config.DBResidentLockSessions`).
 - A lock session whose network dies silently does not hold its lock for ever. The holder pings the
   session every 5 s and stops leading, with `ErrLockSessionLost`, when a ping fails or takes 5 s;
   the session also has `idle_session_timeout` of 20 s, which the pings renew, so the server frees
@@ -500,14 +517,21 @@ database health check runs on one further connection, outside the budget (`conne
 - New code takes the store of the path it runs on. A request handler that must not wait behind
   other requests is not a reason to use the `dispatch` or `background` pool.
 
-### Load shedding on the `api` pool
+### Load shedding on the request pools
 
-`dbBackpressure` (`internal/api/db_admission_gate.go`) holds reads and writes each to a share of the
-`api` pool: `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` for GET, HEAD and OPTIONS, and
-`DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` for everything else. A request over its share waits in line
-for a slot for at most `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. The queue is the
-way overload is absorbed: the pool never holds more than the shares allow, so the database sees the
-same number of concurrent statements as before and a request pays a short wait instead of an error.
+The `api`, `trigger` and `analytics` pools each have a gate and a sampler of their own
+(`internal/api/db_pool_gates.go`), so a full pool refuses only the requests that run on it. The
+`dispatch` and `timer` pools serve no requests: the executor claims less while its pool is slow, and
+timers wait for a connection.
+
+`dbBackpressure` (`internal/api/db_admission_gate.go`) holds reads and writes each to a share of their
+pool: `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` for GET, HEAD and OPTIONS, and
+`DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` for everything else, rounded up to a whole connection. A request
+over its share waits in line for a slot for at most `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429.
+A read on the `analytics` pool waits up to 2 seconds instead: the analytics page sends three reads at
+once to a pool of two or three connections. Every line holds at most 32 requests for each slot. The queue is the way overload is absorbed: the pool never holds more than the shares
+allow, so the database sees the same number of concurrent statements as before and a request pays a
+short wait instead of an error.
 
 - A slot is held from admission to the first byte of the response, so a stream does not keep one.
   A write buffers its response until after commit, so its slot covers the transaction.
@@ -517,7 +541,7 @@ same number of concurrent statements as before and a request pays a short wait i
   counts each connect as a wait, so nothing is shed for the wait until it has opened them all.
 - `Retry-After` is that drain estimate in whole seconds, from 1 to 30.
 - `strait_db_backpressure_shed_total` is labeled by `reason` (`occupancy`, `queue_depth`,
-  `acquire_wait`) and `class`. `strait_db_admission_wait_seconds` and
+  `acquire_wait`), `class` and `pool`. `strait_db_admission_wait_seconds` and
   `strait_db_admission_queue_items` show the wait and the line.
 
 ## The event outbox

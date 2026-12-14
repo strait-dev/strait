@@ -17,7 +17,7 @@ import (
 	"strait/internal/crashpoint"
 )
 
-// stubProcess starts a shell script as a worker-mode process. The script logs
+// stubProcess starts a shell script as an engine process. The script logs
 // the ready line and then behaves as mode says: "live" sleeps until killed,
 // "selfkill" logs a kill point hit and kills itself, "crash" exits with a
 // failure and no hit line.
@@ -39,10 +39,10 @@ crash)
 	exec sleep 600
 	;;
 esac
-`, workerReadyLog, crashpoint.HitMarker, crashpoint.WorkerAfterClaim)
+`, executorReadyLog, crashpoint.HitMarker, crashpoint.WorkerAfterClaim)
 	path := filepath.Join(t.TempDir(), "strait-stub")
 	require.NoError(t, os.WriteFile(path, []byte(script), 0o700))
-	p := newProcess(path, ProcessSpec{Name: "stub-" + mode, Mode: ModeWorker}, 1, map[string]string{"STUB_MODE": mode}, 10*time.Second)
+	p := newProcess(path, ProcessSpec{Name: "stub-" + mode, Mode: ModeEngine}, 1, map[string]string{"STUB_MODE": mode}, 10*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	require.NoError(t, p.Start(ctx))

@@ -45,7 +45,8 @@ lives next to the Go that calls it.
   run's claim for a transaction. A move is checked against `domain.TransitionRun`.
 - **Locks:** `RunWithAdvisoryLock(ctx, id, fn)` runs a leader pass on a pinned session with a lease and a
   ping (`LockSessionLiveness`); `EnterLeaderPass` refuses a nested leader lock (`ErrNestedLeaderLock`).
-  `LeadTimers` and `DialOutboxListener` open the timer and outbox sessions.
+  `LeadTimers`, `LeadDueRuns` and `DialOutboxListener` open the timer, due-run and outbox sessions.
+  `LeaderLockSight(id)` says when this process last saw a holder of a lock it asks for; every one of these sessions reports to it.
 - **Pools** (`pool_split.go`): `PlanPools(cfg)` returns the pools a process opens and which path each serves
   (`PoolAPI`, `PoolDispatch`, `PoolBackground`, `PoolAnalytics`, `PoolLocks`, or one `PoolShared`).
 - **Migrations:** `RunMigrations`, `CheckMigrationState`, `MigrationFiles` over the embedded `migrations/`.
@@ -82,15 +83,16 @@ created by Strait v1 is refused.
    scope on the transaction). The method binds the scope's ids as parameters and filters on them, and
    `forWrite` or `forRecord` binds the row level security project around the statement in one batch, so no
    round trip is added and no pooled connection carries a project to its next user.
-2. Row level security is the second fence (`app.current_project_id` or `app.platform_scope`). Dispatch and
-   background pools connect with the platform scope as a startup parameter; the API pool has none.
+2. Row level security is the second fence (`app.current_project_id` or `app.platform_scope`). Dispatch,
+   timer and background pools connect with the platform scope as a startup parameter; the API, trigger and
+   analytics pools have none.
 3. A state move is one compare-and-set statement: `WHERE state = from AND claim matches`, with the side rows
    (deliveries, circuit close, dead-letter trim, cost) written by the same statement. `MoveRuns` sends a batch
    as one statement over `moveRunsSQL`, fencing each row on its own.
 4. A claim of rows without `SKIP LOCKED` (webhook and notification deliveries, log drains, audit dead
    letters, worker task results) follows [rowclaim](../../specs/rowclaim/README.md): read the free rows with no
    lock, lock each in key order, check it is still free once all are held, and write the lease.
-5. Leader work (timers, the schedule leader, the reaper, the relay) runs on a lock session that is pinged and
+5. Leader work (timers, the schedule leader, the queue ticker, the reaper, the relay) runs on a lock session that is pinged and
    leased, never on a pooled connection.
 
 ## Invariants and gotchas
@@ -212,6 +214,9 @@ created by Strait v1 is refused.
 - A pool full of transactions that each wait for a second connection stalls; transactions use one connection
   and leader passes use the lock pool (`specs/lock-sessions`). Waiting for work of another caller that needs a
   connection stalls the same way: ask `HoldsConnection` first, as `cache.LoadOnce` does.
+- A trigger request does all its work on its path's own pool in a `TriggerContext`, which moves it to the
+  trigger pool (`ScopedPool.WithTriggerPool`). Mixing the two pools in one request would let triggers and
+  other requests wait for each other (`specs/path-pools`).
 - Postgres keeps the plan a connection made while the tables were nearly empty until they are analyzed
   again. The dispatch pool therefore plans without sequential scans, hash joins and merge joins, and keeps
   one generic plan per statement (`plan_cache_mode`). Its statements also look a run up by id with any other
@@ -226,13 +231,14 @@ created by Strait v1 is refused.
 | Variable | Default | Effect |
 |---|---|---|
 | `DB_MAX_CONNS`, `DB_MIN_CONNS` | 50, 10 | Total connections and the floor; below 16 one shared pool serves every path. |
-| `DB_API_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes its share (all modes 50, 25, 15, 10 percent; api mode 70, 10, 10, 10; worker mode 60 and 40). |
+| `DB_API_MAX_CONNS`, `DB_TRIGGER_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_TIMER_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes the share `PlanPools` gives it in the mode (`pool_split.go`). |
 | `DB_STATEMENT_TIMEOUT` | 30 s | Per statement. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT` | 30 s | Ends a transaction left open. |
 | `DB_LOCK_TIMEOUT` | 5 s | Wait for a row lock. |
 | `DB_TRANSACTION_TIMEOUT` | 60 s | Longest transaction. |
 | `DB_MAX_CONN_LIFETIME`, `DB_MAX_CONN_IDLE_TIME` | 30 m, 5 m | Connection recycling. |
-| `DB_PGBOUNCER_MODE` | false | Behind a transaction-mode pooler; needs `DATABASE_DIRECT_URL`. |
+| `DB_PGBOUNCER_MODE` | false | `DATABASE_URL` goes through a transaction-mode pooler; `api` mode only, and needs `DATABASE_DIRECT_URL`. |
+| `DB_PGBOUNCER_PREPARED_STATEMENTS` | false | The pooler tracks prepared statements. Without it queries use the unnamed statement (`unpreparedExecMode`), never the simple protocol, which sends JSON bytes as `bytea`. |
 | `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL` | none | The pools' endpoints and roles. |
 
 The complete list, with admission settings, is on the
@@ -243,7 +249,8 @@ statements per run are in [capacity](../../docs/perf/capacity.md).
 
 Unit tests mock `DBTX`. `-tags integration` runs the real SQL against PostgreSQL through `internal/testutil`;
 most of the package's files have an `_integration_test.go` twin, including the scope, RLS, claim and lock
-tests above. `schema_conformance_integration_test.go` reads the catalog and holds the id and policy rules.
+tests above. `planetscale_test.go` (`-tags planetscale`) runs by hand against a PlanetScale branch, and no
+CI job runs it. `schema_conformance_integration_test.go` reads the catalog and holds the id and policy rules.
 `internal/crash` kills processes around the statements that move many runs. Models that describe store
 statements: `specs/rowclaim`, `specs/runs`, `specs/moves`, `specs/usagelease`, `specs/budgets`, `specs/runcost`,
 `specs/retention`, `specs/deadletter-trim`, `specs/lock-sessions`, `specs/leader-failover`, `specs/purge`,

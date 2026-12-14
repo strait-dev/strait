@@ -2,7 +2,8 @@
 
 Wake owns the notification that tells a listener a committed transaction left work for it: events
 for the outbox relay, queued runs for idle executors, due webhook deliveries for the delivery
-worker, due notifications for the notification worker, fed runs for the log drain, a timer due soon for the timer leader. `cmd/strait` hooks the
+worker, due notifications for the notification worker, fed runs for the log drain, a timer due soon
+for the timer leader, a run due soon for the leader that releases due runs. `cmd/strait` hooks the
 server's pool with it, so every writer is covered without calling it. `store`, `queue`, and
 `cmd/strait` take the channel names.
 
@@ -14,8 +15,13 @@ server's pool with it, so every writer is covered without calling it. `store`, `
   keeps both. A pool that is not instrumented still writes, and its work waits for a poll.
 - `Waker.Run(ctx, db Execer)`: sends what is owed until `ctx` ends, then once more. Call it
   once. Stop it after the writers and before the pool closes.
-- `Outbox`, `RunQueue`, `WebhookQueue`, `LogDrainQueue`, `NotificationQueue`, and `Timers`:
-  the channels.
+- `NewNodes(logger) *Nodes`: wakes single processes. `Nodes.Wake(channel)` never blocks, and
+  `Nodes.Run(ctx, db)` sends, with at most one notification under way and one per channel in it. A
+  notification that fails is dropped: whoever is woken polls the row it is about. One that panics is logged and dropped too.
+- `NodeChannel(role, id)`: the channel of one process, for any id. Engines and gateways use it for
+  worker tasks ([workers](../workers/README.md#sending-a-task-to-another-process)).
+- `Outbox`, `RunQueue`, `WebhookQueue`, `LogDrainQueue`, `NotificationQueue`, `Timers`, and
+  `DueRuns`: the channels.
 
 A notification is a hint, sent at least once per committed transaction that owes one unless the
 node dies first. Every listener polls as well.
@@ -30,7 +36,7 @@ How a commit is detected, the coalescing, and how the notification is sent.
 
 ## Edges
 
-Imports no Strait package. Imported by `cmd/strait`, `store`, `queue`, and `testutil`.
+Imports no Strait package. Imported by `cmd/strait`, `store`, `queue`, `workers`, and `testutil`.
 
 ## Data
 
@@ -40,7 +46,7 @@ None. It reads no table.
 
 1. A statement trigger finds work (`event_outbox` inserts; runs that become queued, or whose retry
    time is cleared; `webhook_deliveries` and `notification_deliveries` inserts that are due; `log_drain_feed` inserts; `timers`
-   written due within two seconds) and raises a notice with SQLSTATE `SW001` naming the channel.
+   written due within two seconds; a scheduled run, a retry or a snooze given a time within two seconds) and raises a notice with SQLSTATE `SW001` naming the channel.
    The notice goes to the writing session only.
 2. The notice handler records the channel on the connection.
 3. The pool tracer sees each statement end. Once the connection is outside a transaction, a commit
@@ -88,5 +94,5 @@ binary, with and without the wake. Scenario IDs are those of `EVT` and `DUR`.
 
 ## Changing it
 
-A new channel needs a bit and a name here, a trigger that raises it, and a listener that also
+A new channel that a trigger raises needs a bit and a name here, a trigger that raises it, and a listener that also
 polls.

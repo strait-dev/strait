@@ -90,7 +90,7 @@ func TestJobKillAroundGatePark(t *testing.T) {
 			endpoint := s.NewGate()
 			jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "gated"}, JobOptions{EndpointURL: endpoint.URL()})
 			require.NoError(t, err)
-			owner, survivor := s.Process("worker-1"), s.Process("worker-2")
+			owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 			require.NoError(t, survivor.Pause())
 
 			key := dispatch.EndpointKey(s.ProjectID(), endpoint.URL())

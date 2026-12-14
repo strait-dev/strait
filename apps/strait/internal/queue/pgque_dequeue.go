@@ -215,14 +215,11 @@ func (q *PgQueQueue) claimReservation(
 		// trying again ends.
 		left.Ready = result.Waiting
 	case len(result.Claimed) > 0:
-		left.Passed = waiting
+		left.Passed = withoutEarly(waiting)
 	default:
 		// Nothing in the slice can run now: delay its queued runs so the
 		// batch can be acked and later events read.
-		q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(waiting), pgQueReturnNotClaimable)
-	}
-	for i := range result.Claimed {
-		q.runWriter.recordClaimMetrics(ctx, &result.Claimed[i])
+		q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(withoutEarly(waiting)), pgQueReturnNotClaimable)
 	}
 	step := pgQueFillStep{
 		claimed: result.Claimed,

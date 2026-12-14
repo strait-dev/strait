@@ -1,0 +1,15 @@
+{
+  "taskResult": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "status": "success",
+    "durationMs": "1200",
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "attempt": 1,
+    "outputRef": {
+      "uri": "strait-value://01h455vb4pex5vsknk084sn02q",
+      "sizeBytes": "300000",
+      "sha256": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    },
+    "claimGeneration": "3"
+  }
+}

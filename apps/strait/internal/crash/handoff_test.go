@@ -33,7 +33,7 @@ func TestStepHandoffLatency(t *testing.T) {
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
 			{Name: "api", Mode: ModeAPI},
-			{Name: "worker-1", Mode: ModeWorker, Env: slowPoll},
+			{Name: "engine-1", Mode: ModeEngine, Env: slowPoll},
 		},
 		Endpoint: EndpointConfig{Dedupe: true},
 	})

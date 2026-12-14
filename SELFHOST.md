@@ -6,7 +6,7 @@ Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest wa
 
 ## Prerequisites
 
-- Docker Engine with Docker Compose v2
+- Docker Engine with Docker Compose 2.20 or later
 - Git
 - A POSIX-compatible shell
 - Free ports `3000` and `8080` on the host, or adjust the Compose files before starting
@@ -94,7 +94,7 @@ make selfhost-down    # stop containers, keep data
 make selfhost-reset   # stop and wipe data and secrets
 ```
 
-Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. If Strait reaches PostgreSQL through a transaction-mode pooler, also set `DATABASE_DIRECT_URL` to a direct connection for the event relay.
+Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. Connect Strait to PostgreSQL directly: only an `api` process may use a transaction-mode pooler.
 
 ## Reaching PostgreSQL and Redis
 
@@ -161,6 +161,7 @@ Useful commands:
 ```bash
 make selfhost                 # start API, dashboard, PostgreSQL, and Redis
 make selfhost-core            # start API stack without the dashboard
+make selfhost-split           # start one api, engine, and gateway process instead of one server
 make selfhost-observability   # start with Prometheus
 make selfhost-down            # stop containers and keep volumes
 make selfhost-reset           # delete volumes and regenerate secrets on next start

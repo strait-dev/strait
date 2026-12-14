@@ -5,7 +5,6 @@ package scheduler
 import (
 	"context"
 	"net"
-	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -43,22 +42,19 @@ func leaderPool(t *testing.T, ctx context.Context, connStr, host string, port ui
 
 // Every loop that leads through an advisory lock is held to the same bound: when
 // its session goes silent it stops, and the lock is free for another process
-// once the server ends that session. The loops all call runWithOptionalAdvisoryLock
-// with the store as their locker, which is what the table runs.
+// once the server ends that session. The scheduler's loops all call
+// runWithOptionalAdvisoryLock with the store as their locker, which is what this
+// runs for each singleton. The outbox relay and the timer leader hold their locks in
+// sessions of their own, which TestTRIG034_OutboxRelayOnASilentSessionStopsAndIsReplaced
+// and the timer tests of internal/workflow cut.
 func TestTRIG034_EveryLeaderOnASilentSessionIsReplaced(t *testing.T) {
 	ctx := context.Background()
 	tdb := cleanSchedulerIntegrationDB(t, ctx)
 
-	names := make([]string, 0, len(leaderLocks))
-	for name := range leaderLocks {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
 	// Rows run in groups, so that the pools stay well under the server's limit.
 	gate := make(chan struct{}, 5)
-	for _, name := range names {
-		lockID := leaderLocks[name]
+	for _, singleton := range Singletons() {
+		name, lockID := singleton.Name, singleton.LockID
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			gate <- struct{}{}

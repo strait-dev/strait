@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"strait/internal/config"
 )
 
 // v1MigrationsTable is where Strait v1 recorded its version. Its presence marks a
@@ -17,12 +18,8 @@ const v1MigrationsTable = "strait_schema_migrations"
 // minMigrationServerVersion is PostgreSQL 19, the only release Strait supports.
 const minMigrationServerVersion = 190000
 
-// migrationPoolerPorts are the ports connection poolers listen on by convention:
-// 6432 is the PgBouncer default and 6543 the Supabase transaction pooler.
-var migrationPoolerPorts = []uint16{6432, 6543}
-
 var (
-	// ErrMigrationPooler means the database URL points at a connection pooler.
+	// ErrMigrationPooler means the migration URL points at a connection pooler.
 	// Migrations hold a session advisory lock and session settings, which a
 	// transaction pooler does not keep.
 	ErrMigrationPooler = errors.New("migrations need a direct database connection, not a connection pooler")
@@ -45,8 +42,8 @@ func CheckMigrationDatabaseURL(databaseURL string) error {
 		ports = append(ports, fallback.Port)
 	}
 	for _, port := range ports {
-		if slices.Contains(migrationPoolerPorts, port) {
-			return fmt.Errorf("%w: port %d is a pooler port; use the server's direct port, or set MIGRATION_MODE=manual and run `strait migrate up` against the direct port", ErrMigrationPooler, port)
+		if config.IsPoolerPort(port) {
+			return fmt.Errorf("%w: port %d is a pooler port; set DATABASE_DIRECT_URL to the server's direct port", ErrMigrationPooler, port)
 		}
 	}
 	return nil

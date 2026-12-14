@@ -392,7 +392,8 @@ func runSilentSince(ctx context.Context, runID string) (*time.Time, bool) {
 
 type runUnstartedKey struct{}
 
-// WithRunNeverStarted marks ctx as releasing a run held from before its first start. A status
+// WithRunNeverStarted marks ctx as releasing a run held from before its first start. The start
+// window of the run begins when this release queues it. A status
 // write for that run is refused with ErrRunConflict once it has started, so a release that read it
 // earlier cannot resume it out of a wait it opened since.
 func WithRunNeverStarted(ctx context.Context, runID string) context.Context {

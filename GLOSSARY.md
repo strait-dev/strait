@@ -61,8 +61,8 @@ _In code today_: `domain.Environment`, table `environments`.
 A long-running customer process that connects to Strait and runs jobs.
 _Avoid_: Agent (for the process), runner, executor, Cloudflare Worker (that is a host for an
 HTTP endpoint), gateway (that is Strait's side)
-_In code today_: `domain.Worker`, connected over gRPC (`internal/api/grpc`). The Go package
-`internal/worker` and the `worker` mode are Strait's own executor, not a customer worker.
+_In code today_: `domain.Worker`, connected over gRPC (`internal/workers`). The Go package
+`internal/worker` is Strait's own executor, not a customer worker.
 
 **HTTP endpoint**:
 A customer URL that Strait calls to run a job. On
@@ -209,16 +209,15 @@ _In code today_: `domain.SealedValue`.
 **Mode**:
 Which part of the one Strait binary a process runs, picked with `--mode` or `MODE`.
 _Avoid_: Service (for the same binary), edition
-_In code today_: `api` (REST API and the gRPC worker plane), `worker` (executor, scheduler
-loops, notification and log drain workers), and `all` (both). See
+_In code today_: `api` (the HTTP API), `engine` (executor, scheduler loops, event relay and
+delivery workers), `gateway` (the gRPC worker plane), and `all` (the three in one). See
 [architecture overview](apps/strait/docs/architecture/overview.md#modes).
 
 **Gateway**:
 The Strait process whose gRPC server holds connected workers' streams and sends them runs.
 _Avoid_: Worker (that is the customer's process), broker
-_In code today_: an `all` process with `GRPC_ENABLED=true`. The registry of streams is in
-process memory, so only the executor in the same process dispatches worker-mode runs to them
-(`internal/api/grpc`).
+_In code today_: a `gateway` process, or an `all` process with `GRPC_ENABLED=true`. The registry of streams is in
+process memory. `workers.Sender` is how an engine reaches a gateway in another process (`internal/workers`).
 
 **Ready event**:
 The PgQue event that makes a queued run claimable. A run that is queued without one, or
@@ -247,15 +246,16 @@ _In code today_: a `run_parked` row; the run's state stays `queued`.
 What a process does on SIGTERM: it stops taking new work and waits for work in flight,
 up to a timeout, before it exits.
 _Avoid_: Graceful kill, shutdown (for the waiting part)
-_In code today_: `WORKER_DRAIN_TIMEOUT` and the executor drain in `internal/worker`.
+_In code today_: `WORKER_DRAIN_TIMEOUT`, the executor drain in `internal/worker`, and the drain of worker
+streams in `internal/workers/drain.go`.
 
 **Timer**:
 A stored due time after which the engine wakes a run: a scheduled run's `scheduled_at`, or a
 failed attempt's retry. Timers are rows, not in-memory state, so they survive restarts.
 _Avoid_: Cron (that is a schedule), sleep (for the stored row)
 _In code today_: scheduled runs and due retries are released by the delayed poller
-(`scheduler.DelayedPoller`, every worker runs one) against the database's `NOW()`; a retry is
-`runs.next_retry_at`, which the failing engine process stamps from its own clock. Waits and
+(`scheduler.DelayedPoller`, one leader among the engine processes) against the database's `NOW()`; a retry is
+`runs.next_retry_at`, the database's `NOW()` plus the delay. Waits and
 timeouts (sleep, event wait, approval, run timeout, pipeline timeout) are rows of the `timers`
 table, fired by one leader (`workflow.TimerDriver`).
 
@@ -359,7 +359,7 @@ _Avoid_: Cluster, environment (that is a product word)
 _In code today_: `crash.Stack`, from `crash.Start`.
 
 **Engine process**:
-One Strait process in `api`, `worker`, or `all` mode, as opposed to a customer worker. Tests
+One Strait process in `api`, `engine`, `gateway`, or `all` mode, as opposed to a customer worker. Tests
 kill, pause, and restart engine processes by name.
 _Avoid_: Worker (for the process), node, instance
 _In code today_: `crash.Process`, started from the one `strait` binary.

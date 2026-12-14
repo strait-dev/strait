@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -48,12 +47,12 @@ const relaySessionName = "strait-outbox-relay"
 const relayStaleFenceLog = "relay fence is stale"
 
 // RelayProcesses is one API process, which produces events and runs no relay,
-// and two worker processes whose relays elect one leader.
+// and two engine processes whose relays elect one leader.
 func RelayProcesses(relayEnv map[string]string) []ProcessSpec {
 	return []ProcessSpec{
-		{Name: "api", Mode: ModeAPI},
-		{Name: "relay-a", Mode: ModeWorker, Env: relayEnv},
-		{Name: "relay-b", Mode: ModeWorker, Env: relayEnv},
+		{Name: apiName, Mode: ModeAPI},
+		{Name: "relay-a", Mode: ModeEngine, Env: relayEnv},
+		{Name: "relay-b", Mode: ModeEngine, Env: relayEnv},
 	}
 }
 
@@ -747,16 +746,13 @@ type RedisProxy = PostgresProxy
 // ProxyRedis routes every process of the stack to Redis through a proxy and
 // restarts each so it reconnects through it.
 func (s *Stack) ProxyRedis(ctx context.Context) (*RedisProxy, error) {
-	var listener net.ListenConfig
-	l, err := listener.Listen(ctx, "tcp", "127.0.0.1:0")
+	proxy, err := newPostgresProxy(ctx, s.env.Redis.Addr)
 	if err != nil {
-		return nil, fmt.Errorf("listen for redis proxy: %w", err)
+		return nil, err
 	}
-	proxy := &RedisProxy{listener: l, target: s.env.Redis.Addr, conns: make(map[net.Conn]struct{})}
-	proxy.wg.Go(proxy.acceptLoop)
 	s.addCloser(proxy.Close)
 
-	proxied := url.URL{Scheme: "redis", Host: l.Addr().String(), Path: fmt.Sprintf("/%d", s.env.Redis.DB)}
+	proxied := url.URL{Scheme: "redis", Host: proxy.Addr(), Path: fmt.Sprintf("/%d", s.env.Redis.DB)}
 	for _, p := range s.procs {
 		p.SetEnv("REDIS_URL", proxied.String())
 		if err := p.Restart(ctx); err != nil {

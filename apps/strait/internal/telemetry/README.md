@@ -85,7 +85,8 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
 
 Unit tests cover the guards, redaction, sampling and shutdown drain. Policy tests read the repository:
 metric naming, the Prometheus rules (`monitoring/prometheus-rules.yaml`) and Grafana dashboards
-reference only registered metrics, and audit dashboards do not drift. Integration tests
+reference only registered metrics, each `runbook_url` of an alert opens a page of `apps/docs` that names
+the alert (`alert_runbooks_test.go`), and audit dashboards do not drift. Integration tests
 (`-tags integration`) cover the watchdog and Sentry breadcrumbs against a real database.
 
 ## Changing it

@@ -44,8 +44,8 @@ None. It reads Go files, `allowlist.txt`, and `.golangci.yml`.
 
 ## How it works
 
-1. A unit covers a directory. The deepest unit wins, so `internal/api/grpc` has its own rule
-   inside `internal/api`.
+1. A unit covers a directory. The deepest unit wins, so `internal/rules/loader` has its own rule
+   inside `internal/rules`.
 2. A module may import what its table row names plus the shared packages. `rules` is pure and
    keeps only `domain` and `errors`; `internal/rules/loader` is the adapter that reads tables.
 3. A current package (one no module owns yet) may import the shared packages; every other

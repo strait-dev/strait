@@ -18,10 +18,12 @@ import (
 
 // One small pool serves the lock sessions of every elected loop. Housekeeping
 // passes can run for minutes, and the loops that release debounced and batched
-// work run every second.
+// work run every second. The schedule leader and the queue ticker hold a session all
+// the time.
 func TestLongPassesLeaveLockSessionsToTheOthers_DB115(t *testing.T) {
 	ctx := context.Background()
-	const conns, long = 6, 8
+	const conns, resident, long = 6, 2, 8
+	const turns = (conns - resident) / 2
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "store")
 	require.NoError(t, err)
 	cfg := db.Pool.Config().Copy()
@@ -34,6 +36,21 @@ func TestLongPassesLeaveLockSessionsToTheOthers_DB115(t *testing.T) {
 
 	var passes conc.WaitGroup
 	finish := make(chan struct{})
+	leading := make(chan struct{}, resident)
+	for i := range resident {
+		passes.Go(func() {
+			acquired, err := queries.RunWithAdvisoryLock(ctx, int64(990_200+i), func(context.Context) error {
+				leading <- struct{}{}
+				<-finish
+				return nil
+			})
+			assert.NoError(t, err)
+			assert.True(t, acquired)
+		})
+	}
+	for range resident {
+		<-leading
+	}
 	ran := make(chan struct{}, long)
 	for i := range long {
 		passes.Go(func() {
@@ -46,7 +63,7 @@ func TestLongPassesLeaveLockSessionsToTheOthers_DB115(t *testing.T) {
 			assert.True(t, acquired)
 		})
 	}
-	for range conns / 2 {
+	for range turns {
 		<-ran
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -61,5 +78,5 @@ func TestLongPassesLeaveLockSessionsToTheOthers_DB115(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, acquired)
-	assert.Len(t, ran, long-conns/2, "every long pass had its turn")
+	assert.Len(t, ran, long-turns, "every long pass had its turn")
 }

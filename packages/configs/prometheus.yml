@@ -10,3 +10,13 @@ scrape_configs:
     static_configs:
       - targets:
           - strait:8080
+  # The engine and gateway processes of the split profile. No address answers for
+  # these names when one process runs everything, and then nothing is scraped.
+  - job_name: strait-ops
+    metrics_path: /metrics
+    authorization:
+      credentials_file: /tmp/strait_internal_secret
+    dns_sd_configs:
+      - names: [strait-engine, strait-gateway]
+        type: A
+        port: 8081

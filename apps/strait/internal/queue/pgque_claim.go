@@ -20,6 +20,10 @@ type pgQueCandidate struct {
 	priority  int
 	createdAt int64 // Unix microseconds
 	projectID string
+	// turn is the round in which the run's project takes it; see takeTurns.
+	turn int32
+	// early says the run was found ahead of its event, which is still to be read.
+	early bool
 }
 
 // ordered reports whether the event has a place in the claim order of its batch.
@@ -166,13 +170,15 @@ moved AS (
 		state = 'running', started_at = now(), finished_at = NULL, next_retry_at = NULL
 	FROM locked l
 	WHERE r.id = l.id AND (r.state = 'queued') IS TRUE
-	RETURNING old.state AS from_state, r.*
+	RETURNING old.state AS from_state, old.next_retry_at AS was_due_at, r.*
 )` + store.RunClaimEffects("$9::interval") + `,
-run_unparked AS (DELETE FROM run_parked p USING moved m WHERE p.run_id = m.id)
+run_unparked AS (DELETE FROM run_parked p USING moved m WHERE p.run_id = m.id RETURNING p.run_id, p.released_at)
 SELECT ` + store.RunColumns("m", "now()") + `, m.ready_generation,
        NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.project_id = m.project_id)
-       AND NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = m.project_id))
+       AND NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = m.project_id)),
+       now() - GREATEST(m.queued_at, m.was_due_at, u.released_at)
 FROM moved m
+LEFT JOIN run_unparked u ON u.run_id = m.id
 ORDER BY m.priority DESC, m.created_at, m.id`
 
 // Runs left queued by a job that has no room for them, or takes no runs, are

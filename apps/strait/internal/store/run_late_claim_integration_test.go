@@ -157,22 +157,34 @@ func TestDUR362_LostWorkerRequeueFreesTheClaimTakenWhileItWaited(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t, ctx)
 
-	for attempt, claimedAs := range map[int]string{1: "the same attempt", 2: "the next attempt"} {
-		t.Run("claimed again on "+claimedAs, func(t *testing.T) {
-			require.NoError(t, env.Clean(ctx))
-			f := seedClaimedWorkerTask(t, ctx, env, "late-claim")
-
-			moveUnderLaterClaim(t, ctx, f.runID, attempt, func() error {
-				_, err := f.q.RequeueOpenWorkerTasks(ctx, f.workerID, f.projectID, "worker disconnected")
-				return err
-			})
-
-			require.Equal(t, domain.RunStateQueued, runState(t, ctx, f.q, f.runID))
-			slots, open := runSlotsAndOpenAttempts(t, ctx, f.runID)
-			assert.Zero(t, slots, "a queued run that holds its job's only slot can never be claimed")
-			assert.Zero(t, open)
+	requeue := func(t *testing.T, attempt int) (f claimedWorkerFixture, slots, open int) {
+		t.Helper()
+		require.NoError(t, env.Clean(ctx))
+		f = seedClaimedWorkerTask(t, ctx, env, "late-claim")
+		moveUnderLaterClaim(t, ctx, f.runID, attempt, func() error {
+			_, err := f.q.RequeueOpenWorkerTasks(ctx, f.workerID, f.projectID, "worker disconnected")
+			return err
 		})
+		slots, open = runSlotsAndOpenAttempts(t, ctx, f.runID)
+		return f, slots, open
 	}
+
+	t.Run("claimed again on the same attempt", func(t *testing.T) {
+		f, slots, open := requeue(t, 1)
+		require.Equal(t, domain.RunStateQueued, runState(t, ctx, f.q, f.runID))
+		assert.Zero(t, slots, "a queued run that holds its job's only slot can never be claimed")
+		assert.Zero(t, open)
+	})
+
+	t.Run("claimed again on the next attempt, which the lost worker never had", func(t *testing.T) {
+		f, slots, open := requeue(t, 2)
+		require.Equal(t, domain.RunStateRunning, runState(t, ctx, f.q, f.runID))
+		assert.Equal(t, 1, slots)
+		assert.Equal(t, 1, open)
+		task, err := f.q.GetWorkerTask(ctx, f.taskID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.WorkerTaskStatusFailed, task.Status)
+	})
 }
 
 // A move that names its claim, or the silence of its holder, is refused once the run has another

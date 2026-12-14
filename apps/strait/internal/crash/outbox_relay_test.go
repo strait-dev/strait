@@ -513,7 +513,7 @@ func TestOutboxProducerKill(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
 	s := Start(t, Config{
-		Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "relay", Mode: ModeWorker}},
+		Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "relay", Mode: ModeEngine}},
 		Endpoint:  EndpointConfig{Dedupe: true},
 	})
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "outbox-producer"})

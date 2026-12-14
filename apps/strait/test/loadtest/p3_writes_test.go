@@ -41,9 +41,11 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
+	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 type writeCounters struct {
@@ -104,7 +106,7 @@ func TestP3WritesPerRun(t *testing.T) {
 	path := cmp.Or(os.Getenv("WRITES_PATH"), "http")
 	var env map[string]string
 	if path == "worker" {
-		env = map[string]string{"GRPC_ALLOW_PLAINTEXT": "true", "GRPC_PORT": strconv.Itoa(freeTCPPort(t)), "GRPC_BIND_ADDR": "127.0.0.1"}
+		env = map[string]string{"GRPC_ALLOW_PLAINTEXT": "true", "GRPC_PORT": strconv.Itoa(testutil.FreePort(t)), "GRPC_BIND_ADDR": "127.0.0.1"}
 	}
 	stack := startP0Stack(t, env)
 	sc := newWritesScenario(t, stack, path, env)
@@ -424,6 +426,7 @@ func startWritesWorker(t *testing.T, addr, apiKey, queue string) {
 	registration := &workerv1.WorkerRegistration{
 		WorkerId: "p3-writes-worker", Name: "p3-writes-worker", Hostname: "loadtest", SdkVersion: "1.0.0",
 		SdkLanguage: "go", Queues: []string{queue}, SlotsTotal: 64, SlotsAvailable: 64,
+		ProtocolVersion: protocol.Current().Protocol.Newest().String(),
 	}
 	require.NoError(t, stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: registration}}))
 	_, err = stream.Recv()
@@ -435,6 +438,7 @@ func startWritesWorker(t *testing.T, addr, apiKey, queue string) {
 		defer sendMu.Unlock()
 		_ = stream.Send(msg)
 	}
+	var tokens protocol.TokenKeeper
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -444,6 +448,7 @@ func startWritesWorker(t *testing.T, addr, apiKey, queue string) {
 			if err != nil {
 				return
 			}
+			tokens.Receive(msg, time.Now())
 			if a := msg.GetTaskAssignment(); a != nil {
 				send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
 					RunId: a.GetRunId(), Status: "success", OutputJson: []byte(`{"ok":true}`), DurationMs: 1,
@@ -464,6 +469,9 @@ func startWritesWorker(t *testing.T, addr, apiKey, queue string) {
 				send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{
 					Heartbeat: &workerv1.Heartbeat{SlotsAvailable: 64, TimestampUnix: time.Now().Unix()},
 				}})
+				if refresh := tokens.Refresh(time.Now()); refresh != nil {
+					send(refresh)
+				}
 			}
 		}
 	}()

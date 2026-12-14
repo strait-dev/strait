@@ -18,10 +18,6 @@ import (
 // an advisory lock to guarantee single-leader execution across replicas,
 // and issues one bounded UPDATE per tick.
 
-// promoterAdvisoryLockID is distinct from the reaper's lock so both can run
-// concurrently. 0x5374706F6D6F7465 = "Stpomote".
-const promoterAdvisoryLockID int64 = 0x5374706F6D6F7465
-
 // PriorityPromoter periodically bumps priority on aged queued runs.
 type PriorityPromoter struct {
 	db                 store.DBTX

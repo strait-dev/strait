@@ -42,13 +42,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	grpcpkg "strait/internal/api/grpc"
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
+	"strait/internal/workers"
+	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 // createWorkerJob creates a worker-mode job via the HTTP API and returns the decoded response.
@@ -218,9 +218,9 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	// connection needed; we own both sides of the channel).
 	workerID := "e2e-test-worker-" + newID()
 	sendCh := make(chan *workerv1.ServerMessage, runCount*2)
-	registry := grpcpkg.NewConnectionRegistry()
-	resultChannels := grpcpkg.NewResultChannelRegistry()
-	worker := &grpcpkg.ConnectedWorker{
+	registry := workers.NewConnectionRegistry()
+	resultChannels := workers.NewResultChannelRegistry()
+	worker := &workers.ConnectedWorker{
 		WorkerID:       workerID,
 		ProjectID:      projectID,
 		APIKeyID:       testutil.ID("e2e-api-key"),
@@ -247,7 +247,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	}
 
 	// Build a WorkerDispatcher wired to the same registry and result channels.
-	dispatcher := grpcpkg.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels).
+	dispatcher := workers.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels).
 		WithSecretDecryptor(newSTR526Encryptor(t))
 	costStore := usage.NewCostPGStore(testEnv.DB.Pool)
 	rdb := redis.NewClient(testEnv.Redis.Options())
@@ -269,37 +269,44 @@ func TestEndToEndWorkerMode(t *testing.T) {
 			assignment := ta.TaskAssignment
 			tasksReceived.Add(1)
 
+			// The worker knows the run by its public id, the store and the waiting dispatch by its UUID.
+			id, err := domain.ParseID(domain.IDPrefixRun, assignment.GetRunId())
+			if !assert.NoError(t, err) {
+				continue
+			}
+			runID := id.String()
+
 			// Simulate run executing -> complete: update DB status.
 			runStore := store.New(testEnv.DB.Pool)
-			if err := runStore.UpdateRunStatus(ctx, assignment.GetRunId(), domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}); err != nil {
+			if err := runStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}); err != nil {
 				assert.Failf(t, "test failure",
 
-					"set run %s executing: %v", assignment.GetRunId(), err)
+					"set run %s executing: %v", runID, err)
 				continue
 			}
 
 			// Send TaskResult back via result channel.
 			result := &workerv1.TaskResult{
-				RunId:        assignment.GetRunId(),
+				RunId:        runID,
 				Status:       "success",
 				AssignmentId: assignment.GetAssignmentId(),
 				Attempt:      assignment.GetAttempt(),
 			}
-			if _, err := resultChannels.SendAfterHandoff(assignment.RunId, projectID, workerID, result, deliverWithoutHandoff); err != nil {
-				t.Logf("deliver result for run %s: %v", assignment.RunId, err)
+			if _, err := resultChannels.SendAfterHandoff(runID, projectID, workerID, result, deliverWithoutHandoff); err != nil {
+				t.Logf("deliver result for run %s: %v", runID, err)
 			}
 
 			// Update run to completed.
-			if err := runStore.UpdateRunStatus(ctx, assignment.GetRunId(), domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
+			if err := runStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
 				assert.Failf(t, "test failure",
 
-					"complete run %s: %v", assignment.GetRunId(), err)
+					"complete run %s: %v", runID, err)
 				continue
 			}
 
 			// Record cost.
-			if costErr := costRecorder.RecordWorkerRunCost(ctx, orgID, projectID, assignment.GetRunId()); costErr != nil {
-				t.Logf("cost recording error for run %s: %v", assignment.GetRunId(), costErr)
+			if costErr := costRecorder.RecordWorkerRunCost(ctx, orgID, projectID, runID); costErr != nil {
+				t.Logf("cost recording error for run %s: %v", runID, costErr)
 			}
 		}
 	})

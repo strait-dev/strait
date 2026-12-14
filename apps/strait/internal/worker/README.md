@@ -5,9 +5,9 @@ owns the claim loop and its wake gap, the pool that bounds concurrent calls, the
 claim alive, the endpoint guards (circuit, health, gate, per-job bulkhead), retries, snoozes and timeouts,
 the completion group commit, the cost debt of a finished run, and the drain on shutdown. It never runs
 customer code: an HTTP job is a signed POST through `internal/dispatch`, and a worker-mode job is a task
-streamed to a connected gRPC worker. `cmd/strait` builds one `Executor` in `worker` and `all` modes;
-`internal/api/grpc` calls `FinalizeWorkerRunResult`, through its own interface, for results that arrive
-off the call path.
+streamed to a connected gRPC worker. `cmd/strait` builds one `Executor`, in `engine` and `all` modes;
+`internal/workers` calls `FinalizeWorkerRunResult`, through its own interface, for results that arrive
+off the call path, also from the pass over late results that one process at a time makes.
 
 ## Interface
 
@@ -40,7 +40,7 @@ batched, and the lifecycle event fan-out.
 ## Edges
 
 Imports `domain`, `store`, `dispatch`, `queue`, `telemetry`, `cache`, `crypto`, `httputil`, `deadletter`,
-`crashpoint` and `api/grpc` (for `ErrWorkerTaskRequeued`). Imported by `cmd/strait`.
+and `crashpoint`. It knows the worker plane through `dispatch` only. Imported by `cmd/strait`.
 
 ## Data
 
@@ -98,10 +98,10 @@ A run owes the flat per-run cost (`domain.HTTPRunCostMicroUSD` or `WorkerRunCost
 went out, however it ends. Right before an HTTP call, `recordCall` records the call on the run's attempt
 (`store.RecordCallsSent`, which also finds a run canceled since its claim); `withdrawCall` takes it back when
 `dispatch.Result.NotSent` says nothing was sent. In worker mode the task assignment records it
-(`CreateWorkerTask`) and `grpc.WorkerDispatcher` takes it back for an assignment that never reached the
+(`CreateWorkerTask`) and `workers.WorkerDispatcher` takes it back for an assignment that never reached the
 stream.
 
-The calls that arrive while a record is being written share the next one (`callRecorder`). A batch that
+The calls that arrive while a record is being written share the next one (`callRecorder`, over `groupcommit`). A batch that
 fails, because a cancel holds one of its attempts, is recorded one call at a time, so a locked run holds
 back only its own call.
 
@@ -155,8 +155,14 @@ expiry. Model: `specs/drain`.
   policy's own delay and the policy's maximum caps it.
 - **Worker-mode requeue is not a failure.** A disconnect that already requeued the run
   (`ErrWorkerTaskRequeued`) burns no attempt.
-- **A result for an ended run changes nothing.** `settleLateWorkerResult` counts it, and records it on the
-  attempt of a canceled or timed-out run without moving the run.
+- **A call that reached no worker burns no attempt, if its move can be written.** `moveUnsent` tries the wait,
+  or the way back to the queue when no worker was connected, for 10 seconds while the database does not answer, under the heartbeat and the claim of the run. A longer outage,
+  a kill or the end of the drain budget leaves the run to stale recovery, which spends an attempt
+  ([specs/unsentcall](../../specs/unsentcall/README.md)).
+- **A worker's result moves only the run its claim still holds.** `settleUnappliedResult` takes any other: it
+  is counted when the run had ended, kept beside the attempt it answers when the run was canceled or timed
+  out, and is otherwise ignored, with a `worker_result_ignored` event on the run
+  ([specs/workerresult](../../specs/workerresult/README.md)).
 - **Lifecycle events are best effort.** `emit` is non-blocking and drops with a warning when its buffer
   (`WORKER_EVENT_CHANNEL_SIZE`, 1024) is full. The state of record is the database and the relay; do not
   build a guarantee on the subscriber.
@@ -187,13 +193,13 @@ expiry. Model: `specs/drain`.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `WORKER_CONCURRENCY` | 25 | Calls in flight (the pool size). |
-| `POLLER_INTERVAL` | 1 s | Ticker poll of the executor and the delayed-run poller; must be below the heartbeat interval. |
+| `WORKER_CONCURRENCY` | 100 | Where the limit on runs going at once starts and returns to when idle. A start below the maximum makes a first burst wait for the limit to grow. |
+| `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
 | `WORKER_QUEUE_SIZE` | 0 | Pool task queue; 0 is unbounded. |
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
-| `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. |
+| `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. A gateway uses it for the calls of its workers. |
 | `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |
-| `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once, which starts at `WORKER_CONCURRENCY`. |
+| `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once. The pool has room for the maximum. |
 | `QUEUE_WAKE_POLL_GAP`, `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | The wake gap and its ceiling. |
 | `HEARTBEAT_INTERVAL`, `STALE_THRESHOLD` | 5 s, 20 s | Beat interval and the lease; stale must be at least 3 times the beat. |
 | `EXECUTOR_HTTP_TIMEOUT` | 5 m | Longest HTTP call. |

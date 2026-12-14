@@ -24,28 +24,39 @@ type abandonedTaskError struct{ message string }
 
 func (e *abandonedTaskError) Error() string { return e.message }
 
+// refusedTaskError is the failure of a task that fails the same way on every
+// attempt, see workertask.StatusRefused.
+type refusedTaskError struct{ message string }
+
+func (e *refusedTaskError) Error() string { return e.message }
+
 // runFailureReason maps a failed call to the reason the run records. Which
 // answers are worth another attempt is decided by
 // dispatch.TargetRejectedError.Retryable.
 //
-//nolint:cyclop // one ordered table of failure classes: the order of the cases is the rule
+//nolint:cyclop,gocyclo // one ordered table of failure classes: the order of the cases is the rule
 func runFailureReason(err error) domain.FailureReason {
 	var rejected *dispatch.TargetRejectedError
 	var answered *domain.EndpointError
 	var setupErr *dispatch.SetupError
 	var abandoned *abandonedTaskError
+	var refused *refusedTaskError
 	switch {
 	case err == nil:
 		return domain.FailureReasonJobError
 	case errors.Is(err, dispatch.ErrTargetBlocked), isBudgetError(err):
 		// A spent budget stays spent on the next attempt.
 		return domain.FailureReasonNonRetryable
+	case errors.Is(err, dispatch.ErrWorkerLost):
+		return domain.FailureReasonCrash
 	case errors.Is(err, dispatch.ErrTargetUnreachable), errors.Is(err, dispatch.ErrNoWorkerAvailable):
 		return domain.FailureReasonUnreachable
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, dispatch.ErrCallTimedOut):
 		return domain.FailureReasonJobError
 	case isOOMError(err):
 		// The same input runs out of memory again (RUNS-114).
+		return domain.FailureReasonNonRetryable
+	case errors.As(err, &refused):
 		return domain.FailureReasonNonRetryable
 	case errors.As(err, &abandoned):
 		return domain.FailureReasonCrash
