@@ -26,10 +26,10 @@ func (q *Queries) CreateCompensationRun(ctx context.Context, run *domain.Compens
 	}
 	_, err := q.db.Exec(ctx, `
 		INSERT INTO compensation_runs (
-			id, workflow_run_id, step_run_id, step_ref, compensation_job_id,
+			id, pipeline_run_id, step_run_id, step_ref, compensation_job_id,
 			job_run_id, status, input, output, error, started_at, finished_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-	`, run.ID, run.WorkflowRunID, run.StepRunID, run.StepRef, run.CompensationJobID,
+	`, run.ID, run.PipelineRunID, run.StepRunID, run.StepRef, run.CompensationJobID,
 		dbscan.NilIfEmptyString(run.JobRunID), run.Status, dbscan.NilIfEmptyRawMessage(run.Input),
 		dbscan.NilIfEmptyRawMessage(run.Output), dbscan.NilIfEmptyString(run.Error), run.StartedAt, run.FinishedAt)
 	if err != nil {
@@ -76,7 +76,7 @@ func (q *Queries) MarkCompensationRunTerminalByJobRunID(
 		    finished_at = COALESCE(finished_at, $5)
 		WHERE job_run_id = $1
 		  AND status IN ($6, $7, $2)
-		RETURNING id, workflow_run_id, step_run_id, step_ref, compensation_job_id,
+		RETURNING id, pipeline_run_id, step_run_id, step_ref, compensation_job_id,
 		          job_run_id, status, input, output, error, started_at, finished_at, created_at
 	`, jobRunID, status, dbscan.NilIfEmptyRawMessage(output), dbscan.NilIfEmptyString(errMsg),
 		finishedAt, domain.CompensationPending, domain.CompensationRunning)
@@ -87,16 +87,16 @@ func (q *Queries) MarkCompensationRunTerminalByJobRunID(
 	return run, nil
 }
 
-func (q *Queries) CountIncompleteCompensationRuns(ctx context.Context, workflowRunID string) (int, error) {
+func (q *Queries) CountIncompleteCompensationRuns(ctx context.Context, pipelineRunID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountIncompleteCompensationRuns")
 	defer span.End()
 
-	return q.countIncompleteCompensationRuns(ctx, workflowRunID, "")
+	return q.countIncompleteCompensationRuns(ctx, pipelineRunID, "")
 }
 
-// CountIncompleteCompensationRunsScoped is CountIncompleteCompensationRuns for a workflow run of the
+// CountIncompleteCompensationRunsScoped is CountIncompleteCompensationRuns for a pipeline run of the
 // project.
-func (q *Queries) CountIncompleteCompensationRunsScoped(ctx context.Context, scope ProjectScope, workflowRunID string) (int, error) {
+func (q *Queries) CountIncompleteCompensationRunsScoped(ctx context.Context, scope ProjectScope, pipelineRunID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountIncompleteCompensationRunsScoped")
 	defer span.End()
 
@@ -104,17 +104,17 @@ func (q *Queries) CountIncompleteCompensationRunsScoped(ctx context.Context, sco
 	if err != nil {
 		return 0, fmt.Errorf("count incomplete compensation runs: %w", err)
 	}
-	return q.countIncompleteCompensationRuns(ctx, workflowRunID, projectID)
+	return q.countIncompleteCompensationRuns(ctx, pipelineRunID, projectID)
 }
 
 // countIncompleteCompensationRuns counts the compensations not completed. A projectID holds the
-// workflow run to that project.
-func (q *Queries) countIncompleteCompensationRuns(ctx context.Context, workflowRunID, projectID string) (int, error) {
-	args := sqlArgs{workflowRunID, domain.CompensationCompleted}
+// pipeline run to that project.
+func (q *Queries) countIncompleteCompensationRuns(ctx context.Context, pipelineRunID, projectID string) (int, error) {
+	args := sqlArgs{pipelineRunID, domain.CompensationCompleted}
 	query := `
 		SELECT COUNT(*)
 		FROM compensation_runs
-		WHERE workflow_run_id = $1
+		WHERE pipeline_run_id = $1
 		  AND status <> $2`
 	if projectID != "" {
 		query += " AND " + stepRunOfProject("", args.add(projectID))
@@ -134,7 +134,7 @@ func scanCompensationRun(row pgx.Row) (*domain.CompensationRun, error) {
 	var errMsg *string
 	if err := row.Scan(
 		&run.ID,
-		&run.WorkflowRunID,
+		&run.PipelineRunID,
 		&run.StepRunID,
 		&run.StepRef,
 		&run.CompensationJobID,

@@ -24,19 +24,19 @@ var rbacGridWant = map[string][]string{
 	"operator": {
 		domain.ScopeJobsRead, domain.ScopeJobsWrite, domain.ScopeJobsTrigger,
 		domain.ScopeRunsRead, domain.ScopeRunsWrite,
-		domain.ScopeWorkflowsRead, domain.ScopeWorkflowsWrite, domain.ScopeWorkflowsTrigger,
+		domain.ScopePipelinesRead, domain.ScopePipelinesWrite, domain.ScopePipelinesTrigger,
 		domain.ScopeSecretsRead, domain.ScopeStatsRead,
 		domain.ScopeProjectsRead, domain.ScopeProjectsWrite,
 		domain.ScopeDLQRead, domain.ScopeDLQReplay,
 	},
 	"viewer": {
-		domain.ScopeJobsRead, domain.ScopeRunsRead, domain.ScopeWorkflowsRead, domain.ScopeStatsRead,
+		domain.ScopeJobsRead, domain.ScopeRunsRead, domain.ScopePipelinesRead, domain.ScopeStatsRead,
 		domain.ScopeProjectsRead, domain.ScopeDLQRead,
 	},
 	"triggerer": {
 		domain.ScopeJobsRead, domain.ScopeJobsTrigger,
 		domain.ScopeRunsRead,
-		domain.ScopeWorkflowsRead, domain.ScopeWorkflowsTrigger,
+		domain.ScopePipelinesRead, domain.ScopePipelinesTrigger,
 		domain.ScopeProjectsRead,
 	},
 }
@@ -46,9 +46,9 @@ var rbacGridWant = map[string][]string{
 var rbacGridResources = []struct{ name, param string }{
 	{"none", ""},
 	{"job", "jobID"},
-	{"workflow", "workflowID"},
+	{"pipeline", "pipelineID"},
 	{"run", "runID"},
-	{"workflow_run", "workflowRunID"},
+	{"pipeline_run", "pipelineRunID"},
 }
 
 func TestSystemRoleGridP2(t *testing.T) {
@@ -85,7 +85,7 @@ func TestSystemRoleGridP2(t *testing.T) {
 				},
 				GetResourcePoliciesFunc: func(_ context.Context, _, _, _, _ string) ([]string, error) { return nil, nil },
 				GetJobFunc:              func(_ context.Context, id string) (*domain.Job, error) { return &domain.Job{ID: id}, nil },
-				GetWorkflowFunc:         func(_ context.Context, id string) (*domain.Workflow, error) { return &domain.Workflow{ID: id}, nil },
+				GetPipelineFunc:         func(_ context.Context, id string) (*domain.Pipeline, error) { return &domain.Pipeline{ID: id}, nil },
 			}
 			srv := newTestServer(t, ms, nil, nil)
 			for _, res := range rbacGridResources {

@@ -22,16 +22,16 @@ const runFSMModule = "common/RunFSM.tla"
 // sharedModules are the modules a spec may link from common/, each with the way a spec shows it
 // uses the table: a step check it applies and a property its main configuration checks.
 // RunFSM is handled by the run-state checks of TestSpecsUseOneRunFSM; the others are checked by
-// the workflow loop of the same test.
+// the pipeline loop of the same test.
 var sharedModules = map[string]struct{ step, property string }{
 	"RunFSM":        {"RunStep(", "RunMovesLegal"},
-	"WorkflowFSM":   {"WfStep(", "WfMovesLegal"},
+	"PipelineFSM":   {"WfStep(", "WfMovesLegal"},
 	"StepRunFSM":    {"SRStep(", "StepMovesLegal"},
 	"StepFSM":       {"JournalStep(", "JournalMovesLegal"},
 	"FailureReason": {"", ""},
 }
 
-// compensationWords name a workflow run state and nothing else.
+// compensationWords name a pipeline run state and nothing else.
 var compensationWords = regexp.MustCompile(`"(compensating|compensated|compensation_failed)"`)
 
 // specsWithOwnRunStates lists the specs whose quoted run-state word is not the state of a run
@@ -41,7 +41,7 @@ var specsWithOwnRunStates = map[string]string{
 	"auditgroup":   "an audit event waiting in the worker plane group commit queue, not runs.state",
 	"db-admission": "an HTTP request waiting in the API admission line, not runs.state",
 	"drain":        "an executor's local view of a ready event, not runs.state",
-	"workflowrun":  "workflow run and step run states of the workflow engine, not runs.state",
+	"pipelinerun":  "pipeline run and step run states of the pipeline engine, not runs.state",
 }
 
 var (
@@ -193,7 +193,7 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 			cfg, err := os.ReadFile(filepath.Join(specsDir, dir, name+".cfg"))
 			require.NoError(t, err)
 
-			// A spec that extends a workflow module applies its step check and checks the
+			// A spec that extends a pipeline module applies its step check and checks the
 			// property in its main configuration.
 			for module, use := range sharedModules {
 				if module == "RunFSM" || use.step == "" || !extended[module] {
@@ -203,9 +203,9 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 				assert.Regexp(t, `(?m)^`+use.property+`\s*==`, src, "%s must define %s", dir, use.property)
 				assert.Regexp(t, `\b`+use.property+`\b`, string(cfg), "%s.cfg must check %s", name, use.property)
 			}
-			if !extended["WorkflowFSM"] {
+			if !extended["PipelineFSM"] {
 				assert.Empty(t, compensationWords.FindString(src),
-					"%s names a workflow run state and does not extend WorkflowFSM", dir)
+					"%s names a pipeline run state and does not extend PipelineFSM", dir)
 			}
 
 			if reason, own := specsWithOwnRunStates[dir]; own {

@@ -22,8 +22,8 @@ test.describe("Events and logs deep coverage", () => {
   }) => {
     const eventKey = data.name("deep-event");
     const responsePayload = { approved: true, reviewer: "apps-app-e2e" };
-    const workflow = await api.createWorkflow({
-      name: data.name("deep-event-workflow"),
+    const pipeline = await api.createPipeline({
+      name: data.name("deep-event-pipeline"),
       steps: [
         {
           step_ref: "await-approval",
@@ -33,9 +33,9 @@ test.describe("Events and logs deep coverage", () => {
         },
       ],
     });
-    data.cleanup.add(() => api.deleteWorkflow(workflow.id));
+    data.cleanup.add(() => api.deletePipeline(pipeline.id));
 
-    const workflowRun = await api.triggerWorkflow(workflow.id, {
+    const pipelineRun = await api.triggerPipeline(pipeline.id, {
       case_id: eventKey,
       expected: "approval",
     });
@@ -45,17 +45,17 @@ test.describe("Events and logs deep coverage", () => {
     const waitingEvent = await api.waitForEventTrigger(
       (event) =>
         event.event_key === eventKey &&
-        event.workflow_run_id === workflowRun.id &&
+        event.pipeline_run_id === pipelineRun.id &&
         event.status === "waiting",
       60_000
     );
-    expect(waitingEvent.source_type).toBe("workflow_step");
+    expect(waitingEvent.source_type).toBe("pipeline_step");
 
     await api.sendEvent(eventKey, responsePayload);
     const receivedEvent = await api.waitForEventTrigger(
       (event) =>
         event.event_key === eventKey &&
-        event.workflow_run_id === workflowRun.id &&
+        event.pipeline_run_id === pipelineRun.id &&
         event.status === "received",
       60_000
     );
@@ -64,7 +64,7 @@ test.describe("Events and logs deep coverage", () => {
     const fetchedEvent = await api.getEvent(eventKey);
     expect(fetchedEvent.id).toBe(receivedEvent.id);
     expect(fetchedEvent.status).toBe("received");
-    expect(fetchedEvent.workflow_run_id).toBe(workflowRun.id);
+    expect(fetchedEvent.pipeline_run_id).toBe(pipelineRun.id);
 
     await gotoAndExpect(
       page,
@@ -74,7 +74,7 @@ test.describe("Events and logs deep coverage", () => {
     const eventRow = page.getByRole("row", { name: new RegExp(eventKey) });
     await expect(eventRow).toBeVisible();
     await expect(
-      eventRow.getByRole("cell", { name: "workflow_step" })
+      eventRow.getByRole("cell", { name: "pipeline_step" })
     ).toBeVisible();
     await expect(
       eventRow.getByRole("cell", { name: "event", exact: true })
@@ -85,8 +85,8 @@ test.describe("Events and logs deep coverage", () => {
     page,
   }) => {
     const eventKey = data.name("expanded-log");
-    const workflow = await api.createWorkflow({
-      name: data.name("expanded-log-workflow"),
+    const pipeline = await api.createPipeline({
+      name: data.name("expanded-log-pipeline"),
       steps: [
         {
           step_ref: "await-log-event",
@@ -96,9 +96,9 @@ test.describe("Events and logs deep coverage", () => {
         },
       ],
     });
-    data.cleanup.add(() => api.deleteWorkflow(workflow.id));
+    data.cleanup.add(() => api.deletePipeline(pipeline.id));
 
-    const workflowRun = await api.triggerWorkflow(workflow.id, {
+    const pipelineRun = await api.triggerPipeline(pipeline.id, {
       trace_id: eventKey,
       action: "inspect",
     });
@@ -108,7 +108,7 @@ test.describe("Events and logs deep coverage", () => {
     await api.waitForEventTrigger(
       (event) =>
         event.event_key === eventKey &&
-        event.workflow_run_id === workflowRun.id &&
+        event.pipeline_run_id === pipelineRun.id &&
         event.status === "waiting",
       60_000
     );
@@ -122,7 +122,7 @@ test.describe("Events and logs deep coverage", () => {
 
     const row = page.getByRole("row", { name: new RegExp(eventKey) });
     await expect(row).toBeVisible();
-    await expect(row).toContainText("workflow_step");
+    await expect(row).toContainText("pipeline_step");
     await expect(row).toContainText("event");
   });
 });

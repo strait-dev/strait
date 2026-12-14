@@ -21,28 +21,28 @@ func TestApprovalActorRows(t *testing.T) {
 		var approver string
 		ms := &APIStoreMock{
 			GetAPIKeyByHashFunc: func(context.Context, string) (*domain.APIKey, error) {
-				return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{domain.ScopeWorkflowsWrite}}, nil
+				return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{domain.ScopePipelinesWrite}}, nil
 			},
 			TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
-			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", Status: domain.WfStatusRunning}, nil
+			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+				return &domain.PipelineRun{ID: id, ProjectID: "proj-1", Status: domain.WfStatusRunning}, nil
 			},
-			GetStepRunByWorkflowRunAndRefFunc: func(context.Context, string, string) (*domain.WorkflowStepRun, error) {
-				return &domain.WorkflowStepRun{ID: "sr-1", StepRef: "gate", Status: domain.StepCompleted}, nil
+			GetStepRunByPipelineRunAndRefFunc: func(context.Context, string, string) (*domain.PipelineStepRun, error) {
+				return &domain.PipelineStepRun{ID: "sr-1", StepRef: "gate", Status: domain.StepCompleted}, nil
 			},
-			GetWorkflowStepApprovalByStepRunIDFunc: func(context.Context, string) (*domain.WorkflowStepApproval, error) {
-				return &domain.WorkflowStepApproval{ID: "approval-1", Status: domain.ApprovalStatusApproved}, nil
+			GetPipelineStepApprovalByStepRunIDFunc: func(context.Context, string) (*domain.PipelineStepApproval, error) {
+				return &domain.PipelineStepApproval{ID: "approval-1", Status: domain.ApprovalStatusApproved}, nil
 			},
 		}
-		cb := &mockWorkflowTrigger{
+		cb := &mockPipelineTrigger{
 			approveStepFn: func(_ context.Context, _, _, who string) error {
 				approver = who
 				return nil
 			},
 		}
-		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, cb)
+		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, cb)
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/workflow-runs/wr-1/steps/gate/approve", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/pipeline-runs/wr-1/steps/gate/approve", nil)
 		req.Header.Set("Authorization", "Bearer strait_testkey123")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Actor", "user-victim")

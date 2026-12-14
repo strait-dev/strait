@@ -15,7 +15,7 @@ const (
 // spell them.
 const (
 	RejectedTargetJob      = "job"
-	RejectedTargetWorkflow = "workflow"
+	RejectedTargetPipeline = "pipeline"
 )
 
 // Reasons for dropping a trigger that no refusal error stands for.

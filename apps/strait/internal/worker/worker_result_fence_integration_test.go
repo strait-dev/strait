@@ -30,7 +30,7 @@ type answeredClaim struct {
 	q             *queue.PgQueQueue
 	engine        *worker.Executor
 	projectID     string
-	workflowRunID string
+	pipelineRunID string
 	run           domain.JobRun
 	taskID        string
 }
@@ -46,10 +46,10 @@ func newAnsweredClaim(t *testing.T, status, errorMessage string, output []byte) 
 	job := mustCreateWorkerModeJob(t, ctx, f.st, f.projectID)
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: f.projectID, ExecutionMode: domain.ExecutionModeWorker, QueueName: job.Queue}
 	require.NoError(t, f.q.Enqueue(ctx, run))
-	wf := testutil.MustCreateWorkflow(t, ctx, f.st, &testutil.WorkflowOpts{ProjectID: &f.projectID})
-	step := testutil.MustCreateWorkflowStep(t, ctx, f.st, wf.ID, &testutil.WorkflowStepOpts{JobID: &job.ID})
-	f.workflowRunID = testutil.MustCreateWorkflowRun(t, ctx, f.st, wf.ID, &testutil.WorkflowRunOpts{ProjectID: &f.projectID}).ID
-	testutil.MustCreateWorkflowStepRun(t, ctx, f.st, f.workflowRunID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: &run.ID})
+	wf := testutil.MustCreatePipeline(t, ctx, f.st, &testutil.PipelineOpts{ProjectID: &f.projectID})
+	step := testutil.MustCreatePipelineStep(t, ctx, f.st, wf.ID, &testutil.PipelineStepOpts{JobID: &job.ID})
+	f.pipelineRunID = testutil.MustCreatePipelineRun(t, ctx, f.st, wf.ID, &testutil.PipelineRunOpts{ProjectID: &f.projectID}).ID
+	testutil.MustCreatePipelineStepRun(t, ctx, f.st, f.pipelineRunID, step.ID, &testutil.PipelineStepRunOpts{JobRunID: &run.ID})
 
 	f.run = f.claim()
 	f.taskID = newID()
@@ -88,10 +88,10 @@ func (f *answeredClaim) claim() domain.JobRun {
 func (f *answeredClaim) pauseAndResume() domain.JobRun {
 	f.t.Helper()
 	ctx := context.Background()
-	paused, err := f.st.MarkJobRunsPausedByWorkflowRun(ctx, f.workflowRunID)
+	paused, err := f.st.MarkJobRunsPausedByPipelineRun(ctx, f.pipelineRunID)
 	require.NoError(f.t, err)
 	require.EqualValues(f.t, 1, paused)
-	_, err = f.q.RequeuePausedJobRuns(ctx, f.workflowRunID)
+	_, err = f.q.RequeuePausedJobRuns(ctx, f.pipelineRunID)
 	require.NoError(f.t, err)
 	again := f.claim()
 	require.Equal(f.t, f.run.Attempt, again.Attempt, "a pause spends no attempt")

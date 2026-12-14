@@ -29,7 +29,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions" \
   -d "{
     \"project_id\": \"$STRAIT_PROJECT_ID\",
     \"webhook_url\": \"https://your-service.com/webhooks/strait\",
-    \"event_types\": [\"run.completed\", \"run.failed\", \"workflow.completed\"]
+    \"event_types\": [\"run.completed\", \"run.failed\", \"pipeline.completed\"]
   }" | tee /tmp/strait-webhook-subscription.json | jq
 ```
 
@@ -46,7 +46,7 @@ Response:
     "id": "wsub_123",
     "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "webhook_url": "https://your-service.com/webhooks/strait",
-    "event_types": ["run.completed", "run.failed", "workflow.completed"],
+    "event_types": ["run.completed", "run.failed", "pipeline.completed"],
     "active": true,
     "created_at": "2026-03-15T10:00:00Z"
   },
@@ -71,22 +71,22 @@ A `secret` field in the request body is ignored. Server-side generation guarante
 | `run.expired` | A job run expires before it starts. |
 | `run.canceled` | A job run is canceled or expires before it starts. |
 | `run.dead_letter` | A job run moves to the dead letter queue. |
-| `workflow.completed` | A workflow finishes successfully. |
-| `workflow.failed` | A workflow ends `failed`, `timed_out`, `canceled`, `compensated`, or `compensation_failed`. |
+| `pipeline.completed` | A pipeline finishes successfully. |
+| `pipeline.failed` | A pipeline ends `failed`, `timed_out`, `canceled`, `compensated`, or `compensation_failed`. |
 | `slo.budget_warning` | A job's success rate [objective](/concepts/slos) has under 20% of its error budget left. |
 
 A subscription must name at least one of these types. Any other value is rejected with `400`, and an empty list with `422`.
 
 A subscription gets one delivery per state change. A `dead_letter` run is sent as `run.failed` when the subscription names `run.failed`, and as `run.dead_letter` otherwise. In the same way, an `expired` run is sent as `run.canceled` or `run.expired`.
 
-A workflow delivery carries the change of state. A workflow that fails and is then compensated is sent twice: once when it fails and once when compensation ends.
+A pipeline delivery carries the change of state. A pipeline that fails and is then compensated is sent twice: once when it fails and once when compensation ends.
 
 ```json
 {
-  "type": "workflow_status_change",
+  "type": "pipeline_status_change",
   "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  "workflow_id": "019b2f6e-9a2b-7c4d-8e5f-1a2b3c4d5e6f",
-  "workflow_run_id": "019b2f6e-ab3c-7d5e-9f60-2b3c4d5e6f70",
+  "pipeline_id": "019b2f6e-9a2b-7c4d-8e5f-1a2b3c4d5e6f",
+  "pipeline_run_id": "019b2f6e-ab3c-7d5e-9f60-2b3c4d5e6f70",
   "from": "running",
   "to": "completed",
   "reason": "",
@@ -100,21 +100,21 @@ Strait delivers at least once, so your endpoint can receive the same news twice 
 
 | Delivery | Requests that share one key |
 | :--- | :--- |
-| Workflow state (`workflow.completed`, `workflow.failed`) | Every request to this subscription about that workflow run reaching that state, replays included. |
+| Pipeline state (`pipeline.completed`, `pipeline.failed`) | Every request to this subscription about that pipeline run reaching that state, replays included. |
 | [Event wait notification](/concepts/webhooks) | Every request about that wait, replays included. |
 | Anything else | The retries of one delivery. A replay you ask for has a new key. |
 
 Treat the key as an opaque value, and verify the signature before you trust a request. When Strait batches unsigned deliveries into one request, each item carries its key in `dedupe_key`.
 
 <Note>
-While you upgrade a self-hosted deployment, instances of the earlier and the new version run side by side, and both can send the same workflow state change. A request from an earlier instance has no key header. To drop that duplicate too, key workflow deliveries on `workflow_run_id` and `to` from the body, which every version sends.
+While you upgrade a self-hosted deployment, instances of the earlier and the new version run side by side, and both can send the same pipeline state change. A request from an earlier instance has no key header. To drop that duplicate too, key pipeline deliveries on `pipeline_run_id` and `to` from the body, which every version sends.
 </Note>
 
 ## Event IDs
 
 A delivery made from a change in Strait carries the id of that change in an `X-Strait-Event-ID` header, such as `evt_01j...`. Every delivery of one event has the same id: to each of your subscriptions, on every retry, and on a replay you ask for. Use it to match a request to what happened, or to act once per event even when you replay a delivery. When Strait batches deliveries, each item carries it in `event_id`.
 
-Subscription deliveries for runs and workflows and [event wait notifications](/concepts/webhooks) carry the header. A job's own callback URL, `slo.budget_warning`, and deliveries written before an upgrade, or by an instance of the earlier version during one, do not. The body is the same either way.
+Subscription deliveries for runs and pipelines and [event wait notifications](/concepts/webhooks) carry the header. A job's own callback URL, `slo.budget_warning`, and deliveries written before an upgrade, or by an instance of the earlier version during one, do not. The body is the same either way.
 
 ## Circuit Breaker
 

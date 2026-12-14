@@ -385,115 +385,115 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Tag-based policy deleted.",
 	},
 
-	// Workflows.
-	AuditActionWorkflowCreated: {
+	// Pipelines.
+	AuditActionPipelineCreated: {
 		Required:    []string{"name", "slug"},
-		Description: "Workflow DAG created.",
+		Description: "Pipeline DAG created.",
 	},
-	AuditActionWorkflowUpdated: {
+	AuditActionPipelineUpdated: {
 		Required:    []string{"new_version"},
-		Description: "Workflow updated (non-breaking).",
+		Description: "Pipeline updated (non-breaking).",
 	},
-	AuditActionWorkflowUpdatedBreaking: {
+	AuditActionPipelineUpdatedBreaking: {
 		Required:    []string{"previous_version_id", "new_version"},
-		Description: "Workflow updated with a breaking change while active runs exist on the previous version.",
+		Description: "Pipeline updated with a breaking change while active runs exist on the previous version.",
 	},
-	AuditActionWorkflowDeleted: {
-		Description: "Workflow deleted.",
+	AuditActionPipelineDeleted: {
+		Description: "Pipeline deleted.",
 	},
-	AuditActionWorkflowTriggered: {
+	AuditActionPipelineTriggered: {
 		Required:    []string{"run_id"},
-		Description: "Workflow run triggered (hot path, async audit).",
+		Description: "Pipeline run triggered (hot path, async audit).",
 	},
-	AuditActionWorkflowDryRun: {
-		Description: "Workflow DAG dry-run validation.",
+	AuditActionPipelineDryRun: {
+		Description: "Pipeline DAG dry-run validation.",
 	},
-	AuditActionWorkflowPlanRequested: {
-		Description: "Workflow execution plan requested.",
+	AuditActionPipelinePlanRequested: {
+		Description: "Pipeline execution plan requested.",
 	},
-	AuditActionWorkflowCloned: {
-		Required:    []string{"source_workflow_id", "new_name"},
-		Description: "Workflow cloned from an existing definition.",
+	AuditActionPipelineCloned: {
+		Required:    []string{"source_pipeline_id", "new_name"},
+		Description: "Pipeline cloned from an existing definition.",
 	},
-	AuditActionWorkflowsExported: {
+	AuditActionPipelinesExported: {
 		Required:    []string{"format", "project_id"},
-		Description: "Workflow definitions exported as a stream.",
+		Description: "Pipeline definitions exported as a stream.",
 	},
 
-	// Workflow dead letters.
-	AuditActionWorkflowDeadLetterReplayed: {
+	// Pipeline dead letters.
+	AuditActionPipelineDeadLetterReplayed: {
 		Required:    []string{"kind", "subject_id"},
-		Description: "Workflow dead letter replayed.",
+		Description: "Pipeline dead letter replayed.",
 	},
 
-	// Workflow runs.
-	AuditActionWorkflowRunCancelled: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow run cancelled.",
+	// Pipeline runs.
+	AuditActionPipelineRunCancelled: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline run cancelled.",
 	},
-	AuditActionWorkflowRunPaused: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow run paused.",
+	AuditActionPipelineRunPaused: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline run paused.",
 	},
-	AuditActionWorkflowRunResumed: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow run resumed.",
+	AuditActionPipelineRunResumed: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline run resumed.",
 	},
-	AuditActionWorkflowRunRetried: {
+	AuditActionPipelineRunRetried: {
 		Required:    []string{"original_run_id"},
-		Description: "Workflow run retried into a new run id.",
+		Description: "Pipeline run retried into a new run id.",
 	},
-	AuditActionWorkflowRunSubtreeReplayed: {
+	AuditActionPipelineRunSubtreeReplayed: {
 		Required:    []string{"from_step_ref"},
-		Description: "Workflow subtree replayed from a specific step.",
+		Description: "Pipeline subtree replayed from a specific step.",
 	},
-	AuditActionWorkflowRunBulkCancelled: {
+	AuditActionPipelineRunBulkCancelled: {
 		Required:    []string{"total"},
-		Description: "Bulk workflow run cancellation.",
+		Description: "Bulk pipeline run cancellation.",
 	},
-	AuditActionWorkflowRunBulkReplayed: {
+	AuditActionPipelineRunBulkReplayed: {
 		Required:    []string{"total"},
-		Description: "Bulk workflow run replay.",
+		Description: "Bulk pipeline run replay.",
 	},
-	AuditActionWorkflowRunCompensated: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow compensation (saga rollback) triggered.",
+	AuditActionPipelineRunCompensated: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline compensation (saga rollback) triggered.",
 	},
 
-	// Workflow steps.
-	AuditActionWorkflowStepApproved: {
-		Required:    []string{"workflow_run_id", "step_ref", "approver"},
-		Description: "Workflow approval gate approved.",
+	// Pipeline steps.
+	AuditActionPipelineStepApproved: {
+		Required:    []string{"pipeline_run_id", "step_ref", "approver"},
+		Description: "Pipeline approval gate approved.",
 	},
-	AuditActionWorkflowStepSkipped: {
-		Required:    []string{"workflow_run_id", "step_ref"},
-		Description: "Workflow step skipped.",
+	AuditActionPipelineStepSkipped: {
+		Required:    []string{"pipeline_run_id", "step_ref"},
+		Description: "Pipeline step skipped.",
 	},
-	AuditActionWorkflowStepForceCompleted: {
-		Required:    []string{"workflow_run_id", "step_ref"},
-		Description: "Workflow step force-completed by an operator.",
+	AuditActionPipelineStepForceCompleted: {
+		Required:    []string{"pipeline_run_id", "step_ref"},
+		Description: "Pipeline step force-completed by an operator.",
 	},
-	AuditActionWorkflowStepRetried: {
-		Required:    []string{"workflow_run_id", "step_ref"},
-		Description: "Workflow step retried.",
+	AuditActionPipelineStepRetried: {
+		Required:    []string{"pipeline_run_id", "step_ref"},
+		Description: "Pipeline step retried.",
 	},
 
-	// Workflow policies + canary.
-	AuditActionWorkflowPolicyUpserted: {
+	// Pipeline policies + canary.
+	AuditActionPipelinePolicyUpserted: {
 		Required:    []string{"project_id"},
-		Description: "Workflow DAG policy upserted.",
+		Description: "Pipeline DAG policy upserted.",
 	},
 	AuditActionCanaryDeploymentCreated: {
-		Required:    []string{"workflow_id", "source_version", "target_version", "traffic_pct"},
-		Description: "Workflow canary deployment created.",
+		Required:    []string{"pipeline_id", "source_version", "target_version", "traffic_pct"},
+		Description: "Pipeline canary deployment created.",
 	},
 	AuditActionCanaryDeploymentUpdated: {
-		Required:    []string{"workflow_id", "traffic_pct"},
-		Description: "Workflow canary traffic adjusted.",
+		Required:    []string{"pipeline_id", "traffic_pct"},
+		Description: "Pipeline canary traffic adjusted.",
 	},
 	AuditActionCanaryDeploymentRolledBack: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow canary rolled back.",
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline canary rolled back.",
 	},
 	AuditActionJobCanaryCreated: {
 		Required:    []string{"job_id", "source_version", "target_version", "traffic_pct"},

@@ -1,15 +1,15 @@
 ---
 title: "Job Chaining"
-description: "Trigger a follow-up job or workflow after a job completes or fails."
+description: "Trigger a follow-up job or pipeline after a job completes or fails."
 ---
 
 ## Common Tasks
 
 - [Create a production job](/guides/production-job)
 - [Inspect chained runs](/guides/inspect-runs)
-- [Use workflows for multi-step work](/use-cases/multi-step-workflows)
+- [Use pipelines for multi-step work](/use-cases/multi-step-pipelines)
 
-Job chaining connects simple sequences without creating a full workflow.
+Job chaining connects simple sequences without creating a full pipeline.
 
 Use it when one job should start another job after it finishes.
 
@@ -21,9 +21,9 @@ Use chaining for short, linear flows:
 ingest-file -> normalize-file -> send-summary
 ```
 
-Use [workflows](/concepts/workflows) when you need parallel steps, branching, approvals, waits, or a flow that several teams need to inspect.
+Use [pipelines](/concepts/pipelines) when you need parallel steps, branching, approvals, waits, or a flow that several teams need to inspect.
 
-If a chain grows beyond three or four steps, a workflow is usually easier to operate.
+If a chain grows beyond three or four steps, a pipeline is usually easier to operate.
 
 ## Success and Failure Triggers
 
@@ -32,9 +32,9 @@ Configure the next action on the job:
 | Field | Runs when |
 | :--- | :--- |
 | `on_complete_trigger_job` | This job completes successfully. |
-| `on_complete_trigger_workflow` | This job completes successfully. |
+| `on_complete_trigger_pipeline` | This job completes successfully. |
 | `on_failure_trigger_job` | This job reaches a terminal failure state. |
-| `on_failure_trigger_workflow` | This job reaches a terminal failure state. |
+| `on_failure_trigger_pipeline` | This job reaches a terminal failure state. |
 
 A job can define both success and failure triggers.
 
@@ -100,8 +100,8 @@ Use failure chains for notifications, cleanup, or a recovery job that can safely
 
 A chained job run passes the same checks as a [triggered](/concepts/runs) run, and it is pinned to the target job's current version in the same way. Nothing is created when:
 
-- The target job or workflow does not exist in the project, or is disabled. A paused job is refused too.
-- The target workflow breaks the project's workflow policy, the same check a manual trigger of it passes.
+- The target job or pipeline does not exist in the project, or is disabled. A paused job is refused too.
+- The target pipeline breaks the project's pipeline policy, the same check a manual trigger of it passes.
 - The project does not accept runs, or the target job's environment is archived.
 - The project's queued or executing run quota, the target job's rate limit, or the project's daily cost budget is used up.
 - The dead-letter queue is full and the overflow policy is `reject`.
@@ -117,9 +117,9 @@ If the server stops after a run finishes and before the chained run is created, 
 
 ## Loop Protection
 
-Every chain has a depth: the runs and workflow runs it creates are one level below the run that finished. Once a run is at the project's `max_lineage_depth` (10 by default, [project settings](/concepts/projects)), nothing more is chained from it.
+Every chain has a depth: the runs and pipeline runs it creates are one level below the run that finished. Once a run is at the project's `max_lineage_depth` (10 by default, [project settings](/concepts/projects)), nothing more is chained from it.
 
-For example, if job A triggers job B and job B triggers job A, the runs climb one level per hop until the limit, where the next downstream trigger is skipped. A loop through a workflow is bounded the same way: the jobs a chained workflow runs are at the depth of that workflow run. A misconfigured cycle cannot run forever.
+For example, if job A triggers job B and job B triggers job A, the runs climb one level per hop until the limit, where the next downstream trigger is skipped. A loop through a pipeline is bounded the same way: the jobs a chained pipeline runs are at the depth of that pipeline run. A misconfigured cycle cannot run forever.
 
 ## Job Dependencies
 
@@ -131,12 +131,12 @@ A chain starts a new run. A dependency instead holds a run back: while the job i
 | `failed` | failed, timed out, expired or went to the dead letter queue |
 | `any` | finished in any state, canceled included |
 
-A canceled run therefore releases only `any` dependencies. This is the same whether it was canceled alone, in bulk, with its parent run or with its workflow run. Runs that depend on `completed` or `failed` stay `waiting` until a later run of that job meets the condition.
+A canceled run therefore releases only `any` dependencies. This is the same whether it was canceled alone, in bulk, with its parent run or with its pipeline run. Runs that depend on `completed` or `failed` stay `waiting` until a later run of that job meets the condition.
 
 When the waiting run has an idempotency key, or a `dependency_key` in its metadata, only runs of the other job with the same key count.
 
 ## Related
 
 - [Jobs](/concepts/jobs)
-- [Workflows](/concepts/workflows)
+- [Pipelines](/concepts/pipelines)
 - [Handle Failed Runs](/guides/handle-failed-runs)

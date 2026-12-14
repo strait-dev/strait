@@ -1,0 +1,643 @@
+package pipelines
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/samber/lo"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	otelTrace "go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/telemetry"
+)
+
+// DefaultMaxNestingDepth is the nesting limit when none is specified on the step.
+const DefaultMaxNestingDepth = 10
+
+// maxTraceStateLen is the longest tracestate kept with a pipeline run.
+const maxTraceStateLen = 512
+
+type PipelineEngine struct {
+	// transition and unbound are set on the copy that writes inside a transition.
+	transition
+
+	store           EngineStore
+	queue           EngineQueue
+	logger          *slog.Logger
+	maxNestingDepth int
+	metrics         *telemetry.Metrics
+	stepsCache      *DefinitionCache
+	// callback is the step callback built on this engine, which progression copies.
+	callback *StepCallback
+	unbound  *PipelineEngine
+}
+
+// EngineStore is what starting a pipeline run and its steps needs. Every method
+// is required: a store that lacked one would skip a limit or split a write. The
+// engine starts the first steps of a run the way the callback starts later ones.
+type EngineStore interface {
+	CallbackStore
+	// CreatePipelineRunBootstrap stores a running pipeline run with its step runs
+	// and takes one of the maxRunning places, all in one transaction.
+	CreatePipelineRunBootstrap(ctx context.Context, run *domain.PipelineRun, stepRuns []domain.PipelineStepRun, startedAt time.Time, maxRunning int) error
+	// MarkApprovalStepWaiting makes a step wait and creates the approval it waits
+	// for as one write, so a person can always decide a run that waits.
+	MarkApprovalStepWaiting(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.PipelineStepApproval) error
+	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
+	GetLatestPipelineCanary(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error)
+	GetPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (*domain.PipelineVersion, error)
+	// GetPipeline reads a pipeline for a trigger that names no project.
+	GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error)
+	CountRunningPipelineRunsScoped(ctx context.Context, scope store.ProjectScope, pipelineID string) (int, error)
+	CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error
+	GetOrCreatePipelineSnapshot(ctx context.Context, wf *domain.Pipeline, steps []domain.PipelineStep) (*domain.PipelineSnapshot, error)
+	CopyRunState(ctx context.Context, fromRunID, toRunID string) error
+	GetJobCostEstimateScoped(ctx context.Context, scope store.ProjectScope, jobID string) (*domain.JobCostEstimate, error)
+	ListEnabledNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error)
+	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
+	StartStepRuns(ctx context.Context, stepRunIDs, jobRunIDs []string, startedAt time.Time) error
+}
+
+type EngineQueue interface {
+	Enqueue(ctx context.Context, run *domain.JobRun) error
+	// RequeuePausedJobRuns queues the paused job runs of a pipeline run again and
+	// publishes them as ready, which only the queue can do.
+	RequeuePausedJobRuns(ctx context.Context, pipelineRunID string) (int64, error)
+}
+
+// ErrProjectNotRunnable refuses a pipeline run in a project that does not exist,
+// was deleted or is suspended.
+var ErrProjectNotRunnable = errors.New("project is not active for pipeline execution")
+
+// NewPipelineEngine creates a new pipeline engine for triggering and managing pipeline runs.
+func NewPipelineEngine(engineStore EngineStore, queue EngineQueue, logger *slog.Logger) *PipelineEngine {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	e := &PipelineEngine{
+		store:           engineStore,
+		queue:           queue,
+		logger:          logger,
+		maxNestingDepth: DefaultMaxNestingDepth,
+	}
+	// Until a step callback is built on the engine, it has one of its own.
+	NewStepCallback(engineStore, e, logger)
+	return e
+}
+
+func (e *PipelineEngine) WithMetrics(m *telemetry.Metrics) *PipelineEngine {
+	e.metrics = m
+	return e
+}
+
+// WithDefinitionCache makes the engine read pipeline versions through cache.
+func (e *PipelineEngine) WithDefinitionCache(cache *DefinitionCache) *PipelineEngine {
+	e.stepsCache = cache
+	return e
+}
+
+// WithMaxNestingDepth overrides the default sub-pipeline nesting depth limit.
+func (e *PipelineEngine) WithMaxNestingDepth(n int) *PipelineEngine {
+	if n > 0 {
+		e.maxNestingDepth = n
+	}
+	return e
+}
+
+func (e *PipelineEngine) TriggerPipeline(
+	ctx context.Context,
+	pipelineID, projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	stepOverrides []domain.StepOverride,
+	extraTags map[string]string,
+) (*domain.PipelineRun, error) {
+	return e.triggerPipelineInternal(ctx, pipelineID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags)
+}
+
+// TriggerSubPipeline triggers a pipeline as a child of another pipeline run.
+func (e *PipelineEngine) TriggerSubPipeline(
+	ctx context.Context,
+	pipelineID, projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	parentPipelineRunID string,
+	parentStepRunID string,
+) (*domain.PipelineRun, error) {
+	return e.triggerPipelineInternal(ctx, pipelineID, projectID, payload, triggeredBy, parentPipelineRunID, parentStepRunID, nil, nil)
+}
+
+func (e *PipelineEngine) recordTrigger(ctx context.Context, status string) {
+	if e.metrics == nil {
+		return
+	}
+	e.metrics.PipelineTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", status)))
+}
+
+func (e *PipelineEngine) recordEventTriggerCreated(ctx context.Context, trigger *domain.EventTrigger) {
+	if e.metrics == nil {
+		return
+	}
+	e.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("source_type", trigger.SourceType),
+		attribute.String("trigger_type", trigger.TriggerType),
+	))
+}
+
+// listStepsByPipelineVersion reads the steps of a version of a pipeline of the project. The cache is
+// keyed by the pipeline, which belongs to one project, so a project that is not the pipeline's loads
+// nothing into it.
+func (e *PipelineEngine) listStepsByPipelineVersion(ctx context.Context, projectID, pipelineID string, version int) ([]domain.PipelineStep, error) {
+	key := pipelineStepsVersionKey{PipelineID: pipelineID, Version: version}
+	loader := func(loadCtx context.Context, loadKey pipelineStepsVersionKey) ([]domain.PipelineStep, error) {
+		scope, err := projectScopeOf(projectID)
+		if err != nil {
+			return nil, err
+		}
+		steps, err := e.store.ListStepsByPipelineVersionScoped(loadCtx, scope, loadKey.PipelineID, loadKey.Version)
+		if err != nil {
+			return nil, err
+		}
+		return domain.ClonePipelineSteps(steps), nil
+	}
+	if e.stepsCache == nil {
+		return loader(ctx, key)
+	}
+	return e.stepsCache.load(ctx, key, loader)
+}
+
+func (e *PipelineEngine) triggerPipelineInternal(
+	ctx context.Context,
+	pipelineID, projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	parentPipelineRunID string,
+	parentStepRunID string,
+	stepOverrides []domain.StepOverride,
+	extraTags map[string]string,
+) (*domain.PipelineRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "pipeline.TriggerPipeline")
+	defer span.End()
+	telemetry.AddSentryBreadcrumb(ctx, "pipeline.state", "pipeline trigger requested", map[string]any{
+		keyPipelineID:            pipelineID,
+		keyProjectID:             projectID,
+		"triggered_by":           triggeredBy,
+		"parent_pipeline_run_id": parentPipelineRunID,
+		"parent_step_run_id":     parentStepRunID,
+	})
+	triggerStatus := "success"
+	defer func() {
+		e.recordTrigger(ctx, triggerStatus)
+	}()
+
+	wf, projectID, skipIfRunning, err := e.loadRunnablePipeline(ctx, pipelineID, projectID)
+	if err != nil {
+		triggerStatus = outcomeError
+		return nil, err
+	}
+
+	prepared, err := e.preparePipelineTrigger(ctx, wf, pipelineID, stepOverrides)
+	if err != nil {
+		triggerStatus = outcomeError
+		return nil, err
+	}
+
+	wfRun, stepRuns, err := e.createRunnablePipelineRun(
+		ctx,
+		wf,
+		prepared,
+		pipelineID,
+		projectID,
+		payload,
+		triggeredBy,
+		parentPipelineRunID,
+		parentStepRunID,
+		extraTags,
+		pipelineRunLimit(wf, triggeredBy, skipIfRunning),
+	)
+	if err != nil {
+		triggerStatus = outcomeError
+		return nil, err
+	}
+
+	if err := e.startFirstSteps(ctx, wfRun, prepared.steps, stepRuns); err != nil {
+		triggerStatus = outcomeError
+		return nil, err
+	}
+
+	return wfRun, nil
+}
+
+type preparedPipelineTrigger struct {
+	steps    []domain.PipelineStep
+	snapshot *domain.PipelineSnapshot
+}
+
+func (e *PipelineEngine) preparePipelineTrigger(
+	ctx context.Context,
+	wf *domain.Pipeline,
+	pipelineID string,
+	stepOverrides []domain.StepOverride,
+) (preparedPipelineTrigger, error) {
+	steps, err := e.listStepsByPipelineVersion(ctx, wf.ProjectID, pipelineID, wf.Version)
+	if err != nil {
+		return preparedPipelineTrigger{}, fmt.Errorf("list pipeline steps by version: %w", err)
+	}
+	if len(stepOverrides) > 0 {
+		steps, err = ApplyStepOverrides(steps, stepOverrides)
+		if err != nil {
+			return preparedPipelineTrigger{}, fmt.Errorf("apply step overrides: %w", err)
+		}
+	}
+	if err := ValidateDAG(steps); err != nil {
+		return preparedPipelineTrigger{}, fmt.Errorf("validate pipeline dag: %w", err)
+	}
+	if err := e.enforcePipelineConcurrency(ctx, wf.ProjectID, pipelineID, wf.MaxConcurrentRuns); err != nil {
+		return preparedPipelineTrigger{}, err
+	}
+
+	snapshot, err := e.store.GetOrCreatePipelineSnapshot(ctx, wf, steps)
+	if err != nil {
+		return preparedPipelineTrigger{}, fmt.Errorf("create pipeline snapshot: %w", err)
+	}
+	return preparedPipelineTrigger{steps: steps, snapshot: snapshot}, nil
+}
+
+// pipelineRunLimit is how many running runs of the pipeline refuse a new one, or
+// 0 for no limit. skip_if_running is a limit of one on scheduled runs.
+func pipelineRunLimit(wf *domain.Pipeline, triggeredBy string, skipIfRunning bool) int {
+	if skipIfRunning && triggeredBy == domain.TriggerCron {
+		return 1
+	}
+	return wf.MaxConcurrentRuns
+}
+
+// enforcePipelineConcurrency refuses a pipeline that is already at its limit
+// before any work is done for it. Nothing is held here: the transaction that
+// creates the run counts again under a lock.
+func (e *PipelineEngine) enforcePipelineConcurrency(ctx context.Context, projectID, pipelineID string, maxConcurrentRuns int) error {
+	if maxConcurrentRuns <= 0 {
+		return nil
+	}
+	scope, err := projectScopeOf(projectID)
+	if err != nil {
+		return err
+	}
+	running, err := e.store.CountRunningPipelineRunsScoped(ctx, scope, pipelineID)
+	if err != nil {
+		return fmt.Errorf("count running pipeline runs: %w", err)
+	}
+	if running >= maxConcurrentRuns {
+		return domain.PipelineRunLimitReached(pipelineID, maxConcurrentRuns)
+	}
+	return nil
+}
+
+func (e *PipelineEngine) createRunnablePipelineRun(
+	ctx context.Context,
+	wf *domain.Pipeline,
+	prepared preparedPipelineTrigger,
+	pipelineID string,
+	projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	parentPipelineRunID string,
+	parentStepRunID string,
+	extraTags map[string]string,
+	maxRunning int,
+) (*domain.PipelineRun, []domain.PipelineStepRun, error) {
+	if triggeredBy == "" {
+		triggeredBy = domain.TriggerManual
+	}
+	wfRun := newPipelineRun(
+		ctx,
+		wf,
+		pipelineID,
+		projectID,
+		payload,
+		triggeredBy,
+		parentPipelineRunID,
+		parentStepRunID,
+		prepared.snapshot,
+		extraTags,
+	)
+	now := time.Now()
+	stepRuns := initialPipelineStepRuns(wfRun.ID, prepared.steps)
+	if err := e.bootstrapPipelineRun(ctx, wfRun, stepRuns, now, maxRunning); err != nil {
+		return nil, nil, err
+	}
+
+	wfRun.Status = domain.WfStatusRunning
+	wfRun.StartedAt = &now
+	e.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, 1) })
+	telemetry.AddSentryBreadcrumb(ctx, "pipeline.state", "pipeline run started", map[string]any{
+		keyPipelineID:    wfRun.PipelineID,
+		keyPipelineRunID: wfRun.ID,
+		keyProjectID:     wfRun.ProjectID,
+		"version":        wfRun.PipelineVersion,
+		"step_count":     len(stepRuns),
+		"root_count":     lo.CountBy(prepared.steps, func(step domain.PipelineStep) bool { return len(step.DependsOn) == 0 }),
+	})
+	return wfRun, stepRuns, nil
+}
+
+func (e *PipelineEngine) loadRunnablePipeline(ctx context.Context, pipelineID, projectID string) (loaded *domain.Pipeline, runProjectID string, overlapSkips bool, loadErr error) {
+	var wf *domain.Pipeline
+	var err error
+	if projectID == "" {
+		wf, err = e.store.GetPipeline(ctx, pipelineID)
+	} else {
+		scope, scopeErr := projectScopeOf(projectID)
+		if scopeErr != nil {
+			return nil, "", false, scopeErr
+		}
+		wf, err = e.store.GetPipelineScoped(ctx, scope, pipelineID)
+	}
+	if err != nil {
+		return nil, "", false, fmt.Errorf("get pipeline: %w", err)
+	}
+	if wf == nil {
+		return nil, "", false, fmt.Errorf("pipeline not found: %s", pipelineID)
+	}
+	if !wf.Enabled {
+		return nil, "", false, fmt.Errorf("%w: %s", domain.ErrPipelineDisabled, pipelineID)
+	}
+
+	if projectID == "" {
+		projectID = wf.ProjectID
+	}
+	if wf.ProjectID != "" && projectID != wf.ProjectID {
+		return nil, "", false, fmt.Errorf("pipeline %s does not belong to project %s", pipelineID, projectID)
+	}
+	if err := e.requireRunnableProject(ctx, projectID); err != nil {
+		return nil, "", false, err
+	}
+	// A schedule's overlap is judged on the live definition, the one the
+	// scheduler reads, not on a canary version routed to below.
+	skipIfRunning := wf.SkipIfRunning
+	if err := e.applyCanaryRouting(ctx, wf); err != nil {
+		return nil, "", false, err
+	}
+	return wf, projectID, skipIfRunning, nil
+}
+
+// requireRunnableProject refuses with ErrProjectNotRunnable a project no new
+// pipeline run may start in.
+func (e *PipelineEngine) requireRunnableProject(ctx context.Context, projectID string) error {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return fmt.Errorf("check pipeline project execution state: %w", err)
+	}
+	runnable, err := e.store.IsProjectRunnable(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("check pipeline project execution state: %w", err)
+	}
+	if !runnable {
+		return fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
+	}
+	return nil
+}
+
+func newPipelineRun(
+	ctx context.Context,
+	wf *domain.Pipeline,
+	pipelineID string,
+	projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	parentPipelineRunID string,
+	parentStepRunID string,
+	snapshot *domain.PipelineSnapshot,
+	extraTags map[string]string,
+) *domain.PipelineRun {
+	wfRun := &domain.PipelineRun{
+		ID:                  uuid.Must(uuid.NewV7()).String(),
+		PipelineID:          pipelineID,
+		ProjectID:           projectID,
+		Tags:                pipelineRunTags(wf.Tags, extraTags),
+		Status:              domain.WfStatusPending,
+		TriggeredBy:         triggeredBy,
+		PipelineVersion:     wf.Version,
+		PipelineVersionID:   wf.VersionID,
+		PipelineSnapshotID:  pipelineSnapshotID(snapshot),
+		MaxParallelSteps:    wf.MaxParallelSteps,
+		Payload:             payload,
+		ParentPipelineRunID: parentPipelineRunID,
+		ParentStepRunID:     parentStepRunID,
+		TraceContext:        pipelineTraceContext(ctx),
+	}
+	if wf.TimeoutSecs > 0 {
+		expiresAt := time.Now().Add(time.Duration(wf.TimeoutSecs) * time.Second)
+		wfRun.ExpiresAt = &expiresAt
+	}
+	return wfRun
+}
+
+func pipelineRunTags(pipelineTags, extraTags map[string]string) map[string]string {
+	if len(pipelineTags) == 0 && len(extraTags) == 0 {
+		return nil
+	}
+	runTags := make(map[string]string, len(pipelineTags)+len(extraTags))
+	maps.Copy(runTags, pipelineTags)
+	maps.Copy(runTags, extraTags)
+	return runTags
+}
+
+func pipelineTraceContext(ctx context.Context) map[string]string {
+	spanCtx := otelTrace.SpanContextFromContext(ctx)
+	if !spanCtx.IsValid() {
+		return nil
+	}
+
+	traceCtx := map[string]string{
+		"traceparent": pipelineTraceparent(spanCtx),
+	}
+	if spanCtx.TraceState().Len() > 0 {
+		traceState := spanCtx.TraceState().String()
+		if len(traceState) <= maxTraceStateLen {
+			traceCtx["tracestate"] = traceState
+		}
+	}
+	return traceCtx
+}
+
+func pipelineTraceparent(spanCtx otelTrace.SpanContext) string {
+	const hexChars = "0123456789abcdef"
+
+	traceID := spanCtx.TraceID()
+	spanID := spanCtx.SpanID()
+	flags := byte(spanCtx.TraceFlags())
+
+	var out [55]byte
+	out[0] = '0'
+	out[1] = '0'
+	out[2] = '-'
+	hex.Encode(out[3:35], traceID[:])
+	out[35] = '-'
+	hex.Encode(out[36:52], spanID[:])
+	out[52] = '-'
+	out[53] = hexChars[flags>>4]
+	out[54] = hexChars[flags&0x0f]
+	return string(out[:])
+}
+
+func pipelineSnapshotID(snapshot *domain.PipelineSnapshot) string {
+	if snapshot == nil {
+		return ""
+	}
+	return snapshot.ID
+}
+
+func initialPipelineStepRuns(pipelineRunID string, steps []domain.PipelineStep) []domain.PipelineStepRun {
+	stepRuns := make([]domain.PipelineStepRun, 0, len(steps))
+	for i := range steps {
+		step := &steps[i]
+		sr := domain.PipelineStepRun{
+			ID:             uuid.Must(uuid.NewV7()).String(),
+			PipelineRunID:  pipelineRunID,
+			PipelineStepID: step.ID,
+			StepRef:        step.StepRef,
+			DepsCompleted:  0,
+			DepsRequired:   len(step.DependsOn),
+		}
+		if len(step.DependsOn) == 0 {
+			sr.Status = domain.StepPending
+			sr.DepsRequired = 0
+		} else {
+			sr.Status = domain.StepWaiting
+		}
+		stepRuns = append(stepRuns, sr)
+	}
+	return stepRuns
+}
+
+func (e *PipelineEngine) bootstrapPipelineRun(
+	ctx context.Context,
+	wfRun *domain.PipelineRun,
+	stepRuns []domain.PipelineStepRun,
+	now time.Time,
+	maxRunning int,
+) error {
+	return startPipelineRun(ctx, e.store, wfRun, stepRuns, now, maxRunning)
+}
+
+// startPipelineRun stores a running pipeline run with its step runs, taking one
+// of the maxRunning places.
+func startPipelineRun(
+	ctx context.Context,
+	runStore EngineStore,
+	wfRun *domain.PipelineRun,
+	stepRuns []domain.PipelineStepRun,
+	now time.Time,
+	maxRunning int,
+) error {
+	if err := runStore.CreatePipelineRunBootstrap(ctx, wfRun, stepRuns, now, maxRunning); err != nil {
+		return fmt.Errorf("create pipeline bootstrap: %w", err)
+	}
+	return nil
+}
+
+// startFirstSteps starts the ready steps of a run that was just stored, in one
+// transition, under the limits and conditions every later step is held to.
+func (e *PipelineEngine) startFirstSteps(
+	ctx context.Context,
+	wfRun *domain.PipelineRun,
+	steps []domain.PipelineStep,
+	stepRuns []domain.PipelineStepRun,
+) error {
+	return e.inTransition(ctx, func(ctx context.Context, e *PipelineEngine) error {
+		locked, err := e.store.LockPipelineRuns(ctx, []string{wfRun.ID})
+		if err != nil {
+			return fmt.Errorf("lock pipeline run: %w", err)
+		}
+		if len(locked) == 0 || locked[0].Status != domain.WfStatusRunning {
+			return nil
+		}
+
+		ready := readySteps{
+			candidates:    slices.Clone(stepRuns),
+			statuses:      make(map[string]domain.StepRunStatus, len(stepRuns)),
+			outputs:       make(map[string]json.RawMessage),
+			holdAsWaiting: true,
+		}
+		sortStepRuns(ready.candidates)
+		for i := range stepRuns {
+			sr := &stepRuns[i]
+			ready.statuses[sr.StepRef] = sr.Status
+			if sr.Status == domain.StepCompleted {
+				ready.outputs[sr.StepRef] = sr.Output
+			}
+		}
+		d := newDefinition(steps)
+		wc := &wfCtx{run: wfRun, steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents}
+		// A retry of a run whose steps all completed has no step to start, so no
+		// step end would ever close it.
+		if !slices.ContainsFunc(stepRuns, func(sr domain.PipelineStepRun) bool { return !sr.Status.IsTerminal() }) {
+			if err := e.progression().checkPipelineCompletion(ctx, wfRun.ID, wc); err != nil {
+				return err
+			}
+			wfRun.Status, wfRun.FinishedAt = wc.run.Status, wc.run.FinishedAt
+			return nil
+		}
+		return e.progression().startAndFinish(ctx, wc, ready)
+	})
+}
+
+func (e *PipelineEngine) applyCanaryRouting(ctx context.Context, wf *domain.Pipeline) error {
+	scope, err := store.NewProjectScope(wf.ProjectID)
+	if err != nil {
+		return fmt.Errorf("load pipeline canary: %w", err)
+	}
+	canary, err := e.store.GetLatestPipelineCanary(ctx, scope, wf.ID)
+	if err != nil {
+		if errors.Is(err, domain.ErrCanaryNotFound) {
+			return nil
+		}
+		return fmt.Errorf("load pipeline canary: %w", err)
+	}
+	if canary == nil || !canary.Routes(wf.Version) {
+		return nil
+	}
+	// A canary that routes without being active is a rolled back one.
+	resolved := canary.SourceVersion
+	if CanaryStatus(canary.Status) == CanaryActive {
+		resolved = NewCanaryRouter().ResolveVersion(canary)
+	}
+	if resolved == 0 || resolved == wf.Version {
+		return nil
+	}
+	version, err := e.store.GetPipelineVersionScoped(ctx, scope, wf.ID, resolved)
+	if err != nil {
+		return fmt.Errorf("load canary pipeline version %d: %w", resolved, err)
+	}
+	applyPipelineVersion(wf, version)
+	return nil
+}
+
+func applyPipelineVersion(wf *domain.Pipeline, version *domain.PipelineVersion) {
+	wf.Version = version.Version
+	wf.VersionID = version.VersionID
+	wf.Name = version.Name
+	wf.Slug = version.Slug
+	wf.Description = version.Description
+	wf.Enabled = version.Enabled
+	wf.TimeoutSecs = version.TimeoutSecs
+	wf.MaxConcurrentRuns = version.MaxConcurrentRuns
+	wf.MaxParallelSteps = version.MaxParallelSteps
+	wf.Cron = version.Cron
+	wf.CronTimezone = version.CronTimezone
+	wf.SkipIfRunning = version.SkipIfRunning
+}

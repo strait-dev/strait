@@ -5,7 +5,7 @@ import "slices"
 // Realtime feeds of a project. Each is one pub/sub channel.
 const (
 	RealtimeRuns          = "job_runs"
-	RealtimeWorkflowRuns  = "workflow_runs"
+	RealtimePipelineRuns  = "pipeline_runs"
 	RealtimeEventTriggers = "event_triggers"
 )
 
@@ -35,10 +35,10 @@ func SubscribedTo(types []string, eventType string) bool {
 }
 
 // SubscribableWebhookEventTypes returns every event type a webhook subscription
-// may name: one per run state, and the workflow and SLO events.
+// may name: one per run state, and the pipeline and SLO events.
 func SubscribableWebhookEventTypes() []string {
 	states := RunStates()
-	others := []string{WebhookEventWorkflowCompleted, WebhookEventWorkflowFailed, WebhookEventSLOBudgetWarning}
+	others := []string{WebhookEventPipelineCompleted, WebhookEventPipelineFailed, WebhookEventSLOBudgetWarning}
 	types := make([]string, 0, len(states)+len(others))
 	for _, state := range states {
 		types = append(types, RunEventType(state))

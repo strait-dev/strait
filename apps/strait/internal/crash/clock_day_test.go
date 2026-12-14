@@ -41,7 +41,7 @@ func finishedPipeline(ctx context.Context, t *testing.T, s *Stack, pipelineID, k
 	require.NoError(t, err)
 	require.Equal(t, domain.WfStatusCompleted, done.Status, "pipeline run %s", key)
 	_, err = s.DB.Exec(ctx, `
-		UPDATE workflow_runs SET created_at = created_at - make_interval(secs => $2),
+		UPDATE pipeline_runs SET created_at = created_at - make_interval(secs => $2),
 		       started_at = started_at - make_interval(secs => $2),
 		       finished_at = finished_at - make_interval(secs => $2)
 		WHERE id = $1`, id, ago.Seconds())
@@ -75,7 +75,7 @@ func TestEngineClockDayAhead(t *testing.T) {
 		require.NoError(t, waitUntil(ctx, midnight.Add(time.Second)))
 	}
 	env := maps.Clone(clockLeaseEnv)
-	env["WORKFLOW_RETENTION"] = "48h"
+	env["PIPELINE_RETENTION"] = "48h"
 	s, clocks := clockStackWith(ctx, t, env)
 
 	keptJob, err := s.CreateJob(ctx, JobSpec{Name: "day-ahead-retention"})
@@ -150,13 +150,13 @@ func TestEngineClockDayAhead(t *testing.T) {
 	var cronSince time.Time
 	require.NoError(t, s.DB.QueryRow(ctx, `SELECT now()`).Scan(&cronSince))
 
-	t.Run("DUR-091 DUR-103 run, workflow run and project retention keep what only the process clock calls old", func(t *testing.T) {
+	t.Run("DUR-091 DUR-103 run, pipeline run and project retention keep what only the process clock calls old", func(t *testing.T) {
 		require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM runs WHERE id = $1`, old), "run retention never ran")
-		require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM workflow_runs WHERE id = $1`, oldPipeline), "workflow retention never ran")
+		require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM pipeline_runs WHERE id = $1`, oldPipeline), "pipeline retention never ran")
 		require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM projects WHERE id = $1`, oldProject), "project purge never ran")
 		for what, row := range map[string][2]string{
 			"run finished 12 h ago, kept 1 day":                    {`SELECT count(*) FROM runs WHERE id = $1`, young},
-			"workflow run finished 36 h ago, kept 48 h":            {`SELECT count(*) FROM workflow_runs WHERE id = $1`, youngPipeline},
+			"pipeline run finished 36 h ago, kept 48 h":            {`SELECT count(*) FROM pipeline_runs WHERE id = $1`, youngPipeline},
 			"project deleted 12 h short of the end of its revival": {`SELECT count(*) FROM projects WHERE id = $1`, youngProject},
 		} {
 			// The pass takes the older row first, so give it time to go on.

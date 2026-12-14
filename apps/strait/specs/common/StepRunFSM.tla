@@ -1,22 +1,22 @@
 ------------------------------ MODULE StepRunFSM ------------------------------
 (***************************************************************************)
-(* The step run state machine of internal/domain/workflow_fsm.go           *)
-(* (validStepTransitions, the status of a workflow_step_runs row), once,   *)
+(* The step run state machine of internal/domain/pipeline_fsm.go           *)
+(* (validStepTransitions, the status of a pipeline_step_runs row), once,   *)
 (* for every spec that moves a step run.                                   *)
 (*                                                                         *)
-(* TestSpecsWorkflowFSMsMatchDomain derives the move table from the Go     *)
+(* TestSpecsPipelineFSMsMatchDomain derives the move table from the Go     *)
 (* code and fails when SRMoves below differs from it. Keep one pair per    *)
 (* line: that test reads this file.                                        *)
 (*                                                                         *)
 (* The code does not enforce this table: store.UpdateStepRunStatus checks  *)
 (* only that a final step is not left, and nothing calls                   *)
 (* domain.ValidateStepTransition. A model that moves a step run says which *)
-(* moves of the code are outside the table (see specs/workflowrun).        *)
+(* moves of the code are outside the table (see specs/pipelinerun).        *)
 (***************************************************************************)
 
 SRStates == {"pending", "waiting", "running", "completed", "failed", "skipped", "canceled"}
 
-\* internal/domain/workflow_fsm.go, validStepTransitions: a state with no
+\* internal/domain/pipeline_fsm.go, validStepTransitions: a state with no
 \* entry is final.
 SRMoves == {
     <<"pending", "waiting">>,
@@ -34,7 +34,7 @@ SRMoves == {
     <<"running", "canceled">>
 }
 
-\* internal/domain/workflow_fsm.go, validStepReopens: the retry and replay routes take a step
+\* internal/domain/pipeline_fsm.go, validStepReopens: the retry and replay routes take a step
 \* that ended back to pending. These are not moves of the table above, so an ended step stays
 \* final for every write of the engine.
 SRReopens == {

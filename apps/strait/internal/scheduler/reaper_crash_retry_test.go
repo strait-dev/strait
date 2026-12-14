@@ -14,7 +14,7 @@ import (
 // reapOne runs a stale pass over one run of job and returns where it moved.
 //
 //nolint:gocritic // the helper takes its own copy of the run
-func reapOne(t *testing.T, run domain.JobRun, job *domain.Job, callback WorkflowCallback) (to domain.RunStateName, fields map[string]any) {
+func reapOne(t *testing.T, run domain.JobRun, job *domain.Job, callback PipelineCallback) (to domain.RunStateName, fields map[string]any) {
 	t.Helper()
 	store := &mockReaperStore{
 		listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) { return []domain.JobRun{run}, nil },
@@ -33,11 +33,11 @@ func reapOne(t *testing.T, run domain.JobRun, job *domain.Job, callback Workflow
 	return to, fields
 }
 
-func TestReaper_RetryStaleRunUsesBackoffAndKeepsWorkflowCallbackSilent(t *testing.T) {
+func TestReaper_RetryStaleRunUsesBackoffAndKeepsPipelineCallbackSilent(t *testing.T) {
 	t.Parallel()
 
 	callbackCalled := false
-	callback := &mockWorkflowCallback{
+	callback := &mockPipelineCallback{
 		onJobRunTerminalFn: func(context.Context, *domain.JobRun) error {
 			callbackCalled = true
 			return nil
@@ -80,7 +80,7 @@ func TestReaper_LostHeartbeat(t *testing.T) {
 
 	reap := func(t *testing.T, attempt int) (to domain.RunStateName, fields map[string]any, ended []domain.JobRun) {
 		t.Helper()
-		callback := &mockWorkflowCallback{
+		callback := &mockPipelineCallback{
 			onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 				ended = append(ended, *run)
 				return nil

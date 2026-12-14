@@ -10,10 +10,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/pipelines"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
-	"strait/internal/workflow"
 )
 
 func cleanSchedulerBenchDB(b *testing.B, ctx context.Context) *testutil.TestDB {
@@ -51,9 +51,9 @@ func newSleepDrain(b *testing.B, db *testutil.TestDB) func(context.Context, func
 	logger := slog.New(slog.DiscardHandler)
 	queries := store.New(db.Pool)
 	q := queue.NewPgQueQueue(db.Pool, queue.NewPostgresRunWriter(db.Pool), queue.PgQueConfig{ConsumerName: "sleep-bench"})
-	engine := workflow.NewWorkflowEngine(queries, q, logger)
-	callback := workflow.NewStepCallback(queries, engine, logger)
-	driver := workflow.NewTimerDriver(queries, callback, db.Pool.Config().ConnString(), logger)
+	engine := pipelines.NewPipelineEngine(queries, q, logger)
+	callback := pipelines.NewStepCallback(queries, engine, logger)
+	driver := pipelines.NewTimerDriver(queries, callback, db.Pool.Config().ConnString(), logger)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})

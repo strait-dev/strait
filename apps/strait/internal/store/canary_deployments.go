@@ -13,11 +13,11 @@ import (
 	"strait/internal/domain"
 )
 
-// ErrCanaryNotFound is returned when no active canary deployment exists for a workflow.
+// ErrCanaryNotFound is returned when no active canary deployment exists for a pipeline.
 var ErrCanaryNotFound = domain.ErrCanaryNotFound
 
-// ErrCanaryAlreadyActive is returned when attempting to create a canary for a workflow that already has one.
-var ErrCanaryAlreadyActive = errors.New("an active canary deployment already exists for this workflow")
+// ErrCanaryAlreadyActive is returned when attempting to create a canary for a pipeline that already has one.
+var ErrCanaryAlreadyActive = errors.New("an active canary deployment already exists for this pipeline")
 
 func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.CanaryDeployment) error {
 	q = q.forRecord(ctx, canary.ProjectID)
@@ -30,16 +30,16 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 
 	query := `
 		INSERT INTO canary_deployments (
-			id, workflow_id, project_id, source_version, target_version,
+			id, pipeline_id, project_id, source_version, target_version,
 			traffic_pct, status, auto_promote_config, environment_id
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-			COALESCE((SELECT w.environment_id FROM workflows w WHERE w.id = $2), NULLIF($9::text, '')::uuid))
+			COALESCE((SELECT w.environment_id FROM pipelines w WHERE w.id = $2), NULLIF($9::text, '')::uuid))
 		RETURNING created_at, updated_at`
 
 	err := q.db.QueryRow(ctx, query,
 		canary.ID,
-		canary.WorkflowID,
+		canary.PipelineID,
 		canary.ProjectID,
 		canary.SourceVersion,
 		canary.TargetVersion,
@@ -49,7 +49,7 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 		callerEnvironment(ctx),
 	).Scan(&canary.CreatedAt, &canary.UpdatedAt)
 	if err != nil {
-		if violatesUnique(err, workflowCanaryActiveIndex) {
+		if violatesUnique(err, pipelineCanaryActiveIndex) {
 			return refusedAs(ErrCanaryAlreadyActive, err)
 		}
 		return fmt.Errorf("create canary deployment: %w", err)
@@ -58,9 +58,9 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 	return nil
 }
 
-// GetActiveCanaryDeployment returns the active canary of a workflow of the
+// GetActiveCanaryDeployment returns the active canary of a pipeline of the
 // scope's project.
-func (q *Queries) GetActiveCanaryDeployment(ctx context.Context, scope ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+func (q *Queries) GetActiveCanaryDeployment(ctx context.Context, scope ProjectScope, pipelineID string) (*domain.CanaryDeployment, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetActiveCanaryDeployment")
 	defer span.End()
 
@@ -70,17 +70,17 @@ func (q *Queries) GetActiveCanaryDeployment(ctx context.Context, scope ProjectSc
 	}
 
 	query := `
-		SELECT id, workflow_id, project_id, source_version, target_version,
+		SELECT id, pipeline_id, project_id, source_version, target_version,
 		       traffic_pct, status, auto_promote_config, created_at, updated_at, completed_at
 		FROM canary_deployments
-		WHERE workflow_id = $1 AND project_id = $2 AND status = 'active'
+		WHERE pipeline_id = $1 AND project_id = $2 AND status = 'active'
 		  AND ` + liveProject("$2") + `
 		LIMIT 1`
 
 	var canary domain.CanaryDeployment
-	err = q.db.QueryRow(ctx, query, workflowID, projectID).Scan(
+	err = q.db.QueryRow(ctx, query, pipelineID, projectID).Scan(
 		&canary.ID,
-		&canary.WorkflowID,
+		&canary.PipelineID,
 		&canary.ProjectID,
 		&canary.SourceVersion,
 		&canary.TargetVersion,
@@ -102,8 +102,8 @@ func (q *Queries) GetActiveCanaryDeployment(ctx context.Context, scope ProjectSc
 }
 
 // UpdateCanaryDeploymentTraffic moves the traffic share of the active canary of
-// a workflow of the scope's project.
-func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, scope ProjectScope, workflowID string, trafficPct int) error {
+// a pipeline of the scope's project.
+func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, scope ProjectScope, pipelineID string, trafficPct int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateCanaryDeploymentTraffic")
 	defer span.End()
 
@@ -115,10 +115,10 @@ func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, scope Proje
 	query := `
 		UPDATE canary_deployments
 		SET traffic_pct = $1, updated_at = NOW()
-		WHERE workflow_id = $2 AND project_id = $3 AND status = 'active'
+		WHERE pipeline_id = $2 AND project_id = $3 AND status = 'active'
 		  AND ` + liveProject("$3")
 
-	tag, err := q.db.Exec(ctx, query, trafficPct, workflowID, projectID)
+	tag, err := q.db.Exec(ctx, query, trafficPct, pipelineID, projectID)
 	if err != nil {
 		return fmt.Errorf("update canary traffic: %w", err)
 	}
@@ -129,9 +129,9 @@ func (q *Queries) UpdateCanaryDeploymentTraffic(ctx context.Context, scope Proje
 	return nil
 }
 
-// CompleteCanaryDeployment ends the active canary of a workflow of the scope's
+// CompleteCanaryDeployment ends the active canary of a pipeline of the scope's
 // project. A rollback also takes the target's traffic to zero.
-func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectScope, workflowID, status string) error {
+func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectScope, pipelineID, status string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CompleteCanaryDeployment")
 	defer span.End()
 
@@ -145,10 +145,10 @@ func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectSco
 		UPDATE canary_deployments
 		SET status = $1, completed_at = $2, updated_at = NOW(),
 		    traffic_pct = CASE WHEN $1 = 'rolled_back' THEN 0 ELSE traffic_pct END
-		WHERE workflow_id = $3 AND project_id = $4 AND status = 'active'
+		WHERE pipeline_id = $3 AND project_id = $4 AND status = 'active'
 		  AND ` + liveProject("$4")
 
-	tag, err := q.db.Exec(ctx, query, status, now, workflowID, projectID)
+	tag, err := q.db.Exec(ctx, query, status, now, pipelineID, projectID)
 	if err != nil {
 		return fmt.Errorf("complete canary deployment: %w", err)
 	}
@@ -159,44 +159,44 @@ func (q *Queries) CompleteCanaryDeployment(ctx context.Context, scope ProjectSco
 	return nil
 }
 
-const workflowCanaryColumns = `c.id, c.workflow_id, c.project_id, c.source_version, c.target_version,
+const pipelineCanaryColumns = `c.id, c.pipeline_id, c.project_id, c.source_version, c.target_version,
 	c.traffic_pct, c.status, c.auto_promote_config, c.created_at, c.updated_at, c.completed_at`
 
-func scanWorkflowCanary(row pgx.Row) (*domain.CanaryDeployment, error) {
+func scanPipelineCanary(row pgx.Row) (*domain.CanaryDeployment, error) {
 	var canary domain.CanaryDeployment
-	if err := row.Scan(&canary.ID, &canary.WorkflowID, &canary.ProjectID, &canary.SourceVersion, &canary.TargetVersion,
+	if err := row.Scan(&canary.ID, &canary.PipelineID, &canary.ProjectID, &canary.SourceVersion, &canary.TargetVersion,
 		&canary.TrafficPct, &canary.Status, &canary.AutoPromote, &canary.CreatedAt, &canary.UpdatedAt, &canary.CompletedAt); err != nil {
 		return nil, err
 	}
 	return &canary, nil
 }
 
-// GetLatestWorkflowCanary returns the newest canary of a workflow of the scope's
+// GetLatestPipelineCanary returns the newest canary of a pipeline of the scope's
 // project, running or ended. A rolled back one still decides which version new
 // runs get, see domain.CanaryDeployment.Routes.
-func (q *Queries) GetLatestWorkflowCanary(ctx context.Context, scope ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLatestWorkflowCanary")
+func (q *Queries) GetLatestPipelineCanary(ctx context.Context, scope ProjectScope, pipelineID string) (*domain.CanaryDeployment, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetLatestPipelineCanary")
 	defer span.End()
 
 	projectID, _, err := bindScope(scope)
 	if err != nil {
-		return nil, fmt.Errorf("get latest workflow canary: %w", err)
+		return nil, fmt.Errorf("get latest pipeline canary: %w", err)
 	}
-	canary, err := scanWorkflowCanary(q.db.QueryRow(ctx, `SELECT `+workflowCanaryColumns+`
+	canary, err := scanPipelineCanary(q.db.QueryRow(ctx, `SELECT `+pipelineCanaryColumns+`
 		FROM canary_deployments c
-		WHERE c.workflow_id = $1 AND c.project_id = $2 AND `+liveProject("$2")+`
+		WHERE c.pipeline_id = $1 AND c.project_id = $2 AND `+liveProject("$2")+`
 		ORDER BY c.created_at DESC, c.id DESC
-		LIMIT 1`, workflowID, projectID))
+		LIMIT 1`, pipelineID, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrCanaryNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get latest workflow canary: %w", err)
+		return nil, fmt.Errorf("get latest pipeline canary: %w", err)
 	}
 	return canary, nil
 }
 
-// ListDueCanaryDeployments returns the active workflow canaries with auto
+// ListDueCanaryDeployments returns the active pipeline canaries with auto
 // promotion on whose last change is at least their interval old, and never
 // younger than floor.
 func (q *Queries) ListDueCanaryDeployments(ctx context.Context, system SystemScope, floor time.Duration) ([]domain.CanaryDeployment, error) {
@@ -206,9 +206,9 @@ func (q *Queries) ListDueCanaryDeployments(ctx context.Context, system SystemSco
 	if err := bindSystemScope(system); err != nil {
 		return nil, fmt.Errorf("list due canary deployments: %w", err)
 	}
-	rows, err := q.db.Query(ctx, `SELECT `+workflowCanaryColumns+`
+	rows, err := q.db.Query(ctx, `SELECT `+pipelineCanaryColumns+`
 		FROM canary_deployments c
-		WHERE c.status = 'active' AND c.workflow_id IS NOT NULL
+		WHERE c.status = 'active' AND c.pipeline_id IS NOT NULL
 		  AND c.auto_promote_config->>'enabled' = 'true'
 		  AND c.updated_at <= NOW() - make_interval(secs => GREATEST(
 		      COALESCE((c.auto_promote_config->>'interval')::float8, 0) / 1e9, $1::float8))
@@ -221,7 +221,7 @@ func (q *Queries) ListDueCanaryDeployments(ctx context.Context, system SystemSco
 
 	var canaries []domain.CanaryDeployment
 	for rows.Next() {
-		canary, err := scanWorkflowCanary(rows)
+		canary, err := scanPipelineCanary(rows)
 		if err != nil {
 			return nil, fmt.Errorf("list due canary deployments scan: %w", err)
 		}
@@ -252,12 +252,12 @@ func (q *Queries) GetCanaryTargetHealth(ctx context.Context, scope ProjectScope,
 		       COUNT(*) FILTER (WHERE status <> 'completed'),
 		       COALESCE(percentile_cont(0.99) WITHIN GROUP (
 		           ORDER BY EXTRACT(EPOCH FROM finished_at - COALESCE(started_at, created_at))), 0)::float8
-		FROM workflow_runs
-		WHERE workflow_id = $1 AND project_id = $2 AND workflow_version = $3
+		FROM pipeline_runs
+		WHERE pipeline_id = $1 AND project_id = $2 AND pipeline_version = $3
 		  AND created_at >= $4 AND finished_at >= $5
 		  AND status IN ('completed', 'failed', 'timed_out', 'compensated', 'compensation_failed')
 		  AND `+liveProject("$2"),
-		canary.WorkflowID, projectID, canary.TargetVersion, canary.CreatedAt, canary.UpdatedAt,
+		canary.PipelineID, projectID, canary.TargetVersion, canary.CreatedAt, canary.UpdatedAt,
 	).Scan(&runs, &failed, &p99Secs)
 	if err != nil {
 		return domain.CanaryTargetHealth{}, fmt.Errorf("get canary target health: %w", err)

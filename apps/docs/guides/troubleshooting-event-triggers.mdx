@@ -1,20 +1,20 @@
 ---
 title: "Event Trigger Not Resuming"
-description: "Diagnose workflows that wait for an event and do not continue."
+description: "Diagnose pipelines that wait for an event and do not continue."
 icon: "radio-tower"
 ---
 
-Use this page when a workflow step waits for an event but does not resume.
+Use this page when a pipeline step waits for an event but does not resume.
 
 ## Prerequisites
 
-- Workflow run ID
+- Pipeline run ID
 - Event key
 - Source system event payload
 
 ## 1. Confirm the Event Key
 
-The event key sent by the external system must exactly match the key the workflow step is waiting for.
+The event key sent by the external system must exactly match the key the pipeline step is waiting for.
 
 Template variables must resolve to the same value in both places.
 
@@ -40,7 +40,7 @@ curl -sS "$STRAIT_BASE_URL/v1/events/invoice:paid:cus_abc123" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-If the trigger timed out or was canceled, start a new workflow run.
+If the trigger timed out or was canceled, start a new pipeline run.
 
 ## 4. Check Event Source Dispatch
 
@@ -53,7 +53,7 @@ Use [Create Webhooks and Event Sources](/guides/webhooks-and-events) to test dis
 | Symptom | Likely cause |
 |---|---|
 | Event send returns `404` | No active trigger is waiting for that key. |
-| Event accepted but workflow waits | Event key or project does not match. |
+| Event accepted but pipeline waits | Event key or project does not match. |
 | Event source dispatch triggers nothing | Subscription filter did not match. |
 | Step timed out | The event arrived after `timeout_secs`. |
 
@@ -61,4 +61,4 @@ Use [Create Webhooks and Event Sources](/guides/webhooks-and-events) to test dis
 
 - [Event Triggers](/guides/event-triggers)
 - [Event Sources](/concepts/event-sources)
-- [Workflow Approvals](/guides/workflow-approvals)
+- [Pipeline Approvals](/guides/pipeline-approvals)

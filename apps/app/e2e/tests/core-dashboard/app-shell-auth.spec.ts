@@ -14,7 +14,7 @@ test.describe("Authenticated app shell", () => {
     for (const item of [
       "Dashboard",
       "Jobs",
-      "Workflows",
+      "Pipelines",
       "Runs",
       "Schedules",
       "Dead letter",
@@ -51,8 +51,8 @@ test.describe("Authenticated app shell", () => {
     await expect(page.getByRole("region", { name: "Jobs" })).toBeVisible();
     await expect(page.getByText("No jobs found")).toBeVisible();
 
-    await page.goto("/app/workflows", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("region", { name: "Workflows" })).toBeVisible();
+    await page.goto("/app/pipelines", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("region", { name: "Pipelines" })).toBeVisible();
     routeCrashes.assertNoCrashes();
   });
 });

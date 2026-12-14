@@ -18,9 +18,9 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
-	"strait/internal/workflow"
 )
 
 // appRoleAPI is the API as a deployment runs it: the application role, so row
@@ -50,14 +50,14 @@ func newAppRoleAPI(t *testing.T) appRoleAPI {
 
 	scoped := store.NewScopedPool(pool, pool, false)
 	queries, runs := store.NewWithContextRouting(scoped), newTriggerLimitPgQueQueue(t, db)
-	engine := workflow.NewWorkflowEngine(queries, runs, slog.Default())
+	engine := pipelines.NewPipelineEngine(queries, runs, slog.Default())
 	srv := NewServer(ServerDeps{
 		Config:           &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:            queries,
 		Queue:            runs,
 		TxPool:           scoped,
-		WorkflowEngine:   engine,
-		WorkflowCallback: workflow.NewStepCallback(queries, engine, slog.Default()),
+		PipelineEngine:   engine,
+		PipelineCallback: pipelines.NewStepCallback(queries, engine, slog.Default()),
 	})
 	closeOnCleanup(t, srv)
 

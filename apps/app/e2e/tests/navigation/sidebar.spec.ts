@@ -4,7 +4,7 @@ import { expect, test } from "../../fixtures";
 const SIDEBAR_LINKS = [
   { label: "Dashboard", path: "/app/dashboard" },
   { label: "Jobs", path: "/app/jobs" },
-  { label: "Workflows", path: "/app/workflows" },
+  { label: "Pipelines", path: "/app/pipelines" },
   { label: "Runs", path: "/app/runs" },
   { label: "Schedules", path: "/app/schedules" },
   { label: "Dead letter", path: "/app/dlq" },

@@ -33,7 +33,7 @@ func RejectionReason(err error) (reason string, ok bool) {
 		return "rate_limit", true
 	case errors.Is(err, usage.ErrOverLimit):
 		return "usage_limit", true
-	case errors.Is(err, domain.ErrWorkflowRunLimit):
+	case errors.Is(err, domain.ErrPipelineRunLimit):
 		return "run_limit", true
 	case errors.Is(err, ErrLimitReached):
 		return "limit_reached", true

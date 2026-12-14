@@ -621,7 +621,7 @@ const (
 )
 
 // assignmentTimeoutSecs is how long the server waits for this attempt, in the whole seconds the
-// protocol carries: the workflow step's timeout or else the job's, cut short by what is left of
+// protocol carries: the pipeline step's timeout or else the job's, cut short by what is left of
 // the run timeout. It is rounded up and is never zero.
 func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) int32 {
 	timeout := time.Duration(cmp.Or(run.TimeoutSecsOverride, job.TimeoutSecs)) * time.Second

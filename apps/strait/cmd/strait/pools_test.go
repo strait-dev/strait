@@ -9,9 +9,9 @@ import (
 
 	"strait/internal/api"
 	"strait/internal/config"
+	"strait/internal/pipelines"
 	"strait/internal/queue"
 	"strait/internal/store"
-	"strait/internal/workflow"
 )
 
 // lazyPool returns a pool that has not connected to anything.
@@ -37,7 +37,7 @@ func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
 	pools.scope(store.PlanPools(&config.Config{Mode: "all", DBMaxConns: 50}))
 	paths, err := newDataPaths(pools, queue.PgQueConfig{}, nil, func(*store.Queries) error { return nil })
 	require.NoError(t, err)
-	dispatchCallback, backgroundCallback := &workflow.StepCallback{}, &workflow.StepCallback{}
+	dispatchCallback, backgroundCallback := &pipelines.StepCallback{}, &pipelines.StepCallback{}
 	cfg := &config.Config{Mode: "all"}
 
 	got := buildExecutorConfig(workerRuntimeDeps{
@@ -56,7 +56,7 @@ func TestExecutorRunsOnTheDispatchPath(t *testing.T) {
 		assert.Same(t, paths.dispatch.queries, got.Store)
 		assert.Same(t, paths.dispatch.db, got.TxPool)
 		assert.Same(t, paths.dispatch.queue, got.Queue)
-		assert.Same(t, dispatchCallback, got.WorkflowCallback)
+		assert.Same(t, dispatchCallback, got.PipelineCallback)
 		assert.NotNil(t, got.RunCostRecorder)
 		assert.NotNil(t, got.RunAdmission)
 		assert.NotNil(t, got.DeadLetterCap)

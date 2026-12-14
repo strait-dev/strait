@@ -141,7 +141,7 @@ func (e *Executor) refuseRun(ctx context.Context, run *domain.JobRun, job *domai
 	run.FinishedAt = &transition.finished
 	run.FailureReason = domain.FailureReasonNonRetryable
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
-	e.notifyWorkflowCallback(ctx, run)
+	e.notifyPipelineCallback(ctx, run)
 	if e.onCompleteTrigger != nil {
 		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, reason)
 	}

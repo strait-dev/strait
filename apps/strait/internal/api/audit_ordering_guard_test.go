@@ -21,11 +21,11 @@ var orderingExempt = map[string]string{
 	// counts at the end; the store writes are inside the loop.
 	"handleDispatchEvent": "dispatches via loop then emits aggregate",
 
-	// workflows.go: create wraps CreateWorkflow + CreateWorkflowStep in a
+	// pipelines.go: create wraps CreatePipeline + CreatePipelineStep in a
 	// runInTx closure; emit is outside the closure (tested separately).
-	"handleCreateWorkflow": "runInTx closure; emit is outside tx",
-	"handleUpdateWorkflow": "runInTx closure; emit is outside tx",
-	"handleCloneWorkflow":  "runInTx closure; emit is outside tx",
+	"handleCreatePipeline": "runInTx closure; emit is outside tx",
+	"handleUpdatePipeline": "runInTx closure; emit is outside tx",
+	"handleClonePipeline":  "runInTx closure; emit is outside tx",
 
 	// handleSeedSystemRoles emits AFTER reading roles back; the SeedRoles
 	// store call is the mutation but the AST walk finds ListProjectRoles
@@ -39,8 +39,8 @@ var orderingExempt = map[string]string{
 	"handleBulkCancelAll":            "bulk cancel-by-filter is aggregate",
 	"handleBulkReplayRuns":           "iterates Enqueue; emit is aggregate",
 	"handleBulkReplayDeadLetterRuns": "bulk replay is aggregate",
-	"handleBulkCancelWorkflowRuns":   "iterates cancels; emit is aggregate",
-	"handleBulkReplayWorkflowRuns":   "iterates retries; emit is aggregate",
+	"handleBulkCancelPipelineRuns":   "iterates cancels; emit is aggregate",
+	"handleBulkReplayPipelineRuns":   "iterates retries; emit is aggregate",
 	"handleBulkAssignMembers":        "iterates AssignMemberRole; emit is per-iter",
 
 	// Idempotency / deduplication handlers may emit from a different branch.
@@ -51,19 +51,19 @@ var orderingExempt = map[string]string{
 	// fallback branch's explicit store calls appear later in the function body.
 	"handleReplayDeadletter": "atomic replay branch mutates inside store method before emit",
 
-	// workflow_runs.go: several handlers load-then-mutate-then-reload, which
+	// pipeline_runs.go: several handlers load-then-mutate-then-reload, which
 	// confuses the AST ordering check because the Get call textually precedes
 	// the mutation. These are audited by the negative-path test instead.
-	"handleCancelWorkflowRun":         "load-mutate-reload pattern",
-	"handlePauseWorkflowRun":          "load-mutate-reload pattern",
-	"handleResumeWorkflowRun":         "load-mutate-reload pattern",
-	"handleRetryWorkflowRun":          "load-mutate-reload pattern",
-	"handleApproveWorkflowStep":       "callback-based, store call is inside callback",
-	"handleSkipWorkflowStep":          "callback-based, store call is inside callback",
-	"handleForceCompleteWorkflowStep": "callback-based, store call is inside callback",
-	"handleRetryWorkflowStep":         "callback-based, store call is inside callback",
-	"handleReplayWorkflowSubtree":     "callback-based, store call is inside callback",
-	"handleCompensateWorkflowRun":     "load-mutate-reload pattern",
+	"handleCancelPipelineRun":         "load-mutate-reload pattern",
+	"handlePausePipelineRun":          "load-mutate-reload pattern",
+	"handleResumePipelineRun":         "load-mutate-reload pattern",
+	"handleRetryPipelineRun":          "load-mutate-reload pattern",
+	"handleApprovePipelineStep":       "callback-based, store call is inside callback",
+	"handleSkipPipelineStep":          "callback-based, store call is inside callback",
+	"handleForceCompletePipelineStep": "callback-based, store call is inside callback",
+	"handleRetryPipelineStep":         "callback-based, store call is inside callback",
+	"handleReplayPipelineSubtree":     "callback-based, store call is inside callback",
+	"handleCompensatePipelineRun":     "load-mutate-reload pattern",
 
 	// Job pause/resume: we call GetJob first, then PauseJob, then GetJob
 	// again. The first Get is not a mutation but precedes the emit textually.
@@ -92,7 +92,7 @@ var orderingExempt = map[string]string{
 	"handleUpdateNotificationChannel": "GetNotificationChannel before UpdateNotificationChannel",
 	"handleDeleteEventSubscription":   "GetEventSubscription before DeleteEventSubscription",
 
-	// Canary, workflow policy: Get before mutation.
+	// Canary, pipeline policy: Get before mutation.
 	"handleUpdateCanaryDeployment":   "Get before UpdateCanaryDeploymentTraffic",
 	"handleRollbackCanaryDeployment": "Get before CompleteCanaryDeployment",
 
@@ -107,15 +107,15 @@ var orderingExempt = map[string]string{
 	"handleCancelEventTrigger": "Get before UpdateEventTriggerStatus",
 	"handlePurgeEventTriggers": "branch-based: dry run vs real delete",
 
-	// Workflows: triggerWorkflow uses the workflow engine (not store) so
+	// Pipelines: triggerPipeline uses the pipeline engine (not store) so
 	// the engine mutation is indirect.
-	"handleTriggerWorkflow": "workflowEngine.TriggerWorkflow; engine handles persistence",
+	"handleTriggerPipeline": "pipelineEngine.TriggerPipeline; engine handles persistence",
 
 	// audit export: emit is after the stream closes; stream is not a store.Xxx call.
 	"handleExportAuditEvents": "stream-based, no discrete store mutation",
 	"handleExportJobs":        "stream-based",
 	"handleExportRuns":        "stream-based",
-	"handleExportWorkflows":   "stream-based",
+	"handleExportPipelines":   "stream-based",
 	"handleExportUsage":       "stream-based",
 }
 

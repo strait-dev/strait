@@ -118,7 +118,7 @@ func TestRegression_StepRunAllowlist(t *testing.T) {
 	q := &Queries{}
 	badColumns := []string{
 		"id",
-		"workflow_run_id",
+		"pipeline_run_id",
 		"step_id",
 		"created_at",
 	}
@@ -136,22 +136,22 @@ func TestRegression_StepRunAllowlist(t *testing.T) {
 	}
 }
 
-// TestRegression_WorkflowRunAllowlist verifies UpdateWorkflowRunStatus has an
+// TestRegression_PipelineRunAllowlist verifies UpdatePipelineRunStatus has an
 // allowedColumns map and rejects unknown fields.
-func TestRegression_WorkflowRunAllowlist(t *testing.T) {
+func TestRegression_PipelineRunAllowlist(t *testing.T) {
 	t.Parallel()
 
 	q := &Queries{}
 	badColumns := []string{
 		"id",
-		"workflow_id",
+		"pipeline_id",
 		"project_id",
 		"created_at",
 	}
 	for _, col := range badColumns {
 		t.Run(col, func(t *testing.T) {
 			t.Parallel()
-			err := q.UpdateWorkflowRunStatus(
+			err := q.UpdatePipelineRunStatus(
 				t.Context(),
 				"wfrun-1",
 				domain.WfStatusPending, domain.WfStatusRunning,

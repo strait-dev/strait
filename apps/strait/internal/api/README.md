@@ -4,7 +4,7 @@ The HTTP API (chi routing, Huma OpenAPI). The gRPC worker plane is [workers](../
 authenticates a caller, decides which project the request may touch, admits it against the
 database and the enqueue bucket, runs a typed handler inside a project-scoped transaction, and
 answers. It owns the contract customers and the dashboard see; run creation, queueing,
-dispatch and the workflow engine live in other modules that its handlers call. `cmd/strait`
+dispatch and the pipeline engine live in other modules that its handlers call. `cmd/strait`
 builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine` or `gateway`.
 
 ## Interface
@@ -49,7 +49,7 @@ OpenAPI document is generated and cached.
 
 ## Edges
 
-Imports `access`, `projects`, `store`, `runs`, `queue`, `workflow`, `domain`, `crypto`, `usage`,
+Imports `access`, `projects`, `store`, `runs`, `queue`, `pipelines`, `domain`, `crypto`, `usage`,
 `record`, `events`, `cache`, `ratelimit`, `telemetry`, `config`, `debug`, `webhook`, `eventfilter`
 and others; some of these edges are on the depguard allowlist and only shrink (see
 [architecture overview](../../docs/architecture/overview.md#imports-between-packages)). Imported by
@@ -70,8 +70,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    internal secret, an SDK run token (`sdk*.go`), a dashboard session or an OIDC token. The caller's
    project (and environment, for an environment-bound key) is put on the context. `bindEnvironment`
    also tells the store, so a row the caller creates is pinned to that environment, and a handler
-   reads with `requestTenantScope`. `requireWorkflowReach` and `requireWorkflowRunReach` guard
-   every route under a workflow or a workflow run.
+   reads with `requestTenantScope`. `requirePipelineReach` and `requirePipelineRunReach` guard
+   every route under a pipeline or a pipeline run.
 3. **Gate**: JSON content negotiation, `projectRateLimit`, usage headers, `requireUUIDPath`,
    `requirePermission`, and `refuseUnwritableProject` (a suspended or deleting project answers before
    any work). `requireUUIDPath` is attached by the router `routes()` registers on, so a new route needs
@@ -82,7 +82,7 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    same way when they are bound (`huma_bridge.go`): every field named `ids`, `..._id` or `..._ids` is
    a uuid key unless `path_ids.go` lists it as text.
 4. **Admit and open the transaction**: a trigger takes its enqueue token first, outside any
-   transaction, and a workflow trigger tops up the project's rate limit lease first
+   transaction, and a pipeline trigger tops up the project's rate limit lease first
    (`prepareLeaseBeforeTx`), so the runs of its first steps spend lease tokens and the request does not
    lock the project's bucket row until it commits; a bulk trigger that spends tokens (an item has a key, or
    a limit counts the runs of the job) reserves one for each item (`reserveBulkBeforeTx`) and gives back
@@ -113,7 +113,7 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    a value it cannot store) the answer is the client error `store.RefusalOf` names, so no handler maps
    a constraint by hand. A run that was not admitted (the enqueue rate, a limit of the project, a route
    not set up yet) answers as it does at a job trigger (`admissionAPIError`). A deadlock, a serialization failure or a lock wait that timed out answers 503
-   asking for a retry, the usage lock of a limit check included, and a workflow run refused because
+   asking for a retry, the usage lock of a limit check included, and a pipeline run refused because
    its project cannot run answers 404. Any other failure is a 500, logged with its cause and request
    id. A 4xx or a 503 a handler chose is never rewritten.
 
@@ -153,13 +153,13 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
     by project and slug (`specs/batch-create`);
   - bulk dead letter replay: every run row by id, then the replays (`specs/bulk-item-locks`);
   - bulk member assign: the member limit lock, then the items (`specs/bulk-item-locks`);
-  - bulk workflow replay: the run limit locks of its workflows and their sub-workflows, a workflow
-    before its sub-workflows and then by id, then the items by workflow (`specs/bulk-replay`);
-  - bulk run cancel: the workflow runs of the steps the runs execute, a child before its parent, then the
-    run rows by id, one project at a time (`workflow.StepCallback.CancelJobRuns`).
+  - bulk pipeline replay: the run limit locks of its pipelines and their sub-pipelines, a pipeline
+    before its sub-pipelines and then by id, then the items by pipeline (`specs/bulk-replay`);
+  - bulk run cancel: the pipeline runs of the steps the runs execute, a child before its parent, then the
+    run rows by id, one project at a time (`pipelines.StepCallback.CancelJobRuns`).
 
   A new bulk route that locks must say its order here. Locks a start takes inside one item (a
-  sub-workflow after a job step has taken the project's locks, or two parents whose sub-workflows
+  sub-pipeline after a job step has taken the project's locks, or two parents whose sub-pipelines
   run in opposite order) are not ordered across requests: such a deadlock answers 503 asking for a
   retry.
 - A handler must not call the executor or the queue's claim path. Dispatch belongs to `internal/worker`.

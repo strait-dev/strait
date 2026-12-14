@@ -1,5 +1,5 @@
 ------------------------------- MODULE JobChain -------------------------------
-\* A run that chains to another job or workflow ends. What it chains to must start exactly once,
+\* A run that chains to another job or pipeline ends. What it chains to must start exactly once,
 \* however a process dies between the commit that ends the run and the start of the chained run,
 \* and however long a start stalls.
 \*
@@ -9,9 +9,9 @@
 \* claims the key chain:<run id>, so a second start of the same end starts nothing.
 \*
 \* A chained job is created in the transaction that claims its key, so a start is one step. A
-\* chained workflow is created by the engine after the claim committed, so a start is two steps,
+\* chained pipeline is created by the engine after the claim committed, so a start is two steps,
 \* and a claim that names no run yet is handed to the next start: that is what lets a crash between
-\* the two steps be repaired. A unique index on the source run of a chained workflow run makes the
+\* the two steps be repaired. A unique index on the source run of a chained pipeline run makes the
 \* second creation fail whatever the order of the steps.
 EXTENDS Naturals
 
@@ -19,7 +19,7 @@ CONSTANTS
   Durable,   \* TRUE: the ending move writes the pending-chain row
   Keyed,     \* TRUE: a start claims a key, so a repeat starts nothing
   Atomic,    \* TRUE: the claim and the chained run are one step, as for a chained job
-  Fenced,    \* TRUE: the chained run cannot be created twice, as the unique index on a workflow run
+  Fenced,    \* TRUE: the chained run cannot be created twice, as the unique index on a pipeline run
   MaxCrashes
 
 Starters == {"inline", "relay1", "relay2"}
@@ -73,7 +73,7 @@ ClaimAndCreate(s) ==
   /\ pc' = [pc EXCEPT ![s] = "done"]
   /\ UNCHANGED <<run, pending, mem, crashes>>
 
-\* runs.Chain.TriggerWorkflow: the claim commits, taking over a claim that names no run.
+\* runs.Chain.TriggerPipeline: the claim commits, taking over a claim that names no run.
 Claim(s) ==
   /\ pc[s] = "idle"
   /\ Wants(s)
@@ -86,7 +86,7 @@ Claim(s) ==
             /\ keyRun' = IF Keyed THEN FALSE ELSE keyRun
   /\ UNCHANGED <<run, pending, mem, chained, crashes>>
 
-\* workflow.Engine.TriggerWorkflow creates the run, then SetTriggerKeyRun names it on the key. The
+\* pipeline.Engine.TriggerPipeline creates the run, then SetTriggerKeyRun names it on the key. The
 \* unique index refuses a second run for the same source run.
 Create(s) ==
   /\ pc[s] = "claimed"

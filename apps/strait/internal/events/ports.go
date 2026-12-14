@@ -110,7 +110,7 @@ type SLOWaker interface {
 	Wake(jobID string)
 }
 
-// Analytics stores the analytics rows of finished runs, workflow runs and steps,
+// Analytics stores the analytics rows of finished runs, pipeline runs and steps,
 // of new event waits, and of approvals.
 type Analytics interface {
 	// Insert writes the records now and reports whether they were accepted.

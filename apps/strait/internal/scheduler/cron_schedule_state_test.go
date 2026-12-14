@@ -373,20 +373,20 @@ func TestTRIG012_DeleteWithRunsInFlight(t *testing.T) {
 	})
 }
 
-func TestTRIG012_DeletedWorkflowScheduleDoesNotFire(t *testing.T) {
+func TestTRIG012_DeletedPipelineScheduleDoesNotFire(t *testing.T) {
 	t.Parallel()
-	t.Run("TRIG-012 a workflow deleted after its schedule was armed does not fire", func(t *testing.T) {
+	t.Run("TRIG-012 a pipeline deleted after its schedule was armed does not fire", func(t *testing.T) {
 		t.Parallel()
 		start := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 		deleted := false
-		st := &mockCronStore{listCronWorkflowsFn: func(context.Context) ([]domain.Workflow, error) {
+		st := &mockCronStore{listCronPipelinesFn: func(context.Context) ([]domain.Pipeline, error) {
 			if deleted {
 				return nil, nil
 			}
-			return []domain.Workflow{{ID: "wf-del", ProjectID: "proj-1", Cron: "* * * * *"}}, nil
+			return []domain.Pipeline{{ID: "wf-del", ProjectID: "proj-1", Cron: "* * * * *"}}, nil
 		}}
 		triggered := 0
-		trigger := &mockWorkflowTrigger{triggerWorkflowFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.WorkflowRun, error) {
+		trigger := &mockPipelineTrigger{triggerPipelineFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggered++
 			return nil, nil
 		}}

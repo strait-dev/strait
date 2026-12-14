@@ -38,7 +38,7 @@ var schemaIndexesNotByProject = map[string][]string{
 	// unique keys here are unique per parent, which belongs to one project.
 	"backs a foreign key, or is a key unique within its parent": {
 		"debounce_pending_job_id_debounce_key_key", "idx_batch_buffer_job_key",
-		"idx_canary_deployments_active_job", "idx_canary_deployments_active_workflow",
+		"idx_canary_deployments_active_job", "idx_canary_deployments_active_pipeline",
 		"idx_canary_deployments_job_latest", "idx_connections_environment_id", "idx_cost_budgets_job",
 		"idx_enqueue_outbox_retry_of_active", "idx_environments_parent_id", "idx_jobs_group_id",
 		"idx_oidc_claim_mappings_role_id", "idx_project_roles_parent_role_id", "idx_secrets_environment_id",
@@ -58,20 +58,20 @@ var schemaIndexesNotByProject = map[string][]string{
 	"event triggers, reshaped with pipelines in phase 5": {
 		"idx_event_triggers_event_key_prefix", "idx_event_triggers_job_run", "idx_event_triggers_job_run_waiting",
 		"idx_event_triggers_reconcile", "idx_event_triggers_status_expires", "idx_event_triggers_step_run",
-		"idx_event_triggers_workflow_run",
+		"idx_event_triggers_pipeline_run",
 	},
 	"workers, reshaped in phase 4": {
 		"idx_worker_tasks_gateway", "idx_worker_tasks_open_run_owner", "idx_worker_tasks_run", "idx_worker_tasks_worker",
 		"idx_workers_last_seen", "idx_workers_stream_lease_expires_at",
 	},
 	"pipelines, reshaped in phase 5": {
-		"idx_workflow_runs_expected_completion", "idx_workflow_runs_parent_step_run_id",
-		"idx_workflow_runs_parent_workflow_run_id", "idx_workflow_runs_retry_of_run_id",
-		"idx_workflow_runs_status_expires", "idx_workflow_runs_status_finished", "idx_workflow_runs_tags",
-		"idx_workflow_runs_workflow_status_created", "idx_workflow_simulations_user",
-		"idx_workflow_snapshots_wf_version_definition", "idx_workflow_snapshots_workflow_id",
-		"idx_workflow_versions_workflow_id", "idx_workflows_enabled_cron", "idx_workflows_tags",
-		"idx_workflows_version_id", "workflow_dead_letters_subject_key", "workflow_versions_workflow_id_version_key",
+		"idx_pipeline_runs_expected_completion", "idx_pipeline_runs_parent_step_run_id",
+		"idx_pipeline_runs_parent_pipeline_run_id", "idx_pipeline_runs_retry_of_run_id",
+		"idx_pipeline_runs_status_expires", "idx_pipeline_runs_status_finished", "idx_pipeline_runs_tags",
+		"idx_pipeline_runs_pipeline_status_created", "idx_pipeline_simulations_user",
+		"idx_pipeline_snapshots_wf_version_definition", "idx_pipeline_snapshots_pipeline_id",
+		"idx_pipeline_versions_pipeline_id", "idx_pipelines_enabled_cron", "idx_pipelines_tags",
+		"idx_pipelines_version_id", "pipeline_dead_letters_subject_key", "pipeline_versions_pipeline_id_version_key",
 	},
 	"sinks, notifications, SLOs and log drains, reshaped in phase 6": {
 		"idx_log_drain_cursors_behind", "idx_log_drain_feed_created", "idx_log_drains_enabled_created",
@@ -96,11 +96,11 @@ var schemaIndexesByProjectOnly = map[string][]string{
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
 		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
 		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_project_created", "idx_runs_project_state",
-		"idx_webhook_deliveries_project_created", "idx_workflow_dead_letters_project",
-		"idx_workflow_runs_project_created", "idx_workflow_runs_project_status",
+		"idx_webhook_deliveries_project_created", "idx_pipeline_dead_letters_project",
+		"idx_pipeline_runs_project_created", "idx_pipeline_runs_project_status",
 	},
-	"read by the id of a run, job, workflow or aggregate, which is in one environment": {
-		"idx_billing_cost_events_project_run", "idx_canary_deployments_workflow_latest",
+	"read by the id of a run, job, pipeline or aggregate, which is in one environment": {
+		"idx_billing_cost_events_project_run", "idx_canary_deployments_pipeline_latest",
 		"idx_cost_reservations_project", "idx_event_outbox_backoff", "idx_run_parked_project",
 	},
 	"an environment table from before environment scoping, whose reads this order serves": {

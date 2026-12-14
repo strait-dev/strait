@@ -21,8 +21,8 @@ Taken from [scheduling.mdx](../../../docs/concepts/scheduling.mdx) and the code:
 The row holds `next_fire_at` (when to look next) and `pending_since` (set when a fire is put off).
 Their `COALESCE` is the watermark: every scheduled time at or after it is undecided.
 
-Job schedules and workflow schedules take different paths. A job fire moves the row, claims the fire
-key, checks and creates the run in one transaction. A workflow run is written by the engine in its
+Job schedules and pipeline schedules take different paths. A job fire moves the row, claims the fire
+key, checks and creates the run in one transaction. A pipeline run is written by the engine in its
 own transaction, so the row moves only after the fire is decided; until then a crash leaves the row
 due, and a claim with a 2 minute lease plus one cron run per fire key keep the retry from creating a
 second run.
@@ -35,7 +35,7 @@ second run.
 | `SchedulesHandover.cfg` | the code, 1 leader session lost mid-pass | every property in the module | holds, 250,814 distinct states |
 | `SchedulesCombined.cfg` | the code, all three at once | the invariants | holds, 10,061,155 distinct states |
 | `SchedulesBroken.cfg` | mutated: no `AdvanceInFireTx` | `NeverLost` | must fail |
-| `SchedulesBrokenWorkflowAdvance.cfg` | mutated: no `AdvanceAfterRun` | `NeverLost` | must fail |
+| `SchedulesBrokenPipelineAdvance.cfg` | mutated: no `AdvanceAfterRun` | `NeverLost` | must fail |
 | `SchedulesBrokenForgottenWatermark.cfg` | mutated: no `KeepWatermark` | `NeverLost` | must fail |
 | `SchedulesBrokenNoClaimKey.cfg` | mutated: no `ClaimKey` | `AtMostOneRunPerFire` | must fail |
 | `SchedulesBrokenNoUniqueFireKey.cfg` | mutated: no `UniqueFireKey` | `AtMostOneRunPerFire` | must fail |
@@ -46,7 +46,7 @@ Each mutation removes one guard of the code:
 
 - `AdvanceInFireTx`: `next_fire_at` commits ahead of the run. A leader dies between the two and the
   row no longer holds the time.
-- `AdvanceAfterRun`: the same for a workflow, whose row is moved with the batch instead of after the
+- `AdvanceAfterRun`: the same for a pipeline, whose row is moved with the batch instead of after the
   engine wrote the run.
 - `KeepWatermark`: a failed fire is put off by moving `next_fire_at` only. The next pass plans from
   the new value and the failed time is older than it.
@@ -71,8 +71,8 @@ minutes; up to 1 process death, 1 failed call and 1 lost leader session. Livenes
 | `Take` | `TakeDueSchedules`, `internal/store/schedules.go`, and `planSchedule`, `internal/scheduler/cron_plan.go` |
 | `Advance`, `JobClaim`, `JobCount`, `JobCommit` | one transaction: `MoveSchedules`, `ClaimCronFires` and `fireJobsInTx`, `internal/scheduler/cron_batch.go` |
 | `Fault`, `Defer` | the fire transaction rolls back and `MoveSchedules` puts the schedule off with `pending_since`, a compare-and-set on `next_fire_at` |
-| `WfClaim`, `WfRefused`, `WfExists`, `WfCount`, `WfKeep` | `startCronWorkflowRun` and `settleRefusedWorkflowFire`, `internal/scheduler/cron.go` |
-| `WfTrigger` | `TriggerWorkflow`; `CreateWorkflowRunBootstrap`, `internal/store/workflow_runs.go`; `idx_workflow_runs_cron_fire_key` |
+| `WfClaim`, `WfRefused`, `WfExists`, `WfCount`, `WfKeep` | `startCronPipelineRun` and `settleRefusedPipelineFire`, `internal/scheduler/cron.go` |
+| `WfTrigger` | `TriggerPipeline`; `CreatePipelineRunBootstrap`, `internal/store/pipeline_runs.go`; `idx_pipeline_runs_cron_fire_key` |
 | `WfAdvance` | `MoveSchedules` after the fire is decided |
 | `Finish` | an active run reaches a final state |
 
@@ -93,7 +93,7 @@ a time before the last definition change is not replayed; pause, disable or dele
 (the arm triggers rewrite or delete the row, and the compare-and-set then leaves it alone); quotas,
 rate limits and throttled enqueues (each is a decision that claims the time); execution windows; the
 expiry and cleanup of kept claims (25 hours or more); manual triggers beside a fire; root steps of a
-workflow run starting after the run is written; several schedules in one batch, which share a
+pipeline run starting after the run is written; several schedules in one batch, which share a
 transaction that is split into halves until the failing fire stands alone; `max_concurrent_runs` above one,
 which takes the same lock and count as `skip_if_running`. The model treats a count made after the
 lock as seeing every run committed under it, which is PostgreSQL at read committed.

@@ -45,7 +45,7 @@ func NextRetryAt(attempt int) time.Time {
 	return time.Now().Add(NextRetryDelay(attempt))
 }
 
-// NextRetryDelayWithPolicy computes the delay of a workflow step backoff.
+// NextRetryDelayWithPolicy computes the delay of a pipeline step backoff.
 func NextRetryDelayWithPolicy(attempt int, backoff domain.RetryBackoffPolicy, initialDelaySecs, maxDelaySecs int) time.Duration {
 	return retryDelay(domain.RetryPolicy{
 		Backoff: backoff, InitialDelaySecs: initialDelaySecs, MaxDelaySecs: max(maxDelaySecs, 0),

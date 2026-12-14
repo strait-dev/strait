@@ -73,10 +73,10 @@ const (
 	fieldUserID                        = "user_id"
 	fieldVersion                       = "version"
 	fieldWorkerID                      = "worker_id"
-	fieldWorkflow                      = "workflow"
-	fieldWorkflowID                    = "workflow_id"
-	fieldWorkflowRunID                 = "workflow_run_id"
-	fieldWorkflowRunIDs                = "workflow_run_ids"
+	fieldPipeline                      = "pipeline"
+	fieldPipelineID                    = "pipeline_id"
+	fieldPipelineRunID                 = "pipeline_run_id"
+	fieldPipelineRunIDs                = "pipeline_run_ids"
 	mediaTypeJSON                      = "application/json"
 	routeAPIKeys                       = "/v1/api-keys" //nolint:gosec // A name, not a credential.
 	routeEnvironmentsEnvID             = "/v1/environments/{envID}"
@@ -89,7 +89,7 @@ const (
 	routeRolesRoleID                   = "/v1/roles/{roleID}"
 	routeSDKRunsRunIDMemoryKey         = "/sdk/v1/runs/{runID}/memory/{key}"
 	routeSecretsSecretID               = "/v1/secrets/{secretID}" //nolint:gosec // A name, not a credential.
-	routeWorkflowsWorkflowID           = "/v1/workflows/{workflowID}"
+	routePipelinesPipelineID           = "/v1/pipelines/{pipelineID}"
 	tagAdminDLQ                        = "Admin DLQ"
 	tagAudit                           = "Audit"
 	tagCLIAuth                         = "CLI Auth"

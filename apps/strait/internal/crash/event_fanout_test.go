@@ -31,14 +31,14 @@ func readEventFanoutRows(ctx context.Context, t *testing.T, s *Stack) eventFanou
 		SELECT count(*) FILTER (WHERE e.status = 'waiting'),
 		       count(*) FILTER (WHERE e.status = 'received'),
 		       count(*) FILTER (WHERE w.status = 'waiting'),
-		       (SELECT count(*) FROM runs r JOIN workflow_step_runs a ON a.id = r.workflow_step_run_id WHERE a.step_ref = 'after')
-		FROM event_triggers e JOIN workflow_step_runs w ON w.id = e.workflow_step_run_id
+		       (SELECT count(*) FROM runs r JOIN pipeline_step_runs a ON a.id = r.pipeline_step_run_id WHERE a.step_ref = 'after')
+		FROM event_triggers e JOIN pipeline_step_runs w ON w.id = e.pipeline_step_run_id
 		WHERE e.event_key LIKE 'fanout-k-%'`).Scan(&rows.Waiting, &rows.Received, &rows.WaitingSteps, &rows.AfterStarts))
 	return rows
 }
 
 // TestEventPrefixSendKilledMidBatch kills the API after a prefix send marked its waits received and
-// completed their steps and before the steps advanced. The waits and the workflows they release
+// completed their steps and before the steps advanced. The waits and the pipelines they release
 // move in one transaction, so the kill leaves every wait waiting and no run started, and the sender,
 // who got no answer, sends again: each wait is then resumed once, none twice and none lost.
 func TestEventPrefixSendKilledMidBatch(t *testing.T) {
@@ -47,11 +47,11 @@ func TestEventPrefixSendKilledMidBatch(t *testing.T) {
 	defer cancel()
 	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}}})
 	api := s.Process("api")
-	point := crashpoint.WorkflowAfterEventsReceived
+	point := crashpoint.PipelineAfterEventsReceived
 
 	pipelineID := shapePipeline(ctx, t, s, "fanout", []map[string]any{
 		{
-			"step_ref": "wait", "step_type": string(domain.WorkflowStepTypeWaitForEvent),
+			"step_ref": "wait", "step_type": string(domain.PipelineStepTypeWaitForEvent),
 			"event_key": "fanout-{{" + pipelineKeyField + "}}", "event_timeout_secs": 900,
 		},
 		{"step_ref": "after", "depends_on": []string{"wait"}},
@@ -84,7 +84,7 @@ func TestEventPrefixSendKilledMidBatch(t *testing.T) {
 		assert.Equal(t, 1, api.CrashpointHits()[point], "the API never reached the kill point")
 
 		assert.Equal(t, eventFanoutRows{Waiting: waits, WaitingSteps: waits}, readEventFanoutRows(ctx, t, s),
-			"the kill left a wait received without its workflow moving, or a run started without its wait")
+			"the kill left a wait received without its pipeline moving, or a run started without its wait")
 	})
 
 	t.Run("TRIG-090 the send repeated resumes each wait once", func(t *testing.T) {

@@ -20,12 +20,12 @@ func TestCreateCanaryDeployment(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-canary-create")
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -47,12 +47,12 @@ func TestCreateCanaryDeployment_DuplicateActive_RUNS222(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-canary-dup")
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -63,7 +63,7 @@ func TestCreateCanaryDeployment_DuplicateActive_RUNS222(t *testing.T) {
 		ctx, canary))
 
 	dup := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 3,
@@ -81,12 +81,12 @@ func TestGetActiveCanaryDeployment(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-canary-get")
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -117,12 +117,12 @@ func TestUpdateCanaryDeploymentTraffic(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-canary-traffic")
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -152,12 +152,12 @@ func TestCompleteCanaryDeployment(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-canary-complete")
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,

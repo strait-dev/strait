@@ -33,14 +33,14 @@ const v2BaselineMarker = "000001_extensions_pgque.up.sql"
 // factor settings are tuned on purpose.
 var hotTables = tableSet(
 	"actions", "event_outbox", "outbox", "run_attempts", "run_child_waits", "run_events", "run_slots", "run_timeline_counts", "runs", "timers", "worker_tasks", "workers",
-	"webhook_deliveries", "workflow_runs", "workflow_step_runs",
+	"webhook_deliveries", "pipeline_runs", "pipeline_step_runs",
 )
 
 // bigTables carry no foreign keys: the application keeps them consistent and
 // retention deletes children first.
 var bigTables = tableSet(
 	"actions", "enqueue_outbox", "enqueue_outbox_history", "event_outbox", "events", "outbox", "pipeline_step_runs", "record_entries",
-	"run_attempts", "run_events", "runs", "timers", "webhook_deliveries", "workflow_step_runs", "workflow_steps",
+	"run_attempts", "run_events", "runs", "timers", "webhook_deliveries", "pipeline_step_runs", "pipeline_steps",
 )
 
 func tableSet(names ...string) map[string]bool {

@@ -3371,133 +3371,133 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	require.EqualValues(t, 0, updated)
 }
 
-func TestWorkflow_CRUD(t *testing.T) {
+func TestPipeline_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-crud")
-	workflow := &domain.Workflow{
+	projectID := testutil.ID("project-pipeline-crud")
+	pipeline := &domain.Pipeline{
 		ProjectID:   projectID,
-		Name:        "Workflow A",
-		Slug:        "workflow-a",
+		Name:        "Pipeline A",
+		Slug:        "pipeline-a",
 		Description: "initial description",
 		Enabled:     true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
-	require.NotEmpty(t, workflow.
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
+	require.NotEmpty(t, pipeline.
 		ID)
-	require.Equal(t, 1, workflow.
+	require.Equal(t, 1, pipeline.
 		Version,
 	)
-	require.False(t, workflow.
+	require.False(t, pipeline.
 		CreatedAt.
 		IsZero())
-	require.False(t, workflow.
+	require.False(t, pipeline.
 		UpdatedAt.
 		IsZero())
 
-	got, err := q.GetWorkflow(ctx, workflow.ID)
+	got, err := q.GetPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
-		workflow.
+		pipeline.
 			ID ||
 		got.ProjectID !=
-			workflow.ProjectID ||
+			pipeline.ProjectID ||
 		got.Name !=
-			workflow.Name ||
+			pipeline.Name ||
 		got.
-			Slug != workflow.
+			Slug != pipeline.
 			Slug ||
 		got.Description !=
-			workflow.Description ||
-		got.Enabled != workflow.
-			Enabled || got.Version != workflow.
+			pipeline.Description ||
+		got.Enabled != pipeline.
+			Enabled || got.Version != pipeline.
 		Version)
 
-	bySlug, err := q.GetWorkflowBySlug(ctx, workflow.ProjectID, workflow.Slug)
+	bySlug, err := q.GetPipelineBySlug(ctx, pipeline.ProjectID, pipeline.Slug)
 	require.NoError(t, err)
-	require.Equal(t, workflow.
+	require.Equal(t, pipeline.
 		ID, bySlug.
 		ID)
 
-	other := &domain.Workflow{
+	other := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Workflow B",
-		Slug:      "workflow-b",
+		Name:      "Pipeline B",
+		Slug:      "pipeline-b",
 		Enabled:   false,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, other))
+	require.NoError(t, q.CreatePipeline(ctx, other))
 
-	workflows, err := q.ListWorkflowsScoped(ctx, scopedProject(projectID), 100, nil)
+	pipelines, err := q.ListPipelinesScoped(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, workflows,
+	require.Len(t, pipelines,
 
 		2)
 
-	workflow.Name = "Workflow A Updated"
-	workflow.Slug = "workflow-a-updated"
-	workflow.Description = "updated description"
-	workflow.Enabled = false
+	pipeline.Name = "Pipeline A Updated"
+	pipeline.Slug = "pipeline-a-updated"
+	pipeline.Description = "updated description"
+	pipeline.Enabled = false
 	originalVersion := got.Version
-	require.NoError(t, q.UpdateWorkflow(ctx, workflow))
+	require.NoError(t, q.UpdatePipeline(ctx, pipeline))
 	require.Equal(t, originalVersion+
-		1, workflow.
+		1, pipeline.
 		Version,
 	)
 
-	updated, err := q.GetWorkflow(ctx, workflow.ID)
+	updated, err := q.GetPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
 	require.False(t, updated.
 		Name !=
-		workflow.
+		pipeline.
 			Name || updated.
-		Slug != workflow.
+		Slug != pipeline.
 		Slug ||
 		updated.
 			Description !=
-			workflow.
+			pipeline.
 				Description ||
 		updated.
 			Enabled !=
-			workflow.
+			pipeline.
 				Enabled || updated.Version !=
-		workflow.Version,
+		pipeline.Version,
 	)
-	require.NoError(t, q.DeleteWorkflow(ctx, workflow.
+	require.NoError(t, q.DeletePipeline(ctx, pipeline.
 		ID),
 	)
 
-	if _, err := q.GetWorkflow(ctx, workflow.ID); !errors.Is(err, store.ErrWorkflowNotFound) {
+	if _, err := q.GetPipeline(ctx, pipeline.ID); !errors.Is(err, store.ErrPipelineNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflow() after delete error = %v, want ErrWorkflowNotFound", err)
+			"GetPipeline() after delete error = %v, want ErrPipelineNotFound", err)
 	}
 
-	if _, err := q.GetWorkflow(ctx, newID()); !errors.Is(err, store.ErrWorkflowNotFound) {
+	if _, err := q.GetPipeline(ctx, newID()); !errors.Is(err, store.ErrPipelineNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflow() not found error = %v, want ErrWorkflowNotFound", err)
+			"GetPipeline() not found error = %v, want ErrPipelineNotFound", err)
 	}
-	if _, err := q.GetWorkflowBySlug(ctx, projectID, "missing-slug"); !errors.Is(err, store.ErrWorkflowNotFound) {
+	if _, err := q.GetPipelineBySlug(ctx, projectID, "missing-slug"); !errors.Is(err, store.ErrPipelineNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflowBySlug() not found error = %v, want ErrWorkflowNotFound", err)
+			"GetPipelineBySlug() not found error = %v, want ErrPipelineNotFound", err)
 	}
 
-	missing := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "missing", Slug: "missing"}
-	if err := q.UpdateWorkflow(ctx, missing); !errors.Is(err, store.ErrWorkflowNotFound) {
+	missing := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "missing", Slug: "missing"}
+	if err := q.UpdatePipeline(ctx, missing); !errors.Is(err, store.ErrPipelineNotFound) {
 		require.Failf(t, "test failure",
 
-			"UpdateWorkflow() not found error = %v, want ErrWorkflowNotFound", err)
+			"UpdatePipeline() not found error = %v, want ErrPipelineNotFound", err)
 	}
 
-	empty, err := q.ListWorkflowsScoped(ctx, scopedProject(testutil.ID("project-workflow-empty")), 100, nil)
+	empty, err := q.ListPipelinesScoped(ctx, scopedProject(testutil.ID("project-pipeline-empty")), 100, nil)
 	require.NoError(t, err)
 	require.Empty(t, empty)
 }
 
-func TestCreateWorkflow_RejectsMismatchedProjectContext(t *testing.T) {
+func TestCreatePipeline_RejectsMismatchedProjectContext(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -3506,29 +3506,29 @@ func TestCreateWorkflow_RejectsMismatchedProjectContext(t *testing.T) {
 		txq := store.New(tx)
 		require.NoError(t, txq.
 			SetProjectContext(txCtx,
-				testutil.ID("project-workflow-authorized"),
+				testutil.ID("project-pipeline-authorized"),
 			))
 
-		mismatched := &domain.Workflow{
-			ProjectID: testutil.ID("project-workflow-attacker"),
-			Name:      "Mismatched Workflow",
-			Slug:      "mismatched-workflow-" + newID(),
+		mismatched := &domain.Pipeline{
+			ProjectID: testutil.ID("project-pipeline-attacker"),
+			Name:      "Mismatched Pipeline",
+			Slug:      "mismatched-pipeline-" + newID(),
 			Enabled:   true,
 		}
-		if err := txq.CreateWorkflow(txCtx, mismatched); !errors.Is(err, store.ErrProjectContextMismatch) {
+		if err := txq.CreatePipeline(txCtx, mismatched); !errors.Is(err, store.ErrProjectContextMismatch) {
 			require.Failf(t, "test failure",
 
-				"CreateWorkflow(mismatched project context) = %v, want ErrProjectContextMismatch", err)
+				"CreatePipeline(mismatched project context) = %v, want ErrProjectContextMismatch", err)
 		}
 
-		matching := &domain.Workflow{
-			ProjectID: testutil.ID("project-workflow-authorized"),
-			Name:      "Authorized Workflow",
-			Slug:      "authorized-workflow-" + newID(),
+		matching := &domain.Pipeline{
+			ProjectID: testutil.ID("project-pipeline-authorized"),
+			Name:      "Authorized Pipeline",
+			Slug:      "authorized-pipeline-" + newID(),
 			Enabled:   true,
 		}
 		require.NoError(t, txq.
-			CreateWorkflow(txCtx,
+			CreatePipeline(txCtx,
 				matching,
 			))
 
@@ -3537,23 +3537,23 @@ func TestCreateWorkflow_RejectsMismatchedProjectContext(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestWorkflowStep_CRUD(t *testing.T) {
+func TestPipelineStep_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-step-crud")
+	projectID := testutil.ID("project-pipeline-step-crud")
 	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Step Workflow",
-		Slug:      "step-workflow",
+		Name:      "Step Pipeline",
+		Slug:      "step-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	step := &domain.WorkflowStep{
-		WorkflowID:    workflow.ID,
+	step := &domain.PipelineStep{
+		PipelineID:    pipeline.ID,
 		JobID:         job.ID,
 		StepRef:       "extract",
 		DependsOn:     []string{},
@@ -3561,13 +3561,13 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 		Payload:       json.RawMessage(`{"batch":1}`),
 		ResourceClass: "medium",
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step))
 	require.NotEmpty(t, step.ID)
 	require.False(t, step.CreatedAt.
 		IsZero())
 	require.Equal(t, domain.
-		FailWorkflow,
+		FailPipeline,
 		step.
 			OnFailure)
 	require.Equal(t, "medium",
@@ -3575,13 +3575,13 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 		step.ResourceClass,
 	)
 
-	got, err := q.GetWorkflowStep(ctx, step.ID)
+	got, err := q.GetPipelineStep(ctx, step.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		step.ID ||
 		got.
-			WorkflowID !=
-			step.WorkflowID ||
+			PipelineID !=
+			step.PipelineID ||
 		got.JobID !=
 			step.
 				JobID || got.
@@ -3602,18 +3602,18 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 		step.
 			Payload))
 
-	dependent := &domain.WorkflowStep{
-		WorkflowID: workflow.ID,
+	dependent := &domain.PipelineStep{
+		PipelineID: pipeline.ID,
 		JobID:      job.ID,
 		StepRef:    "transform",
 		DependsOn:  []string{"extract"},
 		OnFailure:  domain.SkipDependents,
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		dependent,
 	))
 
-	steps, err := q.ListStepsByWorkflow(ctx, workflow.ID)
+	steps, err := q.ListStepsByPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
 	require.Len(t, steps, 2)
 	require.False(t, steps[0].ID != step.
@@ -3621,91 +3621,91 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 		steps[1].ID !=
 			dependent.ID,
 	)
-	require.NoError(t, q.DeleteStepsByWorkflow(ctx, workflow.
+	require.NoError(t, q.DeleteStepsByPipeline(ctx, pipeline.
 		ID))
 
-	steps, err = q.ListStepsByWorkflow(ctx, workflow.ID)
+	steps, err = q.ListStepsByPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
 	require.Empty(t, steps)
 
-	if _, err := q.GetWorkflowStep(ctx, step.ID); !errors.Is(err, store.ErrWorkflowStepNotFound) {
+	if _, err := q.GetPipelineStep(ctx, step.ID); !errors.Is(err, store.ErrPipelineStepNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflowStep() after delete error = %v, want ErrWorkflowStepNotFound", err)
+			"GetPipelineStep() after delete error = %v, want ErrPipelineStepNotFound", err)
 	}
 
-	empty, err := q.ListStepsByWorkflow(ctx, newID())
+	empty, err := q.ListStepsByPipeline(ctx, newID())
 	require.NoError(t, err)
 	require.Empty(t, empty)
 }
 
-func TestWorkflowStepLookupScopesThroughParentWorkflowUnderRLS(t *testing.T) {
+func TestPipelineStepLookupScopesThroughParentPipelineUnderRLS(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectA := testutil.ID("project-workflow-step-rls-a-" + newID())
-	projectB := testutil.ID("project-workflow-step-rls-b-" + newID())
+	projectA := testutil.ID("project-pipeline-step-rls-a-" + newID())
+	projectB := testutil.ID("project-pipeline-step-rls-b-" + newID())
 
 	jobA := mustCreateJob(t, ctx, q, projectA)
-	workflowA := &domain.Workflow{
+	pipelineA := &domain.Pipeline{
 		ProjectID: projectA,
 		Name:      "Step RLS A",
 		Slug:      "step-rls-a-" + newID(),
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflowA))
+	require.NoError(t, q.CreatePipeline(ctx, pipelineA))
 
-	stepA := &domain.WorkflowStep{
-		WorkflowID: workflowA.ID,
+	stepA := &domain.PipelineStep{
+		PipelineID: pipelineA.ID,
 		JobID:      jobA.ID,
 		StepRef:    "own",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		stepA))
 
 	jobB := mustCreateJob(t, ctx, q, projectB)
-	workflowB := &domain.Workflow{
+	pipelineB := &domain.Pipeline{
 		ProjectID: projectB,
 		Name:      "Step RLS B",
 		Slug:      "step-rls-b-" + newID(),
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflowB))
+	require.NoError(t, q.CreatePipeline(ctx, pipelineB))
 
-	stepB := &domain.WorkflowStep{
-		WorkflowID: workflowB.ID,
+	stepB := &domain.PipelineStep{
+		PipelineID: pipelineB.ID,
 		JobID:      jobB.ID,
 		StepRef:    "foreign",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		stepB))
 
 	runAsProject(t, ctx, projectA, false, func(txq *store.Queries) {
-		own, err := txq.GetWorkflowStep(ctx, stepA.ID)
+		own, err := txq.GetPipelineStep(ctx, stepA.ID)
 		require.NoError(t, err)
 		require.Equal(t, stepA.
 			ID,
 			own.ID,
 		)
 
-		if _, err := txq.GetWorkflowStep(ctx, stepB.ID); !errors.Is(err, store.ErrWorkflowStepNotFound) {
+		if _, err := txq.GetPipelineStep(ctx, stepB.ID); !errors.Is(err, store.ErrPipelineStepNotFound) {
 			require.Failf(t, "test failure",
 
-				"GetWorkflowStep(foreign) error = %v, want ErrWorkflowStepNotFound", err)
+				"GetPipelineStep(foreign) error = %v, want ErrPipelineStepNotFound", err)
 		}
 
-		foreignSteps, err := txq.ListStepsByWorkflow(ctx, workflowB.ID)
+		foreignSteps, err := txq.ListStepsByPipeline(ctx, pipelineB.ID)
 		require.NoError(t, err)
 		require.Empty(t, foreignSteps)
 		require.NoError(t, txq.
-			DeleteStepsByWorkflow(ctx, workflowB.
+			DeleteStepsByPipeline(ctx, pipelineB.
 				ID))
 	})
 
-	foreignAfterDelete, err := q.GetWorkflowStep(ctx, stepB.ID)
+	foreignAfterDelete, err := q.GetPipelineStep(ctx, stepB.ID)
 	require.NoError(t, err)
 	require.Equal(t, stepB.
 		ID,
@@ -3713,27 +3713,27 @@ func TestWorkflowStepLookupScopesThroughParentWorkflowUnderRLS(t *testing.T) {
 			ID)
 }
 
-func TestWorkflowRun_CRUD(t *testing.T) {
+func TestPipelineRun_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-run-crud")
-	workflow := &domain.Workflow{
+	projectID := testutil.ID("project-pipeline-run-crud")
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Run Workflow",
-		Slug:      "run-workflow",
+		Name:      "Run Pipeline",
+		Slug:      "run-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
 	firstPayload := json.RawMessage(`{"input":"one"}`)
-	run1 := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run1 := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 		Payload:    firstPayload,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run1))
 	require.NotEmpty(t, run1.ID)
 	require.Equal(t, domain.
@@ -3748,13 +3748,13 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 	require.False(t, run1.CreatedAt.
 		IsZero())
 
-	got1, err := q.GetWorkflowRun(ctx, run1.ID)
+	got1, err := q.GetPipelineRun(ctx, run1.ID)
 	require.NoError(t, err)
 	require.False(t, got1.ID !=
 		run1.
 			ID || got1.
-		WorkflowID !=
-		run1.WorkflowID ||
+		PipelineID !=
+		run1.PipelineID ||
 		got1.
 			ProjectID !=
 			run1.ProjectID ||
@@ -3771,28 +3771,28 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 	)
 
 	time.Sleep(5 * time.Millisecond)
-	run2 := &domain.WorkflowRun{
-		WorkflowID:  workflow.ID,
-		ProjectID:   workflow.ProjectID,
+	run2 := &domain.PipelineRun{
+		PipelineID:  pipeline.ID,
+		ProjectID:   pipeline.ProjectID,
 		Status:      domain.WfStatusRunning,
 		TriggeredBy: domain.TriggerCron,
 		Payload:     json.RawMessage(`{"input":"two"}`),
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run2))
 
 	time.Sleep(5 * time.Millisecond)
-	run3 := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run3 := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 		Status:     domain.WfStatusFailed,
 		Error:      "boom",
 		Payload:    json.RawMessage(`{"input":"three"}`),
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run3))
 
-	listed, err := q.ListWorkflowRuns(ctx, workflow.ID, 10, nil)
+	listed, err := q.ListPipelineRuns(ctx, pipeline.ID, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, listed,
 		3,
@@ -3808,21 +3808,21 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 
 	// Cursor-based pagination: use created_at of the first result as cursor to get the next page
 	cursor := listed[0].CreatedAt
-	paged, err := q.ListWorkflowRuns(ctx, workflow.ID, 1, &domain.PageCursor{CreatedAt: cursor})
+	paged, err := q.ListPipelineRuns(ctx, pipeline.ID, 1, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, paged, 1)
 	require.Equal(t, run2.ID,
 
 		paged[0].ID)
 
-	allByProject, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 10, nil)
+	allByProject, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), nil, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, allByProject,
 
 		3)
 
 	status := domain.WfStatusRunning
-	onlyRunning, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), &status, 10, nil)
+	onlyRunning, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), &status, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, onlyRunning,
 
@@ -3832,36 +3832,36 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 		onlyRunning[0].ID,
 	)
 
-	if _, err := q.GetWorkflowRun(ctx, newID()); !errors.Is(err, store.ErrWorkflowRunNotFound) {
+	if _, err := q.GetPipelineRun(ctx, newID()); !errors.Is(err, store.ErrPipelineRunNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflowRun() not found error = %v, want ErrWorkflowRunNotFound", err)
+			"GetPipelineRun() not found error = %v, want ErrPipelineRunNotFound", err)
 	}
 }
 
-func TestWorkflowRun_StatusTransition(t *testing.T) {
+func TestPipelineRun_StatusTransition(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-run-transition")
-	workflow := &domain.Workflow{
+	projectID := testutil.ID("project-pipeline-run-transition")
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Transition Workflow",
-		Slug:      "transition-workflow",
+		Name:      "Transition Pipeline",
+		Slug:      "transition-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	run := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 
 	startedAt := time.Now().UTC().Truncate(time.Microsecond)
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.
 		ID, domain.WfStatusPending,
 
 		domain.
@@ -3869,7 +3869,7 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 
 		map[string]any{"started_at": startedAt}))
 
-	running, err := q.GetWorkflowRun(ctx, run.ID)
+	running, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WfStatusRunning,
@@ -3885,7 +3885,7 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 	)
 
 	finishedAt := startedAt.Add(2 * time.Minute)
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.
 		ID, domain.WfStatusRunning,
 
 		domain.
@@ -3893,7 +3893,7 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 
 		map[string]any{"finished_at": finishedAt}))
 
-	completed, err := q.GetWorkflowRun(ctx, run.ID)
+	completed, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WfStatusCompleted,
@@ -3907,21 +3907,21 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 			FinishedAt.
 			Equal(finishedAt),
 	)
-	require.Error(t, q.UpdateWorkflowRunStatus(ctx, run.ID,
+	require.Error(t, q.UpdatePipelineRunStatus(ctx, run.ID,
 		domain.WfStatusCompleted,
 
 		domain.
 			WfStatusRunning,
 
 		nil))
-	require.Error(t, q.UpdateWorkflowRunStatus(ctx, run.ID,
+	require.Error(t, q.UpdatePipelineRunStatus(ctx, run.ID,
 		domain.WfStatusRunning,
 
 		domain.
 			WfStatusCanceled,
 
 		nil))
-	require.Error(t, q.UpdateWorkflowRunStatus(ctx, run.ID,
+	require.Error(t, q.UpdatePipelineRunStatus(ctx, run.ID,
 		domain.WfStatusCompleted,
 
 		domain.
@@ -3930,35 +3930,35 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 		map[string]any{"bad_field": "x"}))
 }
 
-func TestWorkflowStepRun_CRUD(t *testing.T) {
+func TestPipelineStepRun_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-step-run-crud")
+	projectID := testutil.ID("project-pipeline-step-run-crud")
 	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Step Run Workflow",
-		Slug:      "step-run-workflow",
+		Name:      "Step Run Pipeline",
+		Slug:      "step-run-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	step := &domain.WorkflowStep{
-		WorkflowID: workflow.ID,
+	step := &domain.PipelineStep{
+		PipelineID: pipeline.ID,
 		JobID:      job.ID,
 		StepRef:    "s1",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step))
 
-	run := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 
 	jobRun := baseRun(job, newID())
@@ -3966,14 +3966,14 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 		jobRun,
 	))
 
-	sr := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: step.ID,
+	sr := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: step.ID,
 		StepRef:        step.StepRef,
 		DepsCompleted:  0,
 		DepsRequired:   0,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, sr))
 	require.NotEmpty(t, sr.ID)
 	require.Equal(t, domain.
 		StepPending,
@@ -3982,15 +3982,15 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 	require.False(t, sr.CreatedAt.
 		IsZero())
 
-	got, err := q.GetWorkflowStepRun(ctx, sr.ID)
+	got, err := q.GetPipelineStepRun(ctx, sr.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		sr.ID ||
-		got.WorkflowRunID !=
-			sr.WorkflowRunID ||
+		got.PipelineRunID !=
+			sr.PipelineRunID ||
 		got.
-			WorkflowStepID !=
-			sr.WorkflowStepID ||
+			PipelineStepID !=
+			sr.PipelineStepID ||
 		got.StepRef !=
 			sr.StepRef ||
 		got.
@@ -4033,17 +4033,17 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 			Equal(startedAt))
 
 	time.Sleep(5 * time.Millisecond)
-	second := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: step.ID,
+	second := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: step.ID,
 		StepRef:        "s2",
 		Status:         domain.StepWaiting,
 		DepsCompleted:  0,
 		DepsRequired:   1,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, second))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, second))
 
-	list, err := q.ListStepRunsByWorkflowRun(ctx, run.ID, 100, nil)
+	list, err := q.ListStepRunsByPipelineRun(ctx, run.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 	require.False(t, list[0].
@@ -4051,10 +4051,10 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 		ID || list[1].ID !=
 		second.ID)
 
-	if _, err := q.GetWorkflowStepRun(ctx, newID()); !errors.Is(err, store.ErrWorkflowStepRunNotFound) {
+	if _, err := q.GetPipelineStepRun(ctx, newID()); !errors.Is(err, store.ErrPipelineStepRunNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflowStepRun() not found error = %v, want ErrWorkflowStepRunNotFound", err)
+			"GetPipelineStepRun() not found error = %v, want ErrPipelineStepRunNotFound", err)
 	}
 	require.Error(t, q.UpdateStepRunStatus(ctx,
 		sr.ID, domain.
@@ -4062,52 +4062,52 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 		map[string]any{"bad_field": "x"}))
 }
 
-func TestWorkflowStepRun_TargetedListings(t *testing.T) {
+func TestPipelineStepRun_TargetedListings(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-step-run-targeted-listings")
+	projectID := testutil.ID("project-pipeline-step-run-targeted-listings")
 	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{ProjectID: projectID, Name: "Targeted Workflow", Slug: "targeted-workflow", Enabled: true}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	pipeline := &domain.Pipeline{ProjectID: projectID, Name: "Targeted Pipeline", Slug: "targeted-pipeline", Enabled: true}
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	steps := []*domain.WorkflowStep{
-		{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "a"},
-		{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{"a"}},
-		{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "c"},
-		{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "d", DependsOn: []string{"a"}},
+	steps := []*domain.PipelineStep{
+		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "a"},
+		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{"a"}},
+		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "c"},
+		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "d", DependsOn: []string{"a"}},
 	}
 	for _, step := range steps {
-		require.NoError(t, q.CreateWorkflowStep(ctx,
+		require.NoError(t, q.CreatePipelineStep(ctx,
 			step))
 	}
 
-	run := &domain.WorkflowRun{WorkflowID: workflow.ID, ProjectID: workflow.ProjectID}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	run := &domain.PipelineRun{PipelineID: pipeline.ID, ProjectID: pipeline.ProjectID}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 
-	stepByRef := map[string]*domain.WorkflowStep{}
+	stepByRef := map[string]*domain.PipelineStep{}
 	for _, step := range steps {
 		stepByRef[step.StepRef] = step
 	}
-	seed := []domain.WorkflowStepRun{
-		{WorkflowRunID: run.ID, WorkflowStepID: stepByRef["a"].ID, StepRef: "a", Status: domain.StepRunning, DepsCompleted: 0, DepsRequired: 0},
-		{WorkflowRunID: run.ID, WorkflowStepID: stepByRef["b"].ID, StepRef: "b", Status: domain.StepWaiting, DepsCompleted: 1, DepsRequired: 1},
-		{WorkflowRunID: run.ID, WorkflowStepID: stepByRef["c"].ID, StepRef: "c", Status: domain.StepPending, DepsCompleted: 0, DepsRequired: 0},
-		{WorkflowRunID: run.ID, WorkflowStepID: stepByRef["d"].ID, StepRef: "d", Status: domain.StepWaiting, DepsCompleted: 0, DepsRequired: 1},
+	seed := []domain.PipelineStepRun{
+		{PipelineRunID: run.ID, PipelineStepID: stepByRef["a"].ID, StepRef: "a", Status: domain.StepRunning, DepsCompleted: 0, DepsRequired: 0},
+		{PipelineRunID: run.ID, PipelineStepID: stepByRef["b"].ID, StepRef: "b", Status: domain.StepWaiting, DepsCompleted: 1, DepsRequired: 1},
+		{PipelineRunID: run.ID, PipelineStepID: stepByRef["c"].ID, StepRef: "c", Status: domain.StepPending, DepsCompleted: 0, DepsRequired: 0},
+		{PipelineRunID: run.ID, PipelineStepID: stepByRef["d"].ID, StepRef: "d", Status: domain.StepWaiting, DepsCompleted: 0, DepsRequired: 1},
 	}
 	for i := range seed {
-		require.NoError(t, q.CreateWorkflowStepRun(ctx, &seed[i]))
+		require.NoError(t, q.CreatePipelineStepRun(ctx, &seed[i]))
 	}
 
-	running, err := q.ListRunningStepRunsByWorkflowRun(ctx, run.ID, 100)
+	running, err := q.ListRunningStepRunsByPipelineRun(ctx, run.ID, 100)
 	require.NoError(t, err)
 	require.False(t, len(running) !=
 		1 || running[0].StepRef !=
 		"a")
 
-	runnable, err := q.ListRunnableStepRunsByWorkflowRun(ctx, run.ID, 100)
+	runnable, err := q.ListRunnableStepRunsByPipelineRun(ctx, run.ID, 100)
 	require.NoError(t, err)
 	require.Len(t, runnable,
 
@@ -4117,7 +4117,7 @@ func TestWorkflowStepRun_TargetedListings(t *testing.T) {
 		runnable[1].StepRef !=
 			"c")
 
-	statuses, err := q.ListStepRunStatusesByWorkflowRun(ctx, run.ID)
+	statuses, err := q.ListStepRunStatusesByPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Len(t, statuses,
 
@@ -4133,68 +4133,68 @@ func TestWorkflowStepRun_TargetedListings(t *testing.T) {
 			StepWaiting)
 }
 
-func TestWorkflowStepRun_GetOutputs(t *testing.T) {
+func TestPipelineStepRun_GetOutputs(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-step-run-outputs")
+	projectID := testutil.ID("project-pipeline-step-run-outputs")
 	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Output Workflow",
-		Slug:      "output-workflow",
+		Name:      "Output Pipeline",
+		Slug:      "output-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	stepA := &domain.WorkflowStep{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "a", DependsOn: []string{}}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	stepA := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "a", DependsOn: []string{}}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		stepA))
 
-	stepB := &domain.WorkflowStep{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{}}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	stepB := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{}}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		stepB))
 
-	stepC := &domain.WorkflowStep{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "c", DependsOn: []string{}}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	stepC := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "c", DependsOn: []string{}}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		stepC))
 
-	run := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 
 	outA := json.RawMessage(`{"value":"A"}`)
 	outB := json.RawMessage(`{"value":"B"}`)
 
-	srA := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: stepA.ID,
+	srA := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: stepA.ID,
 		StepRef:        stepA.StepRef,
 		Status:         domain.StepCompleted,
 		Output:         outA,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, srA))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, srA))
 
-	srB := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: stepB.ID,
+	srB := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: stepB.ID,
 		StepRef:        stepB.StepRef,
 		Status:         domain.StepCompleted,
 		Output:         outB,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, srB))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, srB))
 
-	srC := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: stepC.ID,
+	srC := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: stepC.ID,
 		StepRef:        stepC.StepRef,
 		Status:         domain.StepRunning,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, srC))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, srC))
 
 	outputs, err := q.GetStepOutputs(ctx, run.ID, []string{"a", "b", "c", "missing"})
 	require.NoError(t, err)
@@ -4873,28 +4873,28 @@ func TestEvents_ListEventsByRunFiltered(t *testing.T) {
 		ID)
 }
 
-func TestWorkflowRunLabels_CRUD(t *testing.T) {
+func TestPipelineRunLabels_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-wf-run-labels")
 	wfID := newID()
-	wf := &domain.Workflow{ID: wfID, ProjectID: projectID, Name: "wf-labels", Slug: "wf-labels-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: wfID, ProjectID: projectID, Name: "wf-labels", Slug: "wf-labels-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	wfRunID := newID()
-	wfRun := &domain.WorkflowRun{ID: wfRunID, WorkflowID: wfID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: wfRunID, PipelineID: wfID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
 	// Create labels
 	labels := map[string]string{"env": "staging", "team": "backend"}
-	require.NoError(t, q.CreateWorkflowRunLabels(ctx, wfRunID,
+	require.NoError(t, q.CreatePipelineRunLabels(ctx, wfRunID,
 		labels))
 
 	// List labels
-	got, err := q.ListWorkflowRunLabels(ctx, wfRunID)
+	got, err := q.ListPipelineRunLabels(ctx, wfRunID)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	require.Equal(t, "staging",
@@ -4903,65 +4903,65 @@ func TestWorkflowRunLabels_CRUD(t *testing.T) {
 	require.Equal(t, "backend",
 
 		got["team"])
-	require.NoError(t, q.CreateWorkflowRunLabels(ctx, wfRunID,
+	require.NoError(t, q.CreatePipelineRunLabels(ctx, wfRunID,
 		map[string]string{}))
-	require.NoError(t, q.CreateWorkflowRunLabels(ctx, wfRunID,
+	require.NoError(t, q.CreatePipelineRunLabels(ctx, wfRunID,
 		map[string]string{"env": "production"}))
 
 	// Empty labels noop
 
 	// Upsert
 
-	got2, _ := q.ListWorkflowRunLabels(ctx, wfRunID)
+	got2, _ := q.ListPipelineRunLabels(ctx, wfRunID)
 	require.Equal(t, "production",
 
 		got2["env"],
 	)
 
 	// Empty for unknown run
-	empty, err := q.ListWorkflowRunLabels(ctx, newID())
+	empty, err := q.ListPipelineRunLabels(ctx, newID())
 	require.NoError(t, err)
 	require.Empty(t, empty)
 }
 
-func TestWorkflowStepApproval_CRUD(t *testing.T) {
+func TestPipelineStepApproval_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-step-approval")
 	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-approval", Slug: "wf-approval-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-approval", Slug: "wf-approval-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "approval-step"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "approval-step"}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step))
 
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
-	stepRun := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "approval-step", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, stepRun))
+	stepRun := &domain.PipelineStepRun{ID: newID(), PipelineRunID: wfRun.ID, PipelineStepID: step.ID, StepRef: "approval-step", Status: domain.StepPending}
+	require.NoError(t, q.CreatePipelineStepRun(ctx, stepRun))
 
 	// Create approval
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	expires := now.Add(1 * time.Hour)
-	approval := &domain.WorkflowStepApproval{
+	approval := &domain.PipelineStepApproval{
 		ID:                newID(),
-		WorkflowRunID:     wfRun.ID,
-		WorkflowStepRunID: stepRun.ID,
+		PipelineRunID:     wfRun.ID,
+		PipelineStepRunID: stepRun.ID,
 		Approvers:         []string{"alice", "bob"},
 		Status:            "pending",
 		RequestedAt:       now,
 		ExpiresAt:         &expires,
 	}
-	require.NoError(t, q.CreateWorkflowStepApproval(ctx,
+	require.NoError(t, q.CreatePipelineStepApproval(ctx,
 		approval))
 
 	// Get by step run ID
-	got, err := q.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
+	got, err := q.GetPipelineStepApprovalByStepRunID(ctx, stepRun.ID)
 	require.NoError(t, err)
 	require.Equal(t, approval.
 		ID, got.
@@ -4976,7 +4976,7 @@ func TestWorkflowStepApproval_CRUD(t *testing.T) {
 
 	// Update approval
 	approvedAt := now.Add(5 * time.Minute)
-	require.NoError(t, q.UpdateWorkflowStepApproval(ctx,
+	require.NoError(t, q.UpdatePipelineStepApproval(ctx,
 		approval.ID, "approved",
 		"alice",
 
@@ -4984,7 +4984,7 @@ func TestWorkflowStepApproval_CRUD(t *testing.T) {
 		""),
 	)
 
-	updated, _ := q.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
+	updated, _ := q.GetPipelineStepApprovalByStepRunID(ctx, stepRun.ID)
 	require.Equal(t, "approved",
 
 		updated.
@@ -4995,14 +4995,14 @@ func TestWorkflowStepApproval_CRUD(t *testing.T) {
 		updated.
 			ApprovedBy,
 	)
-	require.Error(t, q.UpdateWorkflowStepApproval(ctx, newID(), "approved",
+	require.Error(t, q.UpdatePipelineStepApproval(ctx, newID(), "approved",
 		"bob", &approvedAt,
 		"",
 	))
 
 	// Update not found
 
-	missing, err := q.GetWorkflowStepApprovalByStepRunID(ctx, newID())
+	missing, err := q.GetPipelineStepApprovalByStepRunID(ctx, newID())
 	require.NoError(t, err)
 	require.Nil(t, missing)
 }
@@ -5125,30 +5125,30 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	}
 }
 
-func TestCountRunningWorkflowRuns(t *testing.T) {
+func TestCountRunningPipelineRuns(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-count-running-wfruns")
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-count", Slug: "wf-count-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-count", Slug: "wf-count-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// No runs yet
-	count, err := q.CountRunningWorkflowRuns(ctx, wf.ID)
+	count, err := q.CountRunningPipelineRuns(ctx, wf.ID)
 	require.NoError(t, err)
 	require.Equal(t, 0, count)
 
 	// Create pending run (not running)
-	wfRun1 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun1 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun1))
 
 	// Create running run
-	wfRun2 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, wfRun2.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun2.
 		ID, domain.WfStatusPending,
 
 		domain.
@@ -5156,33 +5156,33 @@ func TestCountRunningWorkflowRuns(t *testing.T) {
 
 		nil))
 
-	count, err = q.CountRunningWorkflowRuns(ctx, wf.ID)
+	count, err = q.CountRunningPipelineRuns(ctx, wf.ID)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 }
 
-func TestGetStepRunByWorkflowRunAndRef(t *testing.T) {
+func TestGetStepRunByPipelineRunAndRef(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-step-run-by-ref")
 	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-ref", Slug: "wf-ref-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-ref", Slug: "wf-ref-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "my-step"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "my-step"}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step))
 
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
-	sr := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "my-step", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr))
+	sr := &domain.PipelineStepRun{ID: newID(), PipelineRunID: wfRun.ID, PipelineStepID: step.ID, StepRef: "my-step", Status: domain.StepPending}
+	require.NoError(t, q.CreatePipelineStepRun(ctx, sr))
 
-	got, err := q.GetStepRunByWorkflowRunAndRef(ctx, wfRun.ID, "my-step")
+	got, err := q.GetStepRunByPipelineRunAndRef(ctx, wfRun.ID, "my-step")
 	require.NoError(t, err)
 	require.Equal(t, sr.ID,
 
@@ -5193,20 +5193,20 @@ func TestGetStepRunByWorkflowRunAndRef(t *testing.T) {
 	)
 }
 
-func TestDeleteWorkflowRunsFinishedBefore(t *testing.T) {
+func TestDeletePipelineRunsFinishedBefore(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-delete-old-wfruns")
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-delete", Slug: "wf-delete-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-delete", Slug: "wf-delete-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// Create a completed run with finished_at in the past
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, wfRun.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun.
 		ID, domain.WfStatusPending,
 
 		domain.
@@ -5215,7 +5215,7 @@ func TestDeleteWorkflowRunsFinishedBefore(t *testing.T) {
 		nil))
 
 	oldTime := time.Now().UTC().Add(-48 * time.Hour)
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, wfRun.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun.
 		ID, domain.WfStatusRunning,
 
 		domain.
@@ -5226,10 +5226,10 @@ func TestDeleteWorkflowRunsFinishedBefore(t *testing.T) {
 		}))
 
 	// Create a recent running run (should not be deleted)
-	wfRun2 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, wfRun2.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun2.
 		ID, domain.WfStatusPending,
 
 		domain.
@@ -5237,43 +5237,43 @@ func TestDeleteWorkflowRunsFinishedBefore(t *testing.T) {
 
 		nil))
 
-	deleted, err := q.DeleteWorkflowRunsFinishedBefore(ctx, time.Now().UTC().Add(-24*time.Hour), 100)
+	deleted, err := q.DeletePipelineRunsFinishedBefore(ctx, time.Now().UTC().Add(-24*time.Hour), 100)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
 
 	// Verify the completed run is gone
-	_, err = q.GetWorkflowRun(ctx, wfRun.ID)
+	_, err = q.GetPipelineRun(ctx, wfRun.ID)
 	require.ErrorIs(t, err, store.
-		ErrWorkflowRunNotFound)
+		ErrPipelineRunNotFound)
 
 	// Verify the running run still exists
-	_, err = q.GetWorkflowRun(ctx, wfRun2.ID)
+	_, err = q.GetPipelineRun(ctx, wfRun2.ID)
 	require.NoError(t, err)
 }
 
-func TestGetWorkflowRunsByParent(t *testing.T) {
+func TestGetPipelineRunsByParent(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-wfrun-parent")
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-parent", Slug: "wf-parent-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-parent", Slug: "wf-parent-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	parentRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	parentRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		parentRun,
 	))
 
-	childRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "workflow"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	childRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "pipeline"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		childRun),
 	)
 
-	_, err := testDB.Pool.Exec(ctx, `UPDATE workflow_runs SET parent_workflow_run_id = $1 WHERE id = $2`, parentRun.ID, childRun.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET parent_pipeline_run_id = $1 WHERE id = $2`, parentRun.ID, childRun.ID)
 	require.NoError(t, err)
 
-	children, err := q.GetWorkflowRunsByParent(ctx, parentRun.ID)
+	children, err := q.GetPipelineRunsByParent(ctx, parentRun.ID)
 	require.NoError(t, err)
 	require.Len(t, children,
 
@@ -5283,7 +5283,7 @@ func TestGetWorkflowRunsByParent(t *testing.T) {
 		ID)
 
 	// Empty for unknown parent
-	empty, err := q.GetWorkflowRunsByParent(ctx, newID())
+	empty, err := q.GetPipelineRunsByParent(ctx, newID())
 	require.NoError(t, err)
 	require.Empty(t, empty)
 }
@@ -5395,19 +5395,19 @@ func TestIncrementStepRunAttempt(t *testing.T) {
 
 	projectID := testutil.ID("project-increment-attempt")
 	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-inc", Slug: "wf-inc-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-inc", Slug: "wf-inc-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "inc-step"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "inc-step"}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step))
 
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
-	sr := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "inc-step", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr))
+	sr := &domain.PipelineStepRun{ID: newID(), PipelineRunID: wfRun.ID, PipelineStepID: step.ID, StepRef: "inc-step", Status: domain.StepPending}
+	require.NoError(t, q.CreatePipelineStepRun(ctx, sr))
 	require.NoError(t, q.IncrementStepRunAttempt(ctx, sr.
 		ID, 2))
 	require.NoError(t, q.IncrementStepRunAttempt(ctx, sr.
@@ -5416,7 +5416,7 @@ func TestIncrementStepRunAttempt(t *testing.T) {
 		3))
 	require.Error(t, q.IncrementStepRunAttempt(ctx, newID(), 1))
 
-	// Attempt starts at 1 (default set by CreateWorkflowStepRun), increment to 2
+	// Attempt starts at 1 (default set by CreatePipelineStepRun), increment to 2
 
 	// Increment to 3
 
@@ -5425,40 +5425,40 @@ func TestIncrementStepRunAttempt(t *testing.T) {
 	// Unknown step run should fail
 }
 
-func TestListCronWorkflows(t *testing.T) {
+func TestListCronPipelines(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-cron-workflows")
-	project := &domain.Project{ID: projectID, OrgID: "org-cron-workflows", Name: "Cron Workflows"}
+	projectID := testutil.ID("project-cron-pipelines")
+	project := &domain.Project{ID: projectID, OrgID: "org-cron-pipelines", Name: "Cron Pipelines"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
-	// Create a workflow with cron
-	wf1 := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-cron", Slug: "wf-cron-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf1))
+	// Create a pipeline with cron
+	wf1 := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-cron", Slug: "wf-cron-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf1))
 
-	_, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $1 WHERE id = $2`, "0 * * * *", wf1.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $1 WHERE id = $2`, "0 * * * *", wf1.ID)
 	require.NoError(t, err)
 
-	// Create a workflow without cron
-	wf2 := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-no-cron", Slug: "wf-no-cron-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf2))
+	// Create a pipeline without cron
+	wf2 := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-no-cron", Slug: "wf-no-cron-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf2))
 
-	// Create a disabled workflow with cron
-	wf3 := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-disabled-cron", Slug: "wf-disabled-cron-slug", Enabled: false, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf3))
+	// Create a disabled pipeline with cron
+	wf3 := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-disabled-cron", Slug: "wf-disabled-cron-slug", Enabled: false, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf3))
 
-	_, err = testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $1 WHERE id = $2`, "*/5 * * * *", wf3.ID)
+	_, err = testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $1 WHERE id = $2`, "*/5 * * * *", wf3.ID)
 	require.NoError(t, err)
 
-	suspendedProject := &domain.Project{ID: testutil.ID("project-cron-workflows-suspended"), OrgID: project.OrgID, Name: "Suspended Cron Workflows"}
+	suspendedProject := &domain.Project{ID: testutil.ID("project-cron-pipelines-suspended"), OrgID: project.OrgID, Name: "Suspended Cron Pipelines"}
 	require.NoError(t, q.CreateProject(ctx, suspendedProject))
 
-	wfSuspended := &domain.Workflow{ID: newID(), ProjectID: suspendedProject.ID, Name: "wf-suspended-cron", Slug: "wf-suspended-cron-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wfSuspended))
+	wfSuspended := &domain.Pipeline{ID: newID(), ProjectID: suspendedProject.ID, Name: "wf-suspended-cron", Slug: "wf-suspended-cron-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wfSuspended))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $1 WHERE id = $2`, "*/7 * * * *", wfSuspended.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $1 WHERE id = $2`, "*/7 * * * *", wfSuspended.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"set cron suspended error = %v", err)
@@ -5469,13 +5469,13 @@ func TestListCronWorkflows(t *testing.T) {
 			"suspend project error = %v", err)
 	}
 
-	deletedProject := &domain.Project{ID: testutil.ID("project-cron-workflows-deleted"), OrgID: project.OrgID, Name: "Deleted Cron Workflows"}
+	deletedProject := &domain.Project{ID: testutil.ID("project-cron-pipelines-deleted"), OrgID: project.OrgID, Name: "Deleted Cron Pipelines"}
 	require.NoError(t, q.CreateProject(ctx, deletedProject))
 
-	wfDeleted := &domain.Workflow{ID: newID(), ProjectID: deletedProject.ID, Name: "wf-deleted-cron", Slug: "wf-deleted-cron-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wfDeleted))
+	wfDeleted := &domain.Pipeline{ID: newID(), ProjectID: deletedProject.ID, Name: "wf-deleted-cron", Slug: "wf-deleted-cron-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wfDeleted))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $1 WHERE id = $2`, "*/11 * * * *", wfDeleted.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $1 WHERE id = $2`, "*/11 * * * *", wfDeleted.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"set cron deleted error = %v", err)
@@ -5486,7 +5486,7 @@ func TestListCronWorkflows(t *testing.T) {
 			"delete project row error = %v", err)
 	}
 
-	cronWfs, err := q.ListCronWorkflows(ctx)
+	cronWfs, err := q.ListCronPipelines(ctx)
 	require.NoError(t, err)
 	require.Len(t, cronWfs,
 
@@ -5667,7 +5667,7 @@ func TestUpdateRunDebugMode(t *testing.T) {
 		ErrRunNotFound)
 }
 
-func TestCreateWorkflowVersionSnapshot(t *testing.T) {
+func TestCreatePipelineVersionSnapshot(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -5675,29 +5675,29 @@ func TestCreateWorkflowVersionSnapshot(t *testing.T) {
 	projectID := testutil.ID("project-wf-version-snapshot")
 	job := mustCreateJob(t, ctx, q, projectID)
 
-	// Create workflow
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-snap", Slug: "wf-snap-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	// Create pipeline
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-snap", Slug: "wf-snap-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// Add steps
-	step1 := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "step-a"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step1 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-a"}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step1))
 
-	step2 := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "step-b", DependsOn: []string{"step-a"}}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step2 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-b", DependsOn: []string{"step-a"}}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step2))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
+	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
 		wf.ID, 1))
 
 	// Snapshot version 1
 
 	// List steps by version 1
-	steps, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, 1)
+	steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, steps, 2)
 
-	// Verify step refs and that returned IDs map to canonical workflow_steps IDs.
+	// Verify step refs and that returned IDs map to canonical pipeline_steps IDs.
 	refs := make(map[string]bool)
 	idByRef := make(map[string]string, len(steps))
 	for _, s := range steps {
@@ -5710,24 +5710,24 @@ func TestCreateWorkflowVersionSnapshot(t *testing.T) {
 		ID || idByRef["step-b"] !=
 		step2.ID)
 
-	// Snapshot nonexistent workflow
-	err = q.CreateWorkflowVersionSnapshot(ctx, newID(), 1)
+	// Snapshot nonexistent pipeline
+	err = q.CreatePipelineVersionSnapshot(ctx, newID(), 1)
 	require.ErrorIs(t, err, store.
-		ErrWorkflowNotFound)
+		ErrPipelineNotFound)
 }
 
-func TestListStepsByWorkflowVersion_Empty(t *testing.T) {
+func TestListStepsByPipelineVersion_Empty(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	// No snapshot exists for this workflow/version
-	steps, err := q.ListStepsByWorkflowVersion(ctx, newID(), 99)
+	// No snapshot exists for this pipeline/version
+	steps, err := q.ListStepsByPipelineVersion(ctx, newID(), 99)
 	require.NoError(t, err)
 	require.Empty(t, steps)
 }
 
-func TestWorkflowVersionSnapshot_MultipleVersions(t *testing.T) {
+func TestPipelineVersionSnapshot_MultipleVersions(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -5735,32 +5735,32 @@ func TestWorkflowVersionSnapshot_MultipleVersions(t *testing.T) {
 	projectID := testutil.ID("project-wf-multi-version")
 	job := mustCreateJob(t, ctx, q, projectID)
 
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-multi", Slug: "wf-multi-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-multi", Slug: "wf-multi-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// V1: one step
-	step1 := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "only-step-v1"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step1 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "only-step-v1"}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step1))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
+	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
 		wf.ID, 1))
 
-	// Update workflow to v2
+	// Update pipeline to v2
 	wf.Name = "wf-multi-v2"
-	require.NoError(t, q.UpdateWorkflow(ctx, wf))
+	require.NoError(t, q.UpdatePipeline(ctx, wf))
 	require.Equal(t, 2, wf.
 		Version,
 	)
 
 	// Add a second step for v2
-	step2 := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "new-step-v2"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step2 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "new-step-v2"}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step2))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
+	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
 		wf.ID, 2))
 
 	// V1 should have 1 step
-	v1Steps, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, 1)
+	v1Steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, v1Steps,
 
@@ -5770,7 +5770,7 @@ func TestWorkflowVersionSnapshot_MultipleVersions(t *testing.T) {
 		v1Steps[0].StepRef)
 
 	// V2 should have 2 steps
-	v2Steps, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, 2)
+	v2Steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 2)
 	require.NoError(t, err)
 	require.Len(t, v2Steps,
 
@@ -6032,39 +6032,39 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 	require.Len(t, page3, 1)
 }
 
-func TestGetWorkflowBySlug(t *testing.T) {
+func TestGetPipelineBySlug(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-wf-by-slug")
-	wf := &domain.Workflow{
+	wf := &domain.Pipeline{
 		ID:          newID(),
 		ProjectID:   projectID,
-		Name:        "My Workflow",
-		Slug:        "my-workflow-slug",
-		Description: "A test workflow",
+		Name:        "My Pipeline",
+		Slug:        "my-pipeline-slug",
+		Description: "A test pipeline",
 		Enabled:     true,
 		TimeoutSecs: 300,
 		Version:     1,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// Retrieve by slug
-	got, err := q.GetWorkflowBySlug(ctx, projectID, "my-workflow-slug")
+	got, err := q.GetPipelineBySlug(ctx, projectID, "my-pipeline-slug")
 	require.NoError(t, err)
 	require.Equal(t, wf.ID,
 
 		got.ID)
-	require.Equal(t, "My Workflow",
+	require.Equal(t, "My Pipeline",
 
 		got.
 			Name)
-	require.Equal(t, "my-workflow-slug",
+	require.Equal(t, "my-pipeline-slug",
 
 		got.Slug,
 	)
-	require.Equal(t, "A test workflow",
+	require.Equal(t, "A test pipeline",
 
 		got.Description,
 	)
@@ -6074,34 +6074,34 @@ func TestGetWorkflowBySlug(t *testing.T) {
 	)
 
 	// Nonexistent slug
-	_, err = q.GetWorkflowBySlug(ctx, projectID, "nonexistent-slug")
+	_, err = q.GetPipelineBySlug(ctx, projectID, "nonexistent-slug")
 	require.ErrorIs(t, err, store.
-		ErrWorkflowNotFound)
+		ErrPipelineNotFound)
 
 	// Wrong project
-	_, err = q.GetWorkflowBySlug(ctx, testutil.ID("wrong-project"), "my-workflow-slug")
+	_, err = q.GetPipelineBySlug(ctx, testutil.ID("wrong-project"), "my-pipeline-slug")
 	require.ErrorIs(t, err, store.
-		ErrWorkflowNotFound)
+		ErrPipelineNotFound)
 }
 
-func TestListWorkflowRunsByProject(t *testing.T) {
+func TestListPipelineRunsByProject(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-wfrun-by-project")
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-list", Slug: "wf-list-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-list", Slug: "wf-list-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	// Create 3 workflow runs with different statuses
-	run1 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	// Create 3 pipeline runs with different statuses
+	run1 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run1))
 
-	run2 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	run2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run2))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run2.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run2.
 		ID, domain.WfStatusPending,
 
 		domain.
@@ -6111,17 +6111,17 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 
 	// Transition to running
 
-	run3 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "cron"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	run3 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "cron"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run3))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run3.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run3.
 		ID, domain.WfStatusPending,
 
 		domain.
 			WfStatusRunning,
 
 		nil))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run3.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run3.
 		ID, domain.WfStatusRunning,
 
 		domain.
@@ -6131,13 +6131,13 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 			Now()}))
 
 	// List all, should be 3
-	all, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 100, nil)
+	all, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), nil, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, all, 3)
 
 	// Filter by running status
 	runningStatus := domain.WfStatusRunning
-	running, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), &runningStatus, 100, nil)
+	running, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), &runningStatus, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, running,
 
@@ -6148,7 +6148,7 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 
 	// Filter by completed status
 	completedStatus := domain.WfStatusCompleted
-	completed, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), &completedStatus, 100, nil)
+	completed, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), &completedStatus, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, completed,
 
@@ -6158,38 +6158,38 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 		completed[0].ID)
 
 	// Pagination: limit=2
-	page1, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 2, nil)
+	page1, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), nil, 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 2, &domain.PageCursor{CreatedAt: cursor})
+	page2, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), nil, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 
 	// Different project should be empty
-	empty, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), nil, 100, nil)
+	empty, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), nil, 100, nil)
 	require.NoError(t, err)
 	require.Empty(t, empty)
 }
 
-func TestWorkflowVersionSnapshot(t *testing.T) {
+func TestPipelineVersionSnapshot(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-wf-version-snapshot-basic")
 	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-version", Slug: "wf-version-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-version", Slug: "wf-version-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "step-version"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-version"}
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		step))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
+	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
 		wf.ID, 1))
 
-	steps, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, 1)
+	steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, steps, 1)
 	require.Equal(t, "step-version",
@@ -6653,19 +6653,19 @@ func TestUpdateJob_GeneratesNewVersionID(t *testing.T) {
 	require.NotEmpty(t, job.VersionID)
 }
 
-func TestCreateWorkflow_SetsVersionID(t *testing.T) {
+func TestCreatePipeline_SetsVersionID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
+	w := &domain.Pipeline{
 		ProjectID: testutil.ID("proj-wf-vid"),
 		Name:      "wf-test",
 		Slug:      "wf-test",
 		Enabled:   true,
 		CreatedBy: "user-wf-creator",
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 	require.NotEmpty(t, w.VersionID)
 	require.Equal(t, domain.
 		VersionPolicyPin,
@@ -6673,7 +6673,7 @@ func TestCreateWorkflow_SetsVersionID(t *testing.T) {
 		w.VersionPolicy,
 	)
 
-	got, err := q.GetWorkflow(ctx, w.ID)
+	got, err := q.GetPipeline(ctx, w.ID)
 	require.NoError(t, err)
 	require.Equal(t, w.VersionID,
 
@@ -6686,24 +6686,24 @@ func TestCreateWorkflow_SetsVersionID(t *testing.T) {
 	)
 }
 
-func TestUpdateWorkflow_GeneratesNewVersionID(t *testing.T) {
+func TestUpdatePipeline_GeneratesNewVersionID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
+	w := &domain.Pipeline{
 		ProjectID: testutil.ID("proj-wf-vid-upd"),
 		Name:      "wf-upd",
 		Slug:      "wf-upd",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
 	oldVersionID := w.VersionID
 
 	w.Name = "wf-updated"
 	w.UpdatedBy = "user-updater"
-	require.NoError(t, q.UpdateWorkflow(ctx, w))
+	require.NoError(t, q.UpdatePipeline(ctx, w))
 	require.NotEqual(t, oldVersionID,
 
 		w.VersionID,
@@ -6878,30 +6878,30 @@ func TestListJobsByTag_KeyValue(t *testing.T) {
 			ID)
 }
 
-func TestListWorkflowsByTag(t *testing.T) {
+func TestListPipelinesByTag(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
+	w := &domain.Pipeline{
 		ProjectID: testutil.ID("proj-wf-tags"),
 		Name:      "tagged-wf",
 		Slug:      "tagged-wf",
 		Enabled:   true,
 		Tags:      map[string]string{"service": "payments"},
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
-	workflows, err := q.ListWorkflowsByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "payments", 50, nil)
+	pipelines, err := q.ListPipelinesByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "payments", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, workflows,
+	require.Len(t, pipelines,
 
 		1)
 
 	// Wrong value
-	workflows2, err := q.ListWorkflowsByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "wrong", 50, nil)
+	pipelines2, err := q.ListPipelinesByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "wrong", 50, nil)
 	require.NoError(t, err)
-	require.Empty(t, workflows2)
+	require.Empty(t, pipelines2)
 }
 
 func TestJobEmptyTags(t *testing.T) {
@@ -7090,7 +7090,7 @@ func TestListResourcePolicies_MultipleUsers(t *testing.T) {
 	for _, userID := range []string{"user-a", "user-b", "user-c"} {
 		p := &domain.ResourcePolicy{
 			ProjectID:    testutil.ID("proj-rp-multi"),
-			ResourceType: "workflow",
+			ResourceType: "pipeline",
 			ResourceID:   testutil.ID("wf-1"),
 			UserID:       userID,
 			Actions:      []string{"read"},
@@ -7099,7 +7099,7 @@ func TestListResourcePolicies_MultipleUsers(t *testing.T) {
 			ctx, p))
 	}
 
-	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-multi")), "workflow", testutil.ID("wf-1"), 50, nil)
+	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-multi")), "pipeline", testutil.ID("wf-1"), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, policies,
 
@@ -7560,23 +7560,23 @@ func TestGetJobBySlug_IncludesNewFields(t *testing.T) {
 		got.Tags["tier"])
 }
 
-// Test hardening: Workflows with new fields
+// Test hardening: Pipelines with new fields
 
-func TestCreateWorkflow_TagsPersisted(t *testing.T) {
+func TestCreatePipeline_TagsPersisted(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
+	w := &domain.Pipeline{
 		ProjectID: testutil.ID("proj-wf-tags-persist"),
 		Name:      "tagged-wf",
 		Slug:      "tagged-wf-" + newID(),
 		Enabled:   true,
 		Tags:      map[string]string{"team": "core", "env": "staging"},
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
-	got, err := q.GetWorkflow(ctx, w.ID)
+	got, err := q.GetPipeline(ctx, w.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.Tags)
 	require.False(t, got.Tags["team"] !=
@@ -7585,24 +7585,24 @@ func TestCreateWorkflow_TagsPersisted(t *testing.T) {
 	)
 }
 
-func TestUpdateWorkflow_TagsUpdated(t *testing.T) {
+func TestUpdatePipeline_TagsUpdated(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
+	w := &domain.Pipeline{
 		ProjectID: testutil.ID("proj-wf-tags-update"),
 		Name:      "wf-update-tags",
 		Slug:      "wf-update-tags-" + newID(),
 		Enabled:   true,
 		Tags:      map[string]string{"old": "value"},
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
 	w.Tags = map[string]string{"new": "value"}
-	require.NoError(t, q.UpdateWorkflow(ctx, w))
+	require.NoError(t, q.UpdatePipeline(ctx, w))
 
-	got, err := q.GetWorkflow(ctx, w.ID)
+	got, err := q.GetPipeline(ctx, w.ID)
 	require.NoError(t, err)
 	require.Equal(t, "value",
 
@@ -7615,25 +7615,25 @@ func TestUpdateWorkflow_TagsUpdated(t *testing.T) {
 	}
 }
 
-func TestUpdateWorkflow_SetsUpdatedBy(t *testing.T) {
+func TestUpdatePipeline_SetsUpdatedBy(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
+	w := &domain.Pipeline{
 		ProjectID: testutil.ID("proj-wf-updatedby"),
 		Name:      "wf-updatedby",
 		Slug:      "wf-updatedby-" + newID(),
 		Enabled:   true,
 		CreatedBy: "creator",
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
 	w.UpdatedBy = "editor"
 	w.Name = "wf-updated"
-	require.NoError(t, q.UpdateWorkflow(ctx, w))
+	require.NoError(t, q.UpdatePipeline(ctx, w))
 
-	got, err := q.GetWorkflow(ctx, w.ID)
+	got, err := q.GetPipeline(ctx, w.ID)
 	require.NoError(t, err)
 	require.Equal(t, "editor",
 
@@ -7721,25 +7721,25 @@ func TestListJobsByTag_SpecialCharsInTagValue(t *testing.T) {
 	require.Len(t, jobs, 1)
 }
 
-func TestListWorkflowsByTag_KeyOnly(t *testing.T) {
+func TestListPipelinesByTag_KeyOnly(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projID := testutil.ID("proj-wf-tag-key-" + newID())
-	w := &domain.Workflow{
+	w := &domain.Pipeline{
 		ProjectID: projID,
 		Name:      "wf-tagged",
 		Slug:      "wf-tagged-" + newID(),
 		Enabled:   true,
 		Tags:      map[string]string{"env": "staging"},
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
 	// Key-only search.
-	workflows, err := q.ListWorkflowsByTagScoped(ctx, scopedProject(projID), "env", "", 50, nil)
+	pipelines, err := q.ListPipelinesByTagScoped(ctx, scopedProject(projID), "env", "", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, workflows,
+	require.Len(t, pipelines,
 
 		1)
 }
@@ -7796,38 +7796,38 @@ func TestListRunsByProjectFilteredByTag(t *testing.T) {
 			ID)
 }
 
-func TestListWorkflowRunsByTag(t *testing.T) {
+func TestListPipelineRunsByTag(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-wfruntag-" + newID())
-	wf := &domain.Workflow{ProjectID: projectID, Name: "WF RunTag", Slug: "wf-runtag-" + newID(), Tags: map[string]string{"env": "staging"}, Enabled: true}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ProjectID: projectID, Name: "WF RunTag", Slug: "wf-runtag-" + newID(), Tags: map[string]string{"env": "staging"}, Enabled: true}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	wfRun := &domain.WorkflowRun{
-		WorkflowID:      wf.ID,
+	wfRun := &domain.PipelineRun{
+		PipelineID:      wf.ID,
 		ProjectID:       projectID,
 		Tags:            map[string]string{"release": "v2"},
 		Status:          domain.WfStatusPending,
 		TriggeredBy:     domain.TriggerManual,
-		WorkflowVersion: wf.Version,
+		PipelineVersion: wf.Version,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
-	wfRun2 := &domain.WorkflowRun{
-		WorkflowID:      wf.ID,
+	wfRun2 := &domain.PipelineRun{
+		PipelineID:      wf.ID,
 		ProjectID:       projectID,
 		Tags:            map[string]string{"release": "v1"},
 		Status:          domain.WfStatusPending,
 		TriggeredBy:     domain.TriggerManual,
-		WorkflowVersion: wf.Version,
+		PipelineVersion: wf.Version,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
 
-	runs, err := q.ListWorkflowRunsByTagScoped(ctx, scopedProject(projectID), "release", "v2", 100, nil)
+	runs, err := q.ListPipelineRunsByTagScoped(ctx, scopedProject(projectID), "release", "v2", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, wfRun.
@@ -7855,7 +7855,7 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 	require.NoError(t, q.AppendAuditEvents(ctx,
 		ev2))
 
-	ev3 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-b", ActorType: "api_key", Action: "workflow.update", ResourceType: "workflow", ResourceID: testutil.ID("wf-1")}
+	ev3 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-b", ActorType: "api_key", Action: "pipeline.update", ResourceType: "pipeline", ResourceID: testutil.ID("wf-1")}
 	require.NoError(t, q.AppendAuditEvents(ctx,
 		ev3))
 
@@ -8278,59 +8278,59 @@ func TestGetJobVersionByVersionID(t *testing.T) {
 	require.Equal(t, "job-version-id-v1", got.Name)
 }
 
-func TestListWorkflowVersions(t *testing.T) {
+func TestListPipelineVersions(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-versions-" + newID())
+	projectID := testutil.ID("project-pipeline-versions-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID:   new(projectID),
 		Name:        new("wf-versions"),
 		Slug:        new("wf-versions-" + newID()),
-		Description: new("workflow versions test"),
+		Description: new("pipeline versions test"),
 	})
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $2, cron_timezone = $3 WHERE id = $1`, wf.ID, "*/5 * * * *", "UTC"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $2, cron_timezone = $3 WHERE id = $1`, wf.ID, "*/5 * * * *", "UTC"); err != nil {
 		require.Failf(t, "test failure",
 
-			"set workflow cron fields error = %v", err)
+			"set pipeline cron fields error = %v", err)
 	}
 	wf.Cron = "*/5 * * * *"
 	wf.CronTimezone = "UTC"
 
 	stepRef := "step-" + newID()
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, q.CreatePipelineStep(ctx,
 		&domain.
-			WorkflowStep{
-			ID: newID(), WorkflowID: wf.
+			PipelineStep{
+			ID: newID(), PipelineID: wf.
 				ID, JobID: job.ID, StepRef: stepRef,
 		}))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
+	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
 		wf.ID, wf.Version,
 	))
 
 	v1VersionID := "wfv1-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflow_versions SET version_id = $3 WHERE workflow_id = $1 AND version = $2`, wf.ID, 1, v1VersionID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_versions SET version_id = $3 WHERE pipeline_id = $1 AND version = $2`, wf.ID, 1, v1VersionID); err != nil {
 		require.Failf(t, "test failure",
 
-			"set workflow version_id v1 error = %v", err)
+			"set pipeline version_id v1 error = %v", err)
 	}
 
 	wf.Name = "wf-versions-v2"
-	require.NoError(t, q.UpdateWorkflow(ctx, wf))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
+	require.NoError(t, q.UpdatePipeline(ctx, wf))
+	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
 		wf.ID, wf.Version,
 	))
 
 	v2VersionID := "wfv2-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflow_versions SET version_id = $3 WHERE workflow_id = $1 AND version = $2`, wf.ID, 2, v2VersionID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_versions SET version_id = $3 WHERE pipeline_id = $1 AND version = $2`, wf.ID, 2, v2VersionID); err != nil {
 		require.Failf(t, "test failure",
 
-			"set workflow version_id v2 error = %v", err)
+			"set pipeline version_id v2 error = %v", err)
 	}
 
-	versions, err := q.ListWorkflowVersions(ctx, wf.ID, 10)
+	versions, err := q.ListPipelineVersions(ctx, wf.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, versions,
 
@@ -8340,46 +8340,46 @@ func TestListWorkflowVersions(t *testing.T) {
 		versions[1].Version != 1)
 }
 
-func TestGetWorkflowVersionByVersionID(t *testing.T) {
+func TestGetPipelineVersionByVersionID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := testutil.ID("project-workflow-version-id-" + newID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	projectID := testutil.ID("project-pipeline-version-id-" + newID())
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID:   new(projectID),
 		Name:        new("wf-version-id"),
 		Slug:        new("wf-version-id-" + newID()),
-		Description: new("workflow version id test"),
+		Description: new("pipeline version id test"),
 	})
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $2, cron_timezone = $3 WHERE id = $1`, wf.ID, "*/10 * * * *", "UTC"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $2, cron_timezone = $3 WHERE id = $1`, wf.ID, "*/10 * * * *", "UTC"); err != nil {
 		require.Failf(t, "test failure",
 
-			"set workflow cron fields error = %v", err)
+			"set pipeline cron fields error = %v", err)
 	}
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
+	require.NoError(t, q.CreatePipelineVersionSnapshot(ctx,
 		wf.ID, wf.Version,
 	))
 
 	versionID := "wfid-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflow_versions SET version_id = $3 WHERE workflow_id = $1 AND version = $2`, wf.ID, wf.Version, versionID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_versions SET version_id = $3 WHERE pipeline_id = $1 AND version = $2`, wf.ID, wf.Version, versionID); err != nil {
 		require.Failf(t, "test failure",
 
-			"set workflow version_id error = %v", err)
+			"set pipeline version_id error = %v", err)
 	}
 
-	versions, err := q.ListWorkflowVersions(ctx, wf.ID, 10)
+	versions, err := q.ListPipelineVersions(ctx, wf.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, versions,
 
 		1)
 	require.NotEmpty(t, versions[0].VersionID)
 
-	got, err := q.GetWorkflowVersionByVersionID(ctx, wf.ID, versions[0].VersionID)
+	got, err := q.GetPipelineVersionByVersionID(ctx, wf.ID, versions[0].VersionID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		versions[0].ID ||
-		got.WorkflowID !=
+		got.PipelineID !=
 			wf.ID ||
 		got.Version !=
 			wf.Version,
@@ -9040,15 +9040,15 @@ func TestEventTriggerGetByStepRunID(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-step-" + newID())
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
 	now := time.Now().UTC()
 	trigger := &domain.EventTrigger{
 		ID:                newID(),
 		EventKey:          "evt-step-" + newID(),
 		ProjectID:         projectID,
-		SourceType:        "workflow_step",
-		WorkflowRunID:     wfRun.ID,
-		WorkflowStepRunID: stepRun.ID,
+		SourceType:        "pipeline_step",
+		PipelineRunID:     wfRun.ID,
+		PipelineStepRunID: stepRun.ID,
 		Status:            domain.EventTriggerStatusWaiting,
 		RequestPayload:    json.RawMessage(`{"kind":"wait-step"}`),
 		TimeoutSecs:       90,
@@ -9218,13 +9218,13 @@ func TestListEventTriggersByProject_Filters(t *testing.T) {
 	projectID := testutil.ID("proj-event-trigger-list-project-" + newID())
 	otherProjectID := testutil.ID("proj-event-trigger-list-project-other-" + newID())
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
 	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	_, runOther := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
-	mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-wf-waiting-"+newID(), now.Add(-30*time.Second), nil)
-	mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-list-proj-wf-received-"+newID(), now.Add(-20*time.Second), new(now.Add(-10*time.Second)))
+	mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-wf-waiting-"+newID(), now.Add(-30*time.Second), nil)
+	mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-list-proj-wf-received-"+newID(), now.Add(-20*time.Second), new(now.Add(-10*time.Second)))
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-job-waiting-"+newID(), now.Add(-10*time.Second), nil, nil)
 	mustCreateJobRunEventTrigger(t, ctx, q, otherProjectID, runOther.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-other-"+newID(), now.Add(-5*time.Second), nil, nil)
 
@@ -9234,9 +9234,9 @@ func TestListEventTriggersByProject_Filters(t *testing.T) {
 
 		2)
 
-	byWorkflowRun, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), "", wfRun.ID, "", 20, nil)
+	byPipelineRun, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), "", wfRun.ID, "", 20, nil)
 	require.NoError(t, err)
-	require.Len(t, byWorkflowRun,
+	require.Len(t, byPipelineRun,
 
 		2)
 
@@ -9431,14 +9431,14 @@ func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-list-stale-" + newID())
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
 	_, jobRun := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	// A run that waits on an event has been started, and opened the wait afterwards.
 	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET started_at = now() WHERE id = $1`, jobRun.ID)
 	require.NoError(t, err)
 
 	oldReceived := time.Now().UTC().Add(-time.Minute)
-	staleStep := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-stale-step-"+newID(), oldReceived.Add(-time.Second), &oldReceived)
+	staleStep := mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-stale-step-"+newID(), oldReceived.Add(-time.Second), &oldReceived)
 	staleJob := mustCreateJobRunEventTrigger(t, ctx, q, projectID, jobRun.ID, domain.EventTriggerStatusReceived, "evt-stale-job-"+newID(), oldReceived.Add(-time.Second), &oldReceived, nil)
 	recentReceived := time.Now().UTC().Add(-10 * time.Second)
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, jobRun.ID, domain.EventTriggerStatusReceived, "evt-not-stale-"+newID(), recentReceived.Add(-time.Second), &recentReceived, nil)
@@ -9462,18 +9462,18 @@ func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
 	)
 }
 
-func TestCancelEventTriggersByWorkflowRun_WaitingOnly(t *testing.T) {
+func TestCancelEventTriggersByPipelineRun_WaitingOnly(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("proj-event-trigger-cancel-wf-" + newID())
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
-	waiting := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-cancel-wf-waiting-"+newID(), time.Now().UTC().Add(-time.Minute), nil)
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
+	waiting := mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-cancel-wf-waiting-"+newID(), time.Now().UTC().Add(-time.Minute), nil)
 	receivedAt := time.Now().UTC().Add(-time.Minute)
-	received := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-cancel-wf-received-"+newID(), time.Now().UTC().Add(-time.Minute), &receivedAt)
+	received := mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-cancel-wf-received-"+newID(), time.Now().UTC().Add(-time.Minute), &receivedAt)
 
-	affected, err := q.CancelEventTriggersByWorkflowRunScoped(ctx, scopedProject(projectID), wfRun.ID)
+	affected, err := q.CancelEventTriggersByPipelineRunScoped(ctx, scopedProject(projectID), wfRun.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, affected)
 
@@ -10070,18 +10070,18 @@ func mustCreateJobRunWithBuildFactory(t *testing.T, ctx context.Context, q *stor
 	return job, run
 }
 
-func mustCreateWorkflowStepFixture(t *testing.T, ctx context.Context, q *store.Queries, projectID string, stepStatus domain.StepRunStatus) (*domain.Workflow, *domain.WorkflowRun, *domain.WorkflowStepRun) {
+func mustCreatePipelineStepFixture(t *testing.T, ctx context.Context, q *store.Queries, projectID string, stepStatus domain.StepRunStatus) (*domain.Pipeline, *domain.PipelineRun, *domain.PipelineStepRun) {
 	t.Helper()
 
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
-		Name:      new("workflow-" + newID()),
-		Slug:      new("workflow-slug-" + newID()),
+		Name:      new("pipeline-" + newID()),
+		Slug:      new("pipeline-slug-" + newID()),
 	})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID), StepRef: new("step-" + newID())})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
-	stepRun := testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{Status: new(stepStatus), StepRef: new(step.StepRef)})
+	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: new(stepJob.ID), StepRef: new("step-" + newID())})
+	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
+	stepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{Status: new(stepStatus), StepRef: new(step.StepRef)})
 
 	return wf, wfRun, stepRun
 }
@@ -10128,13 +10128,13 @@ func mustCreateJobRunEventTrigger(
 	return trigger
 }
 
-func mustCreateWorkflowStepEventTrigger(
+func mustCreatePipelineStepEventTrigger(
 	t *testing.T,
 	ctx context.Context,
 	q *store.Queries,
 	projectID string,
-	workflowRunID string,
-	workflowStepRunID string,
+	pipelineRunID string,
+	pipelineStepRunID string,
 	status string,
 	eventKey string,
 	requestedAt time.Time,
@@ -10146,9 +10146,9 @@ func mustCreateWorkflowStepEventTrigger(
 		ID:                newID(),
 		EventKey:          eventKey,
 		ProjectID:         projectID,
-		SourceType:        "workflow_step",
-		WorkflowRunID:     workflowRunID,
-		WorkflowStepRunID: workflowStepRunID,
+		SourceType:        "pipeline_step",
+		PipelineRunID:     pipelineRunID,
+		PipelineStepRunID: pipelineStepRunID,
 		Status:            status,
 		RequestPayload:    json.RawMessage(`{"source":"step"}`),
 		TimeoutSecs:       180,

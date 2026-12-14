@@ -265,7 +265,7 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	t.Run("normal scopes pass through", func(t *testing.T) {
 		t.Parallel()
 
-		c := &oidcClaims{Scope: "jobs:read jobs:write runs:read workflows:trigger"}
+		c := &oidcClaims{Scope: "jobs:read jobs:write runs:read pipelines:trigger"}
 		scopes := c.Scopes()
 		require.Len(t, scopes,
 			4)

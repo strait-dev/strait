@@ -186,7 +186,7 @@ STRAIT_CRASH_KILLS=1000 STRAIT_CRASH_STRICT=1 go test -tags crash -run TestP0Bar
 
 | Variable | Effect |
 |---|---|
-| `STRAIT_CRASH_KILLS` | How many kills `RunKills` runs; a test reads it with `KillsFromEnv` and falls back to 100. CI uses 200 and the `Crash` workflow by hand defaults to 1,000, but for the [shards with their own count](#in-ci). Tests with a fixed number of kills (such as `TestAllEngineProcessesKilled`) ignore it. |
+| `STRAIT_CRASH_KILLS` | How many kills `RunKills` runs; a test reads it with `KillsFromEnv` and falls back to 100. CI uses 200 and the `Crash` pipeline by hand defaults to 1,000, but for the [shards with their own count](#in-ci). Tests with a fixed number of kills (such as `TestAllEngineProcessesKilled`) ignore it. |
 | `STRAIT_CRASH_SEED` | Seeds the gaps and victims of `RunScheduledKills`, so a failing run repeats. A test logs the seed it used. |
 | `STRAIT_CRASH_LOG_DIR` | Writes every line each process logs to `<dir>/<process>.log`, across restarts. The harness keeps only the last 200 lines, so a stall in the middle of a long run needs this. |
 | `STRAIT_CRASH_STRICT=1` | Known failures run and fail instead of skipping (see below). |
@@ -196,7 +196,7 @@ STRAIT_CRASH_KILLS=1000 STRAIT_CRASH_STRICT=1 go test -tags crash -run TestP0Bar
 **Known failures.** A bar the engine misses because of a filed bug is listed in `knownMisses`
 or guarded by `knownMiss(t, "<issue>")` (`internal/crash/known_failures_test.go`). Outside
 `STRAIT_CRASH_STRICT=1` the miss is logged and the rest of the test still runs, so an unrelated
-change is not red on a pull request; the release pull request and the `Crash` workflow by hand are
+change is not red on a pull request; the release pull request and the `Crash` pipeline by hand are
 strict, so a release stays red until the bug is fixed. The pull request that fixes the bug removes the
 entry. Never fix an engine bug inside a test change.
 
@@ -217,7 +217,7 @@ the only place the kill points' own tests run.
 | `ci:crash` label | 200 | no | no | 2 | 30 min |
 | `ci:full` label | 200 | no | yes | 2 | 30 min |
 | Release pull request | 200 | yes | yes | 2 | 30 min |
-| The `Crash` workflow by hand | 1,000 | yes | yes | 1 | 240 min |
+| The `Crash` pipeline by hand | 1,000 | yes | yes | 1 | 240 min |
 
 A test that measures a bar shares the runner with another shard in CI. When one misses its bound
 there, run it alone before calling it a regression.
@@ -291,7 +291,7 @@ Five places hold load tests, each with its own harness:
   labeled `master` or else the first label in alphabetical order. The
   recorded results are in [the system benchmark ledger](../test/loadtest/sysbench/ledger/README.md).
 
-  `sysbench -capacity` is the capacity matrix: twelve areas (HTTP runs, gRPC workers, workflow
+  `sysbench -capacity` is the capacity matrix: twelve areas (HTTP runs, gRPC workers, pipeline
   chains, fan-out and DAGs, schedules, event waits, job chaining, webhook deliveries, API reads,
   SSE streams, and multi-tenant limits), each driven as a step load on one server until a step
   breaks the objective, on every binary and a fresh database per cell. The objective is p99
@@ -319,7 +319,7 @@ Five places hold load tests, each with its own harness:
 
 In CI:
 
-| Workflow | Runs | Trigger |
+| Pipeline | Runs | Trigger |
 |---|---|---|
 | `loadtest.yml` | the Vegeta tests in four jobs of two lanes and, beside them in a job of their own, the capacity checks: the quick validation, the quick `TestP0*` tier, and the `internal/e2e` load tests when the integration suite does not run | `ci:load`, `ci:full`, the release pull request, a manual run of `CI` with the `load` or `full` suite, or of `Load Tests` |
 | `p0-baseline.yml` | `TestP0*` alone | manual |
@@ -341,7 +341,7 @@ STRAIT_HEARTBEAT_COST=1000,10000 go test -tags integration -run TestHeartbeatFlu
 ## Benchmarks
 
 `Benchmark*` functions sit next to the code they measure. Compare before and after with
-`-count` of at least 5 and `benchstat`; one run is noise. The Benchmarks workflow runs them
+`-count` of at least 5 and `benchstat`; one run is noise. The Benchmarks pipeline runs them
 by hand only.
 
 ## Diagnosing a load run

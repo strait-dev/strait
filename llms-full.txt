@@ -6,14 +6,14 @@ For the shorter index, see https://strait.dev/llms.txt.
 
 ## Product Summary
 
-Strait lets teams define jobs, trigger runs, schedule recurring work, retry failures, coordinate workflow steps, and inspect execution history.
+Strait lets teams define jobs, trigger runs, schedule recurring work, retry failures, coordinate pipeline steps, and inspect execution history.
 
 Use Strait when you need:
 
 - retries, timeouts, and `dead_letter` recovery
 - recurring jobs with run history
 - private workers for jobs inside a private network
-- workflows with approvals, waits, and compensation steps
+- pipelines with approvals, waits, and compensation steps
 - live updates, webhooks, audit events, and logs
 - SDKs for TypeScript, Python, Go, Ruby, and Rust
 
@@ -39,11 +39,11 @@ Runs are individual executions of a job. A run usually moves from `queued` to `e
 Learn more: https://docs.strait.dev/concepts/runs
 Related: https://docs.strait.dev/guides/handle-failed-runs
 
-### Workflows
+### Pipelines
 
-Workflows coordinate several jobs and steps. Steps can run in order or in parallel, wait for approval, pause for an event, or run compensation steps after failure.
+Pipelines coordinate several jobs and steps. Steps can run in order or in parallel, wait for approval, pause for an event, or run compensation steps after failure.
 
-Learn more: https://docs.strait.dev/concepts/workflows
+Learn more: https://docs.strait.dev/concepts/pipelines
 
 ### Execution Modes
 
@@ -76,16 +76,16 @@ Related: https://docs.strait.dev/guides/private-workers
 
 ## Advanced
 
-- Durable Workflows: https://docs.strait.dev/concepts/durable-workflows
+- Durable Pipelines: https://docs.strait.dev/concepts/durable-pipelines
 - Compensating Transactions: https://docs.strait.dev/concepts/compensating-transactions
 - Adaptive Concurrency: https://docs.strait.dev/concepts/adaptive-concurrency
 - Canary Deployments: https://docs.strait.dev/concepts/canary-deployments
 - Cost Budgets: https://docs.strait.dev/concepts/cost-budgets
 - SLOs and Anomaly Detection: https://docs.strait.dev/concepts/slos
 - Debug Bundles: https://docs.strait.dev/concepts/debug-bundles
-- Workflow Simulator: https://docs.strait.dev/concepts/workflow-simulator
-- Workflow Test Suites: https://docs.strait.dev/concepts/workflow-test-suites
-- Workflow Debugger: https://docs.strait.dev/concepts/workflow-debugger
+- Pipeline Simulator: https://docs.strait.dev/concepts/pipeline-simulator
+- Pipeline Test Suites: https://docs.strait.dev/concepts/pipeline-test-suites
+- Pipeline Debugger: https://docs.strait.dev/concepts/pipeline-debugger
 - Architecture: https://docs.strait.dev/architecture
 
 ## Guides
@@ -99,7 +99,7 @@ Related: https://docs.strait.dev/guides/private-workers
 - Security: https://docs.strait.dev/guides/security
 - SDK Integration: https://docs.strait.dev/guides/sdk-integration
 - Event Triggers: https://docs.strait.dev/guides/event-triggers
-- Workflow Approvals: https://docs.strait.dev/guides/workflow-approvals
+- Pipeline Approvals: https://docs.strait.dev/guides/pipeline-approvals
 - Audit Events: https://docs.strait.dev/guides/audit-events
 
 ## SDKs
@@ -120,7 +120,7 @@ Related: https://docs.strait.dev/guides/private-workers
 
 - Strait and Message Queues: https://docs.strait.dev/compare/message-queues
 - Strait and Cron: https://docs.strait.dev/compare/cron
-- Strait and Workflow Engines: https://docs.strait.dev/compare/workflow-engines
+- Strait and Pipeline Engines: https://docs.strait.dev/compare/pipeline-engines
 - When Not to Use Strait: https://docs.strait.dev/compare/when-not-to-use-strait
 
 ## API and CLI

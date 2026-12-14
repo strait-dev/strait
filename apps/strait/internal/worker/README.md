@@ -23,8 +23,8 @@ off the call path, also from the pass over late results that one process at a ti
   over 64 lock shards.
 - Seams the config supplies: `ExecutorStore`, `queue.Queue`, `RunAdmission` (budget and concurrency check
   before a call; `ErrRunHeld` and `ErrRunRefused` say what happens to the run, any other error requeues it
-  with a growing delay), `RunCostRecorder`, `WorkflowCallback` (`OnJobRunTerminal`), `ChainLedger`,
-  `OnCompleteTrigger`, `WorkflowTriggerer`, and the worker dispatcher.
+  with a growing delay), `RunCostRecorder`, `PipelineCallback` (`OnJobRunTerminal`), `ChainLedger`,
+  `OnCompleteTrigger`, `PipelineTriggerer`, and the worker dispatcher.
 
 ## Hides
 
@@ -47,7 +47,7 @@ and `crashpoint`. It knows the worker plane through `dispatch` only. Imported by
 
 Writes a run's state, attempt and claim through `store` (`MoveRuns`, `UpdateRunStatus`), the run's webhook
 delivery rows with the move that ends it, the endpoint circuit and health score rows, and the heartbeat of
-`run_attempts`. Reads jobs, job versions, environments and their endpoint overrides, workflows and the
+`run_attempts`. Reads jobs, job versions, environments and their endpoint overrides, pipelines and the
 step run of a pipeline job. It never writes `usage_daily` or the cost ledger directly: the store records the
 cost with the final move and `usage` settles what is left owed (`RunMove.Charge`).
 
@@ -122,7 +122,7 @@ debt, and `usage.RunCostRecorder.SweepOwed` records it. The semantics are in [us
 
 ### Work after a run ends
 
-The cost record and the workflow callback of a finished run each go to an `afterRunWork`: at most
+The cost record and the pipeline callback of a finished run each go to an `afterRunWork`: at most
 `afterRunLimit` (4) of each run at once, so a burst of finished runs cannot take every connection of the
 dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue with no bound:
 adding to it never blocks and never drops, also for a callback that ends another run. A panic in one is
@@ -143,7 +143,7 @@ A claimed run beats every `HEARTBEAT_INTERVAL` (5 s) in one batch write. A run w
 the late writes of the old holder are refused by the claim fence. Heartbeats outlive the poll context and
 end only when the pool is idle, and a panic in one beat does not stop the next ones, so a run draining
 through shutdown keeps its claim. `Drain` stops claiming first (a poll in flight still hands its runs to a
-running pool), then finishes the pool, then waits for workflow callbacks and run cost records (10 s each),
+running pool), then finishes the pool, then waits for pipeline callbacks and run cost records (10 s each),
 and closes the event channel only once the pool is idle so no event is dropped. `Drain` returns when
 `WORKER_DRAIN_TIMEOUT` ends, also if a customer does not answer, and cancels no call before the process
 ends. Runs still in flight then are recovered through lease expiry. Model: `specs/drain`.

@@ -1,6 +1,6 @@
 ---
 title: "Canary Deployments"
-description: "Roll out a new job or workflow version to a percentage of traffic before promoting to 100%."
+description: "Roll out a new job or pipeline version to a percentage of traffic before promoting to 100%."
 sidebarTitle: "Canary Deploys"
 ---
 
@@ -10,17 +10,17 @@ sidebarTitle: "Canary Deploys"
 - [Inspect runs and logs](/guides/inspect-runs)
 - [Use the Jobs API](/api-reference/jobs)
 
-Canary deployments let you roll out a new workflow version to a small percentage of traffic before promoting it to 100%. If the new version has problems, you catch them before they affect every run.
+Canary deployments let you roll out a new pipeline version to a small percentage of traffic before promoting it to 100%. If the new version has problems, you catch them before they affect every run.
 
-A canary always compares two versions of the same workflow: a `source_version` that currently serves traffic and a `target_version` you want to roll out. Both are the integer [version](/concepts/versioning) counters Strait assigns each time you publish a workflow.
+A canary always compares two versions of the same pipeline: a `source_version` that currently serves traffic and a `target_version` you want to roll out. Both are the integer [version](/concepts/versioning) counters Strait assigns each time you publish a pipeline.
 
 ## When to Use It
 
-You've updated your order-fulfillment workflow to call a new payment provider. Instead of switching all traffic at once, you send 10% of new runs to the updated version. If error rates stay low, you promote to 25%, then 50%, then 100%. With `auto_promote` on, Strait takes those steps itself and rolls back if errors spike.
+You've updated your order-fulfillment pipeline to call a new payment provider. Instead of switching all traffic at once, you send 10% of new runs to the updated version. If error rates stay low, you promote to 25%, then 50%, then 100%. With `auto_promote` on, Strait takes those steps itself and rolls back if errors spike.
 
 ## How It Works
 
-When a canary deployment is active, Strait routes each new workflow run to either the source or target version based on the traffic split. Runs already in progress always finish on the version they started with.
+When a canary deployment is active, Strait routes each new pipeline run to either the source or target version based on the traffic split. Runs already in progress always finish on the version they started with.
 
 A canary with `auto_promote` on is checked once `interval` has passed since its last change. Strait looks at the target version runs started since the canary began that ended since that change, so each traffic step is judged on new runs. A run that did not complete (`failed`, `timed_out`, `compensated`, `compensation_failed`) counts as a failure, and a canceled run is not counted.
 
@@ -37,7 +37,7 @@ curl -X POST http://localhost:8080/v1/canary-deployments \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "workflow_id": "order-fulfillment",
+    "pipeline_id": "order-fulfillment",
     "source_version": 1,
     "target_version": 2,
     "traffic_pct": 10,
@@ -55,10 +55,10 @@ This creates a canary that starts at 10% traffic. Duration fields are encoded as
 
 ## Promoting Manually
 
-If `auto_promote` is disabled, promote the canary by updating the traffic percentage on the workflow:
+If `auto_promote` is disabled, promote the canary by updating the traffic percentage on the pipeline:
 
 ```bash
-curl -X PATCH http://localhost:8080/v1/workflows/order-fulfillment/canary \
+curl -X PATCH http://localhost:8080/v1/pipelines/order-fulfillment/canary \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "traffic_pct": 100 }'
@@ -71,11 +71,11 @@ Setting traffic to 100% completes the canary and makes the target version the ne
 If the target version is causing problems, roll back:
 
 ```bash
-curl -X POST http://localhost:8080/v1/workflows/order-fulfillment/canary/rollback \
+curl -X POST http://localhost:8080/v1/pipelines/order-fulfillment/canary/rollback \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-New runs use the source version until the workflow is edited again, whether you rolled back or Strait did. In-flight target runs finish on their version. `GET /v1/workflows/{workflowID}/canary` returns the split of an active canary, and answers `404` once it has completed or rolled back.
+New runs use the source version until the pipeline is edited again, whether you rolled back or Strait did. In-flight target runs finish on their version. `GET /v1/pipelines/{pipelineID}/canary` returns the split of an active canary, and answers `404` once it has completed or rolled back.
 
 ## Job Canaries
 
@@ -110,5 +110,5 @@ Job canaries are moved by hand: they take no `auto_promote` settings. Reading ne
 ## Related
 
 - [Versioning](/concepts/versioning)
-- [Workflows](/concepts/workflows)
+- [Pipelines](/concepts/pipelines)
 - [SLOs and Anomaly Detection](/concepts/slos)

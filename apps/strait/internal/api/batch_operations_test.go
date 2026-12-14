@@ -158,28 +158,28 @@ func TestHandleBulkCancelAll_NoFilters(t *testing.T) {
 	}
 }
 
-// handleBulkCancelWorkflowRuns tests.
+// handleBulkCancelPipelineRuns tests.
 
-func TestHandleBulkCancelWorkflowRuns_Success(t *testing.T) {
+func TestHandleBulkCancelPipelineRuns_Success(t *testing.T) {
 	t.Parallel()
 
-	var got domain.WorkflowRunEnd
-	srv := newWorkflowTestServerWithCallback(t, &APIStoreMock{}, &mockQueue{}, nil, &mockWorkflowTrigger{
-		endRunsFn: func(_ context.Context, _ store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+	var got domain.PipelineRunEnd
+	srv := newPipelineTestServerWithCallback(t, &APIStoreMock{}, &mockQueue{}, nil, &mockPipelineTrigger{
+		endRunsFn: func(_ context.Context, _ store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error) {
 			got = end
 			return ids, nil
 		},
 	}, nil)
 	t.Cleanup(func() {
-		assert.Equal(t, domain.WorkflowRunEnd{
+		assert.Equal(t, domain.PipelineRunEnd{
 			Status: domain.WfStatusCanceled,
 			Error:  "canceled by user (bulk)",
-			Reason: "parent workflow canceled (bulk)",
+			Reason: "parent pipeline canceled (bulk)",
 		}, got)
 	})
 
 	w := httptest.NewRecorder()
-	req := authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-cancel", `{"workflow_run_ids":["wr-1","wr-2"]}`, "proj-1")
+	req := authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-cancel", `{"pipeline_run_ids":["wr-1","wr-2"]}`, "proj-1")
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
 		w.Code,
@@ -196,13 +196,13 @@ func TestHandleBulkCancelWorkflowRuns_Success(t *testing.T) {
 	)
 }
 
-func TestHandleBulkCancelWorkflowRuns_EmptyIDs(t *testing.T) {
+func TestHandleBulkCancelPipelineRuns_EmptyIDs(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	req := authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-cancel", `{"workflow_run_ids":[]}`, "proj-1")
+	req := authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-cancel", `{"pipeline_run_ids":[]}`, "proj-1")
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnprocessableEntity,
 

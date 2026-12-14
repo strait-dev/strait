@@ -17,23 +17,23 @@ import (
 	"strait/internal/store"
 )
 
-// envEditRoute is one route that changes a job, a workflow, or a run. status is the run state it can act in.
+// envEditRoute is one route that changes a job, a pipeline, or a run. status is the run state it can act in.
 type envEditRoute struct {
 	name, method, path, body string
-	status                   domain.WorkflowRunStatus
+	status                   domain.PipelineRunStatus
 	row                      string
 }
 
 // newEnvEditFixture extends the start fixture with what the editing routes read
-// and write. Job and workflow slugs equal their ids. job-chained is a staging
+// and write. Job and pipeline slugs equal their ids. job-chained is a staging
 // job that already chains to job-prod.
-func newEnvEditFixture(t *testing.T, environmentID string, status domain.WorkflowRunStatus) *envStartFixture {
+func newEnvEditFixture(t *testing.T, environmentID string, status domain.PipelineRunStatus) *envStartFixture {
 	t.Helper()
 	f := newEnvStartFixture(t, environmentID)
 	ms := f.store
 	ms.GetAPIKeyByHashFunc = func(context.Context, string) (*domain.APIKey, error) {
 		key := eventEnvKey(f.rawKey, environmentID)
-		key.Scopes = []string{domain.ScopeJobsWrite, domain.ScopeWorkflowsWrite}
+		key.Scopes = []string{domain.ScopeJobsWrite, domain.ScopePipelinesWrite}
 		return key, nil
 	}
 
@@ -54,8 +54,8 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 	}
 	ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) { return getJob(id) }
 	ms.GetJobBySlugFunc = func(_ context.Context, _ store.TenantScope, slug string) (*domain.Job, error) { return getJob(slug) }
-	getWorkflow := ms.GetWorkflowFunc
-	ms.GetWorkflowBySlugFunc = func(ctx context.Context, _, slug string) (*domain.Workflow, error) { return getWorkflow(ctx, slug) }
+	getPipeline := ms.GetPipelineFunc
+	ms.GetPipelineBySlugFunc = func(ctx context.Context, _, slug string) (*domain.Pipeline, error) { return getPipeline(ctx, slug) }
 	ms.CreateJobFunc = func(_ context.Context, job *domain.Job) error {
 		job.ID = "new-job"
 		f.record("create job " + job.Slug)
@@ -70,26 +70,26 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 		if id != "wf-staging" && id != "wf-prod" {
 			return nil, domain.ErrCanaryNotFound
 		}
-		return &domain.CanaryDeployment{WorkflowID: id, SourceVersion: 1, TargetVersion: 2, Status: "active"}, nil
+		return &domain.CanaryDeployment{PipelineID: id, SourceVersion: 1, TargetVersion: 2, Status: "active"}, nil
 	}
-	ms.ListStepsByWorkflowFunc = func(context.Context, string) ([]domain.WorkflowStep, error) {
-		return []domain.WorkflowStep{{StepRef: "run", JobID: "job-staging"}}, nil
+	ms.ListStepsByPipelineFunc = func(context.Context, string) ([]domain.PipelineStep, error) {
+		return []domain.PipelineStep{{StepRef: "run", JobID: "job-staging"}}, nil
 	}
-	ms.CreateWorkflowFunc = func(_ context.Context, wf *domain.Workflow) error {
-		wf.ID = "new-workflow"
-		f.record("create workflow " + wf.Slug)
+	ms.CreatePipelineFunc = func(_ context.Context, wf *domain.Pipeline) error {
+		wf.ID = "new-pipeline"
+		f.record("create pipeline " + wf.Slug)
 		return nil
 	}
-	ms.UpdateWorkflowFunc = func(_ context.Context, wf *domain.Workflow) error {
-		f.record("update workflow " + wf.ID)
+	ms.UpdatePipelineFunc = func(_ context.Context, wf *domain.Pipeline) error {
+		f.record("update pipeline " + wf.ID)
 		return nil
 	}
-	ms.DeleteWorkflowFunc = func(_ context.Context, id string) error {
-		f.record("delete workflow " + id)
+	ms.DeletePipelineFunc = func(_ context.Context, id string) error {
+		f.record("delete pipeline " + id)
 		return nil
 	}
 	ms.CreateCanaryDeploymentFunc = func(_ context.Context, canary *domain.CanaryDeployment) error {
-		f.record("canary " + canary.WorkflowID)
+		f.record("canary " + canary.PipelineID)
 		return nil
 	}
 	ms.UpdateCanaryDeploymentTrafficFunc = func(_ context.Context, _ store.ProjectScope, id string, _ int) error {
@@ -101,8 +101,8 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 		return nil
 	}
 
-	getRun := ms.GetWorkflowRunFunc
-	ms.GetWorkflowRunFunc = func(ctx context.Context, id string) (*domain.WorkflowRun, error) {
+	getRun := ms.GetPipelineRunFunc
+	ms.GetPipelineRunFunc = func(ctx context.Context, id string) (*domain.PipelineRun, error) {
 		run, err := getRun(ctx, id)
 		if err != nil {
 			return nil, err
@@ -110,10 +110,10 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 		run.Status = status
 		return run, nil
 	}
-	ms.GetStepRunByWorkflowRunAndRefFunc = func(_ context.Context, runID, ref string) (*domain.WorkflowStepRun, error) {
-		return &domain.WorkflowStepRun{ID: "sr-" + runID, WorkflowRunID: runID, StepRef: ref, Status: domain.StepCompleted}, nil
+	ms.GetStepRunByPipelineRunAndRefFunc = func(_ context.Context, runID, ref string) (*domain.PipelineStepRun, error) {
+		return &domain.PipelineStepRun{ID: "sr-" + runID, PipelineRunID: runID, StepRef: ref, Status: domain.StepCompleted}, nil
 	}
-	f.engine.endRunsFn = func(_ context.Context, _ store.ProjectScope, ids []string, _ domain.WorkflowRunEnd) ([]string, error) {
+	f.engine.endRunsFn = func(_ context.Context, _ store.ProjectScope, ids []string, _ domain.PipelineRunEnd) ([]string, error) {
 		for _, id := range ids {
 			f.record("cancel " + id)
 		}
@@ -145,7 +145,7 @@ func (f *envStartFixture) send(route envEditRoute) *httptest.ResponseRecorder {
 }
 
 func envProgressRoutes(runID string) []envEditRoute {
-	base := "/v1/workflow-runs/" + runID
+	base := "/v1/pipeline-runs/" + runID
 	step := base + "/steps/run/"
 	return []envEditRoute{
 		{"approve a step of " + runID, http.MethodPost, step + "approve", `{}`, domain.WfStatusRunning, ""},
@@ -157,41 +157,41 @@ func envProgressRoutes(runID string) []envEditRoute {
 	}
 }
 
-func envWorkflowRoutes(workflowID string) []envEditRoute {
-	base := "/v1/workflows/" + workflowID
+func envPipelineRoutes(pipelineID string) []envEditRoute {
+	base := "/v1/pipelines/" + pipelineID
 	return []envEditRoute{
-		{name: "edit " + workflowID, method: http.MethodPatch, path: base, body: `{"description":"edited"}`},
-		{name: "delete " + workflowID, method: http.MethodDelete, path: base},
-		{name: "clone " + workflowID, method: http.MethodPost, path: base + "/clone", body: `{}`},
-		{name: "move canary traffic of " + workflowID, method: http.MethodPatch, path: base + "/canary", body: `{"traffic_pct":50}`},
-		{name: "roll back the canary of " + workflowID, method: http.MethodPost, path: base + "/canary/rollback"},
-		envCanaryCreate(workflowID, 1, 2),
+		{name: "edit " + pipelineID, method: http.MethodPatch, path: base, body: `{"description":"edited"}`},
+		{name: "delete " + pipelineID, method: http.MethodDelete, path: base},
+		{name: "clone " + pipelineID, method: http.MethodPost, path: base + "/clone", body: `{}`},
+		{name: "move canary traffic of " + pipelineID, method: http.MethodPatch, path: base + "/canary", body: `{"traffic_pct":50}`},
+		{name: "roll back the canary of " + pipelineID, method: http.MethodPost, path: base + "/canary/rollback"},
+		envCanaryCreate(pipelineID, 1, 2),
 	}
 }
 
-func envCanaryCreate(workflowID string, source, target int) envEditRoute {
+func envCanaryCreate(pipelineID string, source, target int) envEditRoute {
 	body, err := json.Marshal(map[string]any{
-		"workflow_id": workflowID, "source_version": source, "target_version": target, "traffic_pct": 10,
+		"pipeline_id": pipelineID, "source_version": source, "target_version": target, "traffic_pct": 10,
 	})
 	if err != nil {
 		panic(err)
 	}
 	return envEditRoute{
-		name: "create a canary on " + workflowID, method: http.MethodPost, path: "/v1/canary-deployments", body: string(body),
+		name: "create a canary on " + pipelineID, method: http.MethodPost, path: "/v1/canary-deployments", body: string(body),
 	}
 }
 
-func envWorkflowCreate(name, steps string) envEditRoute {
+func envPipelineCreate(name, steps string) envEditRoute {
 	return envEditRoute{
-		name: "create a workflow that " + name, method: http.MethodPost, path: "/v1/workflows",
+		name: "create a pipeline that " + name, method: http.MethodPost, path: "/v1/pipelines",
 		body: `{"project_id":"proj-1","name":"new","slug":"new","steps":[` + steps + `]}`,
 	}
 }
 
-func envWorkflowSteps(workflowID, name, steps string) envEditRoute {
+func envPipelineSteps(pipelineID, name, steps string) envEditRoute {
 	return envEditRoute{
-		name: "edit " + workflowID + " so that it " + name, method: http.MethodPatch,
-		path: "/v1/workflows/" + workflowID, body: `{"steps":[` + steps + `]}`,
+		name: "edit " + pipelineID + " so that it " + name, method: http.MethodPatch,
+		path: "/v1/pipelines/" + pipelineID, body: `{"steps":[` + steps + `]}`,
 	}
 }
 
@@ -211,7 +211,7 @@ const (
 	envStagingStep  = `{"step_ref":"run","job_id":"job-staging"}`
 	envProdStep     = `{"step_ref":"run","job_id":"job-prod"}`
 	envApprovalStep = `{"step_ref":"run","step_type":"approval","approval_approvers":["user-1"]}`
-	envProdSubStep  = `{"step_ref":"run","step_type":"sub_workflow","sub_workflow_id":"wf-prod"}`
+	envProdSubStep  = `{"step_ref":"run","step_type":"sub_pipeline","sub_pipeline_id":"wf-prod"}`
 )
 
 func TestEnvironmentKeyEditRoutes(t *testing.T) {
@@ -220,24 +220,24 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 	refused := slices.Concat(
 		envEditRows("ACC-157", envProgressRoutes("run-prod")...),
 		envEditRows("ACC-157", envProgressRoutes("run-old")...),
-		envEditRows("ACC-158", envWorkflowRoutes("wf-prod")...),
+		envEditRows("ACC-158", envPipelineRoutes("wf-prod")...),
 		envEditRows("ACC-158",
 			envCanaryCreate("wf-moved", 1, 2),
-			envWorkflowCreate("runs a production job", envProdStep),
-			envWorkflowCreate("runs no job", envApprovalStep),
-			envWorkflowCreate("runs a production sub-workflow", envProdSubStep),
-			envWorkflowSteps("wf-staging", "runs a production job", envProdStep),
-			envWorkflowSteps("wf-staging", "runs no job", envApprovalStep),
-			envWorkflowSteps("wf-prod", "runs a staging job", envStagingStep),
+			envPipelineCreate("runs a production job", envProdStep),
+			envPipelineCreate("runs no job", envApprovalStep),
+			envPipelineCreate("runs a production sub-pipeline", envProdSubStep),
+			envPipelineSteps("wf-staging", "runs a production job", envProdStep),
+			envPipelineSteps("wf-staging", "runs no job", envApprovalStep),
+			envPipelineSteps("wf-prod", "runs a staging job", envStagingStep),
 		),
 		envEditRows("ACC-159",
 			envJobCreate("chains to a production job", `"on_complete_trigger_job":"job-prod"`),
-			envJobCreate("chains to a production workflow", `"on_complete_trigger_workflow":"wf-prod"`),
+			envJobCreate("chains to a production pipeline", `"on_complete_trigger_pipeline":"wf-prod"`),
 			envJobCreate("chains on failure to a production job", `"on_failure_trigger_job":"job-prod"`),
-			envJobCreate("chains on failure to a production workflow", `"on_failure_trigger_workflow":"wf-prod"`),
+			envJobCreate("chains on failure to a production pipeline", `"on_failure_trigger_pipeline":"wf-prod"`),
 			envJobCreate("chains to a job that does not exist yet", `"on_complete_trigger_job":"later"`),
 			envJobUpdate("job-staging", "chain a job to production", `{"on_complete_trigger_job":"job-prod"}`),
-			envJobUpdate("job-staging", "chain a job to a production workflow", `{"on_failure_trigger_workflow":"wf-prod"}`),
+			envJobUpdate("job-staging", "chain a job to a production pipeline", `{"on_failure_trigger_pipeline":"wf-prod"}`),
 			envJobUpdate("job-chained", "edit a job that chains to production", `{"description":"edited"}`),
 			envEditRoute{name: "clone a job that chains to production", method: http.MethodPost, path: "/v1/jobs/job-chained/clone", body: `{"name":"copy","slug":"copy"}`},
 		),
@@ -257,15 +257,15 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 
 	allowed := slices.Concat(
 		envEditRows("ACC-157", envProgressRoutes("run-staging")...),
-		envEditRows("ACC-158", envWorkflowRoutes("wf-staging")...),
+		envEditRows("ACC-158", envPipelineRoutes("wf-staging")...),
 		envEditRows("ACC-158",
-			envWorkflowCreate("runs a staging job", envStagingStep),
-			envWorkflowSteps("wf-staging", "keeps running a staging job", `{"step_ref":"run","job_id":"job-staging","timeout_secs_override":30}`),
+			envPipelineCreate("runs a staging job", envStagingStep),
+			envPipelineSteps("wf-staging", "keeps running a staging job", `{"step_ref":"run","job_id":"job-staging","timeout_secs_override":30}`),
 		),
 		envEditRows("ACC-159",
 			envJobCreate("chains to a staging job", `"on_complete_trigger_job":"job-staging"`),
 			envJobCreate("chains to itself", `"on_failure_trigger_job":"new"`),
-			envJobCreate("chains to a staging workflow", `"on_complete_trigger_workflow":"wf-staging"`),
+			envJobCreate("chains to a staging pipeline", `"on_complete_trigger_pipeline":"wf-staging"`),
 			envJobUpdate("job-staging", "chain a job inside staging", `{"on_complete_trigger_job":"job-staging"}`),
 			envJobUpdate("job-chained", "remove a chain to production", `{"on_complete_trigger_job":""}`),
 		),
@@ -299,8 +299,8 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 		f := newEnvEditFixture(t, "env-staging", domain.WfStatusRunning)
 
 		w := f.send(envEditRoute{
-			method: http.MethodPost, path: "/v1/workflow-runs/bulk-cancel",
-			body: `{"workflow_run_ids":["run-staging","run-prod","run-old","run-missing"]}`,
+			method: http.MethodPost, path: "/v1/pipeline-runs/bulk-cancel",
+			body: `{"pipeline_run_ids":["run-staging","run-prod","run-old","run-missing"]}`,
 		})
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -311,7 +311,7 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 		t.Parallel()
 		f := newEnvEditFixture(t, "env-staging", domain.WfStatusFailed)
 
-		w := f.send(envEditRoute{method: http.MethodPost, path: "/v1/workflow-runs/run-prod/compensate"})
+		w := f.send(envEditRoute{method: http.MethodPost, path: "/v1/pipeline-runs/run-prod/compensate"})
 
 		assert.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
 		assert.Empty(t, f.started)
@@ -319,16 +319,16 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 
 	t.Run("a check that cannot be made changes nothing", func(t *testing.T) {
 		t.Parallel()
-		routes := slices.Concat(envProgressRoutes("run-staging"), envWorkflowRoutes("wf-staging"), []envEditRoute{
-			envWorkflowCreate("runs a staging job", envStagingStep),
-			envJobUpdate("job-staging", "chain a job to a workflow", `{"on_complete_trigger_workflow":"wf-staging"}`),
+		routes := slices.Concat(envProgressRoutes("run-staging"), envPipelineRoutes("wf-staging"), []envEditRoute{
+			envPipelineCreate("runs a staging job", envStagingStep),
+			envJobUpdate("job-staging", "chain a job to a pipeline", `{"on_complete_trigger_pipeline":"wf-staging"}`),
 		})
 		for _, route := range routes {
 			f := newEnvEditFixture(t, "env-staging", route.status)
-			f.store.ListStepsByWorkflowVersionFunc = func(context.Context, string, int) ([]domain.WorkflowStep, error) {
+			f.store.ListStepsByPipelineVersionFunc = func(context.Context, string, int) ([]domain.PipelineStep, error) {
 				return nil, errors.New("database unavailable")
 			}
-			if route.name == "create a workflow that runs a staging job" {
+			if route.name == "create a pipeline that runs a staging job" {
 				calls := 0
 				getJob := f.store.GetJobFunc
 				f.store.GetJobFunc = func(ctx context.Context, id string) (*domain.Job, error) {

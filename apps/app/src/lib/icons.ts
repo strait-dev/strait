@@ -60,7 +60,7 @@ import {
 // Navigation / layout
 export const DashboardIcon = Home07Icon;
 export const BriefcaseIcon = Briefcase01Icon;
-export const WorkflowIcon = GitBranchIcon;
+export const PipelineIcon = GitBranchIcon;
 
 // Actions
 export const PlayActionIcon = PlayIcon;

@@ -25,29 +25,29 @@ type ChainStore interface {
 	AdmissionStore
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
-	GetWorkflowPolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error)
-	GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error)
-	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
+	GetPipelinePolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.PipelinePolicy, error)
+	GetPipelineScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Pipeline, error)
+	ListStepsByPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
 }
 
 var _ ChainStore = (*store.Queries)(nil)
 
-// WorkflowStarter starts a workflow run.
-type WorkflowStarter interface {
-	TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage,
-		triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error)
+// PipelineStarter starts a pipeline run.
+type PipelineStarter interface {
+	TriggerPipeline(ctx context.Context, pipelineID, projectID string, payload json.RawMessage,
+		triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error)
 }
 
 // Chain starts what a finished run chains to. A chained job passes the same job
 // check, limits and cost budget as a trigger and is pinned to the job's version
-// the same way. A chained workflow passes the project's workflow policy, as a
-// triggered one does, and is started by the workflow engine, which applies the
-// workflow's own limits.
+// the same way. A chained pipeline passes the project's pipeline policy, as a
+// triggered one does, and is started by the pipeline engine, which applies the
+// pipeline's own limits.
 type Chain struct {
 	store      ChainStore
 	admission  Admission
 	triggerer  *Triggerer
-	workflows  WorkflowStarter
+	pipelines  PipelineStarter
 	defaultTTL time.Duration
 }
 
@@ -61,13 +61,13 @@ type ChainConfig struct {
 	DeadLetter DeadLetterLimit
 }
 
-// NewChain returns a Chain. A nil workflows starts no workflow.
-func NewChain(s ChainStore, q Queue, workflows WorkflowStarter, cfg ChainConfig) *Chain {
+// NewChain returns a Chain. A nil pipelines starts no pipeline.
+func NewChain(s ChainStore, q Queue, pipelines PipelineStarter, cfg ChainConfig) *Chain {
 	return &Chain{
 		store:      s,
 		admission:  Admission{Store: s, Queue: q},
 		triggerer:  NewTriggerer(s, q, WithDeadLetterLimit(cfg.DeadLetter)),
-		workflows:  workflows,
+		pipelines:  pipelines,
 		defaultTTL: cfg.DefaultRunTTL,
 	}
 }
@@ -116,60 +116,60 @@ func (c *Chain) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	return nil
 }
 
-// TriggerWorkflow starts a chained workflow once per run that finished, which
+// TriggerPipeline starts a chained pipeline once per run that finished, which
 // extraTags names under domain.ChainTagSourceRun. A repeat starts nothing and returns a
-// workflow run with only its ids set. The key claim commits before the engine creates the run, and
+// pipeline run with only its ids set. The key claim commits before the engine creates the run, and
 // the next start takes over a claim that names no run, so two starts can both reach the engine; the
 // unique index on the source run lets only one of them create the run.
-func (c *Chain) TriggerWorkflow(
+func (c *Chain) TriggerPipeline(
 	ctx context.Context,
-	workflowID, projectID string,
+	pipelineID, projectID string,
 	payload json.RawMessage,
 	triggeredBy string,
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
-) (*domain.WorkflowRun, error) {
-	if c.workflows == nil {
-		return nil, errors.New("chain workflow: workflows are not available")
+) (*domain.PipelineRun, error) {
+	if c.pipelines == nil {
+		return nil, errors.New("chain pipeline: pipelines are not available")
 	}
-	if err := c.checkWorkflowPolicy(ctx, workflowID, projectID); err != nil {
+	if err := c.checkPipelinePolicy(ctx, pipelineID, projectID); err != nil {
 		return nil, err
 	}
 	txStore, ok := c.store.(triggerTxStore)
 	source := extraTags[domain.ChainTagSourceRun]
 	if !ok || source == "" {
-		return c.workflows.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+		return c.pipelines.TriggerPipeline(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides, extraTags)
 	}
 
 	key := store.TriggerKey{
 		ProjectID:    projectID,
-		Kind:         store.TriggerKeyWorkflow,
-		DefinitionID: workflowID,
+		Kind:         store.TriggerKeyPipeline,
+		DefinitionID: pipelineID,
 		Key:          chainKeyPrefix + source,
 	}
 	claim, heldBy, err := claimChainKey(ctx, txStore, key)
 	if err != nil {
-		return nil, fmt.Errorf("chain workflow: %w", err)
+		return nil, fmt.Errorf("chain pipeline: %w", err)
 	}
 	if heldBy != "" {
-		return &domain.WorkflowRun{ID: heldBy, WorkflowID: workflowID, ProjectID: projectID}, nil
+		return &domain.PipelineRun{ID: heldBy, PipelineID: pipelineID, ProjectID: projectID}, nil
 	}
 
-	run, err := c.workflows.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+	run, err := c.pipelines.TriggerPipeline(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides, extraTags)
 	if errors.Is(err, domain.ErrChainAlreadyStarted) {
 		// Another start of the same end took over this claim and created the run first, so the
 		// database refused this one. The chain has started; the claim is no longer this start's.
-		return &domain.WorkflowRun{WorkflowID: workflowID, ProjectID: projectID}, nil
+		return &domain.PipelineRun{PipelineID: pipelineID, ProjectID: projectID}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("chain workflow: %w", err)
+		return nil, fmt.Errorf("chain pipeline: %w", err)
 	}
 	if err := txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
 		return store.SetTriggerKeyRun(txCtx, tx, key, claim, run.ID)
 	}); err != nil {
 		// The run has started and the key still blocks a second one.
-		slog.WarnContext(ctx, "chain workflow: trigger key does not name its run",
-			"workflow_run_id", run.ID, "source_run_id", source, "error", err)
+		slog.WarnContext(ctx, "chain pipeline: trigger key does not name its run",
+			"pipeline_run_id", run.ID, "source_run_id", source, "error", err)
 	}
 	return run, nil
 }
@@ -186,30 +186,30 @@ func claimChainKey(ctx context.Context, txStore triggerTxStore, key store.Trigge
 	return claim, heldBy, err
 }
 
-// checkWorkflowPolicy applies the project's workflow policy to the steps of the
-// workflow's current version. A project without a policy costs one read.
-func (c *Chain) checkWorkflowPolicy(ctx context.Context, workflowID, projectID string) error {
+// checkPipelinePolicy applies the project's pipeline policy to the steps of the
+// pipeline's current version. A project without a policy costs one read.
+func (c *Chain) checkPipelinePolicy(ctx context.Context, pipelineID, projectID string) error {
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return fmt.Errorf("chain workflow: %w", err)
+		return fmt.Errorf("chain pipeline: %w", err)
 	}
-	policy, err := c.store.GetWorkflowPolicyByProjectScoped(ctx, scope)
+	policy, err := c.store.GetPipelinePolicyByProjectScoped(ctx, scope)
 	if err != nil {
-		return fmt.Errorf("chain workflow: load workflow policy: %w", err)
+		return fmt.Errorf("chain pipeline: load pipeline policy: %w", err)
 	}
 	if policy == nil {
 		return nil
 	}
-	wf, err := c.store.GetWorkflowScoped(ctx, scope, workflowID)
+	wf, err := c.store.GetPipelineScoped(ctx, scope, pipelineID)
 	if err != nil {
-		return fmt.Errorf("chain workflow: %w", err)
+		return fmt.Errorf("chain pipeline: %w", err)
 	}
-	steps, err := c.store.ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
+	steps, err := c.store.ListStepsByPipelineVersionScoped(ctx, scope, pipelineID, wf.Version)
 	if err != nil {
-		return fmt.Errorf("chain workflow: load workflow steps: %w", err)
+		return fmt.Errorf("chain pipeline: load pipeline steps: %w", err)
 	}
 	if err := policy.CheckSteps(steps); err != nil {
-		return fmt.Errorf("chain workflow: %w: %w", domain.ErrChainRefused, err)
+		return fmt.Errorf("chain pipeline: %w: %w", domain.ErrChainRefused, err)
 	}
 	return nil
 }

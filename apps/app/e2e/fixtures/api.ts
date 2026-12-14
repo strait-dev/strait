@@ -16,7 +16,7 @@ type EventTrigger = {
   id: string;
   event_key: string;
   source_type: string;
-  workflow_run_id?: string;
+  pipeline_run_id?: string;
   status: string;
   request_payload?: unknown;
   response_payload?: unknown;
@@ -34,16 +34,16 @@ type WebhookDelivery = {
   created_at?: string;
 };
 
-type WorkflowRun = {
+type PipelineRun = {
   id: string;
-  workflow_id: string;
+  pipeline_id: string;
   status: string;
   triggered_by?: string;
-  workflow_version?: number;
+  pipeline_version?: number;
   created_at?: string;
 };
 
-type WorkflowStepRun = {
+type PipelineStepRun = {
   id: string;
   step_ref: string;
   status: string;
@@ -574,7 +574,7 @@ export class ApiHelper {
   }): Promise<WebhookDelivery> {
     const id = randomUUID();
     const payload = {
-      event_type: data.event_type ?? "workflow.completed",
+      event_type: data.event_type ?? "pipeline.completed",
       seeded_by: "apps-app-e2e",
       subscription_id: data.subscription_id,
     };
@@ -630,7 +630,7 @@ export class ApiHelper {
           data.subscription_id,
           this.getProjectId(),
           JSON.stringify(payload),
-          data.event_type ?? "workflow.completed",
+          data.event_type ?? "pipeline.completed",
         ]
       );
     });
@@ -709,7 +709,7 @@ export class ApiHelper {
     limit?: number;
     cursor?: string;
     status?: string;
-    workflow_run_id?: string;
+    pipeline_run_id?: string;
     source_type?: string;
   }) {
     const query = new URLSearchParams();
@@ -722,8 +722,8 @@ export class ApiHelper {
     if (params?.status) {
       query.set("status", params.status);
     }
-    if (params?.workflow_run_id) {
-      query.set("workflow_run_id", params.workflow_run_id);
+    if (params?.pipeline_run_id) {
+      query.set("pipeline_run_id", params.pipeline_run_id);
     }
     if (params?.source_type) {
       query.set("source_type", params.source_type);
@@ -767,8 +767,8 @@ export class ApiHelper {
     throw new Error(`No event trigger matched predicate within ${timeoutMs}ms`);
   }
 
-  // Workflows
-  listWorkflows(params?: { limit?: number; search?: string }) {
+  // Pipelines
+  listPipelines(params?: { limit?: number; search?: string }) {
     const query = new URLSearchParams();
     if (params?.limit) {
       query.set("limit", String(params.limit));
@@ -779,52 +779,52 @@ export class ApiHelper {
     const qs = query.toString();
     return this.request<{ data: Array<{ id: string; name: string }> }>(
       "GET",
-      `/v1/workflows${qs ? `?${qs}` : ""}`
+      `/v1/pipelines${qs ? `?${qs}` : ""}`
     );
   }
 
-  createWorkflow(data: {
+  createPipeline(data: {
     name: string;
     slug?: string;
     description?: string;
     steps?: unknown[];
     enabled?: boolean;
   }) {
-    return this.request<{ id: string; name: string }>("POST", "/v1/workflows", {
+    return this.request<{ id: string; name: string }>("POST", "/v1/pipelines", {
       project_id: this.getProjectId(),
       slug: data.slug ?? slugFromName(data.name),
       ...data,
     });
   }
 
-  getWorkflow(id: string) {
+  getPipeline(id: string) {
     return this.request<{ id: string; name: string; enabled: boolean }>(
       "GET",
-      `/v1/workflows/${id}`
+      `/v1/pipelines/${id}`
     );
   }
 
-  updateWorkflow(id: string, data: { enabled?: boolean }) {
+  updatePipeline(id: string, data: { enabled?: boolean }) {
     return this.request<{ id: string; name: string; enabled: boolean }>(
       "PATCH",
-      `/v1/workflows/${id}`,
+      `/v1/pipelines/${id}`,
       data
     );
   }
 
-  deleteWorkflow(id: string) {
-    return this.request("DELETE", `/v1/workflows/${id}`);
+  deletePipeline(id: string) {
+    return this.request("DELETE", `/v1/pipelines/${id}`);
   }
 
-  triggerWorkflow(id: string, payload?: unknown) {
-    return this.request<WorkflowRun>("POST", `/v1/workflows/${id}/trigger`, {
+  triggerPipeline(id: string, payload?: unknown) {
+    return this.request<PipelineRun>("POST", `/v1/pipelines/${id}/trigger`, {
       project_id: this.getProjectId(),
       payload,
     });
   }
 
-  listWorkflowRuns(
-    workflowId: string,
+  listPipelineRuns(
+    pipelineId: string,
     params?: { limit?: number; cursor?: string }
   ) {
     const query = new URLSearchParams();
@@ -835,48 +835,48 @@ export class ApiHelper {
       query.set("cursor", params.cursor);
     }
     const qs = query.toString();
-    return this.request<{ data: WorkflowRun[] }>(
+    return this.request<{ data: PipelineRun[] }>(
       "GET",
-      `/v1/workflows/${workflowId}/runs${qs ? `?${qs}` : ""}`
+      `/v1/pipelines/${pipelineId}/runs${qs ? `?${qs}` : ""}`
     );
   }
 
-  getWorkflowRun(id: string) {
-    return this.request<WorkflowRun>("GET", `/v1/workflow-runs/${id}`);
+  getPipelineRun(id: string) {
+    return this.request<PipelineRun>("GET", `/v1/pipeline-runs/${id}`);
   }
 
-  cancelWorkflowRun(id: string) {
-    return this.request("DELETE", `/v1/workflow-runs/${id}`);
+  cancelPipelineRun(id: string) {
+    return this.request("DELETE", `/v1/pipeline-runs/${id}`);
   }
 
-  listWorkflowStepRuns(workflowRunId: string, params?: { limit?: number }) {
+  listPipelineStepRuns(pipelineRunId: string, params?: { limit?: number }) {
     const query = new URLSearchParams();
     if (params?.limit) {
       query.set("limit", String(params.limit));
     }
     const qs = query.toString();
-    return this.request<{ data: WorkflowStepRun[] }>(
+    return this.request<{ data: PipelineStepRun[] }>(
       "GET",
-      `/v1/workflow-runs/${workflowRunId}/steps${qs ? `?${qs}` : ""}`
+      `/v1/pipeline-runs/${pipelineRunId}/steps${qs ? `?${qs}` : ""}`
     );
   }
 
-  /** Poll until a workflow run reaches one of the expected statuses. */
-  async waitForWorkflowRunStatus(
-    workflowRunId: string,
+  /** Poll until a pipeline run reaches one of the expected statuses. */
+  async waitForPipelineRunStatus(
+    pipelineRunId: string,
     targetStatuses: string[],
     timeoutMs = 30_000
   ) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const run = await this.getWorkflowRun(workflowRunId);
+      const run = await this.getPipelineRun(pipelineRunId);
       if (targetStatuses.includes(run.status)) {
         return run;
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
     throw new Error(
-      `Workflow run ${workflowRunId} did not reach ${targetStatuses.join(
+      `Pipeline run ${pipelineRunId} did not reach ${targetStatuses.join(
         "/"
       )} within ${timeoutMs}ms`
     );

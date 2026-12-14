@@ -32,11 +32,11 @@ var runWriters = map[string]string{
 	"internal/store/run_moves.go:cancelChildRuns":            "charges: moveRunsSQL",
 	"internal/store/run_moves.go:BulkCancelByFilterScoped":   "charges: moveRunsSQL",
 	"internal/store/run_moves.go:cancelActiveRunsForJob":     "charges: moveRunsSQL",
-	"internal/store/run_moves.go:cancelJobRunsByWorkflowRun": "charges: moveRunsSQL",
+	"internal/store/run_moves.go:cancelJobRunsByPipelineRun": "charges: moveRunsSQL",
 
 	// Moves between unfinished states, and writes that leave the state alone.
 	"internal/store/run_moves.go:RescheduleRun":                  "ends none: to queued or scheduled",
-	"internal/store/run_moves.go:MarkJobRunsPausedByWorkflowRun": "ends none: quietMoveRunsSQL",
+	"internal/store/run_moves.go:MarkJobRunsPausedByPipelineRun": "ends none: quietMoveRunsSQL",
 	"internal/store/run_promotion.go:ActivateScheduledRuns":      "ends none: quietMoveRunsSQL",
 	"internal/store/run_promotion.go:WakeSnoozedRuns":            "ends none: quietMoveRunsSQL",
 	"internal/store/run_promotion.go:RequeuePausedRuns":          "ends none: quietMoveRunsSQL",

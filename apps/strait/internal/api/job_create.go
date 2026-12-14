@@ -52,11 +52,11 @@ type CreateJobRequest struct {
 	Enabled                   *bool               `json:"enabled,omitempty"`
 	QueueName                 string              `json:"queue_name,omitempty"`
 	PoisonPillThreshold       *int                `json:"poison_pill_threshold,omitempty" validate:"omitempty,min=1" doc:"Consecutive identical errors before auto-quarantine to DLQ. NULL or 0 disables."`
-	OnCompleteTriggerWorkflow string              `json:"on_complete_trigger_workflow,omitempty"`
+	OnCompleteTriggerPipeline string              `json:"on_complete_trigger_pipeline,omitempty"`
 	OnCompleteTriggerJob      string              `json:"on_complete_trigger_job,omitempty"`
 	OnCompletePayloadMapping  json.RawMessage     `json:"on_complete_payload_mapping,omitempty"`
 	OnFailureTriggerJob       string              `json:"on_failure_trigger_job,omitempty"`
-	OnFailureTriggerWorkflow  string              `json:"on_failure_trigger_workflow,omitempty"`
+	OnFailureTriggerPipeline  string              `json:"on_failure_trigger_pipeline,omitempty"`
 	OnFailurePayloadMapping   json.RawMessage     `json:"on_failure_payload_mapping,omitempty"`
 }
 
@@ -194,11 +194,11 @@ func setNewJobRetries(job *domain.Job, req *CreateJobRequest) {
 }
 
 func setNewJobChains(job *domain.Job, req *CreateJobRequest) {
-	job.OnCompleteTriggerWorkflow = req.OnCompleteTriggerWorkflow
+	job.OnCompleteTriggerPipeline = req.OnCompleteTriggerPipeline
 	job.OnCompleteTriggerJob = req.OnCompleteTriggerJob
 	job.OnCompletePayloadMapping = req.OnCompletePayloadMapping
 	job.OnFailureTriggerJob = req.OnFailureTriggerJob
-	job.OnFailureTriggerWorkflow = req.OnFailureTriggerWorkflow
+	job.OnFailureTriggerPipeline = req.OnFailureTriggerPipeline
 	job.OnFailurePayloadMapping = req.OnFailurePayloadMapping
 }
 

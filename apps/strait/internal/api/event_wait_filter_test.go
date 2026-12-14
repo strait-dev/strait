@@ -197,31 +197,31 @@ func TestEventWaitFilter_SDKWait(t *testing.T) {
 	})
 }
 
-func TestEventWaitFilter_WorkflowStepDefinition(t *testing.T) {
+func TestEventWaitFilter_PipelineStepDefinition(t *testing.T) {
 	t.Parallel()
-	wait := func(filter string) []workflowStepRequest {
-		return []workflowStepRequest{{
-			StepRef: "wait", StepType: domain.WorkflowStepTypeWaitForEvent, EventKey: "order:1",
+	wait := func(filter string) []pipelineStepRequest {
+		return []pipelineStepRequest{{
+			StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: "order:1",
 			EventFilterExpr: json.RawMessage(filter),
 		}}
 	}
 
 	t.Run("TRIG-076 a wait_for_event step takes a filter", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, strictURLServer().validateWorkflowSteps(t.Context(), wait(`{"has":["state"]}`)))
-		steps := workflowStepsFromRequests(wait(`{"has":["state"]}`))
+		require.NoError(t, strictURLServer().validatePipelineSteps(t.Context(), wait(`{"has":["state"]}`)))
+		steps := pipelineStepsFromRequests(wait(`{"has":["state"]}`))
 		require.Len(t, steps, 1)
 		assert.JSONEq(t, `{"has":["state"]}`, string(steps[0].EventFilterExpr))
 	})
 
 	t.Run("TRIG-076 a filter that cannot be read is refused with the definition", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorContains(t, strictURLServer().validateWorkflowSteps(t.Context(), wait(`{"matches":"paid"}`)), "invalid event_filter_expr")
+		require.ErrorContains(t, strictURLServer().validatePipelineSteps(t.Context(), wait(`{"matches":"paid"}`)), "invalid event_filter_expr")
 	})
 
 	t.Run("TRIG-076 a filter on a step that waits for no event is refused", func(t *testing.T) {
 		t.Parallel()
-		err := strictURLServer().validateWorkflowSteps(t.Context(), []workflowStepRequest{{
+		err := strictURLServer().validatePipelineSteps(t.Context(), []pipelineStepRequest{{
 			StepRef: "run", JobID: "job-1", EventFilterExpr: json.RawMessage(`{"has":["state"]}`),
 		}})
 		require.ErrorContains(t, err, "only allowed on a wait_for_event step")

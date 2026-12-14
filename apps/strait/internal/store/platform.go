@@ -38,8 +38,8 @@ var (
 	// PlatformScheduler runs the timers and sweeps: cron, retries, reaping,
 	// retention, partitions, budgets and the queue's own upkeep.
 	PlatformScheduler = PlatformReason{name: "scheduler"}
-	// PlatformWorkflow advances the steps of any project's workflow runs.
-	PlatformWorkflow = PlatformReason{name: "workflow"}
+	// PlatformPipeline advances the steps of any project's pipeline runs.
+	PlatformPipeline = PlatformReason{name: "pipeline"}
 	// PlatformRelay publishes the outbox of every project.
 	PlatformRelay = PlatformReason{name: "relay"}
 	// PlatformDelivery sends webhooks, notifications and log drains.

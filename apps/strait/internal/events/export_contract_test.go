@@ -38,7 +38,7 @@ func contractEvents(t *testing.T, project string) []namedEvent {
 		events = append(events, namedEvent{name: name, event: event})
 	}
 	id := func(label string) string { return testutil.ID(fmt.Sprintf("contract-%s-%d", label, len(events))) }
-	started := workflowEventTime.Add(time.Second)
+	started := pipelineEventTime.Add(time.Second)
 
 	for _, projectID := range []string{project, uuid.Nil.String()} {
 		states := append(make([]string, 0, len(domain.RunStates())+1), "unknown")
@@ -51,11 +51,11 @@ func contractEvents(t *testing.T, project string) []namedEvent {
 				add(projectID, topic, "run", run, map[string]any{"run_id": run, "job_id": testutil.ID("relay-job"), "state": state}, state)
 			}
 		}
-		for _, topic := range []string{topicWorkflowRunCreated, topicWorkflowRunStateChanged, "workflow_run.deleted"} {
+		for _, topic := range []string{topicPipelineRunCreated, topicPipelineRunStateChanged, "pipeline_run.deleted"} {
 			for _, state := range []string{"pending", "running", "paused", "completed", "failed", "timed_out", "canceled", "compensating", "compensated", "compensation_failed"} {
 				for _, from := range []string{"running", "compensating"} {
-					run := id("workflow-run")
-					add(projectID, topic, "workflow_run", run, map[string]any{"workflow_run_id": run, "state": state, "from": from}, from+" to "+state)
+					run := id("pipeline-run")
+					add(projectID, topic, "pipeline_run", run, map[string]any{"pipeline_run_id": run, "state": state, "from": from}, from+" to "+state)
 				}
 			}
 		}
@@ -67,14 +67,14 @@ func contractEvents(t *testing.T, project string) []namedEvent {
 					if ran {
 						record["started_at"] = started
 					}
-					add(projectID, topic, "workflow_step_run", step, record, fmt.Sprintf("%s ran=%t", state, ran))
+					add(projectID, topic, "pipeline_step_run", step, record, fmt.Sprintf("%s ran=%t", state, ran))
 				}
 			}
 		}
 		for _, topic := range []string{topicApprovalCreated, topicApprovalStateChanged} {
 			for _, state := range []string{"pending", "approved", "rejected"} {
 				approval := id("approval")
-				add(projectID, topic, "workflow_step_approval", approval, map[string]any{"approval_id": approval, "state": state}, state)
+				add(projectID, topic, "pipeline_step_approval", approval, map[string]any{"approval_id": approval, "state": state}, state)
 			}
 		}
 		for _, topic := range []string{topicEventWaitCreated, topicEventWaitChanged, "event_trigger.deleted"} {
@@ -89,7 +89,7 @@ func contractEvents(t *testing.T, project string) []namedEvent {
 		}
 	}
 	for _, topic := range []string{
-		topicRunStateChanged, topicWorkflowRunStateChanged, topicStepRunStateChanged,
+		topicRunStateChanged, topicPipelineRunStateChanged, topicStepRunStateChanged,
 		topicApprovalCreated, topicEventWaitChanged,
 	} {
 		add(project, topic, "unreadable", id("unreadable"), map[string]any{}, "with an empty payload")
@@ -103,15 +103,15 @@ func contractEvents(t *testing.T, project string) []namedEvent {
 func contractStore(project string, events []namedEvent) *relayMemory {
 	memory := newRelayMemory()
 	memory.waits = map[string]store.OutboxEventWait{
-		"wait-event": {ProjectID: project, EventKey: "k", TriggerType: domain.TriggerTypeEvent, RequestedAt: workflowEventTime},
-		"wait-sleep": {ProjectID: project, EventKey: "s", TriggerType: domain.TriggerTypeSleep, RequestedAt: workflowEventTime},
+		"wait-event": {ProjectID: project, EventKey: "k", TriggerType: domain.TriggerTypeEvent, RequestedAt: pipelineEventTime},
+		"wait-sleep": {ProjectID: project, EventKey: "s", TriggerType: domain.TriggerTypeSleep, RequestedAt: pipelineEventTime},
 	}
 	memory.details = map[string]store.OutboxRunDetail{}
 	for i := range events {
 		e := events[i]
 		// Every other run is gone, so both kinds of finished run are covered.
 		if i%2 == 0 {
-			memory.details[e.event.AggregateID] = store.OutboxRunDetail{ProjectID: project, CreatedAt: workflowEventTime}
+			memory.details[e.event.AggregateID] = store.OutboxRunDetail{ProjectID: project, CreatedAt: pipelineEventTime}
 		}
 	}
 	return memory
@@ -209,9 +209,9 @@ func TestRelayExportBatch(t *testing.T) {
 		ctx := context.Background()
 		project := testutil.ID("export-batch-project")
 		run, gone := testutil.ID("export-batch-run"), testutil.ID("export-batch-gone")
-		workflowRun, step := testutil.ID("export-batch-wfr"), testutil.ID("export-batch-step")
-		created, started, finished := workflowEventTime.Add(-time.Second), workflowEventTime, workflowEventTime.Add(2*time.Second)
-		received := workflowEventTime.Add(5 * time.Second)
+		pipelineRun, step := testutil.ID("export-batch-wfr"), testutil.ID("export-batch-step")
+		created, started, finished := pipelineEventTime.Add(-time.Second), pipelineEventTime, pipelineEventTime.Add(2*time.Second)
+		received := pipelineEventTime.Add(5 * time.Second)
 
 		runEvent := func(seq int, runID string) store.OutboxEvent {
 			return relayCapturedEvent(t, seq, project, topicRunStateChanged, "run", runID, map[string]any{
@@ -226,7 +226,7 @@ func TestRelayExportBatch(t *testing.T) {
 		}}
 		memory.waits = map[string]store.OutboxEventWait{
 			"wait-1": {ProjectID: project, EventKey: "new", SourceType: "job_run", TimeoutSecs: 60, RequestedAt: created},
-			"wait-2": {ProjectID: project, EventKey: "old", SourceType: "job_run", TimeoutSecs: 30, RequestedAt: workflowEventTime},
+			"wait-2": {ProjectID: project, EventKey: "old", SourceType: "job_run", TimeoutSecs: 30, RequestedAt: pipelineEventTime},
 		}
 		memory.stepErrors = map[string]store.OutboxStepError{step: {ProjectID: project, Error: "boom"}}
 		memory.events = []store.OutboxEvent{
@@ -234,11 +234,11 @@ func TestRelayExportBatch(t *testing.T) {
 			relayStepEvent(t, 2, project, step, "failed", true),
 			relayCapturedEvent(t, 3, project, topicEventWaitChanged, "event_trigger", "wait-2",
 				map[string]any{"event_trigger_id": "wait-2", "state": "received", "received_at": received}),
-			relayCapturedEvent(t, 4, project, topicApprovalCreated, "workflow_step_approval", "approval", map[string]any{
-				"approval_id": "approval", "workflow_run_id": "wfr", "step_run_id": "sr", "state": "pending", "requested_at": created,
+			relayCapturedEvent(t, 4, project, topicApprovalCreated, "pipeline_step_approval", "approval", map[string]any{
+				"approval_id": "approval", "pipeline_run_id": "wfr", "step_run_id": "sr", "state": "pending", "requested_at": created,
 			}),
 			relayWaitEvent(t, 5, project, "wait-1"),
-			relayWorkflowEvent(t, 6, project, workflowRun, topicWorkflowRunStateChanged, "running", "completed"),
+			relayPipelineEvent(t, 6, project, pipelineRun, topicPipelineRunStateChanged, "running", "completed"),
 			runEvent(7, gone),
 			relayCapturedEvent(t, 8, project, "project.settings_updated", "project", project, map[string]any{}),
 		}
@@ -254,38 +254,38 @@ func TestRelayExportBatch(t *testing.T) {
 
 		require.NoError(t, relay.ExportPending(ctx))
 
-		wfStarted, wfFinished := workflowEventTime.Add(time.Second), workflowEventTime.Add(3*time.Second)
-		stepStarted, stepFinished := workflowEventTime.Add(time.Second), workflowEventTime.Add(1500*time.Millisecond)
+		wfStarted, wfFinished := pipelineEventTime.Add(time.Second), pipelineEventTime.Add(3*time.Second)
+		stepStarted, stepFinished := pipelineEventTime.Add(time.Second), pipelineEventTime.Add(1500*time.Millisecond)
 		testutil.AssertEqual(t, analytics.records, []any{
 			clickhouse.RunAnalyticsRecord{
 				RunID: run, JobID: "job", ProjectID: project, Status: "completed", ExecutionMode: "http", Attempt: 2,
 				TriggeredBy: "api", Tags: `{"a":"b"}`, JobVersionID: "v1", CreatedAt: created, StartedAt: &started,
 				FinishedAt: &finished, DurationMs: 2000, QueueWaitMs: 1000, ComputeCostMicrousd: 3, CostMicrousd: 4,
 			},
-			clickhouse.WorkflowStepAnalyticsRecord{
-				StepRunID: step, WorkflowRunID: testutil.ID("relay-step-workflow-run"), WorkflowID: testutil.ID("relay-workflow"),
+			clickhouse.PipelineStepAnalyticsRecord{
+				StepRunID: step, PipelineRunID: testutil.ID("relay-step-pipeline-run"), PipelineID: testutil.ID("relay-pipeline"),
 				ProjectID: project, StepRef: "ref-failed", Status: "failed", DurationMs: 500, Attempt: 255, Error: "boom",
-				CreatedAt: workflowEventTime, StartedAt: &stepStarted, FinishedAt: &stepFinished,
+				CreatedAt: pipelineEventTime, StartedAt: &stepStarted, FinishedAt: &stepFinished,
 			},
 			clickhouse.EventTriggerEventRecord{
 				TriggerID: "wait-2", EventKey: "old", ProjectID: project, SourceType: "job_run", Status: "received",
-				TimeoutSecs: 30, WaitDurationMs: 5000, CreatedAt: workflowEventTime, ReceivedAt: &received,
+				TimeoutSecs: 30, WaitDurationMs: 5000, CreatedAt: pipelineEventTime, ReceivedAt: &received,
 			},
-			clickhouse.WorkflowApprovalEventRecord{
-				ApprovalID: "approval", WorkflowRunID: "wfr", StepRunID: "sr", ProjectID: project,
+			clickhouse.PipelineApprovalEventRecord{
+				ApprovalID: "approval", PipelineRunID: "wfr", StepRunID: "sr", ProjectID: project,
 				Status: "pending", RequestedAt: created,
 			},
 			clickhouse.EventTriggerEventRecord{
 				TriggerID: "wait-1", EventKey: "new", ProjectID: project, SourceType: "job_run", Status: "waiting",
 				TimeoutSecs: 60, CreatedAt: created,
 			},
-			clickhouse.WorkflowRunAnalyticsRecord{
-				WorkflowRunID: workflowRun, WorkflowID: testutil.ID("relay-workflow"), ProjectID: project, Status: "completed",
-				TriggeredBy: "manual", DurationMs: 2000, CreatedAt: workflowEventTime, StartedAt: &wfStarted, FinishedAt: &wfFinished,
+			clickhouse.PipelineRunAnalyticsRecord{
+				PipelineRunID: pipelineRun, PipelineID: testutil.ID("relay-pipeline"), ProjectID: project, Status: "completed",
+				TriggeredBy: "manual", DurationMs: 2000, CreatedAt: pipelineEventTime, StartedAt: &wfStarted, FinishedAt: &wfFinished,
 			},
 			clickhouse.RunAnalyticsRecord{
 				RunID: gone, JobID: "job", ProjectID: project, Status: "completed", ExecutionMode: "http", Attempt: 2,
-				CreatedAt: workflowEventTime, StartedAt: &started, FinishedAt: &finished, DurationMs: 2000,
+				CreatedAt: pipelineEventTime, StartedAt: &started, FinishedAt: &finished, DurationMs: 2000,
 			},
 		})
 		runIDs := []string{run, gone}

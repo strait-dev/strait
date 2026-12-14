@@ -90,7 +90,7 @@ curl -H "Authorization: Bearer $STRAIT_API_KEY" \
 |---|---|---|
 | Jobs | `jobs:read`, `jobs:write`, `jobs:trigger` | View, manage, and trigger jobs |
 | Runs | `runs:read`, `runs:write` | View and manage runs |
-| Workflows | `workflows:read`, `workflows:write`, `workflows:trigger` | View, manage, and trigger workflows |
+| Pipelines | `pipelines:read`, `pipelines:write`, `pipelines:trigger` | View, manage, and trigger pipelines |
 | Secrets | `secrets:read`, `secrets:write` | View and manage job secrets |
 | Webhooks | `webhooks:read`, `webhooks:write` | View and manage webhook subscriptions |
 | Projects | `projects:read`, `projects:write`, `projects:manage` | View, update, and administer projects |
@@ -229,7 +229,7 @@ Each time Strait hands a run to your code, it issues a short-lived JWT for that 
 - **Algorithm:** HS256, signed with `JWT_SIGNING_KEY`
 - **Subject:** The run ID
 - **Claims:** The attempt, and the claim generation of the run at the time it was handed out. A worker's token also names its assignment.
-- **Expiry:** 60 seconds after the run timeout. A run without a run timeout gets the job timeout plus 60 seconds, counted from when the token is issued, or the attempt's timeout plus 60 seconds when that is longer: a workflow step sets a longer one, or `ADAPTIVE_TIMEOUT_ENABLED` stretches the call.
+- **Expiry:** 60 seconds after the run timeout. A run without a run timeout gets the job timeout plus 60 seconds, counted from when the token is issued, or the attempt's timeout plus 60 seconds when that is longer: a pipeline step sets a longer one, or `ADAPTIVE_TIMEOUT_ENABLED` stretches the call.
 
 A token speaks for one claim of one run. When Strait hands the run out again (a retry, a requeue after a lost worker, or a resume after a pause or a wait), the earlier token stops working: every `/sdk/v1` call made with it is answered `409 conflict` and changes nothing. The handler that receives a `409` should stop; the run is no longer its to report.
 
@@ -247,7 +247,7 @@ Role-based access control gives fine-grained permissions for users (as opposed t
 2. **Members** link a user to a role within a project.
 3. When a user makes a request, Strait loads their role and checks permissions.
 
-Four built-in roles are available: **admin** (full access), **operator** (manage and trigger jobs/workflows), **viewer** (read-only), and **triggerer** (read and trigger only). Custom roles can be added on top of them.
+Four built-in roles are available: **admin** (full access), **operator** (manage and trigger jobs/pipelines), **viewer** (read-only), and **triggerer** (read and trigger only). Custom roles can be added on top of them.
 
 For full details on managing roles, members, and custom permissions, see [RBAC & Policy Authorization](/guides/rbac).
 

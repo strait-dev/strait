@@ -42,9 +42,9 @@ var schemaUncheckedStateColumns = map[string]string{
 	"notification_deliveries.status": "P6",
 	"webhook_deliveries.status":      "P6",
 	"worker_tasks.result_status":     "P4",
-	"workflow_runs.status":           "P5",
-	"workflow_step_approvals.status": "P5",
-	"workflow_step_runs.status":      "P5",
+	"pipeline_runs.status":           "P5",
+	"pipeline_step_approvals.status": "P5",
+	"pipeline_step_runs.status":      "P5",
 }
 
 func stateNames[S ~string](values []S) []string {

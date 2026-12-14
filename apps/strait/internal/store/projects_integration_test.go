@@ -150,30 +150,30 @@ func TestDeleteProject(t *testing.T) {
 	require.Empty(t, projects)
 }
 
-func TestDeleteProject_DisablesWorkflows(t *testing.T) {
+func TestDeleteProject_DisablesPipelines(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	p := &domain.Project{ID: newID(), OrgID: "org-delete-workflows", Name: "Delete Workflows"}
+	p := &domain.Project{ID: newID(), OrgID: "org-delete-pipelines", Name: "Delete Pipelines"}
 	require.NoError(t, st.CreateProject(ctx, p))
 
-	wf := &domain.Workflow{
+	wf := &domain.Pipeline{
 		ID:        newID(),
 		ProjectID: p.ID,
-		Name:      "delete-project-workflow",
-		Slug:      "delete-project-workflow",
+		Name:      "delete-project-pipeline",
+		Slug:      "delete-project-pipeline",
 		Enabled:   true,
 		Version:   1,
 		Cron:      "*/5 * * * *",
 	}
-	require.NoError(t, st.CreateWorkflow(ctx, wf))
+	require.NoError(t, st.CreatePipeline(ctx, wf))
 	require.NoError(t, st.DeleteProject(ctx, scopedProject(p.ID)))
 
 	var enabled bool
 	require.NoError(t, testDB.
 		Pool.QueryRow(ctx,
-		`SELECT enabled FROM workflows WHERE id = $1`,
+		`SELECT enabled FROM pipelines WHERE id = $1`,
 
 		wf.ID).Scan(&enabled))
 	require.False(t, enabled)

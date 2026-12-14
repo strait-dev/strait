@@ -21,7 +21,7 @@ and dispatched by `internal/worker`.
   `Job()`, `Retention.Jobs` gives one per delete, and `CanaryJob` wraps the canary evaluator.
 - Options: `WithJobs` adds jobs; a job with no pass does not start. `New` builds the jobs every
   engine runs (the reaper's three, index maintainer, debounce, batch, stats) and `cmd/strait` adds the
-  rest. `WithTimers` (the timer leader of `internal/workflow`) and `WithSLOEvaluator` have loops of
+  rest. `WithTimers` (the timer leader of `internal/pipelines`) and `WithSLOEvaluator` have loops of
   their own, as the schedule leader and `DelayedPoller` do, because they also wake between ticks.
 - `WithDueRunLeader(sessionURL)` lets `DelayedPoller` lead. Without it, it releases only runs that
   are overdue by an interval.
@@ -30,7 +30,7 @@ and dispatched by `internal/worker`.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
   both; a nil locker runs the loop unlocked, which only tests do.
 - `Singletons()` (`singletons.go`): the registry of every loop that runs on one process at a time, also
-  the outbox relay and the timer leader, whose code is in `events` and `workflow`. Each entry has the
+  the outbox relay and the timer leader, whose code is in `events` and `pipelines`. Each entry has the
   name, lock id, owner module, the component of `cmd/strait` that starts it, its modes, and its bound:
   the longest it goes without a holder after the holder's process is killed.
   `Singleton.FailsOverInTarget` tells the loops that another process leads within `FailoverTarget` (45 s)
@@ -50,7 +50,7 @@ ticks, and the order of the passes in each reaper job.
   fakes that grant or refuse the lock.
 - The per-loop store interfaces: the adapter in production is `store.Queries`; unit tests use
   fakes, integration tests the real store.
-- `WorkflowCallback` and `WorkflowTrigger`: implemented by `internal/workflow`, so the scheduler
+- `PipelineCallback` and `PipelineTrigger`: implemented by `internal/pipelines`, so the scheduler
   does not import the engine.
 - `ProjectPurger`, `ConnectionPurger`, `ProjectDeleteNotifier`, `RecordRetention`: retention's
   seams, wired in `cmd/strait`.
@@ -85,7 +85,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    time, claims each fire's idempotency key, admits against the project run quota, and writes the
    job runs. `CRON_FIRE_WORKERS` workers each own a shard of projects so two never contend for one
    project's admission lock ([specs/cron-shards](../../specs/cron-shards/README.md),
-   [specs/schedules](../../specs/schedules/README.md)). Workflow schedules start their runs after the
+   [specs/schedules](../../specs/schedules/README.md)). Pipeline schedules start their runs after the
    batch commits; the starts and the fire transactions of all workers share `CRON_FIRE_WORKERS` slots, so
    cron never holds more background connections than that. A leader holds the lock for one 30 s term
    and asks again.

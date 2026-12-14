@@ -21,11 +21,11 @@ func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
 	t.Parallel()
 
 	const projectID = "project-not-found"
-	workflowRun := func(context.Context, string) (*domain.WorkflowRun, error) {
-		return &domain.WorkflowRun{ID: "wfr-1", WorkflowID: "wf-1", ProjectID: projectID, Status: domain.WfStatusFailed}, nil
+	pipelineRun := func(context.Context, string) (*domain.PipelineRun, error) {
+		return &domain.PipelineRun{ID: "wfr-1", PipelineID: "wf-1", ProjectID: projectID, Status: domain.WfStatusFailed}, nil
 	}
-	ownWorkflow := func(context.Context, string) (*domain.Workflow, error) {
-		return &domain.Workflow{ID: "wf-1", ProjectID: projectID}, nil
+	ownPipeline := func(context.Context, string) (*domain.Pipeline, error) {
+		return &domain.Pipeline{ID: "wf-1", ProjectID: projectID}, nil
 	}
 	delivery := func(context.Context, string, string) (*domain.WebhookDelivery, error) {
 		return &domain.WebhookDelivery{ID: "d-1", JobID: "job-1", ProjectID: projectID, Status: domain.WebhookStatusFailed}, nil
@@ -42,28 +42,28 @@ func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
 		notFound error
 		failing  func(m *APIStoreMock, err error)
 	}
-	workflowRunRead := func(name, method, suffix string) lookup {
+	pipelineRunRead := func(name, method, suffix string) lookup {
 		return lookup{
-			name: name, method: method, path: "/v1/workflow-runs/wfr-1" + suffix, notFound: store.ErrWorkflowRunNotFound,
+			name: name, method: method, path: "/v1/pipeline-runs/wfr-1" + suffix, notFound: store.ErrPipelineRunNotFound,
 			failing: func(m *APIStoreMock, err error) {
-				m.GetWorkflowRunFunc = func(context.Context, string) (*domain.WorkflowRun, error) { return nil, err }
+				m.GetPipelineRunFunc = func(context.Context, string) (*domain.PipelineRun, error) { return nil, err }
 			},
 		}
 	}
-	workflowRead := func(name, method, suffix string) lookup {
+	pipelineRead := func(name, method, suffix string) lookup {
 		return lookup{
-			name: name, method: method, path: "/v1/workflows/wf-1" + suffix, notFound: store.ErrWorkflowNotFound,
+			name: name, method: method, path: "/v1/pipelines/wf-1" + suffix, notFound: store.ErrPipelineNotFound,
 			failing: func(m *APIStoreMock, err error) {
-				m.GetWorkflowFunc = func(context.Context, string) (*domain.Workflow, error) { return nil, err }
+				m.GetPipelineFunc = func(context.Context, string) (*domain.Pipeline, error) { return nil, err }
 			},
 		}
 	}
 	versionRead := func(name, suffix string) lookup {
 		return lookup{
-			name: name, method: http.MethodGet, path: "/v1/workflows/wf-1" + suffix, notFound: store.ErrWorkflowVersionNotFound,
+			name: name, method: http.MethodGet, path: "/v1/pipelines/wf-1" + suffix, notFound: store.ErrPipelineVersionNotFound,
 			failing: func(m *APIStoreMock, err error) {
-				m.GetWorkflowFunc = ownWorkflow
-				m.GetWorkflowVersionByVersionIDFunc = func(context.Context, string, string) (*domain.WorkflowVersion, error) { return nil, err }
+				m.GetPipelineFunc = ownPipeline
+				m.GetPipelineVersionByVersionIDFunc = func(context.Context, string, string) (*domain.PipelineVersion, error) { return nil, err }
 			},
 		}
 	}
@@ -117,23 +117,23 @@ func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
 				m.GetWorkerFunc = func(context.Context, string, string) (*domain.Worker, error) { return nil, err }
 			},
 		},
-		workflowRead("simulate workflow", http.MethodPost, "/simulate"),
-		workflowRead("canary status", http.MethodGet, "/canary"),
-		workflowRead("list workflow runs", http.MethodGet, "/runs"),
+		pipelineRead("simulate pipeline", http.MethodPost, "/simulate"),
+		pipelineRead("canary status", http.MethodGet, "/canary"),
+		pipelineRead("list pipeline runs", http.MethodGet, "/runs"),
 		versionRead("version diff", "/versions/v-1/diff/v-2"),
 		versionRead("version impact", "/versions/v-1/impact"),
-		workflowRunRead("workflow run debug", http.MethodGet, "/debug"),
-		workflowRunRead("compare workflow runs", http.MethodGet, "/compare/wfr-2"),
-		workflowRunRead("compensate", http.MethodPost, "/compensate"),
-		workflowRunRead("compensation plan", http.MethodGet, "/compensation-plan"),
-		workflowRunRead("workflow run graph", http.MethodGet, "/graph"),
-		workflowRunRead("retry step", http.MethodPost, "/steps/a/retry"),
-		workflowRunRead("replay subtree", http.MethodPost, "/steps/a/replay-subtree"),
+		pipelineRunRead("pipeline run debug", http.MethodGet, "/debug"),
+		pipelineRunRead("compare pipeline runs", http.MethodGet, "/compare/wfr-2"),
+		pipelineRunRead("compensate", http.MethodPost, "/compensate"),
+		pipelineRunRead("compensation plan", http.MethodGet, "/compensation-plan"),
+		pipelineRunRead("pipeline run graph", http.MethodGet, "/graph"),
+		pipelineRunRead("retry step", http.MethodPost, "/steps/a/retry"),
+		pipelineRunRead("replay subtree", http.MethodPost, "/steps/a/replay-subtree"),
 		{
-			name: "retry step lookup", method: http.MethodPost, path: "/v1/workflow-runs/wfr-1/steps/a/retry", notFound: store.ErrWorkflowStepRunNotFound,
+			name: "retry step lookup", method: http.MethodPost, path: "/v1/pipeline-runs/wfr-1/steps/a/retry", notFound: store.ErrPipelineStepRunNotFound,
 			failing: func(m *APIStoreMock, err error) {
-				m.GetWorkflowRunFunc = workflowRun
-				m.GetStepRunByWorkflowRunAndRefFunc = func(context.Context, string, string) (*domain.WorkflowStepRun, error) { return nil, err }
+				m.GetPipelineRunFunc = pipelineRun
+				m.GetStepRunByPipelineRunAndRefFunc = func(context.Context, string, string) (*domain.PipelineStepRun, error) { return nil, err }
 			},
 		},
 		deliveryRead("get delivery", http.MethodGet, ""),
@@ -152,7 +152,7 @@ func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
 			Config:           &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 			Store:            m,
 			Queue:            &mockQueue{},
-			WorkflowCallback: &mockWorkflowTrigger{},
+			PipelineCallback: &mockPipelineTrigger{},
 		})
 		closeOnCleanup(t, srv)
 		rec := httptest.NewRecorder()

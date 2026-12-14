@@ -72,7 +72,7 @@ const runInsertHeartbeatArg = "43"
 const runInsertColumns = `id, project_id, environment_id, definition_id, version_id, job_version,
 	state, failure_reason, attempt, max_attempts, queue_name, priority, concurrency_key,
 	dispatch_mode, payload, result, error, metadata, tags, debug_mode, dispatch_trace,
-	parent_run_id, root_run_id, workflow_step_run_id, replay_of_run_id, continued_from_run_id,
+	parent_run_id, root_run_id, pipeline_step_run_id, replay_of_run_id, continued_from_run_id,
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at,
 	timeout_secs_override`
@@ -90,7 +90,7 @@ const runInsertMoved = `NULL::text AS from_state, id, project_id, environment_id
 const runInsertInputColumns = `id uuid, source int, canary_bucket int, version_id uuid, state text, follows_schedule boolean,
 	failure_reason text, attempt int, max_attempts int, queue_name text, priority int, concurrency_key text,
 	dispatch_mode text, payload jsonb, result jsonb, error text, metadata jsonb, tags jsonb, debug_mode boolean,
-	dispatch_trace jsonb, parent_run_id uuid, workflow_step_run_id uuid, replay_of_run_id uuid,
+	dispatch_trace jsonb, parent_run_id uuid, pipeline_step_run_id uuid, replay_of_run_id uuid,
 	continued_from_run_id uuid, lineage_depth int, triggered_by text, created_by text, batch_id uuid,
 	is_rollback boolean, idempotency_key text, scheduled_at timestamptz, started_at timestamptz,
 	finished_at timestamptz, expires_in interval, retry_in interval, run_timeout_secs int, timeout_secs int`
@@ -195,12 +195,12 @@ const runInsertValues = `i.id, s.project_id, s.environment_id, s.definition_id, 
 			THEN COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = i.parent_run_id), i.parent_run_id)
 		WHEN i.replay_of_run_id IS NOT NULL
 			THEN (SELECT o.root_run_id FROM runs o WHERE o.id = i.replay_of_run_id AND o.project_id = s.project_id) END,
-	i.workflow_step_run_id, i.replay_of_run_id, i.continued_from_run_id, i.lineage_depth,
+	i.pipeline_step_run_id, i.replay_of_run_id, i.continued_from_run_id, i.lineage_depth,
 	i.triggered_by, i.created_by, i.batch_id, i.is_rollback, i.idempotency_key, i.scheduled_at,
 	CASE WHEN ` + runInsertState + ` = 'queued' THEN now() END,
 	i.started_at, i.finished_at, GREATEST(i.scheduled_at, now()) + i.expires_in, now() + i.retry_in,
 	GREATEST(i.scheduled_at, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF(i.run_timeout_secs, 0), s.run_timeout_secs), 0)),
-	CASE WHEN i.triggered_by = '` + string(domain.TriggerWorkflow) + `' THEN i.timeout_secs
+	CASE WHEN i.triggered_by = '` + string(domain.TriggerPipeline) + `' THEN i.timeout_secs
 		ELSE LEAST(i.timeout_secs, s.timeout_secs) END`
 
 // state-ok: idx_runs_idempotency finds the runs of the key.
@@ -530,7 +530,7 @@ func (c *runInsertColumnSet) set(i int, run *domain.JobRun, followsSchedule bool
 	c.debugMode[i] = run.DebugMode
 	c.trace[i] = trace
 	c.parent[i] = textOrNull(&run.ParentRunID)
-	c.step[i] = textOrNull(&run.WorkflowStepRunID)
+	c.step[i] = textOrNull(&run.PipelineStepRunID)
 	c.replayOf[i] = textOrNull(&run.ReplayOfRunID)
 	c.previous[i] = textOrNull(&run.ContinuationOf)
 	c.lineageDepth[i] = run.LineageDepth

@@ -19,8 +19,8 @@ import (
 
 const (
 	topicEventWaitCreated     = "event_trigger.created"
-	topicApprovalCreated      = "workflow_step_approval.created"
-	topicApprovalStateChanged = "workflow_step_approval.state_changed"
+	topicApprovalCreated      = "pipeline_step_approval.created"
+	topicApprovalStateChanged = "pipeline_step_approval.state_changed"
 	topicEventWaitChanged     = "event_trigger.state_changed"
 
 	// waitNotifyMaxAttempts is the attempt limit of a wait's notification. It is
@@ -31,7 +31,7 @@ const (
 // approvalPayload is the payload of an approval event.
 type approvalPayload struct {
 	ApprovalID    string     `json:"approval_id"`
-	WorkflowRunID string     `json:"workflow_run_id"`
+	PipelineRunID string     `json:"pipeline_run_id"`
 	StepRunID     string     `json:"step_run_id"`
 	State         string     `json:"state"`
 	RequestedAt   time.Time  `json:"requested_at"`
@@ -159,10 +159,10 @@ func closedWaitRecord(event store.OutboxEvent, closed closedWaitPayload, wait st
 	return record, true
 }
 
-func approvalRecord(event store.OutboxEvent, approval approvalPayload) clickhouse.WorkflowApprovalEventRecord {
-	return clickhouse.WorkflowApprovalEventRecord{
+func approvalRecord(event store.OutboxEvent, approval approvalPayload) clickhouse.PipelineApprovalEventRecord {
+	return clickhouse.PipelineApprovalEventRecord{
 		ApprovalID:    approval.ApprovalID,
-		WorkflowRunID: approval.WorkflowRunID,
+		PipelineRunID: approval.PipelineRunID,
 		StepRunID:     approval.StepRunID,
 		ProjectID:     event.ProjectID,
 		Status:        approval.State,

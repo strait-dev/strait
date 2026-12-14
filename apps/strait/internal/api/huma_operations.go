@@ -103,7 +103,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		OperationID: "stream-project-activity",
 		Path:        "/v1/projects/{projectID}/activity/stream",
 		Summary:     "Stream project activity",
-		Description: "Opens an SSE stream for real-time updates on all project activity including job runs, workflow runs, and event triggers.",
+		Description: "Opens an SSE stream for real-time updates on all project activity including job runs, pipeline runs, and event triggers.",
 		Tags:        []string{tagProjects},
 		Errors:      []int{400, 401, 500, 503},
 	})

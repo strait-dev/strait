@@ -116,7 +116,7 @@ usage module README for how each caller treats a refusal.
 cron schedule create handlers call `usage.AdmitCreate` with the request's own transaction. The
 two SDK calls that open an event wait (wait-for-event and an awaited spawn) call it for
 `event_triggers` in the transaction that writes the wait, which counts the waits job runs still
-hold open; waits a workflow step opens are neither counted nor refused. 
+hold open; waits a pipeline step opens are neither counted nor refused. 
 
 **A worker connects.** Right after authentication the gateway calls
 `usage.ConnectionLimiter.ReserveConnection`, the only count of worker streams. One Redis script checks

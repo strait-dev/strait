@@ -720,19 +720,19 @@ func TestDISP087_AttemptTimeoutOrder(t *testing.T) {
 		t.Parallel()
 		for override, want := range map[int]int{90: 90, 0: 30} {
 			ms := &mockExecutorStore{
-				getWorkflowStepRunFn: func(context.Context, string) (*domain.WorkflowStepRun, error) {
-					return &domain.WorkflowStepRun{ID: "wsr", WorkflowRunID: "wr", StepRef: "a"}, nil
+				getPipelineStepRunFn: func(context.Context, string) (*domain.PipelineStepRun, error) {
+					return &domain.PipelineStepRun{ID: "wsr", PipelineRunID: "wr", StepRef: "a"}, nil
 				},
-				getWorkflowRunFn: func(context.Context, string) (*domain.WorkflowRun, error) {
-					return &domain.WorkflowRun{ID: "wr", WorkflowID: "wf", WorkflowVersion: 1}, nil
+				getPipelineRunFn: func(context.Context, string) (*domain.PipelineRun, error) {
+					return &domain.PipelineRun{ID: "wr", PipelineID: "wf", PipelineVersion: 1}, nil
 				},
-				listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
-					return []domain.WorkflowStep{{StepRef: "a", TimeoutSecsOverride: override}}, nil
+				listStepsByPipelineVerFn: func(context.Context, string, int) ([]domain.PipelineStep, error) {
+					return []domain.PipelineStep{{StepRef: "a", TimeoutSecsOverride: override}}, nil
 				},
 			}
 			exec := &Executor{store: ms, logger: noopLogger()}
 			job := testJob("https://example.com", 3, 30)
-			policy, err := exec.resolveExecutionPolicy(context.Background(), &domain.JobRun{ProjectID: testProjectID, ID: "r", WorkflowStepRunID: "wsr"}, defaultExecutionPolicy(job))
+			policy, err := exec.resolveExecutionPolicy(context.Background(), &domain.JobRun{ProjectID: testProjectID, ID: "r", PipelineStepRunID: "wsr"}, defaultExecutionPolicy(job))
 			require.NoError(t, err)
 			assert.Equal(t, time.Duration(want)*time.Second, exec.dispatchTimeout(job, policy, nil), "override %d", override)
 		}

@@ -439,14 +439,14 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 	return details, nil
 }
 
-// OutboxStepError is what a workflow step run failed with, and the project of
-// its workflow run.
+// OutboxStepError is what a pipeline step run failed with, and the project of
+// its pipeline run.
 type OutboxStepError struct {
 	ProjectID string
 	Error     string
 }
 
-// ListOutboxStepErrors returns the error of each workflow step run that has one.
+// ListOutboxStepErrors returns the error of each pipeline step run that has one.
 // A step run that is gone, or an id that is not a uuid, has no entry.
 func (q *Queries) ListOutboxStepErrors(ctx context.Context, system SystemScope, stepRunIDs []string) (map[string]OutboxStepError, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxStepErrors")
@@ -462,8 +462,8 @@ func (q *Queries) ListOutboxStepErrors(ctx context.Context, system SystemScope, 
 	}
 	const query = `
 		SELECT s.id::text, w.project_id::text, s.error
-		FROM workflow_step_runs s
-		JOIN workflow_runs w ON w.id = s.workflow_run_id
+		FROM pipeline_step_runs s
+		JOIN pipeline_runs w ON w.id = s.pipeline_run_id
 		WHERE s.id = ANY($1::uuid[]) AND s.error <> ''`
 	rows, err := q.db.Query(ctx, query, stepRunIDs)
 	if err != nil {

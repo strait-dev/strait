@@ -71,11 +71,11 @@ func (c *cell) runsTable(ctx context.Context) (string, error) {
 	return table, err
 }
 
-// parkers is how many workflow triggers an event batch keeps in flight while it
+// parkers is how many pipeline triggers an event batch keeps in flight while it
 // parks its runs.
 const parkers = 16
 
-// eventWaitsArea is area 7: N workflow runs wait on one event, which is sent
+// eventWaitsArea is area 7: N pipeline runs wait on one event, which is sent
 // until all of them are resumed, once for each 1,000. A step is one batch of N waiting runs.
 func eventWaitsArea() area {
 	return area{
@@ -99,17 +99,17 @@ func eventWaitsArea() area {
 	}
 }
 
-// resumeBatch parks n workflow runs on an event, sends the event and measures
+// resumeBatch parks n pipeline runs on an event, sends the event and measures
 // how long each run's next step took to start.
 func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n int) (stepOut, error) {
 	var s stepOut
 	e := c.e
 	key := fmt.Sprintf("cap-ev-%02d", round)
-	steps := []workflowStep{
+	steps := []pipelineStep{
 		{Ref: "wait", StepType: "wait_for_event", EventKey: key + "-{{run}}", EventTimeoutSecs: 900},
 		{Ref: "after", JobID: jobID, DependsOn: []string{"wait"}, Payload: map[string]any{"step": "after"}},
 	}
-	workflowID, err := e.client.createWorkflow(ctx, project, key, 0, steps)
+	pipelineID, err := e.client.createPipeline(ctx, project, key, 0, steps)
 	if err != nil {
 		return s, err
 	}
@@ -118,7 +118,7 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 		return s, err
 	}
 	var mu sync.Mutex
-	var runs []workflowRun
+	var runs []pipelineRun
 	codes := map[string]int{}
 	var firstRefusal string
 	// Parking the runs is setup, not the measured load: it is spread over a few
@@ -128,7 +128,7 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 		name := fmt.Sprintf("w%02d-%06d", round, i)
 		sent := time.Now()
 		err := retryRefused(ctx, func() error {
-			_, err := e.client.triggerWorkflow(ctx, project, workflowID, map[string]any{"run": name})
+			_, err := e.client.triggerPipeline(ctx, project, pipelineID, map[string]any{"run": name})
 			return err
 		})
 		mu.Lock()
@@ -141,7 +141,7 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 			return
 		}
 		codes["201"]++
-		runs = append(runs, workflowRun{Name: name, SentAt: sent})
+		runs = append(runs, pipelineRun{Name: name, SentAt: sent})
 	})
 	if err != nil {
 		return s, err

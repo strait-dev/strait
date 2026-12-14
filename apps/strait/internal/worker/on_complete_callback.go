@@ -21,15 +21,15 @@ type ChainRunStore interface {
 // executor: reported by its own code, or ended by a sweep. An executor chains
 // the runs it ends itself, so it must not be given this callback.
 type ChainingCallback struct {
-	next    WorkflowCallback
+	next    PipelineCallback
 	runs    ChainRunStore
 	trigger *OnCompleteTrigger
 }
 
-var _ WorkflowCallback = (*ChainingCallback)(nil)
+var _ PipelineCallback = (*ChainingCallback)(nil)
 
 // NewChainingCallback returns a callback that calls next and then chains.
-func NewChainingCallback(next WorkflowCallback, runs ChainRunStore, trigger *OnCompleteTrigger) *ChainingCallback {
+func NewChainingCallback(next PipelineCallback, runs ChainRunStore, trigger *OnCompleteTrigger) *ChainingCallback {
 	return &ChainingCallback{next: next, runs: runs, trigger: trigger}
 }
 

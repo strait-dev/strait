@@ -67,12 +67,12 @@ func (e *Executor) runEventLoop() {
 	}
 }
 
-// workflowCallbackTimeout bounds the step update that follows a terminal job
+// pipelineCallbackTimeout bounds the step update that follows a terminal job
 // run, so a stuck database cannot hold a drain open past its own timeout.
-const workflowCallbackTimeout = 30 * time.Second
+const pipelineCallbackTimeout = 30 * time.Second
 
-func (e *Executor) notifyWorkflowCallback(ctx context.Context, run *domain.JobRun) {
-	if e.workflowCallback == nil {
+func (e *Executor) notifyPipelineCallback(ctx context.Context, run *domain.JobRun) {
+	if e.pipelineCallback == nil {
 		return
 	}
 
@@ -80,11 +80,11 @@ func (e *Executor) notifyWorkflowCallback(ctx context.Context, run *domain.JobRu
 	// cancels ctx. Without this a SIGTERM leaves the step running with a
 	// finished job run until the reaper repairs it.
 	cbCtx := context.WithoutCancel(ctx)
-	e.callbackWG.Go(cbCtx, "workflow callback", func() {
-		cbCtx, cancel := context.WithTimeout(cbCtx, workflowCallbackTimeout)
+	e.callbackWG.Go(cbCtx, "pipeline callback", func() {
+		cbCtx, cancel := context.WithTimeout(cbCtx, pipelineCallbackTimeout)
 		defer cancel()
-		if err := e.workflowCallback.OnJobRunTerminal(cbCtx, run); err != nil {
-			e.logger.Error("workflow callback failed", "run_id", run.ID, "error", err)
+		if err := e.pipelineCallback.OnJobRunTerminal(cbCtx, run); err != nil {
+			e.logger.Error("pipeline callback failed", "run_id", run.ID, "error", err)
 		}
 	})
 }

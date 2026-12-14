@@ -38,8 +38,8 @@ func (q *Queries) StreamJobsScoped(ctx context.Context, scope TenantScope, fn fu
 			       cron_overlap_policy, result_schema,
 			       debounce_window_secs, batch_window_secs, batch_max_size,
 			       dispatch_mode, preferred_regions, queue_name,
-			       on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
-			       on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+			       on_complete_trigger_pipeline, on_complete_trigger_job, on_complete_payload_mapping,
+			       on_failure_trigger_job, on_failure_trigger_pipeline, on_failure_payload_mapping,
 			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 			FROM jobs
 		WHERE project_id = $1` + inEnvironment(&args, "environment_id", environmentID) + `
@@ -53,30 +53,30 @@ func (q *Queries) StreamJobsScoped(ctx context.Context, scope TenantScope, fn fu
 	return streamRows(rows, "stream jobs", scanJob, fn)
 }
 
-// StreamWorkflowsScoped iterates the workflows the scope can see, calling fn per row.
-func (q *Queries) StreamWorkflowsScoped(ctx context.Context, scope TenantScope, fn func(*domain.Workflow) error) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.StreamWorkflowsScoped")
+// StreamPipelinesScoped iterates the pipelines the scope can see, calling fn per row.
+func (q *Queries) StreamPipelinesScoped(ctx context.Context, scope TenantScope, fn func(*domain.Pipeline) error) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.StreamPipelinesScoped")
 	defer span.End()
 
 	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
-		return fmt.Errorf("stream workflows: %w", err)
+		return fmt.Errorf("stream pipelines: %w", err)
 	}
 
 	args := sqlArgs{projectID}
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
 		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
-		FROM workflows
+		FROM pipelines
 		WHERE project_id = $1` + inEnvironment(&args, "environment_id", environmentID) + `
 		ORDER BY created_at ASC
 		LIMIT 1000000`
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
-		return fmt.Errorf("stream workflows: %w", err)
+		return fmt.Errorf("stream pipelines: %w", err)
 	}
-	return streamRows(rows, "stream workflows", scanWorkflow, fn)
+	return streamRows(rows, "stream pipelines", scanPipeline, fn)
 }
 
 // StreamRunsScoped iterates the runs the scope can see within a time window,

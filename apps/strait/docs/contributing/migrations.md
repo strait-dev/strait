@@ -16,7 +16,7 @@ are keyed and isolated.
 | `000002_projects_access` | projects, environments, API keys, roles, project settings |
 | `000003_jobs` | jobs, versions, groups, secrets, canaries |
 | `000004_runs` | runs, queue tables, the enqueue outbox, workers |
-| `000005_pipelines` | workflows and their runs and steps |
+| `000005_pipelines` | pipelines and their runs and steps |
 | `000006_events_sinks` | event sources and triggers, webhooks, notifications, log drains |
 | `000007_audit` | the audit chain |
 | `000008_usage` | usage meters and cost tables |

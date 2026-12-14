@@ -16,7 +16,7 @@ import (
 	"strait/internal/store"
 )
 
-// batchWait is a workflow step that waits for an event, with the trigger that holds the wait.
+// batchWait is a pipeline step that waits for an event, with the trigger that holds the wait.
 type batchWait struct {
 	wait    store.EventStepWait
 	wfRunID string
@@ -24,8 +24,8 @@ type batchWait struct {
 
 func mustCreateBatchWait(t *testing.T, ctx context.Context, q *store.Queries, projectID string) batchWait {
 	t.Helper()
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
-	trigger := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID,
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
+	trigger := mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID,
 		domain.EventTriggerStatusWaiting, "evt-"+newID(), time.Now().UTC(), nil)
 	return batchWait{wait: store.EventStepWait{TriggerID: trigger.ID, StepRunID: stepRun.ID}, wfRunID: wfRun.ID}
 }
@@ -42,7 +42,7 @@ func readWaitRows(t *testing.T, ctx context.Context, w batchWait) waitRows {
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `
 		SELECT e.status, e.sent_by, s.status, COALESCE(e.response_payload::text, ''), COALESCE(s.output::text, ''),
 		       e.received_at IS NOT NULL, s.finished_at IS NOT NULL
-		FROM event_triggers e JOIN workflow_step_runs s ON s.id = e.workflow_step_run_id
+		FROM event_triggers e JOIN pipeline_step_runs s ON s.id = e.pipeline_step_run_id
 		WHERE e.id = $1`, w.wait.TriggerID).Scan(
 		&got.Trigger, &got.Sender, &got.Step, &got.Response, &got.Output, &got.Received, &got.Finished))
 	return got
@@ -86,30 +86,30 @@ func TestReceiveEventsAndCompleteSteps(t *testing.T) {
 	t.Run("TRIG-090 a wait that cannot be received is left waiting and the others are received", func(t *testing.T) {
 		receivable := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
 		closed := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
-		finishedWorkflow := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
+		finishedPipeline := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
 		endedStep := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
 		gated := mustCreateBatchWait(t, ctx, q, owner.ProjectID())
 
 		_, err := testDB.Pool.Exec(ctx, `UPDATE event_triggers SET status = 'canceled' WHERE id = $1`, closed.wait.TriggerID)
 		require.NoError(t, err)
-		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_runs SET status = 'failed' WHERE id = $1`, finishedWorkflow.wfRunID)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET status = 'failed' WHERE id = $1`, finishedPipeline.wfRunID)
 		require.NoError(t, err)
-		_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_step_runs SET status = 'completed' WHERE id = $1`, endedStep.wait.StepRunID)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_step_runs SET status = 'completed' WHERE id = $1`, endedStep.wait.StepRunID)
 		require.NoError(t, err)
-		require.NoError(t, q.CreateWorkflowStepApproval(ctx, &domain.WorkflowStepApproval{
-			ID: newID(), WorkflowRunID: gated.wfRunID, WorkflowStepRunID: gated.wait.StepRunID,
+		require.NoError(t, q.CreatePipelineStepApproval(ctx, &domain.PipelineStepApproval{
+			ID: newID(), PipelineRunID: gated.wfRunID, PipelineStepRunID: gated.wait.StepRunID,
 			Approvers: []string{"someone"}, Status: "pending", RequestedAt: now,
 		}))
 
 		got, err := q.ReceiveEventsAndCompleteSteps(ctx, owner,
-			waits(closed, finishedWorkflow, receivable, endedStep, gated), payload, now, "api-key:owner")
+			waits(closed, finishedPipeline, receivable, endedStep, gated), payload, now, "api-key:owner")
 		require.NoError(t, err)
 
 		assert.Equal(t, waits(receivable), got)
 		assert.Equal(t, domain.EventTriggerStatusReceived, readWaitRows(t, ctx, receivable).Trigger)
 		assert.Equal(t, domain.EventTriggerStatusCanceled, readWaitRows(t, ctx, closed).Trigger, "a closed wait stays closed")
-		assert.Equal(t, domain.EventTriggerStatusWaiting, readWaitRows(t, ctx, finishedWorkflow).Trigger,
-			"the wait of a finished workflow is not received")
+		assert.Equal(t, domain.EventTriggerStatusWaiting, readWaitRows(t, ctx, finishedPipeline).Trigger,
+			"the wait of a finished pipeline is not received")
 		assert.Equal(t, domain.EventTriggerStatusWaiting, readWaitRows(t, ctx, endedStep).Trigger,
 			"the wait of a step that ended is not received")
 		gate := readWaitRows(t, ctx, gated)

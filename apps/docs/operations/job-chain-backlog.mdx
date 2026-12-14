@@ -1,6 +1,6 @@
 ---
 title: "Job Chain Backlog"
-description: "Diagnose chained jobs and workflows that start late or never start after a run finishes."
+description: "Diagnose chained jobs and pipelines that start late or never start after a run finishes."
 icon: "link"
 ---
 
@@ -51,7 +51,7 @@ ORDER BY c.failed_at;
 
 `last_error` is the class of failure. The error itself is in the log line `chain relay gave up on a chain`, with the `run_id`. A start that a limit or the state of the project refuses for good, such as a missing target, a paused target, a rate limit or a project that does not accept runs, is not retried: its row is deleted and the reason is in the log as `chained job skipped` or a similar line.
 
-Fix the cause first, for example bring the workflow engine back or enable the target job. Then pick one:
+Fix the cause first, for example bring the pipeline engine back or enable the target job. Then pick one:
 
 - Let the relay try again. This starts the chain from the source run, as the first try would have:
 
@@ -84,15 +84,15 @@ Check that the chained run exists:
 SELECT id, state FROM runs WHERE parent_run_id = '<run id>';
 ```
 
-For a chained workflow, look for a workflow run tagged `source_run_id` with the run id. Then check that `strait_scheduler_chain_relay_failed` and `strait_scheduler_chain_relay_oldest_due_seconds` are back to 0.
+For a chained pipeline, look for a pipeline run tagged `source_run_id` with the run id. Then check that `strait_scheduler_chain_relay_failed` and `strait_scheduler_chain_relay_oldest_due_seconds` are back to 0.
 
 ## Failure Cases
 
 | Problem | What to do |
 |---|---|
 | No process runs the relay | Run an `engine` or `all` mode process and check its database connection. |
-| The relay runs but every start fails | Read `chain relay could not start a chain`, then check the target job, the workflow engine and the database. |
-| A chain started twice | It should not: a chained job and a chained workflow run each exist once per source run. Report it with both run ids. |
+| The relay runs but every start fails | Read `chain relay could not start a chain`, then check the target job, the pipeline engine and the database. |
+| A chain started twice | It should not: a chained job and a chained pipeline run each exist once per source run. Report it with both run ids. |
 | `failed` stays above 0 after the fix | Retry the row or delete it as above. The alert clears when no failed row is left. |
 
 ## Next

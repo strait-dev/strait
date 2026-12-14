@@ -28,8 +28,8 @@ func TestEVT296_ASendByKeyAndByPrefixReceiveAWaitAlike(t *testing.T) {
 			trigger: domain.EventTrigger{SourceType: domain.EventSourceJobRun, JobRunID: "run-1"},
 			want:    []string{"requeue run-1", "enqueue run-1"},
 		},
-		"a workflow step's wait": {
-			trigger: domain.EventTrigger{SourceType: domain.EventSourceWorkflowStep, WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1"},
+		"a pipeline step's wait": {
+			trigger: domain.EventTrigger{SourceType: domain.EventSourcePipelineStep, PipelineRunID: "wr-1", PipelineStepRunID: "sr-1"},
 			want:    []string{"complete sr-1", "resume sr-1"},
 		},
 	} {
@@ -64,9 +64,9 @@ func TestEVT296_ASendByKeyAndByPrefixReceiveAWaitAlike(t *testing.T) {
 						return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateQueued}, nil
 					},
 				}
-				srv := newEventTriggersTestServer(t, ms, &mockWorkflowTrigger{
+				srv := newEventTriggersTestServer(t, ms, &mockPipelineTrigger{
 					onEventReceivedFn: func(_ context.Context, trigger *domain.EventTrigger) error {
-						done = append(done, "resume "+trigger.WorkflowStepRunID)
+						done = append(done, "resume "+trigger.PipelineStepRunID)
 						return nil
 					},
 				})

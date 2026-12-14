@@ -361,8 +361,8 @@ func (s *Server) dispatchEventSubscription(
 	switch sub.TargetType {
 	case fieldJob:
 		return s.dispatchEventToJob(ctx, d, outcome), true
-	case fieldWorkflow:
-		return s.dispatchEventToWorkflow(ctx, d, outcome), true
+	case fieldPipeline:
+		return s.dispatchEventToPipeline(ctx, d, outcome), true
 	default:
 		return eventDispatchRejected(outcome, "unknown_target_type"), true
 	}
@@ -497,29 +497,29 @@ func (s *Server) newEventRun(d *eventDispatch, job *domain.Job, subscriptionID s
 	})
 }
 
-//nolint:gocognit,gocyclo,maintidx,cyclop // Environment and admission checks stay beside the workflow trigger.
-func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {
-	if !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
+//nolint:gocognit,gocyclo,maintidx,cyclop // Environment and admission checks stay beside the pipeline trigger.
+func (s *Server) dispatchEventToPipeline(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {
+	if !s.hasProjectPermission(ctx, domain.ScopePipelinesTrigger) {
 		return eventDispatchRejected(outcome, eventDispatchPermissionDenied)
 	}
 
-	wf, err := s.tenantWorkflow(ctx, outcome.TargetID)
+	wf, err := s.tenantPipeline(ctx, outcome.TargetID)
 	switch {
-	case errors.Is(err, store.ErrWorkflowNotFound):
+	case errors.Is(err, store.ErrPipelineNotFound):
 		return eventDispatchRejected(outcome, "target_not_found")
 	case err != nil:
 		return eventDispatchError(d, outcome, "lookup_failed", err)
 	case wf == nil || wf.ProjectID != d.source.ProjectID:
 		return eventDispatchRejected(outcome, "target_not_found")
-	case s.workflowEngine == nil:
-		return eventDispatchRejected(outcome, "workflows_unavailable")
+	case s.pipelineEngine == nil:
+		return eventDispatchRejected(outcome, "pipelines_unavailable")
 	case !wf.Enabled:
-		return eventDispatchRejected(outcome, "workflow_disabled")
+		return eventDispatchRejected(outcome, "pipeline_disabled")
 	}
 
 	key := store.TriggerKey{
 		ProjectID:    d.source.ProjectID,
-		Kind:         store.TriggerKeyWorkflow,
+		Kind:         store.TriggerKeyPipeline,
 		DefinitionID: outcome.TargetID,
 		Key:          eventDispatchKey(d.event.ID, outcome.SubscriptionID),
 	}
@@ -537,7 +537,7 @@ func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, 
 				return nil
 			}
 		}
-		run, err := s.workflowEngine.TriggerWorkflow(txCtx, outcome.TargetID, d.source.ProjectID, d.event.Payload, fieldEvent, nil, nil)
+		run, err := s.pipelineEngine.TriggerPipeline(txCtx, outcome.TargetID, d.source.ProjectID, d.event.Payload, fieldEvent, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -609,7 +609,7 @@ func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) (out
 	outcome.Result = domain.InboundEventWoke
 	outcome.RunID = trigger.JobRunID
 	if outcome.RunID == "" {
-		outcome.RunID = trigger.WorkflowRunID
+		outcome.RunID = trigger.PipelineRunID
 	}
 	return outcome, false
 }

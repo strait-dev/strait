@@ -12,7 +12,7 @@ CPU" for one binary or for several side by side. The in-process load tests in `t
 - **Throughput and shedding:** triggers accepted per second, runs completed per second, and the
   error and `429` rates. A `429` is a shed request, not an error.
 - **Stage latencies:** each area names the stages that matter and reports p50, p95 and p99 for them.
-  `start` is trigger to the first call at the customer endpoint. `handoff` is a workflow step, or a
+  `start` is trigger to the first call at the customer endpoint. `handoff` is a pipeline step, or a
   chained run, behind its predecessor. `delivery` is the customer answering to the first webhook
   attempt. `resume` is an event send to the next step starting. `read` is an API read. `stream` is a
   run ending to its SSE event arriving.
@@ -36,7 +36,7 @@ scenario and round to the next. Figures are medians of the rounds.
 |---|---|
 | `main.go` | The flags, and the choice between a scenario run, a capacity run and a report. |
 | `paths.go` | The `g-paths` scenarios and the database delay. |
-| `scenarios.go`, `workflows.go` | The scenarios of the comparison run (`a-http-fast`, `b-tenants`, `c-chain`, `c-fanout`, `d-schedules`, `e-slow`, `f-api`, and their pool and rate variants). |
+| `scenarios.go`, `pipelines.go` | The scenarios of the comparison run (`a-http-fast`, `b-tenants`, `c-chain`, `c-fanout`, `d-schedules`, `e-slow`, `f-api`, and their pool and rate variants). |
 | `capacity*.go` | The capacity areas, one file per family, and the step ladder in `capacity.go`. |
 | `capacity.sh`, `compare.sh` | Build the refs, run, and render. |
 | `stack.go`, `runner.go`, `endpoint.go`, `client.go` | Postgres and Redis containers, the server processes, the customer endpoint, the API client. |

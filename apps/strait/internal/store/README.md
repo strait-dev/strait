@@ -34,7 +34,7 @@ lives next to the Go that calls it.
   writes by a bare id is on a list (below) with the reason.
 - **Context scopes** (`platform.go`): `ProjectScopedContext(ctx, id)` and `PlatformContext(ctx, reason)` name
   the row level security scope of what runs under `ctx`; `PlatformReason` is a closed list (`executor`,
-  `scheduler`, `workflow`, `relay`, `delivery`, `audit`, `worker_stream`, `monitoring`, `credential`,
+  `scheduler`, `pipeline`, `relay`, `delivery`, `audit`, `worker_stream`, `monitoring`, `credential`,
   `operator`, `organization`). `ScopedPool` applies them to a pool. `ContextWithReadScope` and `ReadScope`
   serve a request that only reads, one statement at a time. `ContextAcrossProjects` widens one read after
   access was checked. [Data and tenancy](../../docs/architecture/data-and-tenancy.md) is the full account.
@@ -71,7 +71,7 @@ else; the import rules are enforced by `internal/depguardcheck`.
 ## Data
 
 Every table of the product, by area: runs (`runs`, `run_attempts`, `run_slots`, `run_parked`, the chain and
-child tables), jobs and versions, workflows and their step runs, `timers` and dead letters, the event outbox
+child tables), jobs and versions, pipelines and their step runs, `timers` and dead letters, the event outbox
 and the Record, webhook and notification deliveries, API keys, RBAC, projects, environments and secrets,
 usage and cost (`usage_daily`, `usage_leases`, `billing_cost_events`, `cost_*`), idempotency keys, workers,
 and the retention sweeps. The schema is the embedded migrations (`apps/strait/migrations`); a database

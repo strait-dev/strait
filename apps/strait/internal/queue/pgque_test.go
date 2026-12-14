@@ -2972,7 +2972,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 	t.Parallel()
 	ctx := context.Background()
 
-	t.Run("empty workflow id skips transaction", func(t *testing.T) {
+	t.Run("empty pipeline id skips transaction", func(t *testing.T) {
 		t.Parallel()
 		db := &mockDBTX{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
@@ -2988,7 +2988,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 		db := &mockDBTX{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-		count, err := q.RequeuePausedJobRuns(ctx, "workflow-run-a")
+		count, err := q.RequeuePausedJobRuns(ctx, "pipeline-run-a")
 
 		require.ErrorContains(t, err, "requires transaction support")
 		require.Zero(t, count)
@@ -3004,7 +3004,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 		}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-		count, err := q.RequeuePausedJobRuns(ctx, "workflow-run-a")
+		count, err := q.RequeuePausedJobRuns(ctx, "pipeline-run-a")
 
 		require.ErrorContains(t, err, "pgque requeue paused job runs: begin tx")
 		require.ErrorIs(t, err, wantErr)
@@ -3025,7 +3025,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 		}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-		count, err := q.RequeuePausedJobRuns(ctx, "workflow-run-a")
+		count, err := q.RequeuePausedJobRuns(ctx, "pipeline-run-a")
 
 		require.NoError(t, err)
 		require.Zero(t, count)
@@ -3049,7 +3049,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 		}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-		count, err := q.RequeuePausedJobRuns(ctx, "workflow-run-a")
+		count, err := q.RequeuePausedJobRuns(ctx, "pipeline-run-a")
 
 		require.ErrorContains(t, err, "pgque requeue paused job runs: commit")
 		require.ErrorIs(t, err, wantErr)
@@ -3065,7 +3065,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 				queryCalls++
 				if queryCalls == 1 {
-					require.Contains(t, sql, "workflow_step_runs")
+					require.Contains(t, sql, "pipeline_step_runs")
 					return &pgQueClaimedRunRows{
 						values: []domain.JobRun{{
 							ID:            "run-a",
@@ -3090,7 +3090,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
-		count, err := q.RequeuePausedJobRuns(ctx, "workflow-run-a")
+		count, err := q.RequeuePausedJobRuns(ctx, "pipeline-run-a")
 
 		require.ErrorContains(t, err, "pgque ready generations")
 		require.ErrorIs(t, err, wantErr)

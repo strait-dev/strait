@@ -67,7 +67,7 @@ export STRAIT_ENV="production"
 | `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a log drain worker looks for finished runs when nothing else prompts it. It looks at once when new runs are ready and when a send of its own ends. |
 | `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` | - | Private destinations a log drain may reach, as comma-separated host names, IP addresses, or CIDR ranges. Empty refuses every private and loopback drain endpoint. It applies to log drains only; webhooks, job dispatch, and notifications keep refusing them. Link-local, cloud metadata, and unspecified addresses stay refused even when a listed range spans them, and a listed name never reaches loopback unless a loopback address or range (`127.0.0.0/8`, `::1`) is listed too. A bad entry refuses startup, naming the setting. See [Log drains](/concepts/log-drains#reach-a-private-collector). |
 | `DEBOUNCE_POLLER_INTERVAL` | `1s` | Poll interval for debounced delayed work. |
-| `CRON_FIRE_WORKERS` | `3` | How many schedule fire transactions the schedule leader runs at once, 1 to 32. Each worker owns the projects of one shard, so a project is never fired by two workers, and holds one connection of the [timer pool](#connection-pools) while it fires. The runs that workflow schedules start count toward the same limit. Raise it when many schedules are due in the same minute and the fire lag grows. The workers always leave two connections of the timer pool to step timers and scheduled runs (and take a quarter of the one pool when `DB_MAX_CONNS` is below 16): a larger value is lowered at start and a warning says to what. Raise `DB_MAX_CONNS` or `DB_TIMER_MAX_CONNS` to allow more. The default of 3 is the most the default `DB_MAX_CONNS` of 50 allows. |
+| `CRON_FIRE_WORKERS` | `3` | How many schedule fire transactions the schedule leader runs at once, 1 to 32. Each worker owns the projects of one shard, so a project is never fired by two workers, and holds one connection of the [timer pool](#connection-pools) while it fires. The runs that pipeline schedules start count toward the same limit. Raise it when many schedules are due in the same minute and the fire lag grows. The workers always leave two connections of the timer pool to step timers and scheduled runs (and take a quarter of the one pool when `DB_MAX_CONNS` is below 16): a larger value is lowered at start and a warning says to what. Raise `DB_MAX_CONNS` or `DB_TIMER_MAX_CONNS` to allow more. The default of 3 is the most the default `DB_MAX_CONNS` of 50 allows. |
 | `DEFAULT_REGION` | `iad` | Default region label for new regional metadata. |
 
 ## Worker Settings
@@ -103,8 +103,8 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 | Variable | Default | Description |
 |---|---|---|
 | `JOB_CACHE_TTL` | `5m` | Current job definition cache TTL for worker dispatch. Set to `0` to disable. |
-| `VERSION_CACHE_TTL` | `30m` | Immutable job and workflow definition cache TTL. |
-| `RUN_VERSION_CACHE_TTL` | `10m` | TTL for immutable workflow run version lookups used by worker execution policy resolution. |
+| `VERSION_CACHE_TTL` | `30m` | Immutable job and pipeline definition cache TTL. |
+| `RUN_VERSION_CACHE_TTL` | `10m` | TTL for immutable pipeline run version lookups used by worker execution policy resolution. |
 | `API_KEY_CACHE_TTL` | `60s` | API key auth cache TTL. Revocation and rotation invalidate immediately; cached values exclude secret material. |
 | `ADAPTIVE_TIMEOUT_ENABLED` | `false` | Enables worker adaptive HTTP timeouts from job health percentiles: a job whose p95 times 1.5 is above its timeout gets that instead, and a run without a run timeout gets a run token that lasts as long plus 60 seconds. The percentiles come from a per-job rollup of finished runs and are within 5% of the exact value. |
 | `JOB_HEALTH_CACHE_TTL` | `5m` | How long, at most, a worker keeps a job's health figures for adaptive timeouts. A job dispatched often is reloaded in the background after about half of it. |
@@ -113,7 +113,7 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 | `ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint health writes per worker and endpoint. Failures always write immediately. |
 | `ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint circuit writes per worker and endpoint. Failures always write immediately. |
 | `JOB_DEPS_CACHE_TTL` | `5m` | Job dependency list cache TTL. Dependency create and delete invalidate affected entries. |
-| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and workflow runs. Updates use version compare-and-set so status does not move backward. |
+| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and pipeline runs. Updates use version compare-and-set so status does not move backward. |
 | `PERMISSION_CACHE_TTL` | `5m` | RBAC permission cache TTL. |
 | `PROJECT_QUOTA_CACHE_TTL` | `60s` | Project quota cache TTL. |
 
@@ -139,7 +139,7 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 | `workers_per_key` | Worker streams one API key may have open at once. `100` when not set. |
 | `worker_messages_per_second` | Log lines and tool messages one worker stream may send per second, with a burst of two seconds. `200` when not set, and a value under `50` counts as `50`. Past it, Strait reads the stream more slowly and loses nothing. Heartbeats and results are not counted, but one that the worker sends after a flood of log lines waits behind them. |
 | `serve_callbacks_per_second` | Callbacks of `serve()` handlers a project may receive per second, with a burst of two seconds. `200` when not set. Reserved: no route uses it yet. |
-| `event_triggers` | Event waits the jobs of a project may hold open at once. A job that calls wait-for-event, or spawns with `await_completion`, at the limit gets `429` with code `limit_exceeded` and nothing is written. Waits opened by workflow steps do not count and are not refused. |
+| `event_triggers` | Event waits the jobs of a project may hold open at once. A job that calls wait-for-event, or spawns with `await_completion`, at the limit gets `429` with code `limit_exceeded` and nothing is written. Waits opened by pipeline steps do not count and are not refused. |
 | `projects` | Live projects an organization may hold. Set it under `default`; the count is per organization. |
 | `max_dispatch_priority` | The highest dispatch priority a project may use. A higher priority returns `429`. |
 | `pipeline_steps` | The most steps one pipeline may have. |
@@ -165,7 +165,7 @@ With `USAGE_ENFORCEMENT` set to `warn` or `disabled`, these four limits still re
 
 ## Queue
 
-Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/NikolayS/pgque) as its PostgreSQL ready-event log. Strait owns run state, execution ownership, retries, workflows, workers, observability, and APIs.
+Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/NikolayS/pgque) as its PostgreSQL ready-event log. Strait owns run state, execution ownership, retries, pipelines, workers, observability, and APIs.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -341,7 +341,7 @@ longer than the tag value by the longest time a record can wait before its reten
 | `CLICKHOUSE_DATABASE` | `strait` | ClickHouse database name. |
 | `CLICKHOUSE_BATCH_SIZE` | `1000` | Max events buffered per ClickHouse insert. |
 | `CLICKHOUSE_FLUSH_INTERVAL` | `5s` | Max wait before flushing buffered ClickHouse events. |
-| `CLICKHOUSE_EXPORT_ENABLED` | `false` | Enable asynchronous export of run and workflow events to ClickHouse. |
+| `CLICKHOUSE_EXPORT_ENABLED` | `false` | Enable asynchronous export of run and pipeline events to ClickHouse. |
 
 ## Event relay
 
@@ -362,8 +362,8 @@ job's dedup or rate limit window counts it. Inbound events are kept for `retenti
 | `DATABASE_PURGE_URL` | - | PostgreSQL connection as the `strait_purge` role, which deletes the audit log of a purged project. Unset keeps those logs. Needs the same `sslmode` as `DATABASE_URL`. See [the purge role](/guides/deployment#purge-role). |
 | `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
 | `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
-| `WORKFLOW_RUN_RETENTION_DAYS` | `30` | Retention for workflow run data. |
-| `WORKFLOW_RETENTION` | `30d` | Legacy workflow retention duration used by scheduler cleanup. |
+| `PIPELINE_RUN_RETENTION_DAYS` | `30` | Retention for pipeline run data. |
+| `PIPELINE_RETENTION` | `30d` | Legacy pipeline retention duration used by scheduler cleanup. |
 | `EVENT_TRIGGER_RETENTION` | - | Duration for event trigger retention. |
 | `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
@@ -373,13 +373,13 @@ job's dedup or rate limit window counts it. Inbound events are kept for `retenti
 | `PARTITION_RECLAIM_INTERVAL` | `24h` | Partition reclaim interval when enabled. |
 | `PARTITION_RECLAIM_SAFETY_MONTHS` | `2` | Minimum months retained before reclaiming partitions. |
 
-## Workflow Recovery
+## Pipeline Recovery
 
 | Variable | Default | Description |
 |---|---|---|
-| `WF_STALL_THRESHOLD` | `15m` | How long a running workflow can make no progress before the reaper treats it as stalled. |
-| `WF_STALL_ACTION` | `reconcile` | Action for stalled workflows. `reconcile` resumes persisted workflow state, `log_only` only logs, and `fail_workflow` marks the workflow failed and cancels its open steps, job runs, and event waits. |
-| `MAX_WORKFLOW_NESTING_DEPTH` | `10` | Max sub-workflow nesting depth. |
+| `WF_STALL_THRESHOLD` | `15m` | How long a running pipeline can make no progress before the reaper treats it as stalled. |
+| `WF_STALL_ACTION` | `reconcile` | Action for stalled pipelines. `reconcile` resumes persisted pipeline state, `log_only` only logs, and `fail_pipeline` marks the pipeline failed and cancels its open steps, job runs, and event waits. |
+| `MAX_PIPELINE_NESTING_DEPTH` | `10` | Max sub-pipeline nesting depth. |
 | `DEPENDENCY_STATUS_CACHE_TTL` | `5s` | Cache TTL for dependency status lookups. |
 
 ## Worker Mode
@@ -411,7 +411,7 @@ Use these when running connected workers.
 | `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. An `engine` or `all` process needs at least `3`. |
 | `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. |
 | `DB_API_MAX_CONNS` | `0` | Size of the pool for HTTP requests other than triggers and analytics. `0` takes its share of `DB_MAX_CONNS`. |
-| `DB_TRIGGER_MAX_CONNS` | `0` | Size of the pool for the requests that create runs: single, bulk, and workflow triggers, and event sends. `0` takes its share. |
+| `DB_TRIGGER_MAX_CONNS` | `0` | Size of the pool for the requests that create runs: single, bulk, and pipeline triggers, and event sends. `0` takes its share. |
 | `DB_DISPATCH_MAX_CONNS` | `0` | Size of the pool for claims, heartbeats, and completions. `0` takes its share. |
 | `DB_TIMER_MAX_CONNS` | `0` | Size of the pool for what is due at a time: step timers, scheduled runs, and the fires of schedules. `0` takes its share. |
 | `DB_BACKGROUND_MAX_CONNS` | `0` | Size of the pool for the other loops of the scheduler, the event relay, and the delivery workers. `0` takes its share. |

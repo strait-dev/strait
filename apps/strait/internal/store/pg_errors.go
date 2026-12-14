@@ -16,7 +16,7 @@ const (
 // error. Each name is the index in the migrations; a violation of any other
 // index is left to the API's generic answer.
 const (
-	workflowCanaryActiveIndex = "idx_canary_deployments_active_workflow"      // ErrCanaryAlreadyActive
+	pipelineCanaryActiveIndex = "idx_canary_deployments_active_pipeline"      // ErrCanaryAlreadyActive
 	jobCanaryActiveIndex      = "idx_canary_deployments_active_job"           // ErrCanaryAlreadyActive
 	environmentSlugIndex      = "environments_project_id_slug_key"            // ErrEnvironmentSlugTaken
 	eventKeyUniqueIndex       = "idx_event_triggers_project_event_key_unique" // ErrEventKeyConflict

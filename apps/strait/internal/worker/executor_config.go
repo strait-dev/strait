@@ -35,7 +35,7 @@ type ExecutorConfig struct {
 	WakePollGapMax             time.Duration
 	HeartbeatInterval          time.Duration
 	Metrics                    *telemetry.Metrics
-	WorkflowCallback           WorkflowCallback
+	PipelineCallback           PipelineCallback
 	Partitions                 []string
 	PartitionWeights           string
 	ExecutorHTTPTimeout        time.Duration
@@ -68,8 +68,8 @@ type ExecutorConfig struct {
 	DefaultRegion     string
 	Mode              string
 	Version           string
-	WorkflowLookup    WorkflowLookup
-	WorkflowTriggerer WorkflowTriggerer
+	PipelineLookup    PipelineLookup
+	PipelineTriggerer PipelineTriggerer
 	JobLookup         JobLookup
 	JobEnqueuer       JobEnqueuer
 	// ChainLedger deletes the record of a chain once the executor has started it. Nil keeps no record.
@@ -166,8 +166,8 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 	}
 	jobCache := newTierJobCache(cfg.JobCacheTTL, cacheDeps)
 	jobVersionCache := newTierVersionedJobCache(cfg.VersionCacheTTL, cacheDeps)
-	runVersionCache := newTierWorkflowRunVersionCache(cfg.RunVersionCacheTTL, cacheDeps)
-	stepsVersionCache := newTierWorkflowStepsVersionCache(cfg.VersionCacheTTL, cacheDeps)
+	runVersionCache := newTierPipelineRunVersionCache(cfg.RunVersionCacheTTL, cacheDeps)
+	stepsVersionCache := newTierPipelineStepsVersionCache(cfg.VersionCacheTTL, cacheDeps)
 	jobHealthCache := newTierJobHealthCache(cfg.JobHealthCacheTTL)
 	terminalRetryInitial, terminalRetryMax := resolveTerminalRetryBackoff(cfg.TerminalRetryInitial, cfg.TerminalRetryMax)
 
@@ -186,7 +186,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		wakePollGapMax:           cfg.WakePollGapMax,
 		heartbeat:                NewHeartbeatSender(cfg.Store, cfg.HeartbeatInterval),
 		metrics:                  cfg.Metrics,
-		workflowCallback:         cfg.WorkflowCallback,
+		pipelineCallback:         cfg.PipelineCallback,
 		partitionCycle:           buildPartitionCycle(cfg.Partitions, cfg.PartitionWeights),
 		bulkhead:                 NewShardedBulkhead(cfg.DefaultJobMaxConcurrency),
 		circuitThreshold:         defaultCircuitFailureThreshold,
@@ -233,8 +233,8 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		lastCircuitSuccess:           make(map[string]time.Time),
 		drain:                        newDrainController(queueMetrics),
 		onCompleteTrigger: NewOnCompleteTrigger(
-			cfg.WorkflowLookup,
-			cfg.WorkflowTriggerer,
+			cfg.PipelineLookup,
+			cfg.PipelineTriggerer,
 			cfg.JobLookup,
 			cfg.JobEnqueuer,
 			slog.Default(),

@@ -18,14 +18,14 @@ import (
 	"strait/internal/store"
 )
 
-// envStartFixture is one project with a job and a workflow in each of two
-// environments, and a workflow that has since moved from production to staging.
+// envStartFixture is one project with a job and a pipeline in each of two
+// environments, and a pipeline that has since moved from production to staging.
 // started records everything a request caused to run or to be wired to run.
 type envStartFixture struct {
 	srv    *Server
 	store  *APIStoreMock
 	rawKey string
-	engine *mockWorkflowTrigger
+	engine *mockPipelineTrigger
 
 	mu      sync.Mutex
 	started []string
@@ -41,17 +41,17 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 	t.Helper()
 	f := &envStartFixture{rawKey: "strait_environment_start_key_for_tests_1"}
 	jobs := map[string]string{"job-staging": "env-staging", "job-prod": "env-prod"}
-	// workflow id, then version, to the job its one step runs.
+	// pipeline id, then version, to the job its one step runs.
 	versions := map[string]map[int]string{
 		"wf-staging": {1: "job-staging", 2: "job-staging"},
 		"wf-prod":    {1: "job-prod", 2: "job-prod"},
 		"wf-moved":   {1: "job-prod", 2: "job-staging"},
 	}
-	runs := map[string]domain.WorkflowRun{
-		"run-staging": {WorkflowID: "wf-staging", WorkflowVersion: 2},
-		"run-prod":    {WorkflowID: "wf-prod", WorkflowVersion: 2},
+	runs := map[string]domain.PipelineRun{
+		"run-staging": {PipelineID: "wf-staging", PipelineVersion: 2},
+		"run-prod":    {PipelineID: "wf-prod", PipelineVersion: 2},
 		// Started before wf-moved left production, so a retry runs job-prod.
-		"run-old": {WorkflowID: "wf-moved", WorkflowVersion: 1},
+		"run-old": {PipelineID: "wf-moved", PipelineVersion: 1},
 	}
 
 	key := eventEnvKey(f.rawKey, environmentID)
@@ -64,33 +64,33 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", EnvironmentID: env, Enabled: true}, nil
 		},
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
 			if _, ok := versions[id]; !ok {
-				return nil, store.ErrWorkflowNotFound
+				return nil, store.ErrPipelineNotFound
 			}
-			return &domain.Workflow{ID: id, ProjectID: "proj-1", Enabled: true, Version: 2}, nil
+			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true, Version: 2}, nil
 		},
-		ListStepsByWorkflowVersionFunc: func(_ context.Context, id string, version int) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{{StepRef: "run", JobID: versions[id][version]}}, nil
+		ListStepsByPipelineVersionFunc: func(_ context.Context, id string, version int) ([]domain.PipelineStep, error) {
+			return []domain.PipelineStep{{StepRef: "run", JobID: versions[id][version]}}, nil
 		},
 		GetActiveCanaryDeploymentFunc: func(context.Context, store.ProjectScope, string) (*domain.CanaryDeployment, error) {
 			return nil, domain.ErrCanaryNotFound
 		},
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
 			run, ok := runs[id]
 			if !ok {
-				return nil, store.ErrWorkflowRunNotFound
+				return nil, store.ErrPipelineRunNotFound
 			}
 			run.ID, run.ProjectID, run.Status = id, "proj-1", domain.WfStatusFailed
 			return &run, nil
 		},
-		GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, runID, ref string) (*domain.WorkflowStepRun, error) {
-			return &domain.WorkflowStepRun{ID: "sr-" + runID, WorkflowRunID: runID, StepRef: ref, Status: domain.StepFailed}, nil
+		GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, runID, ref string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "sr-" + runID, PipelineRunID: runID, StepRef: ref, Status: domain.StepFailed}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
-			return []domain.WorkflowStepRun{{ID: "sr-" + runID, WorkflowRunID: runID, StepRef: "run", Status: domain.StepFailed}}, nil
+		ListStepRunsByPipelineRunFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.PipelineStepRun, error) {
+			return []domain.PipelineStepRun{{ID: "sr-" + runID, PipelineRunID: runID, StepRef: "run", Status: domain.StepFailed}}, nil
 		},
-		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+		UpdatePipelineRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
 			f.record("reopen " + id)
 			return nil
 		},
@@ -107,16 +107,16 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 		},
 		AppendAuditEventsFunc: func(context.Context, ...*domain.AuditEvent) error { return nil },
 	}
-	engine := &mockWorkflowTrigger{
-		triggerWorkflowFn: func(_ context.Context, workflowID, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
-			f.record("trigger " + workflowID)
-			return &domain.WorkflowRun{ID: "new", WorkflowID: workflowID, ProjectID: "proj-1"}, nil
+	engine := &mockPipelineTrigger{
+		triggerPipelineFn: func(_ context.Context, pipelineID, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
+			f.record("trigger " + pipelineID)
+			return &domain.PipelineRun{ID: "new", PipelineID: pipelineID, ProjectID: "proj-1"}, nil
 		},
-		retryWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		retryPipelineRunFn: func(_ context.Context, id string) (*domain.PipelineRun, error) {
 			f.record("retry " + id)
-			return &domain.WorkflowRun{ID: "new", ProjectID: "proj-1"}, nil
+			return &domain.PipelineRun{ID: "new", ProjectID: "proj-1"}, nil
 		},
-		resumeWorkflowFn: func(_ context.Context, id string) error {
+		resumePipelineFn: func(_ context.Context, id string) error {
 			f.record("resume " + id)
 			return nil
 		},
@@ -126,7 +126,7 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 		},
 	}
 	f.store, f.engine = ms, engine
-	f.srv = newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, engine, engine)
+	f.srv = newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, engine, engine)
 	return f
 }
 
@@ -144,12 +144,12 @@ type envStartRoute struct {
 	name, path, body, row string
 }
 
-func envStartTrigger(workflowID string) envStartRoute {
-	return envStartRoute{"trigger " + workflowID, "/v1/workflows/" + workflowID + "/trigger", `{"project_id":"proj-1"}`, ""}
+func envStartTrigger(pipelineID string) envStartRoute {
+	return envStartRoute{"trigger " + pipelineID, "/v1/pipelines/" + pipelineID + "/trigger", `{"project_id":"proj-1"}`, ""}
 }
 
 func envStartRetries(runID string) []envStartRoute {
-	base := "/v1/workflow-runs/" + runID
+	base := "/v1/pipeline-runs/" + runID
 	return []envStartRoute{
 		{"retry " + runID, base + "/retry", "", ""},
 		{"retry a step of " + runID, base + "/steps/run/retry", "", ""},
@@ -171,7 +171,7 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 		envStartRows("ACC-154", envStartTrigger("wf-prod")),
 		envStartRows("ACC-155", envStartRetries("run-prod")...),
 		envStartRows("ACC-155", envStartRetries("run-old")...),
-		envStartRows("ACC-156", envStartSubscribe("job", "job-prod"), envStartSubscribe("workflow", "wf-prod")),
+		envStartRows("ACC-156", envStartSubscribe("job", "job-prod"), envStartSubscribe("pipeline", "wf-prod")),
 	)
 
 	for _, route := range refused {
@@ -189,7 +189,7 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 	allowed := slices.Concat(
 		envStartRows("ACC-154", envStartTrigger("wf-staging"), envStartTrigger("wf-moved")),
 		envStartRows("ACC-155", envStartRetries("run-staging")...),
-		envStartRows("ACC-156", envStartSubscribe("job", "job-staging"), envStartSubscribe("workflow", "wf-staging")),
+		envStartRows("ACC-156", envStartSubscribe("job", "job-staging"), envStartSubscribe("pipeline", "wf-staging")),
 	)
 
 	for _, route := range allowed {
@@ -219,7 +219,7 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 	t.Run("a check that cannot be made starts nothing", func(t *testing.T) {
 		t.Parallel()
 		f := newEnvStartFixture(t, "env-staging")
-		f.store.ListStepsByWorkflowVersionFunc = func(context.Context, string, int) ([]domain.WorkflowStep, error) {
+		f.store.ListStepsByPipelineVersionFunc = func(context.Context, string, int) ([]domain.PipelineStep, error) {
 			return nil, errors.New("database unavailable")
 		}
 
@@ -233,7 +233,7 @@ func TestEnvironmentKeyStartRoutes(t *testing.T) {
 		t.Parallel()
 		f := newEnvStartFixture(t, "env-staging")
 
-		w := f.post("/v1/workflow-runs/bulk-replay", `{"workflow_run_ids":["run-staging","run-prod","run-old"]}`)
+		w := f.post("/v1/pipeline-runs/bulk-replay", `{"pipeline_run_ids":["run-staging","run-prod","run-old"]}`)
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.Contains(t, w.Body.String(), `"replayed":1`)

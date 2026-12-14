@@ -31,8 +31,8 @@ func eventTriggerScanFn(now time.Time, withOptionalFields bool) func(dest ...any
 		}
 
 		environmentID := "env-prod"
-		workflowRunID := "workflow-run-1"
-		workflowStepRunID := "step-run-1"
+		pipelineRunID := "pipeline-run-1"
+		pipelineStepRunID := "step-run-1"
 		jobRunID := "job-run-1"
 		errText := "failed"
 		notifyURL := "https://example.com/hook"
@@ -42,8 +42,8 @@ func eventTriggerScanFn(now time.Time, withOptionalFields bool) func(dest ...any
 		receivedAt := now.Add(30 * time.Second)
 
 		*mustBe[**string](dest[3]) = &environmentID
-		*mustBe[**string](dest[5]) = &workflowRunID
-		*mustBe[**string](dest[6]) = &workflowStepRunID
+		*mustBe[**string](dest[5]) = &pipelineRunID
+		*mustBe[**string](dest[6]) = &pipelineStepRunID
 		*mustBe[**string](dest[7]) = &jobRunID
 		*mustBe[*[]byte](dest[9]) = []byte(`{"request":true}`)
 		*mustBe[*[]byte](dest[10]) = []byte(`{"response":true}`)
@@ -287,7 +287,7 @@ func TestEventTriggerCreateAndLookupUnit(t *testing.T) {
 				call: func(q *Queries) (*domain.EventTrigger, error) {
 					return q.GetEventTriggerByStepRunID(context.Background(), "step-run-1")
 				},
-				wantSQL:  "WHERE workflow_step_run_id = $1",
+				wantSQL:  "WHERE pipeline_step_run_id = $1",
 				wantArgs: []any{"step-run-1"},
 				wantWrap: "get event trigger by step run id",
 			},
@@ -326,8 +326,8 @@ func TestEventTriggerCreateAndLookupUnit(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, "trigger-1", got.ID)
 					require.Equal(t, "env-prod", got.EnvironmentID)
-					require.Equal(t, "workflow-run-1", got.WorkflowRunID)
-					require.Equal(t, "step-run-1", got.WorkflowStepRunID)
+					require.Equal(t, "pipeline-run-1", got.PipelineRunID)
+					require.Equal(t, "step-run-1", got.PipelineStepRunID)
 					require.Equal(t, "job-run-1", got.JobRunID)
 					require.JSONEq(t, `{"request":true}`, string(got.RequestPayload))
 					require.JSONEq(t, `{"response":true}`, string(got.ResponsePayload))
@@ -486,16 +486,16 @@ func TestEventTriggerListUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "environment_id = $2")
 				require.Contains(t, sql, "status = $3")
-				require.Contains(t, sql, "workflow_run_id = $4")
+				require.Contains(t, sql, "pipeline_run_id = $4")
 				require.Contains(t, sql, "source_type = $5")
 				require.Contains(t, sql, "requested_at < $6")
 				require.Contains(t, sql, "LIMIT $7")
-				require.Equal(t, []any{unitScopeProjectID, unitScopeEnvironmentID, "waiting", "workflow-run-1", "workflow_step", cursor, 25}, args)
+				require.Equal(t, []any{unitScopeProjectID, unitScopeEnvironmentID, "waiting", "pipeline-run-1", "pipeline_step", cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{eventTriggerScanFn(now, true)}}, nil
 			},
 		}
 
-		got, err := New(db).ListEventTriggersByProjectScoped(context.Background(), scopedEnvironment(), "waiting", "workflow-run-1", "workflow_step", 25, &domain.PageCursor{CreatedAt: cursor})
+		got, err := New(db).ListEventTriggersByProjectScoped(context.Background(), scopedEnvironment(), "waiting", "pipeline-run-1", "pipeline_step", 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "env-prod", got[0].EnvironmentID)
@@ -927,7 +927,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "trigger-1", got.ID)
 		require.Empty(t, got.EnvironmentID)
-		require.Empty(t, got.WorkflowRunID)
+		require.Empty(t, got.PipelineRunID)
 		require.Empty(t, got.RequestPayload)
 		require.Nil(t, got.ReceivedAt)
 

@@ -7,7 +7,7 @@ size limits and errors. Almost every package under `internal/` imports it; it im
 ## Interface
 
 Job runs use `RunStateName` and `FailureReason`; the
-[run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Workflow
+[run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Pipeline
 versions use the `ver_` ids of `NewVersionID`; job versions use UUIDs. Of the public ids only webhook
 event ids (`EncodeID`) have a caller, and of the limits only `PlaceValue`, which the store uses for large
 values. Step and action states, run kind and risk tier have none yet.

@@ -78,15 +78,15 @@ groups:
           summary: "Webhook circuit breaker is open"
           description: "An endpoint's circuit breaker tripped. Deliveries are being short-circuited."
 
-      # Workflow health
-      - alert: StraitWorkflowStalledRuns
-        expr: rate(strait_workflow_stalled_runs_total[10m]) > 0
+      # Pipeline health
+      - alert: StraitPipelineStalledRuns
+        expr: rate(strait_pipeline_stalled_runs_total[10m]) > 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "Stalled workflow runs detected"
-          description: "The reaper found workflows stuck in an intermediate state."
+          summary: "Stalled pipeline runs detected"
+          description: "The reaper found pipelines stuck in an intermediate state."
 
       # DB pool health
       - alert: StraitDBPoolExhausted

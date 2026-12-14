@@ -134,7 +134,7 @@ func stepIs(status domain.StepRunStatus) func(StepRunState) bool {
 	return func(st StepRunState) bool { return st.Status == status }
 }
 
-func pipelineIs(status domain.WorkflowRunStatus) func(PipelineRunState) bool {
+func pipelineIs(status domain.PipelineRunStatus) func(PipelineRunState) bool {
 	return func(p PipelineRunState) bool { return p.Status == status }
 }
 

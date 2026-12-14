@@ -49,7 +49,7 @@ func TestBUN018_ExportStreamsNeverCrossProjects(t *testing.T) {
 	t.Run("BUN-018 a project with nothing streams nothing", func(t *testing.T) {
 		count := 0
 		require.NoError(t, q.StreamJobsScoped(ctx, scopedProject(testutil.ID("proj-export-none")), func(*domain.Job) error { count++; return nil }))
-		require.NoError(t, q.StreamWorkflowsScoped(ctx, scopedProject(testutil.ID("proj-export-none")), func(*domain.Workflow) error { count++; return nil }))
+		require.NoError(t, q.StreamPipelinesScoped(ctx, scopedProject(testutil.ID("proj-export-none")), func(*domain.Pipeline) error { count++; return nil }))
 		assert.Zero(t, count)
 	})
 }

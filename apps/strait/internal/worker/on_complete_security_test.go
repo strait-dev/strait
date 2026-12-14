@@ -247,21 +247,21 @@ func TestOnComplete_PayloadMappingHugeOutput(t *testing.T) {
 }
 
 // TestOnComplete_TriggerDisabledJob verifies that MaybeTrigger logs a warning
-// when the target workflow is not found (simulating a disabled job scenario).
+// when the target pipeline is not found (simulating a disabled job scenario).
 func TestOnComplete_TriggerDisabledJob(t *testing.T) {
 	t.Parallel()
 
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{},
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-disabled",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "nonexistent-wf",
+		OnCompleteTriggerPipeline: "nonexistent-wf",
 	}
 
 	// Should not panic, just log.
@@ -278,15 +278,15 @@ func TestOnComplete_TriggerDisabledJob(t *testing.T) {
 func TestOnComplete_TriggerDeletedJob(t *testing.T) {
 	t.Parallel()
 
-	lookup := &mockWorkflowLookup{workflows: map[string]*domain.Workflow{}}
-	trigger := &mockWorkflowTriggerer{}
+	lookup := &mockPipelineLookup{pipelines: map[string]*domain.Pipeline{}}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	// Nil run.
 	oct.MaybeTrigger(context.Background(), nil, &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "wf",
+		OnCompleteTriggerPipeline: "wf",
 	}, json.RawMessage(`{}`))
 
 	// Nil job.
@@ -307,18 +307,18 @@ func TestOnComplete_TriggerDeletedJob(t *testing.T) {
 func TestOnComplete_ConcurrentCompletionTrigger(t *testing.T) {
 	t.Parallel()
 
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-deploy-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 	}
 
 	wg := tasks.New(t)

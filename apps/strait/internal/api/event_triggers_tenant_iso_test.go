@@ -105,15 +105,15 @@ func TestTenantIso_EventTrigger_Send_RejectsCrossEnv(t *testing.T) {
 			StatusNotFound))
 }
 
-func TestTenantIso_EventTrigger_Send_WorkflowStepRequiresWorkflowTrigger(t *testing.T) {
+func TestTenantIso_EventTrigger_Send_PipelineStepRequiresPipelineTrigger(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: failIfUnscopedLookupUsed(t),
 		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, _, _ string) (*domain.EventTrigger, error) {
 			trigger := waitingTrigger("proj-aaa", "")
-			trigger.SourceType = domain.EventSourceWorkflowStep
-			trigger.WorkflowRunID = "wfr-1"
-			trigger.WorkflowStepRunID = "wsr-1"
+			trigger.SourceType = domain.EventSourcePipelineStep
+			trigger.PipelineRunID = "wfr-1"
+			trigger.PipelineStepRunID = "wsr-1"
 			return trigger, nil
 		},
 		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
@@ -136,16 +136,16 @@ func TestTenantIso_EventTrigger_Send_WorkflowStepRequiresWorkflowTrigger(t *test
 			StatusForbidden))
 }
 
-func TestTenantIso_EventTrigger_Send_WorkflowTriggerAllowsWorkflowStep(t *testing.T) {
+func TestTenantIso_EventTrigger_Send_PipelineTriggerAllowsPipelineStep(t *testing.T) {
 	t.Parallel()
 	var completedStep string
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: failIfUnscopedLookupUsed(t),
 		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, _, _ string) (*domain.EventTrigger, error) {
 			trigger := waitingTrigger("proj-aaa", "")
-			trigger.SourceType = domain.EventSourceWorkflowStep
-			trigger.WorkflowRunID = "wfr-1"
-			trigger.WorkflowStepRunID = "wsr-1"
+			trigger.SourceType = domain.EventSourcePipelineStep
+			trigger.PipelineRunID = "wfr-1"
+			trigger.PipelineStepRunID = "wsr-1"
 			return trigger, nil
 		},
 		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, _ string, _ json.RawMessage, _ time.Time, stepRunID string) error {
@@ -154,7 +154,7 @@ func TestTenantIso_EventTrigger_Send_WorkflowTriggerAllowsWorkflowStep(t *testin
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	_, err := srv.handleSendEvent(eventTriggerAPIKeyCtx(domain.ScopeWorkflowsTrigger), &SendEventInput{EventKey: "user.signup"})
+	_, err := srv.handleSendEvent(eventTriggerAPIKeyCtx(domain.ScopePipelinesTrigger), &SendEventInput{EventKey: "user.signup"})
 	require.NoError(t, err)
 	require.Equal(t, "wsr-1", completedStep)
 }
@@ -255,15 +255,15 @@ func TestTenantIso_EventTrigger_Cancel_RejectsCrossEnv(t *testing.T) {
 			StatusNotFound))
 }
 
-func TestTenantIso_EventTrigger_Cancel_WorkflowStepRequiresWorkflowWrite(t *testing.T) {
+func TestTenantIso_EventTrigger_Cancel_PipelineStepRequiresPipelineWrite(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: failIfUnscopedLookupUsed(t),
 		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, _, _ string) (*domain.EventTrigger, error) {
 			trigger := waitingTrigger("proj-aaa", "")
-			trigger.SourceType = domain.EventSourceWorkflowStep
-			trigger.WorkflowRunID = "wfr-1"
-			trigger.WorkflowStepRunID = "wsr-1"
+			trigger.SourceType = domain.EventSourcePipelineStep
+			trigger.PipelineRunID = "wfr-1"
+			trigger.PipelineStepRunID = "wsr-1"
 			return trigger, nil
 		},
 		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
@@ -286,7 +286,7 @@ func TestTenantIso_EventTrigger_Cancel_WorkflowStepRequiresWorkflowWrite(t *test
 			StatusForbidden))
 }
 
-func TestTenantIso_EventTrigger_Cancel_WorkflowWriteAllowsWorkflowStep(t *testing.T) {
+func TestTenantIso_EventTrigger_Cancel_PipelineWriteAllowsPipelineStep(t *testing.T) {
 	t.Parallel()
 	var statusUpdated bool
 	var stepUpdated bool
@@ -294,9 +294,9 @@ func TestTenantIso_EventTrigger_Cancel_WorkflowWriteAllowsWorkflowStep(t *testin
 		GetEventTriggerByEventKeyFunc: failIfUnscopedLookupUsed(t),
 		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, _, _ string) (*domain.EventTrigger, error) {
 			trigger := waitingTrigger("proj-aaa", "")
-			trigger.SourceType = domain.EventSourceWorkflowStep
-			trigger.WorkflowRunID = "wfr-1"
-			trigger.WorkflowStepRunID = "wsr-1"
+			trigger.SourceType = domain.EventSourcePipelineStep
+			trigger.PipelineRunID = "wfr-1"
+			trigger.PipelineStepRunID = "wsr-1"
 			return trigger, nil
 		},
 		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, status string, _ json.RawMessage, _ *time.Time, errMsg string) error {
@@ -321,7 +321,7 @@ func TestTenantIso_EventTrigger_Cancel_WorkflowWriteAllowsWorkflowStep(t *testin
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	_, err := srv.handleCancelEventTrigger(eventTriggerAPIKeyCtx(domain.ScopeWorkflowsWrite), &CancelEventTriggerInput{EventKey: "user.signup"})
+	_, err := srv.handleCancelEventTrigger(eventTriggerAPIKeyCtx(domain.ScopePipelinesWrite), &CancelEventTriggerInput{EventKey: "user.signup"})
 	require.NoError(t, err)
 	require.False(t, !statusUpdated ||
 		!stepUpdated,
@@ -398,13 +398,13 @@ func TestTenantIso_EventTrigger_SendByPrefix_FiltersBySourcePermission(t *testin
 		Status:      domain.EventTriggerStatusWaiting,
 		RequestedAt: time.Now(),
 	}
-	workflowTrigger := domain.EventTrigger{
-		ID:                "evt-workflow",
-		EventKey:          "user.signup.workflow",
+	pipelineTrigger := domain.EventTrigger{
+		ID:                "evt-pipeline",
+		EventKey:          "user.signup.pipeline",
 		ProjectID:         "proj-aaa",
-		SourceType:        domain.EventSourceWorkflowStep,
-		WorkflowRunID:     "wfr-1",
-		WorkflowStepRunID: "wsr-1",
+		SourceType:        domain.EventSourcePipelineStep,
+		PipelineRunID:     "wfr-1",
+		PipelineStepRunID: "wsr-1",
 		Status:            domain.EventTriggerStatusWaiting,
 		RequestedAt:       time.Now(),
 	}
@@ -412,7 +412,7 @@ func TestTenantIso_EventTrigger_SendByPrefix_FiltersBySourcePermission(t *testin
 	var capturedIDs []string
 	ms := &APIStoreMock{
 		ListEventTriggersByKeyPrefixFunc: func(_ context.Context, _, _ string) ([]domain.EventTrigger, error) {
-			return []domain.EventTrigger{jobTrigger, workflowTrigger}, nil
+			return []domain.EventTrigger{jobTrigger, pipelineTrigger}, nil
 		},
 		BatchReceiveEventTriggersFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ json.RawMessage, _ time.Time, _ string) ([]string, error) {
 			capturedIDs = ids

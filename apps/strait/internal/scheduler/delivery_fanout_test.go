@@ -26,14 +26,14 @@ func TestEVT322_ApprovalReminderQueuesOneDeliveryPerChannel(t *testing.T) {
 	expires := time.Now().Add(time.Hour)
 	var rows []domain.NotificationDelivery
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", ExpiresAt: &expires},
-				{ID: "appr-2", WorkflowRunID: "wr-2", WorkflowStepRunID: "sr-2", ExpiresAt: &expires},
+		listApprovalsPastReminderPointFn: func(context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", ExpiresAt: &expires},
+				{ID: "appr-2", PipelineRunID: "wr-2", PipelineStepRunID: "sr-2", ExpiresAt: &expires},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", WorkflowID: "wf-1", EnvironmentID: "env-staging"}, nil
+		getPipelineRunFn: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: id, ProjectID: "proj-1", PipelineID: "wf-1", EnvironmentID: "env-staging"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(context.Context, string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{

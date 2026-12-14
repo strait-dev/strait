@@ -43,7 +43,7 @@ func newBoundProject(t *testing.T, name string) boundProject {
 				domain.ScopeJobsRead, domain.ScopeJobsWrite, domain.ScopeJobsTrigger,
 				domain.ScopeRunsRead, domain.ScopeRunsWrite, domain.ScopeStatsRead,
 				domain.ScopeWebhooksRead, domain.ScopeWebhooksWrite, domain.ScopeDLQReplay,
-				domain.ScopeWorkflowsRead, domain.ScopeWorkflowsWrite,
+				domain.ScopePipelinesRead, domain.ScopePipelinesWrite,
 			},
 		}
 		if environmentID != "" {

@@ -211,7 +211,7 @@ func TestTRIG025_FireWorkersDefaultToOne(t *testing.T) {
 	assert.Equal(t, 8, NewCronScheduler(&shardFakeStore{}, &mockQueue{}, nil).WithFireWorkers(8).workers())
 }
 
-// claimFakeStore answers what a workflow fire asks: every claim is free and
+// claimFakeStore answers what a pipeline fire asks: every claim is free and
 // nothing runs yet.
 type claimFakeStore struct{ *shardFakeStore }
 
@@ -221,54 +221,54 @@ func (claimFakeStore) TryAcquireCronFire(context.Context, string, string, time.D
 
 func (claimFakeStore) KeepCronFire(context.Context, string, string, time.Duration) error { return nil }
 
-func (claimFakeStore) CronWorkflowRunExists(context.Context, string, string, string) (bool, error) {
+func (claimFakeStore) CronPipelineRunExists(context.Context, string, string, string) (bool, error) {
 	return false, nil
 }
 
-// dueWorkflows is n schedules of workflows that fire.
-func dueWorkflows(shard, n int) store.DueSchedules {
+// duePipelines is n schedules of pipelines that fire.
+func duePipelines(shard, n int) store.DueSchedules {
 	due := store.DueSchedules{Now: time.Now()}
 	for i := range n {
 		id := fmt.Sprintf("wf-%d-%d", shard, i)
 		due.Schedules = append(due.Schedules, store.Schedule{
-			Key: store.ScheduleKey{Kind: store.ScheduleKindWorkflow, TargetID: id}, ProjectID: "p",
+			Key: store.ScheduleKey{Kind: store.ScheduleKindPipeline, TargetID: id}, ProjectID: "p",
 			NextFireAt: due.Now.Add(-time.Second),
-			Workflow:   &domain.Workflow{ID: id, ProjectID: "p", Cron: "* * * * *", Enabled: true},
+			Pipeline:   &domain.Pipeline{ID: id, ProjectID: "p", Cron: "* * * * *", Enabled: true},
 		})
 	}
 	return due
 }
 
 // The fire workers are clamped to what the timer pool can spare, and a
-// workflow start takes a connection as a fire transaction does.
-func TestWorkflowStartsStayInsideTheFireWorkers_TRIG122(t *testing.T) {
+// pipeline start takes a connection as a fire transaction does.
+func TestPipelineStartsStayInsideTheFireWorkers_TRIG122(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
 		const workers, each = 3, 20
 		var starting, started atomic.Int64
 		var tooMany atomic.Bool
-		trigger := &mockWorkflowTrigger{triggerWorkflowFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.WorkflowRun, error) {
+		trigger := &mockPipelineTrigger{triggerPipelineFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.PipelineRun, error) {
 			if starting.Add(1) > workers {
 				tooMany.Store(true)
 			}
 			time.Sleep(50 * time.Millisecond)
 			starting.Add(-1)
 			started.Add(1)
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		}}
 		fake := &shardFakeStore{answer: func(shard, _, call int) (store.DueSchedules, error) {
 			if call > 1 {
 				return store.DueSchedules{}, nil
 			}
-			return dueWorkflows(shard, each), nil
+			return duePipelines(shard, each), nil
 		}}
 		cs := NewCronScheduler(claimFakeStore{fake}, &mockQueue{}, trigger).WithFireWorkers(workers)
 
 		_, err := cs.fireDueShards(t.Context(), time.Now().Add(time.Minute))
 
 		require.NoError(t, err)
-		assert.EqualValues(t, workers*each, started.Load(), "every workflow started")
-		assert.False(t, tooMany.Load(), "more workflows started at once than there are fire workers")
+		assert.EqualValues(t, workers*each, started.Load(), "every pipeline started")
+		assert.False(t, tooMany.Load(), "more pipelines started at once than there are fire workers")
 	})
 }

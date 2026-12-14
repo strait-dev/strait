@@ -527,7 +527,7 @@ func TestListRunState_QueryContainsLimit(t *testing.T) {
 		capturedSQL, "LIMIT 10000")
 }
 
-func TestGetWorkflowRunsByParent_QueryContainsLimit(t *testing.T) {
+func TestGetPipelineRunsByParent_QueryContainsLimit(t *testing.T) {
 	t.Parallel()
 	var capturedSQL string
 	db := &mockDBTX{
@@ -537,7 +537,7 @@ func TestGetWorkflowRunsByParent_QueryContainsLimit(t *testing.T) {
 		},
 	}
 	q := New(db)
-	_, _ = q.GetWorkflowRunsByParent(context.Background(), "parent-1")
+	_, _ = q.GetPipelineRunsByParent(context.Background(), "parent-1")
 	assert.Contains(t,
 		capturedSQL, "LIMIT 10000")
 }

@@ -1,6 +1,6 @@
 ---
 title: "Event Triggers"
-description: "Pause a run or workflow until an external event arrives."
+description: "Pause a run or pipeline until an external event arrives."
 icon: "bolt"
 ---
 
@@ -16,10 +16,10 @@ The wait can last minutes, hours, or days without keeping a worker busy.
 
 ## How It Works
 
-1. A job or workflow creates a wait with an `event_key`.
+1. A job or pipeline creates a wait with an `event_key`.
 2. The run moves to `waiting`.
 3. Your system sends an event with the same key.
-4. Strait resumes the run or workflow with the event payload.
+4. Strait resumes the run or pipeline with the event payload.
 
 ```text
 check-order -> wait-for-approval -> fulfill-order
@@ -42,9 +42,9 @@ aml-check:user_abc123
 
 Keys must be unique while they are waiting. Prefixing keys by type and entity ID is the easiest way to avoid collisions.
 
-## Workflow Waits
+## Pipeline Waits
 
-Use a `wait_for_event` step when a workflow needs an external signal before moving on.
+Use a `wait_for_event` step when a pipeline needs an external signal before moving on.
 
 ```json
 {
@@ -56,11 +56,11 @@ Use a `wait_for_event` step when a workflow needs an external signal before movi
 }
 ```
 
-When the event arrives, Strait completes the wait step and continues the workflow.
+When the event arrives, Strait completes the wait step and continues the pipeline.
 
 ## Durable Sleep
 
-Use a `sleep` step when the workflow needs to pause for a known amount of time.
+Use a `sleep` step when the pipeline needs to pause for a known amount of time.
 
 ```json
 {
@@ -93,7 +93,7 @@ When the event arrives, Strait re-queues the run with the event payload availabl
 
 A job can also wait for a child run: spawn it with `await_completion`. When the child ends in any final state, its wait closes, and the parent is re-queued once it has no other wait open. A child spawned without `await_completion` never re-queues its parent.
 
-When the project has an [`event_triggers` limit](/configuration/environment-variables) and its jobs already hold that many waits open, `wait-for-event` and an awaited spawn return `429` with code `limit_exceeded` and the run keeps executing. Waits opened by workflow steps do not count.
+When the project has an [`event_triggers` limit](/configuration/environment-variables) and its jobs already hold that many waits open, `wait-for-event` and an awaited spawn return `429` with code `limit_exceeded` and the run keeps executing. Waits opened by pipeline steps do not count.
 
 ## Sending an Event
 
@@ -133,7 +133,7 @@ An event whose payload does not match leaves the wait waiting, until a matching 
 | [Event dispatch](/concepts/event-sources#event-dispatch) with an `event_key` | The wait is recorded as rejected with the reason `filter_mismatch`, or `filter_error` when the payload cannot be checked. |
 | A step's `event_emit_key` | Nothing is resolved. |
 
-A filter that cannot be read is refused when the wait or the workflow is created.
+A filter that cannot be read is refused when the wait or the pipeline is created.
 
 ## Timeouts
 
@@ -143,7 +143,7 @@ When the timeout expires:
 
 | Source | Result |
 | :--- | :--- |
-| Workflow step | The step fails and the workflow follows its failure policy. |
+| Pipeline step | The step fails and the pipeline follows its failure policy. |
 | Job run | The run moves to `timed_out`. |
 
 Use longer timeouts for human approvals and shorter timeouts for machine-to-machine callbacks.
@@ -175,6 +175,6 @@ curl -N http://localhost:8080/v1/events/approval:order_123/stream \
 
 ## Related
 
-- [Workflows](/concepts/workflows)
-- [Durable Workflows](/concepts/durable-workflows)
+- [Pipelines](/concepts/pipelines)
+- [Durable Pipelines](/concepts/durable-pipelines)
 - [Event Sources](/concepts/event-sources)

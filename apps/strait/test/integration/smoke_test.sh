@@ -79,44 +79,44 @@ if [ "$RUN_ID" != "skip" ]; then
   check "GET run resources" "$(api_code "$BASE/v1/runs/$RUN_ID/resources")" "200"
 fi
 
-# 5. Workflows
-echo "[5] Workflows"
+# 5. Pipelines
+echo "[5] Pipelines"
 WF_ID="skip"
 WF_RUN_ID="skip"
 if [ "$JOB_ID" != "skip" ]; then
   WF_SLUG="smoke-wf-$(date +%s)-$ITER"
-  WF=$(api "$BASE/v1/workflows" -d "{
+  WF=$(api "$BASE/v1/pipelines" -d "{
     \"project_id\": \"$PROJECT_ID\",
     \"slug\": \"$WF_SLUG\",
-    \"name\": \"Smoke Workflow $ITER\",
+    \"name\": \"Smoke Pipeline $ITER\",
     \"steps\": [
       {\"step_ref\":\"step1\",\"step_type\":\"job\",\"job_id\":\"$JOB_ID\",\"depends_on\":[]},
       {\"step_ref\":\"step2\",\"step_type\":\"job\",\"job_id\":\"$JOB_ID\",\"depends_on\":[\"step1\"]}
     ]
   }")
   WF_ID=$(echo "$WF" | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])" 2>/dev/null || echo "")
-  if [ -n "$WF_ID" ]; then ok; else fail "Create workflow: $WF"; WF_ID="skip"; fi
+  if [ -n "$WF_ID" ]; then ok; else fail "Create pipeline: $WF"; WF_ID="skip"; fi
 
   if [ "$WF_ID" != "skip" ]; then
-    check "GET workflow" "$(api_code "$BASE/v1/workflows/$WF_ID")" "200"
-    check "GET workflow graph" "$(api_code "$BASE/v1/workflows/$WF_ID/graph")" "200"
-    check "GET workflow versions" "$(api_code "$BASE/v1/workflows/$WF_ID/versions")" "200"
+    check "GET pipeline" "$(api_code "$BASE/v1/pipelines/$WF_ID")" "200"
+    check "GET pipeline graph" "$(api_code "$BASE/v1/pipelines/$WF_ID/graph")" "200"
+    check "GET pipeline versions" "$(api_code "$BASE/v1/pipelines/$WF_ID/versions")" "200"
 
-    WF_TRIG=$(api "$BASE/v1/workflows/$WF_ID/trigger" -d '{"payload":{"wf_test":true}}' 2>/dev/null || echo "")
+    WF_TRIG=$(api "$BASE/v1/pipelines/$WF_ID/trigger" -d '{"payload":{"wf_test":true}}' 2>/dev/null || echo "")
     WF_RUN_ID=$(echo "$WF_TRIG" | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])" 2>/dev/null || echo "")
     if [ -n "$WF_RUN_ID" ]; then
       ok
-      check "GET workflow run" "$(api_code "$BASE/v1/workflow-runs/$WF_RUN_ID")" "200"
-      check "GET workflow run steps" "$(api_code "$BASE/v1/workflow-runs/$WF_RUN_ID/steps")" "200"
-      check "GET workflow run graph" "$(api_code "$BASE/v1/workflow-runs/$WF_RUN_ID/graph")" "200"
-      check "GET workflow run timeline" "$(api_code "$BASE/v1/workflow-runs/$WF_RUN_ID/timeline")" "200"
+      check "GET pipeline run" "$(api_code "$BASE/v1/pipeline-runs/$WF_RUN_ID")" "200"
+      check "GET pipeline run steps" "$(api_code "$BASE/v1/pipeline-runs/$WF_RUN_ID/steps")" "200"
+      check "GET pipeline run graph" "$(api_code "$BASE/v1/pipeline-runs/$WF_RUN_ID/graph")" "200"
+      check "GET pipeline run timeline" "$(api_code "$BASE/v1/pipeline-runs/$WF_RUN_ID/timeline")" "200"
     else
-      fail "Trigger workflow: $WF_TRIG"
+      fail "Trigger pipeline: $WF_TRIG"
     fi
   fi
 fi
-check "List workflows" "$(api_code "$BASE/v1/workflows")" "200"
-check "List workflow runs" "$(api_code "$BASE/v1/workflow-runs")" "200"
+check "List pipelines" "$(api_code "$BASE/v1/pipelines")" "200"
+check "List pipeline runs" "$(api_code "$BASE/v1/pipeline-runs")" "200"
 
 # 6. Audit Events & Export (STR-116)
 echo "[6] Audit events & export"

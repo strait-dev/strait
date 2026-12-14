@@ -42,7 +42,7 @@ func fillRunScanDest(dest []any, now time.Time, includeOptional bool) {
 	reason := domain.FailureReasonUnreachable
 	parentRunID := "parent-1"
 	idempotencyKey := "idem-1"
-	workflowStepRunID := "step-run-1"
+	pipelineStepRunID := "step-run-1"
 	continuationOf := "previous-run"
 	jobVersionID := "version-1"
 	createdBy := "user-1"
@@ -67,7 +67,7 @@ func fillRunScanDest(dest []any, now time.Time, includeOptional bool) {
 	*mustBe[**time.Time](dest[16]) = &expiresAt
 	*mustBe[**string](dest[17]) = &parentRunID
 	*mustBe[**string](dest[19]) = &idempotencyKey
-	*mustBe[**string](dest[22]) = &workflowStepRunID
+	*mustBe[**string](dest[22]) = &pipelineStepRunID
 	*mustBe[*[]byte](dest[23]) = []byte(`{"total_ms":42}`)
 	*mustBe[**string](dest[25]) = &continuationOf
 	*mustBe[*[]byte](dest[27]) = []byte(`{"region":"iad"}`)
@@ -165,7 +165,7 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 			ProjectID:     "project-1",
 			Status:        domain.RunStateRunning,
 			Attempt:       3,
-			TriggeredBy:   "workflow",
+			TriggeredBy:   "pipeline",
 			ExecutionMode: domain.ExecutionModeWorker,
 			QueueName:     "critical",
 		}
@@ -175,7 +175,7 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		require.Equal(t, 3, args[7])
 		require.Equal(t, "critical", *mustBe[*string](args[9]))
 		require.Equal(t, string(domain.ExecutionModeWorker), *mustBe[*string](args[12]))
-		require.Equal(t, "workflow", args[25])
+		require.Equal(t, "pipeline", args[25])
 	})
 
 	t.Run("RUNS-012 an empty insert is a missing job, a missing version or a key conflict", func(t *testing.T) {
@@ -727,7 +727,7 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 		status := domain.RunStateFailed
 		metadataKey := "tenant"
 		metadataValue := "acme"
-		triggeredBy := "workflow"
+		triggeredBy := "pipeline"
 		batchID := "batch-1"
 		executionMode := domain.ExecutionModeWorker
 		reason := domain.FailureReasonCrash
@@ -838,7 +838,7 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 		environmentID := unitScopeEnvironmentID
 		metadataKey := "tenant"
 		metadataValue := "acme"
-		triggeredBy := "workflow"
+		triggeredBy := "pipeline"
 		batchID := "batch-1"
 		executionMode := domain.ExecutionModeWorker
 		reason := domain.FailureReasonCrash

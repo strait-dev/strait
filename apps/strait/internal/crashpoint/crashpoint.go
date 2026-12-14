@@ -73,7 +73,7 @@ const (
 	// runs go and before the statement that moves them.
 	SchedulerBeforeStaleMoves Point = "scheduler.before_stale_moves"
 	// SchedulerAfterStaleMoves fires after the stale runs moved and before the
-	// workflow callbacks of the pass.
+	// pipeline callbacks of the pass.
 	SchedulerAfterStaleMoves Point = "scheduler.after_stale_moves"
 )
 
@@ -97,16 +97,16 @@ const (
 	QueueBeforeEnqueueExisting Point = "queue.before_enqueue_existing"
 )
 
-// Kill points on the workflow transition and timer paths.
+// Kill points on the pipeline transition and timer paths.
 const (
-	// WorkflowBeforeStartReady fires inside a step transition, after the
+	// PipelineBeforeStartReady fires inside a step transition, after the
 	// finished steps are counted and before the job runs of the dependents that
 	// became ready are created.
-	WorkflowBeforeStartReady Point = "workflow.before_start_ready"
-	// WorkflowAfterEventsReceived fires inside the transaction that resumes a batch of event
+	PipelineBeforeStartReady Point = "pipeline.before_start_ready"
+	// PipelineAfterEventsReceived fires inside the transaction that resumes a batch of event
 	// waits, after the waits were marked received and their steps completed and before those
 	// steps are counted and advanced.
-	WorkflowAfterEventsReceived Point = "workflow.after_events_received"
+	PipelineAfterEventsReceived Point = "pipeline.after_events_received"
 	// TimersBeforeWaitedRunTimeout fires after an expired event wait is marked timed
 	// out and before the run it holds is ended.
 	TimersBeforeWaitedRunTimeout Point = "timers.before_waited_run_timeout"
@@ -171,8 +171,8 @@ func Names() []Point {
 		WorkerAfterCompletionBatch,
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
-		WorkflowAfterEventsReceived,
-		WorkflowBeforeStartReady,
+		PipelineAfterEventsReceived,
+		PipelineBeforeStartReady,
 		TimersBeforeWaitedRunTimeout,
 		TimersBeforeCommit,
 		SchedulerAfterScheduleAdvance,

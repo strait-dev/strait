@@ -1500,7 +1500,7 @@ func TestRelayWebhookEventType(t *testing.T) {
 		"expired by name":                   {types: []string{"run.expired"}, state: domain.RunStateExpired, want: "run.expired"},
 		"a wildcard follows the executor":   {types: []string{"*"}, state: domain.RunStateDeadLetter, want: "run.failed"},
 		"timed out is not sent as failed":   {types: []string{"run.failed"}, state: domain.RunStateTimedOut},
-		"workflow types match no run state": {types: []string{"workflow.failed"}, state: domain.RunStateFailed},
+		"pipeline types match no run state": {types: []string{"pipeline.failed"}, state: domain.RunStateFailed},
 	} {
 		t.Run("EVT-027 "+name, func(t *testing.T) {
 			t.Parallel()

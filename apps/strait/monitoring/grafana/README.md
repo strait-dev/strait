@@ -12,7 +12,7 @@ Dashboards:
 - `api-ingress.json` - HTTP ingress latency, request rate by status, inflight load, and error volume
 - `queue-health.json` - queue depth, lag, claim latency, lost runs, backpressure, and DLQ age
 - `worker-execution.json` - worker pool, dispatch, retry, payload, response, and gRPC worker-plane health
-- `scheduler-workflows.json` - scheduler loops, cron drift, workflow progress, durable waits, and compensation
+- `scheduler-pipelines.json` - scheduler loops, cron drift, pipeline progress, durable waits, and compensation
 - `triggers-webhooks.json` - event triggers, webhook delivery health, retry pressure, and breaker state
 - `data-plane.json` - Postgres, replication, ClickHouse exporter, Redis pub/sub, notifications, and log drains
 - `cache-coherence.json` - cache hit/miss mix, fail-open rate, cachebus lag, and CAS rejects
@@ -24,7 +24,7 @@ Two Prometheus rule files back these dashboards:
 
 - `../prometheus-rules.yaml` (sibling to this directory, at `monitoring/prometheus-rules.yaml`) - the main
   Prometheus rules: recording rules (`strait:*`) that pre-aggregate request rate,
-  latency percentiles, queue depth, worker dispatch, workflow, scheduler, auth,
+  latency percentiles, queue depth, worker dispatch, pipeline, scheduler, auth,
   Redis, and cache metrics for the dashboards above, plus the general alerting
   rules built on top of them, and the alert on an audit entry that is lost for good
   (`StraitAuditEventsLost`).

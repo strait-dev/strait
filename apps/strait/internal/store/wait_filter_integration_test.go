@@ -45,20 +45,20 @@ func TestEventWaitFilterIsStored(t *testing.T) {
 
 	t.Run("TRIG-076 a step keeps its filter in the version a run uses", func(t *testing.T) {
 		slug := "wait-filter"
-		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &projectID, Slug: &slug})
-		step := testutil.BuildWorkflowStep(wf.ID, nil)
+		wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &projectID, Slug: &slug})
+		step := testutil.BuildPipelineStep(wf.ID, nil)
 		step.JobID = ""
-		step.StepType = domain.WorkflowStepTypeWaitForEvent
+		step.StepType = domain.PipelineStepTypeWaitForEvent
 		step.EventKey = "order:2"
 		step.EventFilterExpr = json.RawMessage(filter)
-		require.NoError(t, q.CreateWorkflowStep(ctx, step))
-		require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
+		require.NoError(t, q.CreatePipelineStep(ctx, step))
+		require.NoError(t, q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
 
-		current, err := q.ListStepsByWorkflow(ctx, wf.ID)
+		current, err := q.ListStepsByPipeline(ctx, wf.ID)
 		require.NoError(t, err)
 		require.Len(t, current, 1)
 		assert.JSONEq(t, filter, string(current[0].EventFilterExpr))
-		versioned, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, wf.Version)
+		versioned, err := q.ListStepsByPipelineVersion(ctx, wf.ID, wf.Version)
 		require.NoError(t, err)
 		require.Len(t, versioned, 1)
 		assert.JSONEq(t, filter, string(versioned[0].EventFilterExpr))

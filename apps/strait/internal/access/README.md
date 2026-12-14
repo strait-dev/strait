@@ -30,16 +30,16 @@ the API wires to the store and its caches.
   run an organization budget holds use it for people, and `IsMember` tells a member's refusal
   (`403`) from a stranger's (`404`).
 - `StartTargets.CheckEnvironment(ctx, actor, targetType, targetID)` refuses an
-  environment-scoped key a `job` or `workflow` that would run anything outside its
-  environment. Event dispatch, event source subscribe, workflow trigger, and every change to
-  a stored workflow or its canary call it. The other checks are the same rule for what is
-  not the stored workflow:
-  - `CheckRunEnvironment(ctx, actor, workflowID, version)`: one version, for every action on
+  environment-scoped key a `job` or `pipeline` that would run anything outside its
+  environment. Event dispatch, event source subscribe, pipeline trigger, and every change to
+  a stored pipeline or its canary call it. The other checks are the same rule for what is
+  not the stored pipeline:
+  - `CheckRunEnvironment(ctx, actor, pipelineID, version)`: one version, for every action on
     a run (retry, replay, approve, skip, force-complete, resume, pause, cancel, compensate)
     and for each version a new canary sends traffic to.
   - `CheckStepsEnvironment(ctx, actor, steps)`: a definition about to be saved.
-  - `CheckWorkflowRead`, `CheckWorkflowRun(ctx, actor, run)` and `CheckWorkflowRunRead`: the
-    routes under a workflow or a run. A read admits a row pinned to the actor's environment
+  - `CheckPipelineRead`, `CheckPipelineRun(ctx, actor, run)` and `CheckPipelineRunRead`: the
+    routes under a pipeline or a run. A read admits a row pinned to the actor's environment
     whatever it runs; a write also holds the job rule.
   - `CheckChainEnvironment(ctx, actor, job)`: the chaining targets of a job about to be
     saved, resolved by slug. A slug that names nothing yet is refused.
@@ -67,10 +67,10 @@ What a caller must know:
   bound to a project, and only it is not limited by `CanGrant`.
 - `ErrUnavailable` means the check could not be made. Refuse the request.
 - An organization role opens no project. `Authorize` reads project roles only.
-- A workflow or run pinned to another environment is refused. Otherwise it is in the actor's
+- A pipeline or run pinned to another environment is refused. Otherwise it is in the actor's
   environment when it runs at least one job and every job it can run is there: step and
-  compensation jobs of every version a start can pick, and of its sub-workflows. Starting or
-  changing a workflow that runs no job needs a project-wide key.
+  compensation jobs of every version a start can pick, and of its sub-pipelines. Starting or
+  changing a pipeline that runs no job needs a project-wide key.
 
 ## Hides
 
@@ -99,7 +99,7 @@ Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 
 Reads `api_keys`, `canary_deployments`, `jobs`, `oidc_claim_mappings`, `org_former_members`,
 `org_members`, `project_member_roles`, `project_roles`, `resource_policies`,
-`revoked_sessions`, `tag_policies`, `workflows`, and `workflow_version_steps` through its
+`revoked_sessions`, `tag_policies`, `pipelines`, and `pipeline_version_steps` through its
 seams.
 
 ## How it works

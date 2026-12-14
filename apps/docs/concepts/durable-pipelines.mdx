@@ -1,0 +1,92 @@
+---
+title: "Durable Pipelines"
+description: "Run pipelines that wait for hours or days without losing progress."
+sidebarTitle: "Durable Pipelines"
+---
+
+## Common Tasks
+
+- [Build multi-step pipelines](/use-cases/multi-step-pipelines)
+- [Troubleshoot event triggers](/guides/troubleshooting-event-triggers)
+- [Inspect runs and logs](/guides/inspect-runs)
+
+Some pipelines take longer than a single request: an order may wait for payment, a deployment may wait for approval, or a pipeline may pause until the next business day.
+
+Durable pipelines keep that progress in Strait until every step finishes or fails.
+
+## When to Use Them
+
+Use durable pipelines when a process needs to wait:
+
+- **Order fulfillment**: Create an order, wait for payment, reserve inventory, then send confirmation.
+- **Human approval**: Run checks, pause for a reviewer, then continue.
+- **Delayed follow-up**: Run a step, sleep for a period, then check the result later.
+
+## Wait Types
+
+Durable pipelines support three wait types:
+
+| Wait type | Use it when |
+|---|---|
+| `sleep` | The pipeline should continue after a known duration. |
+| `wait_for_event` | An external system will send a matching event later. |
+| `approval` | A person must approve or reject the step. |
+
+While a pipeline waits, it does not keep a worker busy.
+
+## Recovery Contract
+
+Strait persists pipeline progress at the step boundary. If a worker loses its heartbeat while a job step is running, Strait retries the step when attempts remain and fails it only after attempts are exhausted, when the job run ends `dead_letter` with the reason `crash`.
+
+Write job steps so they can run more than once safely. Use idempotency keys with downstream systems, store external operation IDs, and make repeated callbacks or writes converge on the same result.
+
+## Example
+
+```json
+{
+  "steps": [
+    { "step_ref": "create-order", "job_id": "order-create" },
+    {
+      "step_ref": "wait-for-payment",
+      "type": "wait_for_event",
+      "event_key": "payment.confirmed.{{create-order.order_id}}",
+      "timeout_secs": 86400,
+      "depends_on": ["create-order"]
+    },
+    {
+      "step_ref": "approve-high-value",
+      "type": "approval",
+      "timeout_secs": 3600,
+      "depends_on": ["wait-for-payment"]
+    },
+    {
+      "step_ref": "reserve-inventory",
+      "job_id": "inventory-reserve",
+      "depends_on": ["approve-high-value"]
+    },
+    {
+      "step_ref": "send-confirmation",
+      "job_id": "notifications-send",
+      "depends_on": ["reserve-inventory"]
+    }
+  ]
+}
+```
+
+This pipeline waits up to 24 hours for payment, pauses for approval on high-value orders, reserves inventory, and sends a confirmation.
+
+## Completion Estimates
+
+Completion estimates are planned and do not work yet. The API accepts `expected_duration_secs` on a step and saves it with the pipeline, but no run uses it to estimate a finish time, so a run's `expected_completion_at` is not set.
+
+## Step Notifications
+
+Step notifications are planned and do not work yet. The API accepts `stage_notifications` on a step and saves it with the pipeline, but Strait sends nothing when that step completes, fails, or is skipped.
+
+To tell people that a step is waiting for approval, see [approval notifications](/guides/pipeline-approvals#notifications).
+
+## Related
+
+- [Pipelines](/concepts/pipelines)
+- [Event Triggers](/concepts/event-triggers)
+- [Pipeline Approvals](/guides/pipeline-approvals)

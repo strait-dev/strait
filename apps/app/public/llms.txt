@@ -1,8 +1,8 @@
 # Strait
 
-> Open-source job orchestration for background jobs, scheduled work, private workers, and multi-step workflows.
+> Open-source job orchestration for background jobs, scheduled work, private workers, and multi-step pipelines.
 
-Strait coordinates work that runs on your infrastructure. It handles job triggers, retries, schedules, workflow steps, approvals, live run updates, and `dead_letter` recovery. Use it when a message queue or cron job no longer gives you enough control over execution history and failure handling.
+Strait coordinates work that runs on your infrastructure. It handles job triggers, retries, schedules, pipeline steps, approvals, live run updates, and `dead_letter` recovery. Use it when a message queue or cron job no longer gives you enough control over execution history and failure handling.
 
 Strait ships as a single Go binary with PostgreSQL as the source of truth and Redis for live updates. It never runs your code itself: jobs reach your services over an HTTP endpoint Strait calls, or over a long-lived worker that connects to Strait by gRPC and keeps your code inside a private network. The binary runs in `api`, `engine`, `gateway`, or `all` mode, and you run it yourself: Strait is self-hosted only.
 
@@ -19,7 +19,7 @@ Strait ships as a single Go binary with PostgreSQL as the source of truth and Re
 
 - Background Jobs: https://docs.strait.dev/use-cases/background-jobs
 - Scheduled Work: https://docs.strait.dev/use-cases/scheduled-work
-- Multi-Step Workflows: https://docs.strait.dev/use-cases/multi-step-workflows
+- Multi-Step Pipelines: https://docs.strait.dev/use-cases/multi-step-pipelines
 - Private Network Jobs: https://docs.strait.dev/use-cases/private-network-jobs
 - Replay Failed Work: https://docs.strait.dev/use-cases/replay-failed-work
 
@@ -27,7 +27,7 @@ Strait ships as a single Go binary with PostgreSQL as the source of truth and Re
 
 - Jobs: https://docs.strait.dev/concepts/jobs
 - Runs: https://docs.strait.dev/concepts/runs
-- Workflows: https://docs.strait.dev/concepts/workflows
+- Pipelines: https://docs.strait.dev/concepts/pipelines
 - Projects: https://docs.strait.dev/concepts/projects
 - Retry Strategies: https://docs.strait.dev/concepts/retry-strategies
 - Scheduling: https://docs.strait.dev/concepts/scheduling
@@ -64,7 +64,7 @@ Strait ships as a single Go binary with PostgreSQL as the source of truth and Re
 
 - Strait and Message Queues: https://docs.strait.dev/compare/message-queues
 - Strait and Cron: https://docs.strait.dev/compare/cron
-- Strait and Workflow Engines: https://docs.strait.dev/compare/workflow-engines
+- Strait and Pipeline Engines: https://docs.strait.dev/compare/pipeline-engines
 - When Not to Use Strait: https://docs.strait.dev/compare/when-not-to-use-strait
 
 ## SDKs

@@ -14,19 +14,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 	"strait/internal/testutil/tracelog"
-	"strait/internal/workflow"
 )
 
-// stepWait is one workflow step that waits for an event, as specs/step-wait-send
+// stepWait is one pipeline step that waits for an event, as specs/step-wait-send
 // models it.
 type stepWait struct {
 	db                          *testutil.TestDB
 	q                           *store.Queries
-	callback                    *workflow.StepCallback
+	callback                    *pipelines.StepCallback
 	scope                       store.ProjectScope
 	runID, stepRunID, triggerID string
 }
@@ -36,14 +36,14 @@ func newStepWait(t *testing.T, db *testutil.TestDB) *stepWait {
 	ctx := t.Context()
 	q := store.New(db.Pool)
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(uuid.NewString())})
-	pipeline := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &job.ProjectID})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, pipeline.ID, &testutil.WorkflowStepOpts{JobID: &job.ID})
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, pipeline.ID,
-		&testutil.WorkflowRunOpts{ProjectID: &job.ProjectID, Status: new(domain.WfStatusRunning)})
-	stepRun := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, step.ID,
-		&testutil.WorkflowStepRunOpts{Status: new(domain.StepWaiting)})
+	pipeline := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &job.ProjectID})
+	step := testutil.MustCreatePipelineStep(t, ctx, q, pipeline.ID, &testutil.PipelineStepOpts{JobID: &job.ID})
+	run := testutil.MustCreatePipelineRun(t, ctx, q, pipeline.ID,
+		&testutil.PipelineRunOpts{ProjectID: &job.ProjectID, Status: new(domain.WfStatusRunning)})
+	stepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, step.ID,
+		&testutil.PipelineStepRunOpts{Status: new(domain.StepWaiting)})
 	w := &stepWait{
-		db: db, q: q, callback: workflow.NewStepCallback(q, nil, nil),
+		db: db, q: q, callback: pipelines.NewStepCallback(q, nil, nil),
 		scope: testutil.AccessProjectScope(job.ProjectID),
 		runID: run.ID, stepRunID: stepRun.ID, triggerID: uuid.Must(uuid.NewV7()).String(),
 	}
@@ -51,9 +51,9 @@ func newStepWait(t *testing.T, db *testutil.TestDB) *stepWait {
 		ID:                w.triggerID,
 		EventKey:          "step:" + stepRun.ID,
 		ProjectID:         job.ProjectID,
-		SourceType:        domain.EventSourceWorkflowStep,
-		WorkflowRunID:     run.ID,
-		WorkflowStepRunID: stepRun.ID,
+		SourceType:        domain.EventSourcePipelineStep,
+		PipelineRunID:     run.ID,
+		PipelineStepRunID: stepRun.ID,
 		Status:            domain.EventTriggerStatusWaiting,
 		TimeoutSecs:       300,
 		RequestedAt:       time.Now(),
@@ -67,11 +67,11 @@ func (w *stepWait) state(ctx context.Context) (tracelog.State, error) {
 	var run, step, wait string
 	err := w.db.Pool.QueryRow(ctx, `
 		SELECT r.status, s.status, t.status
-		FROM workflow_runs r
-		JOIN workflow_step_runs s ON s.workflow_run_id = r.id
-		JOIN event_triggers t ON t.workflow_step_run_id = s.id
+		FROM pipeline_runs r
+		JOIN pipeline_step_runs s ON s.pipeline_run_id = r.id
+		JOIN event_triggers t ON t.pipeline_step_run_id = s.id
 		WHERE r.id = $1`, w.runID).Scan(&run, &step, &wait)
-	return tracelog.State{"workflow": run, "step": step, "wait": wait}, err
+	return tracelog.State{"pipeline": run, "step": step, "wait": wait}, err
 }
 
 func (w *stepWait) send(ctx context.Context) error {
@@ -79,7 +79,7 @@ func (w *stepWait) send(ctx context.Context) error {
 }
 
 func (w *stepWait) cancel(ctx context.Context) error {
-	_, err := w.callback.EndRuns(ctx, w.scope, []string{w.runID}, domain.WorkflowRunEnd{
+	_, err := w.callback.EndRuns(ctx, w.scope, []string{w.runID}, domain.PipelineRunEnd{
 		Status: domain.WfStatusCanceled, Error: "canceled by user",
 	})
 	return err

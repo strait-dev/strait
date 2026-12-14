@@ -35,17 +35,17 @@ func ActivateScheduledRuns(ctx context.Context, db DBTX, limit int) ([]*domain.J
 	return runs, nil
 }
 
-// RequeuePausedRuns queues the paused job runs of a workflow run again. Their open attempt
+// RequeuePausedRuns queues the paused job runs of a pipeline run again. Their open attempt
 // continues, so a pause does not spend an attempt.
-func RequeuePausedRuns(ctx context.Context, db DBTX, workflowRunID string) ([]*domain.JobRun, error) {
+func RequeuePausedRuns(ctx context.Context, db DBTX, pipelineRunID string) ([]*domain.JobRun, error) {
 	query := quietMoveRunsSQL(
-		// state-ok: the steps of the workflow run name their runs by id.
-		workflowRunMembers+` AND r.state = 'paused' ORDER BY r.id FOR UPDATE OF r`,
+		// state-ok: the steps of the pipeline run name their runs by id.
+		pipelineRunMembers+` AND r.state = 'paused' ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(),
 		 started_at = NULL, finished_at = NULL, next_retry_at = NULL`,
 		releasedRunsSelect(),
 	)
-	runs, err := queryReleasedRuns(ctx, db, query, workflowRunID)
+	runs, err := queryReleasedRuns(ctx, db, query, pipelineRunID)
 	if err != nil {
 		return nil, fmt.Errorf("requeue paused runs: %w", err)
 	}

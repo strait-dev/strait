@@ -9,8 +9,8 @@ export const SCOPE_ALL = "*";
 const SCOPE_JOBS_WRITE = "jobs:write";
 const SCOPE_JOBS_TRIGGER = "jobs:trigger";
 const SCOPE_RUNS_WRITE = "runs:write";
-const SCOPE_WORKFLOWS_WRITE = "workflows:write";
-const SCOPE_WORKFLOWS_TRIGGER = "workflows:trigger";
+const SCOPE_PIPELINES_WRITE = "pipelines:write";
+const SCOPE_PIPELINES_TRIGGER = "pipelines:trigger";
 const SCOPE_WEBHOOKS_WRITE = "webhooks:write";
 const SCOPE_API_KEYS_MANAGE = "api-keys:manage";
 const SCOPE_PROJECTS_WRITE = "projects:write";
@@ -30,8 +30,8 @@ export type ProjectPermissionFlags = {
   canWriteJobs: boolean;
   canTriggerJobs: boolean;
   canWriteRuns: boolean;
-  canWriteWorkflows: boolean;
-  canTriggerWorkflows: boolean;
+  canWritePipelines: boolean;
+  canTriggerPipelines: boolean;
   canWriteWebhooks: boolean;
   canManageApiKeys: boolean;
   canWriteProjects: boolean;
@@ -43,8 +43,8 @@ export const emptyProjectPermissionFlags: ProjectPermissionFlags = {
   canWriteJobs: false,
   canTriggerJobs: false,
   canWriteRuns: false,
-  canWriteWorkflows: false,
-  canTriggerWorkflows: false,
+  canWritePipelines: false,
+  canTriggerPipelines: false,
   canWriteWebhooks: false,
   canManageApiKeys: false,
   canWriteProjects: false,
@@ -70,10 +70,10 @@ export function flagsFromPermissions(
       hasScope(permissions, SCOPE_JOBS_TRIGGER) ||
       hasScope(permissions, SCOPE_JOBS_WRITE),
     canWriteRuns: hasScope(permissions, SCOPE_RUNS_WRITE),
-    canWriteWorkflows: hasScope(permissions, SCOPE_WORKFLOWS_WRITE),
-    canTriggerWorkflows:
-      hasScope(permissions, SCOPE_WORKFLOWS_TRIGGER) ||
-      hasScope(permissions, SCOPE_WORKFLOWS_WRITE),
+    canWritePipelines: hasScope(permissions, SCOPE_PIPELINES_WRITE),
+    canTriggerPipelines:
+      hasScope(permissions, SCOPE_PIPELINES_TRIGGER) ||
+      hasScope(permissions, SCOPE_PIPELINES_WRITE),
     canWriteWebhooks: hasScope(permissions, SCOPE_WEBHOOKS_WRITE),
     canManageApiKeys: hasScope(permissions, SCOPE_API_KEYS_MANAGE),
     canWriteProjects: hasScope(permissions, SCOPE_PROJECTS_WRITE),

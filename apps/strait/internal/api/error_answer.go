@@ -9,8 +9,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	chimw "github.com/go-chi/chi/v5/middleware"
 
+	"strait/internal/pipelines"
 	"strait/internal/store"
-	"strait/internal/workflow"
 )
 
 const (
@@ -57,7 +57,7 @@ func answerOfCause(cause error) errorAnswer {
 	if status, message, refused := store.RefusalOf(cause); refused {
 		return errorAnswer{status: status, body: APIError{Message: message}, cause: cause}
 	}
-	if errors.Is(cause, workflow.ErrProjectNotRunnable) {
+	if errors.Is(cause, pipelines.ErrProjectNotRunnable) {
 		return errorAnswer{status: http.StatusNotFound, body: APIError{Message: "project not found or not active"}, cause: cause}
 	}
 	if isConcurrentWrite(cause) {

@@ -85,7 +85,7 @@ var isolationScoped = map[string]isolationCase{
 
 	"project_rate_limits": isolationProjectRateLimit,
 
-	"workflow_dead_letters": isolationWorkflowDeadLetter,
+	"pipeline_dead_letters": isolationPipelineDeadLetter,
 }
 
 var isolationUnscoped = map[string]string{
@@ -110,12 +110,12 @@ var isolationUnscoped = map[string]string{
 	"workers":      "phase 4",
 	"worker_tasks": "phase 4",
 
-	"workflow_policies":    "phase 5",
-	"workflow_runs":        "phase 5",
-	"workflow_simulations": "phase 5",
-	"workflow_snapshots":   "phase 5",
-	"workflow_versions":    "phase 5",
-	"workflows":            "phase 5",
+	"pipeline_policies":    "phase 5",
+	"pipeline_runs":        "phase 5",
+	"pipeline_simulations": "phase 5",
+	"pipeline_snapshots":   "phase 5",
+	"pipeline_versions":    "phase 5",
+	"pipelines":            "phase 5",
 
 	"log_drains":              "phase 6",
 	"notification_channels":   "phase 6",
@@ -145,7 +145,7 @@ var isolationUnscoped = map[string]string{
 	"log_drain_feed":    "log drain worker",
 	"log_drain_cursors": "log drain worker",
 
-	// Written by the triggers on jobs and workflows and read by the schedule
+	// Written by the triggers on jobs and pipelines and read by the schedule
 	// leader, which works across projects. No query lists them for a caller.
 	"schedules": "schedule leader",
 
@@ -614,20 +614,20 @@ func isolationIdempotencyKey(t *testing.T, ctx context.Context, q *store.Queries
 	}
 }
 
-func isolationWorkflowDeadLetter(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+func isolationPipelineDeadLetter(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
 	t.Helper()
 	var id string
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `
-		INSERT INTO workflow_dead_letters (project_id, kind, subject_id, attempts, last_error)
+		INSERT INTO pipeline_dead_letters (project_id, kind, subject_id, attempts, last_error)
 		VALUES ($1, 'sleep', $2, 11, 'failed') RETURNING id::text`, owner.ProjectID(), newID()).Scan(&id))
 	return isolationRow{
 		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListWorkflowDeadLetters(ctx, scope, 10, nil)
-			return slices.ContainsFunc(listed, func(l domain.WorkflowDeadLetter) bool { return l.ID == id }), err
+			listed, err := q.ListPipelineDeadLetters(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(l domain.PipelineDeadLetter) bool { return l.ID == id }), err
 		},
 		remove: func(ctx context.Context, scope store.ProjectScope) error {
-			_, err := q.ReplayWorkflowDeadLetter(ctx, scope, id)
-			return isolationRefused(err, store.ErrWorkflowDeadLetterNotFound)
+			_, err := q.ReplayPipelineDeadLetter(ctx, scope, id)
+			return isolationRefused(err, store.ErrPipelineDeadLetterNotFound)
 		},
 		where: `id = $1`,
 		args:  []any{id},
@@ -926,10 +926,10 @@ func isolationJobVersion(t *testing.T, ctx context.Context, q *store.Queries, ow
 
 func isolationCanary(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
 	t.Helper()
-	wf := &domain.Workflow{ID: newID(), ProjectID: owner.ProjectID(), Name: "isolated", Slug: "isolated-" + newID(), Enabled: true}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: owner.ProjectID(), Name: "isolated", Slug: "isolated-" + newID(), Enabled: true}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 	canary := &domain.CanaryDeployment{
-		WorkflowID: wf.ID, ProjectID: owner.ProjectID(),
+		PipelineID: wf.ID, ProjectID: owner.ProjectID(),
 		SourceVersion: 1, TargetVersion: 2, TrafficPct: 10, Status: "active",
 	}
 	require.NoError(t, q.CreateCanaryDeployment(ctx, canary))

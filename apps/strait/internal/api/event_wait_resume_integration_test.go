@@ -15,10 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
-	"strait/internal/workflow"
 )
 
 // movesOnAfterList lets the listed run be resumed and wait again before the repair acts on
@@ -34,9 +34,9 @@ func (s movesOnAfterList) ListReceivedEventTriggersWithStaleSteps(ctx context.Co
 	return triggers, err
 }
 
-// stepWait is a workflow step that waits for an event, as the engine leaves it.
+// stepWait is a pipeline step that waits for an event, as the engine leaves it.
 type stepWait struct {
-	workflowRunID, stepRunID, eventKey string
+	pipelineRunID, stepRunID, eventKey string
 }
 
 // stepWaitState is what a send has left on a step wait.
@@ -46,23 +46,23 @@ type stepWaitState struct {
 	Output string
 }
 
-func (f *spawnFixture) newStepWait(t *testing.T, workflowStatus domain.WorkflowRunStatus) stepWait {
+func (f *spawnFixture) newStepWait(t *testing.T, pipelineStatus domain.PipelineRunStatus) stepWait {
 	t.Helper()
 	ctx := context.Background()
-	workflow := testutil.MustCreateWorkflow(t, ctx, f.q, &testutil.WorkflowOpts{ProjectID: &f.job.ProjectID})
-	step := testutil.MustCreateWorkflowStep(t, ctx, f.q, workflow.ID, &testutil.WorkflowStepOpts{JobID: &f.job.ID})
-	run := testutil.MustCreateWorkflowRun(t, ctx, f.q, workflow.ID,
-		&testutil.WorkflowRunOpts{ProjectID: &f.job.ProjectID, Status: &workflowStatus})
+	pipeline := testutil.MustCreatePipeline(t, ctx, f.q, &testutil.PipelineOpts{ProjectID: &f.job.ProjectID})
+	step := testutil.MustCreatePipelineStep(t, ctx, f.q, pipeline.ID, &testutil.PipelineStepOpts{JobID: &f.job.ID})
+	run := testutil.MustCreatePipelineRun(t, ctx, f.q, pipeline.ID,
+		&testutil.PipelineRunOpts{ProjectID: &f.job.ProjectID, Status: &pipelineStatus})
 	waiting := domain.StepWaiting
-	stepRun := testutil.MustCreateWorkflowStepRun(t, ctx, f.q, run.ID, step.ID, &testutil.WorkflowStepRunOpts{Status: &waiting})
-	got := stepWait{workflowRunID: run.ID, stepRunID: stepRun.ID, eventKey: "step:" + stepRun.ID}
+	stepRun := testutil.MustCreatePipelineStepRun(t, ctx, f.q, run.ID, step.ID, &testutil.PipelineStepRunOpts{Status: &waiting})
+	got := stepWait{pipelineRunID: run.ID, stepRunID: stepRun.ID, eventKey: "step:" + stepRun.ID}
 	require.NoError(t, f.q.CreateEventTrigger(ctx, &domain.EventTrigger{
 		ID:                uuid.Must(uuid.NewV7()).String(),
 		EventKey:          got.eventKey,
 		ProjectID:         f.job.ProjectID,
-		SourceType:        domain.EventSourceWorkflowStep,
-		WorkflowRunID:     run.ID,
-		WorkflowStepRunID: stepRun.ID,
+		SourceType:        domain.EventSourcePipelineStep,
+		PipelineRunID:     run.ID,
+		PipelineStepRunID: stepRun.ID,
 		Status:            domain.EventTriggerStatusWaiting,
 		TimeoutSecs:       300,
 		RequestedAt:       time.Now(),
@@ -76,7 +76,7 @@ func (f *spawnFixture) readStepWait(t *testing.T, w stepWait) stepWaitState {
 	var got stepWaitState
 	require.NoError(t, f.db.Pool.QueryRow(context.Background(), `
 		SELECT t.status, s.status, COALESCE(s.output::text, '')
-		FROM event_triggers t JOIN workflow_step_runs s ON s.id = t.workflow_step_run_id
+		FROM event_triggers t JOIN pipeline_step_runs s ON s.id = t.pipeline_step_run_id
 		WHERE s.id = $1`, w.stepRunID).Scan(&got.Wait, &got.Step, &got.Output))
 	return got
 }
@@ -230,15 +230,15 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		heldRun := testutil.MustCreateRun(t, ctx, f.q, f.job, &testutil.RunOpts{Status: &held})
 		done := testutil.MustCreateRun(t, ctx, f.q, upstream, &testutil.RunOpts{Status: &completed})
 
-		require.NoError(t, workflow.NewStepCallback(f.q, nil, nil).OnJobRunTerminal(ctx, done))
+		require.NoError(t, pipelines.NewStepCallback(f.q, nil, nil).OnJobRunTerminal(ctx, done))
 
 		assert.Equal(t, domain.RunStateQueued, f.read(t, heldRun.ID).Parent, "the held run")
 		assert.Equal(t, awaitedWrites{Parent: domain.RunStateWaiting, Waiting: 1, Total: 1}, f.read(t, waiting.ID))
 	})
 }
 
-// TestIntegration_StepWaitSend pins that an event and the workflow step it completes commit
-// together, under the lock of the workflow run.
+// TestIntegration_StepWaitSend pins that an event and the pipeline step it completes commit
+// together, under the lock of the pipeline run.
 func TestIntegration_StepWaitSend(t *testing.T) {
 	ctx := context.Background()
 	f := newSpawnFixture(t, "")
@@ -262,12 +262,12 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 		_, err := f.db.Pool.Exec(ctx, `
 			CREATE FUNCTION refuse_completion() RETURNS trigger LANGUAGE plpgsql AS
 			$$ BEGIN RAISE EXCEPTION 'completion refused'; END $$;
-			CREATE TRIGGER refuse_completion BEFORE UPDATE ON workflow_step_runs
+			CREATE TRIGGER refuse_completion BEFORE UPDATE ON pipeline_step_runs
 			FOR EACH ROW WHEN (NEW.status = 'completed') EXECUTE FUNCTION refuse_completion()`)
 		require.NoError(t, err)
 		t.Cleanup(func() {
 			_, err := f.db.Pool.Exec(ctx,
-				`DROP TRIGGER refuse_completion ON workflow_step_runs; DROP FUNCTION refuse_completion()`)
+				`DROP TRIGGER refuse_completion ON pipeline_step_runs; DROP FUNCTION refuse_completion()`)
 			require.NoError(t, err)
 		})
 
@@ -278,7 +278,7 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 		assert.Equal(t, untouched, f.readStepWait(t, wait))
 	})
 
-	t.Run("WFL-074 a send does not receive the wait of a canceled workflow", func(t *testing.T) {
+	t.Run("WFL-074 a send does not receive the wait of a canceled pipeline", func(t *testing.T) {
 		wait := f.newStepWait(t, domain.WfStatusCanceled)
 
 		byPrefix := f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`)
@@ -294,10 +294,10 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 	// that sending an event does not, so a send must not pass the step.
 	t.Run("APPR-020 a send does not complete a step that awaits an approval", func(t *testing.T) {
 		wait := f.newStepWait(t, domain.WfStatusRunning)
-		require.NoError(t, f.q.CreateWorkflowStepApproval(ctx, &domain.WorkflowStepApproval{
+		require.NoError(t, f.q.CreatePipelineStepApproval(ctx, &domain.PipelineStepApproval{
 			ID:                uuid.Must(uuid.NewV7()).String(),
-			WorkflowRunID:     wait.workflowRunID,
-			WorkflowStepRunID: wait.stepRunID,
+			PipelineRunID:     wait.pipelineRunID,
+			PipelineStepRunID: wait.stepRunID,
 			Approvers:         []string{"user:approver"},
 			Status:            domain.ApprovalStatusPending,
 			RequestedAt:       time.Now(),
@@ -314,10 +314,10 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 	// A step approved before it started, as a cost gate is, then waits like any other.
 	t.Run("APPR-020 a send completes a step whose approval was granted", func(t *testing.T) {
 		wait := f.newStepWait(t, domain.WfStatusRunning)
-		require.NoError(t, f.q.CreateWorkflowStepApproval(ctx, &domain.WorkflowStepApproval{
+		require.NoError(t, f.q.CreatePipelineStepApproval(ctx, &domain.PipelineStepApproval{
 			ID:                uuid.Must(uuid.NewV7()).String(),
-			WorkflowRunID:     wait.workflowRunID,
-			WorkflowStepRunID: wait.stepRunID,
+			PipelineRunID:     wait.pipelineRunID,
+			PipelineStepRunID: wait.stepRunID,
 			Approvers:         []string{"user:approver"},
 			Status:            domain.ApprovalStatusApproved,
 			RequestedAt:       time.Now(),
@@ -329,13 +329,13 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 		assert.Equal(t, domain.StepCompleted, f.readStepWait(t, wait).Step)
 	})
 
-	// The paths that advance a workflow hold its run while they write its steps and waits.
-	t.Run("WFL-074 a send takes the workflow run before the wait", func(t *testing.T) {
+	// The paths that advance a pipeline hold its run while they write its steps and waits.
+	t.Run("WFL-074 a send takes the pipeline run before the wait", func(t *testing.T) {
 		wait := f.newStepWait(t, domain.WfStatusRunning)
 		holder, err := f.db.Pool.Begin(ctx)
 		require.NoError(t, err)
 		defer func() { _ = holder.Rollback(ctx) }()
-		_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, wait.workflowRunID)
+		_, err = holder.Exec(ctx, `SELECT 1 FROM pipeline_runs WHERE id = $1 FOR NO KEY UPDATE`, wait.pipelineRunID)
 		require.NoError(t, err)
 
 		wg := tasks.New(t)
@@ -348,10 +348,10 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 			err := f.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&blocked)
 			return err == nil && blocked
-		}, 5*time.Second, 10*time.Millisecond, "the send does not lock the workflow run")
+		}, 5*time.Second, 10*time.Millisecond, "the send does not lock the pipeline run")
 
-		_, err = holder.Exec(ctx, `SELECT 1 FROM event_triggers WHERE workflow_step_run_id = $1 FOR UPDATE NOWAIT`, wait.stepRunID)
-		assert.NoError(t, err, "the send holds the wait while it waits for the workflow run")
+		_, err = holder.Exec(ctx, `SELECT 1 FROM event_triggers WHERE pipeline_step_run_id = $1 FOR UPDATE NOWAIT`, wait.stepRunID)
+		assert.NoError(t, err, "the send holds the wait while it waits for the pipeline run")
 		require.NoError(t, holder.Rollback(ctx))
 		wg.Wait()
 

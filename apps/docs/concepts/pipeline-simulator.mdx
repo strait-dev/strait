@@ -1,0 +1,63 @@
+---
+title: "Pipeline Simulator"
+description: "Preview the order a pipeline's steps would run in before triggering a real run."
+sidebarTitle: "Simulator"
+---
+
+## Common Tasks
+
+- [Build multi-step pipelines](/use-cases/multi-step-pipelines)
+- [Debug pipelines](/concepts/pipeline-debugger)
+- [Review pipeline test suites](/concepts/pipeline-test-suites)
+
+The pipeline simulator returns the predicted execution order of a pipeline's steps without running anything. It resolves each step's dependencies and reports the order they would run in, so you can sanity-check the wiring before triggering a real run.
+
+This is a static plan based on step dependencies. The simulator does not call your endpoints, execute steps, evaluate conditions, or use a payload.
+
+## When to Use
+
+- After adding or reordering steps, to confirm dependencies resolve into the order you expect.
+- Before triggering the first run of a newly published version.
+- To catch a step that runs earlier or later than intended because of a missing or extra `depends_on`.
+
+## Simulating a Pipeline
+
+```bash
+curl -X POST http://localhost:8080/v1/pipelines/order-processing/simulate \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+```
+
+The simulator uses the pipeline's current published version. The response lists the resolved order:
+
+```json
+{
+  "pipeline_id": "order-processing",
+  "version": 3,
+  "predicted_order": [
+    "validate-order",
+    "charge-payment",
+    "reserve-inventory",
+    "send-confirmation"
+  ],
+  "step_count": 4
+}
+```
+
+| Field | Description |
+| :--- | :--- |
+| `pipeline_id` | The pipeline that was simulated. |
+| `version` | The published version the order was computed from. |
+| `predicted_order` | Step refs in the order they would run, resolved from `depends_on`. |
+| `step_count` | Number of steps in the pipeline. |
+
+## How the Order Is Computed
+
+Strait performs a topological sort of the steps' `depends_on` relationships, so a step always appears after the steps it depends on. The order is deterministic: independent steps are returned in a stable, sorted sequence rather than at random.
+
+Steps with no dependency relationship between them can run in parallel at runtime even though `predicted_order` lists them in sequence. To see the full dependency structure, including which steps are independent, use the pipeline graph at `GET /v1/pipelines/{pipelineID}/graph`.
+
+## Related
+
+- [Pipelines](/concepts/pipelines)
+- [Pipeline Debugger](/concepts/pipeline-debugger)
+- [Pipeline Test Suites](/concepts/pipeline-test-suites)

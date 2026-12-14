@@ -145,7 +145,7 @@ func TestMaybeTriggerOnFailure_NoTriggerConfigured(t *testing.T) {
 	job := &domain.Job{
 		ID:        "job-1",
 		ProjectID: "proj-1",
-		// Neither OnFailureTriggerWorkflow nor OnFailureTriggerJob set.
+		// Neither OnFailureTriggerPipeline nor OnFailureTriggerJob set.
 	}
 
 	oct.MaybeTriggerOnFailure(context.Background(), run, job, "boom")
@@ -156,15 +156,15 @@ func TestMaybeTriggerOnFailure_NoTriggerConfigured(t *testing.T) {
 		calls)
 }
 
-func TestMaybeTriggerOnFailure_TriggersJobAndWorkflow(t *testing.T) {
+func TestMaybeTriggerOnFailure_TriggersJobAndPipeline(t *testing.T) {
 	t.Parallel()
 
-	wfLookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	wfLookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/error-flow": {ID: "wf-err-1"},
 		},
 	}
-	wfTrigger := &mockWorkflowTriggerer{}
+	wfTrigger := &mockPipelineTriggerer{}
 	jobLookup := &mockJobLookup{
 		jobs: map[string]*domain.Job{
 			"proj-1/error-handler": {ID: "job-err-1"},
@@ -178,7 +178,7 @@ func TestMaybeTriggerOnFailure_TriggersJobAndWorkflow(t *testing.T) {
 	job := &domain.Job{
 		ID:                       "job-1",
 		ProjectID:                "proj-1",
-		OnFailureTriggerWorkflow: "error-flow",
+		OnFailureTriggerPipeline: "error-flow",
 		OnFailureTriggerJob:      "error-handler",
 	}
 
@@ -197,13 +197,13 @@ func TestMaybeTriggerOnFailure_TriggersJobAndWorkflow(t *testing.T) {
 	enqueuer.mu.Unlock()
 }
 
-func TestMaybeTriggerOnFailure_WorkflowLookupError_ContinuesToJob(t *testing.T) {
+func TestMaybeTriggerOnFailure_PipelineLookupError_ContinuesToJob(t *testing.T) {
 	t.Parallel()
 
-	wfLookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{}, // empty => lookup returns error
+	wfLookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{}, // empty => lookup returns error
 	}
-	wfTrigger := &mockWorkflowTriggerer{}
+	wfTrigger := &mockPipelineTriggerer{}
 	jobLookup := &mockJobLookup{
 		jobs: map[string]*domain.Job{
 			"proj-1/handler": {ID: "job-h"},
@@ -217,13 +217,13 @@ func TestMaybeTriggerOnFailure_WorkflowLookupError_ContinuesToJob(t *testing.T) 
 	job := &domain.Job{
 		ID:                       "job-1",
 		ProjectID:                "proj-1",
-		OnFailureTriggerWorkflow: "missing-flow",
+		OnFailureTriggerPipeline: "missing-flow",
 		OnFailureTriggerJob:      "handler",
 	}
 
 	oct.MaybeTriggerOnFailure(context.Background(), run, job, "system error")
 
-	// Workflow trigger should have been attempted but failed silently.
+	// Pipeline trigger should have been attempted but failed silently.
 	wfTrigger.mu.Lock()
 	assert.Empty(t, wfTrigger.
 		calls)
@@ -344,15 +344,15 @@ func TestMaybeTriggerOnFailure_FailurePayloadMapping(t *testing.T) {
 
 // MaybeTrigger (on_complete) edge cases.
 
-func TestMaybeTrigger_BothWorkflowAndJob(t *testing.T) {
+func TestMaybeTrigger_BothPipelineAndJob(t *testing.T) {
 	t.Parallel()
 
-	wfLookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	wfLookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-deploy-1"},
 		},
 	}
-	wfTrigger := &mockWorkflowTriggerer{}
+	wfTrigger := &mockPipelineTriggerer{}
 	jobLookup := &mockJobLookup{
 		jobs: map[string]*domain.Job{
 			"proj-1/process": {ID: "job-proc-1"},
@@ -366,7 +366,7 @@ func TestMaybeTrigger_BothWorkflowAndJob(t *testing.T) {
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 		OnCompleteTriggerJob:      "process",
 	}
 	result := json.RawMessage(`{"output":"done"}`)
@@ -396,7 +396,7 @@ func TestMaybeTrigger_NilInterfaces_NoPanic(t *testing.T) {
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 		OnCompleteTriggerJob:      "process",
 	}
 
@@ -406,12 +406,12 @@ func TestMaybeTrigger_NilInterfaces_NoPanic(t *testing.T) {
 func TestMaybeTrigger_ConcurrentCalls(t *testing.T) {
 	t.Parallel()
 
-	wfLookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	wfLookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	wfTrigger := &mockWorkflowTriggerer{}
+	wfTrigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(wfLookup, wfTrigger, nil, nil, nil)
 
 	wg := tasks.New(t)
@@ -425,7 +425,7 @@ func TestMaybeTrigger_ConcurrentCalls(t *testing.T) {
 			job := &domain.Job{
 				ID:                        fmt.Sprintf("job-%d", i),
 				ProjectID:                 "proj-1",
-				OnCompleteTriggerWorkflow: "deploy",
+				OnCompleteTriggerPipeline: "deploy",
 			}
 			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
 		})

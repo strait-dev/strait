@@ -17,12 +17,12 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
-	"strait/internal/workflow"
 )
 
 // spawnFixture is a server on the real store with one project and the job its runs spawn.
@@ -173,8 +173,8 @@ func (f *spawnFixture) expireWaits(t *testing.T, parentID string) {
 func (f *spawnFixture) fireTimers(t *testing.T) error {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	engine := workflow.NewWorkflowEngine(f.q, newTriggerLimitPgQueQueue(t, f.db), logger)
-	driver := workflow.NewTimerDriver(f.q, workflow.NewStepCallback(f.q, engine, logger), "", logger)
+	engine := pipelines.NewPipelineEngine(f.q, newTriggerLimitPgQueQueue(t, f.db), logger)
+	driver := pipelines.NewTimerDriver(f.q, pipelines.NewStepCallback(f.q, engine, logger), "", logger)
 	_, err := driver.FireDue(context.Background())
 	return err
 }

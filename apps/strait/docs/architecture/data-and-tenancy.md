@@ -30,9 +30,9 @@ time, so a new row lands at the end of its index.
 |---|---|
 | Someone else issues the value | `organizations.external_ref`, `org_id` outside `projects` and `org_members`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `run_attempts.worker_id`, `known_actors.id`, idempotency and event keys |
 | A process names itself | `workers.gateway_id`, `worker_tasks.gateway_id` and `engine_id` |
-| The workflow engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id`, `workflow_step_approvals.id` |
-| A snapshot id is built from the workflow id, version and step | `workflow_versions.id`, `workflow_version_steps.id` and `workflow_version_id` |
-| Version ids are short random strings | `version_id`, `runs.version_id`, `workflow_runs.workflow_version_id` |
+| The pipeline engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id`, `pipeline_step_approvals.id` |
+| A snapshot id is built from the pipeline id, version and step | `pipeline_versions.id`, `pipeline_version_steps.id` and `pipeline_version_id` |
+| Version ids are short random strings | `version_id`, `runs.version_id`, `pipeline_runs.pipeline_version_id` |
 | One column names rows of several kinds | `resource_id`, audit `shard_id` |
 
 ### Primary keys that are not a UUIDv7 `id`
@@ -55,7 +55,7 @@ the files and the rules for changing the schema.
 ## Project and environment
 
 Every tenant row has `project_id`, which is `NULL` only for an organization budget, a device code
-that is not approved yet, and a workflow snapshot. A table is either project-level, its rows
+that is not approved yet, and a pipeline snapshot. A table is either project-level, its rows
 belonging to the whole project, or environment-level.
 
 An environment-level table has `environment_id`. `NULL` means the whole project: a project-wide
@@ -90,7 +90,7 @@ fails until a new table with `project_id` is in both.
 
 A request's read, update or delete of these rows takes a `TenantScope`, and with a bound `Scope` the
 statement adds `environment_id = $env` (`inEnvironment` in `internal/store/scope.go`). That covers
-jobs, runs, workflows, workflow runs, batch operations, deployment versions, notification channels
+jobs, runs, pipelines, pipeline runs, batch operations, deployment versions, notification channels
 and deliveries, webhook deliveries, workers, worker tasks and the exports. A project scope adds
 nothing, so its statements read as before.
 
@@ -99,9 +99,9 @@ nothing, so its statements read as before.
 - An action that runs an old run again (replay, reschedule, resume, restart, an event that wakes
   its wait) uses the job as it is now, so it also checks the job's environment
   (`requireRunJobReach`). A key that does not see the run gets `404`; one that sees it but not the
-  job gets `403`. Pipeline run actions answer the same way (`workflowRunActionError`).
+  job gets `403`. Pipeline run actions answer the same way (`pipelineRunActionError`).
 - A step run follows its job run. A pipeline run pinned to one environment can hold a step run of
-  another once the step's job has moved, so `ListStepRunsByWorkflowRunScoped` leaves it out for a
+  another once the step's job has moved, so `ListStepRunsByPipelineRunScoped` leaves it out for a
   bound scope (`stepRunInEnvironment`).
 - A pipeline or pipeline run pinned to another environment is not found. One that is the project's
   is reached only when every step's job is in the key's environment (`internal/access`), and a
@@ -139,7 +139,7 @@ bound key.
 | `secrets` | environment | caller's | A value of one environment; `NULL` applies to all of them. |
 | `webhook_subscriptions` | environment | caller's | A customer endpoint. A bound key is refused, so every one is the project's today. |
 | `workers` | environment | caller's | The environment the connection key of the worker is bound to. |
-| `workflows` | environment | caller's | A pipeline pinned by the key that created it. |
+| `pipelines` | environment | caller's | A pipeline pinned by the key that created it. |
 | `batch_buffer` | environment | job's | Triggers waiting for one job. |
 | `batch_operations` | environment | job's | A bulk request on one job. |
 | `canary_deployments` | environment | job's | A traffic split of a job. A pipeline split takes the pipeline's, else the caller's. |
@@ -172,11 +172,11 @@ bound key.
 | `log_drain_cursors` | environment | parent's | The drain whose position it is. |
 | `notification_deliveries` | environment | parent's | The channel it was sent through. |
 | `record_entries` | environment | parent's | The environment the action touched; `NULL` for a project action. |
-| `workflow_dead_letters` | environment | parent's | The pipeline run of the failed step. |
-| `workflow_runs` | environment | parent's | The pipeline, else the caller, else the parent pipeline run. |
-| `workflow_simulations` | environment | parent's | The pipeline. |
-| `workflow_snapshots` | environment | parent's | The pipeline. |
-| `workflow_versions` | environment | parent's | The pipeline. |
+| `pipeline_dead_letters` | environment | parent's | The pipeline run of the failed step. |
+| `pipeline_runs` | environment | parent's | The pipeline, else the caller, else the parent pipeline run. |
+| `pipeline_simulations` | environment | parent's | The pipeline. |
+| `pipeline_snapshots` | environment | parent's | The pipeline. |
+| `pipeline_versions` | environment | parent's | The pipeline. |
 | `audit_events_deadletter` | project | none | Entries on their way into the project Record. |
 | `audit_signing_keys` | project | none | The Record is one chain per project. |
 | `cli_device_codes` | project | none | A sign-in picks a project, not an environment. |
@@ -200,7 +200,7 @@ bound key.
 | `tag_policies` | project | none | Access is granted per project. |
 | `usage_daily` | project | none | Usage totals of the project. |
 | `usage_leases` | project | none | Metered allowance of the project. |
-| `workflow_policies` | project | none | Pipeline policy of the project. |
+| `pipeline_policies` | project | none | Pipeline policy of the project. |
 
 An index of a table with `project_id` leads with it, and an index of an environment-level table
 leads with `(project_id, environment_id)`. A list that a project-wide caller pages in time order
@@ -269,13 +269,13 @@ Where a statement that spans projects runs:
 
 | Path | Runs on |
 |---|---|
-| API requests, workflow progression they drive | The background pool |
+| API requests, pipeline progression they drive | The background pool |
 | API key and run token lookups | The request's own pool, so authentication never waits on background work |
 | Usage and backpressure, which every path calls | The request's own pool; the API pool outside a request |
 | Analytics reads and the anomaly monitor | The analytics pool |
 | Dispatch, timer and background work | Its own pool |
 
-A request that creates runs (a single, bulk or workflow trigger, or an event send) has the trigger pool
+A request that creates runs (a single, bulk or pipeline trigger, or an event send) has the trigger pool
 for its own, and every other request the API pool. `markTriggers` in `internal/api` puts a
 `store.TriggerContext` on the first kind, and everything the request does then goes there, so it never
 holds a connection of one of the two pools while it waits for the other
@@ -287,7 +287,7 @@ triggers the trigger pool accepts.
 - A request runs under the caller's project. The internal secret naming no project, and an
   organization route of a caller naming none, span projects (`databaseScope` in `internal/api`). A
   request with neither reaches no tenant row.
-- Background work spans projects: the executor, the scheduler's loops and sweeps, the workflow
+- Background work spans projects: the executor, the scheduler's loops and sweeps, the pipeline
   processor, the event relay, webhook, notification and log drain delivery, the audit writer,
   startup checks and health and metric samples. Work for one known project inside them names it
   where that is possible.
@@ -442,14 +442,14 @@ The scoped queries are the ones for projects, project settings, environments, se
 connections, job groups, job memory, idempotency keys, organization members, the organization lists of runs
 and jobs, and the event relay's outbox queries, which run under a
 `SystemScope` except where they write or look up rows of one project. A request's writes to
-jobs, runs, workflow runs, their step runs, event triggers and API keys are scoped too, and a run
+jobs, runs, pipeline runs, their step runs, event triggers and API keys are scoped too, and a run
 token's calls are held to the project of the token's run: the API's store has only the fenced forms of those calls, so a handler has no unfenced call to fall back to. A request that has a project reads a
-run, job, workflow, workflow run or webhook subscription by id inside that project, and a key
+run, job, pipeline, pipeline run or webhook subscription by id inside that project, and a key
 bound to one environment reads runs and jobs of that environment; an internal-secret request that
 named no project reads by id, and writes under the project of the row it has checked. The reads
-under a workflow or a workflow run (its steps, the steps of a version, its versions, the active
-versions and the step runs of a run) take the project of the parent row the handler has checked. A job's health, its dependencies and the cached dependency list read inside the job's project. Webhook deliveries and the audit entry read by id take the caller's project, and a request with no project is refused with `400` instead of reading by id. So do the lists of a project's workflows, workflow runs and dead letter queue, and the reads of its log drains, event sources, workers, API keys, notification channels and notification deliveries. The lists of a project's runs and event triggers, its roles, members, policies and audit entries, its deployment versions and workflow policy, and its analytics, cost and approval statistics read inside the caller's project too, and a deleted project reads none of them. A read the API serves for a project the engine, the scheduler, a worker or notification also reads keeps its plain-id form for that caller. The
-scheduler, the executor and the workflow engine reach those tables by id. The other tables take
+under a pipeline or a pipeline run (its steps, the steps of a version, its versions, the active
+versions and the step runs of a run) take the project of the parent row the handler has checked. A job's health, its dependencies and the cached dependency list read inside the job's project. Webhook deliveries and the audit entry read by id take the caller's project, and a request with no project is refused with `400` instead of reading by id. So do the lists of a project's pipelines, pipeline runs and dead letter queue, and the reads of its log drains, event sources, workers, API keys, notification channels and notification deliveries. The lists of a project's runs and event triggers, its roles, members, policies and audit entries, its deployment versions and pipeline policy, and its analytics, cost and approval statistics read inside the caller's project too, and a deleted project reads none of them. A read the API serves for a project the engine, the scheduler, a worker or notification also reads keeps its plain-id form for that caller. The
+scheduler, the executor and the pipeline engine reach those tables by id. The other tables take
 plain ids and rely on their `project_id` filters and the policies above. `internal/store/isolation_harness_test.go` reads
 the catalog, drives each scoped table from a second project, and names every table that is not
 scoped yet. A new table with `project_id` goes into one of its two lists.
@@ -468,13 +468,13 @@ function may run more than once, so it must have no effect outside the database.
 
 A process has one pool per path, so that a path that holds every connection cannot stall the
 others. `store.PlanPools` splits `DB_MAX_CONNS` between them, and `cmd/strait/pools.go` gives each
-path its own `store.Queries`, queue and workflow engine.
+path its own `store.Queries`, queue and pipeline engine.
 
 | Pool | What runs on it |
 |---|---|
 | `api` | HTTP requests other than the ones below, and the usage meter |
-| `trigger` | the requests that create runs: single, bulk and workflow triggers, and event sends |
-| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, workflow progression, the queue ticker of the engine that leads it |
+| `trigger` | the requests that create runs: single, bulk and pipeline triggers, and event sends |
+| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, pipeline progression, the queue ticker of the engine that leads it |
 | `timer` | what is due at a time: step timers, the release of scheduled runs, the fires of schedules |
 | `background` | the scheduler's other loops, the event relay, webhook, notification and log drain delivery, samplers |
 | `analytics` | `/v1/analytics`, cost and anomaly queries |
@@ -512,7 +512,7 @@ database health check runs on one further connection, outside the budget (`conne
   level security applies there as it does on the `api` pool.
 - Only the dispatch queue claims. The other queues of the process tell it about a new route
   (`PgQueConfig.OnNewRoute`), so a run does not wait for its list of routes to expire.
-- The paths share one `workflow.DefinitionCache`, because a workflow version never changes. A path
+- The paths share one `pipelines.DefinitionCache`, because a pipeline version never changes. A path
   that misses while another is loading the same version waits for that load.
 - New code takes the store of the path it runs on. A request handler that must not wait behind
   other requests is not a reason to use the `dispatch` or `background` pool.
@@ -549,7 +549,7 @@ short wait instead of an error.
 `event_outbox` holds changes that other parts of Strait react to. A row is written in the
 transaction that made the change, so an event exists exactly when its change committed. The
 statements that create, move, or delete a run write its event themselves; capture triggers on
-the workflow, event trigger, project, environment, secret, connection, member, and cached tables
+the pipeline, event trigger, project, environment, secret, connection, member, and cached tables
 write the others. The relay in
 [`internal/events`](../../internal/events/README.md) delivers committed rows and marks them.
 

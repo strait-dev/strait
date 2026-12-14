@@ -105,9 +105,9 @@ func TestExporter_EnqueuesNewRecordTypes(t *testing.T) {
 		FlushInterval: time.Minute, // won't auto-flush during test
 	}, slog.Default())
 
-	exporter.Enqueue(WorkflowApprovalEventRecord{
+	exporter.Enqueue(PipelineApprovalEventRecord{
 		ApprovalID:    "appr-1",
-		WorkflowRunID: "wfr-1",
+		PipelineRunID: "wfr-1",
 		StepRunID:     "sr-1",
 		ProjectID:     "proj-1",
 		Status:        "approved",
@@ -152,7 +152,7 @@ func TestExporter_EnqueuesEventTriggerEvent(t *testing.T) {
 		TriggerID:      "trig-1",
 		EventKey:       "my-event-key",
 		ProjectID:      "proj-1",
-		SourceType:     "workflow_step",
+		SourceType:     "pipeline_step",
 		Status:         "received",
 		TimeoutSecs:    300,
 		WaitDurationMs: 1500,
@@ -163,7 +163,7 @@ func TestExporter_EnqueuesEventTriggerEvent(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_EnqueuesWorkflowRunAnalytics(t *testing.T) {
+func TestExporter_EnqueuesPipelineRunAnalytics(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -173,9 +173,9 @@ func TestExporter_EnqueuesWorkflowRunAnalytics(t *testing.T) {
 	}, slog.Default())
 
 	now := time.Now()
-	exporter.Enqueue(WorkflowRunAnalyticsRecord{
-		WorkflowRunID: "wfr-1",
-		WorkflowID:    "wf-1",
+	exporter.Enqueue(PipelineRunAnalyticsRecord{
+		PipelineRunID: "wfr-1",
+		PipelineID:    "wf-1",
 		ProjectID:     "proj-1",
 		Status:        "completed",
 		TriggeredBy:   "api",
@@ -189,7 +189,7 @@ func TestExporter_EnqueuesWorkflowRunAnalytics(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_EnqueuesWorkflowStepAnalytics(t *testing.T) {
+func TestExporter_EnqueuesPipelineStepAnalytics(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -199,10 +199,10 @@ func TestExporter_EnqueuesWorkflowStepAnalytics(t *testing.T) {
 	}, slog.Default())
 
 	now := time.Now()
-	exporter.Enqueue(WorkflowStepAnalyticsRecord{
+	exporter.Enqueue(PipelineStepAnalyticsRecord{
 		StepRunID:     "sr-1",
-		WorkflowRunID: "wfr-1",
-		WorkflowID:    "wf-1",
+		PipelineRunID: "wfr-1",
+		PipelineID:    "wf-1",
 		ProjectID:     "proj-1",
 		StepRef:       "step-a",
 		Status:        "completed",

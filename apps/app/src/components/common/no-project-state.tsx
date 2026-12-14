@@ -33,7 +33,7 @@ const NoProjectState = ({ user }: Props) => {
         </EmptyMedia>
         <EmptyTitle>No project selected</EmptyTitle>
         <EmptyDescription>
-          Create a project to start managing your jobs and workflows.
+          Create a project to start managing your jobs and pipelines.
         </EmptyDescription>
       </EmptyHeader>
 

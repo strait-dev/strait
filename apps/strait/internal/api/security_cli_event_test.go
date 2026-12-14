@@ -225,7 +225,7 @@ func TestHandleSendEvent_SameProject_Succeeds(t *testing.T) {
 				ProjectID:         "proj-1",
 				SourceType:        "external",
 				Status:            domain.EventTriggerStatusWaiting,
-				WorkflowStepRunID: "",
+				PipelineStepRunID: "",
 				JobRunID:          "",
 			}, nil
 		},

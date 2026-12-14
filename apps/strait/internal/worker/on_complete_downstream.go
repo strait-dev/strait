@@ -12,21 +12,21 @@ import (
 	"strait/internal/store"
 )
 
-// WorkflowLookup resolves a workflow by slug within a project.
-type WorkflowLookup interface {
-	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
+// PipelineLookup resolves a pipeline by slug within a project.
+type PipelineLookup interface {
+	GetPipelineBySlug(ctx context.Context, projectID, slug string) (*domain.Pipeline, error)
 }
 
-// WorkflowTriggerer triggers a workflow run.
-type WorkflowTriggerer interface {
-	TriggerWorkflow(
+// PipelineTriggerer triggers a pipeline run.
+type PipelineTriggerer interface {
+	TriggerPipeline(
 		ctx context.Context,
-		workflowID, projectID string,
+		pipelineID, projectID string,
 		payload json.RawMessage,
 		triggeredBy string,
 		stepOverrides []domain.StepOverride,
 		extraTags map[string]string,
-	) (*domain.WorkflowRun, error)
+	) (*domain.PipelineRun, error)
 }
 
 // JobLookup resolves a job by slug within a project.
@@ -56,32 +56,32 @@ func stoppedChain(err error) error {
 func refusedForGood(err error) bool {
 	return errors.Is(err, ErrChainRefused) ||
 		errors.Is(err, store.ErrJobNotFound) ||
-		errors.Is(err, store.ErrWorkflowNotFound)
+		errors.Is(err, store.ErrPipelineNotFound)
 }
 
-func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) error {
-	if t.workflowLookup == nil || t.workflowTrigger == nil {
+func (t *OnCompleteTrigger) triggerPipeline(ctx context.Context, run *domain.JobRun, job *domain.Job, payload json.RawMessage, slug, triggeredBy string, depth int) error {
+	if t.pipelineLookup == nil || t.pipelineTrigger == nil {
 		return nil
 	}
 
-	workflow, err := t.workflowLookup.GetWorkflowBySlug(ctx, job.ProjectID, slug)
+	pipeline, err := t.pipelineLookup.GetPipelineBySlug(ctx, job.ProjectID, slug)
 	if err != nil {
-		t.logger.Warn("chained workflow not found",
+		t.logger.Warn("chained pipeline not found",
 			"job_id", job.ID,
 			"run_id", run.ID,
-			"workflow_slug", slug,
+			"pipeline_slug", slug,
 			"trigger_type", triggeredBy,
 			"error", err,
 		)
 		if refusedForGood(err) {
 			return nil
 		}
-		return fmt.Errorf("look up chained workflow: %w", err)
+		return fmt.Errorf("look up chained pipeline: %w", err)
 	}
 
-	wfRun, triggerErr := t.workflowTrigger.TriggerWorkflow(
+	wfRun, triggerErr := t.pipelineTrigger.TriggerPipeline(
 		ctx,
-		workflow.ID,
+		pipeline.ID,
 		job.ProjectID,
 		payload,
 		triggeredBy,
@@ -93,24 +93,24 @@ func (t *OnCompleteTrigger) triggerWorkflow(ctx context.Context, run *domain.Job
 		},
 	)
 	if triggerErr != nil {
-		t.logger.Warn("chained workflow trigger failed",
+		t.logger.Warn("chained pipeline trigger failed",
 			"job_id", job.ID,
 			"run_id", run.ID,
-			"workflow_id", workflow.ID,
+			"pipeline_id", pipeline.ID,
 			"trigger_type", triggeredBy,
 			"error", triggerErr,
 		)
 		if refusedForGood(triggerErr) {
 			return nil
 		}
-		return fmt.Errorf("start chained workflow: %w", triggerErr)
+		return fmt.Errorf("start chained pipeline: %w", triggerErr)
 	}
 
-	t.logger.Info("chained workflow triggered",
+	t.logger.Info("chained pipeline triggered",
 		"job_id", job.ID,
 		"run_id", run.ID,
-		"workflow_id", workflow.ID,
-		"workflow_run_id", wfRun.ID,
+		"pipeline_id", pipeline.ID,
+		"pipeline_run_id", wfRun.ID,
 		"trigger_type", triggeredBy,
 	)
 	return nil
@@ -231,36 +231,36 @@ func (t *OnCompleteTrigger) nextChainDepth(ctx context.Context, run *domain.JobR
 	return depth + 1, nil
 }
 
-// workflowLineageLookup is the part of the job lookup that finds the workflow
+// pipelineLineageLookup is the part of the job lookup that finds the pipeline
 // runs a step's run belongs to.
-type workflowLineageLookup interface {
-	GetWorkflowStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowStepRun, error)
-	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
+type pipelineLineageLookup interface {
+	GetPipelineStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineStepRun, error)
+	GetPipelineRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineRun, error)
 }
 
-// chainNestingLimit bounds the walk up the parents of a sub-workflow run.
+// chainNestingLimit bounds the walk up the parents of a sub-pipeline run.
 const chainNestingLimit = 32
 
-// chainDepth is how deep in a chain run is. A step of a workflow takes the depth
-// of its workflow run and of the workflow runs above it, because a step's run
+// chainDepth is how deep in a chain run is. A step of a pipeline takes the depth
+// of its pipeline run and of the pipeline runs above it, because a step's run
 // does not record one itself.
 func (t *OnCompleteTrigger) chainDepth(ctx context.Context, run *domain.JobRun) (int, error) {
 	depth := run.LineageDepth
-	lookup, ok := t.jobLookup.(workflowLineageLookup)
-	if !ok || run.WorkflowStepRunID == "" {
+	lookup, ok := t.jobLookup.(pipelineLineageLookup)
+	if !ok || run.PipelineStepRunID == "" {
 		return depth, nil
 	}
 	scope, err := store.NewProjectScope(run.ProjectID)
 	if err != nil {
 		return 0, fmt.Errorf("chain depth: %w", err)
 	}
-	step, err := lookup.GetWorkflowStepRunScoped(ctx, scope, run.WorkflowStepRunID)
+	step, err := lookup.GetPipelineStepRunScoped(ctx, scope, run.PipelineStepRunID)
 	if err != nil {
 		return 0, fmt.Errorf("chain depth: %w", err)
 	}
-	id := step.WorkflowRunID
+	id := step.PipelineRunID
 	for level := 0; id != "" && level < chainNestingLimit; level++ {
-		wfRun, err := lookup.GetWorkflowRunScoped(ctx, scope, id)
+		wfRun, err := lookup.GetPipelineRunScoped(ctx, scope, id)
 		if err != nil {
 			return 0, fmt.Errorf("chain depth: %w", err)
 		}
@@ -268,7 +268,7 @@ func (t *OnCompleteTrigger) chainDepth(ctx context.Context, run *domain.JobRun) 
 		if tagged, err := strconv.Atoi(wfRun.Tags[domain.ChainTagDepth]); err == nil {
 			depth = max(depth, tagged)
 		}
-		id = wfRun.ParentWorkflowRunID
+		id = wfRun.ParentPipelineRunID
 	}
 	return depth, nil
 }

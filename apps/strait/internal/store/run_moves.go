@@ -46,7 +46,7 @@ var runStatusColumns = map[string]string{
 	"next_retry_before_expiry": "",
 	fieldExpiresAt:             fieldExpiresAt,
 	fieldDispatchTrace:         fieldDispatchTrace,
-	fieldWorkflowStepRunID:     fieldWorkflowStepRunID,
+	fieldPipelineStepRunID:     fieldPipelineStepRunID,
 	fieldDebugMode:             fieldDebugMode,
 	"continuation_of":          "continued_from_run_id",
 	fieldLineageDepth:          fieldLineageDepth,
@@ -87,7 +87,7 @@ func runStatusValue(key string, value any) (any, error) {
 	case json.RawMessage:
 		return dbscan.NilIfEmptyRawMessage(typed), nil
 	case string:
-		if key == fieldError || key == "continuation_of" || key == fieldWorkflowStepRunID {
+		if key == fieldError || key == "continuation_of" || key == fieldPipelineStepRunID {
 			return dbscan.NilIfEmptyString(typed), nil
 		}
 		return typed, nil
@@ -710,7 +710,7 @@ type CanceledRun struct {
 	ID                string
 	JobID             string
 	ProjectID         string
-	WorkflowStepRunID string
+	PipelineStepRunID string
 	ExecutionMode     domain.ExecutionMode
 }
 
@@ -734,7 +734,7 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunI
 		`SELECT id FROM runs WHERE definition_id = $3::uuid AND index_state IN `+runUnfinishedIndexStates+`
 		 AND ($4::text = '' OR id <> NULLIF($4::text, '')::uuid) ORDER BY id FOR UPDATE`,
 		runCancelSet,
-		`SELECT id, definition_id, project_id, COALESCE(workflow_step_run_id::text, ''), dispatch_mode
+		`SELECT id, definition_id, project_id, COALESCE(pipeline_step_run_id::text, ''), dispatch_mode
 		 FROM moved ORDER BY id`,
 	)
 	rows, err := q.db.Query(ctx, query, time.Now().UTC(), reason, jobID, excludeRunID)
@@ -747,7 +747,7 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunI
 	for rows.Next() {
 		var cr CanceledRun
 		var execMode string
-		if err := rows.Scan(&cr.ID, &cr.JobID, &cr.ProjectID, &cr.WorkflowStepRunID, &execMode); err != nil {
+		if err := rows.Scan(&cr.ID, &cr.JobID, &cr.ProjectID, &cr.PipelineStepRunID, &execMode); err != nil {
 			return nil, fmt.Errorf("scan canceled run: %w", err)
 		}
 		cr.ExecutionMode = domain.ExecutionMode(execMode)
@@ -759,35 +759,35 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunI
 	return result, nil
 }
 
-const workflowRunMembers = `SELECT r.id FROM runs r
-	JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
-	WHERE wsr.workflow_run_id = $1::uuid`
+const pipelineRunMembers = `SELECT r.id FROM runs r
+	JOIN pipeline_step_runs wsr ON wsr.job_run_id = r.id
+	WHERE wsr.pipeline_run_id = $1::uuid`
 
-// CancelJobRunsByWorkflowRun bulk-cancels all non-terminal job runs linked
-// to step runs of the given workflow run.
-func (q *Queries) CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByWorkflowRun")
+// CancelJobRunsByPipelineRun bulk-cancels all non-terminal job runs linked
+// to step runs of the given pipeline run.
+func (q *Queries) CancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByPipelineRun")
 	defer span.End()
 
-	return q.cancelJobRunsByWorkflowRun(ctx, workflowRunID, finishedAt, reason, "")
+	return q.cancelJobRunsByPipelineRun(ctx, pipelineRunID, finishedAt, reason, "")
 }
 
-// CancelJobRunsByWorkflowRunScoped is CancelJobRunsByWorkflowRun for a workflow run of the project,
+// CancelJobRunsByPipelineRunScoped is CancelJobRunsByPipelineRun for a pipeline run of the project,
 // and only for the job runs of that project.
-func (q *Queries) CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByWorkflowRunScoped")
+func (q *Queries) CancelJobRunsByPipelineRunScoped(ctx context.Context, scope ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByPipelineRunScoped")
 	defer span.End()
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return 0, fmt.Errorf("cancel job runs by workflow run: %w", err)
+		return 0, fmt.Errorf("cancel job runs by pipeline run: %w", err)
 	}
-	return q.cancelJobRunsByWorkflowRun(ctx, workflowRunID, finishedAt, reason, projectID)
+	return q.cancelJobRunsByPipelineRun(ctx, pipelineRunID, finishedAt, reason, projectID)
 }
 
 // ListCanceledStepJobIDsScoped returns the jobs that have a canceled job run among
-// those of the steps of the project's workflow run.
-func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope ProjectScope, workflowRunID string) ([]string, error) {
+// those of the steps of the project's pipeline run.
+func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope ProjectScope, pipelineRunID string) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCanceledStepJobIDsScoped")
 	defer span.End()
 
@@ -796,10 +796,10 @@ func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope Projec
 		return nil, fmt.Errorf("list canceled step jobs: %w", err)
 	}
 	rows, err := q.db.Query(ctx, `
-		SELECT DISTINCT r.definition_id::text FROM workflow_step_runs wsr
+		SELECT DISTINCT r.definition_id::text FROM pipeline_step_runs wsr
 		JOIN runs r ON r.id = wsr.job_run_id
-		WHERE wsr.workflow_run_id = $1::uuid AND r.project_id = $2::uuid AND r.state = 'canceled'`,
-		workflowRunID, projectID)
+		WHERE wsr.pipeline_run_id = $1::uuid AND r.project_id = $2::uuid AND r.state = 'canceled'`,
+		pipelineRunID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list canceled step jobs: %w", err)
 	}
@@ -810,53 +810,53 @@ func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope Projec
 	return ids, nil
 }
 
-func (q *Queries) cancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
+func (q *Queries) cancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
 	within := ""
-	args := []any{finishedAt, reason, workflowRunID}
+	args := []any{finishedAt, reason, pipelineRunID}
 	if projectID != "" {
 		within = ` AND r.project_id = $4::uuid AND ` + liveProject("$4") + ` AND ` + stepRunOfProject("wsr.", "$4")
 		args = append(args, projectID)
 	}
 	query := moveRunsSQL(
-		// state-ok: the steps of the workflow run name their runs by id.
+		// state-ok: the steps of the pipeline run name their runs by id.
 		`SELECT r.id FROM runs r
-		 JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
-		 WHERE wsr.workflow_run_id = $3::uuid AND r.state IN `+runUnfinishedStates+within+`
+		 JOIN pipeline_step_runs wsr ON wsr.job_run_id = r.id
+		 WHERE wsr.pipeline_run_id = $3::uuid AND r.state IN `+runUnfinishedStates+within+`
 		 ORDER BY r.id FOR UPDATE OF r`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
 	)
 	var count int64
 	if err := q.db.QueryRow(ctx, query, args...).Scan(&count); err != nil {
-		return 0, fmt.Errorf("cancel job runs by workflow run: %w", err)
+		return 0, fmt.Errorf("cancel job runs by pipeline run: %w", err)
 	}
 	return count, nil
 }
 
-// MarkJobRunsPausedByWorkflowRun pauses the running job runs of a workflow run.
-func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkJobRunsPausedByWorkflowRun")
+// MarkJobRunsPausedByPipelineRun pauses the running job runs of a pipeline run.
+func (q *Queries) MarkJobRunsPausedByPipelineRun(ctx context.Context, pipelineRunID string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkJobRunsPausedByPipelineRun")
 	defer span.End()
 
 	query := quietMoveRunsSQL(
-		// state-ok: the steps of the workflow run name their runs by id.
-		workflowRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
+		// state-ok: the steps of the pipeline run name their runs by id.
+		pipelineRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'paused', `+runReleaseClaimSet,
 		`SELECT count(*) FROM moved`,
 	)
 	var count int64
-	if err := q.db.QueryRow(ctx, query, workflowRunID).Scan(&count); err != nil {
-		return 0, fmt.Errorf("pause job runs by workflow run: %w", err)
+	if err := q.db.QueryRow(ctx, query, pipelineRunID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("pause job runs by pipeline run: %w", err)
 	}
 	return count, nil
 }
 
-// RequeuePausedJobRuns queues the paused job runs of a workflow run again.
-func (q *Queries) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
+// RequeuePausedJobRuns queues the paused job runs of a pipeline run again.
+func (q *Queries) RequeuePausedJobRuns(ctx context.Context, pipelineRunID string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeuePausedJobRuns")
 	defer span.End()
 
-	runs, err := RequeuePausedRuns(ctx, q.db, workflowRunID)
+	runs, err := RequeuePausedRuns(ctx, q.db, pipelineRunID)
 	return int64(len(runs)), err
 }
 

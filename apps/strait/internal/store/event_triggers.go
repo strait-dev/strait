@@ -29,7 +29,7 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 		WITH created AS (
 			INSERT INTO event_triggers (
 				id, event_key, project_id, environment_id, source_type,
-				workflow_run_id, workflow_step_run_id, job_run_id,
+				pipeline_run_id, pipeline_step_run_id, job_run_id,
 				status, request_payload, response_payload,
 				timeout_secs, requested_at, received_at, expires_at, error,
 				notify_url, notify_status, trigger_type, sent_by, filter_expr
@@ -49,8 +49,8 @@ func (q *Queries) CreateEventTrigger(ctx context.Context, trigger *domain.EventT
 		trigger.ProjectID,
 		dbscan.NilIfEmptyString(trigger.EnvironmentID),
 		trigger.SourceType,
-		dbscan.NilIfEmptyString(trigger.WorkflowRunID),
-		dbscan.NilIfEmptyString(trigger.WorkflowStepRunID),
+		dbscan.NilIfEmptyString(trigger.PipelineRunID),
+		dbscan.NilIfEmptyString(trigger.PipelineStepRunID),
 		dbscan.NilIfEmptyString(trigger.JobRunID),
 		trigger.Status,
 		dbscan.NilIfEmptyRawMessage(trigger.RequestPayload),
@@ -87,7 +87,7 @@ func (q *Queries) GetEventTriggerByEventKey(ctx context.Context, eventKey string
 
 	query := `
 		SELECT id, event_key, project_id, environment_id, source_type,
-		       workflow_run_id, workflow_step_run_id, job_run_id,
+		       pipeline_run_id, pipeline_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
@@ -125,7 +125,7 @@ func (q *Queries) GetEventTriggerByEventKeyForProject(ctx context.Context, event
 
 	query := `
 		SELECT id, event_key, project_id, environment_id, source_type,
-		       workflow_run_id, workflow_step_run_id, job_run_id,
+		       pipeline_run_id, pipeline_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
@@ -143,7 +143,7 @@ func (q *Queries) GetEventTriggerByEventKeyForProject(ctx context.Context, event
 	return trigger, nil
 }
 
-// GetEventTriggerByStepRunID retrieves an event trigger by its workflow step run ID.
+// GetEventTriggerByStepRunID retrieves an event trigger by its pipeline step run ID.
 func (q *Queries) GetEventTriggerByStepRunID(ctx context.Context, stepRunID string) (*domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventTriggerByStepRunID")
 	defer span.End()
@@ -168,12 +168,12 @@ func (q *Queries) getEventTriggerByStepRunID(ctx context.Context, stepRunID, pro
 	args := sqlArgs{stepRunID}
 	query := `
 		SELECT id, event_key, project_id, environment_id, source_type,
-		       workflow_run_id, workflow_step_run_id, job_run_id,
+		       pipeline_run_id, pipeline_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM event_triggers
-		WHERE workflow_step_run_id = $1`
+		WHERE pipeline_step_run_id = $1`
 	if projectID != "" {
 		project := args.add(projectID)
 		query += " AND project_id = " + project + " AND " + liveProject(project)
@@ -197,7 +197,7 @@ func (q *Queries) GetEventTriggerByJobRunID(ctx context.Context, jobRunID string
 
 	query := `
 		SELECT id, event_key, project_id, environment_id, source_type,
-		       workflow_run_id, workflow_step_run_id, job_run_id,
+		       pipeline_run_id, pipeline_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
@@ -374,11 +374,11 @@ func (q *Queries) SetEventTriggerSentBy(ctx context.Context, scope TenantScope, 
 }
 
 // ListEventTriggersByProjectScoped returns the event triggers of the project, optionally filtered by
-// status, workflow run ID, and/or source type. A scope of one environment lists the triggers of that
+// status, pipeline run ID, and/or source type. A scope of one environment lists the triggers of that
 // environment only, and a soft-deleted project lists none.
 //
 //nolint:maintidx // One filtered list statement and its rows.
-func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
+func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, pipelineRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByProjectScoped")
 	defer span.End()
 
@@ -389,7 +389,7 @@ func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope Te
 
 	query := `
 		SELECT id, event_key, project_id, environment_id, source_type,
-		       workflow_run_id, workflow_step_run_id, job_run_id,
+		       pipeline_run_id, pipeline_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
@@ -406,8 +406,8 @@ func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope Te
 		query += " AND status = " + args.add(status)
 	}
 
-	if workflowRunID != "" {
-		query += " AND workflow_run_id = " + args.add(workflowRunID)
+	if pipelineRunID != "" {
+		query += " AND pipeline_run_id = " + args.add(pipelineRunID)
 	}
 
 	if sourceType != "" {
@@ -462,7 +462,7 @@ func (q *Queries) ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope 
 
 	query := `
 		SELECT id, event_key, project_id, environment_id, source_type,
-		       workflow_run_id, workflow_step_run_id, job_run_id,
+		       pipeline_run_id, pipeline_step_run_id, job_run_id,
 		       status, request_payload, response_payload,
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
@@ -508,14 +508,14 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 
 	query := `
 		(SELECT et.id, et.event_key, et.project_id, et.environment_id, et.source_type,
-		       et.workflow_run_id, et.workflow_step_run_id, et.job_run_id,
+		       et.pipeline_run_id, et.pipeline_step_run_id, et.job_run_id,
 		       et.status, et.request_payload, et.response_payload,
 		       et.timeout_secs, et.requested_at, et.received_at, et.expires_at, et.error,
 		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by, et.filter_expr
 		FROM event_triggers et
-		JOIN workflow_step_runs wsr ON wsr.id = et.workflow_step_run_id
+		JOIN pipeline_step_runs wsr ON wsr.id = et.pipeline_step_run_id
 		WHERE et.status = 'received'
-		  AND et.source_type = 'workflow_step'
+		  AND et.source_type = 'pipeline_step'
 		  AND wsr.status = 'waiting'
 		  AND et.received_at < NOW() - INTERVAL '30 seconds'
 		LIMIT 1000)
@@ -523,7 +523,7 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 		UNION ALL
 
 		(SELECT et.id, et.event_key, et.project_id, et.environment_id, et.source_type,
-		       et.workflow_run_id, et.workflow_step_run_id, et.job_run_id,
+		       et.pipeline_run_id, et.pipeline_step_run_id, et.job_run_id,
 		       et.status, et.request_payload, et.response_payload,
 		       et.timeout_secs, et.requested_at, et.received_at, et.expires_at, et.error,
 		       et.notify_url, et.notify_status, et.trigger_type, et.sent_by, et.filter_expr
@@ -559,23 +559,23 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 	return triggers, nil
 }
 
-// CancelEventTriggersByWorkflowRunScoped cancels the waiting event triggers of a workflow run
+// CancelEventTriggersByPipelineRunScoped cancels the waiting event triggers of a pipeline run
 // that are in the scope.
-func (q *Queries) CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope TenantScope, workflowRunID string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggersByWorkflowRunScoped")
+func (q *Queries) CancelEventTriggersByPipelineRunScoped(ctx context.Context, scope TenantScope, pipelineRunID string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggersByPipelineRunScoped")
 	defer span.End()
 
 	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return 0, fmt.Errorf("cancel event triggers for workflow run: %w", err)
+		return 0, fmt.Errorf("cancel event triggers for pipeline run: %w", err)
 	}
 	tag, err := q.db.Exec(ctx, `
 		UPDATE event_triggers
-		SET status = 'canceled', error = 'workflow canceled'
-		WHERE workflow_run_id = $1
-		  AND status = 'waiting' AND `+eventTriggerInScope(2), workflowRunID, projectID, environmentID)
+		SET status = 'canceled', error = 'pipeline canceled'
+		WHERE pipeline_run_id = $1
+		  AND status = 'waiting' AND `+eventTriggerInScope(2), pipelineRunID, projectID, environmentID)
 	if err != nil {
-		return 0, fmt.Errorf("cancel event triggers for workflow run: %w", err)
+		return 0, fmt.Errorf("cancel event triggers for pipeline run: %w", err)
 	}
 	return tag.RowsAffected(), nil
 }
@@ -708,8 +708,8 @@ func (q *Queries) DeleteEventTriggersFinishedBeforeForProject(ctx context.Contex
 func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 	var trigger domain.EventTrigger
 	var environmentID *string
-	var workflowRunID *string
-	var workflowStepRunID *string
+	var pipelineRunID *string
+	var pipelineStepRunID *string
 	var jobRunID *string
 	var requestPayload []byte
 	var responsePayload []byte
@@ -726,8 +726,8 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 		&trigger.ProjectID,
 		&environmentID,
 		&trigger.SourceType,
-		&workflowRunID,
-		&workflowStepRunID,
+		&pipelineRunID,
+		&pipelineStepRunID,
 		&jobRunID,
 		&trigger.Status,
 		&requestPayload,
@@ -748,8 +748,8 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 	}
 
 	trigger.EnvironmentID = lo.FromPtr(environmentID)
-	trigger.WorkflowRunID = lo.FromPtr(workflowRunID)
-	trigger.WorkflowStepRunID = lo.FromPtr(workflowStepRunID)
+	trigger.PipelineRunID = lo.FromPtr(pipelineRunID)
+	trigger.PipelineStepRunID = lo.FromPtr(pipelineStepRunID)
 	trigger.JobRunID = lo.FromPtr(jobRunID)
 	trigger.RequestPayload = requestPayload
 	trigger.ResponsePayload = responsePayload
@@ -822,14 +822,14 @@ func (e *RunNotWaitingError) Error() string {
 
 func (e *RunNotWaitingError) Unwrap() error { return ErrRunConflict }
 
-// ReceiveEventAndCompleteStep marks the event wait of a workflow step received and completes the
-// step with the payload, in one transaction under the workflow run's row lock, which the paths that
-// advance a workflow take before they write its steps and waits. It writes nothing and returns
-// ErrEventTriggerConflict when the wait has closed, ErrStepNotWaiting when the step or its workflow
+// ReceiveEventAndCompleteStep marks the event wait of a pipeline step received and completes the
+// step with the payload, in one transaction under the pipeline run's row lock, which the paths that
+// advance a pipeline take before they write its steps and waits. It writes nothing and returns
+// ErrEventTriggerConflict when the wait has closed, ErrStepNotWaiting when the step or its pipeline
 // run has finished, or ErrStepAwaitsApproval for a step an approval has not let through: approving
 // takes a permission and an identity that sending an event does not.
 //
-//nolint:gocognit // One transaction under the workflow run row lock.
+//nolint:gocognit // One transaction under the pipeline run row lock.
 func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndCompleteStep")
 	defer span.End()
@@ -842,20 +842,20 @@ func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantS
 		return fmt.Errorf("receive event and complete step requires transaction support: %w", ErrTransactionUnsupported)
 	}
 	return q.withTx(ctx, func(txQ *Queries) error {
-		var workflow domain.WorkflowRunStatus
+		var pipeline domain.PipelineRunStatus
 		var gated bool
 		err := txQ.db.QueryRow(ctx, `
 			SELECT w.status, EXISTS (
-				SELECT 1 FROM workflow_step_approvals a WHERE a.workflow_step_run_id = $1 AND a.status <> 'approved')
-			FROM workflow_runs w
-			WHERE w.id = (SELECT workflow_run_id FROM workflow_step_runs WHERE id = $1)
+				SELECT 1 FROM pipeline_step_approvals a WHERE a.pipeline_step_run_id = $1 AND a.status <> 'approved')
+			FROM pipeline_runs w
+			WHERE w.id = (SELECT pipeline_run_id FROM pipeline_step_runs WHERE id = $1)
 			  AND w.project_id = $2
-			FOR NO KEY UPDATE OF w`, stepRunID, projectID).Scan(&workflow, &gated)
+			FOR NO KEY UPDATE OF w`, stepRunID, projectID).Scan(&pipeline, &gated)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrStepNotWaiting
 		}
 		if err != nil {
-			return fmt.Errorf("lock workflow run: %w", err)
+			return fmt.Errorf("lock pipeline run: %w", err)
 		}
 		if gated {
 			return ErrStepAwaitsApproval
@@ -863,11 +863,11 @@ func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantS
 		if err := txQ.UpdateEventTriggerStatusFromScoped(ctx, scope, triggerID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &receivedAt, ""); err != nil {
 			return fmt.Errorf("update trigger status: %w", err)
 		}
-		if workflow.IsTerminal() {
+		if pipeline.IsTerminal() {
 			return ErrStepNotWaiting
 		}
 		completed, err := txQ.db.Exec(ctx, `
-			UPDATE workflow_step_runs SET status = 'completed', output = $2, finished_at = $3
+			UPDATE pipeline_step_runs SET status = 'completed', output = $2, finished_at = $3
 			WHERE id = $1 AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`,
 			stepRunID, dbscan.NilIfEmptyRawMessage(payload), receivedAt)
 		if err != nil {
@@ -880,7 +880,7 @@ func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantS
 	})
 }
 
-// EventStepWait is the event wait of a workflow step: the trigger that holds it and the step run it
+// EventStepWait is the event wait of a pipeline step: the trigger that holds it and the step run it
 // holds.
 type EventStepWait struct {
 	TriggerID string
@@ -888,18 +888,18 @@ type EventStepWait struct {
 }
 
 // ReceiveEventsAndCompleteSteps is ReceiveEventAndCompleteStep for many waits at once, in two
-// statements however many there are: one locks the workflow runs of the steps in id order, the other
+// statements however many there are: one locks the pipeline runs of the steps in id order, the other
 // marks every wait that can still be received and completes the step it holds. The lock comes
 // first and the write is a statement of its own, so the write reads what the writers that held the
 // locks committed. Two sends over overlapping runs take the locks in the same order and cannot
 // deadlock.
 //
-// A wait that has closed, whose step or workflow run has finished, or whose step an approval has
+// A wait that has closed, whose step or pipeline run has finished, or whose step an approval has
 // not let through is left alone: it is not in the result, and the others are received. The result
 // lists the waits it received, in the order of waits. It runs on one transaction, so the caller
 // that also advances the steps commits or rolls back both.
 //
-//nolint:cyclop,gocognit,gocyclo,maintidx // One transaction under the workflow run row locks, for a whole batch.
+//nolint:cyclop,gocognit,gocyclo,maintidx // One transaction under the pipeline run row locks, for a whole batch.
 func (q *Queries) ReceiveEventsAndCompleteSteps(
 	ctx context.Context,
 	scope TenantScope,
@@ -928,7 +928,7 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 		triggerIDs[i], stepRunIDs[i] = wait.TriggerID, wait.StepRunID
 	}
 	finished := make([]string, 0, 6)
-	for _, status := range []domain.WorkflowRunStatus{
+	for _, status := range []domain.PipelineRunStatus{
 		domain.WfStatusCompleted, domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
 		domain.WfStatusCompensated, domain.WfStatusCompensationFailed,
 	} {
@@ -938,12 +938,12 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 	var received []string
 	err = q.withTx(ctx, func(txQ *Queries) error {
 		if _, err := txQ.db.Exec(ctx, `
-			SELECT w.id FROM workflow_runs w
+			SELECT w.id FROM pipeline_runs w
 			WHERE w.project_id = $1
-			  AND w.id IN (SELECT s.workflow_run_id FROM workflow_step_runs s WHERE s.id = ANY($2::uuid[]))
+			  AND w.id IN (SELECT s.pipeline_run_id FROM pipeline_step_runs s WHERE s.id = ANY($2::uuid[]))
 			ORDER BY w.id
 			FOR NO KEY UPDATE OF w`, projectID, stepRunIDs); err != nil {
-			return fmt.Errorf("lock workflow runs: %w", err)
+			return fmt.Errorf("lock pipeline runs: %w", err)
 		}
 
 		rows, err := txQ.db.Query(ctx, `
@@ -952,13 +952,13 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 			), eligible AS (
 				SELECT w.trigger_id, w.step_run_id
 				FROM wanted w
-				JOIN workflow_step_runs s ON s.id = w.step_run_id
-				JOIN workflow_runs r ON r.id = s.workflow_run_id AND r.project_id = $3
+				JOIN pipeline_step_runs s ON s.id = w.step_run_id
+				JOIN pipeline_runs r ON r.id = s.pipeline_run_id AND r.project_id = $3
 				WHERE NOT (r.status = ANY($4::text[]))
 				  AND s.status NOT IN ('completed', 'failed', 'skipped', 'canceled')
 				  AND NOT EXISTS (
-					SELECT 1 FROM workflow_step_approvals a
-					WHERE a.workflow_step_run_id = s.id AND a.status <> 'approved')
+					SELECT 1 FROM pipeline_step_approvals a
+					WHERE a.pipeline_step_run_id = s.id AND a.status <> 'approved')
 			), received AS (
 				UPDATE event_triggers t
 				SET status = 'received', response_payload = $5, received_at = $6, error = NULL, sent_by = $7
@@ -969,7 +969,7 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 				  AND `+liveProject("$3")+`
 				RETURNING t.id, e.step_run_id
 			), completed AS (
-				UPDATE workflow_step_runs s
+				UPDATE pipeline_step_runs s
 				SET status = 'completed', output = $5, finished_at = $6
 				FROM received r
 				WHERE s.id = r.step_run_id

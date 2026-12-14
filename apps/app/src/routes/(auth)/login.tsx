@@ -55,7 +55,7 @@ export const Route = createFileRoute("/(auth)/login")({
     seoHead({
       title: "Sign in",
       description:
-        "Sign in to your Strait account to manage jobs, workflows, and runs.",
+        "Sign in to your Strait account to manage jobs, pipelines, and runs.",
       path: "/login",
     }),
   errorComponent: ErrorComponent,

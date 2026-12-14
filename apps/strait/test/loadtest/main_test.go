@@ -470,16 +470,16 @@ func seedRunTerminal(t *testing.T, jobID string, status domain.RunStateName) str
 	return id
 }
 
-// seedWorkflow creates a workflow and returns its ID.
-func seedWorkflow(t *testing.T, projectID string) string {
+// seedPipeline creates a pipeline and returns its ID.
+func seedPipeline(t *testing.T, projectID string) string {
 	t.Helper()
 	slug := "wf-load-" + newID()
-	// A workflow without a step cannot be triggered or dry run.
+	// A pipeline without a step cannot be triggered or dry run.
 	body := fmt.Sprintf(
 		`{"project_id":%q,"name":"load-%s","slug":%q,"enabled":true,"steps":[{"job_id":%q,"step_ref":"only"}]}`,
 		projectID, slug, slug, seedJob(t, projectID),
 	)
-	resp := httpDo(t, "POST", "/v1/workflows/", body, nil)
+	resp := httpDo(t, "POST", "/v1/pipelines/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -499,13 +499,13 @@ func seedSecret(t *testing.T, projectID string) string {
 	return secretID
 }
 
-func seedWorkflowRun(t *testing.T, projectID string) string {
+func seedPipelineRun(t *testing.T, projectID string) string {
 	t.Helper()
-	workflowID := seedWorkflow(t, projectID)
-	resp := httpDo(t, "POST", fmt.Sprintf("/v1/workflows/%s/trigger", workflowID), `{"payload":{}}`, nil)
+	pipelineID := seedPipeline(t, projectID)
+	resp := httpDo(t, "POST", fmt.Sprintf("/v1/pipelines/%s/trigger", pipelineID), `{"payload":{}}`, nil)
 	wfRunID, ok := resp["id"].(string)
 	if !ok || wfRunID == "" {
-		wfRunID, _ = resp["workflow_run_id"].(string)
+		wfRunID, _ = resp["pipeline_run_id"].(string)
 	}
 	require.NotEmpty(t,
 

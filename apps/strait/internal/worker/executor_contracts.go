@@ -15,9 +15,9 @@ import (
 type ExecutorStore interface {
 	GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error)
 	GetJobAtVersionScoped(ctx context.Context, scope store.ProjectScope, jobID string, version int) (*domain.Job, error)
-	GetWorkflowStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowStepRun, error)
-	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
-	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
+	GetPipelineStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineStepRun, error)
+	GetPipelineRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineRun, error)
+	ListStepsByPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
@@ -88,9 +88,9 @@ func (p executionPolicy) nextRetryAt(attempt int) time.Time {
 	return time.Now().Add(retryDelay(p.retryRules(), attempt))
 }
 
-// WorkflowCallback is called after a job run reaches a terminal state.
+// PipelineCallback is called after a job run reaches a terminal state.
 // Nil-safe: if nil, no callback is invoked.
-type WorkflowCallback interface {
+type PipelineCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 }
 

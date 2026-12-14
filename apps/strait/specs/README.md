@@ -45,10 +45,10 @@ which function or statement each action stands for.
 | [timeline-export](timeline-export/README.md) | the relay's analytics export of run rows and paged timelines, against outages and refused rows |
 | [spawn-wait](spawn-wait/README.md) | runs that await a child: the event trigger limit, the resume and the timer of expired waits |
 | [request-keys](request-keys/README.md) | one `Idempotency-Key` header across requests with the same or different bodies |
-| [workflow-canary](workflow-canary/README.md) | a workflow canary moved by operators and by the health evaluator of several replicas |
+| [pipeline-canary](pipeline-canary/README.md) | a pipeline canary moved by operators and by the health evaluator of several replicas |
 | [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, and when the repair of a received event may |
 | [wait-lock-order](wait-lock-order/README.md) | the row locks of a run and its event wait across a send, a finished child and a timeout |
-| [step-wait-send](step-wait-send/README.md) | an event sent to a workflow step: the wait and its step, a crash and a cancel |
+| [step-wait-send](step-wait-send/README.md) | an event sent to a pipeline step: the wait and its step, a crash and a cancel |
 | [activation](activation/README.md) | a scheduled run from its due time to its start: the leader that releases it, a lost wake, a cancel, and the start window |
 | [dependency-release](dependency-release/README.md) | which waiting run a finished job dependency may queue |
 | [redisadapter](redisadapter/README.md) | a node's Redis subscription (resubscribe, ring drops, L1 flush) and the breaker in front of Redis commands |
@@ -74,8 +74,8 @@ which function or statement each action stands for.
 | [leader-failover](leader-failover/README.md) | a singleton loop on three engines, through a silent lock session and a rolling replace: the holder stops within a bound, a standby takes over within another, and two leaders make one run for each fire time |
 | [tickerleader](tickerleader/README.md) | the queue ticker on the one engine that leads: a gap between two leaders hides no committed event from a claim, and two leaders never rotate the event tables twice in a period |
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
-| [job-chain](job-chain/README.md) | a run that chains to another job or workflow: the pending-chain row written with the ending move, a crash before the start, the relay, a start that stalls past its grace, and one start per source run |
-| [workflowrun](workflowrun/README.md) | a workflow run and its step runs against the tables of `internal/domain`: pause, failure policies, timeouts, compensation, retry and the stalled-run pass |
+| [job-chain](job-chain/README.md) | a run that chains to another job or pipeline: the pending-chain row written with the ending move, a crash before the start, the relay, a start that stalls past its grace, and one start per source run |
+| [pipelinerun](pipelinerun/README.md) | a pipeline run and its step runs against the tables of `internal/domain`: pause, failure policies, timeouts, compensation, retry and the stalled-run pass |
 | [workflowcall](workflowcall/README.md) | the calls of a code-first workflow run: saved steps, the claim check, pause, cancel, crash loops and the cleanup run; design of P5, before the code |
 | [workflowselect](workflowselect/README.md) | the winner of `step.select` and `step.race`, and the keys of the steps in their branches; design of P5, before the code |
 | [workflowwait](workflowwait/README.md) | the waits of a workflow run: sleeps, events, child runs, several at once and a select, against early events, timers of an old leader and crashes; design of P5, before the code |
@@ -89,14 +89,14 @@ which function or statement each action stands for.
 | [undo](undo/README.md) | the undo run of a pipeline run: its start, its order, steps that never answered, a cancel and a retry; design of P5, before the code |
 | [batch-create](batch-create/README.md) | concurrent batch and single job creates: the order of the inserts and limit locks, slug conflicts, deadlock victims, and jobs of one batch chained to each other |
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
-| [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of workflow runs and the run limit locks they hold until they commit |
+| [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of pipeline runs and the run limit locks they hold until they commit |
 | [subscription-cap](subscription-cap/README.md) | concurrent subscribes to the event sources of a project against the `subscriptions_per_source` limit |
-| [auditedchange](auditedchange/README.md) | a workflow approval and an automatic API key rotation against the audit event of each: a crash, an outage or a lost answer between the steps, and rotation passes that overlap |
+| [auditedchange](auditedchange/README.md) | a pipeline approval and an automatic API key rotation against the audit event of each: a crash, an outage or a lost answer between the steps, and rotation passes that overlap |
 | [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, events held through an outage and a chain another writer holds, shutdown and crashes |
 | [groupcommit](groupcommit/README.md) | calls that share one statement: one batch for each item, the turn passed on after a panic, an answer for every caller, and refusals and repeats of single items |
-| [common](common/README.md) | not a model: the run, workflow run, step run and journal step state machines and the failure-reason rule, every one taken from `internal/domain` |
+| [common](common/README.md) | not a model: the run, pipeline run, step run and journal step state machines and the failure-reason rule, every one taken from `internal/domain` |
 | [db-admission](db-admission/README.md) | the API's admission slots per request class: a bounded line, grants, releases and the end of a wait |
-| [steptransition](steptransition/README.md) | one workflow run: step transitions, timers, kills between transactions, retries and the dead letter |
+| [steptransition](steptransition/README.md) | one pipeline run: step transitions, timers, kills between transactions, retries and the dead letter |
 
 ## Running
 
@@ -160,8 +160,8 @@ configuration names the promise it has to break, and breaking another one fails 
   that no loop repairs is where a crash matters: `depwait` is the one model of it.
 - Liveness is checked only where a README says so (`RunsLive.cfg`, `DepWait*.cfg`, the properties
   named `...Eventually...` or `EveryRunEnds`), under the fairness the spec states.
-- The workflow run and step run tables and the failure-reason rule are linked to the Go code by
-  the tests of [common](common/README.md). The job runs of a workflow step are the states of
+- The pipeline run and step run tables and the failure-reason rule are linked to the Go code by
+  the tests of [common](common/README.md). The job runs of a pipeline step are the states of
   [runs](runs/README.md).
 
 ## Reading a spec directory
@@ -169,7 +169,7 @@ configuration names the promise it has to break, and breaking another one fails 
 Each directory under `specs/` is one model and holds the same files:
 
 - One `<Name>.tla`, the model. `common/` holds the modules a model extends through a symlink in
-  its own directory (`RunFSM.tla`, the step and workflow state machines).
+  its own directory (`RunFSM.tla`, the step and pipeline state machines).
 - `<Name>.cfg`, the code as it is, and `<Name>Broken.cfg`, a mutation that must fail. Both are
   required; `scripts/check-specs.sh` fails a directory without them.
 - A `README.md` that says what the model covers and which code it stands for, lists its promises

@@ -67,21 +67,21 @@ func TestApplySentryFingerprint_Rules(t *testing.T) {
 			want: []string{"grpc", "strait.worker.v1.WorkerService", "StreamTasks", "Unavailable"},
 		},
 		{
-			name: "workflow uses step breadcrumb and failure reason",
+			name: "pipeline uses step breadcrumb and failure reason",
 			event: &sentry.Event{
 				Tags: map[string]string{
-					"subsystem":      "workflow",
+					"subsystem":      "pipeline",
 					"failure_reason": "job_error",
 				},
 				Breadcrumbs: []*sentry.Breadcrumb{{
-					Category: "workflow.step",
+					Category: "pipeline.step",
 					Data: map[string]any{
 						"step_type": "job",
 					},
 				}},
 			},
 			err:  errors.New("step failed"),
-			want: []string{"workflow", "job", "job_error"},
+			want: []string{"pipeline", "job", "job_error"},
 		},
 		{
 			name:  "domain transition error",

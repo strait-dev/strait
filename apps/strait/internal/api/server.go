@@ -69,10 +69,10 @@ type APIStore interface {
 	IdempotencyStore
 	activeRunMutationStore
 
-	// Workflows.
-	WorkflowStore
-	WorkflowRunStore
-	WorkflowCanaryStore
+	// Pipelines.
+	PipelineStore
+	PipelineRunStore
+	PipelineCanaryStore
 
 	// Events.
 	EventTriggerStore
@@ -116,29 +116,29 @@ type ActorSyncer interface {
 	UpsertKnownActor(ctx context.Context, id, email, name string) error
 }
 
-// WorkflowCallback is called after a run reaches a terminal state via SDK or cancel.
-type WorkflowCallback interface {
+// PipelineCallback is called after a run reaches a terminal state via SDK or cancel.
+type PipelineCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 	OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error
-	OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string)
-	ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error
-	ResumeWorkflowRun(ctx context.Context, workflowRunID string) error
-	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
-	ReopenSteps(ctx context.Context, workflowRunID string, stepRefs []string) (int, error)
-	SkipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error
-	ForceCompleteStep(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error
+	OnStepFailed(ctx context.Context, pipelineRunID string, stepRunID string)
+	ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error
+	ResumePipelineRun(ctx context.Context, pipelineRunID string) error
+	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error)
+	ReopenSteps(ctx context.Context, pipelineRunID string, stepRefs []string) (int, error)
+	SkipStep(ctx context.Context, pipelineRunID, stepRef, reason, actor string) error
+	ForceCompleteStep(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error
 }
 
-type WorkflowTrigger interface {
-	TriggerWorkflow(
+type PipelineTrigger interface {
+	TriggerPipeline(
 		ctx context.Context,
-		workflowID, projectID string,
+		pipelineID, projectID string,
 		payload json.RawMessage,
 		triggeredBy string,
 		stepOverrides []domain.StepOverride,
 		extraTags map[string]string,
-	) (*domain.WorkflowRun, error)
-	RetryWorkflowRun(ctx context.Context, originalRunID string) (*domain.WorkflowRun, error)
+	) (*domain.PipelineRun, error)
+	RetryPipelineRun(ctx context.Context, originalRunID string) (*domain.PipelineRun, error)
 }
 
 const (
@@ -201,7 +201,7 @@ type Server struct {
 	// enqueueAdmitter takes a project's enqueue token before the request
 	// transaction begins. Nil when the queue has no token bucket.
 	enqueueAdmitter enqueueAdmitter
-	// leasePreparer tops a project's rate limit lease up before a workflow trigger begins its
+	// leasePreparer tops a project's rate limit lease up before a pipeline trigger begins its
 	// transaction. Nil when the queue has no token bucket.
 	leasePreparer leasePreparer
 	// enqueueReserver takes the tokens of a bulk trigger before the request begins its
@@ -215,8 +215,8 @@ type Server struct {
 	healthSampler              *health.Sampler
 	streamsDone                chan struct{}
 	endStreamsOnce             sync.Once
-	workflowCallback           WorkflowCallback
-	workflowEngine             WorkflowTrigger
+	pipelineCallback           PipelineCallback
+	pipelineEngine             PipelineTrigger
 	txPool                     store.TxBeginner
 	actorSyncer                ActorSyncer
 	actorSyncs                 store.Cooldown
@@ -234,7 +234,7 @@ type Server struct {
 	cacheBus                   *straitcache.Bus
 	workerJobBarrier           *straitcache.Tier[string, struct{}]
 	runStatusReadModel         *straitcache.ReadModel[*domain.JobRun]
-	workflowRunStatusReadModel *straitcache.ReadModel[*domain.WorkflowRun]
+	pipelineRunStatusReadModel *straitcache.ReadModel[*domain.PipelineRun]
 	oidcVerifier               *oidcVerifier
 	sessions                   *access.SessionVerifier
 	bgPool                     *pool.Pool // bounded pool for fire-and-forget background tasks (API key touch, actor sync)
@@ -323,8 +323,8 @@ type ServerDeps struct {
 	PubSub           pubsub.Publisher
 	MetricsHandler   http.Handler
 	HealthRegistry   *health.Registry
-	WorkflowCallback WorkflowCallback
-	WorkflowEngine   WorkflowTrigger
+	PipelineCallback PipelineCallback
+	PipelineEngine   PipelineTrigger
 	Metrics          *telemetry.Metrics
 	TxPool           store.TxBeginner // Optional: enables transactional event trigger sends.
 	ActorSyncer      ActorSyncer
@@ -414,8 +414,8 @@ func NewServer(deps ServerDeps) *Server {
 		config:             deps.Config,
 		metrics:            deps.Metrics,
 		metricsHandler:     deps.MetricsHandler,
-		workflowCallback:   deps.WorkflowCallback,
-		workflowEngine:     deps.WorkflowEngine,
+		pipelineCallback:   deps.PipelineCallback,
+		pipelineEngine:     deps.PipelineEngine,
 		txPool:             deps.TxPool,
 		actorSyncer:        deps.ActorSyncer,
 		validate:           newRequestValidator(),
@@ -623,7 +623,7 @@ func (s *Server) initCaches(deps ServerDeps) {
 	s.apiJobCache = newAPIJobCache(apiJobCacheTTL(deps.Config), apiJobLoader, cacheDeps)
 	s.jobDependencyCache = newJobDependencyCache(jobDepsCacheTTL(deps.Config), cacheDeps)
 	s.runStatusReadModel = statusModels.run
-	s.workflowRunStatusReadModel = statusModels.workflowRun
+	s.pipelineRunStatusReadModel = statusModels.pipelineRun
 }
 
 func (s *Server) setUsageDeps(deps ServerDeps) {
@@ -1059,7 +1059,7 @@ func (s *Server) handleOAuthProtectedResource(w http.ResponseWriter, _ *http.Req
 		"openid", fieldProfile, "email", "offline_access",
 		"jobs:read", "jobs:write", "jobs:trigger",
 		"runs:read", "runs:write",
-		"workflows:read", "workflows:write", "workflows:trigger",
+		"pipelines:read", "pipelines:write", "pipelines:trigger",
 		"secrets:read", "secrets:write",
 		"stats:read",
 		"webhooks:read", "webhooks:write",

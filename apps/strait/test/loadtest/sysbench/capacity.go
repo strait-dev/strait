@@ -72,7 +72,7 @@ type area struct {
 	Warmup bool
 	// Env is extra server settings.
 	Env map[string]string
-	// KeepBodies makes the endpoint keep request bodies, which workflow areas read.
+	// KeepBodies makes the endpoint keep request bodies, which pipeline areas read.
 	KeepBodies bool
 	// Needs returns why the binary cannot run the area, or "".
 	Needs func(label string) string

@@ -197,7 +197,7 @@ console.log("Pipeline started:", run.id);
 Check workflow run status with the API:
 
 ```bash
-curl -s http://localhost:8080/v1/workflow-runs/{run_id} \
+curl -s http://localhost:8080/v1/pipeline-runs/{run_id} \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.status, .steps'
 ```
 
@@ -213,7 +213,7 @@ The response includes the overall workflow status and per-step status, so you ca
 
 ## Next steps
 
-- [Workflows](/concepts/workflows): workflow configuration and lifecycle
-- [Workflows](/concepts/workflows): how parallel steps, fan-out, and fan-in work
+- [Workflows](/concepts/pipelines): workflow configuration and lifecycle
+- [Workflows](/concepts/pipelines): how parallel steps, fan-out, and fan-in work
 - [Compensating Transactions](/concepts/compensating-transactions): saga-pattern rollback across steps
 - [Scheduling](/concepts/scheduling): cron expressions and timezone handling

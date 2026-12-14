@@ -45,12 +45,12 @@ func TestStepHandoffLatency(t *testing.T) {
 	_, err = s.WaitPipeline(ctx, warmUp, func(p PipelineRunState) bool { return p.Status.IsTerminal() })
 	require.NoError(t, err)
 
-	workflowID, err := s.CreateChain(ctx, "handoff-latency", handoffs+1)
+	pipelineID, err := s.CreateChain(ctx, "handoff-latency", handoffs+1)
 	require.NoError(t, err)
 	before := len(s.Endpoint.Calls())
 
 	t.Run("a step end starts the next step within a quarter of a second, with no poll to save it", func(t *testing.T) {
-		runID, err := s.TriggerPipeline(ctx, workflowID, "measured")
+		runID, err := s.TriggerPipeline(ctx, pipelineID, "measured")
 		require.NoError(t, err)
 		// One handoff that is not woken waits for the poll, 20 s away: far past this.
 		waitCtx, stop := context.WithTimeout(ctx, 30*time.Second)

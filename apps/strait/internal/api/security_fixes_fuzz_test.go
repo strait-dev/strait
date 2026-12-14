@@ -51,11 +51,11 @@ func newFuzzIsolationStore() *APIStoreMock {
 		return run, err
 	}
 
-	origGetWorkflow := ms.GetWorkflowFunc
-	ms.GetWorkflowFunc = func(ctx context.Context, id string) (*domain.Workflow, error) {
-		wf, err := origGetWorkflow(ctx, id)
+	origGetPipeline := ms.GetPipelineFunc
+	ms.GetPipelineFunc = func(ctx context.Context, id string) (*domain.Pipeline, error) {
+		wf, err := origGetPipeline(ctx, id)
 		if wf == nil && err == nil {
-			return nil, store.ErrWorkflowNotFound
+			return nil, store.ErrPipelineNotFound
 		}
 		return wf, err
 	}
@@ -124,23 +124,23 @@ func FuzzCrossProjectRunAccess(f *testing.F) {
 	})
 }
 
-// 3. FuzzCrossProjectWorkflowAccess
-// Fuzz workflow IDs to ensure cross-project access always returns 404.
+// 3. FuzzCrossProjectPipelineAccess
+// Fuzz pipeline IDs to ensure cross-project access always returns 404.
 
-func FuzzCrossProjectWorkflowAccess(f *testing.F) {
+func FuzzCrossProjectPipelineAccess(f *testing.F) {
 	f.Add("wf-a")
 	f.Add("wf-b")
 	f.Add("")
 	f.Add("wf-a/../wf-b")
 	f.Add("%00wf-a")
 
-	f.Fuzz(func(t *testing.T, workflowID string) {
+	f.Fuzz(func(t *testing.T, pipelineID string) {
 		ms := newFuzzIsolationStore()
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, requestForProject(http.MethodGet, "/v1/workflows/"+safePathEscape(workflowID), "", projectB))
+		srv.ServeHTTP(w, requestForProject(http.MethodGet, "/v1/pipelines/"+safePathEscape(pipelineID), "", projectB))
 		if w.Code == http.StatusOK {
-			var wf domain.Workflow
+			var wf domain.Pipeline
 			assert.False(t, json.Unmarshal(w.Body.Bytes(),
 				&wf) == nil &&
 				wf.ProjectID ==
@@ -305,8 +305,8 @@ func FuzzWebhookEventTypes(f *testing.F) {
 	f.Add("run.failed")
 	f.Add("run.timed_out")
 	f.Add("run.canceled")
-	f.Add("workflow.completed")
-	f.Add("workflow.failed")
+	f.Add("pipeline.completed")
+	f.Add("pipeline.failed")
 	f.Add("compute_budget_warning")
 	f.Add("slo.budget_warning")
 	f.Add("")
@@ -322,8 +322,8 @@ func FuzzWebhookEventTypes(f *testing.F) {
 			domain.WebhookEventRunFailed:         true,
 			domain.WebhookEventRunTimedOut:       true,
 			domain.WebhookEventRunCanceled:       true,
-			domain.WebhookEventWorkflowCompleted: true,
-			domain.WebhookEventWorkflowFailed:    true,
+			domain.WebhookEventPipelineCompleted: true,
+			domain.WebhookEventPipelineFailed:    true,
 			domain.WebhookEventSLOBudgetWarning:  true,
 		}
 		assert.False(t, isValid &&

@@ -82,91 +82,91 @@ func TestBulkReplayKeepsTheItemsThatReplay(t *testing.T) {
 		})
 	}
 
-	// startAndCancel creates a workflow of one step, starts a run of it and
+	// startAndCancel creates a pipeline of one step, starts a run of it and
 	// cancels that run.
-	startAndCancel := func(t *testing.T, slug, step string) (workflowID, runID string) {
+	startAndCancel := func(t *testing.T, slug, step string) (pipelineID, runID string) {
 		t.Helper()
-		rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+		rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 			`","name":"`+slug+`","slug":"`+slug+`","steps":[`+step+`]}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		workflowID = jsonField(t, rec.Body.String(), "id")
-		rec = api.internal(http.MethodPost, "/v1/workflows/"+workflowID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
+		pipelineID = jsonField(t, rec.Body.String(), "id")
+		rec = api.internal(http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		runID = jsonField(t, rec.Body.String(), "id")
-		rec = api.internal(http.MethodDelete, "/v1/workflow-runs/"+runID, projectID, "")
+		rec = api.internal(http.MethodDelete, "/v1/pipeline-runs/"+runID, projectID, "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		return workflowID, runID
+		return pipelineID, runID
 	}
-	runsOfWorkflow := func(t *testing.T, workflowID string) int {
+	runsOfPipeline := func(t *testing.T, pipelineID string) int {
 		t.Helper()
-		return api.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, workflowID)
+		return api.count(t, `SELECT count(*) FROM pipeline_runs WHERE pipeline_id = $1`, pipelineID)
 	}
 	jobStep := func(jobID string) string {
 		return `{"step_ref":"work","step_type":"job","job_id":"` + jobID + `"}`
 	}
 
-	t.Run("REST-245 a workflow replay whose event key is taken leaves no run", func(t *testing.T) {
+	t.Run("REST-245 a pipeline replay whose event key is taken leaves no run", func(t *testing.T) {
 		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
 		waiter, waiterRun := startAndCancel(t, "replay-waiter",
 			`{"step_ref":"wait","step_type":"wait_for_event","event_key":"order-paid"}`)
 		worker, workerRun := startAndCancel(t, "replay-worker", jobStep(job.ID))
 
-		answer := api.replay(t, "/v1/workflow-runs/bulk-replay", projectID, "workflow_run_ids", waiterRun, workerRun)
+		answer := api.replay(t, "/v1/pipeline-runs/bulk-replay", projectID, "pipeline_run_ids", waiterRun, workerRun)
 
 		assert.Equal(t, "failed", answer.Results[0].Status)
 		assert.NotEmpty(t, answer.Results[0].Error)
 		assert.Empty(t, answer.Results[0].NewRunID)
 		assert.Equal(t, "replayed", answer.Results[1].Status, answer.Results[1].Error)
 		assert.Equal(t, 1, answer.Replayed)
-		assert.Equal(t, 1, runsOfWorkflow(t, waiter), "the failed replay leaves no run behind")
-		assert.Equal(t, 2, runsOfWorkflow(t, worker))
-		assert.Zero(t, api.count(t, `SELECT count(*) FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.workflow_run_id WHERE r.retry_of_run_id = $1`, waiterRun))
+		assert.Equal(t, 1, runsOfPipeline(t, waiter), "the failed replay leaves no run behind")
+		assert.Equal(t, 2, runsOfPipeline(t, worker))
+		assert.Zero(t, api.count(t, `SELECT count(*) FROM pipeline_step_runs s JOIN pipeline_runs r ON r.id = s.pipeline_run_id WHERE r.retry_of_run_id = $1`, waiterRun))
 	})
 
 	for _, tc := range []struct{ name, condition string }{
-		{"REST-246 a workflow step run refused as a duplicate", "unique_violation"},
-		{"REST-246 a workflow step run the server cannot make", "check_violation"},
+		{"REST-246 a pipeline step run refused as a duplicate", "unique_violation"},
+		{"REST-246 a pipeline step run the server cannot make", "check_violation"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			broken := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
 			healthy := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
-			brokenWorkflow, brokenRun := startAndCancel(t, "broken-"+tc.condition, jobStep(broken.ID))
-			healthyWorkflow, healthyRun := startAndCancel(t, "healthy-"+tc.condition, jobStep(healthy.ID))
+			brokenPipeline, brokenRun := startAndCancel(t, "broken-"+tc.condition, jobStep(broken.ID))
+			healthyPipeline, healthyRun := startAndCancel(t, "healthy-"+tc.condition, jobStep(healthy.ID))
 			api.refuseRunsOf(t, broken.ID, tc.condition)
 
-			answer := api.replay(t, "/v1/workflow-runs/bulk-replay", projectID, "workflow_run_ids", brokenRun, healthyRun)
+			answer := api.replay(t, "/v1/pipeline-runs/bulk-replay", projectID, "pipeline_run_ids", brokenRun, healthyRun)
 
 			assert.Equal(t, "failed", answer.Results[0].Status)
 			assert.Equal(t, "replayed", answer.Results[1].Status, answer.Results[1].Error)
-			assert.Equal(t, 1, runsOfWorkflow(t, brokenWorkflow))
-			assert.Equal(t, 2, runsOfWorkflow(t, healthyWorkflow))
+			assert.Equal(t, 1, runsOfPipeline(t, brokenPipeline))
+			assert.Equal(t, 2, runsOfPipeline(t, healthyPipeline))
 		})
 	}
 
 	t.Run("REST-247 a run that has not ended cannot be replayed", func(t *testing.T) {
 		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
-		rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+		rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 			`","name":"running","slug":"running","steps":[`+jobStep(job.ID)+`]}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		rec = api.internal(http.MethodPost, "/v1/workflows/"+jsonField(t, rec.Body.String(), "id")+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
+		rec = api.internal(http.MethodPost, "/v1/pipelines/"+jsonField(t, rec.Body.String(), "id")+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 
-		answer := api.replay(t, "/v1/workflow-runs/bulk-replay", projectID, "workflow_run_ids", jsonField(t, rec.Body.String(), "id"))
+		answer := api.replay(t, "/v1/pipeline-runs/bulk-replay", projectID, "pipeline_run_ids", jsonField(t, rec.Body.String(), "id"))
 
-		assert.Equal(t, "can only retry a workflow run in terminal state", answer.Results[0].Error)
+		assert.Equal(t, "can only retry a pipeline run in terminal state", answer.Results[0].Error)
 	})
 
 	t.Run("REST-248 a malformed or empty id in a list is refused before anything runs", func(t *testing.T) {
 		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
 		run := testutil.MustCreateRun(t, ctx, api.admin, job, &testutil.RunOpts{Status: &failed})
-		workflowID, workflowRun := startAndCancel(t, "replay-malformed", jobStep(job.ID))
+		pipelineID, pipelineRun := startAndCancel(t, "replay-malformed", jobStep(job.ID))
 
 		for _, route := range []struct{ path, field, good string }{
 			{"/v1/runs/bulk-replay", "run_ids", run.ID},
 			{"/v1/runs/bulk-cancel", "run_ids", run.ID},
 			{"/v1/runs/bulk-dlq-replay", "run_ids", run.ID},
-			{"/v1/workflow-runs/bulk-replay", "workflow_run_ids", workflowRun},
-			{"/v1/workflow-runs/bulk-cancel", "workflow_run_ids", workflowRun},
+			{"/v1/pipeline-runs/bulk-replay", "pipeline_run_ids", pipelineRun},
+			{"/v1/pipeline-runs/bulk-cancel", "pipeline_run_ids", pipelineRun},
 			{"/v1/jobs/batch-enable", "ids", job.ID},
 			{"/v1/jobs/batch-disable", "ids", job.ID},
 		} {
@@ -182,7 +182,7 @@ func TestBulkReplayKeepsTheItemsThatReplay(t *testing.T) {
 			}
 		}
 		assert.Zero(t, replaysOf(t, run.ID))
-		assert.Equal(t, 1, runsOfWorkflow(t, workflowID))
+		assert.Equal(t, 1, runsOfPipeline(t, pipelineID))
 		assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM jobs WHERE id = $1 AND enabled`, job.ID))
 	})
 }

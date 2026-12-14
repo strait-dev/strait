@@ -108,7 +108,7 @@ function EventsPage() {
           event.id,
           event.event_key,
           event.job_run_id,
-          event.workflow_run_id,
+          event.pipeline_run_id,
           event.source_type,
           event.status,
           event.trigger_type,

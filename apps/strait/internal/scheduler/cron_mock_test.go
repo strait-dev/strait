@@ -52,7 +52,7 @@ func (m *mockCronStore) takeDue(ctx context.Context, keys []store.ScheduleKey) (
 	if err != nil {
 		return store.DueSchedules{}, err
 	}
-	workflows, err := m.ListCronWorkflows(ctx)
+	pipelines, err := m.ListCronPipelines(ctx)
 	if err != nil {
 		return store.DueSchedules{}, err
 	}
@@ -72,12 +72,12 @@ func (m *mockCronStore) takeDue(ctx context.Context, keys []store.ScheduleKey) (
 			store.ScheduleKey{Kind: store.ScheduleKindJob, TargetID: job.ID}, job.ProjectID,
 			job.Cron+"|"+job.Timezone+"|"+job.UpdatedAt.String(), job.UpdatedAt, now, &job, nil))
 	}
-	for i := range workflows {
-		workflow := workflows[i]
-		workflow.Enabled = true
+	for i := range pipelines {
+		pipeline := pipelines[i]
+		pipeline.Enabled = true
 		listed = append(listed, m.armLocked(
-			store.ScheduleKey{Kind: store.ScheduleKindWorkflow, TargetID: workflow.ID}, workflow.ProjectID,
-			workflow.Cron+"|"+workflow.CronTimezone+"|"+workflow.UpdatedAt.String(), workflow.UpdatedAt, now, nil, &workflow))
+			store.ScheduleKey{Kind: store.ScheduleKindPipeline, TargetID: pipeline.ID}, pipeline.ProjectID,
+			pipeline.Cron+"|"+pipeline.CronTimezone+"|"+pipeline.UpdatedAt.String(), pipeline.UpdatedAt, now, nil, &pipeline))
 	}
 	for key := range m.schedules {
 		if !slices.ContainsFunc(listed, func(s store.Schedule) bool { return s.Key == key }) {
@@ -100,7 +100,7 @@ func (m *mockCronStore) armLocked(
 	projectID, definition string,
 	updatedAt, now time.Time,
 	job *domain.Job,
-	workflow *domain.Workflow,
+	pipeline *domain.Pipeline,
 ) store.Schedule {
 	row, ok := m.schedules[key]
 	switch {
@@ -116,7 +116,7 @@ func (m *mockCronStore) armLocked(
 	}
 	return store.Schedule{
 		Key: key, ProjectID: projectID, NextFireAt: row.next, PendingSince: row.pending,
-		Attempts: row.attempts, Job: job, Workflow: workflow,
+		Attempts: row.attempts, Job: job, Pipeline: pipeline,
 	}
 }
 

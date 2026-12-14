@@ -18,17 +18,17 @@ import (
 )
 
 // oneStepPipeline triggers a pipeline whose one step "work" has a queued job run.
-func (f *reopenFixture) oneStepPipeline(t *testing.T) (pipelineRunID string, work *domain.WorkflowStepRun) {
+func (f *reopenFixture) oneStepPipeline(t *testing.T) (pipelineRunID string, work *domain.PipelineStepRun) {
 	t.Helper()
 	ctx := context.Background()
-	wf := testutil.MustCreateWorkflow(t, ctx, f.q, &testutil.WorkflowOpts{ProjectID: &f.project})
-	require.NoError(t, f.q.CreateWorkflowStep(ctx, &domain.WorkflowStep{
-		WorkflowID: wf.ID, StepRef: "work", StepType: domain.WorkflowStepTypeJob, JobID: f.job.ID,
+	wf := testutil.MustCreatePipeline(t, ctx, f.q, &testutil.PipelineOpts{ProjectID: &f.project})
+	require.NoError(t, f.q.CreatePipelineStep(ctx, &domain.PipelineStep{
+		PipelineID: wf.ID, StepRef: "work", StepType: domain.PipelineStepTypeJob, JobID: f.job.ID,
 	}))
-	require.NoError(t, f.q.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
-	run, err := f.srv.workflowEngine.TriggerWorkflow(ctx, wf.ID, f.project, nil, domain.TriggerManual, nil, nil)
+	require.NoError(t, f.q.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
+	run, err := f.srv.pipelineEngine.TriggerPipeline(ctx, wf.ID, f.project, nil, domain.TriggerManual, nil, nil)
 	require.NoError(t, err)
-	work, err = f.q.GetStepRunByWorkflowRunAndRef(ctx, run.ID, "work")
+	work, err = f.q.GetStepRunByPipelineRunAndRef(ctx, run.ID, "work")
 	require.NoError(t, err)
 	return run.ID, work
 }
@@ -86,7 +86,7 @@ func TestIntegration_BulkCancelOfPipelineJobRuns(t *testing.T) {
 				_, err := f.db.Pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_refuse_step() CASCADE`)
 				assert.NoError(t, err)
 			})
-			_, err = f.db.Pool.Exec(ctx, `CREATE TRIGGER test_refuse_step BEFORE UPDATE ON workflow_step_runs
+			_, err = f.db.Pool.Exec(ctx, `CREATE TRIGGER test_refuse_step BEFORE UPDATE ON pipeline_step_runs
 				FOR EACH ROW EXECUTE FUNCTION test_refuse_step()`)
 			require.NoError(t, err)
 
@@ -108,7 +108,7 @@ func TestIntegration_BulkCancelOfPipelineJobRuns(t *testing.T) {
 			holder, err := f.db.Pool.Begin(ctx)
 			require.NoError(t, err)
 			defer func() { _ = holder.Rollback(ctx) }()
-			_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, pipeline)
+			_, err = holder.Exec(ctx, `SELECT 1 FROM pipeline_runs WHERE id = $1 FOR NO KEY UPDATE`, pipeline)
 			require.NoError(t, err)
 
 			wg := tasks.New(t)

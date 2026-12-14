@@ -10,7 +10,7 @@ started and then waits for something else.
 | Action | Code |
 |---|---|
 | `List` | `store.ListWaitingRunsByJobIDs` |
-| `Queue` | the move in `workflow.StepCallback.tryReleaseDependencyRuns`, fenced by `store.WithRunNeverStarted` |
+| `Queue` | the move in `pipelines.StepCallback.tryReleaseDependencyRuns`, fenced by `store.WithRunNeverStarted` |
 | `Start`, `Wait` | a claim of the run and an event wait opened by the job |
 
 The model extends `RunFSM` (the symlink to `specs/common/RunFSM.tla`) and checks `RunMovesLegal`: the

@@ -14,40 +14,40 @@ import (
 	"strait/internal/domain"
 )
 
-type mockWorkflowLookup struct {
+type mockPipelineLookup struct {
 	mu        sync.Mutex
-	workflows map[string]*domain.Workflow
+	pipelines map[string]*domain.Pipeline
 }
 
-func (m *mockWorkflowLookup) GetWorkflowBySlug(_ context.Context, projectID, slug string) (*domain.Workflow, error) {
+func (m *mockPipelineLookup) GetPipelineBySlug(_ context.Context, projectID, slug string) (*domain.Pipeline, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := projectID + "/" + slug
-	if wf, ok := m.workflows[key]; ok {
+	if wf, ok := m.pipelines[key]; ok {
 		return wf, nil
 	}
-	return nil, fmt.Errorf("workflow %q not found in project %q", slug, projectID)
+	return nil, fmt.Errorf("pipeline %q not found in project %q", slug, projectID)
 }
 
 type triggerCall struct {
-	workflowID  string
+	pipelineID  string
 	projectID   string
 	payload     json.RawMessage
 	triggeredBy string
 	extraTags   map[string]string
 }
 
-type mockWorkflowTriggerer struct {
+type mockPipelineTriggerer struct {
 	mu    sync.Mutex
 	calls []triggerCall
 	err   error
 }
 
-func (m *mockWorkflowTriggerer) TriggerWorkflow(_ context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, _ []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error) {
+func (m *mockPipelineTriggerer) TriggerPipeline(_ context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, _ []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, triggerCall{
-		workflowID:  workflowID,
+		pipelineID:  pipelineID,
 		projectID:   projectID,
 		payload:     payload,
 		triggeredBy: triggeredBy,
@@ -56,24 +56,24 @@ func (m *mockWorkflowTriggerer) TriggerWorkflow(_ context.Context, workflowID, p
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &domain.WorkflowRun{ID: "wfr-test-1"}, nil
+	return &domain.PipelineRun{ID: "wfr-test-1"}, nil
 }
 
 func TestOnCompleteTrigger_HappyPath(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-deploy-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 	}
 	result := json.RawMessage(`{"output":"done"}`)
 
@@ -87,7 +87,7 @@ func TestOnCompleteTrigger_HappyPath(t *testing.T) {
 	call := trigger.calls[0]
 	assert.Equal(t,
 		"wf-deploy-1", call.
-			workflowID,
+			pipelineID,
 	)
 	assert.Equal(t,
 		domain.TriggerJobCompletion,
@@ -101,9 +101,9 @@ func TestOnCompleteTrigger_HappyPath(t *testing.T) {
 		"run-1", call.extraTags["source_run_id"])
 }
 
-func TestOnCompleteTrigger_NoWorkflowConfigured(t *testing.T) {
+func TestOnCompleteTrigger_NoPipelineConfigured(t *testing.T) {
 	t.Parallel()
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(nil, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
@@ -120,9 +120,9 @@ func TestOnCompleteTrigger_NoWorkflowConfigured(t *testing.T) {
 //nolint:paralleltest,tparallel // the parent asserts after the subtests, so each must have finished
 func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 	t.Parallel()
-	trigger := &mockWorkflowTriggerer{}
-	oct := NewOnCompleteTrigger(&mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	trigger := &mockPipelineTriggerer{}
+	oct := NewOnCompleteTrigger(&mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}, trigger, nil, nil, nil)
@@ -139,7 +139,7 @@ func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 			job := &domain.Job{
 				ID:                        "job-1",
 				ProjectID:                 "proj-1",
-				OnCompleteTriggerWorkflow: "deploy",
+				OnCompleteTriggerPipeline: "deploy",
 			}
 
 			oct.MaybeTrigger(context.Background(), run, job, nil)
@@ -152,17 +152,17 @@ func TestOnCompleteTrigger_NonCompletedStatus(t *testing.T) {
 		calls)
 }
 
-func TestOnCompleteTrigger_WorkflowNotFound(t *testing.T) {
+func TestOnCompleteTrigger_PipelineNotFound(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{workflows: map[string]*domain.Workflow{}}
-	trigger := &mockWorkflowTriggerer{}
+	lookup := &mockPipelineLookup{pipelines: map[string]*domain.Pipeline{}}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "nonexistent",
+		OnCompleteTriggerPipeline: "nonexistent",
 	}
 
 	// Should not panic, should not trigger.
@@ -176,19 +176,19 @@ func TestOnCompleteTrigger_WorkflowNotFound(t *testing.T) {
 
 func TestOnCompleteTrigger_TriggerError(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{err: errors.New("trigger failed")}
+	trigger := &mockPipelineTriggerer{err: errors.New("trigger failed")}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 	}
 
 	// Should not panic even if trigger fails.
@@ -202,19 +202,19 @@ func TestOnCompleteTrigger_TriggerError(t *testing.T) {
 
 func TestOnCompleteTrigger_PayloadMapping(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 		OnCompletePayloadMapping:  json.RawMessage(`{"user_id":"user.id","name":"user.name"}`),
 	}
 	result := json.RawMessage(`{"user":{"id":"u-123","name":"Alice"},"extra":"ignored"}`)
@@ -317,7 +317,7 @@ func TestOnCompleteTrigger_NilLookupAndTriggerer(t *testing.T) {
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 	}
 
 	// Should not panic.

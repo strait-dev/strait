@@ -31,16 +31,16 @@ func (m *mockExecutorStore) GetJobAtVersionScoped(ctx context.Context, _ orcstor
 	return m.GetJobAtVersion(ctx, jobID, version)
 }
 
-func (m *mockExecutorStore) GetWorkflowStepRunScoped(ctx context.Context, _ orcstore.ProjectScope, id string) (*domain.WorkflowStepRun, error) {
-	return m.GetWorkflowStepRun(ctx, id)
+func (m *mockExecutorStore) GetPipelineStepRunScoped(ctx context.Context, _ orcstore.ProjectScope, id string) (*domain.PipelineStepRun, error) {
+	return m.GetPipelineStepRun(ctx, id)
 }
 
-func (m *mockExecutorStore) GetWorkflowRunScoped(ctx context.Context, _ orcstore.ProjectScope, id string) (*domain.WorkflowRun, error) {
-	return m.GetWorkflowRun(ctx, id)
+func (m *mockExecutorStore) GetPipelineRunScoped(ctx context.Context, _ orcstore.ProjectScope, id string) (*domain.PipelineRun, error) {
+	return m.GetPipelineRun(ctx, id)
 }
 
-func (m *mockExecutorStore) ListStepsByWorkflowVersionScoped(ctx context.Context, _ orcstore.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error) {
-	return m.ListStepsByWorkflowVersion(ctx, workflowID, version)
+func (m *mockExecutorStore) ListStepsByPipelineVersionScoped(ctx context.Context, _ orcstore.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error) {
+	return m.ListStepsByPipelineVersion(ctx, pipelineID, version)
 }
 
 func (m *mockExecutorStore) GetJobHealthStatsScoped(ctx context.Context, _ orcstore.ProjectScope, jobID string, since time.Time) (*orcstore.JobHealthStats, error) {

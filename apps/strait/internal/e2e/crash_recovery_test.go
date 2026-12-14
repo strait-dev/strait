@@ -213,9 +213,9 @@ func TestCrashRecovery_JobDependencyRace(t *testing.T) {
 	)
 }
 
-// TestCrashRecovery_WorkflowRunVersionUpdate creates a workflow run while a
-// concurrent version update happens on the workflow.
-func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
+// TestCrashRecovery_PipelineRunVersionUpdate creates a pipeline run while a
+// concurrent version update happens on the pipeline.
+func TestCrashRecovery_PipelineRunVersionUpdate(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
@@ -224,41 +224,41 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 	// Create project.
 	insertE2EProject(t, projectID, "org-"+newID(), "WF Version")
 
-	wf := &domain.Workflow{
+	wf := &domain.Pipeline{
 		ProjectID: projectID,
 		Name:      "Version Race",
 		Slug:      "version-race-" + newID(),
 		Enabled:   true,
 	}
 	require.NoError(t, testStore.
-		CreateWorkflow(ctx, wf),
+		CreatePipeline(ctx, wf),
 	)
 
 	wg := tasks.New(t)
 	var runCreated atomic.Bool
 	var versionUpdated atomic.Bool
 
-	// Goroutine 1: create a workflow run.
+	// Goroutine 1: create a pipeline run.
 	wg.Go(func() {
-		wr := &domain.WorkflowRun{
-			WorkflowID:      wf.ID,
+		wr := &domain.PipelineRun{
+			PipelineID:      wf.ID,
 			ProjectID:       projectID,
 			Status:          domain.WfStatusPending,
 			TriggeredBy:     "api",
-			WorkflowVersion: wf.Version,
+			PipelineVersion: wf.Version,
 		}
-		if createErr := testStore.CreateWorkflowRun(ctx, wr); createErr != nil {
-			t.Logf("create workflow run: %v", createErr)
+		if createErr := testStore.CreatePipelineRun(ctx, wr); createErr != nil {
+			t.Logf("create pipeline run: %v", createErr)
 			return
 		}
 		runCreated.Store(true)
 	})
 
-	// Goroutine 2: update the workflow (bumps version).
+	// Goroutine 2: update the pipeline (bumps version).
 	wg.Go(func() {
 		wf.Name = "Version Race Updated"
-		if updateErr := testStore.UpdateWorkflow(ctx, wf); updateErr != nil {
-			t.Logf("update workflow: %v", updateErr)
+		if updateErr := testStore.UpdatePipeline(ctx, wf); updateErr != nil {
+			t.Logf("update pipeline: %v", updateErr)
 			return
 		}
 		versionUpdated.Store(true)
@@ -271,10 +271,10 @@ func TestCrashRecovery_WorkflowRunVersionUpdate(t *testing.T) {
 
 	// At least one of the operations should have succeeded.
 
-	// Verify the workflow is in a consistent state.
+	// Verify the pipeline is in a consistent state.
 	var version int
 	err := testEnv.DB.Pool.QueryRow(ctx,
-		`SELECT version FROM workflows WHERE id = $1`, wf.ID).Scan(&version)
+		`SELECT version FROM pipelines WHERE id = $1`, wf.ID).Scan(&version)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, version,
 		1)

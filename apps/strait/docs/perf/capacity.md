@@ -21,10 +21,10 @@ Postgres counted with pg_stat_statements.track=top, so statements are counted pe
 | HTTP job runs, trigger to start to complete | triggers/s | 500 (150 to 500) noisy | 400 (50 to 400) noisy | 150 (100 to 200) | 500 (200 to 500) noisy | better (same maximum load, start p99 40 ms against 55 ms) noisy | better (holds 1.2x the load) noisy | better (holds 3.3x the load) noisy |
 | Worker-mode runs over 100 gRPC streams | triggers/s | 100 (100 to 150) | 100 (100 to 150) noisy | 150 (100 to 150) | 200 (200 to 400) | better (holds 2x the load) | better (holds 2x the load) noisy | better (holds 1.3x the load) |
 | Worker-mode runs over 1,000 gRPC streams | triggers/s | 150 (100 to 200) | 100 (100 to 150) | 150 (100 to 150) | 200 (150 to 400) noisy | better (holds 1.3x the load) noisy | better (holds 2x the load) noisy | better (holds 1.3x the load) noisy |
-| Workflow chain of 50 steps | chains/s | 4 (0 to 4) noisy | 0 (0 to 4) noisy | 0 (0 to 2) noisy | 8 noisy | better (holds 2x the load) noisy | better (holds 8 where the other column held no step) noisy | better (holds 8 where the other column held no step) noisy |
-| Workflow fan-out 1,000 wide | fan-outs started together | 2 (2 to 4) | 2 (1 to 3) noisy | 2 | 4 | better (holds 2x the load) | better (holds 2x the load) noisy | better (holds 2x the load) |
-| Workflow DAG: 5 levels with fan-in | runs/s | 0 | 0 | 10 | 40 | better (holds 40 where the other column held no step) | better (holds 40 where the other column held no step) | better (holds 4x the load) |
-| Workflow DAG: a diamond | runs/s | 25 (25 to 75) noisy | 25 noisy | 25 noisy | 75 (50 to 100) noisy | better (holds 3x the load) noisy | better (holds 3x the load) noisy | better (holds 3x the load) noisy |
+| Pipeline chain of 50 steps | chains/s | 4 (0 to 4) noisy | 0 (0 to 4) noisy | 0 (0 to 2) noisy | 8 noisy | better (holds 2x the load) noisy | better (holds 8 where the other column held no step) noisy | better (holds 8 where the other column held no step) noisy |
+| Pipeline fan-out 1,000 wide | fan-outs started together | 2 (2 to 4) | 2 (1 to 3) noisy | 2 | 4 | better (holds 2x the load) | better (holds 2x the load) noisy | better (holds 2x the load) |
+| Pipeline DAG: 5 levels with fan-in | runs/s | 0 | 0 | 10 | 40 | better (holds 40 where the other column held no step) | better (holds 40 where the other column held no step) | better (holds 4x the load) |
+| Pipeline DAG: a diamond | runs/s | 25 (25 to 75) noisy | 25 noisy | 25 noisy | 75 (50 to 100) noisy | better (holds 3x the load) noisy | better (holds 3x the load) noisy | better (holds 3x the load) noisy |
 | Schedules: 10,000 due at once and steady cron | schedules due at once | 0 | 4000 | 4000 | 10000 | better (holds 10000 where the other column held no step) | better (holds 2.5x the load) | better (holds 2.5x the load) |
 | Event send that resumes N waiting runs | waiting runs resumed by one event | 1000 | 1000 | 0 | 1000 | better (same maximum load, resume p99 609 ms against 1206 ms) | better (same maximum load, resume p99 609 ms against 1180 ms) | better (holds 1000 where the other column held no step) |
 | Job chaining: a completed job triggers the next | chains/s | 0 | 75 | 75 | 100 | better (holds 100 where the other column held no step) | better (holds 1.3x the load) | better (holds 1.3x the load) |
@@ -44,10 +44,10 @@ The first step of every ladder is the load all columns share. Statements are per
 | HTTP job runs, trigger to start to complete | 30.9 | 87.6 | 61.7 | 31.2 | 6.73 | 13.0 | 14.7 | 15.4 |
 | Worker-mode runs over 100 gRPC streams | 47.8 | 101 | 69.6 | 36.5 | 12.2 | 19.9 | 14.1 | 10.8 |
 | Worker-mode runs over 1,000 gRPC streams | 57.7 | 116 | 75.2 | 39.7 | 18.5 | 25.2 | 19.8 | 15.5 |
-| Workflow chain of 50 steps | 43.4 | 96.2 | 84.9 | 40.4 | 14.9 | 28.6 | 16.5 | 26.3 |
-| Workflow fan-out 1,000 wide | 34.9 | 60.4 | 63.9 | 7.32 | 9.71 | 14.3 | 14.3 | 5.50 |
-| Workflow DAG: 5 levels with fan-in | 39.2 | 77.2 | 80.2 | 32.3 | 10.3 | 16.8 | 16.2 | 12.7 |
-| Workflow DAG: a diamond | 47.3 | 101 | 91.6 | 51.5 | 13.3 | 20.8 | 23.5 | 25.9 |
+| Pipeline chain of 50 steps | 43.4 | 96.2 | 84.9 | 40.4 | 14.9 | 28.6 | 16.5 | 26.3 |
+| Pipeline fan-out 1,000 wide | 34.9 | 60.4 | 63.9 | 7.32 | 9.71 | 14.3 | 14.3 | 5.50 |
+| Pipeline DAG: 5 levels with fan-in | 39.2 | 77.2 | 80.2 | 32.3 | 10.3 | 16.8 | 16.2 | 12.7 |
+| Pipeline DAG: a diamond | 47.3 | 101 | 91.6 | 51.5 | 13.3 | 20.8 | 23.5 | 25.9 |
 | Schedules: 10,000 due at once and steady cron | 0.01 | 26.8 | 38.2 | 9.67 | 0.19 | 6.26 | 14.9 | 4.92 |
 | Event send that resumes N waiting runs | 36.6 | 75.0 | 59.9 | 10.2 | 10.5 | 26.9 | 45.8 | 12.6 |
 | Job chaining: a completed job triggers the next | 19.2 | 68.2 | 60.9 | 31.2 | 12.3 | 18.6 | 16.6 | 24.5 |
@@ -198,7 +198,7 @@ Load unit: triggers/s. Kind: rate.
 | Verdict | | | | | better (holds 1.3x the load) | better (holds 1.3x the load) | better (holds 1.3x the load) |
 | First step that broke (load: reason) | 200: start p99 1535 ms | 200: start p99 2142 ms | 200: shed 1.5%; start p99 2049 ms | 300: shed 1.6% | | | |
 
-## Workflow chain of 50 steps
+## Pipeline chain of 50 steps
 
 Load unit: chains/s. Kind: rate.
 
@@ -248,7 +248,7 @@ Load unit: chains/s. Kind: rate.
 | Verdict | | | | | better (holds 8 where the other column held no step) noisy | better (holds 8 where the other column held no step) noisy | better (holds 8 where the other column held no step) noisy |
 | First step that broke (load: reason) | 0.5: handoff p99 1096 ms | 0.5: 2 of 500 units unfinished; handoff p99 1017 ms | 0.5: handoff p99 1084 ms | held every step | | | |
 
-## Workflow fan-out 1,000 wide
+## Pipeline fan-out 1,000 wide
 
 Load unit: fan-outs started together. Kind: burst.
 
@@ -275,7 +275,7 @@ Load unit: fan-outs started together. Kind: burst.
 | Verdict | | | | | better (holds 2x the load) | better (holds 2x the load) noisy | better (holds 2x the load) |
 | First step that broke (load: reason) | 3: 168 of 3000 units unfinished; took 31 s of a 30 s budget | 3: 120 of 3000 units unfinished; took 32 s of a 30 s budget | 3: 160 of 3000 units unfinished; took 32 s of a 30 s budget | held every step | | | |
 
-## Workflow DAG: 5 levels with fan-in
+## Pipeline DAG: 5 levels with fan-in
 
 Load unit: runs/s. Kind: rate.
 
@@ -302,7 +302,7 @@ Load unit: runs/s. Kind: rate.
 | Verdict | | | | | better (holds 40 where the other column held no step) | better (holds 40 where the other column held no step) | better (holds 4x the load) |
 | First step that broke (load: reason) | 2: handoff p99 1092 ms | 2: handoff p99 1099 ms | 20: handoff p99 1164 ms | 80: errors 2.50%; start p99 2258 ms; handoff p99 7679 ms | | | |
 
-## Workflow DAG: a diamond
+## Pipeline DAG: a diamond
 
 Load unit: runs/s. Kind: rate.
 
@@ -720,14 +720,14 @@ the part to trust.
 - Worker mode over gRPC: 200 runs a second over 100 connected workers (range 200 to 400) and 200
   over 1,000 (range 150 to 400), twice what B held and 1.3 times C. With the pool at 200 it is
   the same, 200 over 1,000 workers.
-- Workflow chain of 50 steps: 8 chains a second held in every round, which finished about 360
+- Pipeline chain of 50 steps: 8 chains a second held in every round, which finished about 360
   step runs a second, with a handoff between steps at a p99 of 65 ms. The ladder ends at 8, so this is a
   floor. Master holds 4.
 - Fan-out 1,000 wide: 4 fan-outs started together, 4,000 step runs, finish inside the 30 second
   budget in every round at 484 runs a second. This is a floor too.
-- Workflow DAG with 5 levels and fan-in: 40 workflow runs a second, one round, which is 435 step
+- Pipeline DAG with 5 levels and fan-in: 40 pipeline runs a second, one round, which is 435 step
   runs a second. At 80 it errors (2.5%).
-- Workflow diamond: 75 workflow runs a second (range 50 to 100), which is 296 step runs a second,
+- Pipeline diamond: 75 pipeline runs a second (range 50 to 100), which is 296 step runs a second,
   with a handoff p99 of 61 ms at the common load and 210 ms at 75 a second. At 100 it sheds 2.6%.
 - 10,000 schedules due at once: all 10,000 start within the budget at 439 runs a second, one
   round. This is a floor.
@@ -783,7 +783,7 @@ the box; the figures that matter are quoted here.
    `runs`, 26 and 14 behind other sessions. The statement costs 2.28 ms per run at 0.27 calls per
    run, the largest in that area. The diamond breaks at 100 runs a second with 2.6% shed and a
    handoff p99 of 805 ms. Master has the same row: its HTTP runs show 31 readings on it. Perf 3
-   added rate-limit leases and the row is still one per project, so a workflow that creates a
+   added rate-limit leases and the row is still one per project, so a pipeline that creates a
    step run per node still updates it per node.
 4. The wait for a claim. At saturation the start latency is the queue wait: at 800 HTTP runs a
    second the p99 start is 231 ms and 227 of it is queued to claimed (trigger to queued 7 ms,

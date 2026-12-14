@@ -26,7 +26,7 @@ For smaller deployments, the default reporting path is usually enough. Turn on C
 
 ## How It Works
 
-When enabled, Strait sends run and workflow events to ClickHouse for reporting. Job execution does not depend on ClickHouse being available.
+When enabled, Strait sends run and pipeline events to ClickHouse for reporting. Job execution does not depend on ClickHouse being available.
 
 Finished job runs are copied by the event relay, which runs in `engine` and `all` mode processes: one row per run with its queue wait, duration and costs, followed by the run's event timeline. Timeline messages are reduced to labels before they are stored, and event data is not copied. While ClickHouse is down the runs wait in PostgreSQL and are sent when it returns. A row can be sent more than once after a failure.
 
@@ -36,7 +36,7 @@ ClickHouse reporting includes:
 
 - run counts by status, job, project, and time window
 - duration percentiles and queue wait time
-- workflow run and step timing
+- pipeline run and step timing
 - webhook delivery history
 - usage and cost trends
 - approval and event-trigger timing

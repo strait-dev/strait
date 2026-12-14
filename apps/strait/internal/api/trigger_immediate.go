@@ -195,7 +195,7 @@ func (s *Server) holdWhileUnmet(ctx context.Context, run *domain.JobRun) (bool, 
 	}
 	run.Status = domain.RunStateWaiting
 	if s.metrics != nil {
-		s.metrics.WorkflowDependencyWaits.Add(ctx, 1)
+		s.metrics.PipelineDependencyWaits.Add(ctx, 1)
 	}
 	return true, nil
 }

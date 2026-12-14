@@ -57,11 +57,11 @@ const (
 )
 
 func eventTriggerMutationScope(trigger *domain.EventTrigger, mutation eventTriggerMutation) string {
-	if trigger.SourceType == domain.EventSourceWorkflowStep {
+	if trigger.SourceType == domain.EventSourcePipelineStep {
 		if mutation == eventTriggerMutationCancel {
-			return domain.ScopeWorkflowsWrite
+			return domain.ScopePipelinesWrite
 		}
-		return domain.ScopeWorkflowsTrigger
+		return domain.ScopePipelinesTrigger
 	}
 	if mutation == eventTriggerMutationCancel {
 		return domain.ScopeJobsWrite
@@ -145,11 +145,11 @@ func (s *Server) deliverEventToWait(ctx context.Context, trigger *domain.EventTr
 	}
 	if err := s.resumeEventSource(ctx, trigger); err != nil {
 		// A run that is not in the queue is lost to the sender, so it hears of it.
-		// A workflow that did not move is picked up from its completed step.
+		// A pipeline that did not move is picked up from its completed step.
 		if trigger.SourceType == domain.EventSourceJobRun {
 			return receiveEventAPIError(err, "failed to enqueue resumed run")
 		}
-		slog.Error("event received but failed to resume workflow", fieldEventKey, eventKey, "trigger_id", trigger.ID, fieldError, err)
+		slog.Error("event received but failed to resume pipeline", fieldEventKey, eventKey, "trigger_id", trigger.ID, fieldError, err)
 	}
 
 	sentBy := senderIdentity(ctx)
@@ -173,7 +173,7 @@ func (s *Server) deliverEventToWait(ctx context.Context, trigger *domain.EventTr
 
 // receiveEventTrigger takes payload for one wait and marks it received, in the
 // transaction that moves what the wait holds: a job run back to the queue, or a
-// workflow step to completed. Every send receives here, but for the waits it
+// pipeline step to completed. Every send receives here, but for the waits it
 // receives in a batch.
 func (s *Server) receiveEventTrigger(
 	ctx context.Context,
@@ -186,8 +186,8 @@ func (s *Server) receiveEventTrigger(
 	switch {
 	case waitsForJobRun(trigger):
 		err = s.eventTriggerStore().ReceiveEventAndRequeueRun(ctx, scope, trigger.ID, payload, now, trigger.JobRunID)
-	case waitsForWorkflowStep(trigger):
-		err = s.eventTriggerStore().ReceiveEventAndCompleteStep(ctx, scope, trigger.ID, payload, now, trigger.WorkflowStepRunID)
+	case waitsForPipelineStep(trigger):
+		err = s.eventTriggerStore().ReceiveEventAndCompleteStep(ctx, scope, trigger.ID, payload, now, trigger.PipelineStepRunID)
 	default:
 		err = s.eventTriggerStore().UpdateEventTriggerStatusFromScoped(ctx, scope, trigger.ID,
 			domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &now, "")
@@ -203,8 +203,8 @@ func waitsForJobRun(trigger *domain.EventTrigger) bool {
 	return trigger.SourceType == domain.EventSourceJobRun && trigger.JobRunID != ""
 }
 
-func waitsForWorkflowStep(trigger *domain.EventTrigger) bool {
-	return trigger.SourceType == domain.EventSourceWorkflowStep && trigger.WorkflowStepRunID != ""
+func waitsForPipelineStep(trigger *domain.EventTrigger) bool {
+	return trigger.SourceType == domain.EventSourcePipelineStep && trigger.PipelineStepRunID != ""
 }
 
 type existingRunEnqueuer interface {
@@ -271,14 +271,14 @@ func eventNoLongerExpected(err error) bool {
 }
 
 // resumeEventSource goes on with what a received wait held: a job run, queued by
-// the receive, is handed to the queue, and a workflow hears that its step has its
+// the receive, is handed to the queue, and a pipeline hears that its step has its
 // event.
 func (s *Server) resumeEventSource(ctx context.Context, trigger *domain.EventTrigger) error {
 	switch {
 	case waitsForJobRun(trigger):
 		return s.enqueueExistingReadyRun(ctx, trigger.JobRunID)
-	case waitsForWorkflowStep(trigger) && s.workflowCallback != nil:
-		return s.workflowCallback.OnEventReceived(ctx, trigger)
+	case waitsForPipelineStep(trigger) && s.pipelineCallback != nil:
+		return s.pipelineCallback.OnEventReceived(ctx, trigger)
 	}
 	return nil
 }
@@ -342,12 +342,12 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	trigger.Error = "canceled by user"
 	s.publishTriggerStatusChange(ctx, trigger)
 	switch trigger.SourceType {
-	case domain.EventSourceWorkflowStep:
-		if trigger.WorkflowStepRunID != "" {
-			if stepErr := s.workflowRunStore().UpdateStepRunStatusScoped(ctx, projectScope, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{fieldFinishedAt: now, fieldError: "event trigger canceled by user"}); stepErr != nil {
-				slog.Error("failed to fail step after trigger cancel", "step_run_id", trigger.WorkflowStepRunID, fieldError, stepErr)
-			} else if trigger.WorkflowRunID != "" && s.workflowCallback != nil {
-				s.workflowCallback.OnStepFailed(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
+	case domain.EventSourcePipelineStep:
+		if trigger.PipelineStepRunID != "" {
+			if stepErr := s.pipelineRunStore().UpdateStepRunStatusScoped(ctx, projectScope, trigger.PipelineStepRunID, domain.StepFailed, map[string]any{fieldFinishedAt: now, fieldError: "event trigger canceled by user"}); stepErr != nil {
+				slog.Error("failed to fail step after trigger cancel", "step_run_id", trigger.PipelineStepRunID, fieldError, stepErr)
+			} else if trigger.PipelineRunID != "" && s.pipelineCallback != nil {
+				s.pipelineCallback.OnStepFailed(ctx, trigger.PipelineRunID, trigger.PipelineStepRunID)
 			}
 		}
 	case domain.EventSourceJobRun:
@@ -374,7 +374,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 
 type ListEventTriggersInput struct {
 	Status        string `query:"status"`
-	WorkflowRunID string `query:"workflow_run_id"`
+	PipelineRunID string `query:"pipeline_run_id"`
 	SourceType    string `query:"source_type"`
 	Limit         string `query:"limit"`
 	Cursor        string `query:"cursor"`
@@ -396,7 +396,7 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 	if err != nil {
 		return nil, err
 	}
-	triggers, err := s.eventTriggerStore().ListEventTriggersByProjectScoped(ctx, scope, input.Status, input.WorkflowRunID, input.SourceType, limit+1, cursor)
+	triggers, err := s.eventTriggerStore().ListEventTriggersByProjectScoped(ctx, scope, input.Status, input.PipelineRunID, input.SourceType, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list event triggers", err)
 	}
@@ -637,7 +637,7 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	return &SendEventByPrefixOutput{Body: map[string]any{"resolved": len(resolved), "triggers": resolved}}, nil
 }
 
-// eventBatchReceiver is a workflow callback that resumes many event waits of workflow steps in a
+// eventBatchReceiver is a pipeline callback that resumes many event waits of pipeline steps in a
 // number of statements that does not grow with them.
 type eventBatchReceiver interface {
 	ReceiveEvents(
@@ -651,10 +651,10 @@ type eventBatchReceiver interface {
 }
 
 // receiveEventTriggers delivers payload to each wait and returns those it received, in order. The
-// wait of a workflow step is received together with the others of its kind, and its workflow moves
-// on in the same transactions, so a wait whose workflow cannot move keeps waiting. The wait of a job
+// wait of a pipeline step is received together with the others of its kind, and its pipeline moves
+// on in the same transactions, so a wait whose pipeline cannot move keeps waiting. The wait of a job
 // run is received in the transaction that moves its run, as a single send does. Waits that hold
-// nothing are marked together. The error is why workflow waits were left waiting, and is already
+// nothing are marked together. The error is why pipeline waits were left waiting, and is already
 // logged.
 //
 //nolint:gocognit,gocyclo,maintidx,cyclop // The durable receive and resume of waiting steps stays whole.
@@ -670,11 +670,11 @@ func (s *Server) receiveEventTriggers(
 	batched := make(map[string]bool)
 	var stepWaits []store.EventStepWait
 	var batchErr error
-	if batcher, ok := s.workflowCallback.(eventBatchReceiver); ok {
+	if batcher, ok := s.pipelineCallback.(eventBatchReceiver); ok {
 		for i := range triggers {
 			trigger := &triggers[i]
-			if trigger.SourceType == domain.EventSourceWorkflowStep && trigger.WorkflowStepRunID != "" && trigger.WorkflowRunID != "" {
-				stepWaits = append(stepWaits, store.EventStepWait{TriggerID: trigger.ID, StepRunID: trigger.WorkflowStepRunID})
+			if trigger.SourceType == domain.EventSourcePipelineStep && trigger.PipelineStepRunID != "" && trigger.PipelineRunID != "" {
+				stepWaits = append(stepWaits, store.EventStepWait{TriggerID: trigger.ID, StepRunID: trigger.PipelineStepRunID})
 			}
 		}
 		var done []store.EventStepWait
@@ -698,7 +698,7 @@ func (s *Server) receiveEventTriggers(
 		if batched[trigger.ID] {
 			continue
 		}
-		if !waitsForJobRun(trigger) && !waitsForWorkflowStep(trigger) {
+		if !waitsForJobRun(trigger) && !waitsForPipelineStep(trigger) {
 			others = append(others, trigger.ID)
 			continue
 		}
@@ -742,7 +742,7 @@ func (s *Server) receiveEventTriggers(
 	return resolved, batchErr
 }
 
-// logBatchReceiveFailure says why a send resumed fewer workflow waits than it matched. The waits it
+// logBatchReceiveFailure says why a send resumed fewer pipeline waits than it matched. The waits it
 // did not resume are still waiting, so the sender can send again. A project over its enqueue rate
 // is not an error of the server.
 func logBatchReceiveFailure(ctx context.Context, err error, unresumed int) {

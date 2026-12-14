@@ -427,8 +427,8 @@ func FuzzDomainIsValid_StatusAndModes_NoPanic(f *testing.F) {
 		srs := domain.StepRunStatus(s)
 		_ = srs.IsTerminal()
 
-		// WorkflowRunStatus.
-		wrs := domain.WorkflowRunStatus(s)
+		// PipelineRunStatus.
+		wrs := domain.PipelineRunStatus(s)
 		_ = wrs.IsValid()
 
 		// ExecutionMode.

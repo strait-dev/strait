@@ -25,9 +25,9 @@ const (
 	TimerApprovalTimeout TimerKind = "approval_timeout"
 	// TimerRunDeadline ends a run whose run timeout passed. The subject is the run.
 	TimerRunDeadline TimerKind = "run_deadline"
-	// TimerWorkflowTimeout ends a pipeline run whose timeout passed. The subject
+	// TimerPipelineTimeout ends a pipeline run whose timeout passed. The subject
 	// is the pipeline run.
-	TimerWorkflowTimeout TimerKind = "workflow_timeout"
+	TimerPipelineTimeout TimerKind = "pipeline_timeout"
 	// TimerStepAdvance runs a step's transition again after it failed or was
 	// lost. The subject is the step run.
 	TimerStepAdvance TimerKind = "step_advance"

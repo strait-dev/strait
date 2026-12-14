@@ -23,15 +23,15 @@ func TestIntegration_CompensationRunsTrackTerminalJobResult(t *testing.T) {
 	require.NoError(t, q.SetProjectContext(ctx,
 		projectID))
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepCompleted)
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepCompleted)
 	compensationJob := mustCreateJob(t, ctx, q, projectID)
 	jobRun := &domain.JobRun{
 		ID:          newID(),
 		JobID:       compensationJob.ID,
 		ProjectID:   compensationJob.ProjectID,
-		TriggeredBy: domain.TriggerWorkflow,
+		TriggeredBy: domain.TriggerPipeline,
 		Metadata: map[string]string{
-			domain.RunMetadataCompensationWorkflowRunID: wfRun.ID,
+			domain.RunMetadataCompensationPipelineRunID: wfRun.ID,
 			domain.RunMetadataCompensationStepRef:       stepRun.StepRef,
 		},
 	}
@@ -40,7 +40,7 @@ func TestIntegration_CompensationRunsTrackTerminalJobResult(t *testing.T) {
 
 	compRun := &domain.CompensationRun{
 		ID:                newID(),
-		WorkflowRunID:     wfRun.ID,
+		PipelineRunID:     wfRun.ID,
 		StepRunID:         stepRun.ID,
 		StepRef:           stepRun.StepRef,
 		CompensationJobID: compensationJob.ID,
@@ -62,7 +62,7 @@ func TestIntegration_CompensationRunsTrackTerminalJobResult(t *testing.T) {
 	require.False(t, got.Status !=
 		domain.
 			CompensationCompleted ||
-		got.WorkflowRunID !=
+		got.PipelineRunID !=
 			wfRun.ID || got.JobRunID !=
 		jobRun.ID)
 

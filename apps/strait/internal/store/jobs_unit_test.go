@@ -63,10 +63,10 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	batchMaxSize := 25
 	executionMode := string(domain.ExecutionModeWorker)
 	queueName := "critical"
-	onCompleteWorkflow := "workflow-next"
+	onCompletePipeline := "pipeline-next"
 	onCompleteJob := "job-next"
 	onFailureJob := "job-failed"
-	onFailureWorkflow := "workflow-failed"
+	onFailurePipeline := "pipeline-failed"
 	pausedAt := now.Add(2 * time.Second)
 	pauseReason := "maintenance"
 
@@ -108,11 +108,11 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	*mustBe[**string](dest[45]) = &executionMode
 	*mustBe[*[]string](dest[46]) = []string{"iad", "sfo"}
 	*mustBe[**string](dest[47]) = &queueName
-	*mustBe[**string](dest[48]) = &onCompleteWorkflow
+	*mustBe[**string](dest[48]) = &onCompletePipeline
 	*mustBe[**string](dest[49]) = &onCompleteJob
 	*mustBe[*[]byte](dest[50]) = []byte(`{"complete":true}`)
 	*mustBe[**string](dest[51]) = &onFailureJob
-	*mustBe[**string](dest[52]) = &onFailureWorkflow
+	*mustBe[**string](dest[52]) = &onFailurePipeline
 	*mustBe[*[]byte](dest[53]) = []byte(`{"failure":true}`)
 	*mustBe[*bool](dest[54]) = true
 	*mustBe[**time.Time](dest[55]) = &pausedAt

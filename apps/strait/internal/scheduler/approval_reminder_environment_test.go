@@ -19,11 +19,11 @@ func TestApprovalReminderStaysInItsEnvironment(t *testing.T) {
 		expires := time.Now().Add(time.Hour)
 		var reminded []string
 		ms := &mockNotifierReaperStore{
-			listApprovalsPastReminderPointFn: func(context.Context) ([]domain.WorkflowStepApproval, error) {
-				return []domain.WorkflowStepApproval{{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", ExpiresAt: &expires}}, nil
+			listApprovalsPastReminderPointFn: func(context.Context) ([]domain.PipelineStepApproval, error) {
+				return []domain.PipelineStepApproval{{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", ExpiresAt: &expires}}, nil
 			},
-			getWorkflowRunFn: func(context.Context, string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1", EnvironmentID: "env-staging"}, nil
+			getPipelineRunFn: func(context.Context, string) (*domain.PipelineRun, error) {
+				return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1", EnvironmentID: "env-staging"}, nil
 			},
 			listEnabledNotificationChannelsFn: func(context.Context, string) ([]domain.NotificationChannel, error) {
 				return []domain.NotificationChannel{

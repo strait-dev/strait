@@ -90,7 +90,7 @@ bun run e2e -- tests/core-dashboard/webhook-deliveries.spec.ts
 The focused suites split coverage by stability and blast radius:
 
 - `e2e:smoke`: harness, dashboard smoke, and navigation checks.
-- `e2e:regression`: real-backend jobs, runs, workflows, webhooks, DLQ, schedules, events, and logs.
+- `e2e:regression`: real-backend jobs, runs, pipelines, webhooks, DLQ, schedules, events, and logs.
 - `e2e:settings`: destructive or settings-heavy account, org, project, and security flows.
 - `e2e:visual`: chart rendering, responsive layout, and theme checks.
 
@@ -198,7 +198,7 @@ e2e/
     invitation/            # Org invitation accept flow
     jobs/                 # Jobs list, job detail
     runs/                 # Runs list, run detail
-    workflows/            # Workflows list
+    pipelines/            # Pipelines list
     schedules/            # Schedules list
     webhooks/             # Webhooks list
     settings/             # Account, project settings
@@ -212,14 +212,14 @@ e2e/
     security/              # Contact form and security-sensitive flows
 ```
 
-See [`dogfood.md`](./dogfood.md) for the local release-readiness workflow. Run
+See [`dogfood.md`](./dogfood.md) for the local release-readiness pipeline. Run
 it with `bun run dogfood` (`scripts/dogfood-local.mjs`); it starts or reuses
 Postgres, Redis, the Go backend, the dashboard, the fake customer endpoint, a
 real gRPC worker, and both an owner and a limited-member browser session.
 
 ## CI
 
-The `E2E` workflow (`.github/workflows/e2e.yml`) already exists and runs the
+The `E2E` pipeline (`.github/workflows/e2e.yml`) already exists and runs the
 full suite: it provisions Postgres and Redis, builds and starts the Go
 backend and the app, installs Playwright, and runs the entire test suite
 sharded across 2 runners (`playwright test --shard=N/2`). The first shard also

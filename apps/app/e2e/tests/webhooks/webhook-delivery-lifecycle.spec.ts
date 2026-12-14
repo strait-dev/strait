@@ -26,14 +26,14 @@ test.describe("Webhook delivery lifecycle", () => {
     const redactedWebhookUrl = new URL(webhookUrl).origin;
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["workflow.completed"],
+      event_types: ["pipeline.completed"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
     const pendingDelivery = await api.seedPendingWebhookDelivery({
       subscription_id: webhook.id,
       webhook_url: webhookUrl,
-      event_type: "workflow.completed",
+      event_type: "pipeline.completed",
     });
     data.cleanup.add(() => api.deleteWebhookDelivery(pendingDelivery.id));
 
@@ -69,7 +69,7 @@ test.describe("Webhook delivery lifecycle", () => {
     const webhookUrl = api.fakeEndpoint("/status/500?name=webhook-dead");
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["workflow.failed"],
+      event_types: ["pipeline.failed"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
@@ -81,7 +81,7 @@ test.describe("Webhook delivery lifecycle", () => {
       max_attempts: 3,
       last_status_code: 500,
       last_error: "server error: status 500",
-      event_type: "workflow.failed",
+      event_type: "pipeline.failed",
     });
     data.cleanup.add(() => api.deleteWebhookDelivery(deadDelivery.id));
 

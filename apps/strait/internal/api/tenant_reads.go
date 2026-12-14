@@ -7,7 +7,7 @@ import (
 	"strait/internal/store"
 )
 
-// Handlers read runs, jobs, workflows, workflow runs and webhook subscriptions
+// Handlers read runs, jobs, pipelines, pipeline runs and webhook subscriptions
 // by id through these. A caller with a project reads inside it, so the statement
 // itself leaves out the rows of other projects. A caller on the internal secret
 // that named no project reads by id.
@@ -51,31 +51,31 @@ func (s *Server) projectJob(ctx context.Context, id string) (*domain.Job, error)
 	return s.jobStore().GetJobScoped(ctx, scope, id)
 }
 
-// Workflows and their runs belong to the whole project. The environment of an
+// Pipelines and their runs belong to the whole project. The environment of an
 // environment-bound key is checked against the jobs their steps reach.
 
-func (s *Server) tenantWorkflow(ctx context.Context, id string) (*domain.Workflow, error) {
+func (s *Server) tenantPipeline(ctx context.Context, id string) (*domain.Pipeline, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return s.workflowStore().GetWorkflow(ctx, id)
+		return s.pipelineStore().GetPipeline(ctx, id)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.workflowStore().GetWorkflowScoped(ctx, scope, id)
+	return s.pipelineStore().GetPipelineScoped(ctx, scope, id)
 }
 
-func (s *Server) tenantWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
+func (s *Server) tenantPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return s.workflowRunStore().GetWorkflowRun(ctx, id)
+		return s.pipelineRunStore().GetPipelineRun(ctx, id)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.workflowRunStore().GetWorkflowRunScoped(ctx, scope, id)
+	return s.pipelineRunStore().GetPipelineRunScoped(ctx, scope, id)
 }
 
 type webhookSubscriptionReader interface {

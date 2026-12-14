@@ -34,7 +34,7 @@ This runs `mintlify dev` on port 3001 for a local preview with hot reload.
 | `api-reference/` | REST API reference pages, including the generated `generated-fields.mdx` and the generated `openapi.json` |
 | `cli/` | Strait CLI reference (overview, API keys) |
 | `compare/` | Comparisons against message queues, cron, workflow engines, and when not to use Strait |
-| `concepts/` | Core platform concepts: jobs, runs, workflows, retries, webhooks, and related |
+| `concepts/` | Core platform concepts: jobs, runs, pipelines, retries, webhooks, and related |
 | `configuration/` | Environment variable reference |
 | `development/` | Internal engineering notes such as release checklists and performance write-ups |
 | `examples/` | Runnable snippets and request payload examples used by the linter's fixture checks |

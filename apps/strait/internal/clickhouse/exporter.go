@@ -59,10 +59,10 @@ type RunAnalyticsRecord struct {
 	FinishedAt          *time.Time
 }
 
-// WorkflowApprovalEventRecord maps to the workflow_approval_events ClickHouse table.
-type WorkflowApprovalEventRecord struct {
+// PipelineApprovalEventRecord maps to the pipeline_approval_events ClickHouse table.
+type PipelineApprovalEventRecord struct {
 	ApprovalID    string
-	WorkflowRunID string
+	PipelineRunID string
 	StepRunID     string
 	ProjectID     string
 	Status        string
@@ -90,10 +90,10 @@ type EventTriggerEventRecord struct {
 	ReceivedAt     *time.Time
 }
 
-// WorkflowRunAnalyticsRecord maps to the workflow_run_analytics ClickHouse table.
-type WorkflowRunAnalyticsRecord struct {
-	WorkflowRunID string
-	WorkflowID    string
+// PipelineRunAnalyticsRecord maps to the pipeline_run_analytics ClickHouse table.
+type PipelineRunAnalyticsRecord struct {
+	PipelineRunID string
+	PipelineID    string
 	ProjectID     string
 	Status        string
 	TriggeredBy   string
@@ -104,11 +104,11 @@ type WorkflowRunAnalyticsRecord struct {
 	FinishedAt    *time.Time
 }
 
-// WorkflowStepAnalyticsRecord maps to the workflow_step_analytics ClickHouse table.
-type WorkflowStepAnalyticsRecord struct {
+// PipelineStepAnalyticsRecord maps to the pipeline_step_analytics ClickHouse table.
+type PipelineStepAnalyticsRecord struct {
 	StepRunID     string
-	WorkflowRunID string
-	WorkflowID    string
+	PipelineRunID string
+	PipelineID    string
 	ProjectID     string
 	StepRef       string
 	Status        string
@@ -480,11 +480,11 @@ func (e *Exporter) maxBufferRecords() int {
 type exportRecordBatch struct {
 	events            []RunEventRecord
 	analytics         []RunAnalyticsRecord
-	approvals         []WorkflowApprovalEventRecord
+	approvals         []PipelineApprovalEventRecord
 	jobMeta           []JobMetadataRecord
 	webhookDeliveries []WebhookDeliveryEventRecord
-	workflowRuns      []WorkflowRunAnalyticsRecord
-	workflowSteps     []WorkflowStepAnalyticsRecord
+	pipelineRuns      []PipelineRunAnalyticsRecord
+	pipelineSteps     []PipelineStepAnalyticsRecord
 	eventTriggers     []EventTriggerEventRecord
 	billing           []BillingEventRecord
 }
@@ -495,16 +495,16 @@ func (b *exportRecordBatch) add(logger *slog.Logger, rec any) {
 		b.events = append(b.events, sanitizeRunEventRecord(r))
 	case RunAnalyticsRecord:
 		b.analytics = append(b.analytics, r)
-	case WorkflowApprovalEventRecord:
+	case PipelineApprovalEventRecord:
 		b.approvals = append(b.approvals, r)
 	case JobMetadataRecord:
 		b.jobMeta = append(b.jobMeta, r)
 	case WebhookDeliveryEventRecord:
 		b.webhookDeliveries = append(b.webhookDeliveries, sanitizeWebhookDeliveryEventRecord(r))
-	case WorkflowRunAnalyticsRecord:
-		b.workflowRuns = append(b.workflowRuns, r)
-	case WorkflowStepAnalyticsRecord:
-		b.workflowSteps = append(b.workflowSteps, r)
+	case PipelineRunAnalyticsRecord:
+		b.pipelineRuns = append(b.pipelineRuns, r)
+	case PipelineStepAnalyticsRecord:
+		b.pipelineSteps = append(b.pipelineSteps, r)
 	case EventTriggerEventRecord:
 		b.eventTriggers = append(b.eventTriggers, r)
 	case BillingEventRecord:
@@ -518,11 +518,11 @@ func (b *exportRecordBatch) insert(ctx context.Context, e *Exporter) error {
 	var errs []error
 	errs = appendBatchInsertError(ctx, errs, tableRunEvents, b.events, e.insertRunEvents)
 	errs = appendBatchInsertError(ctx, errs, tableRunAnalytics, b.analytics, e.insertRunAnalytics)
-	errs = appendBatchInsertError(ctx, errs, "workflow_approval_events", b.approvals, e.insertWorkflowApprovalEvents)
+	errs = appendBatchInsertError(ctx, errs, "pipeline_approval_events", b.approvals, e.insertPipelineApprovalEvents)
 	errs = appendBatchInsertError(ctx, errs, "job_metadata", b.jobMeta, e.insertJobMetadata)
 	errs = appendBatchInsertError(ctx, errs, "webhook_delivery_events", b.webhookDeliveries, e.insertWebhookDeliveryEvents)
-	errs = appendBatchInsertError(ctx, errs, "workflow_run_analytics", b.workflowRuns, e.insertWorkflowRunAnalytics)
-	errs = appendBatchInsertError(ctx, errs, "workflow_step_analytics", b.workflowSteps, e.insertWorkflowStepAnalytics)
+	errs = appendBatchInsertError(ctx, errs, "pipeline_run_analytics", b.pipelineRuns, e.insertPipelineRunAnalytics)
+	errs = appendBatchInsertError(ctx, errs, "pipeline_step_analytics", b.pipelineSteps, e.insertPipelineStepAnalytics)
 	errs = appendBatchInsertError(ctx, errs, "event_trigger_events", b.eventTriggers, e.insertEventTriggerEvents)
 	errs = appendBatchInsertError(ctx, errs, "billing_events", b.billing, e.insertBillingEvents)
 
@@ -559,8 +559,8 @@ func (b *exportRecordBatch) logFlush(logger *slog.Logger) {
 		"approvals", len(b.approvals),
 		"job_metadata", len(b.jobMeta),
 		"webhook_deliveries", len(b.webhookDeliveries),
-		"workflow_runs", len(b.workflowRuns),
-		"workflow_steps", len(b.workflowSteps),
+		"pipeline_runs", len(b.pipelineRuns),
+		"pipeline_steps", len(b.pipelineSteps),
 		"event_triggers", len(b.eventTriggers),
 		"billing_events", len(b.billing),
 	)
@@ -625,15 +625,15 @@ func (e *Exporter) insertRunAnalytics(ctx context.Context, records []RunAnalytic
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertWorkflowApprovalEvents(ctx context.Context, records []WorkflowApprovalEventRecord) error {
+func (e *Exporter) insertPipelineApprovalEvents(ctx context.Context, records []PipelineApprovalEventRecord) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO workflow_approval_events (approval_id, workflow_run_id, step_run_id, project_id, status, requested_at, approved_at) VALUES "
+	query := "INSERT INTO pipeline_approval_events (approval_id, pipeline_run_id, step_run_id, project_id, status, requested_at, approved_at) VALUES "
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*7)
 
 	for i, r := range records {
 		placeholders[i] = row
-		args = append(args, r.ApprovalID, r.WorkflowRunID, r.StepRunID, r.ProjectID,
+		args = append(args, r.ApprovalID, r.PipelineRunID, r.StepRunID, r.ProjectID,
 			r.Status, r.RequestedAt, r.ApprovedAt)
 	}
 
@@ -671,34 +671,34 @@ func (e *Exporter) insertEventTriggerEvents(ctx context.Context, records []Event
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertWorkflowRunAnalytics(ctx context.Context, records []WorkflowRunAnalyticsRecord) error {
+func (e *Exporter) insertPipelineRunAnalytics(ctx context.Context, records []PipelineRunAnalyticsRecord) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO workflow_run_analytics " +
-		"(workflow_run_id, workflow_id, project_id, status, triggered_by, step_count, duration_ms, created_at, started_at, finished_at) VALUES "
+	query := "INSERT INTO pipeline_run_analytics " +
+		"(pipeline_run_id, pipeline_id, project_id, status, triggered_by, step_count, duration_ms, created_at, started_at, finished_at) VALUES "
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*10)
 
 	for i := range records {
 		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.WorkflowRunID, r.WorkflowID, r.ProjectID, r.Status, r.TriggeredBy,
+		args = append(args, r.PipelineRunID, r.PipelineID, r.ProjectID, r.Status, r.TriggeredBy,
 			r.StepCount, r.DurationMs, r.CreatedAt, r.StartedAt, r.FinishedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertWorkflowStepAnalytics(ctx context.Context, records []WorkflowStepAnalyticsRecord) error {
+func (e *Exporter) insertPipelineStepAnalytics(ctx context.Context, records []PipelineStepAnalyticsRecord) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO workflow_step_analytics " +
-		"(step_run_id, workflow_run_id, workflow_id, project_id, step_ref, status, duration_ms, attempt, error, created_at, started_at, finished_at) VALUES "
+	query := "INSERT INTO pipeline_step_analytics " +
+		"(step_run_id, pipeline_run_id, pipeline_id, project_id, step_ref, status, duration_ms, attempt, error, created_at, started_at, finished_at) VALUES "
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*12)
 
 	for i := range records {
 		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.StepRunID, r.WorkflowRunID, r.WorkflowID, r.ProjectID, r.StepRef,
+		args = append(args, r.StepRunID, r.PipelineRunID, r.PipelineID, r.ProjectID, r.StepRef,
 			r.Status, r.DurationMs, r.Attempt, r.Error, r.CreatedAt, r.StartedAt, r.FinishedAt)
 	}
 

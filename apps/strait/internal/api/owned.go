@@ -45,52 +45,52 @@ func (s *Server) ownedJob(ctx context.Context, id string) (*domain.Job, error) {
 	return job, nil
 }
 
-// ownedWorkflow returns the workflow of the caller's project. Workflows belong
+// ownedPipeline returns the pipeline of the caller's project. Pipelines belong
 // to the whole project: a handler that acts on one for an environment-bound key
-// also asks what the workflow reaches.
-func (s *Server) ownedWorkflow(ctx context.Context, id string) (*domain.Workflow, error) {
-	wf, err := s.tenantWorkflow(ctx, id)
+// also asks what the pipeline reaches.
+func (s *Server) ownedPipeline(ctx context.Context, id string) (*domain.Pipeline, error) {
+	wf, err := s.tenantPipeline(ctx, id)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowNotFound, "workflow not found", "failed to get workflow")
+		return nil, lookupError(err, store.ErrPipelineNotFound, "pipeline not found", "failed to get pipeline")
 	}
 	if wf == nil || requireProjectMatch(ctx, wf.ProjectID) != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, huma.Error404NotFound("pipeline not found")
 	}
 	return wf, nil
 }
 
-// findWorkflowRun returns the workflow run of the caller's project.
-func (s *Server) findWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
-	return findWorkflowRunWith(ctx, id, s.tenantWorkflowRun)
+// findPipelineRun returns the pipeline run of the caller's project.
+func (s *Server) findPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error) {
+	return findPipelineRunWith(ctx, id, s.tenantPipelineRun)
 }
 
-// findWorkflowRunWith is findWorkflowRun over another read. The status read
+// findPipelineRunWith is findPipelineRun over another read. The status read
 // model reads by id for every caller, so for it the check here is the only one
 // above row level security.
-func findWorkflowRunWith(ctx context.Context, id string, read func(context.Context, string) (*domain.WorkflowRun, error)) (*domain.WorkflowRun, error) {
+func findPipelineRunWith(ctx context.Context, id string, read func(context.Context, string) (*domain.PipelineRun, error)) (*domain.PipelineRun, error) {
 	run, err := read(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if run == nil || requireProjectMatch(ctx, run.ProjectID) != nil {
-		return nil, store.ErrWorkflowRunNotFound
+		return nil, store.ErrPipelineRunNotFound
 	}
 	return run, nil
 }
 
-func (s *Server) ownedWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
-	run, err := s.findWorkflowRun(ctx, id)
+func (s *Server) ownedPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error) {
+	run, err := s.findPipelineRun(ctx, id)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
+		return nil, lookupError(err, store.ErrPipelineRunNotFound, "pipeline run not found", "failed to get pipeline run")
 	}
 	return run, nil
 }
 
-// ownedWorkflowRunToAct is ownedWorkflowRun for a handler that changes the run:
+// ownedPipelineRunToAct is ownedPipelineRun for a handler that changes the run:
 // an environment-bound key is also refused a run that reaches outside its
 // environment.
-func (s *Server) ownedWorkflowRunToAct(ctx context.Context, id string) (*domain.WorkflowRun, error) {
-	run, err := s.ownedWorkflowRun(ctx, id)
+func (s *Server) ownedPipelineRunToAct(ctx context.Context, id string) (*domain.PipelineRun, error) {
+	run, err := s.ownedPipelineRun(ctx, id)
 	if err != nil {
 		return nil, err
 	}

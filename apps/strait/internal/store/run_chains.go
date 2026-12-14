@@ -10,7 +10,7 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// A run that ends owes its chain: the job it chains to, or the workflow, on the outcome it
+// A run that ends owes its chain: the job it chains to, or the pipeline, on the outcome it
 // reached. The statement that ends the run writes a run_chains row in the same transaction (the
 // run_chain effect), the process that ended it starts the chain and deletes the row, and the chain
 // relay starts the chain of a row that outlived its grace period. specs/job-chain models this.
@@ -22,8 +22,8 @@ const runChainStates = `('completed', 'failed', 'timed_out', 'dead_letter')`
 // runChainConfigured is true when the job row aliased a chains on the outcome of the run in
 // moved row m: on_complete after a success, on_failure after a failure.
 func runChainConfigured(a, m string) string {
-	return `((` + m + `.state = 'completed' AND (COALESCE(` + a + `.on_complete_trigger_job, '') <> '' OR COALESCE(` + a + `.on_complete_trigger_workflow, '') <> ''))` +
-		` OR (` + m + `.state <> 'completed' AND (COALESCE(` + a + `.on_failure_trigger_job, '') <> '' OR COALESCE(` + a + `.on_failure_trigger_workflow, '') <> '')))`
+	return `((` + m + `.state = 'completed' AND (COALESCE(` + a + `.on_complete_trigger_job, '') <> '' OR COALESCE(` + a + `.on_complete_trigger_pipeline, '') <> ''))` +
+		` OR (` + m + `.state <> 'completed' AND (COALESCE(` + a + `.on_failure_trigger_job, '') <> '' OR COALESCE(` + a + `.on_failure_trigger_pipeline, '') <> '')))`
 }
 
 // runChainEffect records what an ended run chains to. The chain of a run is read from the job

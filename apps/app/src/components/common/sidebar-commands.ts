@@ -7,17 +7,17 @@ import {
   DashboardIcon,
   FileTextIcon,
   LayersIcon,
+  PipelineIcon,
   PlayActionIcon,
   SettingsOutlineIcon,
   SparklesIcon,
   TrendingUpIcon,
   UserIcon,
   WebhookIcon,
-  WorkflowIcon,
 } from "@/lib/icons";
 import {
   jobResourcePermissions,
-  workflowResourcePermissions,
+  pipelineResourcePermissions,
 } from "@/lib/resource-permissions";
 
 export type NavItem = {
@@ -51,7 +51,7 @@ export const mainNav: NavItem[] = [
   { title: "Dashboard", url: "/app/dashboard", icon: DashboardIcon },
   { title: "Analytics", url: "/app/analytics", icon: TrendingUpIcon },
   { title: "Jobs", url: "/app/jobs", icon: BriefcaseIcon },
-  { title: "Workflows", url: "/app/workflows", icon: WorkflowIcon },
+  { title: "Pipelines", url: "/app/pipelines", icon: PipelineIcon },
   { title: "Runs", url: "/app/runs", icon: PlayActionIcon },
   { title: "Schedules", url: "/app/schedules", icon: ClockIcon },
   { title: "Dead letter", url: "/app/dlq", icon: AlertIcon },
@@ -68,7 +68,7 @@ export function buildQuickCreateCommands(
   permissions: ProjectPermissionFlags
 ): SidebarCommandItem[] {
   const jobActions = jobResourcePermissions(permissions);
-  const workflowActions = workflowResourcePermissions(permissions);
+  const pipelineActions = pipelineResourcePermissions(permissions);
   const items: SidebarCommandItem[] = [];
 
   if (jobActions.canCreate) {
@@ -89,11 +89,11 @@ export function buildQuickCreateCommands(
     );
   }
 
-  if (workflowActions.canCreate) {
+  if (pipelineActions.canCreate) {
     items.push({
-      label: "Create workflow",
-      href: "/app/workflows?create=1",
-      icon: WorkflowIcon,
+      label: "Create pipeline",
+      href: "/app/pipelines?create=1",
+      icon: PipelineIcon,
       keywords: ["new", "create", "add", "pipeline"],
     });
   }

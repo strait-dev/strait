@@ -68,7 +68,7 @@ A run is one row in `runs`, and `runs.state` is its state.
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. A claim writes its event only for a run in debug mode: `run_attempts` holds when each attempt started. |
 | `run_timeline_counts` | How many events count against the timeline's cap and how many it dropped. Claims outside debug mode and the move that ends a run are not counted. |
-| `run_chains` | One row per run that ended with a job or workflow to chain to and whose chain has not started yet (see [Job chaining](#job-chaining)). |
+| `run_chains` | One row per run that ended with a job or pipeline to chain to and whose chain has not started yet (see [Job chaining](#job-chaining)). |
 | `run_child_waits` | For a run that started others: how many it has spawned or continued into, how many of its waits for children are open, and the claim generation they belong to. |
 
 A move is one statement: it changes the run only if the run is still in the state the caller
@@ -82,7 +82,7 @@ marks its wait and queues the run in one transaction. As a backstop, the reaper 
 whose event arrived but never resumed it, only while the run is still on the start that opened that
 wait (`store.ResumeFromReceivedWait`). A run created while its job's dependencies are unmet is stored
 `waiting` and never started, with no wake time. The process that ends the dependency's run queues
-it after its commit (`workflow.StepCallback.OnJobRunTerminal`); a dependency-release sweep under one
+it after its commit (`pipelines.StepCallback.OnJobRunTerminal`); a dependency-release sweep under one
 leader lock repairs what that pass loses, whether the process stopped before it, the run was
 inserted after it listed, or more than 1000 older held runs hid it (`scheduler.DependencyRelease`,
 every 5 seconds, `store.ListHeldRuns`). An event wait that expires is marked `timed_out` in the
@@ -175,10 +175,10 @@ before and what it writes now.
 
 The worker path drops two indexes of `worker_tasks`, which every task writes once and updates twice
 (`idx_worker_tasks_assignment` is served by the primary key, `idx_worker_tasks_project_worker` by the
-worker index, because a worker id is global). The workflow path drops `idx_step_runs_workflow_run_status`:
-every status filter names the workflow run, whose few step runs the unique key on `(workflow_run_id,
-step_ref)` finds, and without it finishing a step run is HOT. `idx_workflow_step_runs_workflow_step_id`
-is kept although the load never scans it: it is the index behind the foreign key to `workflow_steps`,
+worker index, because a worker id is global). The pipeline path drops `idx_step_runs_pipeline_run_status`:
+every status filter names the pipeline run, whose few step runs the unique key on `(pipeline_run_id,
+step_ref)` finds, and without it finishing a step run is HOT. `idx_pipeline_step_runs_pipeline_step_id`
+is kept although the load never scans it: it is the index behind the foreign key to `pipeline_steps`,
 and deleting a step would scan every step run without it.
 
 `index_state` is a stored generated column, so it cannot drift from `state`. An index on an expression
@@ -210,23 +210,23 @@ A count still checks the state of each slot's run and does not count slots alone
 fault takes a run off a limit at worst and never makes a count wrong. Both halves are read by one
 statement, so a run claimed between them is not counted twice or missed.
 
-### Worker and workflow paths
+### Worker and pipeline paths
 
 The same harness runs a job answered by a gRPC worker (`WRITES_PATH=worker`) and a three-step linear
-workflow of job steps (`WRITES_PATH=workflow`, one run is one workflow run), at 50 and 15 starts per
-second. Counts are per run, and per workflow run for the third; the earlier value is first.
+pipeline of job steps (`WRITES_PATH=pipeline`, one run is one pipeline run), at 50 and 15 starts per
+second. Counts are per run, and per pipeline run for the third; the earlier value is first.
 
 | Path | Transactions | Rows | WAL bytes | Index entries |
 |---|---|---|---|---|
 | Plain HTTP | 17.7 then 17.5 | 30.6 then 30.5 | 15.8 KiB then 15.1 KiB | 72.3 then 64.2 |
 | Worker | 24.2 then 24.3 | 35.3 then 35.3 | 19.2 KiB then 17.8 KiB | 90.4 then 76.1 |
-| Workflow, 3 steps | 112 then 113 | 139 then 139 | 66.1 KiB then 63.0 KiB | 296.8 then 268.0 |
+| Pipeline, 3 steps | 112 then 113 | 139 then 139 | 66.1 KiB then 63.0 KiB | 296.8 then 268.0 |
 
 The worker path adds `worker_tasks` (1 insert and 2 non-HOT updates: the result is stored, then the task
 is finished) and about 6 more transactions per run than the plain path for the task and its result.
-The workflow path adds per step a `workflow_step_runs` row (1 insert and 3.6 updates: the start claim, the
+The pipeline path adds per step a `pipeline_step_runs` row (1 insert and 3.6 updates: the start claim, the
 move to running, the dependency count of a dependent, and the finish), three progression tables
-(`workflow_progression_events`, `_claims`, `_processed`: one insert each, and the claim deleted) and 7
+(`pipeline_progression_events`, `_claims`, `_processed`: one insert each, and the claim deleted) and 7
 outbox events in place of 3. The outbox and the Record dominate the WAL on every path, and the relay and
 the chain allocation own them.
 
@@ -410,7 +410,7 @@ endpoint is not interrupted; its answer is recorded as a late result.
 
 | Timeout | Set by | Counts | When it passes |
 |---|---|---|---|
-| Attempt timeout | The job's `timeout_secs`, or the endpoint override; a trigger's `timeout_secs` (up to 86400 and no longer than the run timeout) or a workflow step with its own timeout replaces it, stored as `runs.timeout_secs_override`. With `ADAPTIVE_TIMEOUT_ENABLED`, an HTTP call gets 1.5 times the job's recent p95 when that is longer, unless the trigger set the timeout. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
+| Attempt timeout | The job's `timeout_secs`, or the endpoint override; a trigger's `timeout_secs` (up to 86400 and no longer than the run timeout) or a pipeline step with its own timeout replaces it, stored as `runs.timeout_secs_override`. With `ADAPTIVE_TIMEOUT_ENABLED`, an HTTP call gets 1.5 times the job's recent p95 when that is longer, unless the trigger set the timeout. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
 | Run timeout | The job's `run_timeout_secs`, or the trigger's. Zero means none; the most is 30 days. | The whole run, retries and waits included, from the time it is due. Stored as `runs.deadline_at`; a reschedule moves it. | The run ends `timed_out`, with no further attempt. |
 | Start deadline | The trigger's `ttl_secs` (`runs.expires_at`); a trigger without one gets the job's attempt timeout plus 60 seconds. | The wait for the first start only, from the moment the run is queued. | The run ends `expired`. |
 
@@ -503,7 +503,7 @@ schedule fire, `event:<event_id>:<subscription_id>` for an event, `debounce:<pen
 
 ## Job chaining
 
-A job can name a job or a workflow to start when its run completes, or when it ends `failed`,
+A job can name a job or a pipeline to start when its run completes, or when it ends `failed`,
 `timed_out` or `dead_letter`. The executor chains the runs it ends itself
 (`worker.OnCompleteTrigger`). Runs ended by the API (a report through the SDK) or by the scheduler
 chain through `worker.ChainingCallback`, which wraps the step callback of those two. The executor
@@ -512,8 +512,8 @@ must not be given the wrapped callback.
 Both create what they chain through `runs.Chain`: the job check, the quotas, the rate limit, the
 daily cost budget, the dead-letter cap and the version pin of a trigger, under the key
 `chain:<run_id>` for each target. The lineage depth limit of the project is checked before either
-target. A chained workflow run carries its depth in the tag `strait_lineage_depth`, which a step's
-run is measured by, so a loop through workflows ends too.
+target. A chained pipeline run carries its depth in the tag `strait_lineage_depth`, which a step's
+run is measured by, so a loop through pipelines ends too.
 
 A run's end is committed first and the chain starts after it, so the move that ends a run also
 writes the chain down. When the run ends in `completed` with a success target, or in `failed`,
@@ -524,8 +524,8 @@ row, and `scheduler.ChainRelay` starts the chain of every row older than its gra
 `ChainingCallback.ChainRun`, under the leader lock of the `chain_relay` loop. The key
 `chain:<run_id>` makes a second start of the same end start nothing, so the inline start and the
 relay cannot both create a run: a chained job claims the key in the transaction that inserts the
-run, and a chained workflow run is refused by a unique index on its source run
-(`idx_workflow_runs_chain_source`) when a start that stalled past the relay's grace meets the
+run, and a chained pipeline run is refused by a unique index on its source run
+(`idx_pipeline_runs_chain_source`) when a start that stalled past the relay's grace meets the
 relay's start. A start the engine refuses for good (a limit, a missing target, a
 project that does not accept runs) deletes the row without a chained run. Any other failure retries
 with a backoff and, after ten attempts, leaves the row with `failed_at` set. Retention and the
@@ -544,7 +544,7 @@ one run holding them in one transaction.
 
 ## Pipeline steps
 
-`internal/workflow` maps the end of a job run onto its step: `completed` completes the step and
+`internal/pipelines` maps the end of a job run onto its step: `completed` completes the step and
 keeps the result, `canceled` cancels it, and `failed`, `dead_letter`, `timed_out`, and
 `expired` fail it with the run's error.
 

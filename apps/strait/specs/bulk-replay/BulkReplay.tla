@@ -1,28 +1,28 @@
 ----------------------------- MODULE BulkReplay -----------------------------
-(* Concurrent bulk replays of workflow runs. Each request is one transaction  *)
+(* Concurrent bulk replays of pipeline runs. Each request is one transaction  *)
 (* that replays its items one by one, each under a savepoint. A replay of a   *)
-(* workflow with a run limit takes that workflow's lock, then the lock of the *)
-(* sub-workflow it starts, and keeps both until the transaction commits. A    *)
+(* pipeline with a run limit takes that pipeline's lock, then the lock of the *)
+(* sub-pipeline it starts, and keeps both until the transaction commits. A    *)
 (* single start takes the same two in the same order. A writer that waits for *)
 (* a lock in a cycle is failed by deadlock detection.                         *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Requests,  \* bulk replays
-          Triggers,  \* single starts, each of one workflow
-          Workflows, \* numbers: their order is the order of the workflow ids
-          Parent,    \* the workflow with a sub-workflow step
-          Sub,       \* the workflow that step starts
+          Triggers,  \* single starts, each of one pipeline
+          Pipelines, \* numbers: their order is the order of the pipeline ids
+          Parent,    \* the pipeline with a sub-pipeline step
+          Sub,       \* the pipeline that step starts
           Items,     \* items of one bulk replay
           UpFront    \* "parents_first", "by_id", or "none"
 
-ASSUME Parent \in Workflows /\ Sub \in Workflows /\ Parent # Sub
+ASSUME Parent \in Pipelines /\ Sub \in Pipelines /\ Parent # Sub
 
 Writers == Requests \cup Triggers
 
 Takes(w) == IF w = Parent THEN <<Parent, Sub>> ELSE <<w>>
 Height(w) == IF w = Parent THEN 1 ELSE 0
 
-Lists(n) == [1..n -> Workflows]
+Lists(n) == [1..n -> Pipelines]
 Range(f) == { f[i] : i \in DOMAIN f }
 
 RECURSIVE Flatten(_)
@@ -37,7 +37,7 @@ Sorted(S, Before(_, _)) ==
 ById(a, b) == a < b
 ParentsFirst(a, b) == Height(a) > Height(b) \/ (Height(a) = Height(b) /\ a < b)
 
-(* replayOrder sorts the items by workflow id. *)
+(* replayOrder sorts the items by pipeline id. *)
 RECURSIVE ItemOrder(_)
 ItemOrder(sent) ==
   IF sent = <<>> THEN <<>>
@@ -45,7 +45,7 @@ ItemOrder(sent) ==
            rest == [k \in 1..(Len(sent) - 1) |-> IF k < least THEN sent[k] ELSE sent[k + 1]]
        IN <<sent[least]>> \o ItemOrder(rest)
 
-(* The workflows a replay may start a run of: its items and their sub-workflows. *)
+(* The pipelines a replay may start a run of: its items and their sub-pipelines. *)
 Closure(sent) == UNION { Range(Takes(sent[i])) : i \in DOMAIN sent }
 
 Program(sent) ==
@@ -106,6 +106,6 @@ TypeOK == finished \subseteq Writers
 (* No writer waits in a cycle. *)
 NoDeadlock == \A w \in Writers : ~Reaches(w, w, {w})
 
-(* The run limit of a workflow is counted by one writer at a time. *)
+(* The run limit of a pipeline is counted by one writer at a time. *)
 OneHolder == \A v, w \in Writers : v # w => held[v] \cap held[w] = {}
 =============================================================================

@@ -173,36 +173,36 @@ func TestStatusReadModel_GetRunColdFallbackUsesStoreCacheVersion(t *testing.T) {
 	require.EqualValues(t, 1, storeCalls.Load())
 }
 
-func TestStatusReadModel_GetWorkflowRunColdFallbackUsesStoreCacheVersion(t *testing.T) {
+func TestStatusReadModel_GetPipelineRunColdFallbackUsesStoreCacheVersion(t *testing.T) {
 	t.Parallel()
 
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
-	model := straitcache.NewReadModel[*domain.WorkflowRun](straitcache.ReadModelConfig[*domain.WorkflowRun]{
+	model := straitcache.NewReadModel[*domain.PipelineRun](straitcache.ReadModelConfig[*domain.PipelineRun]{
 		Client:    rdb,
-		Namespace: "status_workflow_run",
+		Namespace: "status_pipeline_run",
 		TTL:       time.Minute,
-		Clone:     cloneWorkflowRunForStatusCache,
-		Sanitize:  cloneWorkflowRunForStatusCache,
+		Clone:     clonePipelineRunForStatusCache,
+		Sanitize:  clonePipelineRunForStatusCache,
 	})
 	var storeCalls atomic.Int64
 	srv := &Server{
 		store: &versionedStatusStore{
 			APIStoreMock: &APIStoreMock{},
-			getWorkflowRunWithVersion: func(_ context.Context, id string) (*domain.WorkflowRun, int64, error) {
+			getPipelineRunWithVersion: func(_ context.Context, id string) (*domain.PipelineRun, int64, error) {
 				storeCalls.Add(1)
-				return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", Status: domain.WfStatusRunning, CacheVersion: 14}, 14, nil
+				return &domain.PipelineRun{ID: id, ProjectID: "proj-1", Status: domain.WfStatusRunning, CacheVersion: 14}, 14, nil
 			},
 		},
-		workflowRunStatusReadModel: model,
+		pipelineRunStatusReadModel: model,
 	}
 
-	got, err := srv.getWorkflowRunWithStatusReadModel(context.Background(), "wfr-1")
+	got, err := srv.getPipelineRunWithStatusReadModel(context.Background(), "wfr-1")
 	require.NoError(t, err)
 	require.Equal(t, domain.WfStatusRunning, got.Status)
 
-	ok, err := model.CompareAndSet(context.Background(), "wfr-1", &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusPending}, 9)
+	ok, err := model.CompareAndSet(context.Background(), "wfr-1", &domain.PipelineRun{ID: "wfr-1", Status: domain.WfStatusPending}, 9)
 	require.NoError(t, err)
 	require.False(t, ok)
 
@@ -213,20 +213,20 @@ func TestStatusReadModel_GetWorkflowRunColdFallbackUsesStoreCacheVersion(t *test
 	require.EqualValues(t, 1, storeCalls.Load())
 }
 
-func TestStatusReadModel_GetWorkflowRunRefreshesNonTerminalCacheFromStore(t *testing.T) {
+func TestStatusReadModel_GetPipelineRunRefreshesNonTerminalCacheFromStore(t *testing.T) {
 	t.Parallel()
 
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
-	model := straitcache.NewReadModel[*domain.WorkflowRun](straitcache.ReadModelConfig[*domain.WorkflowRun]{
+	model := straitcache.NewReadModel[*domain.PipelineRun](straitcache.ReadModelConfig[*domain.PipelineRun]{
 		Client:    rdb,
-		Namespace: "status_workflow_run",
+		Namespace: "status_pipeline_run",
 		TTL:       time.Minute,
-		Clone:     cloneWorkflowRunForStatusCache,
-		Sanitize:  cloneWorkflowRunForStatusCache,
+		Clone:     clonePipelineRunForStatusCache,
+		Sanitize:  clonePipelineRunForStatusCache,
 	})
-	ok, err := model.CompareAndSet(context.Background(), "wfr-1", &domain.WorkflowRun{
+	ok, err := model.CompareAndSet(context.Background(), "wfr-1", &domain.PipelineRun{
 		ID:           "wfr-1",
 		ProjectID:    "proj-1",
 		Status:       domain.WfStatusRunning,
@@ -239,9 +239,9 @@ func TestStatusReadModel_GetWorkflowRunRefreshesNonTerminalCacheFromStore(t *tes
 	srv := &Server{
 		store: &versionedStatusStore{
 			APIStoreMock: &APIStoreMock{},
-			getWorkflowRunWithVersion: func(_ context.Context, id string) (*domain.WorkflowRun, int64, error) {
+			getPipelineRunWithVersion: func(_ context.Context, id string) (*domain.PipelineRun, int64, error) {
 				storeCalls.Add(1)
-				return &domain.WorkflowRun{
+				return &domain.PipelineRun{
 					ID:           id,
 					ProjectID:    "proj-1",
 					Status:       domain.WfStatusCompleted,
@@ -249,10 +249,10 @@ func TestStatusReadModel_GetWorkflowRunRefreshesNonTerminalCacheFromStore(t *tes
 				}, 3, nil
 			},
 		},
-		workflowRunStatusReadModel: model,
+		pipelineRunStatusReadModel: model,
 	}
 
-	got, err := srv.getWorkflowRunWithStatusReadModel(context.Background(), "wfr-1")
+	got, err := srv.getPipelineRunWithStatusReadModel(context.Background(), "wfr-1")
 	require.NoError(t, err)
 	require.Equal(t, domain.WfStatusCompleted, got.Status)
 	require.EqualValues(t, 1, storeCalls.Load())
@@ -267,15 +267,15 @@ type versionedStatusStore struct {
 	*APIStoreMock
 
 	getRunWithVersion         func(context.Context, string) (*domain.JobRun, int64, error)
-	getWorkflowRunWithVersion func(context.Context, string) (*domain.WorkflowRun, int64, error)
+	getPipelineRunWithVersion func(context.Context, string) (*domain.PipelineRun, int64, error)
 }
 
 func (s *versionedStatusStore) GetRunWithCacheVersion(ctx context.Context, id string) (*domain.JobRun, int64, error) {
 	return s.getRunWithVersion(ctx, id)
 }
 
-func (s *versionedStatusStore) GetWorkflowRunWithCacheVersion(ctx context.Context, id string) (*domain.WorkflowRun, int64, error) {
-	return s.getWorkflowRunWithVersion(ctx, id)
+func (s *versionedStatusStore) GetPipelineRunWithCacheVersion(ctx context.Context, id string) (*domain.PipelineRun, int64, error) {
+	return s.getPipelineRunWithVersion(ctx, id)
 }
 
 // A run that is still live is worth more stale than not at all: when the
@@ -289,25 +289,25 @@ func TestREST391_ALiveCachedRunIsServedWhenTheDatabaseCannotBeRead(t *testing.T)
 	models := newStatusReadModels(rdb, time.Minute)
 	_, err := models.run.CompareAndSet(context.Background(), "run-1", &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}, 3)
 	require.NoError(t, err)
-	_, err = models.workflowRun.CompareAndSet(context.Background(), "wfr-1", &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusRunning}, 3)
+	_, err = models.pipelineRun.CompareAndSet(context.Background(), "wfr-1", &domain.PipelineRun{ID: "wfr-1", Status: domain.WfStatusRunning}, 3)
 	require.NoError(t, err)
 
 	down := errors.New("database is down")
 	srv := &Server{
 		store: &APIStoreMock{
 			GetRunFunc:         func(context.Context, string) (*domain.JobRun, error) { return nil, down },
-			GetWorkflowRunFunc: func(context.Context, string) (*domain.WorkflowRun, error) { return nil, down },
+			GetPipelineRunFunc: func(context.Context, string) (*domain.PipelineRun, error) { return nil, down },
 		},
 		runStatusReadModel:         models.run,
-		workflowRunStatusReadModel: models.workflowRun,
+		pipelineRunStatusReadModel: models.pipelineRun,
 	}
 
 	run, err := srv.getRunWithStatusReadModel(context.Background(), "run-1")
 	require.NoError(t, err)
 	require.Equal(t, domain.RunStateRunning, run.Status)
-	workflowRun, err := srv.getWorkflowRunWithStatusReadModel(context.Background(), "wfr-1")
+	pipelineRun, err := srv.getPipelineRunWithStatusReadModel(context.Background(), "wfr-1")
 	require.NoError(t, err)
-	require.Equal(t, domain.WfStatusRunning, workflowRun.Status)
+	require.Equal(t, domain.WfStatusRunning, pipelineRun.Status)
 
 	_, err = srv.getRunWithStatusReadModel(context.Background(), "run-cold")
 	require.ErrorIs(t, err, down)

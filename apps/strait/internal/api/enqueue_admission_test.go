@@ -39,7 +39,7 @@ func TestIsSingleTriggerRequest(t *testing.T) {
 		{http.MethodPost, "/v1/jobs/job-1/runs/trigger", false},
 		{http.MethodPost, "/v1/jobs/trigger", false},
 		{http.MethodGet, "/v1/jobs/job-1/trigger", false},
-		{http.MethodPost, "/v1/workflows/wf-1/trigger", false},
+		{http.MethodPost, "/v1/pipelines/wf-1/trigger", false},
 	}
 	for _, c := range cases {
 		req := httptest.NewRequestWithContext(context.Background(), c.method, c.path, nil)
@@ -122,23 +122,23 @@ func (f *fakeLeasePreparer) PrepareLeases(_ context.Context, projectIDs []string
 	f.projects <- projectIDs
 }
 
-func TestIsWorkflowTriggerRequest(t *testing.T) {
+func TestIsPipelineTriggerRequest(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		method, path string
 		want         bool
 	}{
-		{http.MethodPost, "/v1/workflows/wf-1/trigger", true},
-		{http.MethodPost, "/v1/workflows/wf-1/trigger/", true},
-		{http.MethodPost, "/v1/workflows//trigger", false},
-		{http.MethodPost, "/v1/workflows/wf-1/runs/trigger", false},
-		{http.MethodPost, "/v1/workflows/wf-1/trigger/bulk", false},
-		{http.MethodGet, "/v1/workflows/wf-1/trigger", false},
+		{http.MethodPost, "/v1/pipelines/wf-1/trigger", true},
+		{http.MethodPost, "/v1/pipelines/wf-1/trigger/", true},
+		{http.MethodPost, "/v1/pipelines//trigger", false},
+		{http.MethodPost, "/v1/pipelines/wf-1/runs/trigger", false},
+		{http.MethodPost, "/v1/pipelines/wf-1/trigger/bulk", false},
+		{http.MethodGet, "/v1/pipelines/wf-1/trigger", false},
 		{http.MethodPost, "/v1/jobs/job-1/trigger", false},
 	}
 	for _, c := range cases {
 		req := httptest.NewRequestWithContext(context.Background(), c.method, c.path, nil)
-		assert.Equal(t, c.want, isWorkflowTriggerRequest(req), "%s %s", c.method, c.path)
+		assert.Equal(t, c.want, isPipelineTriggerRequest(req), "%s %s", c.method, c.path)
 	}
 }
 
@@ -156,24 +156,24 @@ func TestPrepareLeaseBeforeTx(t *testing.T) {
 		return srv
 	}
 
-	t.Run("a caller that may trigger workflows has the lease of its project topped up", func(t *testing.T) {
+	t.Run("a caller that may trigger pipelines has the lease of its project topped up", func(t *testing.T) {
 		t.Parallel()
 		preparer := &fakeLeasePreparer{projects: make(chan []string, 1)}
-		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/workflows/wf-1/trigger", domain.ScopeWorkflowsTrigger), "proj-1")
+		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/pipelines/wf-1/trigger", domain.ScopePipelinesTrigger), "proj-1")
 		assert.Equal(t, []string{"proj-1"}, <-preparer.projects)
 	})
 
-	t.Run("a caller that may not trigger workflows prepares nothing", func(t *testing.T) {
+	t.Run("a caller that may not trigger pipelines prepares nothing", func(t *testing.T) {
 		t.Parallel()
 		preparer := &fakeLeasePreparer{projects: make(chan []string, 1)}
-		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/workflows/wf-1/trigger", domain.ScopeJobsRead), "proj-1")
+		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/pipelines/wf-1/trigger", domain.ScopeJobsRead), "proj-1")
 		assert.Empty(t, preparer.projects)
 	})
 
-	t.Run("a request that does not trigger a workflow prepares nothing", func(t *testing.T) {
+	t.Run("a request that does not trigger a pipeline prepares nothing", func(t *testing.T) {
 		t.Parallel()
 		preparer := &fakeLeasePreparer{projects: make(chan []string, 1)}
-		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/jobs/job-1/trigger", domain.ScopeWorkflowsTrigger), "proj-1")
+		serverWith(preparer).prepareLeaseBeforeTx(request("/v1/jobs/job-1/trigger", domain.ScopePipelinesTrigger), "proj-1")
 		assert.Empty(t, preparer.projects)
 	})
 
@@ -181,7 +181,7 @@ func TestPrepareLeaseBeforeTx(t *testing.T) {
 		t.Parallel()
 		assert.NotPanics(t, func() {
 			newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil).
-				prepareLeaseBeforeTx(request("/v1/workflows/wf-1/trigger", domain.ScopeWorkflowsTrigger), "proj-1")
+				prepareLeaseBeforeTx(request("/v1/pipelines/wf-1/trigger", domain.ScopePipelinesTrigger), "proj-1")
 		})
 	})
 }

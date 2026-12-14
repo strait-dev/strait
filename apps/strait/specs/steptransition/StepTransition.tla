@@ -1,10 +1,10 @@
 --------------------------- MODULE StepTransition ---------------------------
 (***************************************************************************)
-(* One workflow run: finishing a step, starting its children, firing the   *)
+(* One pipeline run: finishing a step, starting its children, firing the   *)
 (* timers it waits on, process kills between transactions, and the retry   *)
 (* of a failing transition into the dead letter.                           *)
 (*                                                                         *)
-(* The workflow is a diamond:                                              *)
+(* The pipeline is a diamond:                                              *)
 (*                                                                         *)
 (*     a (job) -> b (sleep)             -> d (job)                         *)
 (*             -> c (event with timeout) ->                                *)
@@ -25,9 +25,9 @@ CONSTANTS
   EnvScoped,         \* TRUE: an event wakes only a wait recorded in the emitter's own environment
   WaitEnv            \* the environment recorded on the event wait "c" when it was created
 
-\* Two environments and "noenv", the environment of a workflow that spans
+\* Two environments and "noenv", the environment of a pipeline that spans
 \* environments, runs no job, or runs a job in none. An event_emit_key step emits
-\* from the environment of the workflow it belongs to, which is any of the three.
+\* from the environment of the pipeline it belongs to, which is any of the three.
 \* The wait records its own environment the same way, and only a step in that
 \* same environment resolves it: a wait in noenv is resolved only by a step in
 \* noenv, and a step in noenv resolves no wait in a real environment.
@@ -52,9 +52,9 @@ Kinds     == {"wake", "advance"}
 TimerKeys == Kinds \X Steps
 
 VARIABLES
-  status,     \* workflow_step_runs.status: "blocked", "started" or "done"
-  count,      \* workflow_step_runs.deps_completed
-  counted,    \* workflow_step_runs.advanced
+  status,     \* pipeline_step_runs.status: "blocked", "started" or "done"
+  count,      \* pipeline_step_runs.deps_completed
+  counted,    \* pipeline_step_runs.advanced
   job,        \* the job run of a job step: "none", "enqueued" or "finished"
   callbacks,  \* transitions a live process is about to run, lost on a kill
   halfway,    \* children a split transition still has to start, lost on a kill
@@ -152,7 +152,7 @@ FinishJob(s) ==
   /\ UNCHANGED <<wokenBy, status, count, counted, halfway, timers, dead, fails, starts, settles,
                  effects, failures, crashes>>
 
-\* An event_emit_key step of a workflow in environment e finishes, and the wait
+\* An event_emit_key step of a pipeline in environment e finishes, and the wait
 \* "c" is the wait the key names: the API writes the step's outcome, then calls
 \* the transition. With EnvScoped the wait is resolved only when e is the
 \* environment recorded on the wait, noenv included; otherwise the event is

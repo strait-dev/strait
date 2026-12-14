@@ -18,7 +18,7 @@ var schemaBigTables = []string{
 	"enqueue_outbox", "enqueue_outbox_history", "event_outbox", "events", "record_entries",
 	"run_attempts", "run_events", "runs", "timers",
 	// A later phase rebuilds these two without the keys they have today.
-	"webhook_deliveries", "workflow_step_runs",
+	"webhook_deliveries", "pipeline_step_runs",
 }
 
 func TestSchemaForeignKeys(t *testing.T) {
@@ -48,8 +48,8 @@ func TestSchemaForeignKeys(t *testing.T) {
 
 	t.Run("DB-052 big tables have no foreign keys", func(t *testing.T) {
 		testutil.AssertEqual(t, referenced(t, schemaBigTables), map[string]string{
-			"webhook_deliveries": "event_triggers,workflow_runs",
-			"workflow_step_runs": "workflow_runs",
+			"webhook_deliveries": "event_triggers,pipeline_runs",
+			"pipeline_step_runs": "pipeline_runs",
 		})
 	})
 
@@ -80,7 +80,7 @@ func TestSchemaForeignKeys(t *testing.T) {
 		testutil.AssertEqual(t, onDelete, map[string]string{
 			"connections": cascade, "deployment_versions": cascade, "environments": refused, "jobs": refused,
 			"log_drains": cascade, "notification_channels": cascade, "secrets": cascade,
-			"webhook_subscriptions": cascade, "workflows": refused,
+			"webhook_subscriptions": cascade, "pipelines": refused,
 		})
 	})
 

@@ -15,7 +15,7 @@ import (
 )
 
 // ChainRelay starts the chain of a run that ended and whose process did not start it. The statement
-// that ends a run with a chained job or workflow writes a run_chains row in the same transaction;
+// that ends a run with a chained job or pipeline writes a run_chains row in the same transaction;
 // the process that ended the run starts the chain and deletes the row, and this relay starts the
 // chain of every row that outlived its grace period. A start claims the key chain:<run id>, so a
 // chain that the process had started before it died is not started a second time.

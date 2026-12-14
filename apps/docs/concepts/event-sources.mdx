@@ -1,6 +1,6 @@
 ---
 title: "Event Sources"
-description: "Named inbound event channels that route external events to jobs and workflows."
+description: "Named inbound event channels that route external events to jobs and pipelines."
 ---
 
 ## Common Tasks
@@ -9,12 +9,12 @@ description: "Named inbound event channels that route external events to jobs an
 - [Use the Event Sources API](/api-reference/event-sources)
 - [Troubleshoot event triggers](/guides/troubleshooting-event-triggers)
 
-Event sources define where external events come from, such as third-party services, APIs, or your own services. Each source is a named inbound channel that routes events to one or more jobs or workflows through subscriptions.
+Event sources define where external events come from, such as third-party services, APIs, or your own services. Each source is a named inbound channel that routes events to one or more jobs or pipelines through subscriptions.
 
 ## Event Sources vs Event Triggers
 
-- **Event Sources** are inbound channels for receiving external events and routing them to jobs or workflows. They are always-on endpoints that evaluate subscriptions on every dispatch.
-- **Event Triggers** are durable waits used by workflow steps and runs to pause execution until a matching event arrives. They are created by in-flight runs and consumed once.
+- **Event Sources** are inbound channels for receiving external events and routing them to jobs or pipelines. They are always-on endpoints that evaluate subscriptions on every dispatch.
+- **Event Triggers** are durable waits used by pipeline steps and runs to pause execution until a matching event arrives. They are created by in-flight runs and consumed once.
 
 <Note>
 Event Sources push events into the system. Event Triggers wait for events from within the system.
@@ -25,9 +25,9 @@ Event Sources push events into the system. Event Triggers wait for events from w
 A subscription connects a source to a target. Two target types are supported:
 
 - **`job`**: when matched, a new job run is enqueued with `triggered_by: "event"` and the dispatched payload.
-- **`workflow`**: when matched, a new workflow run is triggered with the dispatched payload.
+- **`pipeline`**: when matched, a new pipeline run is triggered with the dispatched payload.
 
-A single event source can have multiple subscriptions, each pointing to a different target with its own filter expression. This lets one inbound event trigger several jobs and workflows at once.
+A single event source can have multiple subscriptions, each pointing to a different target with its own filter expression. This lets one inbound event trigger several jobs and pipelines at once.
 
 A source holds at most 100 subscriptions, disabled ones included. Subscribing one more returns `409` with code `limit_exceeded`. Set the [`subscriptions_per_source` limit](/configuration/environment-variables#usage-limits) to change the number.
 
@@ -116,7 +116,7 @@ A delivery that arrives while another with the same key is still being dispatche
 
 An event source belongs to the whole project. A key scoped to one environment can read it and subscribe its own targets to it, but creating, updating, or deleting it needs a project-wide key and is refused with `403`.
 
-A subscription is in the environment of the job or workflow it starts. A key scoped to one environment:
+A subscription is in the environment of the job or pipeline it starts. A key scoped to one environment:
 
 - lists the subscriptions of its environment and those of the whole project, such as one of a job with no environment;
 - deletes only a subscription it could have created. A subscription of the whole project answers `403`, and one of another environment answers `404`.
@@ -124,11 +124,11 @@ A subscription is in the environment of the job or workflow it starts. A key sco
 An API key scoped to one environment starts only the targets in that environment:
 
 - A job subscription starts when the job is in the key's environment.
-- A workflow subscription starts when the workflow runs at least one job and every job it can run is in the key's environment. That covers step jobs, compensation jobs, sub-workflows, and both versions of an active canary.
+- A pipeline subscription starts when the pipeline runs at least one job and every job it can run is in the key's environment. That covers step jobs, compensation jobs, sub-pipelines, and both versions of an active canary.
 
 Strait does not start the other targets. The dispatch counts only what started and leaves the others out of `results`, including what an earlier delivery of the same event did outside the key's environment. Nothing is stored for them, so a key that may start such a target can still retry it after a failure. The `event_source.dispatched` audit event lists each refused subscription under `refused_targets` with the reason `environment_denied`. A key that is not scoped to an environment starts every matching target.
 
-Subscribing follows the same rule: an environment-scoped key gets `404` when it subscribes a job or workflow that it could not start. A workflow that runs no job needs a project-wide key. See [Environments](/concepts/environments#environment-scoped-api-keys).
+Subscribing follows the same rule: an environment-scoped key gets `404` when it subscribes a job or pipeline that it could not start. A pipeline that runs no job needs a project-wide key. See [Environments](/concepts/environments#environment-scoped-api-keys).
 
 ### When to send an event again
 
@@ -204,6 +204,6 @@ curl -X POST http://localhost:8080/v1/events/dispatch \
 
 ## Related Concepts
 
-- [Event Triggers](/concepts/event-triggers): durable waits for events within workflow steps and runs.
+- [Event Triggers](/concepts/event-triggers): durable waits for events within pipeline steps and runs.
 - [Jobs](/concepts/jobs): the unit of work that event subscriptions can target.
-- [Workflows](/concepts/workflows): multi-step orchestrations that event subscriptions can target.
+- [Pipelines](/concepts/pipelines): multi-step orchestrations that event subscriptions can target.

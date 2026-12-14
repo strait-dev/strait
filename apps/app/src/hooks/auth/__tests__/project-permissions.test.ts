@@ -29,8 +29,8 @@ describe("flagsFromPermissions", () => {
       canWriteJobs: false,
       canTriggerJobs: false,
       canWriteRuns: false,
-      canWriteWorkflows: false,
-      canTriggerWorkflows: false,
+      canWritePipelines: false,
+      canTriggerPipelines: false,
       canWriteWebhooks: false,
       canManageApiKeys: false,
       canWriteProjects: false,
@@ -50,9 +50,9 @@ describe("flagsFromPermissions", () => {
     expect(jobs.canWriteJobs).toBe(true);
     expect(jobs.canTriggerJobs).toBe(true);
 
-    const workflows = flagsFromPermissions(["workflows:write"]);
-    expect(workflows.canWriteWorkflows).toBe(true);
-    expect(workflows.canTriggerWorkflows).toBe(true);
+    const pipelines = flagsFromPermissions(["pipelines:write"]);
+    expect(pipelines.canWritePipelines).toBe(true);
+    expect(pipelines.canTriggerPipelines).toBe(true);
   });
 
   it("does not treat a trigger scope as implying write", () => {
@@ -60,9 +60,9 @@ describe("flagsFromPermissions", () => {
     expect(jobs.canTriggerJobs).toBe(true);
     expect(jobs.canWriteJobs).toBe(false);
 
-    const workflows = flagsFromPermissions(["workflows:trigger"]);
-    expect(workflows.canTriggerWorkflows).toBe(true);
-    expect(workflows.canWriteWorkflows).toBe(false);
+    const pipelines = flagsFromPermissions(["pipelines:trigger"]);
+    expect(pipelines.canTriggerPipelines).toBe(true);
+    expect(pipelines.canWritePipelines).toBe(false);
   });
 
   it("maps management scopes without leaking into write scopes", () => {

@@ -627,8 +627,12 @@
     },
     "canary_deployment.created": {
       "type": "object",
-      "description": "Workflow canary deployment created.",
+      "description": "Pipeline canary deployment created.",
       "properties": {
+        "pipeline_id": {
+          "type": "string",
+          "description": "required"
+        },
         "source_version": {
           "type": "string",
           "description": "required"
@@ -640,14 +644,10 @@
         "traffic_pct": {
           "type": "string",
           "description": "required"
-        },
-        "workflow_id": {
-          "type": "string",
-          "description": "required"
         }
       },
       "required": [
-        "workflow_id",
+        "pipeline_id",
         "source_version",
         "target_version",
         "traffic_pct"
@@ -669,14 +669,14 @@
     },
     "canary_deployment.rolled_back": {
       "type": "object",
-      "description": "Workflow canary rolled back.",
+      "description": "Pipeline canary rolled back.",
       "properties": {
-        "workflow_id": {
+        "pipeline_id": {
           "type": "string",
           "description": "required"
         }
       },
-      "required": ["workflow_id"],
+      "required": ["pipeline_id"],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -694,18 +694,18 @@
     },
     "canary_deployment.updated": {
       "type": "object",
-      "description": "Workflow canary traffic adjusted.",
+      "description": "Pipeline canary traffic adjusted.",
       "properties": {
-        "traffic_pct": {
+        "pipeline_id": {
           "type": "string",
           "description": "required"
         },
-        "workflow_id": {
+        "traffic_pct": {
           "type": "string",
           "description": "required"
         }
       },
-      "required": ["workflow_id", "traffic_pct"],
+      "required": ["pipeline_id", "traffic_pct"],
       "x-forbidden-keys": [
         "secret",
         "value",
@@ -2253,6 +2253,600 @@
         "bearer"
       ]
     },
+    "pipeline.cloned": {
+      "type": "object",
+      "description": "Pipeline cloned from an existing definition.",
+      "properties": {
+        "new_name": {
+          "type": "string",
+          "description": "required"
+        },
+        "source_pipeline_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["source_pipeline_id", "new_name"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.created": {
+      "type": "object",
+      "description": "Pipeline DAG created.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "required"
+        },
+        "slug": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["name", "slug"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.deleted": {
+      "type": "object",
+      "description": "Pipeline deleted.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.dry_run": {
+      "type": "object",
+      "description": "Pipeline DAG dry-run validation.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.plan_requested": {
+      "type": "object",
+      "description": "Pipeline execution plan requested.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.triggered": {
+      "type": "object",
+      "description": "Pipeline run triggered (hot path, async audit).",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["run_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.updated": {
+      "type": "object",
+      "description": "Pipeline updated (non-breaking).",
+      "properties": {
+        "new_version": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["new_version"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline.updated_breaking": {
+      "type": "object",
+      "description": "Pipeline updated with a breaking change while active runs exist on the previous version.",
+      "properties": {
+        "new_version": {
+          "type": "string",
+          "description": "required"
+        },
+        "previous_version_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["previous_version_id", "new_version"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_dead_letter.replayed": {
+      "type": "object",
+      "description": "Pipeline dead letter replayed.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "required"
+        },
+        "subject_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["kind", "subject_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_policy.upserted": {
+      "type": "object",
+      "description": "Pipeline DAG policy upserted.",
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["project_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_run.bulk_cancelled": {
+      "type": "object",
+      "description": "Bulk pipeline run cancellation.",
+      "properties": {
+        "total": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["total"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_run.bulk_replayed": {
+      "type": "object",
+      "description": "Bulk pipeline run replay.",
+      "properties": {
+        "total": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["total"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_run.cancelled": {
+      "type": "object",
+      "description": "Pipeline run cancelled.",
+      "properties": {
+        "pipeline_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["pipeline_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_run.compensated": {
+      "type": "object",
+      "description": "Pipeline compensation (saga rollback) triggered.",
+      "properties": {
+        "pipeline_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["pipeline_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_run.paused": {
+      "type": "object",
+      "description": "Pipeline run paused.",
+      "properties": {
+        "pipeline_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["pipeline_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_run.resumed": {
+      "type": "object",
+      "description": "Pipeline run resumed.",
+      "properties": {
+        "pipeline_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["pipeline_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_run.retried": {
+      "type": "object",
+      "description": "Pipeline run retried into a new run id.",
+      "properties": {
+        "original_run_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["original_run_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_run.subtree_replayed": {
+      "type": "object",
+      "description": "Pipeline subtree replayed from a specific step.",
+      "properties": {
+        "from_step_ref": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["from_step_ref"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_step.approved": {
+      "type": "object",
+      "description": "Pipeline approval gate approved.",
+      "properties": {
+        "approver": {
+          "type": "string",
+          "description": "required"
+        },
+        "pipeline_run_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "step_ref": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["pipeline_run_id", "step_ref", "approver"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_step.force_completed": {
+      "type": "object",
+      "description": "Pipeline step force-completed by an operator.",
+      "properties": {
+        "pipeline_run_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "step_ref": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["pipeline_run_id", "step_ref"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_step.retried": {
+      "type": "object",
+      "description": "Pipeline step retried.",
+      "properties": {
+        "pipeline_run_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "step_ref": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["pipeline_run_id", "step_ref"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipeline_step.skipped": {
+      "type": "object",
+      "description": "Pipeline step skipped.",
+      "properties": {
+        "pipeline_run_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "step_ref": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["pipeline_run_id", "step_ref"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "pipelines.exported": {
+      "type": "object",
+      "description": "Pipeline definitions exported as a stream.",
+      "properties": {
+        "format": {
+          "type": "string",
+          "description": "required"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": ["format", "project_id"],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "project.created": {
       "type": "object",
       "description": "Project created.",
@@ -3470,600 +4064,6 @@
         }
       },
       "required": ["worker_id", "reason"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow.cloned": {
-      "type": "object",
-      "description": "Workflow cloned from an existing definition.",
-      "properties": {
-        "new_name": {
-          "type": "string",
-          "description": "required"
-        },
-        "source_workflow_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["source_workflow_id", "new_name"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow.created": {
-      "type": "object",
-      "description": "Workflow DAG created.",
-      "properties": {
-        "name": {
-          "type": "string",
-          "description": "required"
-        },
-        "slug": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["name", "slug"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow.deleted": {
-      "type": "object",
-      "description": "Workflow deleted.",
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow.dry_run": {
-      "type": "object",
-      "description": "Workflow DAG dry-run validation.",
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow.plan_requested": {
-      "type": "object",
-      "description": "Workflow execution plan requested.",
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow.triggered": {
-      "type": "object",
-      "description": "Workflow run triggered (hot path, async audit).",
-      "properties": {
-        "run_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["run_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow.updated": {
-      "type": "object",
-      "description": "Workflow updated (non-breaking).",
-      "properties": {
-        "new_version": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["new_version"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow.updated_breaking": {
-      "type": "object",
-      "description": "Workflow updated with a breaking change while active runs exist on the previous version.",
-      "properties": {
-        "new_version": {
-          "type": "string",
-          "description": "required"
-        },
-        "previous_version_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["previous_version_id", "new_version"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_dead_letter.replayed": {
-      "type": "object",
-      "description": "Workflow dead letter replayed.",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "description": "required"
-        },
-        "subject_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["kind", "subject_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_policy.upserted": {
-      "type": "object",
-      "description": "Workflow DAG policy upserted.",
-      "properties": {
-        "project_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["project_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_run.bulk_cancelled": {
-      "type": "object",
-      "description": "Bulk workflow run cancellation.",
-      "properties": {
-        "total": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["total"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_run.bulk_replayed": {
-      "type": "object",
-      "description": "Bulk workflow run replay.",
-      "properties": {
-        "total": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["total"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_run.cancelled": {
-      "type": "object",
-      "description": "Workflow run cancelled.",
-      "properties": {
-        "workflow_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["workflow_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_run.compensated": {
-      "type": "object",
-      "description": "Workflow compensation (saga rollback) triggered.",
-      "properties": {
-        "workflow_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["workflow_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_run.paused": {
-      "type": "object",
-      "description": "Workflow run paused.",
-      "properties": {
-        "workflow_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["workflow_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_run.resumed": {
-      "type": "object",
-      "description": "Workflow run resumed.",
-      "properties": {
-        "workflow_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["workflow_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_run.retried": {
-      "type": "object",
-      "description": "Workflow run retried into a new run id.",
-      "properties": {
-        "original_run_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["original_run_id"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_run.subtree_replayed": {
-      "type": "object",
-      "description": "Workflow subtree replayed from a specific step.",
-      "properties": {
-        "from_step_ref": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["from_step_ref"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_step.approved": {
-      "type": "object",
-      "description": "Workflow approval gate approved.",
-      "properties": {
-        "approver": {
-          "type": "string",
-          "description": "required"
-        },
-        "step_ref": {
-          "type": "string",
-          "description": "required"
-        },
-        "workflow_run_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["workflow_run_id", "step_ref", "approver"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_step.force_completed": {
-      "type": "object",
-      "description": "Workflow step force-completed by an operator.",
-      "properties": {
-        "step_ref": {
-          "type": "string",
-          "description": "required"
-        },
-        "workflow_run_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["workflow_run_id", "step_ref"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_step.retried": {
-      "type": "object",
-      "description": "Workflow step retried.",
-      "properties": {
-        "step_ref": {
-          "type": "string",
-          "description": "required"
-        },
-        "workflow_run_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["workflow_run_id", "step_ref"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflow_step.skipped": {
-      "type": "object",
-      "description": "Workflow step skipped.",
-      "properties": {
-        "step_ref": {
-          "type": "string",
-          "description": "required"
-        },
-        "workflow_run_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["workflow_run_id", "step_ref"],
-      "x-forbidden-keys": [
-        "secret",
-        "value",
-        "password",
-        "private_key",
-        "auth_header",
-        "webhook_secret",
-        "endpoint_signing_secret",
-        "signing_secret",
-        "api_key_plaintext",
-        "raw_key",
-        "token",
-        "bearer"
-      ]
-    },
-    "workflows.exported": {
-      "type": "object",
-      "description": "Workflow definitions exported as a stream.",
-      "properties": {
-        "format": {
-          "type": "string",
-          "description": "required"
-        },
-        "project_id": {
-          "type": "string",
-          "description": "required"
-        }
-      },
-      "required": ["format", "project_id"],
       "x-forbidden-keys": [
         "secret",
         "value",

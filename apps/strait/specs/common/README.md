@@ -35,23 +35,23 @@ Change `runMoves` in `internal/domain/run_state.go`, `testdata/run_state_moves.m
 `RunFSM.tla` together. `go test ./internal/domain/` names the move that differs, then `make specs`
 shows which models the new move opens.
 
-Not covered: the job-run states of a workflow step and the move tables of anything that is not a
-run, a workflow run, a step run or a journal step.
+Not covered: the job-run states of a pipeline step and the move tables of anything that is not a
+run, a pipeline run, a step run or a journal step.
 
-## The workflow modules
+## The pipeline modules
 
 | Module | Holds | Go code |
 |---|---|---|
-| `WorkflowFSM.tla` | `WfStates`, `WfMoves`, `TerminalWfStates`, `WfStep(s, t)` | `validWorkflowTransitions`, `ValidateWorkflowTransition`, `WorkflowRunStatus.IsTerminal` in `internal/domain/workflow_fsm.go` |
+| `PipelineFSM.tla` | `WfStates`, `WfMoves`, `TerminalWfStates`, `WfStep(s, t)` | `validPipelineTransitions`, `ValidatePipelineTransition`, `PipelineRunStatus.IsTerminal` in `internal/domain/pipeline_fsm.go` |
 | `StepRunFSM.tla` | `SRStates`, `SRMoves`, `SRReopens`, `FinalSRStates`, `SRStep(s, t)`, `SRReopen(s, t)` | `validStepTransitions`, `ValidateStepTransition`, `validStepReopens`, `ValidateStepReopen` in the same file |
 | `StepFSM.tla` | `StepStates`, `StepMoves`, `JournalStep(s, t)` | `stepMoves` in `internal/domain/step_state.go` |
 
 A spec links the module it uses, defines `WfMovesLegal`, `StepMovesLegal` or `JournalMovesLegal`
 over its variable, and lists it under `PROPERTIES` in its main configuration.
-`TestSpecsWorkflowFSMsMatchDomain` derives each table from the Go code (and checks the switch of
-`ValidateWorkflowTransition` and `ValidateStepTransition` against it), and `TestSpecsUseOneRunFSM`
+`TestSpecsPipelineFSMsMatchDomain` derives each table from the Go code (and checks the switch of
+`ValidatePipelineTransition` and `ValidateStepTransition` against it), and `TestSpecsUseOneRunFSM`
 fails a spec that links one of these modules without checking its steps, or that names a
-compensation state without extending `WorkflowFSM`. [workflowrun](../workflowrun/README.md) is the
+compensation state without extending `PipelineFSM`. [pipelinerun](../pipelinerun/README.md) is the
 model that uses them.
 
 ## The failure-reason rule

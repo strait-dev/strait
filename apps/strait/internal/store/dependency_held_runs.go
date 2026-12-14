@@ -27,7 +27,7 @@ type HeldRunCursor struct {
 //
 // Pages are keyed by (created_at, id), which no write changes, so a pass that reads page after
 // page lists each run it can see once however many older runs wait on a dependency that has not
-// ended. The list the workflow callback reads is cut at a fixed number of the oldest held runs
+// ended. The list the pipeline callback reads is cut at a fixed number of the oldest held runs
 // and so can hide a newer one.
 func (q *Queries) ListHeldRuns(ctx context.Context, system SystemScope, after *HeldRunCursor, limit int) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListHeldRuns")

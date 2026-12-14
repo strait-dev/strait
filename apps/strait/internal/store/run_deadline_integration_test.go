@@ -74,7 +74,7 @@ func TestAttemptTimeoutIsStoredOnTheRun(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-attempt-timeout-step"))
 		run := baseRun(job, newID())
-		run.TriggeredBy = domain.TriggerWorkflow
+		run.TriggeredBy = domain.TriggerPipeline
 		run.TimeoutSecsOverride = job.TimeoutSecs + 7
 		require.NoError(t, q.CreateRun(ctx, run))
 

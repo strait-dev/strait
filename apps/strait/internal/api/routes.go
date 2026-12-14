@@ -169,7 +169,7 @@ func (s *Server) routes() chi.Router {
 		installHumaErrorOverride()
 
 		humaConfig := huma.DefaultConfig("Strait API", "1.0.0")
-		humaConfig.Info.Description = "Production-grade job orchestration platform for background jobs and workflows."
+		humaConfig.Info.Description = "Production-grade job orchestration platform for background jobs and pipelines."
 		humaConfig.Servers = []*huma.Server{
 			{URL: "http://localhost:8080", Description: "Local self-hosted instance"},
 		}
@@ -528,10 +528,10 @@ func (s *Server) routes() chi.Router {
 					r.Get("/cost", TypedHandler(s, http.StatusOK, s.handleTagCost))
 				})
 
-				r.Route("/workflows", func(r chi.Router) {
-					r.Get("/completion-rates", TypedHandler(s, http.StatusOK, s.handleWorkflowCompletionRates))
-					r.Get("/summary", TypedHandler(s, http.StatusOK, s.handleWorkflowAnalyticsSummary))
-					r.Get("/{workflowID}/step-durations", TypedHandler(s, http.StatusOK, s.handleWorkflowStepDurations))
+				r.Route("/pipelines", func(r chi.Router) {
+					r.Get("/completion-rates", TypedHandler(s, http.StatusOK, s.handlePipelineCompletionRates))
+					r.Get("/summary", TypedHandler(s, http.StatusOK, s.handlePipelineAnalyticsSummary))
+					r.Get("/{pipelineID}/step-durations", TypedHandler(s, http.StatusOK, s.handlePipelineStepDurations))
 				})
 
 				r.Route("/webhooks", func(r chi.Router) {
@@ -608,7 +608,7 @@ func (s *Server) routes() chi.Router {
 		r.Route("/export", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/jobs", TypedHandler(s, http.StatusOK, s.handleExportJobs))
 			r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/runs", TypedHandler(s, http.StatusOK, s.handleExportRuns))
-			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/workflows", TypedHandler(s, http.StatusOK, s.handleExportWorkflows))
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/pipelines", TypedHandler(s, http.StatusOK, s.handleExportPipelines))
 		})
 
 		r.Route("/resource-policies", func(r chi.Router) {
@@ -625,48 +625,48 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeRBACManage)).Delete("/{policyID}", TypedHandler(s, http.StatusNoContent, s.handleDeleteTagPolicy))
 		})
 
-		r.Route("/workflow-policies", func(r chi.Router) {
-			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/{projectID}", TypedHandler(s, http.StatusOK, s.handleGetWorkflowPolicy))
-			r.With(s.requirePermission(domain.ScopeRBACManage)).Put("/{projectID}", TypedHandler(s, http.StatusOK, s.handleUpsertWorkflowPolicy))
+		r.Route("/pipeline-policies", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/{projectID}", TypedHandler(s, http.StatusOK, s.handleGetPipelinePolicy))
+			r.With(s.requirePermission(domain.ScopeRBACManage)).Put("/{projectID}", TypedHandler(s, http.StatusOK, s.handleUpsertPipelinePolicy))
 		})
 
-		r.Route("/workflows", func(r chi.Router) {
-			r.With(s.requirePermission(domain.ScopeWorkflowsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateWorkflow))
-			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWorkflows))
-			r.Route("/{workflowID}", func(r chi.Router) {
-				r.Use(s.requireWorkflowReach)
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetWorkflow))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdateWorkflow))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeleteWorkflow))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Post("/dry-run", TypedHandler(s, http.StatusOK, s.handleDryRunWorkflow))
-				r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsRead)).Post("/plan", TypedHandler(s, http.StatusOK, s.handleWorkflowPlan))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Post("/simulate", TypedHandler(s, http.StatusOK, s.handleSimulateWorkflow))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/graph", TypedHandler(s, http.StatusOK, s.handleWorkflowGraph))
-				r.With(s.requirePermission(domain.ScopeWorkflowsTrigger), s.idempotencyMiddleware).Post("/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerWorkflow))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite), s.idempotencyMiddleware).Post("/clone", TypedHandler(s, http.StatusCreated, s.handleCloneWorkflow))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/runs", TypedHandler(s, http.StatusOK, s.handleListWorkflowRuns))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/versions", TypedHandler(s, http.StatusOK, s.handleListWorkflowVersions))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/versions/{versionID}", TypedHandler(s, http.StatusOK, s.handleGetWorkflowVersion))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/versions/{versionID}/steps", TypedHandler(s, http.StatusOK, s.handleListWorkflowVersionSteps))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/versions/{fromVersionID}/diff/{toVersionID}", TypedHandler(s, http.StatusOK, s.handleWorkflowVersionDiff))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/versions/{versionID}/impact", TypedHandler(s, http.StatusOK, s.handleWorkflowVersionImpact))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/active-versions", TypedHandler(s, http.StatusOK, s.handleGetActiveVersions))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Patch("/canary", TypedHandler(s, http.StatusOK, s.handleUpdateCanaryDeployment))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/canary", TypedHandler(s, http.StatusOK, s.handleGetCanaryStatus))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/canary/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackCanaryDeployment))
+		r.Route("/pipelines", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopePipelinesWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreatePipeline))
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListPipelines))
+			r.Route("/{pipelineID}", func(r chi.Router) {
+				r.Use(s.requirePipelineReach)
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetPipeline))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Patch("/", TypedHandler(s, http.StatusOK, s.handleUpdatePipeline))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Delete("/", TypedHandler(s, http.StatusNoContent, s.handleDeletePipeline))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Post("/dry-run", TypedHandler(s, http.StatusOK, s.handleDryRunPipeline))
+				r.With(s.requireProjectContext, s.requirePermission(domain.ScopePipelinesRead)).Post("/plan", TypedHandler(s, http.StatusOK, s.handlePipelinePlan))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Post("/simulate", TypedHandler(s, http.StatusOK, s.handleSimulatePipeline))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/graph", TypedHandler(s, http.StatusOK, s.handlePipelineGraph))
+				r.With(s.requirePermission(domain.ScopePipelinesTrigger), s.idempotencyMiddleware).Post("/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerPipeline))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite), s.idempotencyMiddleware).Post("/clone", TypedHandler(s, http.StatusCreated, s.handleClonePipeline))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/runs", TypedHandler(s, http.StatusOK, s.handleListPipelineRuns))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/versions", TypedHandler(s, http.StatusOK, s.handleListPipelineVersions))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/versions/{versionID}", TypedHandler(s, http.StatusOK, s.handleGetPipelineVersion))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/versions/{versionID}/steps", TypedHandler(s, http.StatusOK, s.handleListPipelineVersionSteps))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/versions/{fromVersionID}/diff/{toVersionID}", TypedHandler(s, http.StatusOK, s.handlePipelineVersionDiff))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/versions/{versionID}/impact", TypedHandler(s, http.StatusOK, s.handlePipelineVersionImpact))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/active-versions", TypedHandler(s, http.StatusOK, s.handleGetActiveVersions))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Patch("/canary", TypedHandler(s, http.StatusOK, s.handleUpdateCanaryDeployment))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/canary", TypedHandler(s, http.StatusOK, s.handleGetCanaryStatus))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/canary/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackCanaryDeployment))
 			})
 		})
 
-		r.With(s.requirePermission(domain.ScopeWorkflowsWrite), s.idempotencyMiddleware).Post("/canary-deployments", TypedHandler(s, http.StatusCreated, s.handleCreateCanaryDeployment))
+		r.With(s.requirePermission(domain.ScopePipelinesWrite), s.idempotencyMiddleware).Post("/canary-deployments", TypedHandler(s, http.StatusCreated, s.handleCreateCanaryDeployment))
 
 		r.Route("/deployments", func(r chi.Router) {
 			r.Use(s.requireProjectContext)
-			r.With(s.requirePermission(domain.ScopeWorkflowsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateDeploymentVersion))
-			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListDeploymentVersions))
+			r.With(s.requirePermission(domain.ScopePipelinesWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateDeploymentVersion))
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListDeploymentVersions))
 			r.Route("/{deploymentID}", func(r chi.Router) {
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/finalize", TypedHandler(s, http.StatusOK, s.handleFinalizeDeploymentVersion))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/promote", TypedHandler(s, http.StatusOK, s.handlePromoteDeploymentVersion))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackDeploymentVersion))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/finalize", TypedHandler(s, http.StatusOK, s.handleFinalizeDeploymentVersion))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/promote", TypedHandler(s, http.StatusOK, s.handlePromoteDeploymentVersion))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackDeploymentVersion))
 			})
 		})
 
@@ -683,7 +683,7 @@ func (s *Server) routes() chi.Router {
 			})
 		})
 		r.With(
-			s.requireAnyPermission(domain.ScopeJobsTrigger, domain.ScopeWorkflowsTrigger),
+			s.requireAnyPermission(domain.ScopeJobsTrigger, domain.ScopePipelinesTrigger),
 			rateLimit(triggerRateLimitRequests, triggerRateLimitWindow),
 		).Post("/events/dispatch", TypedHandler(s, http.StatusOK, s.handleDispatchEvent))
 
@@ -692,45 +692,45 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/stats", TypedHandler(s, http.StatusOK, s.handleGetEventTriggerStats))
 			r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/purge", TypedHandler(s, http.StatusOK, s.handlePurgeEventTriggers))
 			r.Route("/prefix/{prefix}", func(r chi.Router) {
-				r.With(s.requireAnyPermission(domain.ScopeJobsTrigger, domain.ScopeWorkflowsTrigger), s.idempotencyMiddleware, rateLimit(triggerRateLimitRequests, triggerRateLimitWindow)).Post("/send", TypedHandler(s, http.StatusOK, s.handleSendEventByPrefix))
+				r.With(s.requireAnyPermission(domain.ScopeJobsTrigger, domain.ScopePipelinesTrigger), s.idempotencyMiddleware, rateLimit(triggerRateLimitRequests, triggerRateLimitWindow)).Post("/send", TypedHandler(s, http.StatusOK, s.handleSendEventByPrefix))
 			})
 			r.Route("/{eventKey}", func(r chi.Router) {
 				r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetEventTrigger))
-				r.With(s.requireAnyPermission(domain.ScopeJobsWrite, domain.ScopeWorkflowsWrite)).Delete("/", TypedHandler(s, http.StatusOK, s.handleCancelEventTrigger))
-				r.With(s.requireAnyPermission(domain.ScopeJobsTrigger, domain.ScopeWorkflowsTrigger), s.idempotencyMiddleware, rateLimit(triggerRateLimitRequests, triggerRateLimitWindow)).Post("/send", TypedHandler(s, http.StatusOK, s.handleSendEvent))
+				r.With(s.requireAnyPermission(domain.ScopeJobsWrite, domain.ScopePipelinesWrite)).Delete("/", TypedHandler(s, http.StatusOK, s.handleCancelEventTrigger))
+				r.With(s.requireAnyPermission(domain.ScopeJobsTrigger, domain.ScopePipelinesTrigger), s.idempotencyMiddleware, rateLimit(triggerRateLimitRequests, triggerRateLimitWindow)).Post("/send", TypedHandler(s, http.StatusOK, s.handleSendEvent))
 			})
 		})
 
-		r.Route("/workflow-dead-letters", func(r chi.Router) {
-			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWorkflowDeadLetters))
-			r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/{deadLetterID}/replay", TypedHandler(s, http.StatusOK, s.handleReplayWorkflowDeadLetter))
+		r.Route("/pipeline-dead-letters", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListPipelineDeadLetters))
+			r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/{deadLetterID}/replay", TypedHandler(s, http.StatusOK, s.handleReplayPipelineDeadLetter))
 		})
 
-		r.Route("/workflow-runs", func(r chi.Router) {
-			r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWorkflowRunsByProject))
-			r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/bulk-cancel", TypedHandler(s, http.StatusOK, s.handleBulkCancelWorkflowRuns))
-			r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/bulk-replay", TypedHandler(s, http.StatusOK, s.handleBulkReplayWorkflowRuns))
-			r.Route("/{workflowRunID}", func(r chi.Router) {
-				r.Use(s.requireWorkflowRunReach)
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetWorkflowRun))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Delete("/", TypedHandler(s, http.StatusOK, s.handleCancelWorkflowRun))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/pause", TypedHandler(s, http.StatusOK, s.handlePauseWorkflowRun))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/resume", TypedHandler(s, http.StatusOK, s.handleResumeWorkflowRun))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/labels", TypedHandler(s, http.StatusOK, s.handleGetWorkflowRunLabels))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/steps", TypedHandler(s, http.StatusOK, s.handleListWorkflowStepRuns))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/graph", TypedHandler(s, http.StatusOK, s.handleGetWorkflowRunGraph))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/explain", TypedHandler(s, http.StatusOK, s.handleGetWorkflowRunExplain))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/timeline", TypedHandler(s, http.StatusOK, s.handleGetWorkflowRunTimeline))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/steps/{stepRef}/approve", TypedHandler(s, http.StatusOK, s.handleApproveWorkflowStep))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/steps/{stepRef}/skip", TypedHandler(s, http.StatusOK, s.handleSkipWorkflowStep))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/steps/{stepRef}/force-complete", TypedHandler(s, http.StatusOK, s.handleForceCompleteWorkflowStep))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/steps/{stepRef}/retry", TypedHandler(s, http.StatusOK, s.handleRetryWorkflowStep))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/steps/{stepRef}/replay-subtree", TypedHandler(s, http.StatusOK, s.handleReplayWorkflowSubtree))
-				r.With(s.requirePermission(domain.ScopeWorkflowsTrigger)).Post("/retry", TypedHandler(s, http.StatusCreated, s.handleRetryWorkflowRun))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/debug", TypedHandler(s, http.StatusOK, s.handleGetWorkflowRunDebug))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/compare/{otherRunID}", TypedHandler(s, http.StatusOK, s.handleCompareWorkflowRuns))
-				r.With(s.requirePermission(domain.ScopeWorkflowsWrite)).Post("/compensate", TypedHandler(s, http.StatusOK, s.handleCompensateWorkflowRun))
-				r.With(s.requirePermission(domain.ScopeWorkflowsRead)).Get("/compensation-plan", TypedHandler(s, http.StatusOK, s.handleGetCompensationPlan))
+		r.Route("/pipeline-runs", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListPipelineRunsByProject))
+			r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/bulk-cancel", TypedHandler(s, http.StatusOK, s.handleBulkCancelPipelineRuns))
+			r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/bulk-replay", TypedHandler(s, http.StatusOK, s.handleBulkReplayPipelineRuns))
+			r.Route("/{pipelineRunID}", func(r chi.Router) {
+				r.Use(s.requirePipelineRunReach)
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetPipelineRun))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Delete("/", TypedHandler(s, http.StatusOK, s.handleCancelPipelineRun))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/pause", TypedHandler(s, http.StatusOK, s.handlePausePipelineRun))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/resume", TypedHandler(s, http.StatusOK, s.handleResumePipelineRun))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/labels", TypedHandler(s, http.StatusOK, s.handleGetPipelineRunLabels))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/steps", TypedHandler(s, http.StatusOK, s.handleListPipelineStepRuns))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/graph", TypedHandler(s, http.StatusOK, s.handleGetPipelineRunGraph))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/explain", TypedHandler(s, http.StatusOK, s.handleGetPipelineRunExplain))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/timeline", TypedHandler(s, http.StatusOK, s.handleGetPipelineRunTimeline))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/steps/{stepRef}/approve", TypedHandler(s, http.StatusOK, s.handleApprovePipelineStep))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/steps/{stepRef}/skip", TypedHandler(s, http.StatusOK, s.handleSkipPipelineStep))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/steps/{stepRef}/force-complete", TypedHandler(s, http.StatusOK, s.handleForceCompletePipelineStep))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/steps/{stepRef}/retry", TypedHandler(s, http.StatusOK, s.handleRetryPipelineStep))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/steps/{stepRef}/replay-subtree", TypedHandler(s, http.StatusOK, s.handleReplayPipelineSubtree))
+				r.With(s.requirePermission(domain.ScopePipelinesTrigger)).Post("/retry", TypedHandler(s, http.StatusCreated, s.handleRetryPipelineRun))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/debug", TypedHandler(s, http.StatusOK, s.handleGetPipelineRunDebug))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/compare/{otherRunID}", TypedHandler(s, http.StatusOK, s.handleComparePipelineRuns))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/compensate", TypedHandler(s, http.StatusOK, s.handleCompensatePipelineRun))
+				r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/compensation-plan", TypedHandler(s, http.StatusOK, s.handleGetCompensationPlan))
 			})
 		})
 

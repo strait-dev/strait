@@ -70,7 +70,7 @@ Expected result: the response includes an event source ID.
 
 ## 4. Subscribe a Target
 
-Subscribe a job or workflow to the event source:
+Subscribe a job or pipeline to the event source:
 
 ```bash
 curl -sS -X POST "$STRAIT_BASE_URL/v1/event-sources/$STRAIT_EVENT_SOURCE_ID/subscribe" \
@@ -101,7 +101,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/events/dispatch" \
   --data @apps/docs/examples/requests/dispatch-event.json | jq
 ```
 
-For workflow wait steps, you can also send directly to an event key:
+For pipeline wait steps, you can also send directly to an event key:
 
 ```bash
 curl -sS -X POST "$STRAIT_BASE_URL/v1/events/invoice:paid:cus_abc123/send" \
@@ -114,14 +114,14 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/events/invoice:paid:cus_abc123/send" \
 }' | jq
 ```
 
-Expected result: matching jobs or workflow waits receive the event.
+Expected result: matching jobs or pipeline waits receive the event.
 
 ## 6. Operate Safely
 
 | Need | Action |
 |---|---|
 | Deliver Strait status changes to your system | Create webhook subscriptions. |
-| Resume workflows after third-party callbacks | Create event sources and event triggers. |
+| Resume pipelines after third-party callbacks | Create event sources and event triggers. |
 | Prove an endpoint is reachable | Test the webhook subscription. |
 | Avoid duplicate external effects | Verify webhook signatures and deduplicate event IDs in your receiver. |
 | Route only matching events | Use event source subscriptions with filters. |
@@ -141,4 +141,4 @@ Expected result: matching jobs or workflow waits receive the event.
 - [Webhook Subscriptions](/concepts/webhook-subscriptions)
 - [Event Sources](/concepts/event-sources)
 - [Event Triggers](/guides/event-triggers)
-- [Workflow Approvals](/guides/workflow-approvals)
+- [Pipeline Approvals](/guides/pipeline-approvals)

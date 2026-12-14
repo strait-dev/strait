@@ -3,7 +3,7 @@
 ## Promise
 
 A customer worker answers a run, and the run may have been taken from it since: the reaper gave up the
-attempt, a workflow was paused and resumed, the engine shut down, or the run ended. The worker keeps its
+attempt, a pipeline was paused and resumed, the engine shut down, or the run ended. The worker keeps its
 answer and reports it on every new stream, to any gateway. Three parties apply a recorded answer: the
 engine that waits for it, the gateway when no engine does, and the sweep when both are gone. A `gateway`
 process has no executor and applies none: it records, and an engine or the sweep applies.

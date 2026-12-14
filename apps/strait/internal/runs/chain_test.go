@@ -25,34 +25,34 @@ type fakeChainStore struct {
 	spent  int64
 	queued int
 
-	policy    *domain.WorkflowPolicy
+	policy    *domain.PipelinePolicy
 	policyErr error
-	steps     []domain.WorkflowStep
+	steps     []domain.PipelineStep
 }
 
-func (s *fakeChainStore) GetWorkflowPolicyByProjectScoped(context.Context, store.ProjectScope) (*domain.WorkflowPolicy, error) {
+func (s *fakeChainStore) GetPipelinePolicyByProjectScoped(context.Context, store.ProjectScope) (*domain.PipelinePolicy, error) {
 	return s.policy, s.policyErr
 }
 
-func (s *fakeChainStore) GetWorkflowScoped(_ context.Context, _ store.ProjectScope, id string) (*domain.Workflow, error) {
-	return &domain.Workflow{ID: id, Version: 3}, nil
+func (s *fakeChainStore) GetPipelineScoped(_ context.Context, _ store.ProjectScope, id string) (*domain.Pipeline, error) {
+	return &domain.Pipeline{ID: id, Version: 3}, nil
 }
 
-func (s *fakeChainStore) ListStepsByWorkflowVersionScoped(_ context.Context, _ store.ProjectScope, _ string, version int) ([]domain.WorkflowStep, error) {
+func (s *fakeChainStore) ListStepsByPipelineVersionScoped(_ context.Context, _ store.ProjectScope, _ string, version int) ([]domain.PipelineStep, error) {
 	if version != 3 {
 		return nil, nil
 	}
 	return s.steps, nil
 }
 
-// fakeWorkflowStarter records whether the engine was asked to start a workflow.
-type fakeWorkflowStarter struct{ started int }
+// fakePipelineStarter records whether the engine was asked to start a pipeline.
+type fakePipelineStarter struct{ started int }
 
-func (f *fakeWorkflowStarter) TriggerWorkflow(_ context.Context, workflowID, projectID string, _ json.RawMessage,
+func (f *fakePipelineStarter) TriggerPipeline(_ context.Context, pipelineID, projectID string, _ json.RawMessage,
 	_ string, _ []domain.StepOverride, _ map[string]string,
-) (*domain.WorkflowRun, error) {
+) (*domain.PipelineRun, error) {
 	f.started++
-	return &domain.WorkflowRun{ID: "wf-run", WorkflowID: workflowID, ProjectID: projectID}, nil
+	return &domain.PipelineRun{ID: "wf-run", PipelineID: pipelineID, ProjectID: projectID}, nil
 }
 
 func (s *fakeChainStore) GetJob(context.Context, string) (*domain.Job, error) { return s.job, nil }
@@ -199,40 +199,40 @@ func TestChainEnqueue(t *testing.T) {
 	}
 }
 
-func TestChainTriggerWorkflowPolicy(t *testing.T) {
+func TestChainTriggerPipelinePolicy(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	gated := []domain.WorkflowStep{{StepRef: "deploy", StepType: domain.WorkflowStepTypeJob}}
+	gated := []domain.PipelineStep{{StepRef: "deploy", StepType: domain.PipelineStepTypeJob}}
 	tags := map[string]string{domain.ChainTagSourceRun: "run-1"}
-	trigger := func(s *fakeChainStore) (*fakeWorkflowStarter, error) {
-		starter := &fakeWorkflowStarter{}
+	trigger := func(s *fakeChainStore) (*fakePipelineStarter, error) {
+		starter := &fakePipelineStarter{}
 		_, err := runs.NewChain(s, &fakeQueue{}, starter, runs.ChainConfig{}).
-			TriggerWorkflow(ctx, "wf", "project", nil, domain.TriggerJobCompletion, nil, tags)
+			TriggerPipeline(ctx, "wf", "project", nil, domain.TriggerJobCompletion, nil, tags)
 		return starter, err
 	}
 
-	t.Run("PIPE-021 a chained workflow that breaks the project policy is refused", func(t *testing.T) {
+	t.Run("PIPE-021 a chained pipeline that breaks the project policy is refused", func(t *testing.T) {
 		t.Parallel()
 
 		starter, err := trigger(&fakeChainStore{
-			policy: &domain.WorkflowPolicy{RequireApprovalForDeploy: true}, steps: gated,
+			policy: &domain.PipelinePolicy{RequireApprovalForDeploy: true}, steps: gated,
 		})
 
 		require.ErrorIs(t, err, domain.ErrChainRefused)
 		require.ErrorContains(t, err, "approval step is required")
-		assert.Zero(t, starter.started, "the workflow was started")
+		assert.Zero(t, starter.started, "the pipeline was started")
 	})
 
-	t.Run("PIPE-021 a chained workflow the policy allows is started", func(t *testing.T) {
+	t.Run("PIPE-021 a chained pipeline the policy allows is started", func(t *testing.T) {
 		t.Parallel()
 
-		starter, err := trigger(&fakeChainStore{policy: &domain.WorkflowPolicy{MaxDepth: 1}, steps: gated})
+		starter, err := trigger(&fakeChainStore{policy: &domain.PipelinePolicy{MaxDepth: 1}, steps: gated})
 
 		require.NoError(t, err)
 		assert.Equal(t, 1, starter.started)
 	})
 
-	t.Run("PIPE-021 a project without a policy starts the chained workflow", func(t *testing.T) {
+	t.Run("PIPE-021 a project without a policy starts the chained pipeline", func(t *testing.T) {
 		t.Parallel()
 
 		starter, err := trigger(&fakeChainStore{})

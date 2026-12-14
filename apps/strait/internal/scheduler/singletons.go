@@ -101,7 +101,7 @@ func (s Singleton) FailsOverInTarget() bool { return s.Bound <= FailoverTarget }
 func Singletons() []Singleton {
 	singletons := []Singleton{
 		{Name: "outbox_relay", LockID: store.OutboxRelayLockID, Bound: time.Second, Owner: "events", Component: outboxRelayComponentName},
-		{Name: "timers", LockID: store.TimerLeaderLockID, Bound: store.TimerIdleInterval, Owner: "workflow"},
+		{Name: "timers", LockID: store.TimerLeaderLockID, Bound: store.TimerIdleInterval, Owner: "pipeline"},
 		{Name: "due_runs", LockID: store.DueRunLeaderLockID, Bound: store.TimerIdleInterval},
 		{Name: "cron_leader", LockID: cronLeaderLockID, Bound: leaderRetryInterval},
 		{Name: QueueTickerName, LockID: QueueTickerLockID, Bound: leaderRetryInterval, Owner: "queue", Component: queueTickerComponentName},

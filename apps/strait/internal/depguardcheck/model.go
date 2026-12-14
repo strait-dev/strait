@@ -231,7 +231,6 @@ func currentUnits() []Unit {
 		current("webhook", "internal/webhook"),
 		// worker becomes part of runs, which may import dispatch.
 		current("worker", "internal/worker", "internal/dispatch"),
-		current("workflow", "internal/workflow", "internal/fanout"),
 	}
 }
 

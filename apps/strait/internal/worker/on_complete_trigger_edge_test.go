@@ -230,18 +230,18 @@ func TestExtractPath_IntermediateNonMap(t *testing.T) {
 
 func TestOnCompleteTrigger_EmptyResult(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 	}
 
 	// Empty result should still trigger with nil payload.
@@ -255,12 +255,12 @@ func TestOnCompleteTrigger_EmptyResult(t *testing.T) {
 
 func TestOnCompleteTrigger_LargePayload(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/process": {ID: "wf-2"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	// Build a large result.
@@ -274,7 +274,7 @@ func TestOnCompleteTrigger_LargePayload(t *testing.T) {
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
-		OnCompleteTriggerWorkflow: "process",
+		OnCompleteTriggerPipeline: "process",
 	}
 
 	oct.MaybeTrigger(context.Background(), run, job, result)
@@ -290,18 +290,18 @@ func TestOnCompleteTrigger_LargePayload(t *testing.T) {
 
 func TestOnCompleteTrigger_PayloadMappingError(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID: "job-1", ProjectID: "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 		OnCompletePayloadMapping:  json.RawMessage(`invalid json`),
 	}
 	result := json.RawMessage(`{"data": "value"}`)
@@ -322,12 +322,12 @@ func TestOnCompleteTrigger_PayloadMappingError(t *testing.T) {
 
 func TestOnCompleteTrigger_ConcurrentTriggers(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	wg := tasks.New(t)
@@ -340,7 +340,7 @@ func TestOnCompleteTrigger_ConcurrentTriggers(t *testing.T) {
 			}
 			job := &domain.Job{
 				ID: fmt.Sprintf("job-%d", i), ProjectID: "proj-1",
-				OnCompleteTriggerWorkflow: "deploy",
+				OnCompleteTriggerPipeline: "deploy",
 			}
 			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{}`))
 		})
@@ -373,13 +373,13 @@ func TestOnCompleteTrigger_AllNonCompletedStatuses(t *testing.T) {
 	for _, status := range statuses {
 		t.Run(string(status), func(t *testing.T) {
 			t.Parallel()
-			trigger := &mockWorkflowTriggerer{}
+			trigger := &mockPipelineTriggerer{}
 			oct := NewOnCompleteTrigger(
-				&mockWorkflowLookup{workflows: map[string]*domain.Workflow{"p/w": {ID: "wf"}}},
+				&mockPipelineLookup{pipelines: map[string]*domain.Pipeline{"p/w": {ID: "wf"}}},
 				trigger, nil, nil, nil,
 			)
 			run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: status}
-			job := &domain.Job{ID: "j", ProjectID: "p", OnCompleteTriggerWorkflow: "w"}
+			job := &domain.Job{ID: "j", ProjectID: "p", OnCompleteTriggerPipeline: "w"}
 			oct.MaybeTrigger(context.Background(), run, job, nil)
 
 			trigger.mu.Lock()

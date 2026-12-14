@@ -114,7 +114,7 @@ processes were given.
   reaches fails the loop after `PointTimeout`.
 - `KillAll(ctx, procs)` and `KillsFromEnv(tb, def)` (`STRAIT_CRASH_KILLS`).
 
-**Chains** (`chain.go`): `CreateChain(ctx, name, steps)` creates one job and a workflow of steps
+**Chains** (`chain.go`): `CreateChain(ctx, name, steps)` creates one job and a pipeline of steps
 that each depend on the one before, and `ChainStepRef(i)` names step i. Run alone, the calls of a
 chain reach the endpoint in step order, so `Endpoint.Calls()` gives the handoffs.
 `TestStepHandoffLatency` measures them with a poll that never comes in the test.
@@ -171,9 +171,9 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   notification channel: `Publish`, `Completed`, `Sinks`, and `WaitPublished` read what each sink
   holds. `WatchRuns` collects the live updates from Redis, and `StartStream` publishes at a
   steady rate. `ProxyRedis(ctx)` cuts the path to Redis, as `ProxyPostgres` does for Postgres.
-- `HoldRelayAt(ctx, AtWorkflowStatusWrite(status))` holds the write that moves a workflow run,
-  before it commits, and `ListenToWorkflows` gives the stack project a webhook receiver and the
-  live workflow run updates (`workflow_status.go`). Every process progresses workflows, so a test
+- `HoldRelayAt(ctx, AtPipelineStatusWrite(status))` holds the write that moves a pipeline run,
+  before it commits, and `ListenToPipelines` gives the stack project a webhook receiver and the
+  live pipeline run updates (`pipeline_status.go`). Every process progresses pipelines, so a test
   that wants none of them alive at the commit kills them all.
 
 ## Hides
@@ -203,7 +203,7 @@ its environment, signals, and its logs. Nothing imports it.
 ## Data
 
 Owns no table of the engine. Each stack creates and drops its own database and reads `runs` and
-its attempts, slots, and timeline, the workflow tables, and the outbox and its sinks for the
+its attempts, slots, and timeline, the pipeline tables, and the outbox and its sinks for the
 projects it created. The relay gates add the table `crash_relay_gates` and triggers to that
 database.
 
@@ -358,7 +358,7 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).
-- `workflow_status_test.go`: what follows a workflow run's status change when every process dies
+- `pipeline_status_test.go`: what follows a pipeline run's status change when every process dies
   with the commit (PIPE-191).
 - `parked_test.go`: a worker killed between freeing a concurrency slot and sending the next parked
   run, before and after the commit (DUR-062, RUNS-185). The test holds the job's park lock to stop

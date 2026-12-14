@@ -400,7 +400,7 @@ func TestSSETokenAuth_ProjectActivityStreamBypassesAPIKeyAuth(t *testing.T) {
 		Scopes: []string{
 			domain.ScopeJobsRead,
 			domain.ScopeRunsRead,
-			domain.ScopeWorkflowsRead,
+			domain.ScopePipelinesRead,
 		},
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)

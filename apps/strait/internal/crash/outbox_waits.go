@@ -20,7 +20,7 @@ import (
 // AtApprovalDecision holds the commit of the transaction that approves a step.
 func AtApprovalDecision() RelayPoint {
 	return RelayPoint{
-		table: "workflow_step_approvals", timing: triggerAfterUpdate, level: triggerRowLevel,
+		table: "pipeline_step_approvals", timing: triggerAfterUpdate, level: triggerRowLevel,
 		when: "WHEN (NEW.status = 'approved')", atCommit: true,
 	}
 }
@@ -78,14 +78,14 @@ func (s *Stack) CreateWaitPipeline(ctx context.Context, name, notifyURL string) 
 		bodyName:      name,
 		bodySlug:      name,
 		bodySteps: []map[string]any{{
-			bodyStepRef: "wait", "step_type": string(domain.WorkflowStepTypeWaitForEvent),
+			bodyStepRef: "wait", "step_type": string(domain.PipelineStepTypeWaitForEvent),
 			"event_key": name + "-key", "event_timeout_secs": 3600, "event_notify_url": notifyURL,
 		}},
 	}
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/workflows/", "", body, &out)
+	status, err := s.post(ctx, "/v1/pipelines/", "", body, &out)
 	if err != nil {
 		return "", fmt.Errorf("create wait pipeline %s: %w", name, err)
 	}
@@ -154,7 +154,7 @@ func (s *Stack) ReadAnalytics(url, database string) (*Analytics, error) {
 
 // ApprovalRows counts the rows of the approval in the status, under the project.
 func (a *Analytics) ApprovalRows(ctx context.Context, projectID, approvalID, status string) (int, error) {
-	return a.count(ctx, `SELECT count() FROM workflow_approval_events
+	return a.count(ctx, `SELECT count() FROM pipeline_approval_events
 		WHERE project_id = ? AND approval_id = ? AND status = ?`, projectID, approvalID, status)
 }
 

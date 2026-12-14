@@ -53,11 +53,11 @@ type UpdateJobRequest struct {
 	ExecutionMode             *string             `json:"execution_mode,omitempty" validate:"omitempty,oneof=http worker"`
 	QueueName                 *string             `json:"queue_name,omitempty"`
 	PoisonPillThreshold       *int                `json:"poison_pill_threshold,omitempty" validate:"omitempty,min=1" doc:"Consecutive identical errors before auto-quarantine to DLQ. NULL or 0 disables."`
-	OnCompleteTriggerWorkflow *string             `json:"on_complete_trigger_workflow,omitempty"`
+	OnCompleteTriggerPipeline *string             `json:"on_complete_trigger_pipeline,omitempty"`
 	OnCompleteTriggerJob      *string             `json:"on_complete_trigger_job,omitempty"`
 	OnCompletePayloadMapping  *json.RawMessage    `json:"on_complete_payload_mapping,omitempty"`
 	OnFailureTriggerJob       *string             `json:"on_failure_trigger_job,omitempty"`
-	OnFailureTriggerWorkflow  *string             `json:"on_failure_trigger_workflow,omitempty"`
+	OnFailureTriggerPipeline  *string             `json:"on_failure_trigger_pipeline,omitempty"`
 	OnFailurePayloadMapping   *json.RawMessage    `json:"on_failure_payload_mapping,omitempty"`
 }
 
@@ -300,8 +300,8 @@ func (s *Server) applyJobMetadataUpdate(job *domain.Job, req UpdateJobRequest) e
 }
 
 func applyJobChainingUpdate(job *domain.Job, req UpdateJobRequest) {
-	if req.OnCompleteTriggerWorkflow != nil {
-		job.OnCompleteTriggerWorkflow = *req.OnCompleteTriggerWorkflow
+	if req.OnCompleteTriggerPipeline != nil {
+		job.OnCompleteTriggerPipeline = *req.OnCompleteTriggerPipeline
 	}
 	if req.OnCompleteTriggerJob != nil {
 		job.OnCompleteTriggerJob = *req.OnCompleteTriggerJob
@@ -312,8 +312,8 @@ func applyJobChainingUpdate(job *domain.Job, req UpdateJobRequest) {
 	if req.OnFailureTriggerJob != nil {
 		job.OnFailureTriggerJob = *req.OnFailureTriggerJob
 	}
-	if req.OnFailureTriggerWorkflow != nil {
-		job.OnFailureTriggerWorkflow = *req.OnFailureTriggerWorkflow
+	if req.OnFailureTriggerPipeline != nil {
+		job.OnFailureTriggerPipeline = *req.OnFailureTriggerPipeline
 	}
 	if req.OnFailurePayloadMapping != nil {
 		job.OnFailurePayloadMapping = *req.OnFailurePayloadMapping

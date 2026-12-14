@@ -1,6 +1,6 @@
 ------------------------------ MODULE AuditedChange ------------------------------
 \* Changes that must never be stored without their audit event: the approval of a
-\* workflow step, and the automatic rotation of one API key by passes that may die,
+\* pipeline step, and the automatic rotation of one API key by passes that may die,
 \* lose the database or the answer of a commit, and overlap.
 EXTENDS Naturals, FiniteSets
 

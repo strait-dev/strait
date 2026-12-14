@@ -158,7 +158,7 @@ func TestScanRun_AllFields(t *testing.T) {
 	errMsg := "partial failure"
 	parentRunID := "parent-001"
 	idempotencyKey := "idem-abc"
-	workflowStepRunID := "step-run-001"
+	pipelineStepRunID := "step-run-001"
 	continuationOf := "cont-001"
 	jobVersionID := "jv-001"
 	createdBy := "user-1"
@@ -192,7 +192,7 @@ func TestScanRun_AllFields(t *testing.T) {
 			&idempotencyKey,              // IdempotencyKey
 			3,                            // JobVersion
 			now,                          // CreatedAt
-			&workflowStepRunID,           // WorkflowStepRunID
+			&pipelineStepRunID,           // PipelineStepRunID
 			[]byte(`{"queue_wait_ms":10,"total_ms":500}`), // ExecutionTrace
 			true,                     // DebugMode
 			&continuationOf,          // ContinuationOf
@@ -227,7 +227,7 @@ func TestScanRun_AllFields(t *testing.T) {
 	assert.Equal(t, "parent-001", run.ParentRunID)
 	assert.Equal(t, 5, run.Priority)
 	assert.Equal(t, "idem-abc", run.IdempotencyKey)
-	assert.Equal(t, "step-run-001", run.WorkflowStepRunID)
+	assert.Equal(t, "step-run-001", run.PipelineStepRunID)
 	assert.NotNil(t, run.ScheduledAt)
 	assert.NotNil(t, run.StartedAt)
 	assert.NotNil(t, run.HeartbeatAt)
@@ -277,7 +277,7 @@ func TestScanRun_NilOptionals(t *testing.T) {
 			(*string)(nil),           // IdempotencyKey
 			0,                        // JobVersion
 			now,                      // CreatedAt
-			(*string)(nil),           // WorkflowStepRunID
+			(*string)(nil),           // PipelineStepRunID
 			nil,                      // ExecutionTrace
 			false,                    // DebugMode
 			(*string)(nil),           // ContinuationOf
@@ -302,7 +302,7 @@ func TestScanRun_NilOptionals(t *testing.T) {
 	assert.Empty(t, run.FailureReason)
 	assert.Empty(t, run.ParentRunID)
 	assert.Empty(t, run.IdempotencyKey)
-	assert.Empty(t, run.WorkflowStepRunID)
+	assert.Empty(t, run.PipelineStepRunID)
 	assert.Nil(t, run.ScheduledAt)
 	assert.Nil(t, run.StartedAt)
 	assert.Nil(t, run.FinishedAt)
@@ -421,7 +421,7 @@ func scanRunBaseValues(now time.Time, mutate func(*scanRunValues)) []any {
 		(*string)(nil),                // IdempotencyKey
 		0,                             // JobVersion
 		now,                           // CreatedAt
-		(*string)(nil),                // WorkflowStepRunID
+		(*string)(nil),                // PipelineStepRunID
 		v.executionTrace,              // ExecutionTrace
 		false,                         // DebugMode
 		(*string)(nil),                // ContinuationOf

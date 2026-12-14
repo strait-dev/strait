@@ -69,9 +69,9 @@ func (d *handedRunDispatcher) WorkerDispatch(ctx context.Context, run *domain.Jo
 	return d.fakeWorkerDispatcher.WorkerDispatch(ctx, run, job)
 }
 
-// TestWorkflowStepRunTokenExpiry pins that a step allowed to run longer than its job is
+// TestPipelineStepRunTokenExpiry pins that a step allowed to run longer than its job is
 // handed a token that lasts as long, on both dispatch paths.
-func TestWorkflowStepRunTokenExpiry(t *testing.T) {
+func TestPipelineStepRunTokenExpiry(t *testing.T) {
 	t.Parallel()
 
 	const jobTimeoutSecs = 30
@@ -89,20 +89,20 @@ func TestWorkflowStepRunTokenExpiry(t *testing.T) {
 	stepStore := func(stepTimeoutSecs int, job *domain.Job) *mockExecutorStore {
 		return &mockExecutorStore{
 			getJobFn: func(context.Context, string) (*domain.Job, error) { return job, nil },
-			getWorkflowStepRunFn: func(context.Context, string) (*domain.WorkflowStepRun, error) {
-				return &domain.WorkflowStepRun{ID: "wsr", WorkflowRunID: "wr", StepRef: "a"}, nil
+			getPipelineStepRunFn: func(context.Context, string) (*domain.PipelineStepRun, error) {
+				return &domain.PipelineStepRun{ID: "wsr", PipelineRunID: "wr", StepRef: "a"}, nil
 			},
-			getWorkflowRunFn: func(context.Context, string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ID: "wr", WorkflowID: "wf", WorkflowVersion: 1}, nil
+			getPipelineRunFn: func(context.Context, string) (*domain.PipelineRun, error) {
+				return &domain.PipelineRun{ID: "wr", PipelineID: "wf", PipelineVersion: 1}, nil
 			},
-			listStepsByWorkflowVerFn: func(context.Context, string, int) ([]domain.WorkflowStep, error) {
-				return []domain.WorkflowStep{{StepRef: "a", TimeoutSecsOverride: stepTimeoutSecs}}, nil
+			listStepsByPipelineVerFn: func(context.Context, string, int) ([]domain.PipelineStep, error) {
+				return []domain.PipelineStep{{StepRef: "a", TimeoutSecsOverride: stepTimeoutSecs}}, nil
 			},
 		}
 	}
 	stepRun := func(runTimeoutIn time.Duration) *domain.JobRun {
 		run := testRun(1)
-		run.WorkflowStepRunID = "wsr"
+		run.PipelineStepRunID = "wsr"
 		if runTimeoutIn > 0 {
 			run.DeadlineAt = new(time.Now().Add(runTimeoutIn))
 		}

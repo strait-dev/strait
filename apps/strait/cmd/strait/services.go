@@ -38,6 +38,7 @@ import (
 	"strait/internal/logdrain"
 	"strait/internal/notification"
 	"strait/internal/pgtuning"
+	"strait/internal/pipelines"
 	"strait/internal/projects"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
@@ -53,7 +54,6 @@ import (
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workers"
-	"strait/internal/workflow"
 )
 
 const (
@@ -433,8 +433,8 @@ func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
 
 // startJobDependentsListener drops the cached dependents of a job when another
 // process changes them.
-func startJobDependentsListener(g *serviceGroup, cfg *config.Config, dependents *workflow.StepCallback) {
-	goPlatform(g, "job dependents listener", store.PlatformWorkflow, func(ctx context.Context) error {
+func startJobDependentsListener(g *serviceGroup, cfg *config.Config, dependents *pipelines.StepCallback) {
+	goPlatform(g, "job dependents listener", store.PlatformPipeline, func(ctx context.Context) error {
 		dependents.ListenForJobDependencies(ctx, sessionURL(cfg))
 		return nil
 	})
@@ -634,8 +634,8 @@ type apiServerDeps struct {
 	metricsHandler     http.Handler
 	metrics            *telemetry.Metrics
 	taskHook           *tick.Hook
-	stepCallback       *workflow.StepCallback
-	workflowEngine     *workflow.WorkflowEngine
+	stepCallback       *pipelines.StepCallback
+	pipelineEngine     *pipelines.PipelineEngine
 	healthRegistry     *health.Registry
 	redisClient        *redis.Client
 	encryptor          api.Encryptor
@@ -713,8 +713,8 @@ func startAPIServer(deps apiServerDeps) {
 		Metrics:              deps.metrics,
 		TaskHook:             deps.taskHook,
 		HealthRegistry:       deps.healthRegistry,
-		WorkflowCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback),
-		WorkflowEngine:       deps.workflowEngine,
+		PipelineCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.pipelineEngine, deps.stepCallback),
+		PipelineEngine:       deps.pipelineEngine,
 		TxPool:               deps.txPool,
 		PoolStatter:          apiStats,
 		TriggerPoolStatter:   triggerStats,
@@ -998,8 +998,8 @@ type workerRuntimeDeps struct {
 	cacheBus           *straitcache.Bus
 	redisClient        *redis.Client
 	metrics            *telemetry.Metrics
-	stepCallback       *workflow.StepCallback
-	workflowEngine     *workflow.WorkflowEngine
+	stepCallback       *pipelines.StepCallback
+	pipelineEngine     *pipelines.PipelineEngine
 	healthRegistry     *health.Registry
 	clickHouseExporter *clickhouse.Exporter
 	workerPlane        *workers.Server
@@ -1157,19 +1157,19 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	defer closePurger()
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
-		scheduler.WithTimers(workflow.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default())),
+		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default())),
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithTimerPath(scheduler.TimerPath{
-			Store: deps.timer.queries, Queue: deps.timer.queue, WorkflowTrigger: deps.timer.engine,
-			WorkflowCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback),
+			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
+			PipelineCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback),
 		}))
 
-	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
+	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.pipelineEngine, deps.stepCallback)
 	schedOpts = append(schedOpts, scheduler.WithJobs(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
 		Locker: queries,
 		Logger: slog.Default(),
 	}).Job()))
-	sched := scheduler.New(ctx, cfg, queries, deps.queue, callback, deps.workflowEngine, schedOpts...)
+	sched := scheduler.New(ctx, cfg, queries, deps.queue, callback, deps.pipelineEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
 		return fmt.Errorf("start scheduler: %w", err)
 	}
@@ -1200,16 +1200,16 @@ func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *sched
 	})
 }
 
-// newRunChain builds what creates the runs and workflow runs that a finished run
+// newRunChain builds what creates the runs and pipeline runs that a finished run
 // chains to. It applies what a trigger applies.
-func newRunChain(cfg *config.Config, queries *store.Queries, q queue.Queue, engine *workflow.WorkflowEngine) *chainStarter {
-	var workflows runs.WorkflowStarter
+func newRunChain(cfg *config.Config, queries *store.Queries, q queue.Queue, engine *pipelines.PipelineEngine) *chainStarter {
+	var starter runs.PipelineStarter
 	if engine != nil {
-		workflows = engine
+		starter = engine
 	}
 	chainCfg := runs.ChainConfig{DefaultRunTTL: time.Duration(cfg.DefaultRunTTLSecs) * time.Second}
 	chainCfg.DeadLetter = runs.DeadLetterLimit{Store: queries, Limits: cfg.DeadLetterLimits()}
-	return &chainStarter{Chain: runs.NewChain(queries, q, workflows, chainCfg)}
+	return &chainStarter{Chain: runs.NewChain(queries, q, starter, chainCfg)}
 }
 
 // chainStarter marks what the run chain refuses for good, so that the relay that starts a chain
@@ -1220,7 +1220,7 @@ type chainStarter struct {
 
 var (
 	_ worker.JobEnqueuer       = (*chainStarter)(nil)
-	_ worker.WorkflowTriggerer = (*chainStarter)(nil)
+	_ worker.PipelineTriggerer = (*chainStarter)(nil)
 )
 
 // refusedChain wraps err with worker.ErrChainRefused when a later try would be refused the same way.
@@ -1236,16 +1236,16 @@ func (c *chainStarter) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	return refusedChain(c.Chain.Enqueue(ctx, run))
 }
 
-// TriggerWorkflow starts a chained workflow.
-func (c *chainStarter) TriggerWorkflow(
+// TriggerPipeline starts a chained pipeline.
+func (c *chainStarter) TriggerPipeline(
 	ctx context.Context,
-	workflowID, projectID string,
+	pipelineID, projectID string,
 	payload json.RawMessage,
 	triggeredBy string,
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
-) (*domain.WorkflowRun, error) {
-	run, err := c.Chain.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+) (*domain.PipelineRun, error) {
+	run, err := c.Chain.TriggerPipeline(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides, extraTags)
 	return run, refusedChain(err)
 }
 
@@ -1254,13 +1254,13 @@ func (c *chainStarter) TriggerWorkflow(
 // callback instead of embedding it: a promoted method that is given ended runs
 // would move their steps and chain nothing.
 type chainingStepCallback struct {
-	steps    *workflow.StepCallback
+	steps    *pipelines.StepCallback
 	chaining *worker.ChainingCallback
 }
 
 var (
-	_ api.WorkflowCallback       = chainingStepCallback{}
-	_ scheduler.WorkflowCallback = chainingStepCallback{}
+	_ api.PipelineCallback       = chainingStepCallback{}
+	_ scheduler.PipelineCallback = chainingStepCallback{}
 	// The API looks for this one by type assertion, to receive the events of many
 	// waits at once.
 	_ interface {
@@ -1273,8 +1273,8 @@ func newChainingStepCallback(
 	cfg *config.Config,
 	queries *store.Queries,
 	q queue.Queue,
-	engine *workflow.WorkflowEngine,
-	steps *workflow.StepCallback,
+	engine *pipelines.PipelineEngine,
+	steps *pipelines.StepCallback,
 ) chainingStepCallback {
 	chain := newRunChain(cfg, queries, q, engine)
 	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default()).WithLedger(queries)
@@ -1284,7 +1284,7 @@ func newChainingStepCallback(
 	}
 }
 
-// OnJobRunTerminal advances the run's workflow step and starts what it chains to.
+// OnJobRunTerminal advances the run's pipeline step and starts what it chains to.
 func (c chainingStepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
 	return c.chaining.OnJobRunTerminal(ctx, run)
 }
@@ -1322,42 +1322,42 @@ func (c chainingStepCallback) ReceiveEvents(
 	return c.steps.ReceiveEvents(ctx, scope, waits, payload, receivedAt, sentBy)
 }
 
-func (c chainingStepCallback) OnStepCompleted(ctx context.Context, workflowRunID, stepRunID string) {
-	c.steps.OnStepCompleted(ctx, workflowRunID, stepRunID)
+func (c chainingStepCallback) OnStepCompleted(ctx context.Context, pipelineRunID, stepRunID string) {
+	c.steps.OnStepCompleted(ctx, pipelineRunID, stepRunID)
 }
 
-func (c chainingStepCallback) OnStepFailed(ctx context.Context, workflowRunID, stepRunID string) {
-	c.steps.OnStepFailed(ctx, workflowRunID, stepRunID)
+func (c chainingStepCallback) OnStepFailed(ctx context.Context, pipelineRunID, stepRunID string) {
+	c.steps.OnStepFailed(ctx, pipelineRunID, stepRunID)
 }
 
-func (c chainingStepCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error {
-	return c.steps.ApproveStep(ctx, workflowRunID, stepRef, approver)
+func (c chainingStepCallback) ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error {
+	return c.steps.ApproveStep(ctx, pipelineRunID, stepRef, approver)
 }
 
-func (c chainingStepCallback) SkipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error {
-	return c.steps.SkipStep(ctx, workflowRunID, stepRef, reason, actor)
+func (c chainingStepCallback) SkipStep(ctx context.Context, pipelineRunID, stepRef, reason, actor string) error {
+	return c.steps.SkipStep(ctx, pipelineRunID, stepRef, reason, actor)
 }
 
-func (c chainingStepCallback) ForceCompleteStep(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error {
-	return c.steps.ForceCompleteStep(ctx, workflowRunID, stepRef, result)
+func (c chainingStepCallback) ForceCompleteStep(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error {
+	return c.steps.ForceCompleteStep(ctx, pipelineRunID, stepRef, result)
 }
 
-func (c chainingStepCallback) ReopenSteps(ctx context.Context, workflowRunID string, stepRefs []string) (int, error) {
-	return c.steps.ReopenSteps(ctx, workflowRunID, stepRefs)
+func (c chainingStepCallback) ReopenSteps(ctx context.Context, pipelineRunID string, stepRefs []string) (int, error) {
+	return c.steps.ReopenSteps(ctx, pipelineRunID, stepRefs)
 }
 
-func (c chainingStepCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID string) error {
-	return c.steps.ResumeWorkflowRun(ctx, workflowRunID)
+func (c chainingStepCallback) ResumePipelineRun(ctx context.Context, pipelineRunID string) error {
+	return c.steps.ResumePipelineRun(ctx, pipelineRunID)
 }
 
-func (c chainingStepCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error {
-	return c.steps.ReconcileWorkflowRun(ctx, workflowRunID)
+func (c chainingStepCallback) ReconcilePipelineRun(ctx context.Context, pipelineRunID string) error {
+	return c.steps.ReconcilePipelineRun(ctx, pipelineRunID)
 }
 
 // EndRuns ends pipeline runs whole; the step callback releases the dependents of
 // the job runs it cancels on the way.
 func (c chainingStepCallback) EndRuns(
-	ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd,
+	ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd,
 ) ([]string, error) {
 	return c.steps.EndRuns(ctx, scope, ids, end)
 }
@@ -1397,7 +1397,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 			Interval: 24 * time.Hour,
 			Logger:   slog.Default(),
 		}).WithAdvisoryLocker(queries).Job(),
-		scheduler.CanaryJob(workflow.NewCanaryEvaluator(queries, slog.Default())),
+		scheduler.CanaryJob(pipelines.NewCanaryEvaluator(queries, slog.Default())),
 		newLateResultsJob(deps),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
@@ -1490,9 +1490,9 @@ func buildExecutorConfig(
 		WakePollGapMax:          cfg.QueueWakePollGapMax,
 		HeartbeatInterval:       cfg.HeartbeatInterval,
 		Metrics:                 deps.metrics,
-		WorkflowCallback:        deps.dispatch.stepCallback,
-		WorkflowLookup:          deps.dispatch.queries,
-		WorkflowTriggerer:       chain,
+		PipelineCallback:        deps.dispatch.stepCallback,
+		PipelineLookup:          deps.dispatch.queries,
+		PipelineTriggerer:       chain,
 		JobLookup:               deps.dispatch.queries,
 		JobEnqueuer:             chain,
 		ChainLedger:             deps.dispatch.queries,

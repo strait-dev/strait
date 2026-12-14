@@ -253,7 +253,7 @@ func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (
 
 const (
 	purgeOfSources     = `t.source_id IN (SELECT id FROM event_sources WHERE project_id = $1)`
-	purgeOfWorkflowRun = `t.workflow_run_id IN (SELECT id FROM workflow_runs WHERE project_id = $1)`
+	purgeOfPipelineRun = `t.pipeline_run_id IN (SELECT id FROM pipeline_runs WHERE project_id = $1)`
 	purgeOfJob         = `t.job_id IN (SELECT id FROM jobs WHERE project_id = $1)`
 )
 
@@ -277,31 +277,31 @@ var purgeSteps = []purgeStep{
 	purgeOwned("event_sources"),
 
 	purgeOwned("timers"),
-	purgeOwned("workflow_dead_letters"),
+	purgeOwned("pipeline_dead_letters"),
 	purgeOwned("cost_holds"),
 	purgeOwned("cost_reservations"),
 	purgeOwned("run_cost_owed"),
 	purgeRuns,
 
-	purgeRows("workflow_step_decisions", purgeOfWorkflowRun),
-	purgeRows("workflow_step_approvals", purgeOfWorkflowRun),
-	purgeRows("compensation_runs", purgeOfWorkflowRun),
-	purgeRows("workflow_run_labels", purgeOfWorkflowRun),
+	purgeRows("pipeline_step_decisions", purgeOfPipelineRun),
+	purgeRows("pipeline_step_approvals", purgeOfPipelineRun),
+	purgeRows("compensation_runs", purgeOfPipelineRun),
+	purgeRows("pipeline_run_labels", purgeOfPipelineRun),
 	// A child pipeline run points at its parent's step run.
 	purgeUntilEmpty(
-		purgeRows("workflow_step_runs", purgeOfWorkflowRun+
-			` AND NOT EXISTS (SELECT 1 FROM workflow_runs child WHERE child.parent_step_run_id = t.id)`),
-		purgeRows("workflow_runs", `t.project_id = $1
-			AND NOT EXISTS (SELECT 1 FROM workflow_step_runs s WHERE s.workflow_run_id = t.id)`),
+		purgeRows("pipeline_step_runs", purgeOfPipelineRun+
+			` AND NOT EXISTS (SELECT 1 FROM pipeline_runs child WHERE child.parent_step_run_id = t.id)`),
+		purgeRows("pipeline_runs", `t.project_id = $1
+			AND NOT EXISTS (SELECT 1 FROM pipeline_step_runs s WHERE s.pipeline_run_id = t.id)`),
 	),
-	purgeOwned("workflow_simulations"),
+	purgeOwned("pipeline_simulations"),
 	purgeOwned("canary_deployments"),
-	purgeOwned("workflow_policies"),
-	purgeRows("workflow_version_steps", `t.workflow_version_id IN (SELECT id FROM workflow_versions WHERE project_id = $1)`),
-	purgeOwned("workflow_versions"),
-	purgeOwned("workflow_snapshots"),
-	purgeRows("workflow_steps", `t.workflow_id IN (SELECT id FROM workflows WHERE project_id = $1)`),
-	purgeOwned("workflows"),
+	purgeOwned("pipeline_policies"),
+	purgeRows("pipeline_version_steps", `t.pipeline_version_id IN (SELECT id FROM pipeline_versions WHERE project_id = $1)`),
+	purgeOwned("pipeline_versions"),
+	purgeOwned("pipeline_snapshots"),
+	purgeRows("pipeline_steps", `t.pipeline_id IN (SELECT id FROM pipelines WHERE project_id = $1)`),
+	purgeOwned("pipelines"),
 
 	purgeRows("outbox_claims", `t.outbox_id IN (SELECT id FROM enqueue_outbox WHERE project_id = $1)`),
 	purgeOwned("enqueue_outbox"),

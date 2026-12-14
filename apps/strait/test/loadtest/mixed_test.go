@@ -14,7 +14,7 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
-	wfID := seedWorkflow(t, projectID)
+	wfID := seedPipeline(t, projectID)
 	seedJobGroup(t, projectID)
 	seedEnvironment(t, projectID)
 
@@ -22,8 +22,8 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 		"/v1/jobs/?project_id=" + projectID,
 		"/v1/jobs/" + jobID + "/",
 		"/v1/runs/?project_id=" + projectID,
-		"/v1/workflows/?project_id=" + projectID,
-		"/v1/workflows/" + wfID + "/",
+		"/v1/pipelines/?project_id=" + projectID,
+		"/v1/pipelines/" + wfID + "/",
 		"/v1/job-groups/?project_id=" + projectID,
 		"/v1/environments/?project_id=" + projectID,
 		"/v1/roles",
@@ -82,7 +82,7 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 		case 2:
 			slug := "wf-" + newID()
 			tgt.Method = "POST"
-			tgt.URL = baseURL + "/v1/workflows/"
+			tgt.URL = baseURL + "/v1/pipelines/"
 			tgt.Body = fmt.Appendf(nil,
 				`{"project_id":"%s","name":"mix-wf-%s","slug":"%s","enabled":true}`,
 				projectID, slug, slug,
@@ -141,7 +141,7 @@ func TestMixed_ReadWriteRatio(t *testing.T) {
 				tgt.URL = baseURL + "/v1/jobs/" + jobID + "/"
 			case 3:
 				tgt.Method = "GET"
-				tgt.URL = baseURL + "/v1/workflows/?project_id=" + projectID
+				tgt.URL = baseURL + "/v1/pipelines/?project_id=" + projectID
 			}
 		} else {
 			tgt.Method = "POST"
@@ -171,7 +171,7 @@ func TestMixed_ReadWriteRatio(t *testing.T) {
 func TestMixed_CrossModuleWorkload(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	wfID := seedWorkflow(t, projectID)
+	wfID := seedPipeline(t, projectID)
 	groupID := seedJobGroup(t, projectID)
 	envID := seedEnvironment(t, projectID)
 	seedRole(t)
@@ -186,7 +186,7 @@ func TestMixed_CrossModuleWorkload(t *testing.T) {
 		{"GET", "/v1/jobs/?project_id=" + projectID, ""},
 		{"GET", "/v1/jobs/" + jobID + "/", ""},
 		{"GET", "/v1/runs/?project_id=" + projectID, ""},
-		{"GET", "/v1/workflows/" + wfID + "/", ""},
+		{"GET", "/v1/pipelines/" + wfID + "/", ""},
 		{"GET", "/v1/job-groups/" + groupID + "/", ""},
 		{"GET", "/v1/environments/" + envID + "/", ""},
 		{"GET", "/v1/roles", ""},

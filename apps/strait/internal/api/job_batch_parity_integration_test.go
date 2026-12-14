@@ -99,9 +99,9 @@ func TestBatchCreateStoresWhatSingleCreateStores(t *testing.T) {
 		"default_run_metadata": map[string]string{"k": "v"}, "result_schema": map[string]any{"type": "object"},
 		"cron_overlap_policy": "skip", "batch_window_secs": 15, "batch_max_size": 25, "execution_mode": "http",
 		"enabled": false, "queue_name": "slow", "poison_pill_threshold": 5,
-		"on_complete_trigger_workflow": "", "on_complete_trigger_job": target.ID,
+		"on_complete_trigger_pipeline": "", "on_complete_trigger_job": target.ID,
 		"on_complete_payload_mapping": map[string]any{"a": "$.a"}, "on_failure_trigger_job": target.ID,
-		"on_failure_trigger_workflow": "", "on_failure_payload_mapping": map[string]any{"b": "$.b"},
+		"on_failure_trigger_pipeline": "", "on_failure_payload_mapping": map[string]any{"b": "$.b"},
 	}
 	// A field added to the request must be added here. The two left out cannot
 	// be sent with the rest: webhook_secret is an alias of the signing secret

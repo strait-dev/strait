@@ -1,6 +1,6 @@
 ---
 title: "Projects"
-description: "Organize your jobs, workflows, and settings into isolated projects."
+description: "Organize your jobs, pipelines, and settings into isolated projects."
 icon: "folder"
 ---
 
@@ -12,11 +12,11 @@ icon: "folder"
 
 ## What is a Project?
 
-A project is the top-level container in Strait. Every job, workflow, run, environment, secret, and API key belongs to exactly one project. Use projects to separate concerns: one per service, team, or deployment stage.
+A project is the top-level container in Strait. Every job, pipeline, run, environment, secret, and API key belongs to exactly one project. Use projects to separate concerns: one per service, team, or deployment stage.
 
 Projects provide:
 
-- **Isolation**: jobs and workflows in one project cannot reference resources in another.
+- **Isolation**: jobs and pipelines in one project cannot reference resources in another.
 - **Limits**: per-project limits on concurrency and rate of API calls.
 - **Scoped API keys**: each key grants access to a single project with fine-grained permission scopes.
 
@@ -78,7 +78,7 @@ The management secret names the project it acts in with `X-Project-Id`. Reading,
 
 `DELETE /v1/projects/{projectID}` returns `409` while the project has runs that have not finished. Cancel or wait for them first. A key bound to one environment cannot delete the project and gets `403`.
 
-A deleted project is hidden, its API keys are removed, and its jobs and workflows are disabled. Creating a project with the same slug in the same organization within 30 days brings the deleted project back under its original `id`, with its environments, secrets, and settings.
+A deleted project is hidden, its API keys are removed, and its jobs and pipelines are disabled. Creating a project with the same slug in the same organization within 30 days brings the deleted project back under its original `id`, with its environments, secrets, and settings.
 
 After 30 days the project is deleted for good, with everything in it, including its [audit log](/concepts/audit-logging#retention). If you need to keep the audit log, export it before you delete the project.
 
@@ -86,7 +86,7 @@ After 30 days the project is deleted for good, with everything in it, including 
 
 ## Suspension
 
-An operator can suspend a project with `PUT /v1/projects/{projectID}/suspension` and lift it with `DELETE` on the same path. Both require the internal management secret. A suspended project can still be read and exported, runs can be cancelled, and API keys and member roles can be removed. New runs and other changes return `403`. Runs that were already queued still execute, and a workflow run that is already running goes on to its next steps.
+An operator can suspend a project with `PUT /v1/projects/{projectID}/suspension` and lift it with `DELETE` on the same path. Both require the internal management secret. A suspended project can still be read and exported, runs can be cancelled, and API keys and member roles can be removed. New runs and other changes return `403`. Runs that were already queued still execute, and a pipeline run that is already running goes on to its next steps.
 
 The API node that handles a suspension, resume, or delete acts on it as soon as it has committed. Every other node does so within 2 seconds, usually sooner.
 
@@ -160,7 +160,7 @@ Key limit fields:
 | `max_queued_runs` | Maximum runs waiting in the queue. |
 | `max_executing_runs` | Maximum runs executing concurrently. |
 | `max_jobs` | Maximum job definitions in the project. Creating, cloning or batch creating a job past it is refused. |
-| `max_workflows` | Maximum workflow definitions in the project. |
+| `max_pipelines` | Maximum pipeline definitions in the project. |
 | `rate_limit_requests` | Maximum API requests per second. |
 | `max_workers` | Maximum worker streams open at once. `1000` when not set. |
 | `max_workers_per_key` | Maximum worker streams open at once with one API key. `100` when not set. |
@@ -192,7 +192,7 @@ Each API key is scoped to a project and carries a set of permission scopes. Assi
 |---|---|
 | **Jobs** | `jobs:read`, `jobs:write`, `jobs:trigger` |
 | **Runs** | `runs:read`, `runs:write` |
-| **Workflows** | `workflows:read`, `workflows:write`, `workflows:trigger` |
+| **Pipelines** | `pipelines:read`, `pipelines:write`, `pipelines:trigger` |
 | **Secrets** | `secrets:read`, `secrets:write` |
 | **API Keys** | `api-keys:manage` |
 | **Webhooks** | `webhooks:read`, `webhooks:write` |
@@ -240,7 +240,7 @@ Revoke a key immediately with `DELETE /v1/api-keys/{keyID}`. See [Authentication
 Organization (org_id)
   └── Project
         ├── Jobs
-        ├── Workflows
+        ├── Pipelines
         ├── Environments
         ├── Secrets
         └── API Keys

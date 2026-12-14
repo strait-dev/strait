@@ -1,0 +1,127 @@
+---
+title: "Pipeline Approvals"
+description: "Pause pipelines for human approval before continuing."
+sidebarTitle: "Pipeline Approvals"
+---
+
+Approval steps pause a pipeline until a person approves or rejects. Use them for deployment gates, compliance reviews, or any step that needs human sign-off before continuing.
+
+## Adding an Approval Step
+
+Add a step with `type: "approval"` to your pipeline definition. The step pauses when reached and waits for a human to act.
+
+```json
+{
+  "name": "Deploy Pipeline",
+  "slug": "deploy-pipeline",
+  "steps": [
+    { "step_ref": "build", "job_id": "job_build" },
+    { "step_ref": "test", "job_id": "job_test", "depends_on": ["build"] },
+    {
+      "step_ref": "prod-review",
+      "type": "approval",
+      "approval_approvers": ["alice", "bob"],
+      "approval_timeout_secs": 3600,
+      "depends_on": ["test"]
+    },
+    { "step_ref": "deploy", "job_id": "job_deploy", "depends_on": ["prod-review"] }
+  ]
+}
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `step_ref` | string | Yes | Unique name for the step |
+| `type` | string | Yes | Must be `"approval"` |
+| `approval_approvers` | string[] | Yes | Who can approve (at least one required) |
+| `approval_timeout_secs` | int | No | Seconds before auto-expiry (omit for no timeout) |
+| `depends_on` | string[] | No | Steps that must complete first |
+
+Approval steps do not require a `job_id`. They are pure control-flow gates.
+
+## Approving or Rejecting
+
+When the pipeline reaches the approval step, call the approve endpoint:
+
+```bash
+curl -X POST http://localhost:8080/v1/pipeline-runs/{pipeline_run_id}/steps/{step_ref}/approve \
+  -H "Authorization: Bearer strait_..." \
+  -H "Content-Type: application/json" \
+  -d '{"approver": "alice"}'
+```
+
+```typescript
+await client.approvePipelineStep({
+  pathParams: {
+    pipelineRunID: "wfr_def456",
+    stepRef: "prod-review",
+  },
+  body: { approver: "alice" },
+});
+```
+
+On success, the step completes and downstream steps start. The response includes the updated pipeline run, step run, and approval record with `status: "approved"` and `approved_by`.
+
+To reject, call the same endpoint pattern with the reject action. A rejected step transitions to `failed` and the pipeline follows its normal failure handling.
+
+## Timeout Behavior
+
+If `approval_timeout_secs` is set and no one acts in time:
+
+1. The approval status is set to `rejected` with a timeout error.
+2. The step transitions to `failed`.
+3. The pipeline follows its configured failure handling (retry, skip dependents, or fail).
+
+<Tip>
+Set timeouts for production pipelines. An approval that waits forever is a pipeline that never finishes.
+</Tip>
+
+## Notifications
+
+When a step enters `waiting_for_approval`, Strait publishes a pipeline run webhook event. Wire this to your notification system:
+
+- **Slack**: Forward the webhook to a Slack incoming webhook URL.
+- **Email**: Route through your notification service.
+- **On-call tools**: Forward to your pager for time-sensitive approvals.
+
+Approval steps also create a parallel [event trigger](/concepts/event-triggers), so you can resolve them through the event API or monitor status via SSE streaming.
+
+## Multiple Approval Gates
+
+A single pipeline can include several approval steps at different stages:
+
+```json
+[
+  { "step_ref": "build", "job_id": "job_build" },
+  {
+    "step_ref": "qa-review",
+    "type": "approval",
+    "approval_approvers": ["qa-lead"],
+    "approval_timeout_secs": 7200,
+    "depends_on": ["build"]
+  },
+  { "step_ref": "staging", "job_id": "job_staging_deploy", "depends_on": ["qa-review"] },
+  {
+    "step_ref": "prod-review",
+    "type": "approval",
+    "approval_approvers": ["eng-manager", "cto"],
+    "approval_timeout_secs": 86400,
+    "depends_on": ["staging"]
+  },
+  { "step_ref": "production", "job_id": "job_prod_deploy", "depends_on": ["prod-review"] }
+]
+```
+
+## Related
+
+- [Event Triggers](/concepts/event-triggers): event-based pipeline pauses.
+- [Audit Events](/guides/audit-events): approval actions are recorded in the audit log.
+
+## Related Concepts
+
+- [Pipelines](/concepts/pipelines): dependencies, retries, and step types that approval gates fit into.
+- [Durable Pipelines](/concepts/durable-pipelines): how a pipeline can wait on an approval for hours or days without losing progress.
+- [Compensating Transactions](/concepts/compensating-transactions): undo earlier steps when a rejected approval fails the pipeline.
+- [Pipeline Simulator](/concepts/pipeline-simulator): preview where an approval gate falls in the step order before triggering a real run.
+- [Pipeline Debugger](/concepts/pipeline-debugger): inspect a pipeline run to see when a step entered `waiting_for_approval` and how long it waited.
+- [Pipeline Test Suites](/concepts/pipeline-test-suites): check approval gate behavior in CI before deploying pipeline changes.

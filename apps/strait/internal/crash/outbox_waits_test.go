@@ -70,7 +70,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		var approvalID string
 		require.Eventually(t, func() bool {
 			return s.DB.QueryRow(ctx,
-				`SELECT id FROM workflow_step_approvals WHERE workflow_run_id = $1 AND status = 'pending'`,
+				`SELECT id FROM pipeline_step_approvals WHERE pipeline_run_id = $1 AND status = 'pending'`,
 				runID).Scan(&approvalID) == nil
 		}, time.Minute, 100*time.Millisecond)
 
@@ -82,7 +82,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		approving.Wait()
 
 		var status string
-		require.NoError(t, s.DB.QueryRow(ctx, `SELECT status FROM workflow_step_approvals WHERE id = $1`, approvalID).Scan(&status))
+		require.NoError(t, s.DB.QueryRow(ctx, `SELECT status FROM pipeline_step_approvals WHERE id = $1`, approvalID).Scan(&status))
 		require.Equal(t, "approved", status, "the decision committed with no process alive")
 
 		restart(t)

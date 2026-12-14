@@ -35,7 +35,7 @@ func TestBUN018_ExportReadsOnlyTheCallerProject(t *testing.T) {
 		GetAPIKeyByHashFunc: func(context.Context, string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID: "key-a", ProjectID: "proj-a",
-				Scopes: []string{domain.ScopeJobsRead, domain.ScopeWorkflowsRead, domain.ScopeRunsRead, domain.ScopeJobsWrite},
+				Scopes: []string{domain.ScopeJobsRead, domain.ScopePipelinesRead, domain.ScopeRunsRead, domain.ScopeJobsWrite},
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
@@ -43,9 +43,9 @@ func TestBUN018_ExportReadsOnlyTheCallerProject(t *testing.T) {
 			record(projectID)
 			return fn(&domain.Job{ID: "j", ProjectID: projectID})
 		},
-		StreamWorkflowsFunc: func(_ context.Context, projectID string, fn func(*domain.Workflow) error) error {
+		StreamPipelinesFunc: func(_ context.Context, projectID string, fn func(*domain.Pipeline) error) error {
 			record(projectID)
-			return fn(&domain.Workflow{ID: "w", ProjectID: projectID})
+			return fn(&domain.Pipeline{ID: "w", ProjectID: projectID})
 		},
 		StreamRunsFunc: func(_ context.Context, projectID string, _, _ time.Time, fn func(*domain.JobRun) error) error {
 			record(projectID)
@@ -59,7 +59,7 @@ func TestBUN018_ExportReadsOnlyTheCallerProject(t *testing.T) {
 	//nolint:paralleltest // the cases share the list of projects the store was asked for.
 	for _, path := range []string{
 		"/v1/export/jobs?project_id=proj-b",
-		"/v1/export/workflows?project_id=proj-b",
+		"/v1/export/pipelines?project_id=proj-b",
 		"/v1/export/runs?project_id=proj-b&from=" + from + "&to=" + to,
 	} {
 		t.Run("BUN-018 "+path[:20], func(t *testing.T) {

@@ -327,7 +327,7 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 	)
 }
 
-func TestLoadTestWorkflowFanOut(t *testing.T) {
+func TestLoadTestPipelineFanOut(t *testing.T) {
 	t.Parallel()
 
 	if os.Getenv("STRAIT_E2E") == "" {
@@ -338,7 +338,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 	ep := startJobEndpoint(t)
 	endpointURL := fmt.Sprintf("http://%s%s", ep.addr, ep.runPath)
 
-	// Create 3 jobs for the workflow.
+	// Create 3 jobs for the pipeline.
 	jobIDs := make([]string, 3)
 	for i := range 3 {
 		slug := fmt.Sprintf("wf-fan-%d-%d", time.Now().UnixNano(), i)
@@ -359,12 +359,12 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 		jobIDs[i] = job.ID
 	}
 
-	// Create workflow: step1 → (step2a, step2b, step2c) → step3 (fan-out/fan-in).
+	// Create pipeline: step1 → (step2a, step2b, step2c) → step3 (fan-out/fan-in).
 	wfSlug := fmt.Sprintf("wf-fan-%d", time.Now().UnixNano())
-	status, body, _ := client.do("POST", "/v1/workflows", map[string]any{
+	status, body, _ := client.do("POST", "/v1/pipelines", map[string]any{
 		"project_id": projectID,
 		"slug":       wfSlug,
-		"name":       "Fan-Out Workflow",
+		"name":       "Fan-Out Pipeline",
 		"steps": []map[string]any{
 			{"step_ref": "init", "step_type": "job", "job_id": jobIDs[0], "depends_on": []string{}},
 			{"step_ref": "fan-a", "step_type": "job", "job_id": jobIDs[1], "depends_on": []string{"init"}},
@@ -380,7 +380,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 	}
 	_ = json.Unmarshal(body, &wf)
 
-	// Trigger 20 workflow runs concurrently.
+	// Trigger 20 pipeline runs concurrently.
 	const numWfRuns = 20
 	wfRunIDs := make([]string, 0, numWfRuns)
 	var mu sync.Mutex
@@ -390,7 +390,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 	for i := range numWfRuns {
 		idx := i
 		wg.Go(func() {
-			status, body, _ := client.do("POST", fmt.Sprintf("/v1/workflows/%s/trigger", wf.ID), map[string]any{
+			status, body, _ := client.do("POST", fmt.Sprintf("/v1/pipelines/%s/trigger", wf.ID), map[string]any{
 				"payload": map[string]any{"wf_idx": idx},
 			})
 			if status != http.StatusCreated {
@@ -406,16 +406,16 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	t.Logf("Triggered %d workflow runs (5 steps each = %d total job dispatches expected)", len(wfRunIDs), len(wfRunIDs)*5)
+	t.Logf("Triggered %d pipeline runs (5 steps each = %d total job dispatches expected)", len(wfRunIDs), len(wfRunIDs)*5)
 
-	// Poll workflow runs.
+	// Poll pipeline runs.
 	statusCounts := make(map[string]int)
 	deadline := time.Now().Add(180 * time.Second)
 	for time.Now().Before(deadline) {
 		allDone := true
 		statusCounts = make(map[string]int)
 		for _, id := range wfRunIDs {
-			_, body, _ := client.do("GET", "/v1/workflow-runs/"+id, nil)
+			_, body, _ := client.do("GET", "/v1/pipeline-runs/"+id, nil)
 			var run struct {
 				Status string `json:"status"`
 			}
@@ -435,8 +435,8 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 	dispatched := int(ep.received.Load())
 
 	t.Logf("")
-	t.Logf("=== Workflow Fan-Out Results ===")
-	t.Logf("Workflow runs:    %d", len(wfRunIDs))
+	t.Logf("=== Pipeline Fan-Out Results ===")
+	t.Logf("Pipeline runs:    %d", len(wfRunIDs))
 	t.Logf("Dispatches:       %d (expected %d)", dispatched, len(wfRunIDs)*5)
 	t.Logf("Duration:         %v", elapsed.Round(time.Millisecond))
 	t.Logf("Status breakdown:")
@@ -470,8 +470,8 @@ func TestLoadTestAPIEndpointStress(t *testing.T) {
 		{"GET", "/v1/runs"},
 		{"GET", "/v1/runs?status=queued"},
 		{"GET", "/v1/runs?failure_reason=job_error"},
-		{"GET", "/v1/workflows"},
-		{"GET", "/v1/workflow-runs"},
+		{"GET", "/v1/pipelines"},
+		{"GET", "/v1/pipeline-runs"},
 		{"GET", "/v1/events"},
 		{"GET", "/v1/events/stats"},
 		{"GET", "/v1/stats"},

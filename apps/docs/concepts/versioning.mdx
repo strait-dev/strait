@@ -1,6 +1,6 @@
 ---
 title: "Versioning"
-description: "Safe updates to jobs and workflows while runs are in flight."
+description: "Safe updates to jobs and pipelines while runs are in flight."
 ---
 
 ## Common Tasks
@@ -13,7 +13,7 @@ You deploy a new version of a job while 50 runs are executing the old version. V
 
 ## When to Use Versioning
 
-Versioning is automatic: every job edit, including a change of endpoint, and every workflow `PATCH` creates a new version.
+Versioning is automatic: every job edit, including a change of endpoint, and every pipeline `PATCH` creates a new version.
 
 ## How It Works
 
@@ -46,11 +46,11 @@ A version the job never had answers `404` with `not_found`. A disabled or paused
 
 For jobs, `version_policy` is always `pin`.
 
-## Workflow Versioning
+## Pipeline Versioning
 
-Workflows use the same versioning model. Every `PATCH /v1/workflows/{workflowID}` that changes the workflow or its steps increments the version and snapshots the previous step graph. A `PATCH` that sets the same values and the same steps changes nothing: it returns the current version and creates no new one. In-flight runs are never affected by later edits: each version keeps its own steps, and a run reads the steps of the version it is pinned to.
+Pipelines use the same versioning model. Every `PATCH /v1/pipelines/{pipelineID}` that changes the pipeline or its steps increments the version and snapshots the previous step graph. A `PATCH` that sets the same values and the same steps changes nothing: it returns the current version and creates no new one. In-flight runs are never affected by later edits: each version keeps its own steps, and a run reads the steps of the version it is pinned to.
 
-When you update a workflow with active runs, the response tells you:
+When you update a pipeline with active runs, the response tells you:
 
 ```json
 {
@@ -61,14 +61,14 @@ When you update a workflow with active runs, the response tells you:
 }
 ```
 
-To acknowledge a breaking update, set `breaking_change: true` in the request body. Strait records a `workflow.updated_breaking` audit event.
+To acknowledge a breaking update, set `breaking_change: true` in the request body. Strait records a `pipeline.updated_breaking` audit event.
 
 ## Browsing Versions
 
 - `GET /v1/jobs/{jobID}/versions`: list all version snapshots, newest first, the current one included
-- `GET /v1/workflows/{workflowID}/versions`: list workflow version snapshots
-- `GET /v1/workflows/{workflowID}/versions/{versionID}/steps`: step graph for a specific version
-- `GET /v1/workflows/{workflowID}/active-versions`: versions with active runs and status breakdowns
+- `GET /v1/pipelines/{pipelineID}/versions`: list pipeline version snapshots
+- `GET /v1/pipelines/{pipelineID}/versions/{versionID}/steps`: step graph for a specific version
+- `GET /v1/pipelines/{pipelineID}/active-versions`: versions with active runs and status breakdowns
 
 ## Dual Version Identifiers
 
@@ -77,10 +77,10 @@ Each version has two identifiers:
 | Field | Type | Purpose |
 | :--- | :--- | :--- |
 | `version` | Integer | Auto-incrementing counter (1, 2, 3...). For ordering. |
-| `version_id` | String | Globally unique ID: a UUID for a job version, `ver_k8f2m9x1p3` for a workflow version. Safe for URLs and APIs. |
+| `version_id` | String | Globally unique ID: a UUID for a job version, `ver_k8f2m9x1p3` for a pipeline version. Safe for URLs and APIs. |
 
 ## Related
 
 - [Jobs](/concepts/jobs)
 - [Canary Deployments](/concepts/canary-deployments)
-- [Workflows](/concepts/workflows)
+- [Pipelines](/concepts/pipelines)

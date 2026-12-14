@@ -36,7 +36,7 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   `trigger.rejected` events, in the transaction that drops them. `RejectionReason(err)` names a
   refusal for such an event; event dispatch and the scheduler share the names.
 - `Chain` starts what a finished run chains to. `Enqueue` creates the run of a chained job;
-  `TriggerWorkflow` starts a chained workflow. Both start a target once per finished run.
+  `TriggerPipeline` starts a chained pipeline. Both start a target once per finished run.
 - `Service` adds `Get`, `List` and `Cancel`, each by `store.TenantScope`. `List` returns summaries:
   `Get` is what reads a run's payload, result and execution trace.
 
@@ -71,17 +71,17 @@ A caller must know:
 - An event's run (`domain.TriggerEvent`) pairs with its job's upstream runs by
   `dependency_key` alone: its idempotency key names the event, which no upstream run shares.
 - `Chain` does not wait for job dependencies and applies no payload schema or buffering window.
-- `Chain` claims a chained workflow's key before the engine starts it. A start that fails leaves a
+- `Chain` claims a chained pipeline's key before the engine starts it. A start that fails leaves a
   claim that names no run, and the next start of the same end takes it over. The chain relay
   (`scheduler.ChainRelay`) is that next start: the move that ends a run writes a `run_chains` row,
   and the row stays until a start finishes it. Keep the key `chain:<run_id>`: it is what lets the
   inline start and the relay both try without creating two runs. The takeover also lets a start
   that stalls past the relay's grace meet the relay's start, so two starts can both reach the
-  engine; `idx_workflow_runs_chain_source` lets only one create the run, and the other returns as
+  engine; `idx_pipeline_runs_chain_source` lets only one create the run, and the other returns as
   a repeat (`domain.ErrChainAlreadyStarted`). A chained job needs no such index: its key and its
   run are written in one transaction.
-- An error from `Chain` that wraps `domain.ErrChainRefused` is a refusal: the project's workflow
-  policy forbids the chained workflow. The chain is not tried again.
+- An error from `Chain` that wraps `domain.ErrChainRefused` is a refusal: the project's pipeline
+  policy forbids the chained pipeline. The chain is not tried again.
 
 ## Hides
 
@@ -92,7 +92,7 @@ How a key is claimed, and that a waiting run is inserted without a ready event.
 - `Queue`, `BatchQueue`, `IntakeQueue`: the PgQue queue in production, fakes in tests. Real.
 - `TriggerStore`, `RunStore`, `deadletter.Counter`, `AdmissionStore`, `ChainStore`: `*store.Queries`
   in production, fakes in tests. Real.
-- `WorkflowStarter`: the workflow engine, handed in by `cmd/strait`. Real.
+- `PipelineStarter`: the pipeline engine, handed in by `cmd/strait`. Real.
 
 ## Edges
 

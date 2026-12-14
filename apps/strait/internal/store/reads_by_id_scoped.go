@@ -36,42 +36,42 @@ func (q *Queries) GetJobScoped(ctx context.Context, scope TenantScope, id string
 	return job, nil
 }
 
-// GetWorkflowScoped is GetWorkflow for a workflow of the project.
-func (q *Queries) GetWorkflowScoped(ctx context.Context, scope ProjectScope, id string) (*domain.Workflow, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowScoped")
+// GetPipelineScoped is GetPipeline for a pipeline of the project.
+func (q *Queries) GetPipelineScoped(ctx context.Context, scope ProjectScope, id string) (*domain.Pipeline, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPipelineScoped")
 	defer span.End()
 
 	projectID, _, err := bindScope(scope)
 	if err != nil {
-		return nil, fmt.Errorf("get workflow: %w", err)
+		return nil, fmt.Errorf("get pipeline: %w", err)
 	}
-	workflow, err := scanWorkflow(q.db.QueryRow(ctx, workflowSelect+`
+	pipeline, err := scanPipeline(q.db.QueryRow(ctx, pipelineSelect+`
 		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), id, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrWorkflowNotFound
+		return nil, ErrPipelineNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get workflow: %w", err)
+		return nil, fmt.Errorf("get pipeline: %w", err)
 	}
-	return workflow, nil
+	return pipeline, nil
 }
 
-// GetWorkflowRunScoped is GetWorkflowRun for a workflow run of the project.
-func (q *Queries) GetWorkflowRunScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WorkflowRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunScoped")
+// GetPipelineRunScoped is GetPipelineRun for a pipeline run of the project.
+func (q *Queries) GetPipelineRunScoped(ctx context.Context, scope ProjectScope, id string) (*domain.PipelineRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPipelineRunScoped")
 	defer span.End()
 
 	projectID, _, err := bindScope(scope)
 	if err != nil {
-		return nil, fmt.Errorf("get workflow run: %w", err)
+		return nil, fmt.Errorf("get pipeline run: %w", err)
 	}
-	run, err := scanWorkflowRun(q.db.QueryRow(ctx, workflowRunSelect+`
+	run, err := scanPipelineRun(q.db.QueryRow(ctx, pipelineRunSelect+`
 		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), id, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrWorkflowRunNotFound
+		return nil, ErrPipelineRunNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get workflow run: %w", err)
+		return nil, fmt.Errorf("get pipeline run: %w", err)
 	}
 	return run, nil
 }

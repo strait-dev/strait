@@ -61,16 +61,16 @@ func TestScopedEventTriggerWritesHoldTheProject(t *testing.T) {
 		})
 	}
 
-	t.Run("DB-008 a workflow cancel from another project takes no trigger", func(t *testing.T) {
-		_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, owner.ProjectID(), domain.StepWaiting)
-		mustCreateWorkflowStepEventTrigger(t, ctx, q, owner.ProjectID(), wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting,
+	t.Run("DB-008 a pipeline cancel from another project takes no trigger", func(t *testing.T) {
+		_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, owner.ProjectID(), domain.StepWaiting)
+		mustCreatePipelineStepEventTrigger(t, ctx, q, owner.ProjectID(), wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting,
 			"evt-"+newID(), now, nil)
 
-		canceled, err := q.CancelEventTriggersByWorkflowRunScoped(ctx, other, wfRun.ID)
+		canceled, err := q.CancelEventTriggersByPipelineRunScoped(ctx, other, wfRun.ID)
 		require.NoError(t, err)
 		assert.Zero(t, canceled)
 
-		canceled, err = q.CancelEventTriggersByWorkflowRunScoped(ctx, owner, wfRun.ID)
+		canceled, err = q.CancelEventTriggersByPipelineRunScoped(ctx, owner, wfRun.ID)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, canceled)
 	})

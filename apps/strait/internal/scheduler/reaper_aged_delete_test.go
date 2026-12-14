@@ -13,7 +13,7 @@ func TestReaperAgedDeletes(t *testing.T) {
 	t.Parallel()
 
 	const (
-		workflowWindow = 48 * time.Hour
+		pipelineWindow = 48 * time.Hour
 		triggerWindow  = 24 * time.Hour
 		longWindow     = 720 * time.Hour
 		batch          = 7
@@ -30,11 +30,11 @@ func TestReaperAgedDeletes(t *testing.T) {
 		run    func(*Reaper, context.Context)
 	}{
 		{
-			name: "workflow runs", window: workflowWindow,
+			name: "pipeline runs", window: pipelineWindow,
 			hook: func(m *mockReaperStore, fn func(context.Context, time.Time, int) (int64, error)) {
-				m.deleteOldWorkflowRunsFn = fn
+				m.deleteOldPipelineRunsFn = fn
 			},
-			run: (*Reaper).reapOldWorkflowRuns,
+			run: (*Reaper).reapOldPipelineRuns,
 		},
 		{
 			name: "event triggers", window: triggerWindow,
@@ -61,7 +61,7 @@ func TestReaperAgedDeletes(t *testing.T) {
 
 	reaper := func(st *mockReaperStore) *Reaper {
 		return NewReaper(st, time.Minute, time.Minute, time.Hour, longWindow, true, nil).
-			WithWorkflowRetention(workflowWindow).
+			WithPipelineRetention(pipelineWindow).
 			WithEventTriggerRetention(triggerWindow).
 			WithDeleteBatchSize(batch)
 	}

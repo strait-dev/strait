@@ -76,7 +76,7 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 	// their version id.
 	for _, query := range []string{
 		`UPDATE job_versions SET version_id = gen_random_uuid()`,
-		`UPDATE workflow_versions SET version_id = gen_random_uuid()`,
+		`UPDATE pipeline_versions SET version_id = gen_random_uuid()`,
 	} {
 		_, err := api.db.Pool.Exec(ctx, query)
 		require.NoError(t, err, query)
@@ -110,13 +110,13 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		"env": "environments", "batch": "batch_operations", "worker": "workers", "delivery": "webhook_deliveries",
 		"subscription": "webhook_subscriptions", "channel": "notification_channels", "drain": "log_drains",
 		"role": "project_roles", "mapping": "oidc_claim_mappings", "resourcePolicy": "resource_policies",
-		"tagPolicy": "tag_policies", "jobVersion": "job_versions", "workflow": "workflows",
-		"workflowRun": "workflow_runs", "workflowVersion": "workflow_versions", "deployment": "deployment_versions",
-		"source": "event_sources", "deadLetter": "workflow_dead_letters", "auditDeadLetter": "audit_events_deadletter",
+		"tagPolicy": "tag_policies", "jobVersion": "job_versions", "pipeline": "pipelines",
+		"pipelineRun": "pipeline_runs", "pipelineVersion": "pipeline_versions", "deployment": "deployment_versions",
+		"source": "event_sources", "deadLetter": "pipeline_dead_letters", "auditDeadLetter": "audit_events_deadletter",
 		"auditEvent": "record_entries",
 	} {
 		column := "id"
-		if table == "job_versions" || table == "workflow_versions" {
+		if table == "job_versions" || table == "pipeline_versions" {
 			column = "version_id"
 		}
 		ids[name] = one(`SELECT coalesce((SELECT ` + column + `::text FROM ` + table + ` WHERE project_id = $1 LIMIT 1), '')`)
@@ -159,15 +159,15 @@ func (s *tenancySweep) tenancyRoute(pattern, param string, ids map[string]string
 		if strings.HasPrefix(pattern, "/v1/jobs/") {
 			return ids["jobVersion"]
 		}
-		return ids["workflowVersion"]
+		return ids["pipelineVersion"]
 	case "policyID":
 		if strings.HasPrefix(pattern, "/v1/tag-policies/") {
 			return ids["tagPolicy"]
 		}
 		return ids["resourcePolicy"]
 	case "runID", "run_id", "otherRunID":
-		if strings.HasPrefix(pattern, "/v1/workflow-runs/") {
-			return ids["workflowRun"]
+		if strings.HasPrefix(pattern, "/v1/pipeline-runs/") {
+			return ids["pipelineRun"]
 		}
 		return ids["run"]
 	}
@@ -175,9 +175,9 @@ func (s *tenancySweep) tenancyRoute(pattern, param string, ids map[string]string
 		"secretID": "secret", "budgetID": "budget", "jobID": "job", "groupID": "group", "envID": "env",
 		"batchID": "batch", "workerID": "worker", "deliveryID": "delivery", "channelID": "channel",
 		"drainID": "drain", "keyID": "apiKey", "roleID": "role", "mappingID": "mapping", "userID": "member",
-		"workflowID": "workflow", "deploymentID": "deployment", "sourceID": "source", "subID": "sub",
+		"pipelineID": "pipeline", "deploymentID": "deployment", "sourceID": "source", "subID": "sub",
 		"depID": "dependency", "eventKey": "eventKey", "prefix": "eventKey", "deadLetterID": "deadLetter",
-		"workflowRunID": "workflowRun", "stepRef": "stepRef", "key": "stateKey",
+		"pipelineRunID": "pipelineRun", "stepRef": "stepRef", "key": "stateKey",
 	}
 	if name, ok := names[param]; ok {
 		return ids[name]
@@ -206,17 +206,17 @@ func (s *tenancySweep) body(method, pattern string) string {
 		"POST /v1/jobs/{jobID}/endpoint":                                        `{"endpoint_url":"https://example.com/other"}`,
 		"POST /v1/jobs/{jobID}/canary":                                          `{"source_version":1,"target_version":2,"traffic_pct":10}`,
 		"PATCH /v1/jobs/{jobID}/canary":                                         `{"percentage":20}`,
-		"POST /v1/workflows/{workflowID}/dry-run":                               `{"steps":[{"step_ref":"one","job_id":"` + s.own["job"] + `"}]}`,
+		"POST /v1/pipelines/{pipelineID}/dry-run":                               `{"steps":[{"step_ref":"one","job_id":"` + s.own["job"] + `"}]}`,
 		"PATCH /v1/job-groups/{groupID}":                                        `{"name":"taken"}`,
 		"PATCH /v1/environments/{envID}":                                        `{"name":"taken"}`,
 		"PATCH /v1/notification-channels/{channelID}":                           `{"name":"taken"}`,
 		"PATCH /v1/log-drains/{drainID}":                                        `{"name":"taken"}`,
 		"POST /v1/api-keys/{keyID}/rotate":                                      `{"grace_period_minutes":1}`,
 		"PATCH /v1/roles/{roleID}":                                              `{"name":"taken","permissions":["jobs:read"]}`,
-		"PUT /v1/workflow-policies/{projectID}":                                 `{"max_fan_out":1,"max_depth":1}`,
-		"PATCH /v1/workflows/{workflowID}":                                      `{"name":"taken"}`,
-		"POST /v1/workflows/{workflowID}/clone":                                 `{"name":"taken","slug":"taken"}`,
-		"PATCH /v1/workflows/{workflowID}/canary":                               `{"percentage":10}`,
+		"PUT /v1/pipeline-policies/{projectID}":                                 `{"max_fan_out":1,"max_depth":1}`,
+		"PATCH /v1/pipelines/{pipelineID}":                                      `{"name":"taken"}`,
+		"POST /v1/pipelines/{pipelineID}/clone":                                 `{"name":"taken","slug":"taken"}`,
+		"PATCH /v1/pipelines/{pipelineID}/canary":                               `{"percentage":10}`,
 		"POST /v1/deployments/{deploymentID}/finalize":                          `{` + project + `,"environment":"e"}`,
 		"POST /v1/deployments/{deploymentID}/promote":                           `{` + project + `,"environment":"e"}`,
 		"POST /v1/deployments/{deploymentID}/rollback":                          `{` + project + `,"environment":"e"}`,
@@ -227,9 +227,9 @@ func (s *tenancySweep) body(method, pattern string) string {
 		"POST /v1/runs/{runID}/reschedule":                                      `{"scheduled_at":"2099-01-01T00:00:00Z"}`,
 		"POST /v1/runs/{runID}/debug":                                           `{"debug_mode":true}`,
 		"PUT /v1/organizations/{orgID}/members/{userID}":                        `{"role":"member"}`,
-		"POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/approve":        `{"approver":"u"}`,
-		"POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/skip":           `{"reason":"r"}`,
-		"POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/force-complete": `{"output":{}}`,
+		"POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/approve":        `{"approver":"u"}`,
+		"POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/skip":           `{"reason":"r"}`,
+		"POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/force-complete": `{"output":{}}`,
 		"POST /v1/admin/dlq/{run_id}/replay":                                    `{"reason":"r"}`,
 		"POST /v1/admin/dlq/{run_id}/unmask":                                    `{"reason":"r"}`,
 		"POST /v1/admin/dlq/{run_id}/purge":                                     `{"reason":"r"}`,
@@ -309,7 +309,7 @@ func (s *tenancySweep) snapshot(t *testing.T) map[string]string {
 	for _, seed := range testutil.TenantSeeds {
 		where, args := ` WHERE t.project_id::text = $1`, []any{s.theirs}
 		switch seed.Table {
-		case "event_subscriptions", "workflow_steps", "workflow_version_steps", "job_slo_evaluations":
+		case "event_subscriptions", "pipeline_steps", "pipeline_version_steps", "job_slo_evaluations":
 			where, args = "", nil
 		case "event_outbox", "usage_daily", "usage_leases":
 			continue
@@ -418,7 +418,7 @@ func TestAnotherProjectsObjectIsRefused(t *testing.T) {
 				continue
 			}
 			// These two read something the row may not have.
-			if strings.HasSuffix(c.pattern, "/compensation-plan") || c.pattern == "/v1/workflows/{workflowID}/canary" {
+			if strings.HasSuffix(c.pattern, "/compensation-plan") || c.pattern == "/v1/pipelines/{pipelineID}/canary" {
 				continue
 			}
 			answer := s.send("owner", c.method, c.path, "")

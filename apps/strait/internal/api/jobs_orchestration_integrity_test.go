@@ -183,11 +183,11 @@ func TestHandleCloneJob_PreservesOrchestrationFields(t *testing.T) {
 		PoisonPillThreshold:       &poison,
 		DLQAlertThreshold:         &dlq,
 		QueueDepthAlertThreshold:  &depth,
-		OnCompleteTriggerWorkflow: "wf-1",
+		OnCompleteTriggerPipeline: "wf-1",
 		OnCompleteTriggerJob:      "job-next",
 		OnCompletePayloadMapping:  json.RawMessage(`{"ok":true}`),
 		OnFailureTriggerJob:       "job-fail",
-		OnFailureTriggerWorkflow:  "wf-fail",
+		OnFailureTriggerPipeline:  "wf-fail",
 		OnFailurePayloadMapping:   json.RawMessage(`{"error":true}`),
 		EndpointSigningSecret:     "signing-secret",
 	}
@@ -229,12 +229,12 @@ func TestHandleCloneJob_PreservesOrchestrationFields(t *testing.T) {
 	) != string(sourceJob.OnCompletePayloadMapping) ||
 		string(captured.OnFailurePayloadMapping) != string(sourceJob.OnFailurePayloadMapping),
 	)
-	require.False(t, captured.OnCompleteTriggerWorkflow !=
-		sourceJob.OnCompleteTriggerWorkflow ||
+	require.False(t, captured.OnCompleteTriggerPipeline !=
+		sourceJob.OnCompleteTriggerPipeline ||
 		captured.OnCompleteTriggerJob !=
 			sourceJob.OnCompleteTriggerJob)
-	require.False(t, captured.OnFailureTriggerWorkflow !=
-		sourceJob.OnFailureTriggerWorkflow ||
+	require.False(t, captured.OnFailureTriggerPipeline !=
+		sourceJob.OnFailureTriggerPipeline ||
 		captured.OnFailureTriggerJob !=
 			sourceJob.OnFailureTriggerJob)
 	require.Equal(t, sourceJob.EndpointSigningSecret,

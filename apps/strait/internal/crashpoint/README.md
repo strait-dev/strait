@@ -1,7 +1,7 @@
 # crashpoint
 
-Named kill points on the run, trigger, requeue, recovery, schedule fire, workflow transition, timer,
-and delivery paths. The worker, the worker plane, the queue, the API, the scheduler, the workflow module, and the
+Named kill points on the run, trigger, requeue, recovery, schedule fire, pipeline transition, timer,
+and delivery paths. The worker, the worker plane, the queue, the API, the scheduler, the pipeline module, and the
 delivery loops call `Hit(point)` at each point; the crash harness in `internal/crash` arms points to
 kill a process there.
 
@@ -37,9 +37,9 @@ kill a process there.
 | `WorkerBeforeCompletionBatch` | `worker.before_completion_batch` | two or more finished runs gathered into one batch, statement not sent |
 | `WorkerAfterCompletionBatch` | `worker.after_completion_batch` | that batch committed, no caller answered |
 | `SchedulerBeforeStaleMoves` | `scheduler.before_stale_moves` | the reaper decided where its stale runs go, statement not sent |
-| `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved and the dead-letter queue trimmed; workflow callbacks not done |
-| `WorkflowAfterEventsReceived` | `workflow.after_events_received` | inside the transaction that resumes a batch of event waits: waits marked received and their steps completed, steps not counted or advanced |
-| `WorkflowBeforeStartReady` | `workflow.before_start_ready` | inside a step transition: finished steps counted, job runs of the ready dependents not created |
+| `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved and the dead-letter queue trimmed; pipeline callbacks not done |
+| `PipelineAfterEventsReceived` | `pipeline.after_events_received` | inside the transaction that resumes a batch of event waits: waits marked received and their steps completed, steps not counted or advanced |
+| `PipelineBeforeStartReady` | `pipeline.before_start_ready` | inside a step transition: finished steps counted, job runs of the ready dependents not created |
 | `TimersBeforeWaitedRunTimeout` | `timers.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
 | `TimersBeforeCommit` | `timers.before_commit` | in a timer batch's transaction: every timer applied, nothing committed |
 | `SchedulerAfterScheduleAdvance` | `scheduler.after_schedule_advance` | inside the schedule fire transaction: schedules moved to their next times, no fire claimed or admitted |
@@ -68,7 +68,7 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 
 Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
 `internal/workers` (the task row of a run sent to a worker, and its answer), `internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
-fire transaction), `internal/workflow` (step transition and timer batch), and `internal/webhook`,
+fire transaction), `internal/pipelines` (step transition and timer batch), and `internal/webhook`,
 `internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery). Read by
 `internal/crash` for the names and the hit marker.
 Imports only the standard library.

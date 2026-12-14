@@ -52,14 +52,14 @@ const EVENTS = [
     description: "Fired when a job run is manually canceled",
   },
   {
-    value: "workflow.completed",
-    label: "Workflow completed",
-    description: "Fired when a workflow run completes",
+    value: "pipeline.completed",
+    label: "Pipeline completed",
+    description: "Fired when a pipeline run completes",
   },
   {
-    value: "workflow.failed",
-    label: "Workflow failed",
-    description: "Fired when a workflow run fails",
+    value: "pipeline.failed",
+    label: "Pipeline failed",
+    description: "Fired when a pipeline run fails",
   },
   {
     value: "slo.budget_warning",

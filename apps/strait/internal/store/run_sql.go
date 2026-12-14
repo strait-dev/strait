@@ -240,13 +240,13 @@ const StepAdvanceGrace = "5 seconds"
 const runStepAdvanceEffect = `
 run_step_advance AS (
 	INSERT INTO timers (kind, subject_id, project_id, environment_id, fire_at)
-	SELECT 'step_advance', m.workflow_step_run_id::text, m.project_id, m.environment_id, now() + interval '` + StepAdvanceGrace + `'
+	SELECT 'step_advance', m.pipeline_step_run_id::text, m.project_id, m.environment_id, now() + interval '` + StepAdvanceGrace + `'
 	FROM changed m
-	WHERE m.workflow_step_run_id IS NOT NULL
+	WHERE m.pipeline_step_run_id IS NOT NULL
 	  AND m.from_state IN ` + runUnfinishedStates + ` AND m.state NOT IN ` + runUnfinishedStates + `
 	  AND NOT EXISTS (
-		SELECT 1 FROM workflow_dead_letters d
-		WHERE d.kind = 'step_advance' AND d.subject_id = m.workflow_step_run_id::text)
+		SELECT 1 FROM pipeline_dead_letters d
+		WHERE d.kind = 'step_advance' AND d.subject_id = m.pipeline_step_run_id::text)
 	ON CONFLICT (kind, subject_id) DO NOTHING
 )`
 
@@ -319,7 +319,7 @@ func runColumns(r, heartbeat string, summary bool) string {
 		"id", "definition_id", "project_id", "state", "attempt", "payload", "result", "metadata",
 		"error", "failure_reason", "triggered_by", "scheduled_at", "started_at", "finished_at",
 		"", "next_retry_at", "expires_at", "parent_run_id", "priority", "idempotency_key",
-		"job_version", "created_at", "workflow_step_run_id", "dispatch_trace", "debug_mode",
+		"job_version", "created_at", "pipeline_step_run_id", "dispatch_trace", "debug_mode",
 		"continued_from_run_id", "lineage_depth", fieldTags, "version_id", "created_by", "batch_id",
 		"concurrency_key", "dispatch_mode", "is_rollback", "replay_of_run_id", "max_attempts",
 		"deadline_at", "timeout_secs_override",

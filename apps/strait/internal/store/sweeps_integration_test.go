@@ -231,20 +231,20 @@ func TestSweepWindows(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-sweep-pipeline"))
 		run := finishedKeyedRun(t, ctx, q, job, "step", 40*24*time.Hour)
-		workflow, step, pipelineRun, stepRun := newID(), newID(), newID(), newID()
-		sweepExec(t, ctx, `INSERT INTO workflows (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, workflow, job.ProjectID, workflow)
-		sweepExec(t, ctx, `INSERT INTO workflow_steps (id, workflow_id, step_ref) VALUES ($1, $2, 'a')`, step, workflow)
-		sweepExec(t, ctx, `INSERT INTO workflow_runs (id, workflow_id, project_id, status) VALUES ($1, $2, $3, 'running')`,
-			pipelineRun, workflow, job.ProjectID)
-		sweepExec(t, ctx, `INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
+		pipeline, step, pipelineRun, stepRun := newID(), newID(), newID(), newID()
+		sweepExec(t, ctx, `INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, pipeline, job.ProjectID, pipeline)
+		sweepExec(t, ctx, `INSERT INTO pipeline_steps (id, pipeline_id, step_ref) VALUES ($1, $2, 'a')`, step, pipeline)
+		sweepExec(t, ctx, `INSERT INTO pipeline_runs (id, pipeline_id, project_id, status) VALUES ($1, $2, $3, 'running')`,
+			pipelineRun, pipeline, job.ProjectID)
+		sweepExec(t, ctx, `INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
 			stepRun, pipelineRun, step)
-		sweepExec(t, ctx, `UPDATE runs SET workflow_step_run_id = $2 WHERE id = $1`, run.ID, stepRun)
+		sweepExec(t, ctx, `UPDATE runs SET pipeline_step_run_id = $2 WHERE id = $1`, run.ID, stepRun)
 
 		deleted, err := retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 		require.NoError(t, err)
 		assert.Zero(t, deleted)
 
-		sweepExec(t, ctx, `UPDATE workflow_runs SET status = 'completed' WHERE id = $1`, pipelineRun)
+		sweepExec(t, ctx, `UPDATE pipeline_runs SET status = 'completed' WHERE id = $1`, pipelineRun)
 		deleted, err = retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)

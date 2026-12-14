@@ -22,12 +22,12 @@ import (
 	"strait/internal/testutil/tasks"
 )
 
-func newEventTriggersTestServer(t *testing.T, s APIStore, wfCallback WorkflowCallback) *Server {
+func newEventTriggersTestServer(t *testing.T, s APIStore, wfCallback PipelineCallback) *Server {
 	t.Helper()
 	return newEventTriggersTestServerWithPubSub(t, s, wfCallback, &mockPublisher{})
 }
 
-func newEventTriggersTestServerWithPubSub(t *testing.T, s APIStore, wfCallback WorkflowCallback, ps pubsub.Publisher) *Server {
+func newEventTriggersTestServerWithPubSub(t *testing.T, s APIStore, wfCallback PipelineCallback, ps pubsub.Publisher) *Server {
 	t.Helper()
 	if ms, ok := s.(*APIStoreMock); ok {
 		installEventTriggerProjectLookupFallback(ms)
@@ -42,7 +42,7 @@ func newEventTriggersTestServerWithPubSub(t *testing.T, s APIStore, wfCallback W
 		Store:            s,
 		Queue:            &mockQueue{},
 		PubSub:           ps,
-		WorkflowCallback: wfCallback,
+		PipelineCallback: wfCallback,
 	})
 	closeOnCleanup(t, srv)
 	return srv
@@ -132,9 +132,9 @@ func TestHandleSendEvent_Success(t *testing.T) {
 				ID:                "evt-1",
 				EventKey:          "aml-check:app-123",
 				ProjectID:         "proj-1",
-				SourceType:        "workflow_step",
-				WorkflowRunID:     "wr-1",
-				WorkflowStepRunID: "sr-1",
+				SourceType:        "pipeline_step",
+				PipelineRunID:     "wr-1",
+				PipelineStepRunID: "sr-1",
 				Status:            domain.EventTriggerStatusWaiting,
 			}, nil
 		}
@@ -153,7 +153,7 @@ func TestHandleSendEvent_Success(t *testing.T) {
 		},
 	}
 
-	wfCallback := &mockWorkflowTrigger{}
+	wfCallback := &mockPipelineTrigger{}
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
 	body := `{"payload":{"result":"approved"}}`
@@ -259,7 +259,7 @@ func TestHandleGetEventTrigger_SuccessInternalSecret(t *testing.T) {
 			ID:          "evt-1",
 			EventKey:    key,
 			ProjectID:   "proj-1",
-			SourceType:  "workflow_step",
+			SourceType:  "pipeline_step",
 			Status:      domain.EventTriggerStatusWaiting,
 			RequestedAt: now,
 		}, nil
@@ -402,7 +402,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 		},
 	}
 
-	wfCallback := &mockWorkflowTrigger{
+	wfCallback := &mockPipelineTrigger{
 		onEventReceivedFn: func(_ context.Context, trigger *domain.EventTrigger) error {
 			capturedTrigger = trigger
 			return nil
@@ -425,7 +425,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 	// For job_run source type, callback shouldn't be called
 }
 
-func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
+func TestHandleSendEvent_PipelineStepCallsCallback(t *testing.T) {
 	t.Parallel()
 
 	var callbackCalled bool
@@ -437,9 +437,9 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 				ID:                "evt-1",
 				EventKey:          "my-event",
 				ProjectID:         "proj-1",
-				SourceType:        "workflow_step",
-				WorkflowRunID:     "wr-1",
-				WorkflowStepRunID: "sr-1",
+				SourceType:        "pipeline_step",
+				PipelineRunID:     "wr-1",
+				PipelineStepRunID: "sr-1",
 				Status:            domain.EventTriggerStatusWaiting,
 			}, nil
 		},
@@ -450,7 +450,7 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 		},
 	}
 
-	wfCallback := &mockWorkflowTrigger{
+	wfCallback := &mockPipelineTrigger{
 		onEventReceivedFn: func(_ context.Context, _ *domain.EventTrigger) error {
 			callbackCalled = true
 			return nil
@@ -519,7 +519,7 @@ func TestHandleSendEvent_IdempotentResend(t *testing.T) {
 				ID:              "evt-1",
 				EventKey:        "my-event",
 				ProjectID:       "proj-1",
-				SourceType:      "workflow_step",
+				SourceType:      "pipeline_step",
 				Status:          domain.EventTriggerStatusReceived,
 				ResponsePayload: json.RawMessage(`{"ok":true}`),
 				ReceivedAt:      &receivedAt,
@@ -746,9 +746,9 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 					ID:                "evt-cancel",
 					EventKey:          "cancel-me",
 					ProjectID:         "proj-1",
-					SourceType:        domain.EventSourceWorkflowStep,
-					WorkflowRunID:     "wfr-1",
-					WorkflowStepRunID: "wsr-1",
+					SourceType:        domain.EventSourcePipelineStep,
+					PipelineRunID:     "wfr-1",
+					PipelineStepRunID: "wsr-1",
 					Status:            domain.EventTriggerStatusWaiting,
 					RequestedAt:       time.Now(),
 				}, nil
@@ -770,7 +770,7 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 		},
 	}
 
-	wfCallback := &mockWorkflowTrigger{
+	wfCallback := &mockPipelineTrigger{
 		onStepFailedFn: func(_ context.Context, _ string, _ string) {
 			onStepFailedCalled = true
 		},
@@ -808,7 +808,7 @@ func TestHandleCancelEventTrigger_NotWaiting(t *testing.T) {
 		},
 	}
 
-	srv := newEventTriggersTestServer(t, ms, &mockWorkflowTrigger{})
+	srv := newEventTriggersTestServer(t, ms, &mockPipelineTrigger{})
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/already-received", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
@@ -870,7 +870,7 @@ func TestMarshalTriggerStatusChangePayload(t *testing.T) {
 		Status:        domain.EventTriggerStatusReceived,
 		ProjectID:     "proj-1",
 		EnvironmentID: "env-1",
-		SourceType:    "workflow",
+		SourceType:    "pipeline",
 		ReceivedAt:    &receivedAt,
 		Error:         "none",
 	}, timestamp)
@@ -883,7 +883,7 @@ func TestMarshalTriggerStatusChangePayload(t *testing.T) {
 	require.Equal(t, string(domain.EventTriggerStatusReceived), got["status"])
 	require.Equal(t, "proj-1", got["project_id"])
 	require.Equal(t, "env-1", got["environment_id"])
-	require.Equal(t, "workflow", got["source_type"])
+	require.Equal(t, "pipeline", got["source_type"])
 	require.Equal(t, "none", got["error"])
 	require.Equal(t, receivedAt.Format(time.RFC3339), got["received_at"])
 	require.Equal(t, timestamp.Format(time.RFC3339), got["timestamp"])
@@ -899,11 +899,11 @@ func TestMarshalTriggerStatusChangePayloadEscapesFields(t *testing.T) {
 		Status:        domain.EventTriggerStatusTimedOut,
 		ProjectID:     "proj-<&>",
 		EnvironmentID: "env\n1",
-		SourceType:    "workflow",
+		SourceType:    "pipeline",
 		Error:         "boom <&>",
 	}, timestamp)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"id":"trigger-\"1","event_key":"order.\\\n<&>","status":"timed_out","project_id":"proj-<&>","environment_id":"env\n1","source_type":"workflow","received_at":null,"error":"boom <&>","timestamp":"2026-06-07T12:00:00.123456789-03:00"}`, string(payload))
+	require.JSONEq(t, `{"id":"trigger-\"1","event_key":"order.\\\n<&>","status":"timed_out","project_id":"proj-<&>","environment_id":"env\n1","source_type":"pipeline","received_at":null,"error":"boom <&>","timestamp":"2026-06-07T12:00:00.123456789-03:00"}`, string(payload))
 }
 
 func BenchmarkMarshalTriggerStatusChangePayload(b *testing.B) {
@@ -915,7 +915,7 @@ func BenchmarkMarshalTriggerStatusChangePayload(b *testing.B) {
 		Status:        domain.EventTriggerStatusReceived,
 		ProjectID:     "proj-1",
 		EnvironmentID: "env-1",
-		SourceType:    "workflow",
+		SourceType:    "pipeline",
 		ReceivedAt:    &receivedAt,
 		Error:         "none",
 	}
@@ -1137,7 +1137,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/?status=waiting&workflow_run_id=wfr-1&source_type=workflow_step", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/?status=waiting&pipeline_run_id=wfr-1&source_type=pipeline_step", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1145,7 +1145,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 		rr.Code)
 	require.Equal(t, "waiting", calledStatus)
 	require.Equal(t, "wfr-1", calledWfRunID)
-	require.Equal(t, "workflow_step",
+	require.Equal(t, "pipeline_step",
 		calledSourceType,
 	)
 }
@@ -1197,9 +1197,9 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 	)
 }
 
-// Send event with workflow step resume.
+// Send event with pipeline step resume.
 
-func TestHandleSendEvent_WorkflowStepResume(t *testing.T) {
+func TestHandleSendEvent_PipelineStepResume(t *testing.T) {
 	t.Parallel()
 
 	var receivedCalled bool
@@ -1209,9 +1209,9 @@ func TestHandleSendEvent_WorkflowStepResume(t *testing.T) {
 				ID:                "evt-wf",
 				EventKey:          "wf-event",
 				ProjectID:         "proj-1",
-				SourceType:        domain.EventSourceWorkflowStep,
-				WorkflowRunID:     "wfr-1",
-				WorkflowStepRunID: "wsr-1",
+				SourceType:        domain.EventSourcePipelineStep,
+				PipelineRunID:     "wfr-1",
+				PipelineStepRunID: "wsr-1",
 				Status:            domain.EventTriggerStatusWaiting,
 				RequestedAt:       time.Now(),
 			}, nil
@@ -1226,7 +1226,7 @@ func TestHandleSendEvent_WorkflowStepResume(t *testing.T) {
 		},
 	}
 
-	wfCallback := &mockWorkflowTrigger{
+	wfCallback := &mockPipelineTrigger{
 		onEventReceivedFn: func(_ context.Context, _ *domain.EventTrigger) error {
 			receivedCalled = true
 			return nil
@@ -1922,7 +1922,7 @@ func TestHandleGetEventTrigger_ResponseBody(t *testing.T) {
 				ID:          "evt-ok",
 				EventKey:    "ok-key",
 				ProjectID:   "proj-1",
-				SourceType:  domain.EventSourceWorkflowStep,
+				SourceType:  domain.EventSourcePipelineStep,
 				Status:      domain.EventTriggerStatusWaiting,
 				RequestedAt: time.Now(),
 			}, nil
@@ -1943,7 +1943,7 @@ func TestHandleGetEventTrigger_ResponseBody(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rr.Body.
 		Bytes(), &resp))
 	require.Equal(t, "ok-key", resp["event_key"])
-	require.Equal(t, domain.EventSourceWorkflowStep,
+	require.Equal(t, domain.EventSourcePipelineStep,
 
 		resp["source_type"])
 }
@@ -1980,14 +1980,14 @@ func TestPublishTriggerStatusChange_PublishError(t *testing.T) {
 	})
 }
 
-// resumeEventSource: nil callback for workflow step is a no-op.
+// resumeEventSource: nil callback for pipeline step is a no-op.
 func TestResumeEventSource_NilCallback(t *testing.T) {
 	t.Parallel()
 
 	srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
 	err := srv.resumeEventSource(context.Background(), &domain.EventTrigger{
-		SourceType:        domain.EventSourceWorkflowStep,
-		WorkflowStepRunID: "wsr-1",
+		SourceType:        domain.EventSourcePipelineStep,
+		PipelineStepRunID: "wsr-1",
 	})
 	require.NoError(t, err)
 }
@@ -1998,7 +1998,7 @@ func TestResumeEventSource_EmptyStepRunID(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
 	err := srv.resumeEventSource(context.Background(), &domain.EventTrigger{
-		SourceType: domain.EventSourceWorkflowStep,
+		SourceType: domain.EventSourcePipelineStep,
 	})
 	require.NoError(t, err)
 }

@@ -120,7 +120,7 @@ func TestChainRelay(t *testing.T) {
 			gaveUp: map[string]bool{"stuck": true},
 			stats:  store.RunChainStats{Failed: 1},
 		}
-		starter := &fakeStarter{fail: map[string]error{"stuck": errors.New("workflow engine is down")}}
+		starter := &fakeStarter{fail: map[string]error{"stuck": errors.New("pipeline engine is down")}}
 		require.NoError(t, NewChainRelay(s, starter, ChainRelayConfig{}).RunOnce(ctx))
 		assert.Contains(t, s.retried, "stuck")
 	})

@@ -232,8 +232,8 @@ const subscriptionTarget = `
 	SELECT j.environment_id FROM jobs j
 	WHERE sub.target_type = 'job' AND j.id = sub.target_id AND j.project_id = src.project_id
 	UNION ALL
-	SELECT w.environment_id FROM workflows w
-	WHERE sub.target_type = 'workflow' AND w.id = sub.target_id AND w.project_id = src.project_id`
+	SELECT w.environment_id FROM pipelines w
+	WHERE sub.target_type = 'pipeline' AND w.id = sub.target_id AND w.project_id = src.project_id`
 
 const eventSubscriptionColumns = `sub.id, sub.source_id, sub.target_type, sub.target_id, sub.filter_expr, sub.enabled, sub.created_by, sub.created_at,
 		COALESCE((SELECT t.environment_id::text FROM (` + subscriptionTarget + `) t), '')`

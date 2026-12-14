@@ -11,8 +11,8 @@ import (
 // ChainStepRef is the ref of step i of a chain.
 func ChainStepRef(i int) string { return fmt.Sprintf("s%03d", i) }
 
-// CreateChain creates one job and a workflow of steps job steps, each depending on the one before
-// it, and returns the workflow id. Run alone, its calls reach the endpoint in step order.
+// CreateChain creates one job and a pipeline of steps job steps, each depending on the one before
+// it, and returns the pipeline id. Run alone, its calls reach the endpoint in step order.
 func (s *Stack) CreateChain(ctx context.Context, name string, steps int) (string, error) {
 	if err := s.ensureProject(ctx); err != nil {
 		return "", err
@@ -33,7 +33,7 @@ func (s *Stack) CreateChain(ctx context.Context, name string, steps int) (string
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/workflows/", "", body, &out)
+	status, err := s.post(ctx, "/v1/pipelines/", "", body, &out)
 	if err != nil {
 		return "", fmt.Errorf("create chain %s: %w", name, err)
 	}

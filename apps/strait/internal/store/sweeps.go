@@ -135,9 +135,9 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 					COALESCE(j.dedup_window_secs, 0),
 					CASE WHEN j.rate_limit_max > 0 THEN COALESCE(j.rate_limit_window_secs, 0) ELSE 0 END)))
 			AND NOT EXISTS (
-				SELECT 1 FROM workflow_step_runs s
-				JOIN workflow_runs w ON w.id = s.workflow_run_id
-				WHERE s.id = r.workflow_step_run_id
+				SELECT 1 FROM pipeline_step_runs s
+				JOIN pipeline_runs w ON w.id = s.pipeline_run_id
+				WHERE s.id = r.pipeline_step_run_id
 				  AND w.status IN ('pending', 'running', 'paused', 'compensating'))`,
 			"finished_at, id", projectID, limit,
 			latest, cutoffs.DeadLetter, cutoffs.Finished, SweepKeyWindow.Seconds())

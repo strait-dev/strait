@@ -171,7 +171,7 @@ func TestSecurityPayloadCaps(t *testing.T) {
 			Store:          st.APIStoreMock,
 			Queue:          &mockQueue{},
 			PubSub:         &mockPublisher{},
-			WorkflowEngine: secSweepEngine{t: t},
+			PipelineEngine: secSweepEngine{t: t},
 		})
 		closeOnCleanup(t, srv)
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)

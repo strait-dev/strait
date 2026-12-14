@@ -93,7 +93,7 @@ func FuzzCronScheduler_NextSchedule(f *testing.F) {
 					{ID: "j-fuzz", ProjectID: "proj-1", Cron: expr},
 				}, nil
 			},
-			listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
+			listCronPipelinesFn: func(_ context.Context) ([]domain.Pipeline, error) {
 				return nil, nil
 			},
 		}

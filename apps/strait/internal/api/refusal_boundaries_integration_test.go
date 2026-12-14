@@ -142,46 +142,46 @@ func TestBatchWithoutAProjectIsAuditedPerProject(t *testing.T) {
 	})
 }
 
-// TestBulkWorkflowReplaysInOppositeOrders sends two bulk replays over the same
-// capped workflows at once. Each replay holds the run limit lock of a workflow
+// TestBulkPipelineReplaysInOppositeOrders sends two bulk replays over the same
+// capped pipelines at once. Each replay holds the run limit lock of a pipeline
 // until the request commits.
-func TestBulkWorkflowReplaysInOppositeOrders(t *testing.T) {
+func TestBulkPipelineReplaysInOppositeOrders(t *testing.T) {
 	api := newDispatchAPI(t)
 	projectID := newAppProject(t, api, "replay-order")
 	job := testutil.MustCreateJob(t, context.Background(), api.admin, &testutil.JobOpts{ProjectID: &projectID})
 
-	const workflows = 4
+	const pipelines = 4
 	var first, second []string
-	for i := range workflows {
+	for i := range pipelines {
 		slug := fmt.Sprintf("capped-%d", i)
-		rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+		rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 			`","name":"`+slug+`","slug":"`+slug+`","max_concurrent_runs":100,"steps":[{"step_ref":"work","step_type":"job","job_id":"`+job.ID+`"}]}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		workflowID := jsonField(t, rec.Body.String(), "id")
+		pipelineID := jsonField(t, rec.Body.String(), "id")
 		for _, list := range []*[]string{&first, &second} {
-			rec = api.internal(http.MethodPost, "/v1/workflows/"+workflowID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
+			rec = api.internal(http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
 			require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 			runID := jsonField(t, rec.Body.String(), "id")
-			require.Equal(t, http.StatusOK, api.internal(http.MethodDelete, "/v1/workflow-runs/"+runID, projectID, "").Code)
+			require.Equal(t, http.StatusOK, api.internal(http.MethodDelete, "/v1/pipeline-runs/"+runID, projectID, "").Code)
 			*list = append(*list, runID)
 		}
 	}
 	slices.Reverse(second)
-	api.slowInsert(t, "workflow_runs", "", 50*time.Millisecond)
+	api.slowInsert(t, "pipeline_runs", "", 50*time.Millisecond)
 
 	logs := captureRunsLogs(t)
 	answers := make([]bulkReplayAnswer, 2)
 	wg := tasks.New(t)
 	for i, ids := range [][]string{first, second} {
 		wg.Go(func() {
-			answers[i] = api.replay(t, "/v1/workflow-runs/bulk-replay", projectID, "workflow_run_ids", ids...)
+			answers[i] = api.replay(t, "/v1/pipeline-runs/bulk-replay", projectID, "pipeline_run_ids", ids...)
 		})
 	}
 	wg.Wait()
 
 	t.Run("REST-278 bulk replays in opposite orders do not deadlock", func(t *testing.T) {
 		for i, ids := range [][]string{first, second} {
-			assert.Equal(t, workflows, answers[i].Replayed)
+			assert.Equal(t, pipelines, answers[i].Replayed)
 			for j, result := range answers[i].Results {
 				assert.Equal(t, ids[j], result.OriginalRunID, "results keep the order of the request")
 			}
@@ -319,23 +319,23 @@ func TestJSONPostgresCannotStoreIsRefused(t *testing.T) {
 	}
 }
 
-func TestWorkflowCannotBeItsOwnSubWorkflow(t *testing.T) {
+func TestPipelineCannotBeItsOwnSubPipeline(t *testing.T) {
 	ctx := context.Background()
 	api := newDispatchAPI(t)
 	projectID := newAppProject(t, api, "self-sub")
 	job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
 	step := `{"step_ref":"work","step_type":"job","job_id":"` + job.ID + `"}`
-	rec := api.internal(http.MethodPost, "/v1/workflows", projectID,
+	rec := api.internal(http.MethodPost, "/v1/pipelines", projectID,
 		`{"project_id":"`+projectID+`","name":"self","slug":"self","steps":[`+step+`]}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	workflowID := jsonField(t, rec.Body.String(), "id")
+	pipelineID := jsonField(t, rec.Body.String(), "id")
 
-	for _, spelled := range []string{workflowID, strings.ToUpper(workflowID)} {
-		t.Run("REST-286 a step cannot run its own workflow as "+spelled, func(t *testing.T) {
-			rec := api.internal(http.MethodPatch, "/v1/workflows/"+workflowID, projectID,
-				`{"steps":[`+step+`,{"step_ref":"again","step_type":"sub_workflow","sub_workflow_id":"`+spelled+`"}]}`)
+	for _, spelled := range []string{pipelineID, strings.ToUpper(pipelineID)} {
+		t.Run("REST-286 a step cannot run its own pipeline as "+spelled, func(t *testing.T) {
+			rec := api.internal(http.MethodPatch, "/v1/pipelines/"+pipelineID, projectID,
+				`{"steps":[`+step+`,{"step_ref":"again","step_type":"sub_pipeline","sub_pipeline_id":"`+spelled+`"}]}`)
 			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-			assert.Contains(t, rec.Body.String(), "cannot run its own workflow")
+			assert.Contains(t, rec.Body.String(), "cannot run its own pipeline")
 		})
 	}
 }
@@ -392,11 +392,11 @@ func TestStepActionRefusalsOfTheEngine(t *testing.T) {
 	api := newDispatchAPI(t)
 	projectID := newAppProject(t, api, "step-refusals")
 	job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
-	rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+	rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 		`","name":"refusals","slug":"refusals","steps":[{"step_ref":"work","step_type":"job","job_id":"`+job.ID+`"}]}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	workflowID := jsonField(t, rec.Body.String(), "id")
-	rec = api.internal(http.MethodPost, "/v1/workflows/"+workflowID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
+	pipelineID := jsonField(t, rec.Body.String(), "id")
+	rec = api.internal(http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	runID := jsonField(t, rec.Body.String(), "id")
 
@@ -406,24 +406,24 @@ func TestStepActionRefusalsOfTheEngine(t *testing.T) {
 		{"DUR-343 skip of a step that is not there", "absent/skip", "step run not found for absent"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := api.internal(http.MethodPost, "/v1/workflow-runs/"+runID+"/steps/"+tt.path, projectID, `{}`)
+			rec := api.internal(http.MethodPost, "/v1/pipeline-runs/"+runID+"/steps/"+tt.path, projectID, `{}`)
 			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), tt.message)
 		})
 	}
 }
 
-func TestWorkflowTriggerInAProjectThatDoesNotExist(t *testing.T) {
+func TestPipelineTriggerInAProjectThatDoesNotExist(t *testing.T) {
 	api := newDispatchAPI(t)
 	projectID := testutil.ID("no-such-project")
 	job := testutil.MustCreateJob(t, context.Background(), api.admin, &testutil.JobOpts{ProjectID: &projectID})
-	rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+	rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 		`","name":"orphan","slug":"orphan","steps":[{"step_ref":"work","step_type":"job","job_id":"`+job.ID+`"}]}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	workflowID := jsonField(t, rec.Body.String(), "id")
+	pipelineID := jsonField(t, rec.Body.String(), "id")
 
 	t.Run("REST-293 the trigger is refused, not a server error", func(t *testing.T) {
-		rec := api.internal(http.MethodPost, "/v1/workflows/"+workflowID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
+		rec := api.internal(http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
 		assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), "project not found or not active")
 	})

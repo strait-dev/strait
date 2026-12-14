@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWorkflowRunStatus_IsTerminal(t *testing.T) {
+func TestPipelineRunStatus_IsTerminal(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		status   WorkflowRunStatus
+		status   PipelineRunStatus
 		expected bool
 	}{
 		{WfStatusPending, false},
@@ -22,8 +22,8 @@ func TestWorkflowRunStatus_IsTerminal(t *testing.T) {
 		{WfStatusCanceled, true},
 	}
 
-	got := make(map[WorkflowRunStatus]bool, len(tests))
-	want := make(map[WorkflowRunStatus]bool, len(tests))
+	got := make(map[PipelineRunStatus]bool, len(tests))
+	want := make(map[PipelineRunStatus]bool, len(tests))
 	for _, tc := range tests {
 		got[tc.status] = tc.status.IsTerminal()
 		want[tc.status] = tc.expected
@@ -69,21 +69,21 @@ func TestEventTriggerStatusConstants(t *testing.T) {
 				"canceled")
 }
 
-func TestWorkflowStepTypeWaitForEvent(t *testing.T) {
+func TestPipelineStepTypeWaitForEvent(t *testing.T) {
 	t.Parallel()
 	require.Equal(t,
 		"wait_for_event",
 
-		string(WorkflowStepTypeWaitForEvent))
+		string(PipelineStepTypeWaitForEvent))
 
 	// Verify it is distinct from existing step types.
-	types := []WorkflowStepType{
-		WorkflowStepTypeJob,
-		WorkflowStepTypeApproval,
-		WorkflowStepTypeSubWorkflow,
-		WorkflowStepTypeWaitForEvent,
+	types := []PipelineStepType{
+		PipelineStepTypeJob,
+		PipelineStepTypeApproval,
+		PipelineStepTypeSubPipeline,
+		PipelineStepTypeWaitForEvent,
 	}
-	seen := make(map[WorkflowStepType]struct{}, len(types))
+	seen := make(map[PipelineStepType]struct{}, len(types))
 	for _, st := range types {
 		require.NotContains(t, seen, st)
 		seen[st] = struct{}{}

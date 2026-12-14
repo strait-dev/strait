@@ -250,13 +250,13 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 	}{
 		{name: "approval stats", path: "/v1/analytics/approvals", method: "get"},
 		{name: "create canary deployment", path: "/v1/canary-deployments", method: "post"},
-		{name: "get canary status", path: "/v1/workflows/{workflowID}/canary", method: "get"},
-		{name: "update canary deployment", path: "/v1/workflows/{workflowID}/canary", method: "patch"},
-		{name: "rollback canary deployment", path: "/v1/workflows/{workflowID}/canary/rollback", method: "post"},
-		{name: "get compensation plan", path: "/v1/workflow-runs/{workflowRunID}/compensation-plan", method: "get"},
-		{name: "compensate workflow run", path: "/v1/workflow-runs/{workflowRunID}/compensate", method: "post"},
-		{name: "get workflow policy", path: "/v1/workflow-policies/{projectID}", method: "get"},
-		{name: "upsert workflow policy", path: "/v1/workflow-policies/{projectID}", method: "put"},
+		{name: "get canary status", path: "/v1/pipelines/{pipelineID}/canary", method: "get"},
+		{name: "update canary deployment", path: "/v1/pipelines/{pipelineID}/canary", method: "patch"},
+		{name: "rollback canary deployment", path: "/v1/pipelines/{pipelineID}/canary/rollback", method: "post"},
+		{name: "get compensation plan", path: "/v1/pipeline-runs/{pipelineRunID}/compensation-plan", method: "get"},
+		{name: "compensate pipeline run", path: "/v1/pipeline-runs/{pipelineRunID}/compensate", method: "post"},
+		{name: "get pipeline policy", path: "/v1/pipeline-policies/{projectID}", method: "get"},
+		{name: "upsert pipeline policy", path: "/v1/pipeline-policies/{projectID}", method: "put"},
 	}
 
 	for _, tt := range want {
@@ -471,23 +471,23 @@ func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
 		assert.ElementsMatch(t, enumNames(domain.FailureReasons()...), enumOf("JobRun", "failure_reason"))
 	})
 
-	t.Run("REST-148 a workflow run's status is an enum", func(t *testing.T) {
+	t.Run("REST-148 a pipeline run's status is an enum", func(t *testing.T) {
 		t.Parallel()
 
 		assert.ElementsMatch(t, enumNames(
 			domain.WfStatusPending, domain.WfStatusRunning, domain.WfStatusPaused, domain.WfStatusCompleted,
 			domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled, domain.WfStatusCompensating,
 			domain.WfStatusCompensated, domain.WfStatusCompensationFailed,
-		), enumOf("WorkflowRun", "status"))
+		), enumOf("PipelineRun", "status"))
 	})
 
-	t.Run("REST-148 a workflow step's type is an enum", func(t *testing.T) {
+	t.Run("REST-148 a pipeline step's type is an enum", func(t *testing.T) {
 		t.Parallel()
 
 		assert.ElementsMatch(t, enumNames(
-			domain.WorkflowStepTypeJob, domain.WorkflowStepTypeApproval, domain.WorkflowStepTypeSubWorkflow,
-			domain.WorkflowStepTypeWaitForEvent, domain.WorkflowStepTypeSleep,
-		), enumOf("WorkflowStep", "step_type"))
+			domain.PipelineStepTypeJob, domain.PipelineStepTypeApproval, domain.PipelineStepTypeSubPipeline,
+			domain.PipelineStepTypeWaitForEvent, domain.PipelineStepTypeSleep,
+		), enumOf("PipelineStep", "step_type"))
 	})
 
 	t.Run("REST-148 a version policy is an enum", func(t *testing.T) {
@@ -495,7 +495,7 @@ func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
 
 		want := enumNames(domain.VersionPolicyPin, domain.VersionPolicyLatest, domain.VersionPolicyMinor)
 		assert.ElementsMatch(t, want, enumOf("Job", "version_policy"))
-		assert.ElementsMatch(t, want, enumOf("WorkflowResponse", "version_policy"))
+		assert.ElementsMatch(t, want, enumOf("PipelineResponse", "version_policy"))
 	})
 
 	t.Run("REST-148 the performance analytics response is a named schema", func(t *testing.T) {

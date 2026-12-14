@@ -18,32 +18,32 @@ import (
 	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
-	"strait/internal/workflow"
 )
 
 // pipelineRig is a real engine, step callback, and API server over the shared
 // Postgres. It stands in for the worker that finishes job runs.
 type pipelineRig struct {
 	srv *api.Server
-	cb  *workflow.StepCallback
+	cb  *pipelines.StepCallback
 }
 
 func newPipelineRig(t *testing.T) *pipelineRig {
 	t.Helper()
-	engine := workflow.NewWorkflowEngine(testStore, testQueue, slog.Default())
-	cb := workflow.NewStepCallback(testStore, engine, slog.Default())
+	engine := pipelines.NewPipelineEngine(testStore, testQueue, slog.Default())
+	cb := pipelines.NewStepCallback(testStore, engine, slog.Default())
 	return &pipelineRig{
 		srv: pipelineServer(t, engine, cb),
 		cb:  cb,
 	}
 }
 
-// pipelineServer is the workflow API server wired as production wires it, with
+// pipelineServer is the pipeline API server wired as production wires it, with
 // a transaction pool so a multi-statement handler commits as one unit.
-func pipelineServer(t *testing.T, engine *workflow.WorkflowEngine, cb *workflow.StepCallback) *api.Server {
+func pipelineServer(t *testing.T, engine *pipelines.PipelineEngine, cb *pipelines.StepCallback) *api.Server {
 	t.Helper()
 	return closeAfterTest(t, api.NewServer(api.ServerDeps{
 		Config: &config.Config{
@@ -58,8 +58,8 @@ func pipelineServer(t *testing.T, engine *workflow.WorkflowEngine, cb *workflow.
 		},
 		Store:            testStore,
 		Queue:            testQueue,
-		WorkflowEngine:   engine,
-		WorkflowCallback: cb,
+		PipelineEngine:   engine,
+		PipelineCallback: cb,
 		TxPool:           testEnv.DB.Pool,
 	}))
 }
@@ -85,9 +85,9 @@ func (r *pipelineRig) finishJobStep(t *testing.T, runID, stepRef string, status 
 	require.NoError(t, r.cb.OnJobRunTerminal(ctx, jobRun))
 }
 
-func stepRunByRef(t *testing.T, runID, stepRef string) domain.WorkflowStepRun {
+func stepRunByRef(t *testing.T, runID, stepRef string) domain.PipelineStepRun {
 	t.Helper()
-	srs, err := testStore.ListStepRunsByWorkflowRun(context.Background(), runID, 10000, nil)
+	srs, err := testStore.ListStepRunsByPipelineRun(context.Background(), runID, 10000, nil)
 	require.NoError(t, err)
 	return findStepRunByRef(t, srs, stepRef)
 }
@@ -96,7 +96,7 @@ func jobRunCount(t *testing.T, stepRunID string) int {
 	t.Helper()
 	var n int
 	require.NoError(t, testEnv.DB.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM runs WHERE workflow_step_run_id = $1`, stepRunID).Scan(&n))
+		`SELECT COUNT(*) FROM runs WHERE pipeline_step_run_id = $1`, stepRunID).Scan(&n))
 	return n
 }
 
@@ -106,9 +106,9 @@ func (r *pipelineRig) fireTimers(t *testing.T) {
 	fireDueTimers(t, r.cb)
 }
 
-func fireDueTimers(t *testing.T, cb *workflow.StepCallback) {
+func fireDueTimers(t *testing.T, cb *pipelines.StepCallback) {
 	t.Helper()
-	_, err := workflow.NewTimerDriver(testStore, cb, "", slog.Default()).FireDue(context.Background())
+	_, err := pipelines.NewTimerDriver(testStore, cb, "", slog.Default()).FireDue(context.Background())
 	assert.NoError(t, err)
 }
 
@@ -118,7 +118,7 @@ func expireApproval(t *testing.T, stepRunID, at string) {
 	t.Helper()
 	_, err := testEnv.DB.Pool.Exec(context.Background(), `
 		WITH moved AS (
-			UPDATE workflow_step_approvals SET expires_at = `+at+` WHERE workflow_step_run_id = $1
+			UPDATE pipeline_step_approvals SET expires_at = `+at+` WHERE pipeline_step_run_id = $1
 			RETURNING id, expires_at
 		)
 		UPDATE timers t SET fire_at = m.expires_at FROM moved m
@@ -131,7 +131,7 @@ func expireWait(t *testing.T, stepRunID string) {
 	t.Helper()
 	_, err := testEnv.DB.Pool.Exec(context.Background(), `
 		WITH moved AS (
-			UPDATE event_triggers SET expires_at = NOW() - interval '1 minute' WHERE workflow_step_run_id = $1
+			UPDATE event_triggers SET expires_at = NOW() - interval '1 minute' WHERE pipeline_step_run_id = $1
 			RETURNING id, expires_at
 		)
 		UPDATE timers t SET fire_at = m.expires_at FROM moved m
@@ -151,12 +151,12 @@ func TestPipelineRowsE2E(t *testing.T) {
 		const pipelines = 12
 		runIDs := make([]string, 0, pipelines)
 		for i := range pipelines {
-			wf := wfCreateWorkflow(t, rig.srv, projectID, "Fan-in", "p89-wf-"+newID(), []map[string]any{
+			wf := wfCreatePipeline(t, rig.srv, projectID, "Fan-in", "p89-wf-"+newID(), []map[string]any{
 				{"step_ref": "A", "job_id": asString(t, jobA, "id")},
 				{"step_ref": "B", "job_id": asString(t, jobB, "id")},
 				{"step_ref": "C", "job_id": asString(t, jobC, "id"), "depends_on": []string{"A", "B"}},
 			})
-			run := wfTriggerWorkflow(t, rig.srv, asString(t, wf, "id"), projectID, map[string]any{"i": i}, nil)
+			run := wfTriggerPipeline(t, rig.srv, asString(t, wf, "id"), projectID, map[string]any{"i": i}, nil)
 			runIDs = append(runIDs, asString(t, run, "id"))
 		}
 
@@ -182,11 +182,11 @@ func TestPipelineRowsE2E(t *testing.T) {
 		rig := newPipelineRig(t)
 		projectID := testutil.ID("proj-p107-" + newID())
 		job := wfCreateJob(t, rig.srv, projectID, "After", "p107-job-"+newID())
-		wf := wfCreateWorkflow(t, rig.srv, projectID, "Wait timeout", "p107-wf-"+newID(), []map[string]any{
+		wf := wfCreatePipeline(t, rig.srv, projectID, "Wait timeout", "p107-wf-"+newID(), []map[string]any{
 			{"step_ref": "W", "step_type": "wait_for_event", "event_key": "p107:" + newID(), "event_timeout_secs": 60},
 			{"step_ref": "D", "job_id": asString(t, job, "id"), "depends_on": []string{"W"}},
 		})
-		run := wfTriggerWorkflow(t, rig.srv, asString(t, wf, "id"), projectID, nil, nil)
+		run := wfTriggerPipeline(t, rig.srv, asString(t, wf, "id"), projectID, nil, nil)
 		runID := asString(t, run, "id")
 		w := stepRunByRef(t, runID, "W")
 		require.Equal(t, domain.StepWaiting, w.Status)
@@ -201,23 +201,23 @@ func TestPipelineRowsE2E(t *testing.T) {
 		w = stepRunByRef(t, runID, "W")
 		assert.Equal(t, domain.StepFailed, w.Status)
 		assert.Contains(t, w.Error, "event trigger timed out")
-		got, err := testStore.GetWorkflowRun(context.Background(), runID)
+		got, err := testStore.GetPipelineRun(context.Background(), runID)
 		require.NoError(t, err)
-		assert.Equal(t, domain.WfStatusFailed, got.Status, "the default policy is fail_workflow")
+		assert.Equal(t, domain.WfStatusFailed, got.Status, "the default policy is fail_pipeline")
 		assert.Equal(t, domain.StepCanceled, stepRunByRef(t, runID, "D").Status)
 	})
 
-	for _, policy := range []domain.FailurePolicy{domain.FailWorkflow, domain.SkipDependents, domain.Continue} {
+	for _, policy := range []domain.FailurePolicy{domain.FailPipeline, domain.SkipDependents, domain.Continue} {
 		t.Run("PIPE-120 an approval that times out applies the "+string(policy)+" policy", func(t *testing.T) {
 			mustCleanWf(t)
 			rig := newPipelineRig(t)
 			projectID := testutil.ID("proj-p120-" + newID())
 			job := wfCreateJob(t, rig.srv, projectID, "After", "p120-job-"+newID())
-			wf := wfCreateWorkflow(t, rig.srv, projectID, "Approval timeout", "p120-wf-"+newID(), []map[string]any{
+			wf := wfCreatePipeline(t, rig.srv, projectID, "Approval timeout", "p120-wf-"+newID(), []map[string]any{
 				{"step_ref": "G", "step_type": "approval", "approval_approvers": []string{"approver@example.com"}, "approval_timeout_secs": 3600, "on_failure": string(policy)},
 				{"step_ref": "D", "job_id": asString(t, job, "id"), "depends_on": []string{"G"}},
 			})
-			run := wfTriggerWorkflow(t, rig.srv, asString(t, wf, "id"), projectID, nil, nil)
+			run := wfTriggerPipeline(t, rig.srv, asString(t, wf, "id"), projectID, nil, nil)
 			runID := asString(t, run, "id")
 			g := stepRunByRef(t, runID, "G")
 			require.Equal(t, domain.StepWaiting, g.Status)
@@ -225,17 +225,17 @@ func TestPipelineRowsE2E(t *testing.T) {
 
 			rig.fireTimers(t)
 
-			approval, err := testStore.GetWorkflowStepApprovalByStepRunID(context.Background(), g.ID)
+			approval, err := testStore.GetPipelineStepApprovalByStepRunID(context.Background(), g.ID)
 			require.NoError(t, err)
 			assert.Equal(t, "timed_out", approval.Status)
 			g = stepRunByRef(t, runID, "G")
 			assert.Equal(t, domain.StepFailed, g.Status)
 			assert.Equal(t, "approval timed out", g.Error)
 			d := stepRunByRef(t, runID, "D")
-			got, err := testStore.GetWorkflowRun(context.Background(), runID)
+			got, err := testStore.GetPipelineRun(context.Background(), runID)
 			require.NoError(t, err)
 			switch policy {
-			case domain.FailWorkflow:
+			case domain.FailPipeline:
 				assert.Equal(t, domain.WfStatusFailed, got.Status)
 				assert.Equal(t, domain.StepCanceled, d.Status)
 			case domain.SkipDependents:
@@ -254,7 +254,7 @@ func TestPipelineRowsE2E(t *testing.T) {
 		rig := newPipelineRig(t)
 		projectID := testutil.ID("proj-p199-" + newID())
 		job := wfCreateJob(t, rig.srv, projectID, "Job", "p199-job-"+newID())
-		wf := wfCreateWorkflow(t, rig.srv, projectID, "Race", "p199-wf-"+newID(), []map[string]any{
+		wf := wfCreatePipeline(t, rig.srv, projectID, "Race", "p199-wf-"+newID(), []map[string]any{
 			{"step_ref": "A", "job_id": asString(t, job, "id")},
 		})
 		wfID := asString(t, wf, "id")
@@ -263,11 +263,11 @@ func TestPipelineRowsE2E(t *testing.T) {
 		runIDs := make(chan string, 40)
 		for i := range 20 {
 			wg.Go(func() {
-				w := wfDoReq(t, rig.srv, http.MethodPatch, "/v1/workflows/"+wfID, mustJSON(t, map[string]any{"description": "edit " + string(rune('a'+i))}))
+				w := wfDoReq(t, rig.srv, http.MethodPatch, "/v1/pipelines/"+wfID, mustJSON(t, map[string]any{"description": "edit " + string(rune('a'+i))}))
 				assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			})
 			wg.Go(func() {
-				w := wfDoReq(t, rig.srv, http.MethodPost, "/v1/workflows/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}))
+				w := wfDoReq(t, rig.srv, http.MethodPost, "/v1/pipelines/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}))
 				if assert.Equal(t, http.StatusCreated, w.Code, w.Body.String()) {
 					runIDs <- asString(t, mustDecodeObject(t, w), "id")
 				}
@@ -279,27 +279,27 @@ func TestPipelineRowsE2E(t *testing.T) {
 		count := 0
 		for id := range runIDs {
 			count++
-			got, err := testStore.GetWorkflowRun(context.Background(), id)
+			got, err := testStore.GetPipelineRun(context.Background(), id)
 			require.NoError(t, err)
-			steps, err := testStore.ListStepsByWorkflowVersion(context.Background(), wfID, got.WorkflowVersion)
+			steps, err := testStore.ListStepsByPipelineVersion(context.Background(), wfID, got.PipelineVersion)
 			require.NoError(t, err)
-			assert.NotEmpty(t, steps, "run %s: version %d has its steps", id, got.WorkflowVersion)
+			assert.NotEmpty(t, steps, "run %s: version %d has its steps", id, got.PipelineVersion)
 			assert.NotEmpty(t, stepRunByRef(t, id, "A").ID)
 		}
 		assert.Equal(t, 20, count)
 	})
 }
 
-// approvalGate creates a workflow with an approval gate and one dependent job
+// approvalGate creates a pipeline with an approval gate and one dependent job
 // step, triggers it, and returns the run id and the gate step run.
-func (r *pipelineRig) approvalGate(t *testing.T, projectID string, approvers []string, timeoutSecs int) (string, domain.WorkflowStepRun) {
+func (r *pipelineRig) approvalGate(t *testing.T, projectID string, approvers []string, timeoutSecs int) (string, domain.PipelineStepRun) {
 	t.Helper()
 	job := wfCreateJob(t, r.srv, projectID, "After", "appr-job-"+newID())
-	wf := wfCreateWorkflow(t, r.srv, projectID, "Gate", "appr-wf-"+newID(), []map[string]any{
+	wf := wfCreatePipeline(t, r.srv, projectID, "Gate", "appr-wf-"+newID(), []map[string]any{
 		{"step_ref": "G", "step_type": "approval", "approval_approvers": approvers, "approval_timeout_secs": timeoutSecs},
 		{"step_ref": "D", "job_id": asString(t, job, "id"), "depends_on": []string{"G"}},
 	})
-	run := wfTriggerWorkflow(t, r.srv, asString(t, wf, "id"), projectID, nil, nil)
+	run := wfTriggerPipeline(t, r.srv, asString(t, wf, "id"), projectID, nil, nil)
 	runID := asString(t, run, "id")
 	g := stepRunByRef(t, runID, "G")
 	require.Equal(t, domain.StepWaiting, g.Status)
@@ -341,7 +341,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 			}
 			require.Equal(t, 1, wins, "round %d: exactly one decision wins, got %v", round, errs)
 
-			approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
+			approval, err := testStore.GetPipelineStepApprovalByStepRunID(ctx, g.ID)
 			require.NoError(t, err)
 			step := stepRunByRef(t, runID, "G")
 			if errs[0] == nil {
@@ -380,7 +380,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 			close(start)
 			wg.Wait()
 
-			approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
+			approval, err := testStore.GetPipelineStepApprovalByStepRunID(ctx, g.ID)
 			require.NoError(t, err)
 			step := stepRunByRef(t, runID, "G")
 			switch approval.Status {
@@ -405,7 +405,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 		_, g := rig.approvalGate(t, testutil.ID("proj-a37-"+newID()), []string{"ann@example.com"}, 3600)
 
 		assert.False(t, approvalTimerDueAt(t, g.ID, "NOW() + interval '1 second'"))
-		approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
+		approval, err := testStore.GetPipelineStepApprovalByStepRunID(ctx, g.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.ApprovalStatusPending, approval.Status)
 	})
@@ -425,7 +425,7 @@ func TestApprovalRowsE2E(t *testing.T) {
 
 		second := stepRunByRef(t, runID, "G")
 		assert.Equal(t, first.FinishedAt, second.FinishedAt, "a second pass does not apply the timeout again")
-		approval, err := testStore.GetWorkflowStepApprovalByStepRunID(ctx, g.ID)
+		approval, err := testStore.GetPipelineStepApprovalByStepRunID(ctx, g.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "timed_out", approval.Status)
 	})
@@ -447,17 +447,17 @@ func TestApprovalRowsE2E(t *testing.T) {
 		for _, tc := range cases {
 			_, g := rig.approvalGate(t, testutil.ID("proj-a46-"+newID()), []string{"ann@example.com"}, 3600)
 			_, err := testEnv.DB.Pool.Exec(ctx, `
-				UPDATE workflow_step_approvals
+				UPDATE pipeline_step_approvals
 				SET requested_at = NOW() - make_interval(secs => $2),
 				    expires_at = NOW() - make_interval(secs => $2) + make_interval(secs => $3)
-				WHERE workflow_step_run_id = $1`, g.ID, tc.elapsed.Seconds(), tc.timeout.Seconds())
+				WHERE pipeline_step_run_id = $1`, g.ID, tc.elapsed.Seconds(), tc.timeout.Seconds())
 			require.NoError(t, err)
 
 			due, err := testStore.ListApprovalsPastReminderPoint(ctx)
 			require.NoError(t, err)
 			found := false
 			for _, a := range due {
-				if a.WorkflowStepRunID == g.ID {
+				if a.PipelineStepRunID == g.ID {
 					found = true
 				}
 			}
@@ -479,7 +479,7 @@ func approvalTimerDueAt(t *testing.T, stepRunID, at string) bool {
 	require.NoError(t, tx.QueryRow(ctx, `
 		UPDATE timers SET fire_at = `+at+`
 		WHERE kind = 'approval_timeout'
-		  AND subject_id = (SELECT id FROM workflow_step_approvals WHERE workflow_step_run_id = $1)
+		  AND subject_id = (SELECT id FROM pipeline_step_approvals WHERE pipeline_step_run_id = $1)
 		RETURNING subject_id`, stepRunID).Scan(&approvalID))
 	due, err := store.New(tx).TakeDueTimers(ctx, 100)
 	require.NoError(t, err)
@@ -496,13 +496,13 @@ func TestPipelineTriggerIdempotencyE2E(t *testing.T) {
 		rig := newPipelineRig(t)
 		projectID := testutil.ID("proj-p65-" + newID())
 		job := wfCreateJob(t, rig.srv, projectID, "A", "p65-job-"+newID())
-		wf := wfCreateWorkflow(t, rig.srv, projectID, "Idem", "p65-wf-"+newID(), []map[string]any{
+		wf := wfCreatePipeline(t, rig.srv, projectID, "Idem", "p65-wf-"+newID(), []map[string]any{
 			{"step_ref": "A", "job_id": asString(t, job, "id")},
 		})
 		wfID := asString(t, wf, "id")
 		key := "key-" + newID()
 		trigger := func() *httptest.ResponseRecorder {
-			req := authedRequest(http.MethodPost, "/v1/workflows/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}), projectID)
+			req := authedRequest(http.MethodPost, "/v1/pipelines/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}), projectID)
 			req.Header.Set("X-Actor-Id", "test:e2e-actor")
 			req.Header.Set("Idempotency-Key", key)
 			w := httptest.NewRecorder()
@@ -511,7 +511,7 @@ func TestPipelineTriggerIdempotencyE2E(t *testing.T) {
 		}
 		countRuns := func() int {
 			var n int
-			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = $1`, wfID).Scan(&n))
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pipeline_runs WHERE pipeline_id = $1`, wfID).Scan(&n))
 			return n
 		}
 
@@ -550,24 +550,24 @@ func TestPipelineNoChangeSaveE2E(t *testing.T) {
 			{"step_ref": "A", "job_id": asString(t, jobA, "id")},
 			{"step_ref": "B", "job_id": asString(t, jobB, "id"), "depends_on": []string{"A"}},
 		}
-		wf := wfCreateWorkflow(t, rig.srv, projectID, "Same", "p23-wf-"+newID(), steps)
+		wf := wfCreatePipeline(t, rig.srv, projectID, "Same", "p23-wf-"+newID(), steps)
 		wfID := asString(t, wf, "id")
 		versionOf := func() (int, int) {
 			var version, snapshots int
-			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT version FROM workflows WHERE id = $1`, wfID).Scan(&version))
-			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM workflow_versions WHERE workflow_id = $1`, wfID).Scan(&snapshots))
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT version FROM pipelines WHERE id = $1`, wfID).Scan(&version))
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pipeline_versions WHERE pipeline_id = $1`, wfID).Scan(&snapshots))
 			return version, snapshots
 		}
 		version, snapshots := versionOf()
 
-		w := wfDoReq(t, rig.srv, http.MethodPatch, "/v1/workflows/"+wfID, mustJSON(t, map[string]any{"name": "Same", "steps": steps}))
+		w := wfDoReq(t, rig.srv, http.MethodPatch, "/v1/pipelines/"+wfID, mustJSON(t, map[string]any{"name": "Same", "steps": steps}))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 		gotVersion, gotSnapshots := versionOf()
 		assert.Equal(t, version, gotVersion, "no new version")
 		assert.Equal(t, snapshots, gotSnapshots, "no new snapshot")
 
-		w = wfDoReq(t, rig.srv, http.MethodPatch, "/v1/workflows/"+wfID, mustJSON(t, map[string]any{"description": "now different"}))
+		w = wfDoReq(t, rig.srv, http.MethodPatch, "/v1/pipelines/"+wfID, mustJSON(t, map[string]any{"description": "now different"}))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		gotVersion, _ = versionOf()
 		assert.Equal(t, version+1, gotVersion, "a real change still cuts a version")

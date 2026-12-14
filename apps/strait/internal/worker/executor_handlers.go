@@ -53,9 +53,9 @@ func (e *Executor) handleSuccessWithStats(
 		"attempt", run.Attempt,
 	)
 	e.emit(ctx, newCompletedRunEvent(run, job, execTrace, transition))
-	e.notifyWorkflowCallback(ctx, run)
+	e.notifyPipelineCallback(ctx, run)
 
-	// Trigger on_complete workflow if configured.
+	// Trigger on_complete pipeline if configured.
 	if e.onCompleteTrigger != nil {
 		e.onCompleteTrigger.MaybeTrigger(ctx, run, job, result)
 	}

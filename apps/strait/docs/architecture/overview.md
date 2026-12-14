@@ -73,7 +73,7 @@ its own workers their tasks in memory, and sends to the workers of gateways as a
 5. **Finish.** The result moves the run on, following the move table described in
    [run lifecycle](run-lifecycle.md): completion, retry with backoff, or dead letter
    (`executor_completion.go`, `executor_failure.go`, `executor_retry.go`). A run that belongs
-   to a pipeline calls back into `internal/workflow`, which starts the next steps. Worker-mode
+   to a pipeline calls back into `internal/pipelines`, which starts the next steps. Worker-mode
    results arrive over gRPC and are finalized by the same executor.
 6. **Tell everyone.** Run changes reach the dashboard and SSE through Redis pub/sub, webhooks
    and notifications through their workers, and ClickHouse through the exporter when enabled.
@@ -83,7 +83,7 @@ whose executor went stale and expires old ones (`reaper.go`), the ready-run reco
 missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, the dependency-release sweep queues held runs whose job dependencies are met (`dependency_release.go`), and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`); `internal/scheduler/singletons.go` lists every one with its lock, its modes, and how soon another process leads after a kill.
 Schedules are fired by one worker, the holder of the schedule lock
 (`internal/scheduler/cron_leader.go`). Each schedule has a row in `schedules` with the next time
-to look at it; triggers on `jobs` and `workflows` keep the rows. The leader takes due rows in
+to look at it; triggers on `jobs` and `pipelines` keep the rows. The leader takes due rows in
 batches and, in one transaction per batch, moves them on, claims each fire's key and writes the
 job runs (`internal/scheduler/cron_batch.go`). `CRON_FIRE_WORKERS` workers (3 by default, at most the timer
 pool less two, so 3 at the default `DB_MAX_CONNS` of 50; `cronFireWorkers` lowers it at start and logs
@@ -94,12 +94,12 @@ about 1.3 ms of server time, nearly all in the run insert, and about 0.1 ms of l
 4 vCPU sandbox one worker fires 1,000 to 1,600 schedules a second and four fire 1,700 to 3,000, so
 10,000 schedules due in one minute are all fired within 5 s (p99) and 100,000 within 33 s; with 100,000
 schedules spread over the hour, each minute's 1,700 fire within 2 s. It sleeps until the earliest
-row is due, at most one second. A workflow run is written by the engine in transactions of its own, so a workflow
+row is due, at most one second. A pipeline run is written by the engine in transactions of its own, so a pipeline
 row moves only after its fire is decided. The next leader finds whatever was not committed still
 due.
 Time-based waits (sleep, event wait timeout, approval timeout, run timeout, and pipeline
 timeout) are rows of the `timers` table, written by the statement that creates the wait. One
-worker leads (`internal/workflow/timers.go`): it fires due timers in batches, deleting each row
+worker leads (`internal/pipelines/timers.go`): it fires due timers in batches, deleting each row
 in the transaction that applies its effect, then sleeps until the next due time. Adding a timer
 that is due sooner wakes it through `LISTEN`. A step transition that fails becomes a timer too,
 and a timer that fails on every retry becomes a dead letter that the API lists and replays.
@@ -134,7 +134,7 @@ itself; check there first.
 | `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
 | `workers/` | The gRPC worker plane: the streams of connected customer workers, the runs sent to them and their results |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
-| `workflow/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
+| `pipelines/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
 | `queue/` | PgQue enqueue and claim, backpressure, the executors' listener |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
@@ -225,13 +225,12 @@ Around the table:
 - `cmd/strait` may import anything, but only its wiring files use the store and the driver.
 - The end-to-end, load, and crash suites, test files, and generated protocol code are exempt.
 
-Much of the server does not fit the table yet: `api`, `worker`, `queue`, `scheduler`,
-`workflow`, and the other packages that are not modules may use the shared packages, and each
-of their other internal imports is a line in
-[`allowlist.txt`](../../internal/depguardcheck/allowlist.txt) with the module whose work
-removes it. That list only shrinks. Two of them may also import a module of the home they
-move to: `api` imports `projects`, and `worker` imports `dispatch`. `scheduler` and `workflow`
-may import `fanout`, which they share.
+Much of the server does not fit the table yet: `api`, `worker`, `queue`, `scheduler`, and
+the other packages that are not modules may use the shared packages, and each of their other
+internal imports is a line in [`allowlist.txt`](../../internal/depguardcheck/allowlist.txt)
+with the module whose work removes it. That list only shrinks. Two of them may also import a
+module of the home they move to: `api` imports `projects`, and `worker` imports `dispatch`.
+`scheduler` may import `fanout`.
 
 ### Queues
 
@@ -276,7 +275,7 @@ and [architecture.mdx](../../../docs/architecture.mdx); self-hosting is in
 | Area | Pages under `apps/docs` |
 |---|---|
 | Jobs and runs | `concepts/jobs.mdx`, `concepts/runs.mdx`, `concepts/execution-modes.mdx`, `concepts/versioning.mdx`, `concepts/job-chaining.mdx`, `concepts/batch-operations.mdx` |
-| Pipelines (called workflows in the docs) | `concepts/workflows.mdx`, `concepts/compensating-transactions.mdx`, `concepts/durable-workflows.mdx`, `concepts/workflow-simulator.mdx`, `concepts/workflow-test-suites.mdx`, `concepts/workflow-debugger.mdx`, `guides/workflow-approvals.mdx` |
+| Pipelines | `concepts/pipelines.mdx`, `concepts/compensating-transactions.mdx`, `concepts/durable-pipelines.mdx`, `concepts/pipeline-simulator.mdx`, `concepts/pipeline-test-suites.mdx`, `concepts/pipeline-debugger.mdx`, `guides/pipeline-approvals.mdx` |
 | Resilience and operations | `concepts/retry-strategies.mdx`, `concepts/adaptive-concurrency.mdx`, `concepts/canary-deployments.mdx`, `concepts/cost-budgets.mdx`, `concepts/environments.mdx` |
 | Triggers and events | `concepts/scheduling.mdx`, `concepts/event-triggers.mdx`, `concepts/event-sources.mdx`, `concepts/webhooks.mdx`, `concepts/webhook-subscriptions.mdx`, `guides/event-triggers.mdx` |
 | Monitoring | `concepts/clickhouse-analytics.mdx`, `concepts/audit-logging.mdx`, `concepts/log-drains.mdx`, `guides/audit-events.mdx` |

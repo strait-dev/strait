@@ -77,13 +77,13 @@ func TestIntegration_SDKEventTriggerLimit(t *testing.T) {
 		assert.Equal(t, 1, created)
 	})
 
-	// A workflow step has no caller to refuse, so its waits must not use up the room SDK calls have.
-	t.Run("USE-124 waits of workflow steps do not count toward the limit", func(t *testing.T) {
+	// A pipeline step has no caller to refuse, so its waits must not use up the room SDK calls have.
+	t.Run("USE-124 waits of pipeline steps do not count toward the limit", func(t *testing.T) {
 		reset(t)
 		for _, triggerType := range []string{domain.TriggerTypeEvent, domain.TriggerTypeSleep, domain.TriggerTypeEvent} {
 			id := uuid.Must(uuid.NewV7()).String()
 			require.NoError(t, f.q.CreateEventTrigger(context.Background(), &domain.EventTrigger{
-				ID: id, EventKey: "step:" + id, ProjectID: f.job.ProjectID, SourceType: domain.EventSourceWorkflowStep,
+				ID: id, EventKey: "step:" + id, ProjectID: f.job.ProjectID, SourceType: domain.EventSourcePipelineStep,
 				TriggerType: triggerType, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: 3600,
 				RequestedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
 			}))

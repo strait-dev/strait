@@ -44,7 +44,7 @@ func shapePipeline(ctx context.Context, t *testing.T, s *Stack, name string, ste
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/workflows/", "", map[string]any{
+	status, err := s.post(ctx, "/v1/pipelines/", "", map[string]any{
 		"project_id": s.projectID, "name": name, "slug": name, "steps": steps,
 	}, &out)
 	require.NoError(t, err)
@@ -57,9 +57,9 @@ func shapePipeline(ctx context.Context, t *testing.T, s *Stack, name string, ste
 func stepCounts(ctx context.Context, t *testing.T, s *Stack, runID string) (status map[string]string, jobRuns map[string]int) {
 	t.Helper()
 	rows, err := s.DB.Query(ctx, `
-		SELECT sr.step_ref, sr.status, (SELECT count(*) FROM runs r WHERE r.workflow_step_run_id = sr.id)
-		  FROM workflow_step_runs sr
-		 WHERE sr.workflow_run_id = $1`, runID)
+		SELECT sr.step_ref, sr.status, (SELECT count(*) FROM runs r WHERE r.pipeline_step_run_id = sr.id)
+		  FROM pipeline_step_runs sr
+		 WHERE sr.pipeline_run_id = $1`, runID)
 	require.NoError(t, err)
 	defer rows.Close()
 	status, jobRuns = map[string]string{}, map[string]int{}
@@ -115,7 +115,7 @@ func TestPipelineKilledBeforeDependentsStart(t *testing.T) {
 		require.NoError(t, w2.Kill())
 		require.NoError(t, waitExit(ctx, w1))
 		require.NoError(t, waitExit(ctx, w2))
-		startArmed(ctx, t, w1, crashpoint.WorkflowBeforeStartReady)
+		startArmed(ctx, t, w1, crashpoint.PipelineBeforeStartReady)
 
 		// Only the second parent to finish makes dependents ready, so the kill
 		// lands in its transition.
@@ -123,7 +123,7 @@ func TestPipelineKilledBeforeDependentsStart(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, waitExit(ctx, w1))
 		killed := time.Now()
-		require.Equal(t, 1, w1.CrashpointHits()[crashpoint.WorkflowBeforeStartReady])
+		require.Equal(t, 1, w1.CrashpointHits()[crashpoint.PipelineBeforeStartReady])
 
 		status, jobRuns := stepCounts(ctx, t, s, runID)
 		assert.ElementsMatch(t, []string{string(domain.StepCompleted), string(domain.StepRunning)},
@@ -154,7 +154,7 @@ func TestTimerLeaderKilledMidBatch(t *testing.T) {
 		defer cancel()
 		s, w1, w2 := startTwoWorkers(t)
 		pipelineID := shapePipeline(ctx, t, s, "naps", []map[string]any{
-			{"step_ref": "nap", "step_type": string(domain.WorkflowStepTypeSleep), "sleep_duration_secs": 3600},
+			{"step_ref": "nap", "step_type": string(domain.PipelineStepTypeSleep), "sleep_duration_secs": 3600},
 			{"step_ref": "after", "depends_on": []string{"nap"}},
 		})
 		ids := make([]string, runs)
@@ -183,8 +183,8 @@ func TestTimerLeaderKilledMidBatch(t *testing.T) {
 
 		assert.Equal(t, runs, countRows(ctx, t, s, sleepTimers), "an unfinished batch keeps its timers")
 		assert.Equal(t, runs, countRows(ctx, t, s,
-			`SELECT count(*) FROM workflow_step_runs WHERE step_ref = 'nap' AND status = 'waiting'`))
-		assert.Zero(t, countRows(ctx, t, s, `SELECT count(*) FROM runs WHERE workflow_step_run_id IS NOT NULL`))
+			`SELECT count(*) FROM pipeline_step_runs WHERE step_ref = 'nap' AND status = 'waiting'`))
+		assert.Zero(t, countRows(ctx, t, s, `SELECT count(*) FROM runs WHERE pipeline_step_run_id IS NOT NULL`))
 
 		require.NoError(t, w2.Start(ctx))
 		wctx, done := context.WithTimeout(ctx, napBound)
@@ -204,6 +204,6 @@ func TestTimerLeaderKilledMidBatch(t *testing.T) {
 			assert.Equal(t, 1, n, "effects for job run %s", key)
 		}
 		assert.Zero(t, countRows(ctx, t, s, sleepTimers))
-		assert.Zero(t, countRows(ctx, t, s, `SELECT count(*) FROM workflow_dead_letters`))
+		assert.Zero(t, countRows(ctx, t, s, `SELECT count(*) FROM pipeline_dead_letters`))
 	})
 }

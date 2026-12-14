@@ -179,7 +179,7 @@ func TestScopedAccessReadsHoldTheProject(t *testing.T) {
 	}
 }
 
-// The reads of a project's deployment versions and workflow policy hold the project of the caller.
+// The reads of a project's deployment versions and pipeline policy hold the project of the caller.
 func TestScopedDeploymentAndPolicyReadsHoldTheProject(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -191,7 +191,7 @@ func TestScopedDeploymentAndPolicyReadsHoldTheProject(t *testing.T) {
 
 	deployment := newDeployment(projectID, "production", "node")
 	require.NoError(t, q.CreateDeploymentVersion(ctx, deployment))
-	require.NoError(t, q.UpsertWorkflowPolicy(ctx, &domain.WorkflowPolicy{ProjectID: projectID, MaxFanOut: 4, MaxDepth: 3}))
+	require.NoError(t, q.UpsertPipelinePolicy(ctx, &domain.PipelinePolicy{ProjectID: projectID, MaxFanOut: 4, MaxDepth: 3}))
 
 	reads := []struct {
 		name  string
@@ -211,8 +211,8 @@ func TestScopedDeploymentAndPolicyReadsHoldTheProject(t *testing.T) {
 			rows, err := q.ListDeploymentVersionsScoped(ctx, scope, "", 10, nil)
 			return len(rows), err
 		}},
-		{"GetWorkflowPolicyByProjectScoped", func(scope store.ProjectScope) (int, error) {
-			row, err := q.GetWorkflowPolicyByProjectScoped(ctx, scope)
+		{"GetPipelinePolicyByProjectScoped", func(scope store.ProjectScope) (int, error) {
+			row, err := q.GetPipelinePolicyByProjectScoped(ctx, scope)
 			if row == nil {
 				return 0, err
 			}

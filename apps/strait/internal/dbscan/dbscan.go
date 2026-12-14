@@ -48,7 +48,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 	var runError *string
 	var parentRunID *string
 	var idempotencyKey *string
-	var workflowStepRunID *string
+	var pipelineStepRunID *string
 	var continuationOf *string
 	var jobVersionID *string
 	var createdBy *string
@@ -80,7 +80,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		&idempotencyKey,
 		&run.JobVersion,
 		&run.CreatedAt,
-		&workflowStepRunID,
+		&pipelineStepRunID,
 		&executionTrace,
 		&run.DebugMode,
 		&continuationOf,
@@ -133,8 +133,8 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 	if idempotencyKey != nil {
 		run.IdempotencyKey = *idempotencyKey
 	}
-	if workflowStepRunID != nil {
-		run.WorkflowStepRunID = *workflowStepRunID
+	if pipelineStepRunID != nil {
+		run.PipelineStepRunID = *pipelineStepRunID
 	}
 	if continuationOf != nil {
 		run.ContinuationOf = *continuationOf

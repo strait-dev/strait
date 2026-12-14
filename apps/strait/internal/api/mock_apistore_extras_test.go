@@ -136,8 +136,8 @@ func (mock *APIStoreMock) LockDeadLetterRuns(context.Context, store.ProjectScope
 	return nil
 }
 
-// LockWorkflowRunLimits locks nothing: the mock starts no runs.
-func (mock *APIStoreMock) LockWorkflowRunLimits(context.Context, store.ProjectScope, []string) error {
+// LockPipelineRunLimits locks nothing: the mock starts no runs.
+func (mock *APIStoreMock) LockPipelineRunLimits(context.Context, store.ProjectScope, []string) error {
 	return nil
 }
 
@@ -231,13 +231,13 @@ func (mock *APIStoreMock) SetEventOutcomes(_ context.Context, _ store.ProjectSco
 	return nil
 }
 
-// GetLatestWorkflowCanary answers with whatever a test set as the active canary:
+// GetLatestPipelineCanary answers with whatever a test set as the active canary:
 // no API test needs an ended one.
-func (mock *APIStoreMock) GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+func (mock *APIStoreMock) GetLatestPipelineCanary(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error) {
 	if mock.GetActiveCanaryDeploymentFunc == nil {
 		return nil, domain.ErrCanaryNotFound
 	}
-	return mock.GetActiveCanaryDeploymentFunc(ctx, scope, workflowID)
+	return mock.GetActiveCanaryDeploymentFunc(ctx, scope, pipelineID)
 }
 
 // GetRunEnvironmentID reports a run in no environment: the environment rule for
@@ -269,18 +269,18 @@ func (mock *APIStoreMock) GetJobScoped(ctx context.Context, scope store.TenantSc
 	return job, nil
 }
 
-func (mock *APIStoreMock) GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error) {
-	workflow, err := mock.GetWorkflow(ctx, id)
-	if err == nil && workflow != nil && workflow.ProjectID != scope.ProjectID() {
-		return nil, store.ErrWorkflowNotFound
+func (mock *APIStoreMock) GetPipelineScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Pipeline, error) {
+	pipeline, err := mock.GetPipeline(ctx, id)
+	if err == nil && pipeline != nil && pipeline.ProjectID != scope.ProjectID() {
+		return nil, store.ErrPipelineNotFound
 	}
-	return workflow, err
+	return pipeline, err
 }
 
-func (mock *APIStoreMock) GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error) {
-	run, err := mock.GetWorkflowRun(ctx, id)
+func (mock *APIStoreMock) GetPipelineRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineRun, error) {
+	run, err := mock.GetPipelineRun(ctx, id)
 	if err == nil && run != nil && run.ProjectID != scope.ProjectID() {
-		return nil, store.ErrWorkflowRunNotFound
+		return nil, store.ErrPipelineRunNotFound
 	}
 	return run, err
 }
@@ -293,32 +293,32 @@ func (mock *APIStoreMock) GetWebhookSubscriptionScoped(ctx context.Context, scop
 	return sub, err
 }
 
-func (mock *APIStoreMock) ListStepsByWorkflowScoped(ctx context.Context, _ store.ProjectScope, workflowID string) ([]domain.WorkflowStep, error) {
-	return mock.ListStepsByWorkflow(ctx, workflowID)
+func (mock *APIStoreMock) ListStepsByPipelineScoped(ctx context.Context, _ store.ProjectScope, pipelineID string) ([]domain.PipelineStep, error) {
+	return mock.ListStepsByPipeline(ctx, pipelineID)
 }
 
-func (mock *APIStoreMock) ListStepsByWorkflowVersionScoped(ctx context.Context, _ store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error) {
-	return mock.ListStepsByWorkflowVersion(ctx, workflowID, version)
+func (mock *APIStoreMock) ListStepsByPipelineVersionScoped(ctx context.Context, _ store.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error) {
+	return mock.ListStepsByPipelineVersion(ctx, pipelineID, version)
 }
 
-func (mock *APIStoreMock) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
-	return mock.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
+func (mock *APIStoreMock) ListStepRunsByPipelineRunScoped(ctx context.Context, _ store.TenantScope, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error) {
+	return mock.ListStepRunsByPipelineRun(ctx, pipelineRunID, limit, cursor)
 }
 
-func (mock *APIStoreMock) GetStepRunByWorkflowRunAndRefScoped(ctx context.Context, _ store.ProjectScope, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
-	return mock.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
+func (mock *APIStoreMock) GetStepRunByPipelineRunAndRefScoped(ctx context.Context, _ store.ProjectScope, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
+	return mock.GetStepRunByPipelineRunAndRef(ctx, pipelineRunID, stepRef)
 }
 
-func (mock *APIStoreMock) ListWorkflowVersionsScoped(ctx context.Context, _ store.ProjectScope, workflowID string, limit int) ([]domain.WorkflowVersion, error) {
-	return mock.ListWorkflowVersions(ctx, workflowID, limit)
+func (mock *APIStoreMock) ListPipelineVersionsScoped(ctx context.Context, _ store.ProjectScope, pipelineID string, limit int) ([]domain.PipelineVersion, error) {
+	return mock.ListPipelineVersions(ctx, pipelineID, limit)
 }
 
-func (mock *APIStoreMock) GetWorkflowVersionByVersionIDScoped(ctx context.Context, _ store.ProjectScope, workflowID, versionID string) (*domain.WorkflowVersion, error) {
-	return mock.GetWorkflowVersionByVersionID(ctx, workflowID, versionID)
+func (mock *APIStoreMock) GetPipelineVersionByVersionIDScoped(ctx context.Context, _ store.ProjectScope, pipelineID, versionID string) (*domain.PipelineVersion, error) {
+	return mock.GetPipelineVersionByVersionID(ctx, pipelineID, versionID)
 }
 
-func (mock *APIStoreMock) ListActiveWorkflowVersionsScoped(ctx context.Context, _ store.ProjectScope, workflowID string) ([]store.ActiveVersion, error) {
-	return mock.ListActiveWorkflowVersions(ctx, workflowID)
+func (mock *APIStoreMock) ListActivePipelineVersionsScoped(ctx context.Context, _ store.ProjectScope, pipelineID string) ([]store.ActiveVersion, error) {
+	return mock.ListActivePipelineVersions(ctx, pipelineID)
 }
 
 // The fenced calls of the SDK on the mock. A test that does not care about the fence sets the
@@ -437,20 +437,20 @@ func (mock *APIStoreMock) GetJobDependencyListVersionScoped(context.Context, sto
 	return 0, nil
 }
 
-func (mock *APIStoreMock) ListWorkflowsScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
-	return mock.ListWorkflows(ctx, scope.ProjectID(), limit, cursor)
+func (mock *APIStoreMock) ListPipelinesScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error) {
+	return mock.ListPipelines(ctx, scope.ProjectID(), limit, cursor)
 }
 
-func (mock *APIStoreMock) ListWorkflowsByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
-	return mock.ListWorkflowsByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
+func (mock *APIStoreMock) ListPipelinesByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error) {
+	return mock.ListPipelinesByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
 }
 
-func (mock *APIStoreMock) ListWorkflowRunsByProjectScoped(ctx context.Context, scope store.TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
-	return mock.ListWorkflowRunsByProject(ctx, scope.ProjectID(), status, limit, cursor)
+func (mock *APIStoreMock) ListPipelineRunsByProjectScoped(ctx context.Context, scope store.TenantScope, status *domain.PipelineRunStatus, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
+	return mock.ListPipelineRunsByProject(ctx, scope.ProjectID(), status, limit, cursor)
 }
 
-func (mock *APIStoreMock) ListWorkflowRunsByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
-	return mock.ListWorkflowRunsByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
+func (mock *APIStoreMock) ListPipelineRunsByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
+	return mock.ListPipelineRunsByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
 }
 
 func (mock *APIStoreMock) ListDeadLetterRunsScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
@@ -555,12 +555,12 @@ func (mock *APIStoreMock) StreamRunsScoped(ctx context.Context, scope store.Tena
 	return mock.StreamRuns(ctx, scope.ProjectID(), from, to, fn)
 }
 
-func (mock *APIStoreMock) StreamWorkflowsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Workflow) error) error {
-	return mock.StreamWorkflows(ctx, scope.ProjectID(), fn)
+func (mock *APIStoreMock) StreamPipelinesScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Pipeline) error) error {
+	return mock.StreamPipelines(ctx, scope.ProjectID(), fn)
 }
 
-func (mock *APIStoreMock) ListWorkflowRunsScoped(ctx context.Context, _ store.TenantScope, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
-	return mock.ListWorkflowRuns(ctx, workflowID, limit, cursor)
+func (mock *APIStoreMock) ListPipelineRunsScoped(ctx context.Context, _ store.TenantScope, pipelineID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
+	return mock.ListPipelineRuns(ctx, pipelineID, limit, cursor)
 }
 
 func (mock *APIStoreMock) ListAPIKeysByProjectScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
@@ -591,8 +591,8 @@ func (mock *APIStoreMock) ListRunsByProjectScoped(ctx context.Context, scope sto
 	return mock.ListRunsByProject(ctx, scope.ProjectID(), filter.Status, filter.MetadataKey, filter.MetadataValue, filter.TriggeredBy, filter.BatchID, filter.PayloadContains, filter.ExecutionMode, filter.FailureReason, filter.Limit, filter.Cursor)
 }
 
-func (mock *APIStoreMock) ListEventTriggersByProjectScoped(ctx context.Context, scope store.TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
-	return mock.ListEventTriggersByProject(ctx, scope.ProjectID(), tenantEnvironmentID(scope), status, workflowRunID, sourceType, limit, cursor)
+func (mock *APIStoreMock) ListEventTriggersByProjectScoped(ctx context.Context, scope store.TenantScope, status, pipelineRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
+	return mock.ListEventTriggersByProject(ctx, scope.ProjectID(), tenantEnvironmentID(scope), status, pipelineRunID, sourceType, limit, cursor)
 }
 
 func (mock *APIStoreMock) ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope store.ProjectScope, prefix string) ([]domain.EventTrigger, error) {
@@ -663,8 +663,8 @@ func (mock *APIStoreMock) ListAuditEventsScoped(ctx context.Context, scope store
 	return mock.ListAuditEvents(ctx, scope.ProjectID(), actorID, resourceType, resourceID, limit, cursor, from, to, ascending)
 }
 
-func (mock *APIStoreMock) GetWorkflowPolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error) {
-	return mock.GetWorkflowPolicyByProject(ctx, scope.ProjectID())
+func (mock *APIStoreMock) GetPipelinePolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.PipelinePolicy, error) {
+	return mock.GetPipelinePolicyByProject(ctx, scope.ProjectID())
 }
 
 func (mock *APIStoreMock) GetDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID string) (*domain.DeploymentVersion, error) {

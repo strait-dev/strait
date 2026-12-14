@@ -151,21 +151,21 @@ func TestOnComplete_TriggersDownstreamJob(t *testing.T) {
 		))
 }
 
-func TestOnComplete_TriggersDownstreamWorkflow(t *testing.T) {
+func TestOnComplete_TriggersDownstreamPipeline(t *testing.T) {
 	t.Parallel()
-	lookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	lookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-deploy-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 	}
 	result := json.RawMessage(`{"output":"done"}`)
 
@@ -177,14 +177,14 @@ func TestOnComplete_TriggersDownstreamWorkflow(t *testing.T) {
 		calls, 1)
 }
 
-func TestOnComplete_TriggersBothJobAndWorkflow(t *testing.T) {
+func TestOnComplete_TriggersBothJobAndPipeline(t *testing.T) {
 	t.Parallel()
-	wfLookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	wfLookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	wfTrigger := &mockWorkflowTriggerer{}
+	wfTrigger := &mockPipelineTriggerer{}
 	jobLookup := &mockJobLookup{
 		jobs: map[string]*domain.Job{
 			"proj-1/process": {ID: "job-2"},
@@ -197,7 +197,7 @@ func TestOnComplete_TriggersBothJobAndWorkflow(t *testing.T) {
 	job := &domain.Job{
 		ID:                        "job-1",
 		ProjectID:                 "proj-1",
-		OnCompleteTriggerWorkflow: "deploy",
+		OnCompleteTriggerPipeline: "deploy",
 		OnCompleteTriggerJob:      "process",
 	}
 
@@ -294,7 +294,7 @@ func TestOnComplete_PayloadMappingForJob(t *testing.T) {
 func TestOnComplete_NoTriggerConfigured(t *testing.T) {
 	t.Parallel()
 	enqueuer := &mockJobEnqueuer{}
-	trigger := &mockWorkflowTriggerer{}
+	trigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(nil, trigger, nil, enqueuer, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
@@ -433,21 +433,21 @@ func TestOnFailure_DoesNotTriggerOnSuccess(t *testing.T) {
 		calls)
 }
 
-func TestOnFailure_TriggersWorkflow(t *testing.T) {
+func TestOnFailure_TriggersPipeline(t *testing.T) {
 	t.Parallel()
-	wfLookup := &mockWorkflowLookup{
-		workflows: map[string]*domain.Workflow{
+	wfLookup := &mockPipelineLookup{
+		pipelines: map[string]*domain.Pipeline{
 			"proj-1/error-flow": {ID: "wf-err-1"},
 		},
 	}
-	wfTrigger := &mockWorkflowTriggerer{}
+	wfTrigger := &mockPipelineTriggerer{}
 	oct := NewOnCompleteTrigger(wfLookup, wfTrigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateDeadLetter}
 	job := &domain.Job{
 		ID:                       "job-1",
 		ProjectID:                "proj-1",
-		OnFailureTriggerWorkflow: "error-flow",
+		OnFailureTriggerPipeline: "error-flow",
 	}
 
 	oct.MaybeTriggerOnFailure(context.Background(), run, job, "database error")

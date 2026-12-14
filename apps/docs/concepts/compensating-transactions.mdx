@@ -1,22 +1,22 @@
 ---
 title: "Compensating Transactions"
-description: "Undo completed workflow steps when a later step fails."
+description: "Undo completed pipeline steps when a later step fails."
 sidebarTitle: "Compensation"
 ---
 
 ## Common Tasks
 
-- [Build multi-step workflows](/use-cases/multi-step-workflows)
+- [Build multi-step pipelines](/use-cases/multi-step-pipelines)
 - [Troubleshoot failed runs](/guides/troubleshooting-run-failed)
 - [Inspect runs and logs](/guides/inspect-runs)
 
-When a later workflow step fails, earlier steps may need to be undone.
+When a later pipeline step fails, earlier steps may need to be undone.
 
-Compensating transactions let you attach an undo job to a step. When a workflow run ends up failed or timed out, you compensate it, and Strait runs the undo jobs for the completed steps in reverse order.
+Compensating transactions let you attach an undo job to a step. When a pipeline run ends up failed or timed out, you compensate it, and Strait runs the undo jobs for the completed steps in reverse order.
 
 ## When to Use Compensation
 
-Use compensation when workflow steps have side effects that may need to be reversed:
+Use compensation when pipeline steps have side effects that may need to be reversed:
 
 - **Payments**: Charge a card, then something fails downstream. Refund the charge.
 - **Reservations**: Reserve inventory or capacity, then a later step fails. Release the reservation.
@@ -70,13 +70,13 @@ Only completed steps with a `compensation_job_id` are undone. `send-confirmation
 Compensation is an explicit recovery action on a `failed` or `timed_out` run, not an automatic rollback at the moment a step fails. Trigger it with:
 
 ```http
-POST /v1/workflow-runs/{workflowRunID}/compensate
+POST /v1/pipeline-runs/{pipelineRunID}/compensate
 ```
 
 Preview which steps would be undone, and in what order, before committing:
 
 ```http
-GET /v1/workflow-runs/{workflowRunID}/compensation-plan
+GET /v1/pipeline-runs/{pipelineRunID}/compensation-plan
 ```
 
 Once triggered:
@@ -85,7 +85,7 @@ Once triggered:
 2. Each compensation job receives the original step output as input.
 3. The run moves to `compensating`, then to a terminal compensation state.
 
-## Workflow Run States
+## Pipeline Run States
 
 | State | Meaning |
 | :--- | :--- |
@@ -96,7 +96,7 @@ Once triggered:
 Common flow: `failed` or `timed_out` -> `compensating` -> `compensated` or `compensation_failed`.
 
 <Warning>
-Compensation jobs should be idempotent. If a compensation job fails, the workflow moves to `compensation_failed` and needs review.
+Compensation jobs should be idempotent. If a compensation job fails, the pipeline moves to `compensation_failed` and needs review.
 </Warning>
 
 ## Configuration Reference
@@ -106,11 +106,11 @@ Compensation jobs should be idempotent. If a compensation job fails, the workflo
 | `compensation_job_id` | Step | The job to run as the undo action for this step. |
 | `compensation_timeout_secs` | Step | Timeout for the compensation job. |
 
-A step's `on_failure` policy (`fail_workflow`, `skip_dependents`, or `continue`) decides whether a failed step fails the whole run. Compensation applies to a run that has already reached `failed` or `timed_out`, so leave failing steps on the default `fail_workflow` if you intend to compensate them.
+A step's `on_failure` policy (`fail_pipeline`, `skip_dependents`, or `continue`) decides whether a failed step fails the whole run. Compensation applies to a run that has already reached `failed` or `timed_out`, so leave failing steps on the default `fail_pipeline` if you intend to compensate them.
 
 ## Related
 
-- [Workflows](/concepts/workflows)
-- [Durable Workflows](/concepts/durable-workflows)
+- [Pipelines](/concepts/pipelines)
+- [Durable Pipelines](/concepts/durable-pipelines)
 - [Handle Failed Runs](/guides/handle-failed-runs)
 - [Retry Strategies](/concepts/retry-strategies)

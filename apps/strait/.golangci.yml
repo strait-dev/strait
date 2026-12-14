@@ -240,6 +240,7 @@ linters:
             - "strait/internal/logdrain$"
             - "strait/internal/notification$"
             - "strait/internal/pgtuning$"
+            - "strait/internal/pipelines$"
             - "strait/internal/projects$"
             - "strait/internal/pubsub$"
             - "strait/internal/queue$"
@@ -254,7 +255,6 @@ linters:
             - "strait/internal/wake$"
             - "strait/internal/webhook$"
             - "strait/internal/workers/proto/workerv1$"
-            - "strait/internal/workflow$"
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
@@ -997,6 +997,7 @@ linters:
             - "!$test"
           allow:
             - "strait/internal/approvals$"
+            - "strait/internal/cache$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1005,10 +1006,12 @@ linters:
             - "strait/internal/dispatch/workertask$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/fanout$"
             - "strait/internal/groupcommit$"
             - "strait/internal/pgtuning$"
             - "strait/internal/pipelines$"
             - "strait/internal/pipelines/"
+            - "strait/internal/queue$"
             - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
@@ -1635,37 +1638,6 @@ linters:
               desc: "workers may import access and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
-        workflow:
-          list-mode: lax
-          files:
-            - "**/internal/workflow/**"
-            - "!$test"
-          allow:
-            - "strait/internal/cache$"
-            - "strait/internal/config$"
-            - "strait/internal/crashpoint$"
-            - "strait/internal/crypto$"
-            - "strait/internal/deadletter$"
-            - "strait/internal/dispatch/workertask$"
-            - "strait/internal/domain$"
-            - "strait/internal/errors$"
-            - "strait/internal/fanout$"
-            - "strait/internal/groupcommit$"
-            - "strait/internal/pgtuning$"
-            - "strait/internal/queue$"
-            - "strait/internal/redisadapter$"
-            - "strait/internal/store$"
-            - "strait/internal/telemetry$"
-            - "strait/internal/testutil$"
-            - "strait/internal/wake$"
-            - "strait/internal/workers/proto/workerv1$"
-            - "strait/internal/workflow$"
-            - "strait/internal/workflow/"
-          deny:
-            - pkg: "strait/"
-              desc: "workflow may import fanout and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
-            - pkg: "github.com/jackc/pgx"
-              desc: "only internal/store imports the database driver"
         workflows:
           list-mode: lax
           files:
@@ -1779,7 +1751,6 @@ linters:
             - "!**/internal/webhook/**"
             - "!**/internal/worker/**"
             - "!**/internal/workers/**"
-            - "!**/internal/workflow/**"
             - "!**/internal/workflows/**"
             - "!$test"
           deny:

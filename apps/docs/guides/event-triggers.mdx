@@ -1,13 +1,13 @@
 ---
 title: "Event Triggers"
-description: "Pause workflows until external events arrive, then continue automatically."
+description: "Pause pipelines until external events arrive, then continue automatically."
 ---
 
-This guide walks through setting up event triggers to pause workflows until external events arrive. Use them for human approvals, third-party callbacks, cross-service coordination, or any step that depends on an external signal.
+This guide walks through setting up event triggers to pause pipelines until external events arrive. Use them for human approvals, third-party callbacks, cross-service coordination, or any step that depends on an external signal.
 
 ## Step 1: Define a Wait Step
 
-Add a step with `type: "wait_for_event"` to your workflow. The `event_key` identifies which event this step waits for. Use template variables to make keys unique per run.
+Add a step with `type: "wait_for_event"` to your pipeline. The `event_key` identifies which event this step waits for. Use template variables to make keys unique per run.
 
 ```json
 {
@@ -31,12 +31,12 @@ Add a step with `type: "wait_for_event"` to your workflow. The `event_key` ident
 }
 ```
 
-## Step 2: Trigger the Workflow
+## Step 2: Trigger the Pipeline
 
-Start the workflow with a payload that fills in the template variables:
+Start the pipeline with a payload that fills in the template variables:
 
 ```bash
-curl -X POST http://localhost:8080/v1/workflows/kyc-onboarding/trigger \
+curl -X POST http://localhost:8080/v1/pipelines/kyc-onboarding/trigger \
   -H "Authorization: Bearer strait_..." \
   -H "Content-Type: application/json" \
   -d '{"payload": {"user_id": "user-456"}}'
@@ -62,17 +62,17 @@ await client.sendEvent({
 });
 ```
 
-## Step 4: Workflow Continues
+## Step 4: Pipeline Continues
 
 Once the event arrives, the `aml-check` step completes and `create-account` starts automatically. The event payload is available to downstream steps via `{{parent_outputs.aml-check.result}}`.
 
 ## Timeout Handling
 
-If the event never arrives within `timeout_secs`, the step fails. The workflow then follows its `on_failure` policy:
+If the event never arrives within `timeout_secs`, the step fails. The pipeline then follows its `on_failure` policy:
 
 | Policy | Behavior |
 | --- | --- |
-| `fail_workflow` (default) | The entire workflow fails |
+| `fail_pipeline` (default) | The entire pipeline fails |
 | `skip_dependents` | Downstream steps are skipped, other branches continue |
 | `continue` | The timeout is ignored, dependents proceed |
 
@@ -85,9 +85,9 @@ curl -X DELETE http://localhost:8080/v1/events/aml:user-456 \
 
 ## Event Chaining
 
-Use `event_emit_key` on a step to automatically emit an event when that step completes. This chains workflows without external HTTP calls.
+Use `event_emit_key` on a step to automatically emit an event when that step completes. This chains pipelines without external HTTP calls.
 
-**Workflow A** (data processing):
+**Pipeline A** (data processing):
 ```json
 {
   "steps": [
@@ -100,7 +100,7 @@ Use `event_emit_key` on a step to automatically emit an event when that step com
 }
 ```
 
-**Workflow B** (aggregation, triggered separately):
+**Pipeline B** (aggregation, triggered separately):
 ```json
 {
   "steps": [
@@ -118,9 +118,9 @@ Use `event_emit_key` on a step to automatically emit an event when that step com
 }
 ```
 
-When Workflow A's `process-batch` completes, it emits `batch-done:{id}`, which resumes Workflow B's `wait-for-batch` step.
+When Pipeline A's `process-batch` completes, it emits `batch-done:{id}`, which resumes Pipeline B's `wait-for-batch` step.
 
-The emitting step wakes a wait only in its own [environment](/concepts/environments). A workflow sits in the environment of the jobs it can run, so both workflows above must run jobs of the same environment, or of none. A workflow whose jobs span environments, or that runs no job, is in no environment: it wakes only waits in no environment, and only a step in no environment wakes its waits. A wait in another environment keeps waiting until it times out.
+The emitting step wakes a wait only in its own [environment](/concepts/environments). A pipeline sits in the environment of the jobs it can run, so both pipelines above must run jobs of the same environment, or of none. A pipeline whose jobs span environments, or that runs no job, is in no environment: it wakes only waits in no environment, and only a step in no environment wakes its waits. A wait in another environment keeps waiting until it times out.
 
 ## Batch Resolution
 
@@ -133,9 +133,9 @@ curl -X POST http://localhost:8080/v1/events/prefix/batch-42:/send \
   -d '{"payload": {"approved": true}}'
 ```
 
-This resolves all waiting triggers with keys starting with `batch-42:`, up to 1,000 per request. A job run that is waiting is re-queued with the payload, and a workflow step is completed with it, as its trigger is resolved. A run or step that can no longer move keeps its trigger waiting and is left out of the `resolved` count.
+This resolves all waiting triggers with keys starting with `batch-42:`, up to 1,000 per request. A job run that is waiting is re-queued with the payload, and a pipeline step is completed with it, as its trigger is resolved. A run or step that can no longer move keeps its trigger waiting and is left out of the `resolved` count.
 
-The workflow steps are resumed together, in groups of 500, so a request with hundreds of waits costs about as many database round trips as one with a few. Each group is resumed whole or not at all, and the runs it starts count against the project's enqueue rate like any other. When the project's bucket cannot hold a group, Strait resumes as many waits as it can. The ones it could not resume keep waiting and are left out of `resolved`; send the event again once the rate has recovered. A send that could resume none of them answers `429` `enqueue_throttled` with a `Retry-After` header.
+The pipeline steps are resumed together, in groups of 500, so a request with hundreds of waits costs about as many database round trips as one with a few. Each group is resumed whole or not at all, and the runs it starts count against the project's enqueue rate like any other. When the project's bucket cannot hold a group, Strait resumes as many waits as it can. The ones it could not resume keep waiting and are left out of `resolved`; send the event again once the rate has recovered. A send that could resume none of them answers `429` `enqueue_throttled` with a `Retry-After` header.
 
 An event does not pass an approval step: the trigger an approval step opens stays waiting until the step is approved through the approve endpoint.
 
@@ -170,4 +170,4 @@ The stream closes automatically when the trigger reaches a terminal state (`rece
 ## Related
 
 - [Event Triggers](/concepts/event-triggers): conceptual overview.
-- [Workflow Approvals](/guides/workflow-approvals): approval steps use event triggers under the hood.
+- [Pipeline Approvals](/guides/pipeline-approvals): approval steps use event triggers under the hood.

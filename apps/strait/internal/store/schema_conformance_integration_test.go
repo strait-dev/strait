@@ -55,7 +55,7 @@ var schemaNaturalKeys = map[string]string{
 	"timers":                    "kind,subject_id",
 	"usage_daily":               "project_id,day,meter,shard",
 	"usage_lease_shards":        "lease_id,shard",
-	"workflow_run_labels":       "workflow_run_id,label_key",
+	"pipeline_run_labels":       "pipeline_run_id,label_key",
 }
 
 // Tables whose id is not a uuid, with the type it has instead.
@@ -69,9 +69,9 @@ var schemaOtherIDs = map[string]string{
 	"event_triggers":          "text",
 	"known_actors":            "text",
 	"workers":                 "text",
-	"workflow_step_approvals": "text",
-	"workflow_version_steps":  "text",
-	"workflow_versions":       "text",
+	"pipeline_step_approvals": "text",
+	"pipeline_version_steps":  "text",
+	"pipeline_versions":       "text",
 }
 
 // Columns named like a reference that hold text on purpose.
@@ -97,18 +97,18 @@ var schemaTextReferences = map[string]bool{
 	"run_attempts.worker_id":              true,
 	// The subject is an event trigger or an approval, whose ids are text, or a uuid.
 	"timers.subject_id":                          true,
-	"workflow_dead_letters.subject_id":           true,
-	"workflow_snapshots.version_id":              true,
-	"workflow_versions.version_id":               true,
-	"workflows.version_id":                       true,
-	"workflow_runs.workflow_version_id":          true,
-	"workflow_version_steps.workflow_version_id": true,
+	"pipeline_dead_letters.subject_id":           true,
+	"pipeline_snapshots.version_id":              true,
+	"pipeline_versions.version_id":               true,
+	"pipelines.version_id":                       true,
+	"pipeline_runs.pipeline_version_id":          true,
+	"pipeline_version_steps.pipeline_version_id": true,
 	"webhook_deliveries.event_trigger_id":        true,
 	"project_member_roles.user_id":               true,
 	"resource_policies.resource_id":              true,
 	"resource_policies.user_id":                  true,
 	"tag_policies.user_id":                       true,
-	"workflow_simulations.user_id":               true,
+	"pipeline_simulations.user_id":               true,
 	"worker_tasks.worker_id":                     true,
 	// Names of processes, not rows.
 	"worker_tasks.engine_id":  true,

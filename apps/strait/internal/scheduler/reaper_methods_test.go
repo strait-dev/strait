@@ -13,11 +13,11 @@ import (
 	"strait/internal/domain"
 )
 
-func TestReaper_NotifyWorkflowCallbackIgnoresCallbackError(t *testing.T) {
+func TestReaper_NotifyPipelineCallbackIgnoresCallbackError(t *testing.T) {
 	t.Parallel()
 
 	var called atomic.Int32
-	cb := &mockWorkflowCallback{
+	cb := &mockPipelineCallback{
 		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 			require.Equal(t, "run-terminal", run.ID)
 			called.Add(1)
@@ -40,13 +40,13 @@ func TestReaper_ReapApprovalReminders_DedupCleanupAfterExpiry(t *testing.T) {
 	// Use a future expiry so the dedup entry stays valid across calls.
 	futureExpiry := time.Now().Add(1 * time.Hour)
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", ExpiresAt: &futureExpiry},
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", ExpiresAt: &futureExpiry},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-1", ProjectID: "proj-1"}}, nil
@@ -86,13 +86,13 @@ func TestReaper_ReapApprovalReminders_NoExpiresAt_DefaultTTL(t *testing.T) {
 
 	deliveryCount := 0
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-no-expire", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1"},
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-no-expire", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1"},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-1"}}, nil
@@ -122,13 +122,13 @@ func TestReaper_ReapApprovalReminders_MultipleChannels(t *testing.T) {
 	var deliveries []*domain.NotificationDelivery
 	expires := time.Now().Add(10 * time.Minute)
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", ExpiresAt: &expires},
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", ExpiresAt: &expires},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{

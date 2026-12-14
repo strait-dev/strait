@@ -47,11 +47,11 @@ type CronStore interface {
 	// descendants inside the fire transaction.
 	CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error)
 
-	CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error)
-	// KeepCronFire, and the two reads below it, let a workflow fire be replayed
+	CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error)
+	// KeepCronFire, and the two reads below it, let a pipeline fire be replayed
 	// after a crash.
 	KeepCronFire(ctx context.Context, projectID, key string, ttl time.Duration) error
-	CronWorkflowRunExists(ctx context.Context, projectID, workflowID, key string) (bool, error)
+	CronPipelineRunExists(ctx context.Context, projectID, pipelineID, key string) (bool, error)
 	CronFireKept(ctx context.Context, projectID, key string, lease time.Duration) (bool, error)
 }
 
@@ -82,17 +82,17 @@ const (
 	cronStatusDuplicate = "duplicate"
 )
 
-type WorkflowTrigger interface {
-	TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error)
+type PipelineTrigger interface {
+	TriggerPipeline(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error)
 }
 
-// CronScheduler fires job and workflow schedules. Run makes one process of those
+// CronScheduler fires job and pipeline schedules. Run makes one process of those
 // sharing a database the leader; the others do nothing.
 type CronScheduler struct {
 	store             CronStore
 	queue             CronQueue
-	workflowTrigger   WorkflowTrigger
-	workflowCallback  WorkflowCallback
+	pipelineTrigger   PipelineTrigger
+	pipelineCallback  PipelineCallback
 	locker            AdvisoryLocker
 	metrics           *telemetry.Metrics
 	defaultRunTTLSecs int
@@ -102,17 +102,17 @@ type CronScheduler struct {
 	batchSize int
 	// fireWorkers is how many fire transactions run at once; zero means one.
 	fireWorkers int
-	// fireSlots holds one token for each fire transaction or workflow start that
+	// fireSlots holds one token for each fire transaction or pipeline start that
 	// runs, so that both together stay inside fireWorkers.
 	fireSlots chan struct{}
 }
 
-// NewCronScheduler creates a new cron-based job and workflow scheduler.
-func NewCronScheduler(s CronStore, q CronQueue, workflowTrigger WorkflowTrigger) *CronScheduler {
+// NewCronScheduler creates a new cron-based job and pipeline scheduler.
+func NewCronScheduler(s CronStore, q CronQueue, pipelineTrigger PipelineTrigger) *CronScheduler {
 	return &CronScheduler{
 		store:           s,
 		queue:           q,
-		workflowTrigger: workflowTrigger,
+		pipelineTrigger: pipelineTrigger,
 		now:             time.Now,
 		fireSlots:       make(chan struct{}, 1),
 	}
@@ -127,7 +127,7 @@ func (cs *CronScheduler) WithAdvisoryLocker(locker AdvisoryLocker) *CronSchedule
 
 // WithFireWorkers sets how many fire transactions the leader runs at once. Each
 // worker owns the projects of one shard, so two workers never fire for the same
-// project. A workflow start counts as a fire transaction.
+// project. A pipeline start counts as a fire transaction.
 func (cs *CronScheduler) WithFireWorkers(n int) *CronScheduler {
 	cs.fireWorkers = n
 	cs.fireSlots = make(chan struct{}, cs.workers())
@@ -144,8 +144,8 @@ func (cs *CronScheduler) WithDefaultRunTTLSecs(ttl int) *CronScheduler {
 	return cs
 }
 
-func (cs *CronScheduler) WithWorkflowCallback(wc WorkflowCallback) *CronScheduler {
-	cs.workflowCallback = wc
+func (cs *CronScheduler) WithPipelineCallback(wc PipelineCallback) *CronScheduler {
+	cs.pipelineCallback = wc
 	return cs
 }
 
@@ -224,32 +224,32 @@ func isCronAdmissionLimitError(err error) bool {
 		errors.Is(err, usage.ErrOverLimit)
 }
 
-// startCronWorkflowRun fires one workflow schedule time and reports whether it
+// startCronPipelineRun fires one pipeline schedule time and reports whether it
 // is decided: it has its run, or it was refused for good.
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // the fire claim, admission and its keep or drop stay in one function so the durability order reads top to bottom
-func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow domain.Workflow, fire cronFire, now time.Time) bool {
-	ctx, span := otel.Tracer("strait").Start(ctx, "cron.TriggerWorkflow")
+func (cs *CronScheduler) startCronPipelineRun(ctx context.Context, pipeline domain.Pipeline, fire cronFire, now time.Time) bool {
+	ctx, span := otel.Tracer("strait").Start(ctx, "cron.TriggerPipeline")
 	defer span.End()
 
-	fireKey := cronFireKey(workflow.ID, fire.scheduledAt)
-	ttl := cronFireTTL(parseCronSchedule(workflow.Cron, workflow.CronTimezone), fire.scheduledAt, now)
+	fireKey := cronFireKey(pipeline.ID, fire.scheduledAt)
+	ttl := cronFireTTL(parseCronSchedule(pipeline.Cron, pipeline.CronTimezone), fire.scheduledAt, now)
 	// The claim is a lease until the fire is decided, so a fire a crash left
 	// undecided is replayed.
-	claimed, err := cs.store.TryAcquireCronFire(ctx, workflow.ProjectID, fireKey, cronWorkflowFireLease)
+	claimed, err := cs.store.TryAcquireCronFire(ctx, pipeline.ProjectID, fireKey, cronPipelineFireLease)
 	if err != nil {
-		slog.Warn("cron fire claim failed", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "fire_key", fireKey, "error", err)
+		slog.Warn("cron fire claim failed", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "fire_key", fireKey, "error", err)
 		cs.recordCronTrigger(ctx, cronStatusError)
 		return false
 	}
 	if !claimed {
-		return cs.settleRefusedWorkflowFire(ctx, workflow, fireKey)
+		return cs.settleRefusedPipelineFire(ctx, pipeline, fireKey)
 	}
 
 	// decided keeps the claim, so the fire is not replayed.
 	decided := func() bool {
-		if err := cs.store.KeepCronFire(ctx, workflow.ProjectID, fireKey, ttl); err != nil {
-			slog.Warn("failed to keep cron fire claim", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+		if err := cs.store.KeepCronFire(ctx, pipeline.ProjectID, fireKey, ttl); err != nil {
+			slog.Warn("failed to keep cron fire claim", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
 			return false
 		}
 		return true
@@ -257,25 +257,25 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 	// dropped decides a fire that starts no run, recording why with the claim.
 	dropped := func(reason string) bool {
 		err := cs.store.WithTx(ctx, func(ctx context.Context, tx store.DBTX) error {
-			if err := cs.store.KeepCronFire(ctx, workflow.ProjectID, fireKey, ttl); err != nil {
+			if err := cs.store.KeepCronFire(ctx, pipeline.ProjectID, fireKey, ttl); err != nil {
 				return err
 			}
 			return runs.PublishRejections(ctx, tx, runs.Rejection{
-				ProjectID:  workflow.ProjectID,
-				TargetType: domain.RejectedTargetWorkflow, TargetID: workflow.ID, Reason: reason, FireKey: fireKey,
+				ProjectID:  pipeline.ProjectID,
+				TargetType: domain.RejectedTargetPipeline, TargetID: pipeline.ID, Reason: reason, FireKey: fireKey,
 			})
 		})
 		if err != nil {
-			slog.Warn("failed to record dropped cron fire", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+			slog.Warn("failed to record dropped cron fire", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
 			return false
 		}
 		cs.recordCronTrigger(ctx, cronStatusSkipped)
 		return true
 	}
 
-	exists, err := cs.store.CronWorkflowRunExists(ctx, workflow.ProjectID, workflow.ID, fireKey)
+	exists, err := cs.store.CronPipelineRunExists(ctx, pipeline.ProjectID, pipeline.ID, fireKey)
 	if err != nil {
-		slog.Error("failed to look up cron workflow run", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+		slog.Error("failed to look up cron pipeline run", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
 		cs.recordCronTrigger(ctx, cronStatusError)
 		return false
 	}
@@ -285,95 +285,95 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 
 	cs.recordCronDrift(ctx, fire)
 
-	if workflow.SkipIfRunning || workflow.MaxConcurrentRuns > 0 {
-		running, err := cs.store.CountRunningWorkflowRuns(ctx, workflow.ID)
+	if pipeline.SkipIfRunning || pipeline.MaxConcurrentRuns > 0 {
+		running, err := cs.store.CountRunningPipelineRuns(ctx, pipeline.ID)
 		if err != nil {
-			slog.Error("failed to count running workflow runs", "workflow_id", workflow.ID, "error", err)
+			slog.Error("failed to count running pipeline runs", "pipeline_id", pipeline.ID, "error", err)
 			cs.recordCronTrigger(ctx, cronStatusError)
 			return false
 		}
-		overLimit := workflow.MaxConcurrentRuns > 0 && running >= workflow.MaxConcurrentRuns
-		if overLimit || (workflow.SkipIfRunning && running > 0) {
-			slog.Info("skipping cron workflow trigger because run is active", "workflow_id", workflow.ID, "running", running)
+		overLimit := pipeline.MaxConcurrentRuns > 0 && running >= pipeline.MaxConcurrentRuns
+		if overLimit || (pipeline.SkipIfRunning && running > 0) {
+			slog.Info("skipping cron pipeline trigger because run is active", "pipeline_id", pipeline.ID, "running", running)
 			if overLimit {
-				return dropped(cronRejectReason(domain.ErrWorkflowRunLimit))
+				return dropped(cronRejectReason(domain.ErrPipelineRunLimit))
 			}
 			return dropped(domain.RejectedOverlapSkip)
 		}
 	}
 
-	if _, err := cs.workflowTrigger.TriggerWorkflow(ctx, workflow.ID, workflow.ProjectID, nil, domain.TriggerCron, nil, cronWorkflowTags(fireKey, fire)); err != nil {
+	if _, err := cs.pipelineTrigger.TriggerPipeline(ctx, pipeline.ID, pipeline.ProjectID, nil, domain.TriggerCron, nil, cronPipelineTags(fireKey, fire)); err != nil {
 		if errors.Is(err, domain.ErrCronFireAlreadyRun) {
 			// This fire outlived its claim, and the scheduler that took the
 			// claim over created the run.
-			slog.Info("cron workflow fire already has its run", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "fire_key", fireKey)
+			slog.Info("cron pipeline fire already has its run", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "fire_key", fireKey)
 			return decided()
 		}
 		// The count above holds nothing, so another run can have taken the
 		// last place by the time this one is written.
-		if errors.Is(err, domain.ErrWorkflowRunLimit) {
-			slog.Info("skipping cron workflow trigger because run is active", "workflow_id", workflow.ID, "error", err)
+		if errors.Is(err, domain.ErrPipelineRunLimit) {
+			slog.Info("skipping cron pipeline trigger because run is active", "pipeline_id", pipeline.ID, "error", err)
 			return dropped(cronRejectReason(err))
 		}
 		if isCronAdmissionLimitError(err) {
-			slog.Info("skipping cron workflow trigger: admission limit exceeded", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
+			slog.Info("skipping cron pipeline trigger: admission limit exceeded", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "error", err)
 			return dropped(cronRejectReason(err))
 		}
-		slog.Error("failed to trigger cron workflow", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "error", err)
+		slog.Error("failed to trigger cron pipeline", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "error", err)
 		cs.recordCronTrigger(ctx, cronStatusError)
 		return false
 	}
 	kept := decided()
 	cs.recordCronTrigger(ctx, cronStatusSuccess)
 
-	slog.Info("cron workflow triggered", "workflow_id", workflow.ID, "project_id", workflow.ProjectID,
+	slog.Info("cron pipeline triggered", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID,
 		"scheduled_at", fire.scheduledAt, "catch_up", fire.catchUp)
 	return kept
 }
 
-// settleRefusedWorkflowFire reports whether a fire that another claim holds is
+// settleRefusedPipelineFire reports whether a fire that another claim holds is
 // decided: its run is there, or its claim was kept. A live lease alone proves
 // nothing: it can be that of a fire that failed or died, and that time must be
 // asked about again until the lease runs out. replay is nil for a store whose
 // claim is final when taken.
-func (cs *CronScheduler) settleRefusedWorkflowFire(
+func (cs *CronScheduler) settleRefusedPipelineFire(
 	ctx context.Context,
-	workflow domain.Workflow,
+	pipeline domain.Pipeline,
 	fireKey string,
 ) bool {
-	slog.Debug("cron fire already claimed", "workflow_id", workflow.ID, "project_id", workflow.ProjectID, "fire_key", fireKey)
-	exists, err := cs.store.CronWorkflowRunExists(ctx, workflow.ProjectID, workflow.ID, fireKey)
+	slog.Debug("cron fire already claimed", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "fire_key", fireKey)
+	exists, err := cs.store.CronPipelineRunExists(ctx, pipeline.ProjectID, pipeline.ID, fireKey)
 	if err != nil {
-		slog.Warn("failed to look up cron workflow run", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+		slog.Warn("failed to look up cron pipeline run", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
 		return false
 	}
 	if exists {
 		return true
 	}
-	kept, err := cs.store.CronFireKept(ctx, workflow.ProjectID, fireKey, cronWorkflowFireLease)
+	kept, err := cs.store.CronFireKept(ctx, pipeline.ProjectID, fireKey, cronPipelineFireLease)
 	if err != nil {
-		slog.Warn("failed to look up cron fire claim", "workflow_id", workflow.ID, "fire_key", fireKey, "error", err)
+		slog.Warn("failed to look up cron fire claim", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
 		return false
 	}
 	return kept
 }
 
-// processCanceledRuns notifies the workflow engine of the runs the cancel_running
+// processCanceledRuns notifies the pipeline engine of the runs the cancel_running
 // overlap policy canceled. The reaper's orphaned step pass covers a lost notice.
 func (cs *CronScheduler) processCanceledRuns(ctx context.Context, jobID string, canceled []store.CanceledRun) {
-	if cs.workflowCallback != nil {
+	if cs.pipelineCallback != nil {
 		for _, cr := range canceled {
 			canceledRun := &domain.JobRun{
 				ID:                cr.ID,
 				JobID:             cr.JobID,
 				ProjectID:         cr.ProjectID,
-				WorkflowStepRunID: cr.WorkflowStepRunID,
+				PipelineStepRunID: cr.PipelineStepRunID,
 				Status:            domain.RunStateCanceled,
 				Error:             "canceled by cron overlap policy: cancel_running",
 				ExecutionMode:     cr.ExecutionMode,
 			}
-			if cbErr := cs.workflowCallback.OnJobRunTerminal(ctx, canceledRun); cbErr != nil {
-				slog.Error("workflow callback failed on cron cancel", "job_id", jobID, "run_id", cr.ID, "error", cbErr)
+			if cbErr := cs.pipelineCallback.OnJobRunTerminal(ctx, canceledRun); cbErr != nil {
+				slog.Error("pipeline callback failed on cron cancel", "job_id", jobID, "run_id", cr.ID, "error", cbErr)
 			}
 		}
 	}

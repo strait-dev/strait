@@ -67,21 +67,21 @@ func (r *requestRecorder) send(t *testing.T, delivery domain.WebhookDelivery) st
 func TestDeliveryDedupeKey(t *testing.T) {
 	t.Parallel()
 
-	workflow := func(id, subscription, run, to, timestamp string) domain.WebhookDelivery {
+	pipeline := func(id, subscription, run, to, timestamp string) domain.WebhookDelivery {
 		return domain.WebhookDelivery{
 			ID: id, SubscriptionID: subscription,
-			Payload: json.RawMessage(`{"type":"workflow_status_change","workflow_run_id":"` + run +
+			Payload: json.RawMessage(`{"type":"pipeline_status_change","pipeline_run_id":"` + run +
 				`","to":"` + to + `","from":"running","timestamp":"` + timestamp + `"}`),
 		}
 	}
 
-	t.Run("EVT-119 two deliveries of one workflow change to one subscription share the key", func(t *testing.T) {
+	t.Run("EVT-119 two deliveries of one pipeline change to one subscription share the key", func(t *testing.T) {
 		t.Parallel()
 		recorder := newRequestRecorder(t)
 
 		// The instance of the release before wrote its own row, at its own time.
-		hooked := recorder.send(t, workflow("delivery-hook", "sub-1", "wfr-1", "completed", "2026-06-07T12:00:00Z"))
-		relayed := recorder.send(t, workflow("delivery-relay", "sub-1", "wfr-1", "completed", "2026-06-07T11:59:59Z"))
+		hooked := recorder.send(t, pipeline("delivery-hook", "sub-1", "wfr-1", "completed", "2026-06-07T12:00:00Z"))
+		relayed := recorder.send(t, pipeline("delivery-relay", "sub-1", "wfr-1", "completed", "2026-06-07T11:59:59Z"))
 
 		assert.Equal(t, hooked, relayed)
 	})
@@ -90,10 +90,10 @@ func TestDeliveryDedupeKey(t *testing.T) {
 		t.Parallel()
 		recorder := newRequestRecorder(t)
 		keys := []string{
-			recorder.send(t, workflow("d-1", "sub-1", "wfr-1", "failed", "2026-06-07T12:00:00Z")),
-			recorder.send(t, workflow("d-2", "sub-1", "wfr-1", "compensated", "2026-06-07T12:00:00Z")),
-			recorder.send(t, workflow("d-3", "sub-1", "wfr-2", "failed", "2026-06-07T12:00:00Z")),
-			recorder.send(t, workflow("d-4", "sub-2", "wfr-1", "failed", "2026-06-07T12:00:00Z")),
+			recorder.send(t, pipeline("d-1", "sub-1", "wfr-1", "failed", "2026-06-07T12:00:00Z")),
+			recorder.send(t, pipeline("d-2", "sub-1", "wfr-1", "compensated", "2026-06-07T12:00:00Z")),
+			recorder.send(t, pipeline("d-3", "sub-1", "wfr-2", "failed", "2026-06-07T12:00:00Z")),
+			recorder.send(t, pipeline("d-4", "sub-2", "wfr-1", "failed", "2026-06-07T12:00:00Z")),
 		}
 		seen := map[string]bool{}
 		for _, key := range keys {
@@ -130,13 +130,13 @@ func TestDeliveryDedupeKey(t *testing.T) {
 		assert.NotEqual(t, first, recorder.send(t, again))
 	})
 
-	t.Run("EVT-119 a run result that looks like a workflow change does not set the key", func(t *testing.T) {
+	t.Run("EVT-119 a run result that looks like a pipeline change does not set the key", func(t *testing.T) {
 		t.Parallel()
 		recorder := newRequestRecorder(t)
 		run := func(id string) domain.WebhookDelivery {
 			return domain.WebhookDelivery{
 				ID: id, RunID: "run-1",
-				Payload: json.RawMessage(`{"type":"workflow_status_change","workflow_run_id":"wfr-1","to":"completed"}`),
+				Payload: json.RawMessage(`{"type":"pipeline_status_change","pipeline_run_id":"wfr-1","to":"completed"}`),
 			}
 		}
 		assert.NotEqual(t, recorder.send(t, run("d-1")), recorder.send(t, run("d-2")))

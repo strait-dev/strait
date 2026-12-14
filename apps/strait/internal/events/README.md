@@ -6,7 +6,7 @@ Record), cache invalidation, SLO wakes, the job health rollup, analytics export,
 drain. A change and its event commit in one transaction; the relay later turns the event into
 effects, at least once, in order per aggregate. `cmd/strait` runs the relay in `engine` and `all`
 modes. Run events are written by the statements in `internal/store` and `internal/queue` that change
-a run, workflow and cache events by database capture triggers, and Go code that has an event of its
+a run, pipeline and cache events by database capture triggers, and Go code that has an event of its
 own calls `Publish` in the transaction that makes the change.
 
 ## Interface
@@ -75,8 +75,8 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
 | Topic | Written by | Sinks |
 |---|---|---|
 | `run.created`, `.state_changed`, `.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, run log drains, audit, job stats, SLO wake, analytics |
-| `workflow_run.*` | triggers on `workflow_runs` | realtime, webhooks, analytics |
-| `workflow_step_run.*`, `workflow_step_approval.*` | triggers | analytics |
+| `pipeline_run.*` | triggers on `pipeline_runs` | realtime, webhooks, analytics |
+| `pipeline_step_run.*`, `pipeline_step_approval.*` | triggers | analytics |
 | `event_trigger.*` | triggers on `event_triggers` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
 | `project.*`, `environment.*`, `secret.*`, `connection.*`, `member.*`, `api_key.*`, `role.*` | triggers on the table | none (the Record reads them elsewhere) |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
@@ -105,7 +105,7 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
    row.
 4. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record entries
    the pass appended or announced are queued on the log drain.
-5. A loop on the leader exports finished runs, workflow runs, steps, event waits and approvals to
+5. A loop on the leader exports finished runs, pipeline runs, steps, event waits and approvals to
    ClickHouse every 2 s. A finished run is one row with its queue wait, duration and costs, then its
    timeline, read for the whole batch 5,000 rows at a time. A run's event is marked once its last
    timeline row is in, so a pass given up keeps what it finished ([the model](../../specs/timeline-export/README.md)).
@@ -148,8 +148,8 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
 - **Payloads are encoded with keys in alphabetical order** (webhook, notification, audit), because a
   receiver may hash the bytes. A new field goes in its place.
 - **A subscription gets one delivery per state change.** A `dead_letter` run is sent as `run.failed`
-  and an `expired` one as `run.canceled`. A final workflow state is sent as `workflow.completed` or
-  `workflow.failed`, so a run that fails and is then compensated is sent twice.
+  and an `expired` one as `run.canceled`. A final pipeline state is sent as `pipeline.completed` or
+  `pipeline.failed`, so a run that fails and is then compensated is sent twice.
 - **`last_error` holds the sink and the kind of failure only**; an error's text can repeat a payload,
   a secret, or a URL with credentials.
 - **Redis is best effort**, except the barrier of a cache event for a permission or an API key
@@ -208,8 +208,8 @@ The measured effect of the pass spacing and of appending the Record last is in t
 
 Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real store
 against PostgreSQL and Redis. `internal/crash/outbox_relay_test.go` (`-tags crash`) kills, pauses and
-cuts off relays of the real binary, and `workflow_status_test.go` and `outbox_waits_test.go` there
-kill every process as a workflow change, an approval decision or a new event wait commits. A unit
+cuts off relays of the real binary, and `pipeline_status_test.go` and `outbox_waits_test.go` there
+kill every process as a pipeline change, an approval decision or a new event wait commits. A unit
 test here checks that every strong cache policy has a capture trigger and an invalidation topic. The
 TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
 

@@ -43,10 +43,10 @@ bun run generate:api-fields
 | `name` | string | Yes |  |
 | `on_complete_payload_mapping` | any | No |  |
 | `on_complete_trigger_job` | string | No |  |
-| `on_complete_trigger_workflow` | string | No |  |
+| `on_complete_trigger_pipeline` | string | No |  |
 | `on_failure_payload_mapping` | any | No |  |
 | `on_failure_trigger_job` | string | No |  |
-| `on_failure_trigger_workflow` | string | No |  |
+| `on_failure_trigger_pipeline` | string | No |  |
 | `payload_schema` | any | No |  |
 | `poison_pill_threshold` | integer | No | Consecutive identical errors before auto-quarantine to DLQ. NULL or 0 disables. |
 | `project_id` | string | Yes |  |
@@ -125,10 +125,10 @@ bun run generate:api-fields
 | `name` | string | No |  |
 | `on_complete_payload_mapping` | any | No |  |
 | `on_complete_trigger_job` | string | No |  |
-| `on_complete_trigger_workflow` | string | No |  |
+| `on_complete_trigger_pipeline` | string | No |  |
 | `on_failure_payload_mapping` | any | No |  |
 | `on_failure_trigger_job` | string | No |  |
-| `on_failure_trigger_workflow` | string | No |  |
+| `on_failure_trigger_pipeline` | string | No |  |
 | `payload_schema` | any | No |  |
 | `poison_pill_threshold` | integer | No | Consecutive identical errors before auto-quarantine to DLQ. NULL or 0 disables. |
 | `queue_name` | string | No |  |

@@ -47,7 +47,7 @@ func TestMetricIDLabels(t *testing.T) {
 		assert.Equal(t, []attribute.KeyValue{attribute.String("status", "ok")}, sum.DataPoints[0].Attributes.ToSlice())
 	})
 
-	t.Run("OBS-060 the meter provider strips workflow, step and host labels", func(t *testing.T) {
+	t.Run("OBS-060 the meter provider strips pipeline, step and host labels", func(t *testing.T) {
 		t.Parallel()
 		reader := sdkmetric.NewManualReader()
 		provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithView(tenantLabelDenyView()))
@@ -55,7 +55,7 @@ func TestMetricIDLabels(t *testing.T) {
 		require.NoError(t, err)
 
 		counter.Add(context.Background(), 1, metric.WithAttributes(
-			attribute.String("workflow_id", "wf-1"),
+			attribute.String("pipeline_id", "wf-1"),
 			attribute.String("step_ref", "charge"),
 			attribute.String("url_host", "hooks.example.com"),
 			attribute.String("state", "open"),

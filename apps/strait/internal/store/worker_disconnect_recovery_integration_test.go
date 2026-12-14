@@ -609,7 +609,7 @@ func TestIntegration_DeepSecDeleteStaleOfflineWorkers_DoesNotReserveIDsForever(t
 	require.Equal(t, 2, remaining)
 }
 
-// A workflow step's retry override is stored on the run, so a lost worker spends
+// A pipeline step's retry override is stored on the run, so a lost worker spends
 // that budget and not the job's.
 func TestRecoverStaleWorkerTasksSpendsTheRunsAttemptBudget(t *testing.T) {
 	ctx := context.Background()

@@ -9,7 +9,7 @@ import (
 const (
 	kindEnvironment = "environment"
 	kindJob         = "job"
-	kindWorkflow    = "workflow"
+	kindPipeline    = "pipeline"
 )
 
 // ExistingSubscription is a webhook subscription already in the target
@@ -23,8 +23,8 @@ type ExistingSubscription struct {
 // a list of actions to take during import. It knows no existing webhook
 // subscription, so each subscription in the bundle is a CREATE; use
 // ComputeDiffWithSubscriptions to match them.
-func ComputeDiff(bundle *Bundle, existingJobSlugs, existingWorkflowSlugs, existingEnvSlugs map[string]bool) []DiffEntry {
-	return ComputeDiffWithSubscriptions(bundle, existingJobSlugs, existingWorkflowSlugs, existingEnvSlugs, nil)
+func ComputeDiff(bundle *Bundle, existingJobSlugs, existingPipelineSlugs, existingEnvSlugs map[string]bool) []DiffEntry {
+	return ComputeDiffWithSubscriptions(bundle, existingJobSlugs, existingPipelineSlugs, existingEnvSlugs, nil)
 }
 
 // ComputeDiffWithSubscriptions is ComputeDiff with webhook subscription
@@ -35,10 +35,10 @@ func ComputeDiff(bundle *Bundle, existingJobSlugs, existingWorkflowSlugs, existi
 // names the redacted URL.
 //
 //nolint:gocognit,maintidx // one block per resource kind, in dependency order
-func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWorkflowSlugs, existingEnvSlugs map[string]bool, existingSubs []ExistingSubscription) []DiffEntry {
+func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingPipelineSlugs, existingEnvSlugs map[string]bool, existingSubs []ExistingSubscription) []DiffEntry {
 	resourceCount := len(bundle.Resources.Environments) +
 		len(bundle.Resources.Jobs) +
-		len(bundle.Resources.Workflows) +
+		len(bundle.Resources.Pipelines) +
 		len(bundle.Resources.WebhookSubscriptions)
 	entries := make([]DiffEntry, 0, resourceCount)
 
@@ -68,7 +68,7 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 		}
 	}
 
-	// Jobs next (workflows depend on them).
+	// Jobs next (pipelines depend on them).
 	for i := range bundle.Resources.Jobs {
 		job := &bundle.Resources.Jobs[i]
 		if existingJobSlugs[job.Slug] {
@@ -86,17 +86,17 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 		}
 	}
 
-	// Workflows last (depend on jobs).
-	for _, wf := range bundle.Resources.Workflows {
-		if existingWorkflowSlugs[wf.Slug] {
+	// Pipelines last (depend on jobs).
+	for _, wf := range bundle.Resources.Pipelines {
+		if existingPipelineSlugs[wf.Slug] {
 			entries = append(entries, DiffEntry{
-				ResourceType: kindWorkflow,
+				ResourceType: kindPipeline,
 				Slug:         wf.Slug,
 				Action:       DiffUpdate,
 			})
 		} else {
 			entries = append(entries, DiffEntry{
-				ResourceType: kindWorkflow,
+				ResourceType: kindPipeline,
 				Slug:         wf.Slug,
 				Action:       DiffCreate,
 			})
@@ -124,9 +124,9 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 	return entries
 }
 
-// DependencyOrder returns the import order: environments, jobs, workflows, webhooks.
+// DependencyOrder returns the import order: environments, jobs, pipelines, webhooks.
 func DependencyOrder() []string {
-	return []string{kindEnvironment, kindJob, kindWorkflow, "webhook_subscription"}
+	return []string{kindEnvironment, kindJob, kindPipeline, "webhook_subscription"}
 }
 
 // subscriptionKey is the identity of a webhook subscription: its redacted URL

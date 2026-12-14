@@ -173,11 +173,11 @@ func TestReaper_RunLoop(t *testing.T) {
 	require.GreaterOrEqual(t, ticked.Load(), int32(1))
 }
 
-func TestReaper_ReapOldWorkflowRuns(t *testing.T) {
+func TestReaper_ReapOldPipelineRuns(t *testing.T) {
 	t.Parallel()
 	var deleted atomic.Int64
 	ms := &mockReaperStore{
-		deleteOldWorkflowRunsFn: func(_ context.Context, before time.Time, limit int) (int64, error) {
+		deleteOldPipelineRunsFn: func(_ context.Context, before time.Time, limit int) (int64, error) {
 			require.Positive(t, limit)
 			require.False(t, before.
 				IsZero())
@@ -188,7 +188,7 @@ func TestReaper_ReapOldWorkflowRuns(t *testing.T) {
 	}
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.reapOldWorkflowRuns(context.Background())
+	r.reapOldPipelineRuns(context.Background())
 	require.EqualValues(t, 3,
 		deleted.Load())
 }
@@ -289,21 +289,21 @@ func TestReaper_ReapExpired_UpdateError(t *testing.T) {
 		transitioned.Load())
 }
 
-func TestReaper_ReapOldWorkflowRuns_EdgeCases(t *testing.T) {
+func TestReaper_ReapOldPipelineRuns_EdgeCases(t *testing.T) {
 	t.Parallel()
 	t.Run("retention_disabled", func(t *testing.T) {
 		t.Parallel()
 		var deleteCalls atomic.Int32
 
 		ms := &mockReaperStore{
-			deleteOldWorkflowRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
+			deleteOldPipelineRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
 				deleteCalls.Add(1)
 				return 0, nil
 			},
 		}
 
-		r := &Reaper{store: ms, workflowRetention: 0, deleteBatchLimit: 100}
-		r.reapOldWorkflowRuns(context.Background())
+		r := &Reaper{store: ms, pipelineRetention: 0, deleteBatchLimit: 100}
+		r.reapOldPipelineRuns(context.Background())
 		require.EqualValues(t, 0,
 			deleteCalls.Load())
 	})
@@ -313,14 +313,14 @@ func TestReaper_ReapOldWorkflowRuns_EdgeCases(t *testing.T) {
 		var deleteCalls atomic.Int32
 
 		ms := &mockReaperStore{
-			deleteOldWorkflowRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
+			deleteOldPipelineRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
 				deleteCalls.Add(1)
 				return 0, errors.New("delete failed")
 			},
 		}
 
-		r := &Reaper{store: ms, workflowRetention: time.Hour, deleteBatchLimit: 100}
-		r.reapOldWorkflowRuns(context.Background())
+		r := &Reaper{store: ms, pipelineRetention: time.Hour, deleteBatchLimit: 100}
+		r.reapOldPipelineRuns(context.Background())
 		require.EqualValues(t, 1,
 			deleteCalls.Load())
 	})
@@ -330,14 +330,14 @@ func TestReaper_ReapOldWorkflowRuns_EdgeCases(t *testing.T) {
 		var deleteCalls atomic.Int32
 
 		ms := &mockReaperStore{
-			deleteOldWorkflowRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
+			deleteOldPipelineRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
 				deleteCalls.Add(1)
 				return 0, nil
 			},
 		}
 
-		r := &Reaper{store: ms, workflowRetention: time.Hour, deleteBatchLimit: 100}
-		r.reapOldWorkflowRuns(context.Background())
+		r := &Reaper{store: ms, pipelineRetention: time.Hour, deleteBatchLimit: 100}
+		r.reapOldPipelineRuns(context.Background())
 		require.EqualValues(t, 1,
 			deleteCalls.Load())
 	})
@@ -347,29 +347,29 @@ func TestReaper_ReapOldWorkflowRuns_EdgeCases(t *testing.T) {
 		var deleteCalls atomic.Int32
 
 		ms := &mockReaperStore{
-			deleteOldWorkflowRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
+			deleteOldPipelineRunsFn: func(_ context.Context, _ time.Time, _ int) (int64, error) {
 				deleteCalls.Add(1)
 				return 0, nil
 			},
 		}
 
-		r := &Reaper{store: ms, workflowRetention: -time.Second, deleteBatchLimit: 100}
-		r.reapOldWorkflowRuns(context.Background())
+		r := &Reaper{store: ms, pipelineRetention: -time.Second, deleteBatchLimit: 100}
+		r.reapOldPipelineRuns(context.Background())
 		require.EqualValues(t, 0,
 			deleteCalls.Load())
 	})
 }
 
-func TestReaper_WithWorkflowRetention(t *testing.T) {
+func TestReaper_WithPipelineRetention(t *testing.T) {
 	t.Parallel()
 	t.Run("sets_positive_retention", func(t *testing.T) {
 		t.Parallel()
 		ms := &mockReaperStore{}
 		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-		r.WithWorkflowRetention(7 * 24 * time.Hour)
+		r.WithPipelineRetention(7 * 24 * time.Hour)
 		require.Equal(t, 7*
 			24*time.Hour,
-			r.workflowRetention,
+			r.pipelineRetention,
 		)
 	})
 
@@ -377,10 +377,10 @@ func TestReaper_WithWorkflowRetention(t *testing.T) {
 		t.Parallel()
 		ms := &mockReaperStore{}
 		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-		r.WithWorkflowRetention(0)
-		require.Equal(t, defaultWorkflowRetention,
+		r.WithPipelineRetention(0)
+		require.Equal(t, defaultPipelineRetention,
 
-			r.workflowRetention,
+			r.pipelineRetention,
 		)
 	})
 
@@ -388,10 +388,10 @@ func TestReaper_WithWorkflowRetention(t *testing.T) {
 		t.Parallel()
 		ms := &mockReaperStore{}
 		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-		r.WithWorkflowRetention(-time.Hour)
-		require.Equal(t, defaultWorkflowRetention,
+		r.WithPipelineRetention(-time.Hour)
+		require.Equal(t, defaultPipelineRetention,
 
-			r.workflowRetention,
+			r.pipelineRetention,
 		)
 	})
 
@@ -401,7 +401,7 @@ func TestReaper_WithWorkflowRetention(t *testing.T) {
 		var deleteCalls atomic.Int32
 
 		ms := &mockReaperStore{
-			deleteOldWorkflowRunsFn: func(_ context.Context, before time.Time, limit int) (int64, error) {
+			deleteOldPipelineRunsFn: func(_ context.Context, before time.Time, limit int) (int64, error) {
 				deletedBefore = before
 				deleteCalls.Add(1)
 				require.Equal(t, defaultDeleteBatchLimit,
@@ -415,8 +415,8 @@ func TestReaper_WithWorkflowRetention(t *testing.T) {
 
 		customRetention := 3 * 24 * time.Hour
 		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil).
-			WithWorkflowRetention(customRetention)
-		r.reapOldWorkflowRuns(context.Background())
+			WithPipelineRetention(customRetention)
+		r.reapOldPipelineRuns(context.Background())
 		require.EqualValues(t, 1,
 			deleteCalls.Load())
 
@@ -431,7 +431,7 @@ func TestReaper_WithWorkflowRetention(t *testing.T) {
 	})
 }
 
-func TestReapInconsistentEventTriggers_WorkflowStepReconciled(t *testing.T) {
+func TestReapInconsistentEventTriggers_PipelineStepReconciled(t *testing.T) {
 	t.Parallel()
 
 	var onEventCalled bool
@@ -440,17 +440,17 @@ func TestReapInconsistentEventTriggers_WorkflowStepReconciled(t *testing.T) {
 			return []domain.EventTrigger{
 				{
 					ID:                "evt-stale",
-					SourceType:        domain.EventSourceWorkflowStep,
+					SourceType:        domain.EventSourcePipelineStep,
 					TriggerType:       domain.TriggerTypeEvent,
-					WorkflowRunID:     "wfr-1",
-					WorkflowStepRunID: "wsr-1",
+					PipelineRunID:     "wfr-1",
+					PipelineStepRunID: "wsr-1",
 					Status:            domain.EventTriggerStatusReceived,
 				},
 			}, nil
 		},
 	}
 
-	wfCb := &mockWorkflowCallback{
+	wfCb := &mockPipelineCallback{
 		onEventReceivedFn: func(_ context.Context, _ *domain.EventTrigger) error {
 			onEventCalled = true
 			return nil
@@ -458,7 +458,7 @@ func TestReapInconsistentEventTriggers_WorkflowStepReconciled(t *testing.T) {
 	}
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.workflowCallback = wfCb
+	r.pipelineCallback = wfCb
 	r.ReapOnce(context.Background())
 	require.True(t, onEventCalled)
 }
@@ -472,24 +472,24 @@ func TestReapInconsistentEventTriggers_SleepReconciled(t *testing.T) {
 			return []domain.EventTrigger{
 				{
 					ID:                "evt-sleep-stale",
-					SourceType:        domain.EventSourceWorkflowStep,
+					SourceType:        domain.EventSourcePipelineStep,
 					TriggerType:       domain.TriggerTypeSleep,
-					WorkflowRunID:     "wfr-1",
-					WorkflowStepRunID: "wsr-1",
+					PipelineRunID:     "wfr-1",
+					PipelineStepRunID: "wsr-1",
 					Status:            domain.EventTriggerStatusReceived,
 				},
 			}, nil
 		},
 	}
 
-	wfCb := &mockWorkflowCallback{
+	wfCb := &mockPipelineCallback{
 		onStepCompletedFn: func(_ context.Context, _ string, _ string) {
 			onStepCompletedCalled = true
 		},
 	}
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.workflowCallback = wfCb
+	r.pipelineCallback = wfCb
 	r.ReapOnce(context.Background())
 	require.True(t, onStepCompletedCalled)
 }
@@ -569,10 +569,10 @@ func TestReapInconsistentEventTriggers_EventReceivedError(t *testing.T) {
 			return []domain.EventTrigger{
 				{
 					ID:                "evt-err",
-					SourceType:        domain.EventSourceWorkflowStep,
+					SourceType:        domain.EventSourcePipelineStep,
 					TriggerType:       domain.TriggerTypeEvent,
-					WorkflowRunID:     "wfr-1",
-					WorkflowStepRunID: "wsr-1",
+					PipelineRunID:     "wfr-1",
+					PipelineStepRunID: "wsr-1",
 				},
 				{
 					ID:         "evt-jr",
@@ -587,14 +587,14 @@ func TestReapInconsistentEventTriggers_EventReceivedError(t *testing.T) {
 		},
 	}
 
-	wfCb := &mockWorkflowCallback{
+	wfCb := &mockPipelineCallback{
 		onEventReceivedFn: func(_ context.Context, _ *domain.EventTrigger) error {
 			return errors.New("callback failed")
 		},
 	}
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-	r.workflowCallback = wfCb
+	r.pipelineCallback = wfCb
 	r.ReapOnce(context.Background())
 	require.Equal(t, "run-2",
 		requeuedRunID,
@@ -629,19 +629,19 @@ func TestReapInconsistentEventTriggers_EmptyJobRunID(t *testing.T) {
 	require.False(t, updateCalled)
 }
 
-func TestReaper_ReapStalledWorkflows_Reconcile(t *testing.T) {
+func TestReaper_ReapStalledPipelines_Reconcile(t *testing.T) {
 	t.Parallel()
 
 	var reconciled atomic.Int32
 	ms := &mockReaperStore{
-		listStalledWorkflowRunsFn: func(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
-			return []domain.WorkflowRun{{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}}, nil
+		listStalledPipelineRunsFn: func(_ context.Context, _ time.Duration) ([]domain.PipelineRun, error) {
+			return []domain.PipelineRun{{ID: "wr-1", PipelineID: "wf-1", Status: domain.WfStatusRunning}}, nil
 		},
 	}
-	cb := &mockWorkflowCallback{
-		reconcileFn: func(_ context.Context, workflowRunID string) error {
+	cb := &mockPipelineCallback{
+		reconcileFn: func(_ context.Context, pipelineRunID string) error {
 			require.Equal(t, "wr-1",
-				workflowRunID,
+				pipelineRunID,
 			)
 
 			reconciled.Add(1)
@@ -650,24 +650,24 @@ func TestReaper_ReapStalledWorkflows_Reconcile(t *testing.T) {
 	}
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, cb).WithStalledAction("reconcile")
-	r.reapStalledWorkflows(context.Background())
+	r.reapStalledPipelines(context.Background())
 	require.EqualValues(t, 1,
 		reconciled.Load())
 }
 
-func TestReaper_ReapStalledWorkflows_DefaultReconciles(t *testing.T) {
+func TestReaper_ReapStalledPipelines_DefaultReconciles(t *testing.T) {
 	t.Parallel()
 
 	var reconciled atomic.Int32
 	ms := &mockReaperStore{
-		listStalledWorkflowRunsFn: func(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
-			return []domain.WorkflowRun{{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}}, nil
+		listStalledPipelineRunsFn: func(_ context.Context, _ time.Duration) ([]domain.PipelineRun, error) {
+			return []domain.PipelineRun{{ID: "wr-1", PipelineID: "wf-1", Status: domain.WfStatusRunning}}, nil
 		},
 	}
-	cb := &mockWorkflowCallback{
-		reconcileFn: func(_ context.Context, workflowRunID string) error {
+	cb := &mockPipelineCallback{
+		reconcileFn: func(_ context.Context, pipelineRunID string) error {
 			require.Equal(t, "wr-1",
-				workflowRunID,
+				pipelineRunID,
 			)
 
 			reconciled.Add(1)
@@ -680,7 +680,7 @@ func TestReaper_ReapStalledWorkflows_DefaultReconciles(t *testing.T) {
 		r.stalledAction,
 	)
 
-	r.reapStalledWorkflows(context.Background())
+	r.reapStalledPipelines(context.Background())
 	require.EqualValues(t, 1,
 		reconciled.Load())
 }
@@ -694,17 +694,17 @@ func TestReaper_WithStalledActionEmptyUsesReconcile(t *testing.T) {
 	)
 }
 
-func TestReaper_ReapStalledWorkflows_FailWorkflow(t *testing.T) {
+func TestReaper_ReapStalledPipelines_FailPipeline(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockReaperStore{
-		listStalledWorkflowRunsFn: func(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
-			return []domain.WorkflowRun{{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}}, nil
+		listStalledPipelineRunsFn: func(_ context.Context, _ time.Duration) ([]domain.PipelineRun, error) {
+			return []domain.PipelineRun{{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1", Status: domain.WfStatusRunning}}, nil
 		},
 	}
-	var ended []domain.WorkflowRunEnd
-	callback := &mockWorkflowCallback{
-		endRunsFn: func(_ context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+	var ended []domain.PipelineRunEnd
+	callback := &mockPipelineCallback{
+		endRunsFn: func(_ context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error) {
 			require.Equal(t, "proj-1", scope.ProjectID())
 			require.Equal(t, []string{"wr-1"}, ids)
 			ended = append(ended, end)
@@ -712,13 +712,13 @@ func TestReaper_ReapStalledWorkflows_FailWorkflow(t *testing.T) {
 		},
 	}
 
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, callback).WithStalledAction("fail_workflow")
-	r.reapStalledWorkflows(context.Background())
+	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, callback).WithStalledAction("fail_pipeline")
+	r.reapStalledPipelines(context.Background())
 
-	require.Equal(t, []domain.WorkflowRunEnd{{
+	require.Equal(t, []domain.PipelineRunEnd{{
 		Status: domain.WfStatusFailed,
-		Error:  "failed by stalled workflow recovery policy",
-		From:   []domain.WorkflowRunStatus{domain.WfStatusRunning},
+		Error:  "failed by stalled pipeline recovery policy",
+		From:   []domain.PipelineRunStatus{domain.WfStatusRunning},
 	}}, ended)
 }
 
@@ -731,8 +731,8 @@ type mockNotifierReaperStore struct {
 	listEnabledNotificationChannelsFn             func(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	listEnabledNotificationChannelsByProjectIDsFn func(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
 	createNotificationDeliveryFn                  func(ctx context.Context, d *domain.NotificationDelivery) error
-	getWorkflowRunFn                              func(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	listApprovalsPastReminderPointFn              func(ctx context.Context) ([]domain.WorkflowStepApproval, error)
+	getPipelineRunFn                              func(ctx context.Context, id string) (*domain.PipelineRun, error)
+	listApprovalsPastReminderPointFn              func(ctx context.Context) ([]domain.PipelineStepApproval, error)
 }
 
 func (m *mockNotifierReaperStore) ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error) {
@@ -766,14 +766,14 @@ func (m *mockNotifierReaperStore) CreateNotificationDelivery(ctx context.Context
 	return nil
 }
 
-func (m *mockNotifierReaperStore) GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
-	if m.getWorkflowRunFn != nil {
-		return m.getWorkflowRunFn(ctx, id)
+func (m *mockNotifierReaperStore) GetPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error) {
+	if m.getPipelineRunFn != nil {
+		return m.getPipelineRunFn(ctx, id)
 	}
 	return nil, nil
 }
 
-func (m *mockNotifierReaperStore) ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.WorkflowStepApproval, error) {
+func (m *mockNotifierReaperStore) ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.PipelineStepApproval, error) {
 	if m.listApprovalsPastReminderPointFn != nil {
 		return m.listApprovalsPastReminderPointFn(ctx)
 	}
@@ -788,13 +788,13 @@ func TestReaper_ReapApprovalReminders_SendsReminder(t *testing.T) {
 	requested := now.Add(-35 * time.Minute)
 	expires := now.Add(25 * time.Minute)
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", Status: "pending", RequestedAt: requested, ExpiresAt: &expires},
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: "pending", RequestedAt: requested, ExpiresAt: &expires},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-1", ProjectID: "proj-1"}}, nil
@@ -820,8 +820,8 @@ func TestReaper_ReapApprovalReminders_SendsReminder(t *testing.T) {
 		json.Unmarshal(deliveries[0].Payload,
 			&payload))
 	require.False(t, payload["approval_id"] != "appr-1" ||
-		payload["workflow_run_id"] != "wr-1" ||
-		payload["workflow_id"] !=
+		payload["pipeline_run_id"] != "wr-1" ||
+		payload["pipeline_id"] !=
 			"wf-1" || payload["step_run_id"] != "sr-1")
 }
 
@@ -830,7 +830,7 @@ func TestReaper_ReapApprovalReminders_BeforeHalfway_NoReminder(t *testing.T) {
 	deliveryCalled := false
 	// 60 min total, only 17% elapsed -- DB would filter this out.
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
 			return nil, nil
 		},
 		createNotificationDeliveryFn: func(_ context.Context, _ *domain.NotificationDelivery) error {
@@ -851,13 +851,13 @@ func TestReaper_ReapApprovalReminders_ExactlyHalfway(t *testing.T) {
 	requested := now.Add(-30 * time.Minute)
 	expires := now.Add(30 * time.Minute)
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", Status: "pending", RequestedAt: requested, ExpiresAt: &expires},
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: "pending", RequestedAt: requested, ExpiresAt: &expires},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-1", ProjectID: "proj-1"}}, nil
@@ -882,13 +882,13 @@ func TestReaper_ReapApprovalReminders_ShortTimeout(t *testing.T) {
 	requested := now.Add(-6 * time.Minute)
 	expires := now.Add(4 * time.Minute)
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", Status: "pending", RequestedAt: requested, ExpiresAt: &expires},
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: "pending", RequestedAt: requested, ExpiresAt: &expires},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-1", ProjectID: "proj-1"}}, nil
@@ -913,13 +913,13 @@ func TestReaper_ReapApprovalReminders_LongTimeout(t *testing.T) {
 	requested := now.Add(-150 * time.Minute)
 	expires := now.Add(90 * time.Minute)
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", Status: "pending", RequestedAt: requested, ExpiresAt: &expires},
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: "pending", RequestedAt: requested, ExpiresAt: &expires},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-1", ProjectID: "proj-1"}}, nil
@@ -940,7 +940,7 @@ func TestReaper_ReapApprovalReminders_StoreError(t *testing.T) {
 	t.Parallel()
 	deliveryCalled := false
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
 			return nil, errors.New("db down")
 		},
 		createNotificationDeliveryFn: func(_ context.Context, _ *domain.NotificationDelivery) error {
@@ -959,13 +959,13 @@ func TestReaper_ReapApprovalReminders_Dedup(t *testing.T) {
 	var deliveryCount int
 	expires := time.Now().Add(10 * time.Minute)
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", Status: "pending", ExpiresAt: &expires},
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{
+				{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: "pending", ExpiresAt: &expires},
 			}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-1", ProjectID: "proj-1"}}, nil
@@ -983,27 +983,27 @@ func TestReaper_ReapApprovalReminders_Dedup(t *testing.T) {
 		deliveryCount)
 }
 
-func TestReaper_ReapApprovalReminders_CachesWorkflowAndChannelsPerPoll(t *testing.T) {
+func TestReaper_ReapApprovalReminders_CachesPipelineAndChannelsPerPoll(t *testing.T) {
 	t.Parallel()
 	expires := time.Now().Add(10 * time.Minute)
-	approvals := []domain.WorkflowStepApproval{
-		{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
-		{ID: "appr-2", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-2", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
-		{ID: "appr-3", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-3", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
+	approvals := []domain.PipelineStepApproval{
+		{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
+		{ID: "appr-2", PipelineRunID: "wr-1", PipelineStepRunID: "sr-2", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
+		{ID: "appr-3", PipelineRunID: "wr-1", PipelineStepRunID: "sr-3", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
 	}
-	var workflowLookups atomic.Int32
+	var pipelineLookups atomic.Int32
 	var channelLookups atomic.Int32
 	var deliveries atomic.Int32
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
 			return approvals, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		getPipelineRunFn: func(_ context.Context, id string) (*domain.PipelineRun, error) {
 			require.Equal(t, "wr-1",
 				id)
 
-			workflowLookups.Add(1)
-			return &domain.WorkflowRun{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+			pipelineLookups.Add(1)
+			return &domain.PipelineRun{ID: "wr-1", ProjectID: "proj-1", PipelineID: "wf-1"}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, projectID string) ([]domain.NotificationChannel, error) {
 			require.Equal(t, "proj-1",
@@ -1024,7 +1024,7 @@ func TestReaper_ReapApprovalReminders_CachesWorkflowAndChannelsPerPoll(t *testin
 	require.Equal(t, int32(len(approvals)), deliveries.
 		Load())
 	require.EqualValues(t, 1,
-		workflowLookups.
+		pipelineLookups.
 			Load())
 	require.EqualValues(t, 1,
 		channelLookups.Load())
@@ -1033,20 +1033,20 @@ func TestReaper_ReapApprovalReminders_CachesWorkflowAndChannelsPerPoll(t *testin
 func TestReaper_ReapApprovalReminders_BulkListsChannelsForMultipleProjects(t *testing.T) {
 	t.Parallel()
 	expires := time.Now().Add(10 * time.Minute)
-	approvals := []domain.WorkflowStepApproval{
-		{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
-		{ID: "appr-2", WorkflowRunID: "wr-2", WorkflowStepRunID: "sr-2", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
-		{ID: "appr-3", WorkflowRunID: "wr-3", WorkflowStepRunID: "sr-3", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
+	approvals := []domain.PipelineStepApproval{
+		{ID: "appr-1", PipelineRunID: "wr-1", PipelineStepRunID: "sr-1", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
+		{ID: "appr-2", PipelineRunID: "wr-2", PipelineStepRunID: "sr-2", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
+		{ID: "appr-3", PipelineRunID: "wr-3", PipelineStepRunID: "sr-3", Status: domain.ApprovalStatusPending, ExpiresAt: &expires},
 	}
 	var bulkLookups atomic.Int32
 	var singleLookups atomic.Int32
 	var deliveries atomic.Int32
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
 			return approvals, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, ProjectID: "proj-" + id, WorkflowID: "wf-" + id}, nil
+		getPipelineRunFn: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: id, ProjectID: "proj-" + id, PipelineID: "wf-" + id}, nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 			singleLookups.Add(1)
@@ -1083,7 +1083,7 @@ func TestReaper_ReapApprovalReminders_NoApprovals(t *testing.T) {
 	t.Parallel()
 	deliveryCalled := false
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
 			return nil, nil
 		},
 		createNotificationDeliveryFn: func(_ context.Context, _ *domain.NotificationDelivery) error {
@@ -1104,21 +1104,21 @@ func TestReaper_ReapApprovalReminders_SkipsWhenChannelLookupFails(t *testing.T) 
 	var deliveryCalled atomic.Bool
 	var singleLookups atomic.Int32
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{{
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
+			return []domain.PipelineStepApproval{{
 				ID:                "appr-channel-error",
-				WorkflowRunID:     "wr-channel-error",
-				WorkflowStepRunID: "sr-channel-error",
+				PipelineRunID:     "wr-channel-error",
+				PipelineStepRunID: "sr-channel-error",
 				Status:            domain.ApprovalStatusPending,
 				ExpiresAt:         &expires,
 			}}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		getPipelineRunFn: func(_ context.Context, id string) (*domain.PipelineRun, error) {
 			require.Equal(t, "wr-channel-error", id)
-			return &domain.WorkflowRun{
+			return &domain.PipelineRun{
 				ID:         id,
 				ProjectID:  "proj-channel-error",
-				WorkflowID: "wf-channel-error",
+				PipelineID: "wf-channel-error",
 			}, nil
 		},
 		listEnabledNotificationChannelsByProjectIDsFn: func(_ context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error) {
@@ -1145,31 +1145,31 @@ func TestReaper_ReapApprovalReminders_SkipsWhenChannelLookupFails(t *testing.T) 
 func BenchmarkReaper_ReapApprovalReminders_ManyProjects(b *testing.B) {
 	expires := time.Now().Add(10 * time.Minute)
 	const approvalCount = 128
-	approvals := make([]domain.WorkflowStepApproval, approvalCount)
-	workflowRuns := make(map[string]*domain.WorkflowRun, approvalCount)
+	approvals := make([]domain.PipelineStepApproval, approvalCount)
+	pipelineRuns := make(map[string]*domain.PipelineRun, approvalCount)
 	for i := range approvalCount {
-		workflowRunID := fmt.Sprintf("wr-%03d", i)
-		approvals[i] = domain.WorkflowStepApproval{
+		pipelineRunID := fmt.Sprintf("wr-%03d", i)
+		approvals[i] = domain.PipelineStepApproval{
 			ID:                fmt.Sprintf("appr-%03d", i),
-			WorkflowRunID:     workflowRunID,
-			WorkflowStepRunID: fmt.Sprintf("sr-%03d", i),
+			PipelineRunID:     pipelineRunID,
+			PipelineStepRunID: fmt.Sprintf("sr-%03d", i),
 			Status:            domain.ApprovalStatusPending,
 			RequestedAt:       time.Now().Add(-time.Hour),
 			ExpiresAt:         &expires,
 		}
-		workflowRuns[workflowRunID] = &domain.WorkflowRun{
-			ID:         workflowRunID,
+		pipelineRuns[pipelineRunID] = &domain.PipelineRun{
+			ID:         pipelineRunID,
 			ProjectID:  fmt.Sprintf("proj-%03d", i),
-			WorkflowID: fmt.Sprintf("wf-%03d", i),
+			PipelineID: fmt.Sprintf("wf-%03d", i),
 		}
 	}
 
 	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.WorkflowStepApproval, error) {
+		listApprovalsPastReminderPointFn: func(_ context.Context) ([]domain.PipelineStepApproval, error) {
 			return approvals, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return workflowRuns[id], nil
+		getPipelineRunFn: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			return pipelineRuns[id], nil
 		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, projectID string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-" + projectID, ProjectID: projectID}}, nil
@@ -1198,8 +1198,8 @@ func TestReaper_RetentionDatabaseClock(t *testing.T) {
 	dbNow := time.Date(2020, 3, 1, 12, 0, 0, 0, time.UTC)
 	passes := func(ms *mockReaperStore) map[string]time.Time {
 		cutoffs := map[string]time.Time{}
-		ms.deleteOldWorkflowRunsFn = func(_ context.Context, before time.Time, _ int) (int64, error) {
-			cutoffs["workflow runs"] = before
+		ms.deleteOldPipelineRunsFn = func(_ context.Context, before time.Time, _ int) (int64, error) {
+			cutoffs["pipeline runs"] = before
 			return 0, nil
 		}
 		ms.deleteEventTriggersFinishedBeforeFn = func(_ context.Context, before time.Time, _ int) (int64, error) {
@@ -1207,16 +1207,16 @@ func TestReaper_RetentionDatabaseClock(t *testing.T) {
 			return 0, nil
 		}
 		r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil).
-			WithWorkflowRetention(48 * time.Hour).WithEventTriggerRetention(72 * time.Hour)
-		r.reapOldWorkflowRuns(context.Background())
+			WithPipelineRetention(48 * time.Hour).WithEventTriggerRetention(72 * time.Hour)
+		r.reapOldPipelineRuns(context.Background())
 		r.reapOldEventTriggers(context.Background())
 		return cutoffs
 	}
 
-	t.Run("DUR-091 workflow runs and event triggers age on the database clock", func(t *testing.T) {
+	t.Run("DUR-091 pipeline runs and event triggers age on the database clock", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, map[string]time.Time{
-			"workflow runs":  dbNow.Add(-48 * time.Hour),
+			"pipeline runs":  dbNow.Add(-48 * time.Hour),
 			"event triggers": dbNow.Add(-72 * time.Hour),
 		}, passes(&mockReaperStore{dbNow: dbNow}))
 	})

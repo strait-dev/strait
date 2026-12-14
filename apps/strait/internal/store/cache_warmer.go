@@ -43,7 +43,7 @@ func (w *CacheWarmer) Warm(ctx context.Context) error {
 		},
 		{name: "pending_webhook_deliveries", sql: "SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'pending'"},
 		{name: "jobs_table_pages", sql: "SELECT 1 FROM jobs LIMIT 1"},
-		{name: "workflows_table_pages", sql: "SELECT 1 FROM workflows LIMIT 1"},
+		{name: "pipelines_table_pages", sql: "SELECT 1 FROM pipelines LIMIT 1"},
 	}
 
 	for _, q := range queries {

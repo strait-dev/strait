@@ -1,6 +1,6 @@
 # Strait Go Service
 
-The core backend for Strait. This service handles the REST API, job dispatch, workflow orchestration, the gRPC worker plane, and monitoring. If you are contributing to the Go backend, this is where you work.
+The core backend for Strait. This service handles the REST API, job dispatch, pipeline orchestration, the gRPC worker plane, and monitoring. If you are contributing to the Go backend, this is where you work.
 
 How the parts fit together, the modes, and the path of a request and a run are in
 [ARCHITECTURE.md](../../ARCHITECTURE.md). Each package under `internal/` has its own

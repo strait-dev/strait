@@ -24,8 +24,8 @@ type batchEvent struct {
 	// run is nil for an event that is not about a run. Its project is the
 	// event's, never one read from the payload.
 	run *runPayload
-	// workflow is set for a workflow run entering a state.
-	workflow *workflowRunPayload
+	// pipeline is set for a pipeline run entering a state.
+	pipeline *pipelineRunPayload
 	// waitID is set for an event wait being created.
 	waitID string
 	// stale is set for an event that makes a cached value stale.
@@ -61,8 +61,8 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 		run.ProjectID = event.ProjectID
 		e.run = &run
 	}
-	if run, ok := decodeWorkflowRun(event); ok {
-		e.workflow = &run
+	if run, ok := decodePipelineRun(event); ok {
+		e.pipeline = &run
 	}
 	if id, ok := decodeNewWait(event); ok {
 		e.waitID = id
@@ -88,8 +88,8 @@ func (e *batchEvent) finished() bool {
 // mayDeliver reports whether a subscription, a channel or a log drain could ask
 // for the event.
 func (e *batchEvent) mayDeliver() bool {
-	if e.workflow != nil {
-		_, announced := workflowWebhookType(e.workflow.State)
+	if e.pipeline != nil {
+		_, announced := pipelineWebhookType(e.pipeline.State)
 		return announced
 	}
 	if !e.fansOut() || e.event.Topic == topicRunDeleted {
@@ -164,8 +164,8 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 				e.runError = detail.Error
 			}
 			e.err = r.build(e, detail, due)
-		case e.workflow != nil:
-			e.err = r.buildWorkflow(e, due)
+		case e.pipeline != nil:
+			e.err = r.buildPipeline(e, due)
 		case e.waitID != "":
 			e.err = r.buildWait(e, waits[e.waitID], due)
 		}
@@ -202,8 +202,8 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 		if !e.mayDeliver() {
 			continue
 		}
-		if e.workflow != nil {
-			e.hooks = workflowHooks(hooks[e.event.ProjectID], e.workflow.State)
+		if e.pipeline != nil {
+			e.hooks = pipelineHooks(hooks[e.event.ProjectID], e.pipeline.State)
 			continue
 		}
 		_, logDrained := drained[e.event.ProjectID]
@@ -288,8 +288,8 @@ func (r *Relay) build(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 	return nil
 }
 
-func (r *Relay) buildWorkflow(e *batchEvent, due time.Time) error {
-	webhooks, err := r.workflowWebhookRows(e, due)
+func (r *Relay) buildPipeline(e *batchEvent, due time.Time) error {
+	webhooks, err := r.pipelineWebhookRows(e, due)
 	if err != nil {
 		return &sinkError{sink: sinkWebhook, err: err}
 	}

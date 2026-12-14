@@ -198,12 +198,12 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		run = current
 	}
 
-	if s.workflowCallback != nil {
+	if s.pipelineCallback != nil {
 		canceledRun := *run
 		canceledRun.Status = domain.RunStateCanceled
 		canceledRun.Error = reason
-		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &canceledRun); cbErr != nil {
-			slog.Error("workflow callback failed", fieldError, cbErr)
+		if cbErr := s.pipelineCallback.OnJobRunTerminal(ctx, &canceledRun); cbErr != nil {
+			slog.Error("pipeline callback failed", fieldError, cbErr)
 		}
 	}
 

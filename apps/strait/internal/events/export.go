@@ -108,8 +108,8 @@ func (e *batchEvent) exportRow() (exportRow, bool) {
 		return exportRow{finishedRunID: e.run.RunID, jobID: e.run.JobID, record: func(read exportReads) (any, bool) {
 			return analyticsRecord(e.event, *e.run, runDetail(read.details, e.event.ProjectID, e.run.RunID)), true
 		}}, true
-	case e.workflow != nil && e.workflow.firstOutcome():
-		return exportRow{record: func(exportReads) (any, bool) { return workflowRunRecord(e.event, *e.workflow), true }}, true
+	case e.pipeline != nil && e.pipeline.firstOutcome():
+		return exportRow{record: func(exportReads) (any, bool) { return pipelineRunRecord(e.event, *e.pipeline), true }}, true
 	case e.waitID != "":
 		return exportRow{waitID: e.waitID, record: func(read exportReads) (any, bool) {
 			wait, ok := read.wait(e.event.ProjectID, e.waitID)

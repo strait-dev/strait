@@ -1,7 +1,7 @@
 # clickhouse
 
 The optional analytics store. A `Client` connects when `CLICKHOUSE_ENABLED` is true; an `Exporter`
-buffers run, workflow, webhook and approval records and inserts them in batches; an `AnalyticsStore`
+buffers run, pipeline, webhook and approval records and inserts them in batches; an `AnalyticsStore`
 answers the analytics reads that the API serves from ClickHouse instead of Postgres. Postgres stays
 the source of truth: nothing the engine decides ever reads ClickHouse, and a deployment without it
 works in full. `internal/events` (the relay's export step) and the webhook worker feed the exporter;
@@ -14,11 +14,11 @@ works in full. `internal/events` (the relay's export step) and the webhook worke
 - `CreateSchema(ctx, client)`: creates the tables below if they are missing.
 - `NewExporter(client, ExporterConfig, logger)`, `Start(ctx)`, `Stop()`, `Enqueue(record) bool`,
   `Insert(ctx, records)`, `Healthy`, `PendingCount`, `PendingSnapshot`, `WithMetrics`. Record types:
-  `RunEventRecord`, `RunAnalyticsRecord`, `WorkflowApprovalEventRecord`, `JobMetadataRecord`,
-  `EventTriggerEventRecord`, `WorkflowRunAnalyticsRecord`, `WorkflowStepAnalyticsRecord`,
+  `RunEventRecord`, `RunAnalyticsRecord`, `PipelineApprovalEventRecord`, `JobMetadataRecord`,
+  `EventTriggerEventRecord`, `PipelineRunAnalyticsRecord`, `PipelineStepAnalyticsRecord`,
   `WebhookDeliveryEventRecord`.
 - `NewAnalyticsStore(client, pgFallback)`: the `Get*` analytics reads (performance, cost, run
-  timelines and failures, job and tag rankings, workflow and webhook stats, event volume), plus
+  timelines and failures, job and tag rankings, pipeline and webhook stats, event volume), plus
   `...Scoped` forms that take a `store.ProjectScope`. `PgHealthQuerier` and `PgHealthAdapter` supply
   the few numbers that stay in Postgres.
 
@@ -38,7 +38,7 @@ Imports `httputil`, `store` and `telemetry`. Imported by `api`, `events`, `webho
 
 ## Data
 
-Owns the ClickHouse tables (`run_events`, `run_analytics`, `job_metadata`, workflow and step
+Owns the ClickHouse tables (`run_events`, `run_analytics`, `job_metadata`, pipeline and step
 analytics, webhook and event trigger events, and the summing rollups). Retention is a ClickHouse TTL:
 90 days for run events and 365 for the rest. It reads Postgres only through `PgHealthQuerier`.
 

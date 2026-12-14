@@ -337,8 +337,8 @@ func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
 	switch event.AggregateType {
 	case "run":
 		feed = domain.RealtimeRuns
-	case "workflow_run":
-		feed = domain.RealtimeWorkflowRuns
+	case "pipeline_run":
+		feed = domain.RealtimePipelineRuns
 	case "event_trigger":
 		feed = domain.RealtimeEventTriggers
 	default:

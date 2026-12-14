@@ -31,7 +31,7 @@ var acceptedProcessTimes = []string{
 	"worker/backoff.go: return time.Now().Add(NextRetryDelay(attempt))",
 	"worker/executor_contracts.go: return time.Now().Add(retryDelay(p.retryRules(), attempt))",
 	"worker/executor_dispatch_guards.go: probeAt := time.Now().Add(domain.EndpointProbeCooldown)",
-	"worker/executor_dispatch_job.go: retryAt := time.Now().Add(workflowStepVisibilityRetryDelay)",
+	"worker/executor_dispatch_job.go: retryAt := time.Now().Add(pipelineStepVisibilityRetryDelay)",
 	"worker/executor_failure_transition.go: if floor := now.Add(min(rejected.RetryAfter, limit)); floor.After(at) {",
 	"worker/executor_limits.go: retryAt := time.Now().Add(admissionBackoff(failures))",
 	"worker/executor_snooze.go: retryAt := time.Now().Add(wait)",

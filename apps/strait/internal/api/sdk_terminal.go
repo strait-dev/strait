@@ -53,7 +53,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if err != nil {
 		return nil, s.completeRunError(ctx, runID, err)
 	}
-	s.notifyWorkflowOfCompletion(ctx, runID, run)
+	s.notifyPipelineOfCompletion(ctx, runID, run)
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, internalError("failed to get updated run", err)
@@ -94,14 +94,14 @@ func (s *Server) completeRunError(ctx context.Context, runID string, err error) 
 	return internalError("failed to update run", err)
 }
 
-func (s *Server) notifyWorkflowOfCompletion(ctx context.Context, runID string, run *domain.JobRun) {
-	if s.workflowCallback == nil {
+func (s *Server) notifyPipelineOfCompletion(ctx context.Context, runID string, run *domain.JobRun) {
+	if s.pipelineCallback == nil {
 		return
 	}
 	completedRun := *run
 	completedRun.Status = domain.RunStateCompleted
-	if err := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
-		slog.Error("workflow callback failed", fieldRunID, runID, fieldError, err)
+	if err := s.pipelineCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
+		slog.Error("pipeline callback failed", fieldRunID, runID, fieldError, err)
 	}
 }
 
@@ -141,13 +141,13 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		}
 		return nil, internalError("failed to update run", err)
 	}
-	if s.workflowCallback != nil {
+	if s.pipelineCallback != nil {
 		failedRun := *run
 		failedRun.Status = domain.RunStateFailed
 		failedRun.Error = req.Error
 		failedRun.FailureReason = domain.FailureReasonJobError
-		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
-			slog.Error("workflow callback failed", fieldRunID, runID, fieldError, cbErr)
+		if cbErr := s.pipelineCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
+			slog.Error("pipeline callback failed", fieldRunID, runID, fieldError, cbErr)
 		}
 	}
 	updatedRun, err := s.tenantRun(ctx, runID)

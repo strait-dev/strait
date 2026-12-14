@@ -21,12 +21,12 @@ A credential with no scopes grants nothing, and a check that cannot be made refu
 request.
 
 For an API key scoped to one environment, `access.StartTargets` refuses a target outside the
-environment on job triggers, `POST /v1/events/dispatch`, event source subscriptions, workflow
+environment on job triggers, `POST /v1/events/dispatch`, event source subscriptions, pipeline
 trigger and retry, run progression (approve, skip, force-complete, resume, pause, cancel,
-compensate), workflow and canary changes (before the change and after it), and a job saved
+compensate), pipeline and canary changes (before the change and after it), and a job saved
 with chaining targets (`on_complete_trigger_*`, `on_failure_trigger_*`). Dispatch wakes only
 the waits registered there, and its `results` leave out everything outside the environment,
-including what an earlier delivery of the same event did. A workflow counts as in the
+including what an earlier delivery of the same event did. A pipeline counts as in the
 environment when it runs at least one job and every job it can run is in it; one that runs no
 job needs a project-wide key.
 
@@ -40,10 +40,10 @@ that are accepted:
 An `event_emit_key` step wakes a matching wait only in its own environment. Every wait records
 its environment when it is created, from jobs as `access.StartTargets` does it: a wait for an
 event or an awaited child records the environment of its run (`GetRunEnvironmentID`, since a run
-token carries none), and an approval, event or sleep step of a workflow records the environment
-of the jobs the workflow can run (`WorkflowEngine.waitEnvironment`,
-`Queries.ListWorkflowEnvironmentIDs`). The emitter is read the same way from its workflow. A
-workflow whose jobs span environments, that runs no job, or whose job is in no environment sits
+token carries none), and an approval, event or sleep step of a pipeline records the environment
+of the jobs the pipeline can run (`PipelineEngine.waitEnvironment`,
+`Queries.ListPipelineEnvironmentIDs`). The emitter is read the same way from its pipeline. A
+pipeline whose jobs span environments, that runs no job, or whose job is in no environment sits
 in none: a wait recorded in none is woken only by a step in none, and a step in none wakes no
 wait in an environment. A failed lookup of the emitter wakes nothing
 (`StepCallback.emitReachesWait`).
@@ -237,7 +237,7 @@ generation, and for a worker task one assignment. It has no table: the API accep
 run is unfinished and still on that claim, answers `410` for a finished run and `409` for a run
 that has moved past the claim, and rejects a token with no expiry, claim or attempt. It
 expires 60 seconds after the run timeout. For a run without one it expires the job timeout plus
-60 seconds after its minting, or the attempt's timeout plus 60 seconds when a workflow step or
+60 seconds after its minting, or the attempt's timeout plus 60 seconds when a pipeline step or
 `ADAPTIVE_TIMEOUT_ENABLED` makes that longer (`domain.RunTokenExpiry`). Every `/sdk/v1` route sits behind the same
 middleware, which also puts the claim on the request context, so each store write checks it
 again in its own statement or transaction. A spawn with `await_completion` writes the parent's

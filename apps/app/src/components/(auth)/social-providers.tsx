@@ -5,7 +5,7 @@ import { toast } from "@strait/ui/components/toast";
 import { useState } from "react";
 import { getPostHog } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
-import { GlobeIcon, WorkflowIcon } from "@/lib/icons";
+import { GlobeIcon, PipelineIcon } from "@/lib/icons";
 import { captureSentryAuthError } from "@/lib/sentry";
 
 type SocialProvidersProps = {
@@ -88,7 +88,7 @@ const SocialProviders = ({
             <Spinner />
           ) : (
             <span data-icon="inline-start">
-              <HugeiconsIcon aria-hidden="true" icon={WorkflowIcon} size={18} />
+              <HugeiconsIcon aria-hidden="true" icon={PipelineIcon} size={18} />
             </span>
           )}
           Continue with GitHub

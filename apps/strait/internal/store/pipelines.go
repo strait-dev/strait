@@ -1,0 +1,483 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
+	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
+)
+
+//nolint:maintidx // One insert with a parameter per column.
+func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreatePipeline")
+	defer span.End()
+
+	if err := q.requireCurrentProjectContext(ctx, w.ProjectID); err != nil {
+		return fmt.Errorf("create pipeline: %w", err)
+	}
+	// The check above reads the project the transaction was held to, so it runs
+	// before the write binds the record's own.
+	q = q.forRecord(ctx, w.ProjectID)
+	if w.ID == "" {
+		w.ID = uuid.Must(uuid.NewV7()).String()
+	}
+	w.Version = 1
+	if w.VersionID == "" {
+		w.VersionID = domain.NewVersionID()
+	}
+	if w.VersionPolicy == "" {
+		w.VersionPolicy = domain.VersionPolicyPin
+	}
+
+	tagsJSON, err := marshalTags(w.Tags)
+	if err != nil {
+		return fmt.Errorf("create pipeline: %w", err)
+	}
+
+	query := `
+		INSERT INTO pipelines (
+			id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+			max_parallel_steps, cron, cron_timezone, skip_if_running,
+			tags, version_id, version_policy, backwards_compatible, created_by, updated_by, environment_id
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $9, $10, $11, $12,
+			$13::jsonb, $14, $15, $16, $17, $18, NULLIF($19::text, '')::uuid)
+		RETURNING created_at, updated_at, version`
+
+	err = q.db.QueryRow(
+		ctx,
+		query,
+		w.ID,
+		w.ProjectID,
+		w.Name,
+		w.Slug,
+		dbscan.NilIfEmptyString(w.Description),
+		w.Enabled,
+		w.TimeoutSecs,
+		w.MaxConcurrentRuns,
+		w.MaxParallelSteps,
+		dbscan.NilIfEmptyString(w.Cron),
+		dbscan.NilIfEmptyString(w.CronTimezone),
+		w.SkipIfRunning,
+		tagsJSON,
+		w.VersionID,
+		string(w.VersionPolicy),
+		w.BackwardsCompatible,
+		dbscan.NilIfEmptyString(w.CreatedBy),
+		dbscan.NilIfEmptyString(w.UpdatedBy),
+		callerEnvironment(ctx),
+	).Scan(&w.CreatedAt, &w.UpdatedAt, &w.Version)
+	if err != nil {
+		return fmt.Errorf("create pipeline: %w", pipelineSlugError(err, w.Slug))
+	}
+
+	return nil
+}
+
+// pipelineSlugError names a write that claims a slug another pipeline of the
+// project holds.
+func pipelineSlugError(err error, slug string) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "pipelines_project_id_slug_key" {
+		return fmt.Errorf("pipeline with slug %q: %w", slug, ErrPipelineSlugConflict)
+	}
+	return err
+}
+
+func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID string) error {
+	var currentProjectID string
+	if err := q.db.QueryRow(ctx, `SELECT COALESCE(current_setting('app.current_project_id', true), '')`).Scan(&currentProjectID); err != nil {
+		return fmt.Errorf("read project context: %w", err)
+	}
+	if currentProjectID != "" && currentProjectID != projectID {
+		return ErrProjectContextMismatch
+	}
+	return nil
+}
+
+// pipelineSelect is the columns scanPipeline reads.
+const pipelineSelect = `
+		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		FROM pipelines`
+
+func (q *Queries) GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPipeline")
+	defer span.End()
+
+	query := pipelineSelect + `
+		WHERE id = $1`
+
+	w, err := scanPipeline(q.db.QueryRow(ctx, query, id))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrPipelineNotFound
+		}
+		return nil, fmt.Errorf("get pipeline: %w", err)
+	}
+
+	return w, nil
+}
+
+func (q *Queries) GetPipelineBySlug(ctx context.Context, projectID, slug string) (*domain.Pipeline, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPipelineBySlug")
+	defer span.End()
+
+	query := `
+		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		FROM pipelines
+		WHERE project_id = $1 AND slug = $2`
+
+	w, err := scanPipeline(q.db.QueryRow(ctx, query, projectID, slug))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrPipelineNotFound
+		}
+		return nil, fmt.Errorf("get pipeline by slug: %w", err)
+	}
+
+	return w, nil
+}
+
+// ListPipelinesScoped lists the pipelines of the project, newest first. A soft-deleted project lists
+// none.
+func (q *Queries) ListPipelinesScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListPipelinesScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list pipelines: %w", err)
+	}
+
+	query := `
+		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		FROM pipelines
+		WHERE project_id = $1 AND ` + liveProject("$1")
+
+	args := sqlArgs{projectID}
+
+	query += inEnvironment(&args, "environment_id", environmentID)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
+
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list pipelines: %w", err)
+	}
+	defer rows.Close()
+
+	pipelines := make([]domain.Pipeline, 0, 16)
+	for rows.Next() {
+		pipeline, scanErr := scanPipeline(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("list pipelines scan: %w", scanErr)
+		}
+		pipelines = append(pipelines, *pipeline)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list pipelines rows: %w", err)
+	}
+
+	return pipelines, nil
+}
+
+func (q *Queries) UpdatePipeline(ctx context.Context, w *domain.Pipeline) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdatePipeline")
+	defer span.End()
+
+	if _, ok := q.db.(TxBeginner); ok {
+		return q.withTx(ctx, func(tx *Queries) error {
+			return tx.updatePipelineLocked(ctx, w)
+		})
+	}
+	return q.updatePipelineLocked(ctx, w)
+}
+
+//nolint:maintidx // One transaction: lock, snapshot the old version, write the new one.
+func (q *Queries) updatePipelineLocked(ctx context.Context, w *domain.Pipeline) error {
+	var locked bool
+	if err := q.db.QueryRow(ctx, `SELECT TRUE FROM pipelines WHERE id = $1 FOR UPDATE`, w.ID).Scan(&locked); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrPipelineNotFound
+		}
+		return fmt.Errorf("update pipeline lock: %w", err)
+	}
+
+	newVersionID := domain.NewVersionID()
+
+	tagsJSON, err := marshalTags(w.Tags)
+	if err != nil {
+		return fmt.Errorf("update pipeline: %w", err)
+	}
+
+	// The snapshot is named from the row's version, not the caller's copy, and
+	// the row is locked before the statement starts. Two concurrent edits then
+	// queue on the row and each snapshots the version it actually replaces,
+	// instead of colliding on the snapshot key.
+	query := `
+		WITH snapshot AS (
+			INSERT INTO pipeline_versions (
+				id, pipeline_id, version, project_id, name, slug, description, enabled,
+				timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
+				backwards_compatible, created_by, updated_by, environment_id
+			)
+			SELECT id || ':v' || version || '-pre', id, version, project_id, name, slug, description, enabled,
+			       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
+			       backwards_compatible, created_by, updated_by, environment_id
+			FROM pipelines WHERE id = $11
+			ON CONFLICT DO NOTHING
+		)
+		UPDATE pipelines
+		SET name = $1,
+		    slug = $2,
+		    description = $3,
+		    enabled = $4,
+		    timeout_secs = $5,
+		    max_concurrent_runs = $6,
+		    max_parallel_steps = $7,
+		    cron = $8,
+		    cron_timezone = $9,
+		    skip_if_running = $10,
+		    tags = $12::jsonb,
+		    version_id = $13,
+		    updated_by = $14,
+		    version_policy = $15,
+		    backwards_compatible = $16,
+		    version = version + 1,
+		    updated_at = NOW()
+		WHERE id = $11
+		RETURNING updated_at, version, version_id`
+
+	err = q.db.QueryRow(
+		ctx,
+		query,
+		w.Name,
+		w.Slug,
+		dbscan.NilIfEmptyString(w.Description),
+		w.Enabled,
+		w.TimeoutSecs,
+		w.MaxConcurrentRuns,
+		w.MaxParallelSteps,
+		dbscan.NilIfEmptyString(w.Cron),
+		dbscan.NilIfEmptyString(w.CronTimezone),
+		w.SkipIfRunning,
+		w.ID,
+		tagsJSON,
+		newVersionID,
+		dbscan.NilIfEmptyString(w.UpdatedBy),
+		string(w.VersionPolicy),
+		w.BackwardsCompatible,
+	).Scan(&w.UpdatedAt, &w.Version, &w.VersionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrPipelineNotFound
+		}
+		return fmt.Errorf("update pipeline: %w", pipelineSlugError(err, w.Slug))
+	}
+
+	return nil
+}
+
+func (q *Queries) DeletePipeline(ctx context.Context, id string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeletePipeline")
+	defer span.End()
+
+	if _, ok := q.db.(TxBeginner); ok {
+		return q.withTx(ctx, func(tx *Queries) error {
+			return tx.deletePipelineTx(ctx, id)
+		})
+	}
+
+	return q.deletePipelineTx(ctx, id)
+}
+
+// ErrPipelineHasActiveRuns is returned when deleting a pipeline that still has
+// non-terminal runs.
+var ErrPipelineHasActiveRuns = errors.New("pipeline has active runs")
+
+func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
+	var exists bool
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pipelines WHERE id = $1 FOR UPDATE)`, id).Scan(&exists); err != nil {
+		return fmt.Errorf("delete pipeline lock: %w", err)
+	}
+	if !exists {
+		return ErrPipelineNotFound
+	}
+
+	var activeCount int
+	err := q.db.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM pipeline_runs
+		WHERE pipeline_id = $1
+		  AND status NOT IN ('completed', 'failed', 'timed_out', 'canceled', 'compensated', 'compensation_failed')`,
+		id,
+	).Scan(&activeCount)
+	if err != nil {
+		return fmt.Errorf("delete pipeline check active runs: %w", err)
+	}
+	if activeCount > 0 {
+		return ErrPipelineHasActiveRuns
+	}
+
+	if _, err := q.db.Exec(ctx, `
+		DELETE FROM event_triggers
+		WHERE pipeline_run_id IN (SELECT id FROM pipeline_runs WHERE pipeline_id = $1)`,
+		id,
+	); err != nil {
+		return fmt.Errorf("delete pipeline event triggers: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `DELETE FROM pipeline_runs WHERE pipeline_id = $1`, id); err != nil {
+		return fmt.Errorf("delete pipeline runs: %w", err)
+	}
+
+	tag, err := q.db.Exec(ctx, `DELETE FROM pipelines WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete pipeline: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrPipelineNotFound
+	}
+
+	return nil
+}
+
+func scanPipeline(scanner scanTarget) (*domain.Pipeline, error) {
+	var pipeline domain.Pipeline
+	var description *string
+	var cron *string
+	var cronTimezone *string
+	var tagsJSON []byte
+	var versionID *string
+	var versionPolicy *string
+	var createdBy *string
+	var updatedBy *string
+
+	err := scanner.Scan(
+		&pipeline.ID,
+		&pipeline.ProjectID,
+		&pipeline.Name,
+		&pipeline.Slug,
+		&description,
+		&pipeline.Enabled,
+		&pipeline.Version,
+		&pipeline.TimeoutSecs,
+		&pipeline.MaxConcurrentRuns,
+		&pipeline.MaxParallelSteps,
+		&cron,
+		&cronTimezone,
+		&pipeline.SkipIfRunning,
+		&tagsJSON,
+		&versionID,
+		&versionPolicy,
+		&pipeline.BackwardsCompatible,
+		&createdBy,
+		&updatedBy,
+		&pipeline.CreatedAt,
+		&pipeline.UpdatedAt,
+		&pipeline.EnvironmentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	pipeline.Description = lo.FromPtr(description)
+	pipeline.Cron = lo.FromPtr(cron)
+	pipeline.CronTimezone = lo.FromPtr(cronTimezone)
+	if len(tagsJSON) > 0 {
+		tags, tagErr := unmarshalTags(tagsJSON)
+		if tagErr != nil {
+			return nil, tagErr
+		}
+		pipeline.Tags = tags
+	}
+	pipeline.VersionID = lo.FromPtr(versionID)
+	pipeline.VersionPolicy = domain.VersionPolicy(lo.FromPtr(versionPolicy))
+	pipeline.CreatedBy = lo.FromPtr(createdBy)
+	pipeline.UpdatedBy = lo.FromPtr(updatedBy)
+
+	return &pipeline, nil
+}
+
+// ListCronPipelines returns the pipeline schedules that may fire. The timezone
+// of a pipeline with none of its own is the project's.
+// cronPipelineColumns are the columns of a pipeline as the schedule leader reads
+// it: a pipeline without a time zone of its own takes the project's.
+const cronPipelineColumns = `w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
+		       w.max_parallel_steps, w.cron,
+		       COALESCE(NULLIF(w.cron_timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = w.project_id)),
+		       w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at, COALESCE(w.environment_id::text, '')`
+
+func (q *Queries) ListCronPipelines(ctx context.Context) ([]domain.Pipeline, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronPipelines")
+	defer span.End()
+
+	pipelines, err := q.queryCronPipelines(ctx, "list cron pipelines", `
+		SELECT `+cronPipelineColumns+`
+		FROM pipelines w
+		JOIN projects p ON p.id = w.project_id
+		WHERE w.enabled = TRUE
+		  AND w.cron IS NOT NULL
+		  AND w.cron <> ''
+		  AND p.deleted_at IS NULL
+		  AND p.suspended_at IS NULL
+		ORDER BY w.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	return pipelines, nil
+}
+
+// queryCronPipelines runs a query of the schedule columns. op names the caller in errors.
+func (q *Queries) queryCronPipelines(ctx context.Context, op, query string, args ...any) ([]domain.Pipeline, error) {
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	defer rows.Close()
+
+	pipelines := make([]domain.Pipeline, 0, 8)
+	for rows.Next() {
+		pipeline, scanErr := scanPipeline(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("%s scan: %w", op, scanErr)
+		}
+		pipelines = append(pipelines, *pipeline)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s rows: %w", op, err)
+	}
+	return pipelines, nil
+}
+
+// ListPipelinesByTagScoped lists the pipelines of the project that carry the tag, newest first. An
+// empty tagValue matches any value of the key.
+func (q *Queries) ListPipelinesByTagScoped(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListPipelinesByTagScoped")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list pipelines by tag: %w", err)
+	}
+
+	query := `
+		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		FROM pipelines
+		WHERE project_id = $1 AND ` + liveProject("$1")
+	return listTagged(ctx, q.db, taggedQuery[domain.Pipeline]{
+		op: "list pipelines by tag", query: query, scan: scanPipeline, environmentID: environmentID,
+	}, sqlArgs{projectID, tagKey}, tagValue, limit, cursor)
+}

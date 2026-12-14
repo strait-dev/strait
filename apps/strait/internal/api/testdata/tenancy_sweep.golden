@@ -56,10 +56,10 @@ DELETE /v1/webhooks/subscriptions/{id} | key | 404 webhook subscription not foun
 DELETE /v1/webhooks/subscriptions/{id} | internal | 404 webhook subscription not found
 DELETE /v1/workers/{workerID} | key | 404 worker not found
 DELETE /v1/workers/{workerID} | internal | 404 worker not found
-DELETE /v1/workflow-runs/{workflowRunID} | key | 404 workflow run not found
-DELETE /v1/workflow-runs/{workflowRunID} | internal | 404 workflow run not found
-DELETE /v1/workflows/{workflowID} | key | 404 workflow not found
-DELETE /v1/workflows/{workflowID} | internal | 404 workflow not found
+DELETE /v1/pipeline-runs/{pipelineRunID} | key | 404 pipeline run not found
+DELETE /v1/pipeline-runs/{pipelineRunID} | internal | 404 pipeline run not found
+DELETE /v1/pipelines/{pipelineID} | key | 404 pipeline not found
+DELETE /v1/pipelines/{pipelineID} | internal | 404 pipeline not found
 GET /sdk/v1/runs/{runID}/memory | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/memory/{key} | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/payload | run token | 403 token does not match run ID
@@ -67,8 +67,8 @@ GET /sdk/v1/runs/{runID}/state | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/state/{key} | run token | 403 token does not match run ID
 GET /v1/analytics/jobs/{jobID}/history | key | 404 job not found
 GET /v1/analytics/jobs/{jobID}/history | internal | 404 job not found
-GET /v1/analytics/workflows/{workflowID}/step-durations | key | 404 workflow not found
-GET /v1/analytics/workflows/{workflowID}/step-durations | internal | 404 workflow not found
+GET /v1/analytics/pipelines/{pipelineID}/step-durations | key | 404 pipeline not found
+GET /v1/analytics/pipelines/{pipelineID}/step-durations | internal | 404 pipeline not found
 GET /v1/audit-events/{id} | key | 404 audit event not found
 GET /v1/audit-events/{id} | internal | 404 audit event not found
 GET /v1/batch-operations/{batchID} | key | 404 batch operation not found
@@ -158,56 +158,56 @@ GET /v1/workers/{workerID} | key | 404 worker not found
 GET /v1/workers/{workerID} | internal | 404 worker not found
 GET /v1/workers/{workerID}/tasks | key | 404 worker not found
 GET /v1/workers/{workerID}/tasks | internal | 404 worker not found
-GET /v1/workflow-policies/{projectID} | key | 404 not found
-GET /v1/workflow-policies/{projectID} | internal | 404 not found
-GET /v1/workflow-runs/{workflowRunID} | key | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID} | internal | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/compare/{otherRunID} | key | 404 workflow run A not found
-GET /v1/workflow-runs/{workflowRunID}/compare/{otherRunID} | internal | 404 workflow run A not found
-GET /v1/workflow-runs/{workflowRunID}/compare/{otherRunID} (own parent) | key | 404 workflow run B not found
-GET /v1/workflow-runs/{workflowRunID}/compare/{otherRunID} (own parent) | internal | 404 workflow run B not found
-GET /v1/workflow-runs/{workflowRunID}/compensation-plan | key | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/compensation-plan | internal | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/debug | key | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/debug | internal | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/explain | key | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/explain | internal | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/graph | key | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/graph | internal | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/labels | key | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/labels | internal | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/steps | key | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/steps | internal | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/timeline | key | 404 workflow run not found
-GET /v1/workflow-runs/{workflowRunID}/timeline | internal | 404 workflow run not found
-GET /v1/workflows/{workflowID} | key | 404 workflow not found
-GET /v1/workflows/{workflowID} | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/active-versions | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/active-versions | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/canary | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/canary | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/graph | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/graph | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/runs | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/runs | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID} | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID} | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID} (own parent) | key | 404 to workflow version not found
-GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID} (own parent) | internal | 404 to workflow version not found
-GET /v1/workflows/{workflowID}/versions/{versionID} | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{versionID} | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{versionID} (own parent) | key | 404 workflow version not found
-GET /v1/workflows/{workflowID}/versions/{versionID} (own parent) | internal | 404 workflow version not found
-GET /v1/workflows/{workflowID}/versions/{versionID}/impact | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{versionID}/impact | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{versionID}/impact (own parent) | key | 404 workflow version not found
-GET /v1/workflows/{workflowID}/versions/{versionID}/impact (own parent) | internal | 404 workflow version not found
-GET /v1/workflows/{workflowID}/versions/{versionID}/steps | key | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{versionID}/steps | internal | 404 workflow not found
-GET /v1/workflows/{workflowID}/versions/{versionID}/steps (own parent) | key | 404 workflow version not found
-GET /v1/workflows/{workflowID}/versions/{versionID}/steps (own parent) | internal | 404 workflow version not found
+GET /v1/pipeline-policies/{projectID} | key | 404 not found
+GET /v1/pipeline-policies/{projectID} | internal | 404 not found
+GET /v1/pipeline-runs/{pipelineRunID} | key | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID} | internal | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/compare/{otherRunID} | key | 404 pipeline run A not found
+GET /v1/pipeline-runs/{pipelineRunID}/compare/{otherRunID} | internal | 404 pipeline run A not found
+GET /v1/pipeline-runs/{pipelineRunID}/compare/{otherRunID} (own parent) | key | 404 pipeline run B not found
+GET /v1/pipeline-runs/{pipelineRunID}/compare/{otherRunID} (own parent) | internal | 404 pipeline run B not found
+GET /v1/pipeline-runs/{pipelineRunID}/compensation-plan | key | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/compensation-plan | internal | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/debug | key | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/debug | internal | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/explain | key | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/explain | internal | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/graph | key | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/graph | internal | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/labels | key | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/labels | internal | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/steps | key | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/steps | internal | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/timeline | key | 404 pipeline run not found
+GET /v1/pipeline-runs/{pipelineRunID}/timeline | internal | 404 pipeline run not found
+GET /v1/pipelines/{pipelineID} | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID} | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/active-versions | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/active-versions | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/canary | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/canary | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/graph | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/graph | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/runs | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/runs | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID} | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID} | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID} (own parent) | key | 404 to pipeline version not found
+GET /v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID} (own parent) | internal | 404 to pipeline version not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID} | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID} | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID} (own parent) | key | 404 pipeline version not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID} (own parent) | internal | 404 pipeline version not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID}/impact | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID}/impact | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID}/impact (own parent) | key | 404 pipeline version not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID}/impact (own parent) | internal | 404 pipeline version not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID}/steps | key | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID}/steps | internal | 404 pipeline not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID}/steps (own parent) | key | 404 pipeline version not found
+GET /v1/pipelines/{pipelineID}/versions/{versionID}/steps (own parent) | internal | 404 pipeline version not found
 PATCH /v1/environments/{envID} | key | 404 environment not found
 PATCH /v1/environments/{envID} | internal | 404 environment not found
 PATCH /v1/event-sources/{sourceID} | key | 404 event source not found
@@ -226,10 +226,10 @@ PATCH /v1/roles/{roleID} | key | 404 role not found
 PATCH /v1/roles/{roleID} | internal | 404 role not found
 PATCH /v1/secrets/{secretID} | key | 404 secret not found
 PATCH /v1/secrets/{secretID} | internal | 404 secret not found
-PATCH /v1/workflows/{workflowID} | key | 404 workflow not found
-PATCH /v1/workflows/{workflowID} | internal | 404 workflow not found
-PATCH /v1/workflows/{workflowID}/canary | key | 404 workflow not found
-PATCH /v1/workflows/{workflowID}/canary | internal | 404 workflow not found
+PATCH /v1/pipelines/{pipelineID} | key | 404 pipeline not found
+PATCH /v1/pipelines/{pipelineID} | internal | 404 pipeline not found
+PATCH /v1/pipelines/{pipelineID}/canary | key | 404 pipeline not found
+PATCH /v1/pipelines/{pipelineID}/canary | internal | 404 pipeline not found
 POST /sdk/v1/runs/{runID}/annotate | run token | 403 token does not match run ID
 POST /sdk/v1/runs/{runID}/checkpoint | run token | 403 token does not match run ID
 POST /sdk/v1/runs/{runID}/complete | run token | 403 token does not match run ID
@@ -322,38 +322,38 @@ POST /v1/webhooks/deliveries/{id}/retry | key | 404 delivery not found
 POST /v1/webhooks/deliveries/{id}/retry | internal | 404 delivery not found
 POST /v1/webhooks/subscriptions/{id}/rotate-secret | key | 404 webhook subscription not found
 POST /v1/webhooks/subscriptions/{id}/rotate-secret | internal | 404 webhook subscription not found
-POST /v1/workflow-dead-letters/{deadLetterID}/replay | key | 404 workflow dead letter not found
-POST /v1/workflow-dead-letters/{deadLetterID}/replay | internal | 404 workflow dead letter not found
-POST /v1/workflow-runs/{workflowRunID}/compensate | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/compensate | internal | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/pause | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/pause | internal | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/resume | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/resume | internal | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/retry | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/retry | internal | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/approve | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/approve | internal | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/force-complete | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/force-complete | internal | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/replay-subtree | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/replay-subtree | internal | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/retry | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/retry | internal | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/skip | key | 404 workflow run not found
-POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/skip | internal | 404 workflow run not found
-POST /v1/workflows/{workflowID}/canary/rollback | key | 404 workflow not found
-POST /v1/workflows/{workflowID}/canary/rollback | internal | 404 workflow not found
-POST /v1/workflows/{workflowID}/clone | key | 404 workflow not found
-POST /v1/workflows/{workflowID}/clone | internal | 404 workflow not found
-POST /v1/workflows/{workflowID}/dry-run | key | 404 workflow not found
-POST /v1/workflows/{workflowID}/dry-run | internal | 404 workflow not found
-POST /v1/workflows/{workflowID}/plan | key | 404 workflow not found
-POST /v1/workflows/{workflowID}/plan | internal | 404 workflow not found
-POST /v1/workflows/{workflowID}/simulate | key | 404 workflow not found
-POST /v1/workflows/{workflowID}/simulate | internal | 404 workflow not found
-POST /v1/workflows/{workflowID}/trigger | key | 404 workflow not found
-POST /v1/workflows/{workflowID}/trigger | internal | 404 workflow not found
+POST /v1/pipeline-dead-letters/{deadLetterID}/replay | key | 404 pipeline dead letter not found
+POST /v1/pipeline-dead-letters/{deadLetterID}/replay | internal | 404 pipeline dead letter not found
+POST /v1/pipeline-runs/{pipelineRunID}/compensate | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/compensate | internal | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/pause | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/pause | internal | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/resume | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/resume | internal | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/retry | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/retry | internal | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/approve | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/approve | internal | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/force-complete | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/force-complete | internal | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree | internal | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry | internal | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/skip | key | 404 pipeline run not found
+POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/skip | internal | 404 pipeline run not found
+POST /v1/pipelines/{pipelineID}/canary/rollback | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/canary/rollback | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/clone | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/clone | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/dry-run | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/dry-run | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/plan | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/plan | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/simulate | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/simulate | internal | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/trigger | key | 404 pipeline not found
+POST /v1/pipelines/{pipelineID}/trigger | internal | 404 pipeline not found
 PUT /v1/organizations/{orgID}/cost-budget-timezone | key | 403 organization budgets need an organization key
 PUT /v1/organizations/{orgID}/cost-budget-timezone | internal | 404 organization not found
 PUT /v1/organizations/{orgID}/cost-budgets | key | 403 organization budgets need an organization key
@@ -366,5 +366,5 @@ PUT /v1/projects/{id}/quotas/audit-export-cap | key | 403 admin access required
 PUT /v1/projects/{projectID}/settings | key | 403 access denied
 PUT /v1/projects/{projectID}/settings | internal | 403 access denied
 PUT /v1/projects/{projectID}/suspension | key | 403 admin access required
-PUT /v1/workflow-policies/{projectID} | key | 404 not found
-PUT /v1/workflow-policies/{projectID} | internal | 404 not found
+PUT /v1/pipeline-policies/{projectID} | key | 404 not found
+PUT /v1/pipeline-policies/{projectID} | internal | 404 not found

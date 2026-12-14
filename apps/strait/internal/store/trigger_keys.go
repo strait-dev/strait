@@ -25,7 +25,7 @@ type TriggerKeyKind string
 
 const (
 	TriggerKeyJob      TriggerKeyKind = "job"
-	TriggerKeyWorkflow TriggerKeyKind = "workflow"
+	TriggerKeyPipeline TriggerKeyKind = "pipeline"
 )
 
 // TriggerKeyTTL is the window in which a repeated key answers with the first
@@ -37,10 +37,10 @@ const TriggerKeyTTL = 24 * time.Hour
 // another.
 const (
 	triggerKeyHeldRunStates      = `('scheduled', 'queued', 'running', 'waiting', 'paused', 'expired')`
-	triggerKeyHeldWorkflowStates = `('pending', 'running', 'paused', 'compensating')`
+	triggerKeyHeldPipelineStates = `('pending', 'running', 'paused', 'compensating')`
 )
 
-// TriggerKey is one idempotency key of a job or a workflow.
+// TriggerKey is one idempotency key of a job or a pipeline.
 type TriggerKey struct {
 	ProjectID    string
 	Kind         TriggerKeyKind
@@ -96,10 +96,10 @@ func ClaimTriggerKey(ctx context.Context, db DBTX, key TriggerKey, runID string)
 	claim := triggerKeyClaimSQL("jobs", "d.environment_id")
 	takeOver := triggerKeyTakeOverSQL("runs", "state", triggerKeyHeldRunStates)
 	notFound := ErrJobNotFound
-	if key.Kind == TriggerKeyWorkflow {
-		claim = triggerKeyClaimSQL("workflows", "NULL::uuid")
-		takeOver = triggerKeyTakeOverSQL("workflow_runs", "status", triggerKeyHeldWorkflowStates)
-		notFound = ErrWorkflowNotFound
+	if key.Kind == TriggerKeyPipeline {
+		claim = triggerKeyClaimSQL("pipelines", "NULL::uuid")
+		takeOver = triggerKeyTakeOverSQL("pipeline_runs", "status", triggerKeyHeldPipelineStates)
+		notFound = ErrPipelineNotFound
 	}
 
 	var rowID, holder string
@@ -214,7 +214,7 @@ func (q *Queries) DeleteExpiredIdempotencyEntries(ctx context.Context, limit int
 			SELECT k.id FROM trigger_keys k
 			WHERE k.expires_at <= NOW()
 			  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = k.run_id AND r.state IN `+triggerKeyHeldRunStates+`)
-			  AND NOT EXISTS (SELECT 1 FROM workflow_runs w WHERE w.id = k.run_id AND w.status IN `+triggerKeyHeldWorkflowStates+`)
+			  AND NOT EXISTS (SELECT 1 FROM pipeline_runs w WHERE w.id = k.run_id AND w.status IN `+triggerKeyHeldPipelineStates+`)
 			ORDER BY k.expires_at
 			LIMIT $1
 		)

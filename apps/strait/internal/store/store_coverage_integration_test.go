@@ -36,8 +36,8 @@ func covClean(t *testing.T, ctx context.Context) {
 
 	// Additional tables not covered by CleanTables.
 	for _, tbl := range []string{
-		"workflow_step_decisions",
-		"workflow_snapshots",
+		"pipeline_step_decisions",
+		"pipeline_snapshots",
 		"endpoint_health_scores",
 		"job_slo_evaluations",
 		"job_slos",
@@ -60,31 +60,31 @@ func ptr[T any](v T) *T {
 	return new(v)
 }
 
-// Workflow operations
+// Pipeline operations
 
-func TestListWorkflowRunLabels(t *testing.T) {
+func TestListPipelineRunLabels(t *testing.T) {
 	ctx := context.Background()
 	q := covStore(t)
 	covClean(t, ctx)
 
 	projectID := testutil.ID("proj-wf-labels-" + covID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-labels"),
 		Slug:      new("wf-labels-" + covID()),
 	})
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
 
 	// Empty labels initially.
-	labels, err := q.ListWorkflowRunLabels(ctx, run.ID)
+	labels, err := q.ListPipelineRunLabels(ctx, run.ID)
 	require.NoError(t, err)
 	require.Empty(t, labels)
 
 	// Create labels.
 	want := map[string]string{"env": "staging", "team": "infra"}
-	require.NoError(t, q.CreateWorkflowRunLabels(ctx, run.ID, want))
+	require.NoError(t, q.CreatePipelineRunLabels(ctx, run.ID, want))
 
-	labels, err = q.ListWorkflowRunLabels(ctx, run.ID)
+	labels, err = q.ListPipelineRunLabels(ctx, run.ID)
 	require.NoError(t, err)
 	require.Len(t, labels,
 		2,
@@ -94,11 +94,11 @@ func TestListWorkflowRunLabels(t *testing.T) {
 		labels["team"] !=
 			"infra",
 	)
-	require.NoError(t, q.CreateWorkflowRunLabels(ctx, run.ID, map[string]string{"env": "production"}))
+	require.NoError(t, q.CreatePipelineRunLabels(ctx, run.ID, map[string]string{"env": "production"}))
 
 	// Upsert one label.
 
-	labels, err = q.ListWorkflowRunLabels(ctx, run.ID)
+	labels, err = q.ListPipelineRunLabels(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, "production",
 
@@ -106,33 +106,33 @@ func TestListWorkflowRunLabels(t *testing.T) {
 	)
 }
 
-func TestListWorkflowSnapshotsByWorkflow(t *testing.T) {
+func TestListPipelineSnapshotsByPipeline(t *testing.T) {
 	ctx := context.Background()
 	q := covStore(t)
 	covClean(t, ctx)
 
 	projectID := testutil.ID("proj-wf-snap-" + covID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-snap"),
 		Slug:      new("wf-snap-" + covID()),
 	})
 
 	// Create two snapshots with distinct version IDs.
-	steps := []domain.WorkflowStep{
-		{ID: covID(), WorkflowID: wf.ID, StepRef: "step-a", JobID: covID()},
+	steps := []domain.PipelineStep{
+		{ID: covID(), PipelineID: wf.ID, StepRef: "step-a", JobID: covID()},
 	}
 	wfCopy := *wf
 	wfCopy.VersionID = domain.NewVersionID()
-	snap1, err := q.GetOrCreateWorkflowSnapshot(ctx, &wfCopy, steps)
+	snap1, err := q.GetOrCreatePipelineSnapshot(ctx, &wfCopy, steps)
 	require.NoError(t, err)
 
 	wfCopy2 := *wf
 	wfCopy2.VersionID = domain.NewVersionID()
-	snap2, err := q.GetOrCreateWorkflowSnapshot(ctx, &wfCopy2, steps)
+	snap2, err := q.GetOrCreatePipelineSnapshot(ctx, &wfCopy2, steps)
 	require.NoError(t, err)
 
-	snapshots, err := q.ListWorkflowSnapshotsByWorkflow(ctx, projectID, wf.ID, 10)
+	snapshots, err := q.ListPipelineSnapshotsByPipeline(ctx, projectID, wf.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, snapshots,
 
@@ -147,54 +147,54 @@ func TestListWorkflowSnapshotsByWorkflow(t *testing.T) {
 	// Newest first.
 
 	// Limit works.
-	limited, err := q.ListWorkflowSnapshotsByWorkflow(ctx, projectID, wf.ID, 1)
+	limited, err := q.ListPipelineSnapshotsByPipeline(ctx, projectID, wf.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, limited,
 
 		1)
 }
 
-func TestListWorkflowStepDecisions(t *testing.T) {
+func TestListPipelineStepDecisions(t *testing.T) {
 	ctx := context.Background()
 	q := covStore(t)
 	covClean(t, ctx)
 
 	projectID := testutil.ID("proj-step-decisions-" + covID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-decisions"),
 		Slug:      new("wf-decisions-" + covID()),
 	})
 	jobA := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	stepA := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
+	stepA := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
 		JobID:   new(jobA.ID),
 		StepRef: new("step-a"),
 	})
 	jobB := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	stepB := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
+	stepB := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
 		JobID:   new(jobB.ID),
 		StepRef: new("step-b"),
 	})
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
-	srA := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, stepA.ID, &testutil.WorkflowStepRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
+	srA := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, stepA.ID, &testutil.PipelineStepRunOpts{
 		StepRef: new("step-a"),
 	})
-	srB := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, stepB.ID, &testutil.WorkflowStepRunOpts{
+	srB := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, stepB.ID, &testutil.PipelineStepRunOpts{
 		StepRef: new("step-b"),
 	})
 
-	d1 := &domain.WorkflowStepDecision{
-		WorkflowRunID: run.ID,
+	d1 := &domain.PipelineStepDecision{
+		PipelineRunID: run.ID,
 		StepRunID:     srA.ID,
 		StepRef:       "step-a",
 		DecisionType:  "retry",
 		Decision:      "retry",
 		Explanation:   "transient failure",
 	}
-	require.NoError(t, q.CreateWorkflowStepDecision(ctx, d1))
+	require.NoError(t, q.CreatePipelineStepDecision(ctx, d1))
 
-	d2 := &domain.WorkflowStepDecision{
-		WorkflowRunID: run.ID,
+	d2 := &domain.PipelineStepDecision{
+		PipelineRunID: run.ID,
 		StepRunID:     srB.ID,
 		StepRef:       "step-b",
 		DecisionType:  "skip",
@@ -202,17 +202,17 @@ func TestListWorkflowStepDecisions(t *testing.T) {
 		Explanation:   "condition not met",
 		Details:       json.RawMessage(`{"reason":"missing_input"}`),
 	}
-	require.NoError(t, q.CreateWorkflowStepDecision(ctx, d2))
+	require.NoError(t, q.CreatePipelineStepDecision(ctx, d2))
 
 	// List all decisions for the run.
-	decisions, err := q.ListWorkflowStepDecisions(ctx, run.ID, "", "", 100, nil)
+	decisions, err := q.ListPipelineStepDecisions(ctx, run.ID, "", "", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, decisions,
 
 		2)
 
 	// Filter by step_ref.
-	filtered, err := q.ListWorkflowStepDecisions(ctx, run.ID, "step-a", "", 100, nil)
+	filtered, err := q.ListPipelineStepDecisions(ctx, run.ID, "step-a", "", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, filtered,
 
@@ -223,7 +223,7 @@ func TestListWorkflowStepDecisions(t *testing.T) {
 	)
 
 	// Filter by decision_type.
-	byType, err := q.ListWorkflowStepDecisions(ctx, run.ID, "", "skip", 100, nil)
+	byType, err := q.ListPipelineStepDecisions(ctx, run.ID, "", "skip", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, byType,
 		1,
@@ -250,18 +250,18 @@ func TestListOrphanedStepRuns(t *testing.T) {
 
 	projectID := testutil.ID("proj-orphaned-" + covID())
 
-	// Create a workflow with a step, a run, and a step run.
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	// Create a pipeline with a step, a run, and a step run.
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-orphaned"),
 		Slug:      new("wf-orphaned-" + covID()),
 	})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
+	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
 		JobID:   new(stepJob.ID),
 		StepRef: new("step-orphan-" + covID()),
 	})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
+	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
 
 	// Create a job run that is finished (completed) and its finished_at is old.
 	finishedAt := time.Now().UTC().Add(-5 * time.Minute)
@@ -269,7 +269,7 @@ func TestListOrphanedStepRuns(t *testing.T) {
 		Status: ptr(domain.RunStateCompleted),
 	})
 	jobRun.FinishedAt = &finishedAt
-	jobRun.WorkflowStepRunID = ""
+	jobRun.PipelineStepRunID = ""
 	require.NoError(t, q.CreateRun(ctx,
 		jobRun))
 
@@ -277,19 +277,19 @@ func TestListOrphanedStepRuns(t *testing.T) {
 
 	// Create a step run that is still "running" -- this is orphaned because the
 	// job run is already completed.
-	stepRun := testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{
+	stepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{
 		Status:  ptr(domain.StepRunning),
 		StepRef: new(step.StepRef),
 	})
 
 	// Link job run to step run.
 	_, err := testDB.Pool.Exec(ctx,
-		`UPDATE runs SET workflow_step_run_id = $1 WHERE id = $2`,
+		`UPDATE runs SET pipeline_step_run_id = $1 WHERE id = $2`,
 		stepRun.ID, jobRun.ID,
 	)
 	require.NoError(t, err)
 	_, err = testDB.Pool.Exec(ctx,
-		`UPDATE workflow_step_runs SET job_run_id = $1 WHERE id = $2`,
+		`UPDATE pipeline_step_runs SET job_run_id = $1 WHERE id = $2`,
 		jobRun.ID, stepRun.ID,
 	)
 	require.NoError(t, err)

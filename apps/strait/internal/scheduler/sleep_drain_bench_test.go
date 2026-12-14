@@ -33,13 +33,13 @@ func seedSleeps(b *testing.B, ctx context.Context, db *testutil.TestDB, n int) {
 	queries := store.New(db.Pool)
 	project := testutil.ID("sleep-bench")
 	require.NoError(b, queries.CreateProject(ctx, &domain.Project{ID: project, OrgID: testutil.ID("sleep-bench-org"), Name: "bench"}))
-	wf := testutil.MustCreateWorkflow(b, ctx, queries, &testutil.WorkflowOpts{ProjectID: &project})
-	step := &domain.WorkflowStep{
-		WorkflowID: wf.ID, StepRef: "nap", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 3600,
+	wf := testutil.MustCreatePipeline(b, ctx, queries, &testutil.PipelineOpts{ProjectID: &project})
+	step := &domain.PipelineStep{
+		PipelineID: wf.ID, StepRef: "nap", StepType: domain.PipelineStepTypeSleep, SleepDurationSecs: 3600,
 	}
-	require.NoError(b, queries.CreateWorkflowStep(ctx, step))
-	require.NoError(b, queries.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
-	snapshot, err := queries.GetOrCreateWorkflowSnapshot(ctx, wf, []domain.WorkflowStep{*step})
+	require.NoError(b, queries.CreatePipelineStep(ctx, step))
+	require.NoError(b, queries.CreatePipelineVersionSnapshot(ctx, wf.ID, wf.Version))
+	snapshot, err := queries.GetOrCreatePipelineSnapshot(ctx, wf, []domain.PipelineStep{*step})
 	require.NoError(b, err)
 
 	// The temporary table lives on one connection.
@@ -52,18 +52,18 @@ func seedSleeps(b *testing.B, ctx context.Context, db *testutil.TestDB, n int) {
 	require.NoError(b, err)
 	defer func() { _, _ = conn.Exec(ctx, `DROP TABLE IF EXISTS bench_sleep`) }()
 	_, err = conn.Exec(ctx, `
-		INSERT INTO workflow_runs (id, workflow_id, project_id, status, workflow_version, workflow_snapshot_id, started_at)
+		INSERT INTO pipeline_runs (id, pipeline_id, project_id, status, pipeline_version, pipeline_snapshot_id, started_at)
 		SELECT run_id, $1, $2, 'running', $3, $4, now() FROM bench_sleep`,
 		wf.ID, project, wf.Version, snapshot.ID)
 	require.NoError(b, err)
 	_, err = conn.Exec(ctx, `
-		INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref, status, started_at)
+		INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref, status, started_at)
 		SELECT step_run_id, run_id, $1, 'nap', 'waiting', now() FROM bench_sleep`, step.ID)
 	require.NoError(b, err)
 	_, err = conn.Exec(ctx, `
 		INSERT INTO event_triggers (id, event_key, project_id, source_type, trigger_type,
-			workflow_run_id, workflow_step_run_id, status, timeout_secs, requested_at, expires_at)
-		SELECT 'slp:' || step_run_id, 'sleep:' || run_id || ':nap', $1, 'workflow_step', 'sleep',
+			pipeline_run_id, pipeline_step_run_id, status, timeout_secs, requested_at, expires_at)
+		SELECT 'slp:' || step_run_id, 'sleep:' || run_id || ':nap', $1, 'pipeline_step', 'sleep',
 			run_id, step_run_id, 'waiting', 3600, now(), now() + interval '1 hour'
 		FROM bench_sleep`, project)
 	require.NoError(b, err)
@@ -95,7 +95,7 @@ func BenchmarkSleepDrain(b *testing.B) {
 		drain(ctx, func() bool {
 			var open bool
 			require.NoError(b, db.Pool.QueryRow(ctx,
-				`SELECT EXISTS (SELECT 1 FROM workflow_runs WHERE status = 'running')`).Scan(&open))
+				`SELECT EXISTS (SELECT 1 FROM pipeline_runs WHERE status = 'running')`).Scan(&open))
 			return !open
 		})
 		drained += time.Since(start)
@@ -104,7 +104,7 @@ func BenchmarkSleepDrain(b *testing.B) {
 		require.NoError(b, db.Pool.QueryRow(ctx, `
 			SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - $1) * 1000),
 			       percentile_cont(0.99) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - $1) * 1000)
-			FROM workflow_step_runs WHERE status = 'completed'`, due).Scan(&p50, &p99))
+			FROM pipeline_step_runs WHERE status = 'completed'`, due).Scan(&p50, &p99))
 		b.StartTimer()
 	}
 	b.ReportMetric(drained.Seconds()/float64(b.N), "drain-s")
@@ -137,7 +137,7 @@ func BenchmarkSleepWake(b *testing.B) {
 			CREATE TABLE bench_wake (run_id uuid, at timestamptz);
 			CREATE FUNCTION bench_wake() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN INSERT INTO bench_wake VALUES (NEW.id, clock_timestamp()); RETURN NULL; END $$;
-			CREATE CONSTRAINT TRIGGER bench_wake AFTER UPDATE ON workflow_runs
+			CREATE CONSTRAINT TRIGGER bench_wake AFTER UPDATE ON pipeline_runs
 				DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'completed')
 				EXECUTE FUNCTION bench_wake();
 			ANALYZE`)
@@ -158,18 +158,18 @@ func BenchmarkSleepWake(b *testing.B) {
 		drain(ctx, func() bool {
 			var open bool
 			require.NoError(b, db.Pool.QueryRow(ctx,
-				`SELECT EXISTS (SELECT 1 FROM workflow_runs WHERE status = 'running')`).Scan(&open))
+				`SELECT EXISTS (SELECT 1 FROM pipeline_runs WHERE status = 'running')`).Scan(&open))
 			return !open
 		})
 
 		require.NoError(b, db.Pool.QueryRow(ctx, `
 			WITH late AS (
 				SELECT extract(epoch FROM w.at - e.expires_at) * 1000 AS ms
-				  FROM bench_wake w JOIN event_triggers e ON e.workflow_run_id = w.run_id)
+				  FROM bench_wake w JOIN event_triggers e ON e.pipeline_run_id = w.run_id)
 			SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY ms),
 			       percentile_cont(0.99) WITHIN GROUP (ORDER BY ms),
 			       max(ms) FROM late`).Scan(&p50, &p99, &worst))
-		_, err = db.Pool.Exec(ctx, `DROP TRIGGER bench_wake ON workflow_runs; DROP FUNCTION bench_wake(); DROP TABLE bench_wake`)
+		_, err = db.Pool.Exec(ctx, `DROP TRIGGER bench_wake ON pipeline_runs; DROP FUNCTION bench_wake(); DROP TABLE bench_wake`)
 		require.NoError(b, err)
 	}
 	b.ReportMetric(p50, "p50-wake-ms")

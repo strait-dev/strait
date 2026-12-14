@@ -21,7 +21,7 @@ import (
 	"strait/internal/store"
 )
 
-// eventEnvFixture is one event source with a job and a workflow subscribed in
+// eventEnvFixture is one event source with a job and a pipeline subscribed in
 // each of two environments.
 type eventEnvFixture struct {
 	store *APIStoreMock
@@ -32,14 +32,14 @@ type eventEnvFixture struct {
 
 	mu        sync.Mutex
 	jobs      []string
-	workflows []string
+	pipelines []string
 	audited   []domain.AuditEvent
 }
 
 func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 	f := &eventEnvFixture{}
 	jobEnvironments := map[string]string{"job-staging": "env-staging", "job-prod": "env-prod"}
-	workflowJobs := map[string]string{"wf-staging": "job-staging", "wf-prod": "job-prod"}
+	pipelineJobs := map[string]string{"wf-staging": "job-staging", "wf-prod": "job-prod"}
 	f.store = &APIStoreMock{
 		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetAPIKeyByHashFunc:             func(context.Context, string) (*domain.APIKey, error) { return key, nil },
@@ -50,8 +50,8 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 			targets := []struct{ kind, id string }{
 				{"job", "job-staging"},
 				{"job", "job-prod"},
-				{"workflow", "wf-staging"},
-				{"workflow", "wf-prod"},
+				{"pipeline", "wf-staging"},
+				{"pipeline", "wf-prod"},
 			}
 			subs := make([]domain.EventSubscription, 0, len(targets))
 			for _, target := range targets {
@@ -68,11 +68,11 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 			}
 			return &domain.Job{ID: id, ProjectID: "proj-1", EnvironmentID: environmentID, Enabled: true, Version: 1}, nil
 		},
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, ProjectID: "proj-1", Enabled: true, Version: 1}, nil
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true, Version: 1}, nil
 		},
-		ListStepsByWorkflowVersionFunc: func(_ context.Context, workflowID string, _ int) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{{StepRef: "run", JobID: workflowJobs[workflowID]}}, nil
+		ListStepsByPipelineVersionFunc: func(_ context.Context, pipelineID string, _ int) ([]domain.PipelineStep, error) {
+			return []domain.PipelineStep{{StepRef: "run", JobID: pipelineJobs[pipelineID]}}, nil
 		},
 		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
 			return &domain.EventTrigger{
@@ -109,13 +109,13 @@ func (f *eventEnvFixture) dispatch(t *testing.T, rawKey string) *httptest.Respon
 		f.jobs = append(f.jobs, run.JobID)
 		return nil
 	}}
-	engine := &mockWorkflowEngineForIdem{triggerFn: func(_ context.Context, workflowID, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+	engine := &mockPipelineEngineForIdem{triggerFn: func(_ context.Context, pipelineID, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.workflows = append(f.workflows, workflowID)
-		return &domain.WorkflowRun{ID: "run-" + workflowID}, nil
+		f.pipelines = append(f.pipelines, pipelineID)
+		return &domain.PipelineRun{ID: "run-" + pipelineID}, nil
 	}}
-	srv := newTestServerWithWorkflowEngine(t, f.store, queue, engine)
+	srv := newTestServerWithPipelineEngine(t, f.store, queue, engine)
 	srv.encryptor = &mockEncryptor{}
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/dispatch",
@@ -184,10 +184,10 @@ func TestEventDispatchEnvironment(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.Contains(t, w.Body.String(), `"dispatched":2`)
 		assert.Equal(t, []string{"job-staging"}, f.jobs)
-		assert.Equal(t, []string{"wf-staging"}, f.workflows)
+		assert.Equal(t, []string{"wf-staging"}, f.pipelines)
 		assert.ElementsMatch(t, []map[string]string{
 			{"subscription_id": "sub-job-prod", "target_type": "job", "target_id": "job-prod", "reason": "environment_denied"},
-			{"subscription_id": "sub-wf-prod", "target_type": "workflow", "target_id": "wf-prod", "reason": "environment_denied"},
+			{"subscription_id": "sub-wf-prod", "target_type": "pipeline", "target_id": "wf-prod", "reason": "environment_denied"},
 		}, f.refusedTargets(t))
 	})
 
@@ -199,7 +199,7 @@ func TestEventDispatchEnvironment(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.ElementsMatch(t, []string{"job-staging", "job-prod"}, f.jobs)
-		assert.ElementsMatch(t, []string{"wf-staging", "wf-prod"}, f.workflows)
+		assert.ElementsMatch(t, []string{"wf-staging", "wf-prod"}, f.pipelines)
 		assert.Empty(t, f.refusedTargets(t))
 	})
 
@@ -281,10 +281,10 @@ func TestEventDispatchEnvironment(t *testing.T) {
 		f.failJob = "job-prod"
 		require.Equal(t, http.StatusServiceUnavailable, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
 		f.failJob, f.jobs = "", nil
-		workflowsOnly := eventEnvKey(rawKey, "")
-		workflowsOnly.Scopes = []string{domain.ScopeWorkflowsTrigger}
+		pipelinesOnly := eventEnvKey(rawKey, "")
+		pipelinesOnly.Scopes = []string{domain.ScopePipelinesTrigger}
 
-		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, workflowsOnly).Code)
+		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, pipelinesOnly).Code)
 		require.Empty(t, f.jobs)
 
 		require.Equal(t, http.StatusOK, f.deliverAs(t, rawKey, eventEnvKey(rawKey, "")).Code)
@@ -326,13 +326,13 @@ func TestEventDispatchEnvironment(t *testing.T) {
 	t.Run("ACC-152 a target that cannot be checked starts nothing and the sender retries", func(t *testing.T) {
 		t.Parallel()
 		f := newEventEnvFixture(eventEnvKey(rawKey, "env-staging"))
-		f.store.ListStepsByWorkflowVersionFunc = func(context.Context, string, int) ([]domain.WorkflowStep, error) {
+		f.store.ListStepsByPipelineVersionFunc = func(context.Context, string, int) ([]domain.PipelineStep, error) {
 			return nil, errors.New("database unavailable")
 		}
 
 		w := f.dispatch(t, rawKey)
 
 		assert.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
-		assert.Empty(t, f.workflows)
+		assert.Empty(t, f.pipelines)
 	})
 }

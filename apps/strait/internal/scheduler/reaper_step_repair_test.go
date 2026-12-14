@@ -49,13 +49,13 @@ func (s *stepRepairStore) ResetStuckWebhookDeliveries(context.Context) (int64, e
 
 // reconcilingCallback records the runs the reaper asked to reconcile.
 type reconcilingCallback struct {
-	mockWorkflowCallback
+	mockPipelineCallback
 
 	reconciled []string
 }
 
-func (c *reconcilingCallback) ReconcileWorkflowRun(_ context.Context, workflowRunID string) error {
-	c.reconciled = append(c.reconciled, workflowRunID)
+func (c *reconcilingCallback) ReconcilePipelineRun(_ context.Context, pipelineRunID string) error {
+	c.reconciled = append(c.reconciled, pipelineRunID)
 	return nil
 }
 
@@ -80,8 +80,8 @@ func TestReaperStepRepair(t *testing.T) {
 		st := &stepRepairStore{
 			mockReaperStore: &mockReaperStore{},
 			waitingNoWait: []store.ApprovalStepMissingApproval{
-				{StepRunID: "sr-lost", WorkflowRunID: "wr-1"},
-				{StepRunID: "sr-moved-on", WorkflowRunID: "wr-2"},
+				{StepRunID: "sr-lost", PipelineRunID: "wr-1"},
+				{StepRunID: "sr-moved-on", PipelineRunID: "wr-2"},
 			},
 			reopenable: map[string]bool{"sr-lost": true},
 		}
@@ -99,11 +99,11 @@ func TestReaperStepRepair(t *testing.T) {
 		started := time.Now().Add(-time.Hour)
 		st := &stalledStore{
 			mockReaperStore: &mockReaperStore{},
-			runs:            []domain.WorkflowRun{{ID: "wr-stalled", WorkflowID: "wf-1", Status: domain.WfStatusRunning, StartedAt: &started}},
+			runs:            []domain.PipelineRun{{ID: "wr-stalled", PipelineID: "wf-1", Status: domain.WfStatusRunning, StartedAt: &started}},
 		}
 		cb := &reconcilingCallback{
-			resumeWorkflowFn: func(context.Context, string) error {
-				require.Fail(t, "ResumeWorkflowRun resumes a paused run and refuses a running one")
+			resumePipelineFn: func(context.Context, string) error {
+				require.Fail(t, "ResumePipelineRun resumes a paused run and refuses a running one")
 				return nil
 			},
 		}
@@ -111,7 +111,7 @@ func TestReaperStepRepair(t *testing.T) {
 			WithStalledThreshold(time.Minute).
 			WithStalledAction("reconcile")
 
-		r.reapStalledWorkflows(context.Background())
+		r.reapStalledPipelines(context.Background())
 
 		assert.Equal(t, []string{"wr-stalled"}, cb.reconciled)
 	})
@@ -120,9 +120,9 @@ func TestReaperStepRepair(t *testing.T) {
 type stalledStore struct {
 	*mockReaperStore
 
-	runs []domain.WorkflowRun
+	runs []domain.PipelineRun
 }
 
-func (s *stalledStore) ListStalledWorkflowRuns(context.Context, time.Duration) ([]domain.WorkflowRun, error) {
+func (s *stalledStore) ListStalledPipelineRuns(context.Context, time.Duration) ([]domain.PipelineRun, error) {
 	return s.runs, nil
 }
