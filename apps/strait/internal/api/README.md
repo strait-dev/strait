@@ -166,6 +166,15 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - A handler must not call the executor or the queue's claim path. Dispatch belongs to `internal/worker`.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.
+- An environment-bound key cannot hold project-wide administrative scopes (`*`, `api-keys:manage`,
+  `rbac:manage`, `projects:manage`), and project-wide RBAC, member, OIDC mapping and policy routes refuse
+  one. Creating an environment-bound key also checks that its environment belongs to the key's project.
+- An audit event for a project other than the request's database scope is handed to the audit committer
+  after the request ends, so it lands in the target project's chain instead of the caller's transaction.
+- Successful request logs are sampled by a server counter, not by a client-supplied request id; logged
+  paths, queries and user agents are bounded, and successful health probes are not logged.
+- Signed audit exports spool to a temporary file before the signature header is sent, so the HMAC still
+  arrives as a header without holding the export in memory.
 - New routes need: a registry entry, a permission, an OpenAPI error list, a docs page, and a test that
   hits the real middleware chain.
 - CORS denies every cross-origin request when `CORS_ALLOWED_ORIGINS` is empty, except when `STRAIT_ENV`

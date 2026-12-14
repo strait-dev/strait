@@ -312,6 +312,14 @@ func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resou
 	if ev == nil {
 		return
 	}
+	// An event for another project cannot ride on a request transaction pinned
+	// to the caller's project: the chain head and row level security belong to
+	// the caller's project. Hand it to the committer after the request ends so
+	// it lands in the target project's chain.
+	if scopedProject, ok := store.ScopedProject(ctx); ok && ev.ProjectID != "" && ev.ProjectID != scopedProject {
+		s.dispatchAuditEventAsync(ctx, ev)
+		return
+	}
 	if err := record.Append(ctx, s.auditStore(), ev); err != nil {
 		slog.Warn("failed to create audit event", "action", action, fieldResourceType, resourceType, "resource_id", resourceID, fieldError, err)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {

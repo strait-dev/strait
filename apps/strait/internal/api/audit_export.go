@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -13,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 	"unicode"
@@ -182,23 +182,33 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 	}
 
 	if signingEnabled {
-		// Buffer signed exports so the HMAC is delivered as a normal response
-		// header. HTTP trailers, the only standards-compliant way to sign a
-		// streamed body, are silently dropped by buffering reverse proxies
-		// (nginx proxy_buffering on, ALB, CloudFront), which would strip the
-		// integrity signature. This endpoint is admin-only and rate limited, and
-		// exports are bounded by the row cap and 90-day window, so buffering is
-		// acceptable; it also lets a mid-stream failure surface as a real 500
-		// instead of a truncated, wrongly-signed body.
-		var buf bytes.Buffer
-		written, err := s.streamAuditByFormat(ctx, format, io.MultiWriter(&buf, mac), nil, false, projectID, page)
+		// Spool signed exports to a temporary file so the HMAC is delivered as a
+		// normal response header. HTTP trailers, the only standards-compliant way
+		// to sign a streamed body, are silently dropped by buffering reverse
+		// proxies (nginx proxy_buffering on, ALB, CloudFront), which would strip
+		// the integrity signature. Buffering in memory would let one export hold
+		// an unbounded body in the process; the file also lets a mid-stream
+		// failure surface as a real 500 instead of a truncated, wrongly-signed
+		// body.
+		tmp, tmpErr := os.CreateTemp("", "strait-audit-export-*")
+		if tmpErr != nil {
+			return nil, internalError("failed to prepare audit export", tmpErr)
+		}
+		defer func() {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}()
+		written, err := s.streamAuditByFormat(ctx, format, io.MultiWriter(tmp, mac), nil, false, projectID, page)
 		if err != nil {
 			return nil, internalError("failed to generate audit export", fmt.Errorf("format %v after %d rows: %w", format, written.Count, err))
+		}
+		if _, seekErr := tmp.Seek(0, io.SeekStart); seekErr != nil {
+			return nil, internalError("failed to read audit export", seekErr)
 		}
 		sig := hex.EncodeToString(mac.Sum(nil)) //nolint:nilaway // mac is set whenever signingEnabled is true
 		w.Header().Set("X-Audit-Signature", "sha256="+sig)
 		setExportFormatHeaders(w, format)
-		if _, werr := w.Write(buf.Bytes()); werr != nil {
+		if _, werr := io.Copy(w, tmp); werr != nil {
 			slog.Warn("audit export write error", "err", werr, fieldProjectID, projectID)
 		}
 		s.emitExportCappedIfNeeded(ctx, written, projectID, rowCap)

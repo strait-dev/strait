@@ -752,6 +752,12 @@ func (s *Server) emitAuditEventAsync(ctx context.Context, action, resourceType, 
 	if ev == nil {
 		return
 	}
+	s.dispatchAuditEventAsync(ctx, ev)
+}
+
+// dispatchAuditEventAsync hands an already built event to the committer after
+// the request transaction ends, or at once when there is none.
+func (s *Server) dispatchAuditEventAsync(ctx context.Context, ev *domain.AuditEvent) {
 	// Every later try writes this id, so a try that committed without saying so
 	// cannot be written a second time.
 	if ev.ID == "" {

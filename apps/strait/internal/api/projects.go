@@ -183,7 +183,7 @@ func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectIn
 	}
 	s.projectStateChanged(ctx, scope.ProjectID())
 
-	s.emitAuditEvent(ctx, domain.AuditActionProjectDeleted, "project", input.ProjectID, nil)
+	s.emitAuditEvent(auditContextWithProject(ctx, input.ProjectID), domain.AuditActionProjectDeleted, "project", input.ProjectID, nil)
 
 	return noBody[struct{}]()
 }
