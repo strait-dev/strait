@@ -170,7 +170,7 @@ func newSimulation(steps []domain.PipelineStep, req *SimulateRequest) *simulatio
 		req: req,
 		wc: &wfCtx{
 			run: &domain.PipelineRun{
-				Status: domain.WfStatusRunning, MaxParallelSteps: req.MaxParallelSteps, UndoOnFailure: req.UndoOnFailure,
+				Status: domain.WfStatusRunning, MaxParallelSteps: req.MaxParallelSteps,
 			},
 			steps: d.steps, stepByRef: d.stepByRef, stepIndex: d.stepIndex, dependents: d.dependents,
 		},

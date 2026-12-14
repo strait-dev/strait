@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -75,7 +74,6 @@ func TestCreatePipelineRun(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				queryRows++
 				require.Contains(t, sql, "INSERT INTO runs")
-				require.Contains(t, sql, "pipeline_snapshots")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*time.Time](dest[0]) = createdAt

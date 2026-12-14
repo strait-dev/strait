@@ -60,7 +60,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if err != nil {
 		return nil, s.completeRunError(ctx, runID, err)
 	}
-	s.notifyPipelineOfCompletion(ctx, runID, run)
+	s.notifyPipelineOfCompletion(ctx, run, req.Result)
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, internalError("failed to get updated run", err)
@@ -112,14 +112,17 @@ func (s *Server) completeRunError(ctx context.Context, runID string, err error) 
 	return internalError("failed to update run", err)
 }
 
-func (s *Server) notifyPipelineOfCompletion(ctx context.Context, runID string, run *domain.JobRun) {
+// notifyPipelineOfCompletion moves the step of a run that ended with result. run is the row as it was
+// before, so the result is given to it: the next step reads it from here.
+func (s *Server) notifyPipelineOfCompletion(ctx context.Context, run *domain.JobRun, result json.RawMessage) {
 	if s.pipelineCallback == nil {
 		return
 	}
 	completedRun := *run
 	completedRun.Status = domain.RunStateCompleted
+	completedRun.Result = result
 	if err := s.pipelineCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
-		slog.Error("pipeline callback failed", fieldRunID, runID, fieldError, err)
+		slog.Error("pipeline callback failed", fieldRunID, run.ID, fieldError, err)
 	}
 }
 

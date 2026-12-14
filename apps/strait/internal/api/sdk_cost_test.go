@@ -37,11 +37,12 @@ func (c *costReportService) ReportRunCost(_ context.Context, scope store.Project
 type terminalRunRecorder struct {
 	PipelineCallback
 
-	ended []domain.RunStateName
+	ended   []domain.RunStateName
+	results []json.RawMessage
 }
 
 func (r *terminalRunRecorder) OnJobRunTerminal(_ context.Context, run *domain.JobRun) error {
-	r.ended = append(r.ended, run.Status)
+	r.ended, r.results = append(r.ended, run.Status), append(r.results, run.Result)
 	return nil
 }
 
