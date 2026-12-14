@@ -43,6 +43,7 @@ const fetchRuns = createServerFn({ method: "GET" })
   )
   .middleware([authMiddleware])
   .handler(
+    // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<RunSummary>> => {
       await requireActiveProjectAccess(context);
       return await runWithSentryReport(

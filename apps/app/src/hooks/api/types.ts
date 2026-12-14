@@ -45,6 +45,18 @@ export type StepRunStatus =
 /** Timing breakdown for a job run execution. */
 export type ExecutionTrace = Schema["ExecutionTrace"];
 
+/** An approval as the signed-in person sees it. */
+export type Approval = Schema["ApprovalResponse"];
+
+/** The states of an approval. */
+export type ApprovalState = Approval["state"];
+
+/** The answer a person gives to an approval. */
+export type ApprovalAnswer = Pick<
+  Schema["DecideApprovalRequest"],
+  "reason_code" | "note"
+> & { verdict: "approve" | "reject" };
+
 /** Job definition. */
 export type Job = Schema["Job"];
 

@@ -15,6 +15,7 @@ type ListEventsSearch = ListParams & {
   pipeline_run_id?: string;
   source_type?: string;
 };
+type ListApprovalsSearch = ListParams & { state?: string; waiting?: boolean };
 type ListDlqSearch = ListParams & { search?: string };
 
 /**
@@ -112,6 +113,12 @@ export const queryKeys = createQueryKeyStore({
   events: {
     list: (search?: ListEventsSearch) => [{ search }],
     detail: (id: string) => [id],
+  },
+
+  approvals: {
+    list: (search?: ListApprovalsSearch) => [{ search }],
+    detail: (id: string) => [id],
+    roles: null,
   },
 
   dlq: {

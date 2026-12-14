@@ -12,6 +12,7 @@ const DEFAULT_METHOD = "GET";
 const DEFAULT_RESPONSE_TYPE = "json";
 const INTERNAL_SECRET_HEADER = "X-Internal-Secret";
 const PROJECT_ID_HEADER = "X-Project-Id";
+const ACTOR_ID_HEADER = "X-Actor-Id";
 const JSON_CONTENT_TYPE = "application/json";
 
 function getApiBaseUrl(): string {
@@ -84,6 +85,11 @@ export type RequestOptions = {
   params?: Record<string, string | number | boolean | undefined>;
   /** Project ID sent as `X-Project-Id`; `undefined` resolves from session, `null` suppresses it. */
   projectId?: string | null;
+  /**
+   * The signed-in person the request is for, sent as `X-Actor-Id`. The API trusts
+   * it, so it comes from the session and never from what the browser sent.
+   */
+  actorId?: string;
   /** Response parser to use after a successful status. Defaults to JSON. */
   responseType?: ResponseType;
 };
@@ -324,6 +330,7 @@ export function apiRequestEffect<T>(
     body,
     params,
     projectId: projectIdOverride,
+    actorId,
     responseType = DEFAULT_RESPONSE_TYPE,
   } = options;
 
@@ -342,6 +349,9 @@ export function apiRequestEffect<T>(
 
     if (projectId) {
       fetchHeaders[PROJECT_ID_HEADER] = projectId;
+    }
+    if (actorId) {
+      fetchHeaders[ACTOR_ID_HEADER] = actorId;
     }
 
     const response = yield* Effect.tryPromise({

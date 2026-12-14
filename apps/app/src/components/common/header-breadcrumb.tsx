@@ -16,6 +16,7 @@ const ROUTE_LABELS: Record<string, string> = {
   jobs: "Jobs",
   pipelines: "Pipelines",
   runs: "Runs",
+  approvals: "Approvals",
   schedules: "Schedules",
   dlq: "Dead letter queue",
   logs: "Logs",

@@ -71,6 +71,7 @@ const batchMap = {
     "tests/webhooks",
     "tests/core-dashboard/webhook-deliveries.spec.ts",
   ],
+  approvals: ["tests/approvals"],
   dlq: ["tests/dogfood/operations-journey.spec.ts", "tests/dlq"],
   events: ["tests/dogfood/operations-journey.spec.ts", "tests/events-logs"],
   settings: [
@@ -102,6 +103,7 @@ batchMap.all = [
   ...batchMap.operations,
   ...batchMap.navigation,
   ...batchMap.webhooks,
+  ...batchMap.approvals,
   ...batchMap.dlq,
   ...batchMap.events,
   ...batchMap.settings,

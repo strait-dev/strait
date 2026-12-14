@@ -74,6 +74,8 @@ export const NAVIGATION_EVENTS = {
   SCHEDULE_DETAIL_VIEWED: "schedule_detail_viewed",
   PIPELINES_LIST_VIEWED: "pipelines_list_viewed",
   PIPELINE_DETAIL_VIEWED: "pipeline_detail_viewed",
+  APPROVALS_VIEWED: "approvals_viewed",
+  APPROVAL_DETAIL_VIEWED: "approval_detail_viewed",
   DLQ_VIEWED: "dlq_viewed",
   LOGS_VIEWED: "logs_viewed",
   EVENTS_VIEWED: "events_viewed",

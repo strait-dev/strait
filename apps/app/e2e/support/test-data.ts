@@ -140,6 +140,20 @@ export class TestDataFactory {
     return pipeline;
   }
 
+  async approval(
+    prefix: string,
+    overrides: Partial<Parameters<ApiHelper["insertApproval"]>[0]> = {}
+  ) {
+    const approval = {
+      approvers: [],
+      summary: this.name(prefix),
+      ...overrides,
+    };
+    const id = await this.api.insertApproval(approval);
+    this.cleanup.add(() => this.api.deleteApproval(id));
+    return { id, summary: approval.summary };
+  }
+
   async webhook(prefix: string, eventTypes = ["run.completed"]) {
     const webhook = await this.api.createWebhook({
       webhook_url: this.api.fakeEndpoint(`/echo?name=${prefix}`),

@@ -60,6 +60,7 @@ starting the full stack.
 | `operations` | Browser-first webhook, DLQ, event, log, search, and status-filter operations. |
 | `navigation` | Sidebar navigation plus search, cursor pagination, and status-filter checks across seeded core surfaces. |
 | `webhooks` | Webhook subscription operations and delivery visibility. |
+| `approvals` | Approvals inbox: list, answer, late answers, phone width. |
 | `dlq` | Dead-letter inspection and retry operations. |
 | `events` | Events and logs visibility for runs and pipelines. |
 | `settings` | Browser-first API key create/revoke, project switching/isolation, organization, project, and settings surfaces. |

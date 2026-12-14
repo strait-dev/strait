@@ -205,6 +205,7 @@ e2e/
     org/                   # Org settings and operations
     projects/              # Project settings and switching
     onboarding/           # New user flow
+    approvals/            # Approvals inbox: list, answer, phone width
     dlq/                  # Failed run review
     events-logs/          # Events, logs
     navigation/           # Sidebar, routing

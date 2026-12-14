@@ -685,6 +685,79 @@ export class ApiHelper {
     }
   }
 
+  /**
+   * Insert an approval that waits. Only a run that reaches a step or an action
+   * asks for one, so there is no route that creates it.
+   */
+  insertApproval(approval: {
+    approvers: string[];
+    requestedBy?: string;
+    summary: string;
+  }) {
+    return this.withDatabase(async (client) => {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO approvals (
+           project_id, run_id, action_id, approvers, requested_by, summary, expires_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '1 day')
+         RETURNING id`,
+        [
+          this.getProjectId(),
+          randomUUID(),
+          randomUUID(),
+          approval.approvers,
+          approval.requestedBy ?? null,
+          approval.summary,
+        ]
+      );
+      return inserted.rows[0].id;
+    });
+  }
+
+  /** Answer an approval for somebody, the way the server stores an answer. */
+  answerApproval(
+    id: string,
+    answer: {
+      by: string;
+      note?: string;
+      reasonCode: string;
+      verdict: "approve" | "reject";
+    }
+  ) {
+    return this.withDatabase((client) =>
+      client.query(
+        `WITH answered AS (
+           UPDATE approvals SET state = $2, reason_code = $3, decided_at = NOW()
+           WHERE id = $1 AND project_id = $7
+           RETURNING id, project_id
+         )
+         INSERT INTO approval_decisions (
+           project_id, approval_id, decided_by, decided_by_type, decision, reason_code, note, channel
+         )
+         SELECT project_id, id, $4, 'user', $5, $3, $6, 'dashboard' FROM answered`,
+        [
+          id,
+          answer.verdict === "approve" ? "approved" : "rejected",
+          answer.reasonCode,
+          answer.by,
+          answer.verdict,
+          answer.note ?? "",
+          this.getProjectId(),
+        ]
+      )
+    );
+  }
+
+  deleteApproval(id: string) {
+    return this.withDatabase(async (client) => {
+      await client.query(
+        "DELETE FROM approval_decisions WHERE approval_id = $1",
+        [id]
+      );
+      await client.query("DELETE FROM approvals WHERE id = $1", [id]);
+    });
+  }
+
   /** Poll project webhook deliveries until one matches an observable condition. */
   async waitForWebhookDelivery(
     predicate: (delivery: WebhookDelivery) => boolean,

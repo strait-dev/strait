@@ -16,6 +16,7 @@ test.describe("Authenticated app shell", () => {
       "Jobs",
       "Pipelines",
       "Runs",
+      "Approvals",
       "Schedules",
       "Dead letter",
       "Logs",

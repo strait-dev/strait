@@ -2,6 +2,7 @@ import type { ProjectPermissionFlags } from "@/hooks/auth/use-project-permission
 import {
   AlertIcon,
   BriefcaseIcon,
+  CheckCircleIcon,
   ClockIcon,
   CoinsIcon,
   DashboardIcon,
@@ -53,6 +54,7 @@ export const mainNav: NavItem[] = [
   { title: "Jobs", url: "/app/jobs", icon: BriefcaseIcon },
   { title: "Pipelines", url: "/app/pipelines", icon: PipelineIcon },
   { title: "Runs", url: "/app/runs", icon: PlayActionIcon },
+  { title: "Approvals", url: "/app/approvals", icon: CheckCircleIcon },
   { title: "Schedules", url: "/app/schedules", icon: ClockIcon },
   { title: "Dead letter", url: "/app/dlq", icon: AlertIcon },
 ];
