@@ -166,6 +166,11 @@ created by Strait v1 is refused.
   fails the test run for a query with `state` alone; one that another index serves says which in a
   `// state-ok: <reason>` comment above it. An index that names `state`, also in its predicate, makes every claim
   write all the indexes again.
+- **A pipeline run is a row of `runs` that the run calls do not find.** Reads, lists, exports, counts, moves,
+  the retention and the dead letter calls leave out kind `pipeline`, and `GetRun` answers `ErrRunNotFound` for
+  one. A count that must stay inside an index names `RunCalledIndexStates` instead of `kind`. Three things take
+  every kind: the sweep of idempotency keys, the check for open runs of `DeleteProject`, and the project purge.
+  `run_kinds_integration_test.go` calls each group with pipeline runs beside the job runs.
 - **A move that names no claim looks for a later one.** It can wait for the run while the run is requeued and
   claimed again, and its snapshot does not show the slot and the attempt of that claim. `runLateClaimEffect`
   frees them. A move fenced on its claim or on the holder's silence is refused then, and does without

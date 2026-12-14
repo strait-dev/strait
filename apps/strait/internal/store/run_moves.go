@@ -222,7 +222,9 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	var args sqlArgs
 	idArg := args.add(id)
 	// state-ok: the first condition names the run by id.
-	where := []string{"r.id = " + idArg, "r.state = " + args.add(from)}
+	//
+	// A pipeline run is moved by its own writer: it has no slot, no attempt and other events.
+	where := []string{"r.id = " + idArg, "r.state = " + args.add(from), "r.kind <> 'pipeline'"}
 	if attempt != nil {
 		where = append(where, "r.attempt = "+args.add(*attempt))
 	}
@@ -249,6 +251,7 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	// longer matches the one the caller saw. The run is locked first, as every move locks it.
 	lastBeat, onSilence := runSilentSince(ctx, id)
 	if onSilence {
+		// run-kinds: job, workflow, agent, external. The conditions leave out a pipeline run.
 		with = append(with,
 			"held AS (\n\tSELECT r.id FROM runs r WHERE "+strings.Join(where, " AND ")+"\n\tFOR UPDATE\n)",
 			"silent AS (\n\tSELECT a.run_id FROM run_attempts a WHERE a.run_id IN (SELECT id FROM held)"+
@@ -261,6 +264,7 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 		return false, err
 	}
 	sets = append(sets, runReleaseSets(ctx, id, to)...)
+	// run-kinds: job, workflow, agent, external. The conditions leave out a pipeline run.
 	with = append(with, "moved AS (\n\tUPDATE runs r SET "+strings.Join(sets, ", ")+
 		"\n\tWHERE "+strings.Join(where, " AND ")+
 		"\n\tRETURNING old.state AS from_state, r.*\n)")
@@ -493,6 +497,8 @@ func buildMoveRunsSQL(endsChildren bool, candidates, fence, set, result, late st
 }
 
 // buildMoveRunsSQLWith is buildMoveRunsSQL with the effects that follow moved named by the caller.
+// It moves no pipeline run, whatever candidates selects. candidates leaves them out too, so that the
+// statement does not lock one after it locked the run of a job.
 func buildMoveRunsSQLWith(effects string, endsChildren bool, candidates, fence, set, result, late string, before ...string) string {
 	var leading strings.Builder
 	for _, cte := range before {
@@ -508,7 +514,7 @@ func buildMoveRunsSQLWith(effects string, endsChildren bool, candidates, fence, 
 	// The count makes Postgres take every attempt lock before it writes the first run.
 	return "WITH " + leading.String() + "candidates AS (\n\t" + candidates + "\n),\n" + runAttemptLocks +
 		",\nmoved AS (\n\tUPDATE runs r SET " + set +
-		"\n\tFROM candidates c\n\tWHERE r.id = c.id AND (SELECT count(*) FROM attempt_locks) >= 0 AND " + fence +
+		"\n\tFROM candidates c\n\tWHERE r.id = c.id AND r.kind <> 'pipeline' AND (SELECT count(*) FROM attempt_locks) >= 0 AND " + fence +
 		"\n\tRETURNING old.state AS from_state, r.*\n)" +
 		effects + late + "\n" + result
 }
@@ -567,7 +573,7 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 		return nil, nil
 	}
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
+		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND kind <> 'pipeline' AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT id, from_state FROM moved`,
 	)
@@ -634,7 +640,7 @@ func (q *Queries) cancelChildRuns(ctx context.Context, parentIDs []string, finis
 	}
 	query := moveRunsSQL(
 		// state-ok: idx_runs_parent finds the children.
-		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+within+` ORDER BY id FOR UPDATE`,
+		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND kind <> 'pipeline' AND state IN `+runUnfinishedStates+within+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
 	)
@@ -655,11 +661,13 @@ type BulkCancelFilter struct {
 
 // where is the runs f selects among those of the project that have not started, and
 // the placeholder of the project. An environment id takes only runs of that
-// environment, whatever the filter names.
+// environment, whatever the filter names. No pipeline run is among them: its own writer cancels it,
+// with its steps.
 func (f BulkCancelFilter) where(args *sqlArgs, projectID, environmentID string) (clause, project string) {
 	project = args.add(projectID)
 	where := []string{
 		"project_id = " + project,
+		"kind <> 'pipeline'",
 		"state IN ('scheduled', 'queued')",
 		"index_state IN ('scheduled', 'active')",
 		"started_at IS NULL",
@@ -698,6 +706,7 @@ func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScop
 	where, _ := f.where(&args, projectID, environmentID)
 
 	query := moveRunsSQL(
+		// run-kinds: job, workflow, agent, external. BulkCancelFilter.where leaves out a pipeline run.
 		`SELECT id FROM runs WHERE `+where+` ORDER BY id LIMIT 10000 FOR UPDATE`,
 		runCancelSet,
 		`SELECT id FROM moved ORDER BY id`,
@@ -933,13 +942,16 @@ func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID st
 		return fmt.Errorf("reschedule run: %w", err)
 	}
 
+	// A pipeline run is never queued, so it has no start time to change.
+	//
+	// run-kinds: job, workflow, agent, external. The candidates leave out a pipeline run.
 	query := `
 WITH candidates AS (
 	SELECT id, CASE WHEN $2::timestamptz <= now() THEN 'queued' ELSE 'scheduled' END AS target,
 		CASE WHEN triggered_by = '` + string(domain.TriggerSpawn) + `'
 			THEN (SELECT p.deadline_at FROM runs p WHERE p.id = runs.parent_run_id) END AS parent_deadline
 	FROM runs
-	WHERE id = $1::uuid AND state IN ('scheduled', 'queued') AND started_at IS NULL
+	WHERE id = $1::uuid AND kind <> 'pipeline' AND state IN ('scheduled', 'queued') AND started_at IS NULL
 	FOR UPDATE
 ),
 moved AS (
@@ -1135,7 +1147,7 @@ func (q *Queries) UpdateRunMetadata(ctx context.Context, id string, annotations 
 		return fmt.Errorf("marshal annotations: %w", err)
 	}
 
-	tag, err := q.db.Exec(ctx, `UPDATE runs SET metadata = metadata || $1::jsonb WHERE id = $2`, encoded, id)
+	tag, err := q.db.Exec(ctx, `UPDATE runs SET metadata = metadata || $1::jsonb WHERE id = $2 AND kind <> 'pipeline'`, encoded, id)
 	if err != nil {
 		return fmt.Errorf("update run metadata: %w", err)
 	}
@@ -1189,7 +1201,7 @@ func (q *Queries) UpdateRunDebugMode(ctx context.Context, scope TenantScope, run
 		return fmt.Errorf("update run debug mode: %w", err)
 	}
 
-	tag, err := q.db.Exec(ctx, `UPDATE runs SET debug_mode = $1 WHERE id = $2`, debugMode, runID)
+	tag, err := q.db.Exec(ctx, `UPDATE runs SET debug_mode = $1 WHERE id = $2 AND kind <> 'pipeline'`, debugMode, runID)
 	if err != nil {
 		return fmt.Errorf("update run debug mode: %w", err)
 	}
@@ -1222,7 +1234,7 @@ func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, scope TenantScope,
 		err := txQ.db.QueryRow(ctx, `
 			SELECT idempotency_key, definition_id, project_id
 			FROM runs
-			WHERE id = $1 AND state NOT IN ('running', 'waiting')
+			WHERE id = $1 AND kind <> 'pipeline' AND state NOT IN ('running', 'waiting')
 			FOR UPDATE`,
 			runID,
 		).Scan(&idempotencyKey, &jobID, &projectID)
@@ -1237,6 +1249,7 @@ func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, scope TenantScope,
 			return nil
 		}
 
+		// run-kinds: job, workflow, agent, external. The statement above locked the run and leaves out a pipeline run.
 		if _, err := txQ.db.Exec(ctx, `UPDATE runs SET idempotency_key = NULL WHERE id = $1`, runID); err != nil {
 			return fmt.Errorf("reset idempotency key update: %w", err)
 		}

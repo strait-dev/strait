@@ -214,7 +214,7 @@ func (q *Queries) ListRunStateScoped(ctx context.Context, scope ProjectScope, ru
 		SELECT rs.run_id, rs.state_key, rs.value, rs.updated_at
 		FROM run_state rs
 		JOIN runs r ON r.id = rs.run_id
-		WHERE rs.run_id = $1 AND `+runOfProject("r", 2)+`
+		WHERE rs.run_id = $1 AND r.kind <> 'pipeline' AND `+runOfProject("r", 2)+`
 		ORDER BY rs.state_key ASC LIMIT 10000`, runID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list run state: %w", err)

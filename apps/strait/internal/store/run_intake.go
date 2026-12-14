@@ -69,7 +69,7 @@ func runInsertEffects(guards int, one bool) string {
 // statement with no attempt to open has no parameter it leaves out.
 const runInsertHeartbeatArg = "43"
 
-const runInsertColumns = `id, project_id, environment_id, definition_id, version_id, job_version,
+const runInsertColumns = `id, project_id, environment_id, kind, definition_id, version_id, job_version,
 	state, failure_reason, attempt, max_attempts, queue_name, priority, concurrency_key,
 	dispatch_mode, payload, result, error, metadata, tags, debug_mode, dispatch_trace,
 	parent_run_id, root_run_id, pipeline_step_run_id, replay_of_run_id, continued_from_run_id,
@@ -199,7 +199,7 @@ const runInsertChildDeadline = `LEAST(` + runInsertDeadline + `,
 // its step's, which may be longer.
 //
 // run-kinds: job. The statement names the job.
-const runInsertValues = `i.id, s.project_id, s.environment_id, s.definition_id, COALESCE(s.version_id, i.version_id), s.version,
+const runInsertValues = `i.id, s.project_id, s.environment_id, 'job', s.definition_id, COALESCE(s.version_id, i.version_id), s.version,
 	` + runInsertState + `, i.failure_reason, i.attempt,
 	COALESCE(NULLIF(i.max_attempts, 0), s.max_attempts, 1),
 	COALESCE(s.version_queue, i.queue_name, s.job_queue), i.priority, i.concurrency_key,

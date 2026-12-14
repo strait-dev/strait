@@ -33,6 +33,7 @@ import (
 // runChildEndCounterGate in a condition it evaluates once, before its first write, to take them
 // first.
 func runChildEndCounters(picked string) string {
+	// run-kinds: job, workflow, agent, external. The ids are of the runs the statement moves.
 	return `end_picked AS MATERIALIZED (
 	` + picked + `
 ),
@@ -59,12 +60,13 @@ awaited_counters AS (
 const runChildEndCounterGate = `(SELECT count(*) FROM awaited_counters) >= 0`
 
 // runChildEndLocks returns the CTEs that take the counters and then the rows of a set move; mode
-// is the row lock the statement takes on them. The gate is runChildEndGate.
+// is the row lock the statement takes on them. The gate is runChildEndGate. A pipeline run awaits no
+// spawned child, so none is locked here, as none is in end_awaited_child.
 func runChildEndLocks(picked, mode string) string {
 	return runChildEndCounters(picked) + `,
 end_locks AS (
 	SELECT r.id FROM runs r
-	WHERE r.id IN (SELECT id FROM end_picked UNION SELECT id FROM awaited)
+	WHERE r.id IN (SELECT id FROM end_picked UNION SELECT id FROM awaited) AND r.kind <> 'pipeline'
 	  AND EXISTS (SELECT 1 FROM awaited) AND ` + runChildEndCounterGate + `
 	ORDER BY r.id
 	` + mode + `

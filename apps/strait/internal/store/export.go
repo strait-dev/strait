@@ -94,6 +94,7 @@ func (q *Queries) StreamRunsScoped(ctx context.Context, scope TenantScope, from,
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
+		  AND r.kind <> 'pipeline'
 		  AND r.created_at >= $2
 		  AND r.created_at <= $3` + inEnvironment(&args, "r.environment_id", environmentID) + `
 		ORDER BY r.created_at

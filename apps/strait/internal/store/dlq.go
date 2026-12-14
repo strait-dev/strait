@@ -175,7 +175,7 @@ func (q *Queries) LockDeadLetterRuns(ctx context.Context, scope ProjectScope, ru
 	}
 	if _, err := q.db.Exec(ctx, `WITH `+runProjectLock("$1")+`
 		SELECT r.id FROM runs r
-		WHERE r.id = ANY($2::uuid[]) AND r.project_id = $1 AND r.state = 'dead_letter' AND `+runProjectLive+`
+		WHERE r.id = ANY($2::uuid[]) AND r.project_id = $1 AND r.kind <> 'pipeline' AND r.state = 'dead_letter' AND `+runProjectLive+`
 		ORDER BY r.id
 		FOR UPDATE OF r`, projectID, runIDs); err != nil {
 		return fmt.Errorf("lock dead letter runs: %w", err)
@@ -188,6 +188,7 @@ func (q *Queries) LockDeadLetterRuns(ctx context.Context, scope ProjectScope, ru
 // reads what a replay that held the lock before this one committed.
 func (q *Queries) lockDeadLetter(ctx context.Context, runID string) error {
 	var id string
+	// run-kinds: job, workflow, agent, external. The caller read the run in its scope, which holds no pipeline run.
 	err := q.db.QueryRow(ctx, `WITH `+runProjectLock("(SELECT project_id FROM runs WHERE id = $1::uuid)")+`
 		SELECT r.id FROM runs r
 		WHERE r.id = $1::uuid AND r.state = 'dead_letter' AND `+runProjectLive+`
@@ -210,6 +211,7 @@ func (q *Queries) lockDeadLetter(ctx context.Context, runID string) error {
 	}
 
 	var replayed bool
+	// run-kinds: job, workflow, agent, external. A replay has the kind of its source.
 	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE replay_of_run_id = $1::uuid)`, runID).Scan(&replayed); err != nil {
 		return fmt.Errorf("look up replay of run: %w", err)
 	}
@@ -288,6 +290,7 @@ func (q *Queries) UnmaskDLQRun(ctx context.Context, scope TenantScope, runID str
 		return fmt.Errorf("unmask dlq run: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. The check above finds no pipeline run.
 	tag, err := q.db.Exec(ctx,
 		`UPDATE runs SET visible_until = NULL WHERE id = $1 AND state = 'dead_letter'`, runID)
 	if err != nil {
@@ -316,6 +319,7 @@ func (q *Queries) PurgeDLQRun(ctx context.Context, scope TenantScope, runID stri
 	}
 
 	var purged int64
+	// run-kinds: job, workflow, agent, external. The check above finds no pipeline run.
 	query := runDeleteSQL(`SELECT id FROM runs WHERE id = $1 AND state = 'dead_letter' FOR UPDATE`)
 	if err := q.db.QueryRow(ctx, query, runID).Scan(&purged); err != nil {
 		return fmt.Errorf("purge dlq run: %w", err)

@@ -120,6 +120,9 @@ func (s *CostPGStore) GetOrgCostForPeriodLimited(ctx context.Context, orgID stri
 
 func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, from, to time.Time, limit int) ([]CostRecord, error) {
 	endExclusive := to.AddDate(0, 0, 1)
+	// A pipeline run is not counted: the runs of its steps are.
+	//
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `
 		WITH run_counts AS (
 			SELECT org_ref_of(p.org_id) AS org_id,
@@ -135,6 +138,7 @@ func (s *CostPGStore) getOrgCostForPeriod(ctx context.Context, orgID string, fro
 			FROM runs jr
 			JOIN projects p ON p.id = jr.project_id
 			WHERE p.org_id = org_id_of($1)
+			  AND jr.index_state IN ` + store.RunCalledIndexStates + `
 			  AND jr.created_at >= $2
 			  AND jr.created_at < $3
 			GROUP BY p.org_id, jr.project_id, DATE(jr.created_at)

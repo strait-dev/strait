@@ -60,6 +60,7 @@ func (q *Queries) ListRetentionProjects(ctx context.Context, system SystemScope)
 	}
 	var projects []RetentionProject
 	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 		rows, err := tq.db.Query(ctx, `
 		WITH RECURSIVE held(project_id) AS (
 			(SELECT project_id FROM runs WHERE index_state IN (`+sweepFinalStates+`) ORDER BY project_id LIMIT 1)
@@ -105,7 +106,7 @@ type RunRetentionCutoffs struct {
 // before their cutoff, with their child rows, in one transaction. Whatever the
 // cutoffs say, it keeps a run that still answers its idempotency key, a run its
 // job's payload deduplication or rate limit window still counts, and a run of a
-// pipeline run that has not finished.
+// pipeline run that has not finished. It deletes no pipeline run.
 func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cutoffs RunRetentionCutoffs, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRetainedRuns")
 	defer span.End()
@@ -124,6 +125,7 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 		deleted = 0
 		ids, err := tq.sweepRunIDs(ctx, `
 			r.project_id = $1
+			AND r.kind <> 'pipeline'
 			AND r.state IN (`+sweepFinalStates+`) AND r.index_state IN (`+sweepFinalStates+`)
 			AND r.finished_at < $3::timestamptz
 			AND r.finished_at < CASE WHEN r.state = 'dead_letter' THEN $4::timestamptz ELSE $5::timestamptz END
@@ -146,6 +148,8 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 		}
 		// A run deleted before the engine window ends leaves its ready-event
 		// rows dated at its end, so the engine sweep still counts from there.
+		//
+		// run-kinds: job, workflow, agent, external. sweepRunIDs chose the runs with the conditions above.
 		if _, err := tq.db.Exec(ctx, `
 			UPDATE strait_pgque_ready_events e SET emitted_at = r.finished_at
 			FROM runs r
@@ -157,6 +161,7 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 			`DELETE FROM event_triggers WHERE job_run_id = ANY($1::uuid[]) AND project_id = $2`, ids, projectID); err != nil {
 			return fmt.Errorf("delete waits of runs: %w", err)
 		}
+		// run-kinds: job, workflow, agent, external. sweepRunIDs chose the runs with the conditions above.
 		return tq.db.QueryRow(ctx, runDeleteSQL(`SELECT id FROM runs WHERE id = ANY($1::uuid[]) FOR UPDATE`), ids).Scan(&deleted)
 	})
 	if err != nil {
@@ -172,6 +177,8 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 // order names plain run columns.
 func (q *Queries) sweepRunIDs(ctx context.Context, where, order, projectID string, limit int, args ...any) ([]string, error) {
 	bound := append([]any{projectID, limit}, args...)
+	// run-kinds: all. where says which: the retention leaves out pipeline runs, the purge of a project
+	// takes every run.
 	rows, err := q.db.Query(ctx, `
 		SELECT id::text FROM (
 			SELECT locked.id,

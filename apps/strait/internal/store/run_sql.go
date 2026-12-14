@@ -424,6 +424,12 @@ const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paus
 // index_state picks the index, state decides.
 const runUnfinishedIndexStates = `('scheduled', 'active', 'waiting', 'paused')`
 
+// RunCalledIndexStates is the SQL list of every index_state but those of a pipeline run, whose values
+// start with pipeline_. A count that names it is answered from an index on index_state alone, where a
+// condition on kind reads each run from the table.
+const RunCalledIndexStates = `('scheduled', 'active', 'waiting', 'paused',
+	'completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter')`
+
 // runProjectLock reads the project of a run about to start work, holding its row until commit.
 // FOR KEY SHARE conflicts with the FOR UPDATE of DeleteProject and with nothing a running project
 // does, so of a delete and a run that starts at the same moment, the second sees the first: the
@@ -438,7 +444,8 @@ const runProjectLive = "NOT EXISTS (SELECT 1 FROM run_project WHERE deleted_at I
 
 // runDeleteSQL deletes the runs doomed selects, with every row that hangs off them, and
 // publishes run.deleted for each. doomed is a SELECT of ids from runs that locks the rows.
-// Ready-event rows stay for SweepReadyEvents.
+// Ready-event rows stay for SweepReadyEvents. It leaves a pipeline run alone: its steps hang off it,
+// and its event is not run.deleted.
 func runDeleteSQL(doomed string) string {
 	var side strings.Builder
 	for _, table := range sweepRunSideTables {
@@ -447,7 +454,7 @@ func runDeleteSQL(doomed string) string {
 	return `
 WITH doomed AS (` + doomed + `),
 gone AS (
-	DELETE FROM runs r USING doomed d WHERE r.id = d.id RETURNING r.*
+	DELETE FROM runs r USING doomed d WHERE r.id = d.id AND r.kind <> 'pipeline' RETURNING r.*
 ),
 gone_attempts AS (DELETE FROM run_attempts x USING gone g WHERE x.run_id = g.id),
 gone_slots AS (DELETE FROM run_slots x USING gone g WHERE x.run_id = g.id),

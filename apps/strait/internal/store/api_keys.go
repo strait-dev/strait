@@ -355,6 +355,7 @@ func (q *Queries) ListRunsByOrg(ctx context.Context, org OrgScope, limit int, cu
 	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = ANY($1::uuid[])
+		  AND r.kind <> 'pipeline'
 		  AND (r.visible_until IS NULL OR r.visible_until > now())`
 
 	args := sqlArgs{projectIDs}
