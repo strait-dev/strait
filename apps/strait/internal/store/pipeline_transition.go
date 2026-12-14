@@ -599,7 +599,7 @@ func (q *Queries) listUncountedStepRuns(ctx context.Context, pipelineRunID, proj
 		WHERE pipeline_run_id = $1 AND NOT advanced
 		  AND status IN ('completed', 'failed', 'skipped', 'canceled')`
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("$1", args.add(projectID))
 	}
 	query += `
 		ORDER BY created_at, step_ref`

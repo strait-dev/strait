@@ -852,7 +852,7 @@ func (q *Queries) cancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID 
 	within := ""
 	args := []any{finishedAt, reason, pipelineRunID}
 	if projectID != "" {
-		within = ` AND r.project_id = $4::uuid AND ` + liveProject("$4") + ` AND ` + stepRunOfProject("wsr.", "$4")
+		within = ` AND r.project_id = $4::uuid AND ` + liveProject("$4") + ` AND ` + stepRunOfProject("$3::uuid", "$4")
 		args = append(args, projectID)
 	}
 	query := moveRunsSQL(

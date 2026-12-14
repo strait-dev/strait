@@ -178,7 +178,7 @@ func (q *Queries) ListUndoStepWork(ctx context.Context, scope ProjectScope, pipe
 		LEFT JOIN LATERAL (
 			SELECT * FROM run_attempts l WHERE l.run_id = r.id ORDER BY l.attempt_number DESC LIMIT 1
 		) a ON true
-		WHERE s.pipeline_run_id = $1 AND `+stepRunOfProject("s.", "$2")+`
+		WHERE s.pipeline_run_id = $1 AND `+stepRunOfProject("$1", "$2")+`
 		ORDER BY s.created_at, s.id`, pipelineRunID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list undo step work: %w", err)
@@ -313,7 +313,7 @@ func (q *Queries) ListUndoSteps(ctx context.Context, scope ProjectScope, pipelin
 		SELECT id, pipeline_run_id, step_run_id, step_ref, compensation_job_id,
 		       job_run_id, status, input, output, error, started_at, finished_at, created_at
 		FROM compensation_runs
-		WHERE pipeline_run_id = $1 AND `+stepRunOfProject("", "$2")+`
+		WHERE pipeline_run_id = $1 AND `+stepRunOfProject("$1", "$2")+`
 		ORDER BY id`, pipelineRunID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list undo steps: %w", err)

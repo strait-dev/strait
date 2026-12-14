@@ -93,7 +93,7 @@ func (q *Queries) getPipelineStepRun(ctx context.Context, id, projectID string) 
 		FROM pipeline_step_runs
 		WHERE id = $1`
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("pipeline_run_id", args.add(projectID))
 	}
 
 	sr, err := scanPipelineStepRun(q.db.QueryRow(ctx, query, args...))
@@ -139,7 +139,7 @@ func (q *Queries) listPipelineStepRunsByIDs(ctx context.Context, ids []string, p
 		WHERE id = ANY($1)`
 	args := sqlArgs{ids}
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("pipeline_run_id", args.add(projectID))
 	}
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -216,7 +216,7 @@ func (q *Queries) listStepRunsByPipelineRun(ctx context.Context, pipelineRunID s
 	args := sqlArgs{pipelineRunID}
 
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("$1", args.add(projectID))
 	}
 	if environmentID != "" {
 		query += stepRunInEnvironment(args.add(environmentID))
@@ -329,7 +329,7 @@ func (q *Queries) listStepRunsWhere(ctx context.Context, op, condition, pipeline
 		WHERE pipeline_run_id = $1
 		  AND ` + condition
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("$1", args.add(projectID))
 	}
 	query += `
 		ORDER BY created_at ASC, step_ref ASC
@@ -381,7 +381,7 @@ func (q *Queries) listStepRunStatusesByPipelineRun(ctx context.Context, pipeline
 	args := sqlArgs{pipelineRunID}
 	query := `SELECT step_ref, status FROM pipeline_step_runs WHERE pipeline_run_id = $1`
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("$1", args.add(projectID))
 	}
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -478,7 +478,7 @@ func (q *Queries) updateStepRunStatus(ctx context.Context, id string, status dom
 	// status (e.g. adding output to a completed step).
 	within := ""
 	if projectID != "" {
-		within = " AND " + stepRunOfProject("", fmt.Sprintf("$%d", param))
+		within = " AND " + stepRunOfProject("pipeline_run_id", fmt.Sprintf("$%d", param))
 		args = append(args, projectID)
 	}
 	query := `
@@ -634,7 +634,7 @@ func (q *Queries) getStepOutputs(ctx context.Context, pipelineRunID string, step
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1 AND step_ref = ANY($2)`
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("$1", args.add(projectID))
 	}
 
 	rows, err := q.db.Query(ctx, query, args...)
@@ -691,7 +691,7 @@ func (q *Queries) countNonTerminalStepRuns(ctx context.Context, pipelineRunID, p
 		WHERE pipeline_run_id = $1
 		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("$1", args.add(projectID))
 	}
 
 	var count int
@@ -726,7 +726,7 @@ func (q *Queries) listFailedStepRunRefs(ctx context.Context, pipelineRunID, proj
 	args := sqlArgs{pipelineRunID}
 	query := `SELECT step_ref FROM pipeline_step_runs WHERE pipeline_run_id = $1 AND status = 'failed'`
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("$1", args.add(projectID))
 	}
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -784,7 +784,7 @@ func (q *Queries) getPipelineStepCompletionSummary(ctx context.Context, pipeline
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1`
 	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
+		query += " AND " + stepRunOfProject("$1", args.add(projectID))
 	}
 
 	var summary PipelineStepCompletionSummary
@@ -817,18 +817,22 @@ func (q *Queries) CancelNonTerminalStepRunsScoped(ctx context.Context, scope Pro
 	return q.cancelNonTerminalStepRuns(ctx, pipelineRunID, finishedAt, reason, projectID)
 }
 
-// stepRunOfProject holds a step run to a pipeline run of a live project. param is the placeholder
-// bound to the project id.
-func stepRunOfProject(alias, param string) string {
-	return `EXISTS (SELECT 1 FROM pipeline_runs wr WHERE wr.id = ` + alias + `pipeline_run_id AND wr.project_id = ` +
-		param + ` AND ` + liveProject(param) + `)`
+// stepRunOfProject holds a step run to a pipeline run of a live project. run names the pipeline run:
+// a column, or the placeholder bound to its id, which is then looked up once for the statement.
+// param is the placeholder bound to the project id.
+//
+// The run is read by a scalar subquery and not by EXISTS, which the planner may turn around: it then
+// reads every run of the project, job runs too, to find one pipeline run.
+func stepRunOfProject(run, param string) string {
+	return `(SELECT wr.project_id FROM runs wr WHERE wr.id = ` + run + ` AND wr.kind = 'pipeline') = ` +
+		param + ` AND ` + liveProject(param)
 }
 
 func (q *Queries) cancelNonTerminalStepRuns(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
 	within := ""
 	args := []any{pipelineRunID, finishedAt, reason}
 	if projectID != "" {
-		within = " AND " + stepRunOfProject("", "$4")
+		within = " AND " + stepRunOfProject("$1", "$4")
 		args = append(args, projectID)
 	}
 	query := `
