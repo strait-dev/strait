@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -312,6 +313,40 @@ func (q *Queries) CancelApprovalsOfRuns(ctx context.Context, scope ProjectScope,
 		),
 		event AS (`+approvalEvents(TopicApprovalStateChanged, "changed")+`)
 		SELECT `+approvalColumns+` FROM changed a ORDER BY a.id`, projectID, runIDs, reasonCode)
+}
+
+// deleteApprovalsOf returns expressions that delete the approvals of deleted runs, with the decisions
+// on them, for the statement that deletes the runs. deleted names the expression that returns the
+// deleted rows, with project_id and id. They add an index lookup for each run and no statement.
+//
+// The approvals are locked in id order, as a decision and the timer leader do. No decision can be
+// added meanwhile: it needs a run that has not ended. A timer of a deleted approval finds nothing when
+// it fires. The audit entries of the decisions stay.
+func deleteApprovalsOf(deleted string) string {
+	return `gone_approvals AS (
+	DELETE FROM approvals a USING (
+		SELECT b.id FROM approvals b
+		JOIN ` + deleted + ` g ON b.project_id = g.project_id AND b.run_id = g.id
+		ORDER BY b.id
+		FOR UPDATE OF b
+	) l
+	WHERE a.id = l.id
+	RETURNING a.project_id, a.id
+),
+gone_decisions AS (
+	DELETE FROM approval_decisions x USING gone_approvals a WHERE x.project_id = a.project_id AND x.approval_id = a.id
+),
+`
+}
+
+// deletePipelineRunsSQL deletes the pipeline runs doomed selects, with their approvals, and returns how
+// many.
+func deletePipelineRunsSQL(doomed string) string {
+	return `
+WITH doomed AS (` + doomed + `),
+gone AS (DELETE FROM pipeline_runs r USING doomed d WHERE r.id = d.id RETURNING r.project_id, r.id),
+` + strings.TrimSuffix(deleteApprovalsOf("gone"), ",\n") + `
+SELECT count(*) FROM gone`
 }
 
 // EscalateApprovals marks those of the approvals that wait and were not escalated

@@ -106,6 +106,9 @@ States: `pending` moves once to `approved`, `rejected`, `expired` or `canceled`.
   an edit leaves nobody who can answer now, the admins of the project can, until somebody can again,
   for example after the escalation. A person counts by id and by role, so a route that names the
   same approver in the other way still has one.
+- The statement that deletes a run, by retention or with its job or pipeline, deletes its approvals and
+  their decisions (`deleteApprovalsOf` in `internal/store`). The Record keeps its entries. A timer left
+  of a deleted approval finds nothing when it fires.
 - An approval with no expiry ends only with an answer or with its run.
 - The refusal of a person who is no approver reads exactly as a missing approval, and matches both
   `ErrNotApprover` and `ErrApprovalNotFound`. The attempt is in the Record, which takes a write, so

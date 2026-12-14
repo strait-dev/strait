@@ -341,7 +341,7 @@ func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
 	); err != nil {
 		return fmt.Errorf("delete pipeline event triggers: %w", err)
 	}
-	if _, err := q.db.Exec(ctx, `DELETE FROM pipeline_runs WHERE pipeline_id = $1`, id); err != nil {
+	if _, err := q.db.Exec(ctx, deletePipelineRunsSQL(`SELECT id FROM pipeline_runs WHERE pipeline_id = $1`), id); err != nil {
 		return fmt.Errorf("delete pipeline runs: %w", err)
 	}
 

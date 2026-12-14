@@ -306,8 +306,8 @@ func (q *Queries) DeletePipelineRunsFinishedBefore(ctx context.Context, before t
 		limit = 100
 	}
 
-	query := `
-		WITH doomed AS (
+	var deleted int64
+	if err := q.db.QueryRow(ctx, deletePipelineRunsSQL(`
 			SELECT id
 			FROM pipeline_runs
 			WHERE status IN ('completed', 'failed', 'timed_out', 'canceled')
@@ -315,18 +315,11 @@ func (q *Queries) DeletePipelineRunsFinishedBefore(ctx context.Context, before t
 			  AND finished_at IS NOT NULL
 			  AND finished_at < $1
 			ORDER BY finished_at ASC
-			LIMIT $2
-		)
-		DELETE FROM pipeline_runs wr
-		USING doomed
-		WHERE wr.id = doomed.id`
-
-	tag, err := q.db.Exec(ctx, query, before, limit)
-	if err != nil {
+			LIMIT $2`), before, limit).Scan(&deleted); err != nil {
 		return 0, fmt.Errorf("delete old pipeline runs: %w", err)
 	}
 
-	return tag.RowsAffected(), nil
+	return deleted, nil
 }
 
 func (q *Queries) UpdatePipelineRunStatus(ctx context.Context, id string, from, to domain.PipelineRunStatus, fields map[string]any) error {
