@@ -33,6 +33,8 @@ message WorkerMessage {
     TokenRefresh token_refresh = 7;
     DrainRequest drain = 8;
     ToolCatalog tool_catalog = 9;
+    // Only for a call whose assignment has a workflow_call.
+    StepSave step_save = 10;
   }
 }
 
@@ -50,6 +52,8 @@ message ServerMessage {
     ErrorDetail error = 7;
     // The answer to a worker's drain.
     DrainConfirmed drain_confirmed = 8;
+    // The answer to a step_save.
+    StepSaveReply step_save_reply = 9;
   }
 }
 
@@ -69,6 +73,11 @@ message WorkerRegistration {
   map<string, string> metadata = 11;
   // The protocol version the worker speaks, as major.minor, such as "1.0".
   string protocol_version = 12;
+  // The code-first workflows the worker runs. A gateway sends a workflow call only to a worker that
+  // lists the workflow and the code version of the run.
+  repeated WorkflowDefinition workflows = 13;
+  // The name the customer gives this build of the code. Required with workflows.
+  string code_version = 14;
 }
 
 // Connected is the gateway's answer to a registration it accepted.
@@ -78,6 +87,9 @@ message Connected {
   ConnectionToken connection_token = 2;
   // Set when the worker speaks the previous version: what to tell the person who runs it.
   string upgrade_notice = 3;
+  // What became of each workflow of the registration, in its order. Empty from a gateway that does
+  // not run workflows yet, so the worker then gets no workflow call.
+  repeated WorkflowRegistered workflows = 4;
 }
 
 // ConnectionToken proves that the API key of the stream was active when the token was issued. It is
@@ -138,6 +150,7 @@ message InFlightTask {
   int64 claim_generation = 9;
   int64 duration_ms = 10;
   DeclaredError declared_error = 11;
+  WorkflowOutcome workflow_outcome = 12;
 }
 
 // TaskAssignment is one call. Most calls are attempts of a plain job, so every field that only some
@@ -165,7 +178,8 @@ message TaskAssignment {
   int64 timeout_ms = 14;
   // Unset for a job.
   RunKind run_kind = 15;
-  // For a workflow run: the steps that already ran, in the order they ran.
+  // Never sent. A workflow call carries its journal in workflow_call, which also says in which branch
+  // a step is.
   repeated SavedResult saved_results = 16;
   // Set in place of payload_json when the payload is too large to be sent inline. hmac_signature then
   // covers the JSON object {"key","size","sha256"} of the reference, with the hash in lowercase hex.
@@ -173,6 +187,8 @@ message TaskAssignment {
   // When the attempt ends, or the run when that is sooner. It is the Strait-Deadline of an HTTP call.
   // timeout_ms is the same span counted from the moment the gateway sent the assignment.
   google.protobuf.Timestamp deadline = 18;
+  // Set for RUN_KIND_WORKFLOW only. The input of the run is in payload_json or payload_ref.
+  WorkflowCall workflow_call = 19;
 }
 
 // RunKind is what the worker runs for a call.
@@ -224,6 +240,9 @@ message TaskResult {
   int64 claim_generation = 10;
   // The typed error a failed result failed with. It decides over failure_reason.
   DeclaredError declared_error = 11;
+  // How a workflow call ended. status is then failed for the outcome failed and success for every
+  // other one. The output of a completed run is in output_json or output_ref.
+  WorkflowOutcome workflow_outcome = 12;
 }
 
 // An error the handler gave a type and said whether to retry.
@@ -347,4 +366,242 @@ enum ErrorCode {
   ERROR_CODE_DRAINING = 13;
   // Unavailable. A person disconnected the worker.
   ERROR_CODE_DISCONNECTED = 14;
+}
+
+// The messages of code-first workflows. An HTTP call and the HTTP routes carry the same fields as
+// JSON: apps/strait/protocol/workflow/v1 has the schemas, the limits, the error codes and the test
+// vectors. There, a field that ends in _json holds the JSON value itself under the name without
+// _json, an int64 is a number, and a sha256 is lowercase hex.
+
+// WorkflowDefinition registers one workflow in one code version. The same version with another
+// definition is refused.
+message WorkflowDefinition {
+  string slug = 1;
+  string name = 2;
+  string description = 3;
+  // The JSON Schema of the input. Unset accepts any input.
+  bytes input_schema_json = 4;
+  // The retry policy of the steps and of calls that save nothing.
+  bytes retry_json = 5;
+  // Unset means the default of the server.
+  int64 budget_ms = 6;
+  int64 timeout_ms = 7;
+  int64 run_timeout_ms = 8;
+}
+
+message WorkflowRegistered {
+  string slug = 1;
+  string workflow_id = 2;
+  // created | unchanged. Unset when error is set, and then the worker gets no call of this workflow.
+  string status = 3;
+  // True when new runs start on this code version.
+  bool current = 4;
+  WorkflowError error = 5;
+}
+
+// WorkflowCall is what a call of a workflow run needs besides the fields of its assignment.
+message WorkflowCall {
+  string workflow = 1;
+  string code_version = 2;
+  // How long the call may start new steps. timeout_ms of the assignment ends the call.
+  int64 budget_ms = 3;
+  // The first page of the journal, in no order that means anything.
+  repeated JournalStep journal = 4;
+  // The rows of the whole journal.
+  int32 steps = 5;
+  // Set when the journal has more pages: where the next one starts.
+  string next = 6;
+  // The number of the last resolved wait that the journal holds. The worker sends it back in seen.
+  int32 seen = 7;
+  CallLimits limits = 8;
+  // Set when the call runs the cleanups of a run that ended. journal is then that of the cleanup run.
+  CleanupOf cleanup = 9;
+}
+
+message CallLimits {
+  // A larger result is uploaded and goes by reference.
+  int32 inline_bytes = 1;
+  // The most rows of one journal.
+  int32 steps = 2;
+  // The most branches of one all, race or select.
+  int32 branches = 3;
+}
+
+// CleanupOf is the run whose cleanups a call runs.
+message CleanupOf {
+  string run_id = 1;
+  repeated JournalStep journal = 2;
+  int32 steps = 3;
+  string next = 4;
+}
+
+// JournalStep is one row of a step journal.
+message JournalStep {
+  // Where the step is in the parallel parts of the workflow. Empty outside of them.
+  string branch = 1;
+  string name = 2;
+  // 0 for the first step with this name in its branch, 1 for the next.
+  int32 counter = 3;
+  // run, sleep, sleep_until, wait_for_event, invoke, all, race, select, patched, defer or cleanup.
+  string type = 4;
+  // running | waiting | completed | failed. A running step failed and has tries left.
+  string state = 5;
+  // The tries that are saved.
+  int32 attempt = 6;
+  // At most one of result_json and result_ref is set. Neither means that there is no result.
+  bytes result_json = 7;
+  ValueRef result_ref = 8;
+  StepError error = 9;
+  // For a running step: how long after this message arrived the next try may start.
+  int64 retry_in_ms = 10;
+  // For a defer: cleanups run from the highest number down.
+  int32 order = 11;
+  // For an all, a race or a select: the label of the branch that decided it.
+  string decided_by = 12;
+  // For a wait_for_event: the timeout passed and there is no event.
+  bool timed_out = 13;
+  ChildRun child = 14;
+}
+
+// ChildRun is the run that an invoke started.
+message ChildRun {
+  string run_id = 1;
+  // A run state. Unset while the run is open.
+  string state = 2;
+}
+
+message StepError {
+  // Set when customer code or Strait gave the error a type. Those of Strait start with "strait.".
+  string type = 1;
+  string message = 2;
+  // False when another try cannot help. Unset means true.
+  optional bool retry = 3;
+  int64 retry_after_ms = 4;
+  bytes data_json = 5;
+  // Set by Strait only: the failure reason.
+  string reason = 6;
+  // The error was too large and lost its data or the end of its message.
+  bool cut = 7;
+}
+
+// StepSave saves steps of one call, all of them or none. The worker waits for the answer before it goes
+// on in those branches. After it connected again, it sends every save again that has no answer.
+message StepSave {
+  string run_id = 1;
+  string assignment_id = 2;
+  int64 claim_generation = 3;
+  // Names this save in its call. The same save keeps its number when it is sent again.
+  int64 save_id = 4;
+  // In the first save of a call: the rows of the journal that the code met.
+  optional int32 met = 5;
+  // The number of the last resolved wait the worker heard of.
+  int32 seen = 6;
+  // Either waits that open, or steps that ended, not both.
+  repeated StepWrite steps = 7;
+}
+
+message StepWrite {
+  string branch = 1;
+  string name = 2;
+  int32 counter = 3;
+  string type = 4;
+  // completed | failed | waiting. The server may answer running for a failed try.
+  string state = 5;
+  // The number of this try. Unset means 1.
+  int32 attempt = 6;
+  // How long the try took.
+  int64 took_ms = 7;
+  bytes result_json = 8;
+  ValueRef result_ref = 9;
+  StepError error = 10;
+  // The retry policy of this step, when it is not the one of the workflow. Sent with a failed try.
+  bytes retry_json = 11;
+  // What the step waits for, when its type is sleep, sleep_until, wait_for_event or invoke.
+  StepWait wait = 12;
+  // What each branch of a select waits for, by label.
+  map<string, StepWait> branches = 13;
+  // For an all or a race: the label of the branch that decided it.
+  string decided_by = 14;
+}
+
+// StepWait is one wait. Exactly one of ms, until, event and invoke is set.
+message StepWait {
+  optional int64 ms = 1;
+  google.protobuf.Timestamp until = 2;
+  string event = 3;
+  // The filter of an event, as event triggers have it.
+  bytes filter_json = 4;
+  InvokeTarget invoke = 5;
+  bytes input_json = 6;
+  ValueRef input_ref = 7;
+  // For an event: when the wait gives up. For an invoke: the run timeout of the child.
+  int64 timeout_ms = 8;
+}
+
+message InvokeTarget {
+  // job | pipeline | workflow
+  string kind = 1;
+  string slug = 2;
+  // Unset means the current version.
+  string version = 3;
+}
+
+// StepSaveReply answers one step_save. Either error is set and nothing was saved, or saved has one
+// entry for each step, in their order.
+message StepSaveReply {
+  string run_id = 1;
+  string assignment_id = 2;
+  int64 save_id = 3;
+  repeated SavedStep saved = 4;
+  // Waits that resolved and that the worker has not heard of.
+  repeated JournalStep resolved = 5;
+  int32 seen = 6;
+  // More waits resolved than fit. The worker reads them before it goes on.
+  bool more = 7;
+  // A person paused the run: start no new step, save what is under way, and end the call.
+  bool pause = 8;
+  WorkflowError error = 9;
+}
+
+// SavedStep is the row as it is in the journal now. The worker goes on with it and not with what it
+// sent.
+message SavedStep {
+  // False when the row was there before. The result is then the saved one.
+  bool fresh = 1;
+  string state = 2;
+  int32 attempt = 3;
+  bytes result_json = 4;
+  ValueRef result_ref = 5;
+  StepError error = 6;
+  int64 retry_in_ms = 7;
+  string decided_by = 8;
+  bool timed_out = 9;
+  ChildRun child = 10;
+}
+
+// WorkflowError is a refusal. The list of codes is in apps/strait/protocol/workflow/v1/errors.json.
+message WorkflowError {
+  string code = 1;
+  // For a person. It never holds a value of the refused message.
+  string message = 2;
+  string field = 3;
+  int64 retry_after_ms = 4;
+}
+
+// WorkflowOutcome is how a call of a workflow run ended.
+message WorkflowOutcome {
+  // completed | failed | waiting | continue | code_changed | version_gone | stopped
+  string outcome = 1;
+  // The rows of the journal that the code met, those of this call included.
+  int32 met = 2;
+  // For waiting: the key of every step that a branch is blocked on.
+  repeated string blocked = 3;
+  // For failed: why the function failed.
+  StepError error = 4;
+  // For failed: the key of the failed step whose error left the function.
+  string step = 5;
+  // For version_gone: the code version that the worker runs.
+  string code_version = 6;
+  // For code_changed and stopped: what happened, for a person.
+  string message = 7;
 }

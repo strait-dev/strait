@@ -253,6 +253,7 @@ type WorkerMessage struct {
 	//	*WorkerMessage_TokenRefresh
 	//	*WorkerMessage_Drain
 	//	*WorkerMessage_ToolCatalog
+	//	*WorkerMessage_StepSave
 	Payload       isWorkerMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -376,6 +377,15 @@ func (x *WorkerMessage) GetToolCatalog() *ToolCatalog {
 	return nil
 }
 
+func (x *WorkerMessage) GetStepSave() *StepSave {
+	if x != nil {
+		if x, ok := x.Payload.(*WorkerMessage_StepSave); ok {
+			return x.StepSave
+		}
+	}
+	return nil
+}
+
 type isWorkerMessage_Payload interface {
 	isWorkerMessage_Payload()
 }
@@ -416,6 +426,11 @@ type WorkerMessage_ToolCatalog struct {
 	ToolCatalog *ToolCatalog `protobuf:"bytes,9,opt,name=tool_catalog,json=toolCatalog,proto3,oneof"`
 }
 
+type WorkerMessage_StepSave struct {
+	// Only for a call whose assignment has a workflow_call.
+	StepSave *StepSave `protobuf:"bytes,10,opt,name=step_save,json=stepSave,proto3,oneof"`
+}
+
 func (*WorkerMessage_Registration) isWorkerMessage_Payload() {}
 
 func (*WorkerMessage_Heartbeat) isWorkerMessage_Payload() {}
@@ -434,6 +449,8 @@ func (*WorkerMessage_Drain) isWorkerMessage_Payload() {}
 
 func (*WorkerMessage_ToolCatalog) isWorkerMessage_Payload() {}
 
+func (*WorkerMessage_StepSave) isWorkerMessage_Payload() {}
+
 // ServerMessage is what the gateway sends. A worker ignores a case it does not know.
 type ServerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -447,6 +464,7 @@ type ServerMessage struct {
 	//	*ServerMessage_Drain
 	//	*ServerMessage_Error
 	//	*ServerMessage_DrainConfirmed
+	//	*ServerMessage_StepSaveReply
 	Payload       isServerMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -561,6 +579,15 @@ func (x *ServerMessage) GetDrainConfirmed() *DrainConfirmed {
 	return nil
 }
 
+func (x *ServerMessage) GetStepSaveReply() *StepSaveReply {
+	if x != nil {
+		if x, ok := x.Payload.(*ServerMessage_StepSaveReply); ok {
+			return x.StepSaveReply
+		}
+	}
+	return nil
+}
+
 type isServerMessage_Payload interface {
 	isServerMessage_Payload()
 }
@@ -600,6 +627,11 @@ type ServerMessage_DrainConfirmed struct {
 	DrainConfirmed *DrainConfirmed `protobuf:"bytes,8,opt,name=drain_confirmed,json=drainConfirmed,proto3,oneof"`
 }
 
+type ServerMessage_StepSaveReply struct {
+	// The answer to a step_save.
+	StepSaveReply *StepSaveReply `protobuf:"bytes,9,opt,name=step_save_reply,json=stepSaveReply,proto3,oneof"`
+}
+
 func (*ServerMessage_TaskAssignment) isServerMessage_Payload() {}
 
 func (*ServerMessage_CancelTask) isServerMessage_Payload() {}
@@ -615,6 +647,8 @@ func (*ServerMessage_Drain) isServerMessage_Payload() {}
 func (*ServerMessage_Error) isServerMessage_Payload() {}
 
 func (*ServerMessage_DrainConfirmed) isServerMessage_Payload() {}
+
+func (*ServerMessage_StepSaveReply) isServerMessage_Payload() {}
 
 type WorkerRegistration struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -633,8 +667,13 @@ type WorkerRegistration struct {
 	Metadata       map[string]string `protobuf:"bytes,11,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// The protocol version the worker speaks, as major.minor, such as "1.0".
 	ProtocolVersion string `protobuf:"bytes,12,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The code-first workflows the worker runs. A gateway sends a workflow call only to a worker that
+	// lists the workflow and the code version of the run.
+	Workflows []*WorkflowDefinition `protobuf:"bytes,13,rep,name=workflows,proto3" json:"workflows,omitempty"`
+	// The name the customer gives this build of the code. Required with workflows.
+	CodeVersion   string `protobuf:"bytes,14,opt,name=code_version,json=codeVersion,proto3" json:"code_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WorkerRegistration) Reset() {
@@ -751,6 +790,20 @@ func (x *WorkerRegistration) GetProtocolVersion() string {
 	return ""
 }
 
+func (x *WorkerRegistration) GetWorkflows() []*WorkflowDefinition {
+	if x != nil {
+		return x.Workflows
+	}
+	return nil
+}
+
+func (x *WorkerRegistration) GetCodeVersion() string {
+	if x != nil {
+		return x.CodeVersion
+	}
+	return ""
+}
+
 // Connected is the gateway's answer to a registration it accepted.
 type Connected struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -759,6 +812,9 @@ type Connected struct {
 	ConnectionToken *ConnectionToken `protobuf:"bytes,2,opt,name=connection_token,json=connectionToken,proto3" json:"connection_token,omitempty"`
 	// Set when the worker speaks the previous version: what to tell the person who runs it.
 	UpgradeNotice string `protobuf:"bytes,3,opt,name=upgrade_notice,json=upgradeNotice,proto3" json:"upgrade_notice,omitempty"`
+	// What became of each workflow of the registration, in its order. Empty from a gateway that does
+	// not run workflows yet, so the worker then gets no workflow call.
+	Workflows     []*WorkflowRegistered `protobuf:"bytes,4,rep,name=workflows,proto3" json:"workflows,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -812,6 +868,13 @@ func (x *Connected) GetUpgradeNotice() string {
 		return x.UpgradeNotice
 	}
 	return ""
+}
+
+func (x *Connected) GetWorkflows() []*WorkflowRegistered {
+	if x != nil {
+		return x.Workflows
+	}
+	return nil
 }
 
 // ConnectionToken proves that the API key of the stream was active when the token was issued. It is
@@ -1123,11 +1186,12 @@ type InFlightTask struct {
 	AssignmentId string `protobuf:"bytes,5,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
 	Attempt      int32  `protobuf:"varint,6,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	// The fields below mean what they mean in TaskResult.
-	FailureReason   FailureReason  `protobuf:"varint,7,opt,name=failure_reason,json=failureReason,proto3,enum=strait.worker.v1.FailureReason" json:"failure_reason,omitempty"`
-	OutputRef       *ValueRef      `protobuf:"bytes,8,opt,name=output_ref,json=outputRef,proto3" json:"output_ref,omitempty"`
-	ClaimGeneration int64          `protobuf:"varint,9,opt,name=claim_generation,json=claimGeneration,proto3" json:"claim_generation,omitempty"`
-	DurationMs      int64          `protobuf:"varint,10,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
-	DeclaredError   *DeclaredError `protobuf:"bytes,11,opt,name=declared_error,json=declaredError,proto3" json:"declared_error,omitempty"`
+	FailureReason   FailureReason    `protobuf:"varint,7,opt,name=failure_reason,json=failureReason,proto3,enum=strait.worker.v1.FailureReason" json:"failure_reason,omitempty"`
+	OutputRef       *ValueRef        `protobuf:"bytes,8,opt,name=output_ref,json=outputRef,proto3" json:"output_ref,omitempty"`
+	ClaimGeneration int64            `protobuf:"varint,9,opt,name=claim_generation,json=claimGeneration,proto3" json:"claim_generation,omitempty"`
+	DurationMs      int64            `protobuf:"varint,10,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	DeclaredError   *DeclaredError   `protobuf:"bytes,11,opt,name=declared_error,json=declaredError,proto3" json:"declared_error,omitempty"`
+	WorkflowOutcome *WorkflowOutcome `protobuf:"bytes,12,opt,name=workflow_outcome,json=workflowOutcome,proto3" json:"workflow_outcome,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1239,6 +1303,13 @@ func (x *InFlightTask) GetDeclaredError() *DeclaredError {
 	return nil
 }
 
+func (x *InFlightTask) GetWorkflowOutcome() *WorkflowOutcome {
+	if x != nil {
+		return x.WorkflowOutcome
+	}
+	return nil
+}
+
 // TaskAssignment is one call. Most calls are attempts of a plain job, so every field that only some
 // calls need stays unset for the others.
 type TaskAssignment struct {
@@ -1265,14 +1336,17 @@ type TaskAssignment struct {
 	TimeoutMs       int64 `protobuf:"varint,14,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
 	// Unset for a job.
 	RunKind RunKind `protobuf:"varint,15,opt,name=run_kind,json=runKind,proto3,enum=strait.worker.v1.RunKind" json:"run_kind,omitempty"`
-	// For a workflow run: the steps that already ran, in the order they ran.
+	// Never sent. A workflow call carries its journal in workflow_call, which also says in which branch
+	// a step is.
 	SavedResults []*SavedResult `protobuf:"bytes,16,rep,name=saved_results,json=savedResults,proto3" json:"saved_results,omitempty"`
 	// Set in place of payload_json when the payload is too large to be sent inline. hmac_signature then
 	// covers the JSON object {"key","size","sha256"} of the reference, with the hash in lowercase hex.
 	PayloadRef *ValueRef `protobuf:"bytes,17,opt,name=payload_ref,json=payloadRef,proto3" json:"payload_ref,omitempty"`
 	// When the attempt ends, or the run when that is sooner. It is the Strait-Deadline of an HTTP call.
 	// timeout_ms is the same span counted from the moment the gateway sent the assignment.
-	Deadline      *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=deadline,proto3" json:"deadline,omitempty"`
+	Deadline *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=deadline,proto3" json:"deadline,omitempty"`
+	// Set for RUN_KIND_WORKFLOW only. The input of the run is in payload_json or payload_ref.
+	WorkflowCall  *WorkflowCall `protobuf:"bytes,19,opt,name=workflow_call,json=workflowCall,proto3" json:"workflow_call,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1429,6 +1503,13 @@ func (x *TaskAssignment) GetPayloadRef() *ValueRef {
 func (x *TaskAssignment) GetDeadline() *timestamppb.Timestamp {
 	if x != nil {
 		return x.Deadline
+	}
+	return nil
+}
+
+func (x *TaskAssignment) GetWorkflowCall() *WorkflowCall {
+	if x != nil {
+		return x.WorkflowCall
 	}
 	return nil
 }
@@ -1611,8 +1692,11 @@ type TaskResult struct {
 	ClaimGeneration int64 `protobuf:"varint,10,opt,name=claim_generation,json=claimGeneration,proto3" json:"claim_generation,omitempty"`
 	// The typed error a failed result failed with. It decides over failure_reason.
 	DeclaredError *DeclaredError `protobuf:"bytes,11,opt,name=declared_error,json=declaredError,proto3" json:"declared_error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// How a workflow call ended. status is then failed for the outcome failed and success for every
+	// other one. The output of a completed run is in output_json or output_ref.
+	WorkflowOutcome *WorkflowOutcome `protobuf:"bytes,12,opt,name=workflow_outcome,json=workflowOutcome,proto3" json:"workflow_outcome,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TaskResult) Reset() {
@@ -1718,6 +1802,13 @@ func (x *TaskResult) GetClaimGeneration() int64 {
 func (x *TaskResult) GetDeclaredError() *DeclaredError {
 	if x != nil {
 		return x.DeclaredError
+	}
+	return nil
+}
+
+func (x *TaskResult) GetWorkflowOutcome() *WorkflowOutcome {
+	if x != nil {
+		return x.WorkflowOutcome
 	}
 	return nil
 }
@@ -2290,11 +2381,1570 @@ func (x *ErrorDetail) GetMaximumVersion() string {
 	return ""
 }
 
+// WorkflowDefinition registers one workflow in one code version. The same version with another
+// definition is refused.
+type WorkflowDefinition struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Slug        string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	// The JSON Schema of the input. Unset accepts any input.
+	InputSchemaJson []byte `protobuf:"bytes,4,opt,name=input_schema_json,json=inputSchemaJson,proto3" json:"input_schema_json,omitempty"`
+	// The retry policy of the steps and of calls that save nothing.
+	RetryJson []byte `protobuf:"bytes,5,opt,name=retry_json,json=retryJson,proto3" json:"retry_json,omitempty"`
+	// Unset means the default of the server.
+	BudgetMs      int64 `protobuf:"varint,6,opt,name=budget_ms,json=budgetMs,proto3" json:"budget_ms,omitempty"`
+	TimeoutMs     int64 `protobuf:"varint,7,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
+	RunTimeoutMs  int64 `protobuf:"varint,8,opt,name=run_timeout_ms,json=runTimeoutMs,proto3" json:"run_timeout_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowDefinition) Reset() {
+	*x = WorkflowDefinition{}
+	mi := &file_worker_v1_worker_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowDefinition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowDefinition) ProtoMessage() {}
+
+func (x *WorkflowDefinition) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowDefinition.ProtoReflect.Descriptor instead.
+func (*WorkflowDefinition) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *WorkflowDefinition) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *WorkflowDefinition) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WorkflowDefinition) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *WorkflowDefinition) GetInputSchemaJson() []byte {
+	if x != nil {
+		return x.InputSchemaJson
+	}
+	return nil
+}
+
+func (x *WorkflowDefinition) GetRetryJson() []byte {
+	if x != nil {
+		return x.RetryJson
+	}
+	return nil
+}
+
+func (x *WorkflowDefinition) GetBudgetMs() int64 {
+	if x != nil {
+		return x.BudgetMs
+	}
+	return 0
+}
+
+func (x *WorkflowDefinition) GetTimeoutMs() int64 {
+	if x != nil {
+		return x.TimeoutMs
+	}
+	return 0
+}
+
+func (x *WorkflowDefinition) GetRunTimeoutMs() int64 {
+	if x != nil {
+		return x.RunTimeoutMs
+	}
+	return 0
+}
+
+type WorkflowRegistered struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Slug       string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	WorkflowId string                 `protobuf:"bytes,2,opt,name=workflow_id,json=workflowId,proto3" json:"workflow_id,omitempty"`
+	// created | unchanged. Unset when error is set, and then the worker gets no call of this workflow.
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// True when new runs start on this code version.
+	Current       bool           `protobuf:"varint,4,opt,name=current,proto3" json:"current,omitempty"`
+	Error         *WorkflowError `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowRegistered) Reset() {
+	*x = WorkflowRegistered{}
+	mi := &file_worker_v1_worker_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowRegistered) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowRegistered) ProtoMessage() {}
+
+func (x *WorkflowRegistered) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowRegistered.ProtoReflect.Descriptor instead.
+func (*WorkflowRegistered) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *WorkflowRegistered) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *WorkflowRegistered) GetWorkflowId() string {
+	if x != nil {
+		return x.WorkflowId
+	}
+	return ""
+}
+
+func (x *WorkflowRegistered) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *WorkflowRegistered) GetCurrent() bool {
+	if x != nil {
+		return x.Current
+	}
+	return false
+}
+
+func (x *WorkflowRegistered) GetError() *WorkflowError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+// WorkflowCall is what a call of a workflow run needs besides the fields of its assignment.
+type WorkflowCall struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Workflow    string                 `protobuf:"bytes,1,opt,name=workflow,proto3" json:"workflow,omitempty"`
+	CodeVersion string                 `protobuf:"bytes,2,opt,name=code_version,json=codeVersion,proto3" json:"code_version,omitempty"`
+	// How long the call may start new steps. timeout_ms of the assignment ends the call.
+	BudgetMs int64 `protobuf:"varint,3,opt,name=budget_ms,json=budgetMs,proto3" json:"budget_ms,omitempty"`
+	// The first page of the journal, in no order that means anything.
+	Journal []*JournalStep `protobuf:"bytes,4,rep,name=journal,proto3" json:"journal,omitempty"`
+	// The rows of the whole journal.
+	Steps int32 `protobuf:"varint,5,opt,name=steps,proto3" json:"steps,omitempty"`
+	// Set when the journal has more pages: where the next one starts.
+	Next string `protobuf:"bytes,6,opt,name=next,proto3" json:"next,omitempty"`
+	// The number of the last resolved wait that the journal holds. The worker sends it back in seen.
+	Seen   int32       `protobuf:"varint,7,opt,name=seen,proto3" json:"seen,omitempty"`
+	Limits *CallLimits `protobuf:"bytes,8,opt,name=limits,proto3" json:"limits,omitempty"`
+	// Set when the call runs the cleanups of a run that ended. journal is then that of the cleanup run.
+	Cleanup       *CleanupOf `protobuf:"bytes,9,opt,name=cleanup,proto3" json:"cleanup,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowCall) Reset() {
+	*x = WorkflowCall{}
+	mi := &file_worker_v1_worker_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowCall) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowCall) ProtoMessage() {}
+
+func (x *WorkflowCall) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowCall.ProtoReflect.Descriptor instead.
+func (*WorkflowCall) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *WorkflowCall) GetWorkflow() string {
+	if x != nil {
+		return x.Workflow
+	}
+	return ""
+}
+
+func (x *WorkflowCall) GetCodeVersion() string {
+	if x != nil {
+		return x.CodeVersion
+	}
+	return ""
+}
+
+func (x *WorkflowCall) GetBudgetMs() int64 {
+	if x != nil {
+		return x.BudgetMs
+	}
+	return 0
+}
+
+func (x *WorkflowCall) GetJournal() []*JournalStep {
+	if x != nil {
+		return x.Journal
+	}
+	return nil
+}
+
+func (x *WorkflowCall) GetSteps() int32 {
+	if x != nil {
+		return x.Steps
+	}
+	return 0
+}
+
+func (x *WorkflowCall) GetNext() string {
+	if x != nil {
+		return x.Next
+	}
+	return ""
+}
+
+func (x *WorkflowCall) GetSeen() int32 {
+	if x != nil {
+		return x.Seen
+	}
+	return 0
+}
+
+func (x *WorkflowCall) GetLimits() *CallLimits {
+	if x != nil {
+		return x.Limits
+	}
+	return nil
+}
+
+func (x *WorkflowCall) GetCleanup() *CleanupOf {
+	if x != nil {
+		return x.Cleanup
+	}
+	return nil
+}
+
+type CallLimits struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A larger result is uploaded and goes by reference.
+	InlineBytes int32 `protobuf:"varint,1,opt,name=inline_bytes,json=inlineBytes,proto3" json:"inline_bytes,omitempty"`
+	// The most rows of one journal.
+	Steps int32 `protobuf:"varint,2,opt,name=steps,proto3" json:"steps,omitempty"`
+	// The most branches of one all, race or select.
+	Branches      int32 `protobuf:"varint,3,opt,name=branches,proto3" json:"branches,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallLimits) Reset() {
+	*x = CallLimits{}
+	mi := &file_worker_v1_worker_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallLimits) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallLimits) ProtoMessage() {}
+
+func (x *CallLimits) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallLimits.ProtoReflect.Descriptor instead.
+func (*CallLimits) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *CallLimits) GetInlineBytes() int32 {
+	if x != nil {
+		return x.InlineBytes
+	}
+	return 0
+}
+
+func (x *CallLimits) GetSteps() int32 {
+	if x != nil {
+		return x.Steps
+	}
+	return 0
+}
+
+func (x *CallLimits) GetBranches() int32 {
+	if x != nil {
+		return x.Branches
+	}
+	return 0
+}
+
+// CleanupOf is the run whose cleanups a call runs.
+type CleanupOf struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Journal       []*JournalStep         `protobuf:"bytes,2,rep,name=journal,proto3" json:"journal,omitempty"`
+	Steps         int32                  `protobuf:"varint,3,opt,name=steps,proto3" json:"steps,omitempty"`
+	Next          string                 `protobuf:"bytes,4,opt,name=next,proto3" json:"next,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CleanupOf) Reset() {
+	*x = CleanupOf{}
+	mi := &file_worker_v1_worker_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CleanupOf) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CleanupOf) ProtoMessage() {}
+
+func (x *CleanupOf) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CleanupOf.ProtoReflect.Descriptor instead.
+func (*CleanupOf) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *CleanupOf) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *CleanupOf) GetJournal() []*JournalStep {
+	if x != nil {
+		return x.Journal
+	}
+	return nil
+}
+
+func (x *CleanupOf) GetSteps() int32 {
+	if x != nil {
+		return x.Steps
+	}
+	return 0
+}
+
+func (x *CleanupOf) GetNext() string {
+	if x != nil {
+		return x.Next
+	}
+	return ""
+}
+
+// JournalStep is one row of a step journal.
+type JournalStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Where the step is in the parallel parts of the workflow. Empty outside of them.
+	Branch string `protobuf:"bytes,1,opt,name=branch,proto3" json:"branch,omitempty"`
+	Name   string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// 0 for the first step with this name in its branch, 1 for the next.
+	Counter int32 `protobuf:"varint,3,opt,name=counter,proto3" json:"counter,omitempty"`
+	// run, sleep, sleep_until, wait_for_event, invoke, all, race, select, patched, defer or cleanup.
+	Type string `protobuf:"bytes,4,opt,name=type,proto3" json:"type,omitempty"`
+	// running | waiting | completed | failed. A running step failed and has tries left.
+	State string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
+	// The tries that are saved.
+	Attempt int32 `protobuf:"varint,6,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// At most one of result_json and result_ref is set. Neither means that there is no result.
+	ResultJson []byte     `protobuf:"bytes,7,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	ResultRef  *ValueRef  `protobuf:"bytes,8,opt,name=result_ref,json=resultRef,proto3" json:"result_ref,omitempty"`
+	Error      *StepError `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	// For a running step: how long after this message arrived the next try may start.
+	RetryInMs int64 `protobuf:"varint,10,opt,name=retry_in_ms,json=retryInMs,proto3" json:"retry_in_ms,omitempty"`
+	// For a defer: cleanups run from the highest number down.
+	Order int32 `protobuf:"varint,11,opt,name=order,proto3" json:"order,omitempty"`
+	// For an all, a race or a select: the label of the branch that decided it.
+	DecidedBy string `protobuf:"bytes,12,opt,name=decided_by,json=decidedBy,proto3" json:"decided_by,omitempty"`
+	// For a wait_for_event: the timeout passed and there is no event.
+	TimedOut      bool      `protobuf:"varint,13,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	Child         *ChildRun `protobuf:"bytes,14,opt,name=child,proto3" json:"child,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JournalStep) Reset() {
+	*x = JournalStep{}
+	mi := &file_worker_v1_worker_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JournalStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JournalStep) ProtoMessage() {}
+
+func (x *JournalStep) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JournalStep.ProtoReflect.Descriptor instead.
+func (*JournalStep) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *JournalStep) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *JournalStep) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *JournalStep) GetCounter() int32 {
+	if x != nil {
+		return x.Counter
+	}
+	return 0
+}
+
+func (x *JournalStep) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *JournalStep) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *JournalStep) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *JournalStep) GetResultJson() []byte {
+	if x != nil {
+		return x.ResultJson
+	}
+	return nil
+}
+
+func (x *JournalStep) GetResultRef() *ValueRef {
+	if x != nil {
+		return x.ResultRef
+	}
+	return nil
+}
+
+func (x *JournalStep) GetError() *StepError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+func (x *JournalStep) GetRetryInMs() int64 {
+	if x != nil {
+		return x.RetryInMs
+	}
+	return 0
+}
+
+func (x *JournalStep) GetOrder() int32 {
+	if x != nil {
+		return x.Order
+	}
+	return 0
+}
+
+func (x *JournalStep) GetDecidedBy() string {
+	if x != nil {
+		return x.DecidedBy
+	}
+	return ""
+}
+
+func (x *JournalStep) GetTimedOut() bool {
+	if x != nil {
+		return x.TimedOut
+	}
+	return false
+}
+
+func (x *JournalStep) GetChild() *ChildRun {
+	if x != nil {
+		return x.Child
+	}
+	return nil
+}
+
+// ChildRun is the run that an invoke started.
+type ChildRun struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	RunId string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// A run state. Unset while the run is open.
+	State         string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChildRun) Reset() {
+	*x = ChildRun{}
+	mi := &file_worker_v1_worker_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChildRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChildRun) ProtoMessage() {}
+
+func (x *ChildRun) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChildRun.ProtoReflect.Descriptor instead.
+func (*ChildRun) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ChildRun) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *ChildRun) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+type StepError struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Set when customer code or Strait gave the error a type. Those of Strait start with "strait.".
+	Type    string `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
+	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// False when another try cannot help. Unset means true.
+	Retry        *bool  `protobuf:"varint,3,opt,name=retry,proto3,oneof" json:"retry,omitempty"`
+	RetryAfterMs int64  `protobuf:"varint,4,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"`
+	DataJson     []byte `protobuf:"bytes,5,opt,name=data_json,json=dataJson,proto3" json:"data_json,omitempty"`
+	// Set by Strait only: the failure reason.
+	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The error was too large and lost its data or the end of its message.
+	Cut           bool `protobuf:"varint,7,opt,name=cut,proto3" json:"cut,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StepError) Reset() {
+	*x = StepError{}
+	mi := &file_worker_v1_worker_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StepError) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StepError) ProtoMessage() {}
+
+func (x *StepError) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StepError.ProtoReflect.Descriptor instead.
+func (*StepError) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *StepError) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *StepError) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *StepError) GetRetry() bool {
+	if x != nil && x.Retry != nil {
+		return *x.Retry
+	}
+	return false
+}
+
+func (x *StepError) GetRetryAfterMs() int64 {
+	if x != nil {
+		return x.RetryAfterMs
+	}
+	return 0
+}
+
+func (x *StepError) GetDataJson() []byte {
+	if x != nil {
+		return x.DataJson
+	}
+	return nil
+}
+
+func (x *StepError) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *StepError) GetCut() bool {
+	if x != nil {
+		return x.Cut
+	}
+	return false
+}
+
+// StepSave saves steps of one call, all of them or none. The worker waits for the answer before it goes
+// on in those branches. After it connected again, it sends every save again that has no answer.
+type StepSave struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	RunId           string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	AssignmentId    string                 `protobuf:"bytes,2,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
+	ClaimGeneration int64                  `protobuf:"varint,3,opt,name=claim_generation,json=claimGeneration,proto3" json:"claim_generation,omitempty"`
+	// Names this save in its call. The same save keeps its number when it is sent again.
+	SaveId int64 `protobuf:"varint,4,opt,name=save_id,json=saveId,proto3" json:"save_id,omitempty"`
+	// In the first save of a call: the rows of the journal that the code met.
+	Met *int32 `protobuf:"varint,5,opt,name=met,proto3,oneof" json:"met,omitempty"`
+	// The number of the last resolved wait the worker heard of.
+	Seen int32 `protobuf:"varint,6,opt,name=seen,proto3" json:"seen,omitempty"`
+	// Either waits that open, or steps that ended, not both.
+	Steps         []*StepWrite `protobuf:"bytes,7,rep,name=steps,proto3" json:"steps,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StepSave) Reset() {
+	*x = StepSave{}
+	mi := &file_worker_v1_worker_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StepSave) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StepSave) ProtoMessage() {}
+
+func (x *StepSave) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StepSave.ProtoReflect.Descriptor instead.
+func (*StepSave) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *StepSave) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *StepSave) GetAssignmentId() string {
+	if x != nil {
+		return x.AssignmentId
+	}
+	return ""
+}
+
+func (x *StepSave) GetClaimGeneration() int64 {
+	if x != nil {
+		return x.ClaimGeneration
+	}
+	return 0
+}
+
+func (x *StepSave) GetSaveId() int64 {
+	if x != nil {
+		return x.SaveId
+	}
+	return 0
+}
+
+func (x *StepSave) GetMet() int32 {
+	if x != nil && x.Met != nil {
+		return *x.Met
+	}
+	return 0
+}
+
+func (x *StepSave) GetSeen() int32 {
+	if x != nil {
+		return x.Seen
+	}
+	return 0
+}
+
+func (x *StepSave) GetSteps() []*StepWrite {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
+}
+
+type StepWrite struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Branch  string                 `protobuf:"bytes,1,opt,name=branch,proto3" json:"branch,omitempty"`
+	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Counter int32                  `protobuf:"varint,3,opt,name=counter,proto3" json:"counter,omitempty"`
+	Type    string                 `protobuf:"bytes,4,opt,name=type,proto3" json:"type,omitempty"`
+	// completed | failed | waiting. The server may answer running for a failed try.
+	State string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
+	// The number of this try. Unset means 1.
+	Attempt int32 `protobuf:"varint,6,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	// How long the try took.
+	TookMs     int64      `protobuf:"varint,7,opt,name=took_ms,json=tookMs,proto3" json:"took_ms,omitempty"`
+	ResultJson []byte     `protobuf:"bytes,8,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	ResultRef  *ValueRef  `protobuf:"bytes,9,opt,name=result_ref,json=resultRef,proto3" json:"result_ref,omitempty"`
+	Error      *StepError `protobuf:"bytes,10,opt,name=error,proto3" json:"error,omitempty"`
+	// The retry policy of this step, when it is not the one of the workflow. Sent with a failed try.
+	RetryJson []byte `protobuf:"bytes,11,opt,name=retry_json,json=retryJson,proto3" json:"retry_json,omitempty"`
+	// What the step waits for, when its type is sleep, sleep_until, wait_for_event or invoke.
+	Wait *StepWait `protobuf:"bytes,12,opt,name=wait,proto3" json:"wait,omitempty"`
+	// What each branch of a select waits for, by label.
+	Branches map[string]*StepWait `protobuf:"bytes,13,rep,name=branches,proto3" json:"branches,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// For an all or a race: the label of the branch that decided it.
+	DecidedBy     string `protobuf:"bytes,14,opt,name=decided_by,json=decidedBy,proto3" json:"decided_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StepWrite) Reset() {
+	*x = StepWrite{}
+	mi := &file_worker_v1_worker_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StepWrite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StepWrite) ProtoMessage() {}
+
+func (x *StepWrite) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StepWrite.ProtoReflect.Descriptor instead.
+func (*StepWrite) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *StepWrite) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *StepWrite) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *StepWrite) GetCounter() int32 {
+	if x != nil {
+		return x.Counter
+	}
+	return 0
+}
+
+func (x *StepWrite) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *StepWrite) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *StepWrite) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *StepWrite) GetTookMs() int64 {
+	if x != nil {
+		return x.TookMs
+	}
+	return 0
+}
+
+func (x *StepWrite) GetResultJson() []byte {
+	if x != nil {
+		return x.ResultJson
+	}
+	return nil
+}
+
+func (x *StepWrite) GetResultRef() *ValueRef {
+	if x != nil {
+		return x.ResultRef
+	}
+	return nil
+}
+
+func (x *StepWrite) GetError() *StepError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+func (x *StepWrite) GetRetryJson() []byte {
+	if x != nil {
+		return x.RetryJson
+	}
+	return nil
+}
+
+func (x *StepWrite) GetWait() *StepWait {
+	if x != nil {
+		return x.Wait
+	}
+	return nil
+}
+
+func (x *StepWrite) GetBranches() map[string]*StepWait {
+	if x != nil {
+		return x.Branches
+	}
+	return nil
+}
+
+func (x *StepWrite) GetDecidedBy() string {
+	if x != nil {
+		return x.DecidedBy
+	}
+	return ""
+}
+
+// StepWait is one wait. Exactly one of ms, until, event and invoke is set.
+type StepWait struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Ms    *int64                 `protobuf:"varint,1,opt,name=ms,proto3,oneof" json:"ms,omitempty"`
+	Until *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=until,proto3" json:"until,omitempty"`
+	Event string                 `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	// The filter of an event, as event triggers have it.
+	FilterJson []byte        `protobuf:"bytes,4,opt,name=filter_json,json=filterJson,proto3" json:"filter_json,omitempty"`
+	Invoke     *InvokeTarget `protobuf:"bytes,5,opt,name=invoke,proto3" json:"invoke,omitempty"`
+	InputJson  []byte        `protobuf:"bytes,6,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	InputRef   *ValueRef     `protobuf:"bytes,7,opt,name=input_ref,json=inputRef,proto3" json:"input_ref,omitempty"`
+	// For an event: when the wait gives up. For an invoke: the run timeout of the child.
+	TimeoutMs     int64 `protobuf:"varint,8,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StepWait) Reset() {
+	*x = StepWait{}
+	mi := &file_worker_v1_worker_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StepWait) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StepWait) ProtoMessage() {}
+
+func (x *StepWait) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StepWait.ProtoReflect.Descriptor instead.
+func (*StepWait) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *StepWait) GetMs() int64 {
+	if x != nil && x.Ms != nil {
+		return *x.Ms
+	}
+	return 0
+}
+
+func (x *StepWait) GetUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Until
+	}
+	return nil
+}
+
+func (x *StepWait) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+func (x *StepWait) GetFilterJson() []byte {
+	if x != nil {
+		return x.FilterJson
+	}
+	return nil
+}
+
+func (x *StepWait) GetInvoke() *InvokeTarget {
+	if x != nil {
+		return x.Invoke
+	}
+	return nil
+}
+
+func (x *StepWait) GetInputJson() []byte {
+	if x != nil {
+		return x.InputJson
+	}
+	return nil
+}
+
+func (x *StepWait) GetInputRef() *ValueRef {
+	if x != nil {
+		return x.InputRef
+	}
+	return nil
+}
+
+func (x *StepWait) GetTimeoutMs() int64 {
+	if x != nil {
+		return x.TimeoutMs
+	}
+	return 0
+}
+
+type InvokeTarget struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// job | pipeline | workflow
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Slug string `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	// Unset means the current version.
+	Version       string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InvokeTarget) Reset() {
+	*x = InvokeTarget{}
+	mi := &file_worker_v1_worker_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvokeTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvokeTarget) ProtoMessage() {}
+
+func (x *InvokeTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvokeTarget.ProtoReflect.Descriptor instead.
+func (*InvokeTarget) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *InvokeTarget) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *InvokeTarget) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *InvokeTarget) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+// StepSaveReply answers one step_save. Either error is set and nothing was saved, or saved has one
+// entry for each step, in their order.
+type StepSaveReply struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	RunId        string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	AssignmentId string                 `protobuf:"bytes,2,opt,name=assignment_id,json=assignmentId,proto3" json:"assignment_id,omitempty"`
+	SaveId       int64                  `protobuf:"varint,3,opt,name=save_id,json=saveId,proto3" json:"save_id,omitempty"`
+	Saved        []*SavedStep           `protobuf:"bytes,4,rep,name=saved,proto3" json:"saved,omitempty"`
+	// Waits that resolved and that the worker has not heard of.
+	Resolved []*JournalStep `protobuf:"bytes,5,rep,name=resolved,proto3" json:"resolved,omitempty"`
+	Seen     int32          `protobuf:"varint,6,opt,name=seen,proto3" json:"seen,omitempty"`
+	// More waits resolved than fit. The worker reads them before it goes on.
+	More bool `protobuf:"varint,7,opt,name=more,proto3" json:"more,omitempty"`
+	// A person paused the run: start no new step, save what is under way, and end the call.
+	Pause         bool           `protobuf:"varint,8,opt,name=pause,proto3" json:"pause,omitempty"`
+	Error         *WorkflowError `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StepSaveReply) Reset() {
+	*x = StepSaveReply{}
+	mi := &file_worker_v1_worker_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StepSaveReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StepSaveReply) ProtoMessage() {}
+
+func (x *StepSaveReply) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StepSaveReply.ProtoReflect.Descriptor instead.
+func (*StepSaveReply) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *StepSaveReply) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *StepSaveReply) GetAssignmentId() string {
+	if x != nil {
+		return x.AssignmentId
+	}
+	return ""
+}
+
+func (x *StepSaveReply) GetSaveId() int64 {
+	if x != nil {
+		return x.SaveId
+	}
+	return 0
+}
+
+func (x *StepSaveReply) GetSaved() []*SavedStep {
+	if x != nil {
+		return x.Saved
+	}
+	return nil
+}
+
+func (x *StepSaveReply) GetResolved() []*JournalStep {
+	if x != nil {
+		return x.Resolved
+	}
+	return nil
+}
+
+func (x *StepSaveReply) GetSeen() int32 {
+	if x != nil {
+		return x.Seen
+	}
+	return 0
+}
+
+func (x *StepSaveReply) GetMore() bool {
+	if x != nil {
+		return x.More
+	}
+	return false
+}
+
+func (x *StepSaveReply) GetPause() bool {
+	if x != nil {
+		return x.Pause
+	}
+	return false
+}
+
+func (x *StepSaveReply) GetError() *WorkflowError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+// SavedStep is the row as it is in the journal now. The worker goes on with it and not with what it
+// sent.
+type SavedStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when the row was there before. The result is then the saved one.
+	Fresh         bool       `protobuf:"varint,1,opt,name=fresh,proto3" json:"fresh,omitempty"`
+	State         string     `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	Attempt       int32      `protobuf:"varint,3,opt,name=attempt,proto3" json:"attempt,omitempty"`
+	ResultJson    []byte     `protobuf:"bytes,4,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	ResultRef     *ValueRef  `protobuf:"bytes,5,opt,name=result_ref,json=resultRef,proto3" json:"result_ref,omitempty"`
+	Error         *StepError `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	RetryInMs     int64      `protobuf:"varint,7,opt,name=retry_in_ms,json=retryInMs,proto3" json:"retry_in_ms,omitempty"`
+	DecidedBy     string     `protobuf:"bytes,8,opt,name=decided_by,json=decidedBy,proto3" json:"decided_by,omitempty"`
+	TimedOut      bool       `protobuf:"varint,9,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	Child         *ChildRun  `protobuf:"bytes,10,opt,name=child,proto3" json:"child,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavedStep) Reset() {
+	*x = SavedStep{}
+	mi := &file_worker_v1_worker_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavedStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavedStep) ProtoMessage() {}
+
+func (x *SavedStep) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavedStep.ProtoReflect.Descriptor instead.
+func (*SavedStep) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *SavedStep) GetFresh() bool {
+	if x != nil {
+		return x.Fresh
+	}
+	return false
+}
+
+func (x *SavedStep) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *SavedStep) GetAttempt() int32 {
+	if x != nil {
+		return x.Attempt
+	}
+	return 0
+}
+
+func (x *SavedStep) GetResultJson() []byte {
+	if x != nil {
+		return x.ResultJson
+	}
+	return nil
+}
+
+func (x *SavedStep) GetResultRef() *ValueRef {
+	if x != nil {
+		return x.ResultRef
+	}
+	return nil
+}
+
+func (x *SavedStep) GetError() *StepError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+func (x *SavedStep) GetRetryInMs() int64 {
+	if x != nil {
+		return x.RetryInMs
+	}
+	return 0
+}
+
+func (x *SavedStep) GetDecidedBy() string {
+	if x != nil {
+		return x.DecidedBy
+	}
+	return ""
+}
+
+func (x *SavedStep) GetTimedOut() bool {
+	if x != nil {
+		return x.TimedOut
+	}
+	return false
+}
+
+func (x *SavedStep) GetChild() *ChildRun {
+	if x != nil {
+		return x.Child
+	}
+	return nil
+}
+
+// WorkflowError is a refusal. The list of codes is in apps/strait/protocol/workflow/v1/errors.json.
+type WorkflowError struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Code  string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	// For a person. It never holds a value of the refused message.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Field         string `protobuf:"bytes,3,opt,name=field,proto3" json:"field,omitempty"`
+	RetryAfterMs  int64  `protobuf:"varint,4,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowError) Reset() {
+	*x = WorkflowError{}
+	mi := &file_worker_v1_worker_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowError) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowError) ProtoMessage() {}
+
+func (x *WorkflowError) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowError.ProtoReflect.Descriptor instead.
+func (*WorkflowError) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *WorkflowError) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *WorkflowError) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *WorkflowError) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+func (x *WorkflowError) GetRetryAfterMs() int64 {
+	if x != nil {
+		return x.RetryAfterMs
+	}
+	return 0
+}
+
+// WorkflowOutcome is how a call of a workflow run ended.
+type WorkflowOutcome struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// completed | failed | waiting | continue | code_changed | version_gone | stopped
+	Outcome string `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// The rows of the journal that the code met, those of this call included.
+	Met int32 `protobuf:"varint,2,opt,name=met,proto3" json:"met,omitempty"`
+	// For waiting: the key of every step that a branch is blocked on.
+	Blocked []string `protobuf:"bytes,3,rep,name=blocked,proto3" json:"blocked,omitempty"`
+	// For failed: why the function failed.
+	Error *StepError `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// For failed: the key of the failed step whose error left the function.
+	Step string `protobuf:"bytes,5,opt,name=step,proto3" json:"step,omitempty"`
+	// For version_gone: the code version that the worker runs.
+	CodeVersion string `protobuf:"bytes,6,opt,name=code_version,json=codeVersion,proto3" json:"code_version,omitempty"`
+	// For code_changed and stopped: what happened, for a person.
+	Message       string `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkflowOutcome) Reset() {
+	*x = WorkflowOutcome{}
+	mi := &file_worker_v1_worker_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkflowOutcome) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkflowOutcome) ProtoMessage() {}
+
+func (x *WorkflowOutcome) ProtoReflect() protoreflect.Message {
+	mi := &file_worker_v1_worker_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkflowOutcome.ProtoReflect.Descriptor instead.
+func (*WorkflowOutcome) Descriptor() ([]byte, []int) {
+	return file_worker_v1_worker_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *WorkflowOutcome) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *WorkflowOutcome) GetMet() int32 {
+	if x != nil {
+		return x.Met
+	}
+	return 0
+}
+
+func (x *WorkflowOutcome) GetBlocked() []string {
+	if x != nil {
+		return x.Blocked
+	}
+	return nil
+}
+
+func (x *WorkflowOutcome) GetError() *StepError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+func (x *WorkflowOutcome) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
+}
+
+func (x *WorkflowOutcome) GetCodeVersion() string {
+	if x != nil {
+		return x.CodeVersion
+	}
+	return ""
+}
+
+func (x *WorkflowOutcome) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
 var File_worker_v1_worker_proto protoreflect.FileDescriptor
 
 const file_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
-	"\x16worker/v1/worker.proto\x12\x10strait.worker.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xca\x04\n" +
+	"\x16worker/v1/worker.proto\x12\x10strait.worker.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x85\x05\n" +
 	"\rWorkerMessage\x12J\n" +
 	"\fregistration\x18\x01 \x01(\v2$.strait.worker.v1.WorkerRegistrationH\x00R\fregistration\x12;\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x1b.strait.worker.v1.HeartbeatH\x00R\theartbeat\x12?\n" +
@@ -2305,8 +3955,10 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\acredits\x18\x06 \x01(\v2\x19.strait.worker.v1.CreditsH\x00R\acredits\x12E\n" +
 	"\rtoken_refresh\x18\a \x01(\v2\x1e.strait.worker.v1.TokenRefreshH\x00R\ftokenRefresh\x126\n" +
 	"\x05drain\x18\b \x01(\v2\x1e.strait.worker.v1.DrainRequestH\x00R\x05drain\x12B\n" +
-	"\ftool_catalog\x18\t \x01(\v2\x1d.strait.worker.v1.ToolCatalogH\x00R\vtoolCatalogB\t\n" +
-	"\apayload\"\xa4\x04\n" +
+	"\ftool_catalog\x18\t \x01(\v2\x1d.strait.worker.v1.ToolCatalogH\x00R\vtoolCatalog\x129\n" +
+	"\tstep_save\x18\n" +
+	" \x01(\v2\x1a.strait.worker.v1.StepSaveH\x00R\bstepSaveB\t\n" +
+	"\apayload\"\xef\x04\n" +
 	"\rServerMessage\x12K\n" +
 	"\x0ftask_assignment\x18\x01 \x01(\v2 .strait.worker.v1.TaskAssignmentH\x00R\x0etaskAssignment\x12?\n" +
 	"\vcancel_task\x18\x02 \x01(\v2\x1c.strait.worker.v1.CancelTaskH\x00R\n" +
@@ -2316,8 +3968,9 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\x10connection_token\x18\x05 \x01(\v2!.strait.worker.v1.ConnectionTokenH\x00R\x0fconnectionToken\x125\n" +
 	"\x05drain\x18\x06 \x01(\v2\x1d.strait.worker.v1.DrainNoticeH\x00R\x05drain\x125\n" +
 	"\x05error\x18\a \x01(\v2\x1d.strait.worker.v1.ErrorDetailH\x00R\x05error\x12K\n" +
-	"\x0fdrain_confirmed\x18\b \x01(\v2 .strait.worker.v1.DrainConfirmedH\x00R\x0edrainConfirmedB\t\n" +
-	"\apayload\"\xa4\x04\n" +
+	"\x0fdrain_confirmed\x18\b \x01(\v2 .strait.worker.v1.DrainConfirmedH\x00R\x0edrainConfirmed\x12I\n" +
+	"\x0fstep_save_reply\x18\t \x01(\v2\x1f.strait.worker.v1.StepSaveReplyH\x00R\rstepSaveReplyB\t\n" +
+	"\apayload\"\x8b\x05\n" +
 	"\x12WorkerRegistration\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -2333,14 +3986,17 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\x0fin_flight_tasks\x18\n" +
 	" \x03(\v2\x1e.strait.worker.v1.InFlightTaskR\rinFlightTasks\x12N\n" +
 	"\bmetadata\x18\v \x03(\v22.strait.worker.v1.WorkerRegistration.MetadataEntryR\bmetadata\x12)\n" +
-	"\x10protocol_version\x18\f \x01(\tR\x0fprotocolVersion\x1a;\n" +
+	"\x10protocol_version\x18\f \x01(\tR\x0fprotocolVersion\x12B\n" +
+	"\tworkflows\x18\r \x03(\v2$.strait.worker.v1.WorkflowDefinitionR\tworkflows\x12!\n" +
+	"\fcode_version\x18\x0e \x01(\tR\vcodeVersion\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xab\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xef\x01\n" +
 	"\tConnected\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\tR\x0fprotocolVersion\x12L\n" +
 	"\x10connection_token\x18\x02 \x01(\v2!.strait.worker.v1.ConnectionTokenR\x0fconnectionToken\x12%\n" +
-	"\x0eupgrade_notice\x18\x03 \x01(\tR\rupgradeNotice\"\x8c\x01\n" +
+	"\x0eupgrade_notice\x18\x03 \x01(\tR\rupgradeNotice\x12B\n" +
+	"\tworkflows\x18\x04 \x03(\v2$.strait.worker.v1.WorkflowRegisteredR\tworkflows\"\x8c\x01\n" +
 	"\x0fConnectionToken\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x129\n" +
 	"\n" +
@@ -2355,7 +4011,7 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\x0eDrainConfirmed\"@\n" +
 	"\vDrainNotice\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x19\n" +
-	"\bgrace_ms\x18\x02 \x01(\x03R\agraceMs\"\xd9\x03\n" +
+	"\bgrace_ms\x18\x02 \x01(\x03R\agraceMs\"\xa7\x04\n" +
 	"\fInFlightTask\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12#\n" +
@@ -2371,7 +4027,8 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\vduration_ms\x18\n" +
 	" \x01(\x03R\n" +
 	"durationMs\x12F\n" +
-	"\x0edeclared_error\x18\v \x01(\v2\x1f.strait.worker.v1.DeclaredErrorR\rdeclaredError\"\xba\x06\n" +
+	"\x0edeclared_error\x18\v \x01(\v2\x1f.strait.worker.v1.DeclaredErrorR\rdeclaredError\x12L\n" +
+	"\x10workflow_outcome\x18\f \x01(\v2!.strait.worker.v1.WorkflowOutcomeR\x0fworkflowOutcome\"\xff\x06\n" +
 	"\x0eTaskAssignment\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x19\n" +
 	"\bjob_slug\x18\x02 \x01(\tR\ajobSlug\x12\x14\n" +
@@ -2393,7 +4050,8 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\rsaved_results\x18\x10 \x03(\v2\x1d.strait.worker.v1.SavedResultR\fsavedResults\x12;\n" +
 	"\vpayload_ref\x18\x11 \x01(\v2\x1a.strait.worker.v1.ValueRefR\n" +
 	"payloadRef\x126\n" +
-	"\bdeadline\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\bdeadline\x1a;\n" +
+	"\bdeadline\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\bdeadline\x12C\n" +
+	"\rworkflow_call\x18\x13 \x01(\v2\x1e.strait.worker.v1.WorkflowCallR\fworkflowCall\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfa\x01\n" +
@@ -2411,7 +4069,7 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\x03uri\x18\x01 \x01(\tR\x03uri\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x02 \x01(\x03R\tsizeBytes\x12\x16\n" +
-	"\x06sha256\x18\x03 \x01(\fR\x06sha256\"\xd7\x03\n" +
+	"\x06sha256\x18\x03 \x01(\fR\x06sha256\"\xa5\x04\n" +
 	"\n" +
 	"TaskResult\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x16\n" +
@@ -2428,7 +4086,8 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"output_ref\x18\t \x01(\v2\x1a.strait.worker.v1.ValueRefR\toutputRef\x12)\n" +
 	"\x10claim_generation\x18\n" +
 	" \x01(\x03R\x0fclaimGeneration\x12F\n" +
-	"\x0edeclared_error\x18\v \x01(\v2\x1f.strait.worker.v1.DeclaredErrorR\rdeclaredError\"\xa5\x01\n" +
+	"\x0edeclared_error\x18\v \x01(\v2\x1f.strait.worker.v1.DeclaredErrorR\rdeclaredError\x12L\n" +
+	"\x10workflow_outcome\x18\f \x01(\v2!.strait.worker.v1.WorkflowOutcomeR\x0fworkflowOutcome\"\xa5\x01\n" +
 	"\rDeclaredError\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x19\n" +
@@ -2471,7 +4130,163 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\rassignment_id\x18\x05 \x01(\tR\fassignmentId\x12$\n" +
 	"\x0eretry_after_ms\x18\x06 \x01(\x03R\fretryAfterMs\x12'\n" +
 	"\x0fminimum_version\x18\a \x01(\tR\x0eminimumVersion\x12'\n" +
-	"\x0fmaximum_version\x18\b \x01(\tR\x0emaximumVersion*L\n" +
+	"\x0fmaximum_version\x18\b \x01(\tR\x0emaximumVersion\"\x8b\x02\n" +
+	"\x12WorkflowDefinition\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12*\n" +
+	"\x11input_schema_json\x18\x04 \x01(\fR\x0finputSchemaJson\x12\x1d\n" +
+	"\n" +
+	"retry_json\x18\x05 \x01(\fR\tretryJson\x12\x1b\n" +
+	"\tbudget_ms\x18\x06 \x01(\x03R\bbudgetMs\x12\x1d\n" +
+	"\n" +
+	"timeout_ms\x18\a \x01(\x03R\ttimeoutMs\x12$\n" +
+	"\x0erun_timeout_ms\x18\b \x01(\x03R\frunTimeoutMs\"\xb2\x01\n" +
+	"\x12WorkflowRegistered\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1f\n" +
+	"\vworkflow_id\x18\x02 \x01(\tR\n" +
+	"workflowId\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x18\n" +
+	"\acurrent\x18\x04 \x01(\bR\acurrent\x125\n" +
+	"\x05error\x18\x05 \x01(\v2\x1f.strait.worker.v1.WorkflowErrorR\x05error\"\xce\x02\n" +
+	"\fWorkflowCall\x12\x1a\n" +
+	"\bworkflow\x18\x01 \x01(\tR\bworkflow\x12!\n" +
+	"\fcode_version\x18\x02 \x01(\tR\vcodeVersion\x12\x1b\n" +
+	"\tbudget_ms\x18\x03 \x01(\x03R\bbudgetMs\x127\n" +
+	"\ajournal\x18\x04 \x03(\v2\x1d.strait.worker.v1.JournalStepR\ajournal\x12\x14\n" +
+	"\x05steps\x18\x05 \x01(\x05R\x05steps\x12\x12\n" +
+	"\x04next\x18\x06 \x01(\tR\x04next\x12\x12\n" +
+	"\x04seen\x18\a \x01(\x05R\x04seen\x124\n" +
+	"\x06limits\x18\b \x01(\v2\x1c.strait.worker.v1.CallLimitsR\x06limits\x125\n" +
+	"\acleanup\x18\t \x01(\v2\x1b.strait.worker.v1.CleanupOfR\acleanup\"a\n" +
+	"\n" +
+	"CallLimits\x12!\n" +
+	"\finline_bytes\x18\x01 \x01(\x05R\vinlineBytes\x12\x14\n" +
+	"\x05steps\x18\x02 \x01(\x05R\x05steps\x12\x1a\n" +
+	"\bbranches\x18\x03 \x01(\x05R\bbranches\"\x85\x01\n" +
+	"\tCleanupOf\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x127\n" +
+	"\ajournal\x18\x02 \x03(\v2\x1d.strait.worker.v1.JournalStepR\ajournal\x12\x14\n" +
+	"\x05steps\x18\x03 \x01(\x05R\x05steps\x12\x12\n" +
+	"\x04next\x18\x04 \x01(\tR\x04next\"\xca\x03\n" +
+	"\vJournalStep\x12\x16\n" +
+	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\acounter\x18\x03 \x01(\x05R\acounter\x12\x12\n" +
+	"\x04type\x18\x04 \x01(\tR\x04type\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\x12\x18\n" +
+	"\aattempt\x18\x06 \x01(\x05R\aattempt\x12\x1f\n" +
+	"\vresult_json\x18\a \x01(\fR\n" +
+	"resultJson\x129\n" +
+	"\n" +
+	"result_ref\x18\b \x01(\v2\x1a.strait.worker.v1.ValueRefR\tresultRef\x121\n" +
+	"\x05error\x18\t \x01(\v2\x1b.strait.worker.v1.StepErrorR\x05error\x12\x1e\n" +
+	"\vretry_in_ms\x18\n" +
+	" \x01(\x03R\tretryInMs\x12\x14\n" +
+	"\x05order\x18\v \x01(\x05R\x05order\x12\x1d\n" +
+	"\n" +
+	"decided_by\x18\f \x01(\tR\tdecidedBy\x12\x1b\n" +
+	"\ttimed_out\x18\r \x01(\bR\btimedOut\x120\n" +
+	"\x05child\x18\x0e \x01(\v2\x1a.strait.worker.v1.ChildRunR\x05child\"7\n" +
+	"\bChildRun\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\"\xcb\x01\n" +
+	"\tStepError\x12\x12\n" +
+	"\x04type\x18\x01 \x01(\tR\x04type\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x19\n" +
+	"\x05retry\x18\x03 \x01(\bH\x00R\x05retry\x88\x01\x01\x12$\n" +
+	"\x0eretry_after_ms\x18\x04 \x01(\x03R\fretryAfterMs\x12\x1b\n" +
+	"\tdata_json\x18\x05 \x01(\fR\bdataJson\x12\x16\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\x12\x10\n" +
+	"\x03cut\x18\a \x01(\bR\x03cutB\b\n" +
+	"\x06_retry\"\xf0\x01\n" +
+	"\bStepSave\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12#\n" +
+	"\rassignment_id\x18\x02 \x01(\tR\fassignmentId\x12)\n" +
+	"\x10claim_generation\x18\x03 \x01(\x03R\x0fclaimGeneration\x12\x17\n" +
+	"\asave_id\x18\x04 \x01(\x03R\x06saveId\x12\x15\n" +
+	"\x03met\x18\x05 \x01(\x05H\x00R\x03met\x88\x01\x01\x12\x12\n" +
+	"\x04seen\x18\x06 \x01(\x05R\x04seen\x121\n" +
+	"\x05steps\x18\a \x03(\v2\x1b.strait.worker.v1.StepWriteR\x05stepsB\x06\n" +
+	"\x04_met\"\xcb\x04\n" +
+	"\tStepWrite\x12\x16\n" +
+	"\x06branch\x18\x01 \x01(\tR\x06branch\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\acounter\x18\x03 \x01(\x05R\acounter\x12\x12\n" +
+	"\x04type\x18\x04 \x01(\tR\x04type\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\x12\x18\n" +
+	"\aattempt\x18\x06 \x01(\x05R\aattempt\x12\x17\n" +
+	"\atook_ms\x18\a \x01(\x03R\x06tookMs\x12\x1f\n" +
+	"\vresult_json\x18\b \x01(\fR\n" +
+	"resultJson\x129\n" +
+	"\n" +
+	"result_ref\x18\t \x01(\v2\x1a.strait.worker.v1.ValueRefR\tresultRef\x121\n" +
+	"\x05error\x18\n" +
+	" \x01(\v2\x1b.strait.worker.v1.StepErrorR\x05error\x12\x1d\n" +
+	"\n" +
+	"retry_json\x18\v \x01(\fR\tretryJson\x12.\n" +
+	"\x04wait\x18\f \x01(\v2\x1a.strait.worker.v1.StepWaitR\x04wait\x12E\n" +
+	"\bbranches\x18\r \x03(\v2).strait.worker.v1.StepWrite.BranchesEntryR\bbranches\x12\x1d\n" +
+	"\n" +
+	"decided_by\x18\x0e \x01(\tR\tdecidedBy\x1aW\n" +
+	"\rBranchesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x120\n" +
+	"\x05value\x18\x02 \x01(\v2\x1a.strait.worker.v1.StepWaitR\x05value:\x028\x01\"\xbe\x02\n" +
+	"\bStepWait\x12\x13\n" +
+	"\x02ms\x18\x01 \x01(\x03H\x00R\x02ms\x88\x01\x01\x120\n" +
+	"\x05until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x14\n" +
+	"\x05event\x18\x03 \x01(\tR\x05event\x12\x1f\n" +
+	"\vfilter_json\x18\x04 \x01(\fR\n" +
+	"filterJson\x126\n" +
+	"\x06invoke\x18\x05 \x01(\v2\x1e.strait.worker.v1.InvokeTargetR\x06invoke\x12\x1d\n" +
+	"\n" +
+	"input_json\x18\x06 \x01(\fR\tinputJson\x127\n" +
+	"\tinput_ref\x18\a \x01(\v2\x1a.strait.worker.v1.ValueRefR\binputRef\x12\x1d\n" +
+	"\n" +
+	"timeout_ms\x18\b \x01(\x03R\ttimeoutMsB\x05\n" +
+	"\x03_ms\"P\n" +
+	"\fInvokeTarget\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\"\xc7\x02\n" +
+	"\rStepSaveReply\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12#\n" +
+	"\rassignment_id\x18\x02 \x01(\tR\fassignmentId\x12\x17\n" +
+	"\asave_id\x18\x03 \x01(\x03R\x06saveId\x121\n" +
+	"\x05saved\x18\x04 \x03(\v2\x1b.strait.worker.v1.SavedStepR\x05saved\x129\n" +
+	"\bresolved\x18\x05 \x03(\v2\x1d.strait.worker.v1.JournalStepR\bresolved\x12\x12\n" +
+	"\x04seen\x18\x06 \x01(\x05R\x04seen\x12\x12\n" +
+	"\x04more\x18\a \x01(\bR\x04more\x12\x14\n" +
+	"\x05pause\x18\b \x01(\bR\x05pause\x125\n" +
+	"\x05error\x18\t \x01(\v2\x1f.strait.worker.v1.WorkflowErrorR\x05error\"\xee\x02\n" +
+	"\tSavedStep\x12\x14\n" +
+	"\x05fresh\x18\x01 \x01(\bR\x05fresh\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12\x18\n" +
+	"\aattempt\x18\x03 \x01(\x05R\aattempt\x12\x1f\n" +
+	"\vresult_json\x18\x04 \x01(\fR\n" +
+	"resultJson\x129\n" +
+	"\n" +
+	"result_ref\x18\x05 \x01(\v2\x1a.strait.worker.v1.ValueRefR\tresultRef\x121\n" +
+	"\x05error\x18\x06 \x01(\v2\x1b.strait.worker.v1.StepErrorR\x05error\x12\x1e\n" +
+	"\vretry_in_ms\x18\a \x01(\x03R\tretryInMs\x12\x1d\n" +
+	"\n" +
+	"decided_by\x18\b \x01(\tR\tdecidedBy\x12\x1b\n" +
+	"\ttimed_out\x18\t \x01(\bR\btimedOut\x120\n" +
+	"\x05child\x18\n" +
+	" \x01(\v2\x1a.strait.worker.v1.ChildRunR\x05child\"y\n" +
+	"\rWorkflowError\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x14\n" +
+	"\x05field\x18\x03 \x01(\tR\x05field\x12$\n" +
+	"\x0eretry_after_ms\x18\x04 \x01(\x03R\fretryAfterMs\"\xdb\x01\n" +
+	"\x0fWorkflowOutcome\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x10\n" +
+	"\x03met\x18\x02 \x01(\x05R\x03met\x12\x18\n" +
+	"\ablocked\x18\x03 \x03(\tR\ablocked\x121\n" +
+	"\x05error\x18\x04 \x01(\v2\x1b.strait.worker.v1.StepErrorR\x05error\x12\x12\n" +
+	"\x04step\x18\x05 \x01(\tR\x04step\x12!\n" +
+	"\fcode_version\x18\x06 \x01(\tR\vcodeVersion\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessage*L\n" +
 	"\aRunKind\x12\x18\n" +
 	"\x14RUN_KIND_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fRUN_KIND_JOB\x10\x01\x12\x15\n" +
@@ -2513,7 +4328,7 @@ func file_worker_v1_worker_proto_rawDescGZIP() []byte {
 }
 
 var file_worker_v1_worker_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_worker_v1_worker_proto_goTypes = []any{
 	(RunKind)(0),                  // 0: strait.worker.v1.RunKind
 	(FailureReason)(0),            // 1: strait.worker.v1.FailureReason
@@ -2541,9 +4356,26 @@ var file_worker_v1_worker_proto_goTypes = []any{
 	(*ToolCatalog)(nil),           // 23: strait.worker.v1.ToolCatalog
 	(*ToolDefinition)(nil),        // 24: strait.worker.v1.ToolDefinition
 	(*ErrorDetail)(nil),           // 25: strait.worker.v1.ErrorDetail
-	nil,                           // 26: strait.worker.v1.WorkerRegistration.MetadataEntry
-	nil,                           // 27: strait.worker.v1.TaskAssignment.MetadataEntry
-	(*timestamppb.Timestamp)(nil), // 28: google.protobuf.Timestamp
+	(*WorkflowDefinition)(nil),    // 26: strait.worker.v1.WorkflowDefinition
+	(*WorkflowRegistered)(nil),    // 27: strait.worker.v1.WorkflowRegistered
+	(*WorkflowCall)(nil),          // 28: strait.worker.v1.WorkflowCall
+	(*CallLimits)(nil),            // 29: strait.worker.v1.CallLimits
+	(*CleanupOf)(nil),             // 30: strait.worker.v1.CleanupOf
+	(*JournalStep)(nil),           // 31: strait.worker.v1.JournalStep
+	(*ChildRun)(nil),              // 32: strait.worker.v1.ChildRun
+	(*StepError)(nil),             // 33: strait.worker.v1.StepError
+	(*StepSave)(nil),              // 34: strait.worker.v1.StepSave
+	(*StepWrite)(nil),             // 35: strait.worker.v1.StepWrite
+	(*StepWait)(nil),              // 36: strait.worker.v1.StepWait
+	(*InvokeTarget)(nil),          // 37: strait.worker.v1.InvokeTarget
+	(*StepSaveReply)(nil),         // 38: strait.worker.v1.StepSaveReply
+	(*SavedStep)(nil),             // 39: strait.worker.v1.SavedStep
+	(*WorkflowError)(nil),         // 40: strait.worker.v1.WorkflowError
+	(*WorkflowOutcome)(nil),       // 41: strait.worker.v1.WorkflowOutcome
+	nil,                           // 42: strait.worker.v1.WorkerRegistration.MetadataEntry
+	nil,                           // 43: strait.worker.v1.TaskAssignment.MetadataEntry
+	nil,                           // 44: strait.worker.v1.StepWrite.BranchesEntry
+	(*timestamppb.Timestamp)(nil), // 45: google.protobuf.Timestamp
 }
 var file_worker_v1_worker_proto_depIdxs = []int32{
 	5,  // 0: strait.worker.v1.WorkerMessage.registration:type_name -> strait.worker.v1.WorkerRegistration
@@ -2555,41 +4387,72 @@ var file_worker_v1_worker_proto_depIdxs = []int32{
 	8,  // 6: strait.worker.v1.WorkerMessage.token_refresh:type_name -> strait.worker.v1.TokenRefresh
 	10, // 7: strait.worker.v1.WorkerMessage.drain:type_name -> strait.worker.v1.DrainRequest
 	23, // 8: strait.worker.v1.WorkerMessage.tool_catalog:type_name -> strait.worker.v1.ToolCatalog
-	14, // 9: strait.worker.v1.ServerMessage.task_assignment:type_name -> strait.worker.v1.TaskAssignment
-	21, // 10: strait.worker.v1.ServerMessage.cancel_task:type_name -> strait.worker.v1.CancelTask
-	22, // 11: strait.worker.v1.ServerMessage.ack:type_name -> strait.worker.v1.Acknowledged
-	6,  // 12: strait.worker.v1.ServerMessage.connected:type_name -> strait.worker.v1.Connected
-	7,  // 13: strait.worker.v1.ServerMessage.connection_token:type_name -> strait.worker.v1.ConnectionToken
-	12, // 14: strait.worker.v1.ServerMessage.drain:type_name -> strait.worker.v1.DrainNotice
-	25, // 15: strait.worker.v1.ServerMessage.error:type_name -> strait.worker.v1.ErrorDetail
-	11, // 16: strait.worker.v1.ServerMessage.drain_confirmed:type_name -> strait.worker.v1.DrainConfirmed
-	13, // 17: strait.worker.v1.WorkerRegistration.in_flight_tasks:type_name -> strait.worker.v1.InFlightTask
-	26, // 18: strait.worker.v1.WorkerRegistration.metadata:type_name -> strait.worker.v1.WorkerRegistration.MetadataEntry
-	7,  // 19: strait.worker.v1.Connected.connection_token:type_name -> strait.worker.v1.ConnectionToken
-	28, // 20: strait.worker.v1.ConnectionToken.expires_at:type_name -> google.protobuf.Timestamp
-	1,  // 21: strait.worker.v1.InFlightTask.failure_reason:type_name -> strait.worker.v1.FailureReason
-	16, // 22: strait.worker.v1.InFlightTask.output_ref:type_name -> strait.worker.v1.ValueRef
-	18, // 23: strait.worker.v1.InFlightTask.declared_error:type_name -> strait.worker.v1.DeclaredError
-	27, // 24: strait.worker.v1.TaskAssignment.metadata:type_name -> strait.worker.v1.TaskAssignment.MetadataEntry
-	0,  // 25: strait.worker.v1.TaskAssignment.run_kind:type_name -> strait.worker.v1.RunKind
-	15, // 26: strait.worker.v1.TaskAssignment.saved_results:type_name -> strait.worker.v1.SavedResult
-	16, // 27: strait.worker.v1.TaskAssignment.payload_ref:type_name -> strait.worker.v1.ValueRef
-	28, // 28: strait.worker.v1.TaskAssignment.deadline:type_name -> google.protobuf.Timestamp
-	16, // 29: strait.worker.v1.SavedResult.output_ref:type_name -> strait.worker.v1.ValueRef
-	1,  // 30: strait.worker.v1.TaskResult.failure_reason:type_name -> strait.worker.v1.FailureReason
-	16, // 31: strait.worker.v1.TaskResult.output_ref:type_name -> strait.worker.v1.ValueRef
-	18, // 32: strait.worker.v1.TaskResult.declared_error:type_name -> strait.worker.v1.DeclaredError
-	28, // 33: strait.worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	28, // 34: strait.worker.v1.LogLine.logged_at:type_name -> google.protobuf.Timestamp
-	24, // 35: strait.worker.v1.ToolCatalog.tools:type_name -> strait.worker.v1.ToolDefinition
-	2,  // 36: strait.worker.v1.ErrorDetail.code:type_name -> strait.worker.v1.ErrorCode
-	3,  // 37: strait.worker.v1.WorkerService.StreamTasks:input_type -> strait.worker.v1.WorkerMessage
-	4,  // 38: strait.worker.v1.WorkerService.StreamTasks:output_type -> strait.worker.v1.ServerMessage
-	38, // [38:39] is the sub-list for method output_type
-	37, // [37:38] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	34, // 9: strait.worker.v1.WorkerMessage.step_save:type_name -> strait.worker.v1.StepSave
+	14, // 10: strait.worker.v1.ServerMessage.task_assignment:type_name -> strait.worker.v1.TaskAssignment
+	21, // 11: strait.worker.v1.ServerMessage.cancel_task:type_name -> strait.worker.v1.CancelTask
+	22, // 12: strait.worker.v1.ServerMessage.ack:type_name -> strait.worker.v1.Acknowledged
+	6,  // 13: strait.worker.v1.ServerMessage.connected:type_name -> strait.worker.v1.Connected
+	7,  // 14: strait.worker.v1.ServerMessage.connection_token:type_name -> strait.worker.v1.ConnectionToken
+	12, // 15: strait.worker.v1.ServerMessage.drain:type_name -> strait.worker.v1.DrainNotice
+	25, // 16: strait.worker.v1.ServerMessage.error:type_name -> strait.worker.v1.ErrorDetail
+	11, // 17: strait.worker.v1.ServerMessage.drain_confirmed:type_name -> strait.worker.v1.DrainConfirmed
+	38, // 18: strait.worker.v1.ServerMessage.step_save_reply:type_name -> strait.worker.v1.StepSaveReply
+	13, // 19: strait.worker.v1.WorkerRegistration.in_flight_tasks:type_name -> strait.worker.v1.InFlightTask
+	42, // 20: strait.worker.v1.WorkerRegistration.metadata:type_name -> strait.worker.v1.WorkerRegistration.MetadataEntry
+	26, // 21: strait.worker.v1.WorkerRegistration.workflows:type_name -> strait.worker.v1.WorkflowDefinition
+	7,  // 22: strait.worker.v1.Connected.connection_token:type_name -> strait.worker.v1.ConnectionToken
+	27, // 23: strait.worker.v1.Connected.workflows:type_name -> strait.worker.v1.WorkflowRegistered
+	45, // 24: strait.worker.v1.ConnectionToken.expires_at:type_name -> google.protobuf.Timestamp
+	1,  // 25: strait.worker.v1.InFlightTask.failure_reason:type_name -> strait.worker.v1.FailureReason
+	16, // 26: strait.worker.v1.InFlightTask.output_ref:type_name -> strait.worker.v1.ValueRef
+	18, // 27: strait.worker.v1.InFlightTask.declared_error:type_name -> strait.worker.v1.DeclaredError
+	41, // 28: strait.worker.v1.InFlightTask.workflow_outcome:type_name -> strait.worker.v1.WorkflowOutcome
+	43, // 29: strait.worker.v1.TaskAssignment.metadata:type_name -> strait.worker.v1.TaskAssignment.MetadataEntry
+	0,  // 30: strait.worker.v1.TaskAssignment.run_kind:type_name -> strait.worker.v1.RunKind
+	15, // 31: strait.worker.v1.TaskAssignment.saved_results:type_name -> strait.worker.v1.SavedResult
+	16, // 32: strait.worker.v1.TaskAssignment.payload_ref:type_name -> strait.worker.v1.ValueRef
+	45, // 33: strait.worker.v1.TaskAssignment.deadline:type_name -> google.protobuf.Timestamp
+	28, // 34: strait.worker.v1.TaskAssignment.workflow_call:type_name -> strait.worker.v1.WorkflowCall
+	16, // 35: strait.worker.v1.SavedResult.output_ref:type_name -> strait.worker.v1.ValueRef
+	1,  // 36: strait.worker.v1.TaskResult.failure_reason:type_name -> strait.worker.v1.FailureReason
+	16, // 37: strait.worker.v1.TaskResult.output_ref:type_name -> strait.worker.v1.ValueRef
+	18, // 38: strait.worker.v1.TaskResult.declared_error:type_name -> strait.worker.v1.DeclaredError
+	41, // 39: strait.worker.v1.TaskResult.workflow_outcome:type_name -> strait.worker.v1.WorkflowOutcome
+	45, // 40: strait.worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	45, // 41: strait.worker.v1.LogLine.logged_at:type_name -> google.protobuf.Timestamp
+	24, // 42: strait.worker.v1.ToolCatalog.tools:type_name -> strait.worker.v1.ToolDefinition
+	2,  // 43: strait.worker.v1.ErrorDetail.code:type_name -> strait.worker.v1.ErrorCode
+	40, // 44: strait.worker.v1.WorkflowRegistered.error:type_name -> strait.worker.v1.WorkflowError
+	31, // 45: strait.worker.v1.WorkflowCall.journal:type_name -> strait.worker.v1.JournalStep
+	29, // 46: strait.worker.v1.WorkflowCall.limits:type_name -> strait.worker.v1.CallLimits
+	30, // 47: strait.worker.v1.WorkflowCall.cleanup:type_name -> strait.worker.v1.CleanupOf
+	31, // 48: strait.worker.v1.CleanupOf.journal:type_name -> strait.worker.v1.JournalStep
+	16, // 49: strait.worker.v1.JournalStep.result_ref:type_name -> strait.worker.v1.ValueRef
+	33, // 50: strait.worker.v1.JournalStep.error:type_name -> strait.worker.v1.StepError
+	32, // 51: strait.worker.v1.JournalStep.child:type_name -> strait.worker.v1.ChildRun
+	35, // 52: strait.worker.v1.StepSave.steps:type_name -> strait.worker.v1.StepWrite
+	16, // 53: strait.worker.v1.StepWrite.result_ref:type_name -> strait.worker.v1.ValueRef
+	33, // 54: strait.worker.v1.StepWrite.error:type_name -> strait.worker.v1.StepError
+	36, // 55: strait.worker.v1.StepWrite.wait:type_name -> strait.worker.v1.StepWait
+	44, // 56: strait.worker.v1.StepWrite.branches:type_name -> strait.worker.v1.StepWrite.BranchesEntry
+	45, // 57: strait.worker.v1.StepWait.until:type_name -> google.protobuf.Timestamp
+	37, // 58: strait.worker.v1.StepWait.invoke:type_name -> strait.worker.v1.InvokeTarget
+	16, // 59: strait.worker.v1.StepWait.input_ref:type_name -> strait.worker.v1.ValueRef
+	39, // 60: strait.worker.v1.StepSaveReply.saved:type_name -> strait.worker.v1.SavedStep
+	31, // 61: strait.worker.v1.StepSaveReply.resolved:type_name -> strait.worker.v1.JournalStep
+	40, // 62: strait.worker.v1.StepSaveReply.error:type_name -> strait.worker.v1.WorkflowError
+	16, // 63: strait.worker.v1.SavedStep.result_ref:type_name -> strait.worker.v1.ValueRef
+	33, // 64: strait.worker.v1.SavedStep.error:type_name -> strait.worker.v1.StepError
+	32, // 65: strait.worker.v1.SavedStep.child:type_name -> strait.worker.v1.ChildRun
+	33, // 66: strait.worker.v1.WorkflowOutcome.error:type_name -> strait.worker.v1.StepError
+	36, // 67: strait.worker.v1.StepWrite.BranchesEntry.value:type_name -> strait.worker.v1.StepWait
+	3,  // 68: strait.worker.v1.WorkerService.StreamTasks:input_type -> strait.worker.v1.WorkerMessage
+	4,  // 69: strait.worker.v1.WorkerService.StreamTasks:output_type -> strait.worker.v1.ServerMessage
+	69, // [69:70] is the sub-list for method output_type
+	68, // [68:69] is the sub-list for method input_type
+	68, // [68:68] is the sub-list for extension type_name
+	68, // [68:68] is the sub-list for extension extendee
+	0,  // [0:68] is the sub-list for field type_name
 }
 
 func init() { file_worker_v1_worker_proto_init() }
@@ -2607,6 +4470,7 @@ func file_worker_v1_worker_proto_init() {
 		(*WorkerMessage_TokenRefresh)(nil),
 		(*WorkerMessage_Drain)(nil),
 		(*WorkerMessage_ToolCatalog)(nil),
+		(*WorkerMessage_StepSave)(nil),
 	}
 	file_worker_v1_worker_proto_msgTypes[1].OneofWrappers = []any{
 		(*ServerMessage_TaskAssignment)(nil),
@@ -2617,15 +4481,19 @@ func file_worker_v1_worker_proto_init() {
 		(*ServerMessage_Drain)(nil),
 		(*ServerMessage_Error)(nil),
 		(*ServerMessage_DrainConfirmed)(nil),
+		(*ServerMessage_StepSaveReply)(nil),
 	}
 	file_worker_v1_worker_proto_msgTypes[15].OneofWrappers = []any{}
+	file_worker_v1_worker_proto_msgTypes[30].OneofWrappers = []any{}
+	file_worker_v1_worker_proto_msgTypes[31].OneofWrappers = []any{}
+	file_worker_v1_worker_proto_msgTypes[33].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_worker_v1_worker_proto_rawDesc), len(file_worker_v1_worker_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   25,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

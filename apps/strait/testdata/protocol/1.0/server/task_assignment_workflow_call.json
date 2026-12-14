@@ -1,0 +1,52 @@
+{
+  "taskAssignment": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "queue": "default",
+    "payloadJson": "eyJvcmRlcl9pZCI6Im9yZF8xMjMifQ==",
+    "timeoutMs": "900000",
+    "runTokenJwt": "example-run-token",
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "attempt": 1,
+    "idempotencyKey": "example-idempotency-key",
+    "claimGeneration": "3",
+    "workflowCall": {
+      "workflow": "checkout",
+      "codeVersion": "2026-12-14.1",
+      "budgetMs": "300000",
+      "journal": [
+        {
+          "name": "charge",
+          "type": "run",
+          "state": "completed",
+          "resultJson": "eyJjaGFyZ2VfaWQiOiJjaF8xIn0="
+        },
+        {
+          "name": "release",
+          "type": "defer",
+          "state": "completed",
+          "order": 1
+        }
+      ],
+      "steps": 120,
+      "next": "a2ce069adc25bc9f24f52fac9f28df67",
+      "seen": 1,
+      "limits": {
+        "inlineBytes": 32768,
+        "steps": 1000,
+        "branches": 200
+      },
+      "cleanup": {
+        "runId": "run_01h455vb4pex5vsknk084sn02q",
+        "journal": [
+          {
+            "name": "unlock",
+            "type": "defer",
+            "state": "completed",
+            "order": 2
+          }
+        ],
+        "steps": 1
+      }
+    }
+  }
+}

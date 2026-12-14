@@ -1,0 +1,52 @@
+{
+  "stepSave": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "claimGeneration": "3",
+    "saveId": "2",
+    "steps": [
+      {
+        "name": "nap",
+        "type": "sleep",
+        "state": "waiting",
+        "wait": {
+          "ms": "0"
+        }
+      },
+      {
+        "name": "until",
+        "type": "sleep_until",
+        "state": "waiting",
+        "wait": {
+          "until": "2030-01-02T03:04:05.678Z"
+        }
+      },
+      {
+        "name": "child",
+        "type": "invoke",
+        "state": "waiting",
+        "wait": {
+          "invoke": {
+            "kind": "workflow",
+            "slug": "refund",
+            "version": "v1"
+          },
+          "inputJson": "eyJhIjoxfQ==",
+          "timeoutMs": "60000"
+        }
+      },
+      {
+        "name": "decision",
+        "type": "select",
+        "state": "waiting",
+        "branches": {
+          "approved": {
+            "event": "order.approved:ord_123",
+            "filterJson": "eyJlcSI6W1siYW1vdW50IiwiMTAwIl1dfQ==",
+            "timeoutMs": "604800000"
+          }
+        }
+      }
+    ]
+  }
+}
