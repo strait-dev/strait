@@ -41,9 +41,9 @@ func panicOf(f func()) (raised string) {
 	return ""
 }
 
-func TestGoroutinesOfAHelper(t *testing.T) {
-	t.Parallel()
-
+// testBrokenHelpers proves that a helper that breaks fails its test. TestHarness runs it, and
+// it needs no stack.
+func testBrokenHelpers(t *testing.T) {
 	t.Run("a panic stops no other goroutine and every wait raises it with its stack", func(t *testing.T) {
 		t.Parallel()
 
@@ -79,52 +79,52 @@ func TestGoroutinesOfAHelper(t *testing.T) {
 
 		assert.True(t, ran.Load())
 	})
-}
 
-func TestStopReportsABrokenHelper(t *testing.T) {
-	t.Parallel()
+	t.Run("stop reports a broken helper and goes on", func(t *testing.T) {
+		t.Parallel()
 
-	tb := &failingTB{}
-	s := &Stack{tb: tb}
-	var g goroutines
-	g.Go("proxy", func() { panic("broken proxy") })
-	after := false
+		tb := &failingTB{}
+		s := &Stack{tb: tb}
+		var g goroutines
+		g.Go("proxy", func() { panic("broken proxy") })
+		after := false
 
-	s.close("a helper", g.Wait)
-	s.close("the next helper", func() { after = true })
+		s.close("a helper", g.Wait)
+		s.close("the next helper", func() { after = true })
 
-	require.Len(t, tb.failures, 1)
-	assert.Contains(t, tb.failures[0], "broken proxy")
-	assert.True(t, after, "the steps after a broken one still run")
-}
+		require.Len(t, tb.failures, 1)
+		assert.Contains(t, tb.failures[0], "broken proxy")
+		assert.True(t, after, "the steps after a broken one still run")
+	})
 
-func TestLoadRaisesABrokenTrigger(t *testing.T) {
-	t.Parallel()
+	t.Run("a load raises the panic of a trigger at every stop", func(t *testing.T) {
+		t.Parallel()
 
-	s := &Stack{}
-	var calls atomic.Int64
-	load := s.startLoad(t.Context(), loadParams{rate: 1000, concurrency: 4, timeout: time.Minute, prefix: "run"},
-		func(_ context.Context, key string) (string, error) {
-			if calls.Add(1) == 3 {
-				panic("broken trigger")
-			}
-			return key, nil
-		})
-	require.Eventually(t, func() bool { return calls.Load() >= 3 }, 10*time.Second, time.Millisecond)
+		s := &Stack{}
+		var calls atomic.Int64
+		load := s.startLoad(t.Context(), loadParams{rate: 1000, concurrency: 4, timeout: time.Minute, prefix: "run"},
+			func(_ context.Context, key string) (string, error) {
+				if calls.Add(1) == 3 {
+					panic("broken trigger")
+				}
+				return key, nil
+			})
+		require.Eventually(t, func() bool { return calls.Load() >= 3 }, 10*time.Second, time.Millisecond)
 
-	assert.Contains(t, panicOf(func() { load.Stop() }), "broken trigger")
-	assert.Contains(t, panicOf(func() { load.Stop() }), "broken trigger", "a second stop says it again")
-}
+		assert.Contains(t, panicOf(func() { load.Stop() }), "broken trigger")
+		assert.Contains(t, panicOf(func() { load.Stop() }), "broken trigger", "a second stop says it again")
+	})
 
-func TestScanLogsReportsALineItCannotHold(t *testing.T) {
-	t.Parallel()
+	t.Run("a log line that is too long is reported", func(t *testing.T) {
+		t.Parallel()
 
-	p := &Process{spec: ProcessSpec{Name: "api"}}
-	logs := strings.NewReader("first\n" + strings.Repeat("x", 2<<20) + "\nlast\n")
+		p := &Process{spec: ProcessSpec{Name: "api"}}
+		logs := strings.NewReader("first\n" + strings.Repeat("x", 2<<20) + "\nlast\n")
 
-	err := p.scanLogs(logs, func() {})
+		err := p.scanLogs(logs, func() {})
 
-	require.ErrorContains(t, err, "api")
-	assert.Equal(t, []string{"first"}, p.logTail)
-	assert.Zero(t, logs.Len(), "the pipe is emptied, because a full one stops the process")
+		require.ErrorContains(t, err, "api")
+		assert.Equal(t, []string{"first"}, p.logTail)
+		assert.Zero(t, logs.Len(), "the pipe is emptied, because a full one stops the process")
+	})
 }
