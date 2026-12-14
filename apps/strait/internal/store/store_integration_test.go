@@ -4276,7 +4276,7 @@ func assertRunEqual(t *testing.T, want, got *domain.JobRun) {
 	t.Helper()
 	require.NotNil(t, got)
 
-	testutil.AssertEqual(t, got, want, testutil.IgnoreFields(domain.JobRun{}, "Payload", "Result", "NextRetryAt", "ExpiresAt"), testutil.EquateEmpty())
+	testutil.AssertEqual(t, got, want, testutil.IgnoreFields(domain.JobRun{}, "Payload", "Result", "NextRetryAt", "ExpiresAt", "Clock"), testutil.EquateEmpty())
 
 	if len(got.Payload) != 0 || len(want.Payload) != 0 {
 		testutil.AssertJSONEqual(t, got.Payload, want.Payload)

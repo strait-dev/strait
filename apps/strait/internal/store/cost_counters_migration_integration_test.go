@@ -33,7 +33,7 @@ func TestCostBudgetCountersMigration(t *testing.T) {
 		}
 		// Plain SQL: the store's inserts write columns and tables that later versions add or rename.
 		jobID, runID := uuid.NewString(), uuid.NewString()
-		_, err = pool.Exec(ctx, `INSERT INTO jobs (id, project_id, name, slug, endpoint_url) VALUES ($1, $2, 'j', $1, 'https://example.com')`,
+		_, err = pool.Exec(ctx, `INSERT INTO jobs (id, project_id, name, slug, endpoint_url) VALUES ($1, $2, 'j', 'j', 'https://example.com')`,
 			jobID, project)
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, `INSERT INTO runs (id, project_id, definition_id, state) VALUES ($1, $2, $3, 'running')`,
