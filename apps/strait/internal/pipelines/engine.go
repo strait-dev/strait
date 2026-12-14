@@ -510,7 +510,8 @@ func initialPipelineStepRuns(pipelineRunID string, steps []domain.PipelineStep) 
 			PipelineStepID: step.ID,
 			StepRef:        step.StepRef,
 			DepsCompleted:  0,
-			DepsRequired:   len(step.DependsOn),
+			// The end of a step counts once for a dependent that names it twice.
+			DepsRequired: len(lo.Uniq(step.DependsOn)),
 		}
 		if len(step.DependsOn) == 0 {
 			sr.Status = domain.StepPending

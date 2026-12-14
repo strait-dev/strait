@@ -29,18 +29,20 @@ func retryStepRuns(
 	for i := range steps {
 		step := &steps[i]
 		sr := &stepRuns[i]
+		// The end of a step counts once for a dependent that names it twice.
+		dependsOn := lo.Uniq(step.DependsOn)
 		*sr = domain.PipelineStepRun{
 			ID:             uuid.Must(uuid.NewV7()).String(),
 			PipelineRunID:  pipelineRunID,
 			PipelineStepID: step.ID,
 			StepRef:        step.StepRef,
-			DepsRequired:   len(step.DependsOn),
+			DepsRequired:   len(dependsOn),
 		}
 
 		if original, ok := completed[step.StepRef]; ok {
 			finished := now
 			sr.Status = domain.StepCompleted
-			sr.DepsCompleted = len(step.DependsOn)
+			sr.DepsCompleted = len(dependsOn)
 			sr.Output = cloneRaw(original.Output)
 			sr.StartedAt, sr.FinishedAt = &finished, &finished
 			sr.Counted = true
@@ -48,12 +50,12 @@ func retryStepRuns(
 		}
 
 		// The pre-completed parents already count.
-		for _, dep := range step.DependsOn {
+		for _, dep := range dependsOn {
 			if _, ok := completed[dep]; ok {
 				sr.DepsCompleted++
 			}
 		}
-		if sr.DepsCompleted == len(step.DependsOn) {
+		if sr.DepsCompleted == len(dependsOn) {
 			sr.Status = domain.StepPending
 		} else {
 			sr.Status = domain.StepWaiting
