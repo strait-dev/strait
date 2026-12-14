@@ -134,7 +134,7 @@ func TestTRIG042_PipelineRunLimitHoldsAcrossCreations(t *testing.T) {
 	create := func(q *store.Queries) error {
 		return q.CreatePipelineRunBootstrap(ctx, &domain.PipelineRun{
 			ID: uuid.Must(uuid.NewV7()).String(), PipelineID: wf.ID, ProjectID: wf.ProjectID,
-			Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual,
+			Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual,
 		}, nil, time.Now(), 1)
 	}
 
@@ -325,7 +325,7 @@ func TestTRIG048_CronPipelineRunLookup(t *testing.T) {
 		assert.False(t, exists(f.job.ProjectID))
 		require.NoError(t, f.st.CreatePipelineRun(ctx, &domain.PipelineRun{
 			ID: uuid.Must(uuid.NewV7()).String(), PipelineID: wf.ID, ProjectID: f.job.ProjectID,
-			Status: domain.WfStatusPending, TriggeredBy: domain.TriggerCron,
+			Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerCron,
 			Tags: map[string]string{cronTagFireKey: key},
 		}))
 		assert.True(t, exists(f.job.ProjectID))

@@ -166,7 +166,7 @@ func takeOverJobKeys(ctx context.Context, db DBTX, claims []JobKeyClaim, held []
 		UPDATE trigger_keys k
 		SET run_id = t.run_id, created_at = NOW(), expires_at = NOW() + $3::bigint * INTERVAL '1 microsecond'
 		FROM unnest($1::uuid[], $2::uuid[]) AS t(id, run_id)
-		WHERE k.id = t.id AND `+triggerKeyFree("runs", "state", triggerKeyHeldRunStates)+`
+		WHERE k.id = t.id AND `+triggerKeyFree("runs", triggerKeyHeldRun)+`
 		RETURNING k.id::text`, rowIDs, runIDs, TriggerKeyTTL.Microseconds())
 	if err != nil {
 		return fmt.Errorf("claim trigger keys: take over: %w", err)

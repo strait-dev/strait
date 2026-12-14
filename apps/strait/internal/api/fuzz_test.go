@@ -135,7 +135,7 @@ func FuzzActiveVersionsResponse(f *testing.F) {
 	ms := &APIStoreMock{
 		ListActivePipelineVersionsFunc: func(_ context.Context, _ string) ([]store.ActiveVersion, error) {
 			return []store.ActiveVersion{
-				{VersionID: "v-1", Version: 1, Pending: 0, Running: 2, Paused: 0, Total: 2},
+				{VersionID: "v-1", Version: 1, Running: 2, Paused: 0, Total: 2},
 			}, nil
 		},
 	}

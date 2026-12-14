@@ -32,7 +32,7 @@ func TestIntegration_PlanOrderIsTheEngineStartOrder_PIPE209(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			f := newReopenFixture(t)
+			f := newPipelineRouteFixture(t)
 			wf := testutil.MustCreatePipeline(t, ctx, f.q, &testutil.PipelineOpts{ProjectID: &f.project})
 			_, err := f.db.Pool.Exec(ctx, `UPDATE pipelines SET max_parallel_steps = 1 WHERE id = $1`, wf.ID)
 			require.NoError(t, err)

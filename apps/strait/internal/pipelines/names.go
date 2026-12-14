@@ -2,9 +2,10 @@ package pipelines
 
 // Field names of the writes that move a step or pipeline run.
 const (
-	fieldError      = "error"
-	fieldFinishedAt = "finished_at"
-	fieldStartedAt  = "started_at"
+	fieldError         = "error"
+	fieldFailureReason = "failure_reason"
+	fieldFinishedAt    = "finished_at"
+	fieldStartedAt     = "started_at"
 )
 
 // Keys of the event, audit and notification payloads.

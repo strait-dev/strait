@@ -123,25 +123,6 @@ func TestPipelineRuns_PauseResume(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	for _, pipelineRunID := range pipelineRunIDs {
-		run, err := testStore.GetPipelineRun(ctx, pipelineRunID)
-		require.NoError(t,
-
-			err)
-
-		if run.Status == domain.WfStatusPending {
-			require.NoError(t,
-
-				testStore.
-					UpdatePipelineRunStatus(ctx, pipelineRunID,
-						domain.
-							WfStatusPending,
-
-						domain.WfStatusRunning,
-
-						nil))
-		}
-	}
 
 	var pauseIdx atomic.Int64
 	pauseTargeter := func(tgt *vegeta.Target) error {

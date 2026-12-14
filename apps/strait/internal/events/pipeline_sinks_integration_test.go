@@ -41,8 +41,8 @@ func TestRelayPipelineSinksOnPostgres(t *testing.T) {
 
 	started := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
 	finished := started.Add(2 * time.Second)
-	require.NoError(t, f.queries.UpdatePipelineRunStatus(f.ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning,
-		map[string]any{"started_at": started}))
+	_, err := eventsDB.Pool.Exec(f.ctx, `UPDATE pipeline_runs SET started_at = $2 WHERE id = $1`, run.ID, started)
+	require.NoError(t, err)
 	require.NoError(t, f.queries.UpdateStepRunStatus(f.ctx, stepRun.ID, domain.StepRunning,
 		map[string]any{"started_at": started}))
 	require.NoError(t, f.queries.UpdateStepRunStatus(f.ctx, stepRun.ID, domain.StepFailed,
@@ -77,7 +77,7 @@ func TestRelayPipelineSinksOnPostgres(t *testing.T) {
 				states = append(states, envelope.Record.State)
 			}
 		}
-		assert.Equal(t, []string{"pending", "running", "failed"}, states)
+		assert.Equal(t, []string{"running", "failed"}, states)
 	})
 
 	t.Run("EVT-220 PIPE-185 the run and its failed step are exported", func(t *testing.T) {

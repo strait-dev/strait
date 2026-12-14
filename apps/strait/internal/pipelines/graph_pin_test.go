@@ -15,18 +15,7 @@ func graphStep(ref string, dependsOn ...string) domain.PipelineStep {
 
 func compensationRefs(t *testing.T, steps []domain.PipelineStep) []string {
 	t.Helper()
-	stepRuns := make([]domain.PipelineStepRun, len(steps))
-	for i := range steps {
-		stepRuns[i] = domain.PipelineStepRun{ID: "run-" + steps[i].StepRef, StepRef: steps[i].StepRef, Status: domain.StepCompleted}
-	}
-	plan, err := BuildCompensationPlan("wr-1", steps, stepRuns)
-	require.NoError(t, err)
-	require.NotNil(t, plan)
-	refs := make([]string, len(plan.Steps))
-	for i := range plan.Steps {
-		refs[i] = plan.Steps[i].StepRef
-	}
-	return refs
+	return planRefs(NewUndoPlan(undoTestRun(), steps, completedWork(steps)))
 }
 
 func simulatedOrder(t *testing.T, steps []domain.PipelineStep) []string {

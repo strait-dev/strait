@@ -85,7 +85,7 @@ func TestBoundKeysStayInTheirEnvironment(t *testing.T) {
 		"project_id": projectID, "name": "staged", "slug": "staged",
 		"steps": []map[string]any{{"step_ref": "one", "job_id": job.ID}},
 	})
-	run := &domain.PipelineRun{ID: testutil.ID("bound-keys-run"), PipelineID: pipeline, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual}
+	run := &domain.PipelineRun{ID: testutil.ID("bound-keys-run"), PipelineID: pipeline, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual}
 	require.NoError(t, api.admin.CreatePipelineRun(ctx, run))
 	channel := created(t, "/v1/notification-channels", map[string]any{
 		"name": "staged", "channel_type": "webhook", "config": map[string]any{"url": "https://example.com/hook"},

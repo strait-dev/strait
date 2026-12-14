@@ -363,7 +363,7 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 			WHERE project_id = $1 AND index_state IN ('pipeline_running', 'pipeline_paused')
 		) OR EXISTS (
 			SELECT 1 FROM pipeline_runs
-			WHERE project_id = $1 AND status IN ('pending', 'running', 'paused', 'compensating')
+			WHERE project_id = $1 AND (status IN ('running', 'paused') OR undo_state = 'running')
 		)`, id,
 	).Scan(&active)
 	if err != nil {

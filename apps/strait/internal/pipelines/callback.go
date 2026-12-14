@@ -51,8 +51,7 @@ type CallbackStore interface {
 	// project in one statement.
 	CompleteFinishedPipelineRuns(ctx context.Context, scope storepkg.ProjectScope, runs []storepkg.PipelineRunHeld, finishedAt time.Time) ([]string, error)
 	GetPipelineStepCompletionSummaryScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) (storepkg.PipelineStepCompletionSummary, error)
-	MarkCompensationRunTerminalByJobRunID(ctx context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
-	CountIncompleteCompensationRunsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) (int, error)
+	undoStore
 	CreatePipelineStepDecisions(ctx context.Context, decisions []*domain.PipelineStepDecision) error
 	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.PipelineStepRun, error)
 	GetPipelineStepRun(ctx context.Context, id string) (*domain.PipelineStepRun, error)
@@ -106,8 +105,22 @@ type CallbackStore interface {
 	ListPipelineEnvironmentIDs(ctx context.Context, scope storepkg.ProjectScope, pipelineID string, version int) ([]string, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	GetPipelineSnapshotScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.PipelineSnapshot, error)
-	ListStepRunsWithCounts(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]domain.PipelineStepRun, error)
-	ReopenStepRuns(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, reopen []storepkg.StepReopen, uncount map[string]int) (int64, error)
+}
+
+// undoStore is what the undo of a pipeline run reads and writes.
+type undoStore interface {
+	BeginPipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) (bool, error)
+	WakePipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, delay time.Duration) error
+	EndPipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, state domain.UndoState) error
+	CancelIdleJobRunsByPipelineRun(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
+	ListUndoStepWork(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]storepkg.UndoStepWork, error)
+	CreateUndoSteps(ctx context.Context, scope storepkg.ProjectScope, steps []domain.CompensationRun) error
+	SettleUndoSteps(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) error
+	StartUndoSteps(ctx context.Context, scope storepkg.ProjectScope, ids, jobRunIDs []string) error
+	FailUndoStep(ctx context.Context, scope storepkg.ProjectScope, id, reason string) error
+	ListUndoSteps(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]domain.CompensationRun, error)
+	HasPipelineRetry(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) (bool, error)
+	StartRunsHeldByUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]string, error)
 }
 
 // NewStepCallback creates a new step callback handler for pipeline progression.
@@ -167,8 +180,8 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 	root := s.outside()
 	defer s.after(ctx, func(ctx context.Context) { root.tryReleaseDependencyRuns(ctx, run) })
 
-	if handled, err := s.handleCompensationJobTerminal(ctx, run); handled || err != nil {
-		return err
+	if s.wakeUndoOfJob(ctx, run) {
+		return nil
 	}
 
 	if run.PipelineStepRunID == "" {
@@ -391,7 +404,11 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 	if err != nil {
 		return fmt.Errorf("lock pipeline step of job run: %w", err)
 	}
-	if stepRun == nil || stepRun.Status.IsTerminal() {
+	if stepRun == nil {
+		return nil
+	}
+	if stepRun.Status.IsTerminal() {
+		s.wakeUndoOfStep(ctx, wfRun)
 		return nil
 	}
 	wc, err := s.wfCtxFor(ctx, wfRun)
@@ -445,65 +462,6 @@ func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain
 			}
 		},
 	}
-}
-
-func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *domain.JobRun) (bool, error) {
-	if !isCompensationJobRun(run) {
-		return false, nil
-	}
-
-	status := domain.CompensationCompleted
-	errMsg := run.Error
-	if run.Status != domain.RunStateCompleted {
-		status = domain.CompensationFailed
-		if errMsg == "" {
-			errMsg = fmt.Sprintf("compensation job ended with status %s", run.Status)
-		}
-	}
-
-	finishedAt := time.Now()
-	compRun, err := s.store.MarkCompensationRunTerminalByJobRunID(ctx, run.ID, status, run.Result, errMsg, finishedAt)
-	if err != nil {
-		return true, fmt.Errorf("mark compensation run terminal: %w", err)
-	}
-
-	if status == domain.CompensationFailed {
-		if err := s.setPipelineRunStatus(ctx, run.ProjectID, compRun.PipelineRunID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
-			fieldFinishedAt: finishedAt,
-			fieldError:      errMsg,
-		}); err != nil {
-			return true, fmt.Errorf("mark pipeline compensation failed: %w", err)
-		}
-		return true, nil
-	}
-
-	scope, err := projectScopeOf(run.ProjectID)
-	if err != nil {
-		return true, err
-	}
-	remaining, err := s.store.CountIncompleteCompensationRunsScoped(ctx, scope, compRun.PipelineRunID)
-	if err != nil {
-		return true, fmt.Errorf("count incomplete compensation runs: %w", err)
-	}
-	if remaining == 0 {
-		if err := s.setPipelineRunStatus(ctx, run.ProjectID, compRun.PipelineRunID, domain.WfStatusCompensating, domain.WfStatusCompensated, map[string]any{
-			fieldFinishedAt: finishedAt,
-		}); err != nil {
-			return true, fmt.Errorf("mark pipeline compensated: %w", err)
-		}
-	}
-
-	return true, nil
-}
-
-func isCompensationJobRun(run *domain.JobRun) bool {
-	if run == nil {
-		return false
-	}
-	if run.Metadata == nil {
-		return false
-	}
-	return run.Metadata[domain.RunMetadataCompensationRunID] != ""
 }
 
 func (s *StepCallback) finishEventStep(ctx context.Context, trigger *domain.EventTrigger) error {

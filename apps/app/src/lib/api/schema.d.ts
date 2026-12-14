@@ -3349,14 +3349,14 @@ export type paths = {
         };
         /**
          * Get a pipeline run
-         * @description Returns details of a specific pipeline run including step statuses.
+         * @description Returns a pipeline run. undo_state says how far the undo of an ended run is, and failure_reason why a run failed: job_error for a step that failed, system_error for a run that Strait ended.
          */
         get: operations["get-pipeline-run"];
         put?: never;
         post?: never;
         /**
          * Cancel a pipeline run
-         * @description Cancels an active pipeline run and all its pending steps.
+         * @description Cancels an active pipeline run and its open steps. The run is canceled at once, and its undo starts if a step has a compensation_job_id. A run that ended is not changed.
          */
         delete: operations["cancel-pipeline-run"];
         options?: never;
@@ -3394,8 +3394,8 @@ export type paths = {
         get?: never;
         put?: never;
         /**
-         * Compensate a failed pipeline run
-         * @description Triggers compensation for previously completed steps in reverse topological order. Only valid for failed or timed_out runs.
+         * Undo a pipeline run
+         * @description Starts the undo of a failed, timed out or canceled pipeline run and returns the run with undo_state running. The undo waits until no step is under way, then runs the compensation job of every step that completed, or that started and never answered, in reverse dependency order. The run keeps its status. 409 when no step has a compensation job or when the run was retried.
          */
         post: operations["compensate-pipeline-run"];
         delete?: never;
@@ -3413,7 +3413,7 @@ export type paths = {
         };
         /**
          * Get compensation plan
-         * @description Returns the compensation plan for a pipeline run without executing it. Shows which steps would be compensated and in what order.
+         * @description Returns the undo of a pipeline run: the steps in the order they are undone, with the status of each once the undo made its plan. Before that it is a preview.
          */
         get: operations["get-compensation-plan"];
         put?: never;
@@ -3555,7 +3555,7 @@ export type paths = {
         put?: never;
         /**
          * Retry a pipeline run
-         * @description Retries a failed pipeline run from the beginning. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.
+         * @description Creates a pipeline run linked to one that ended. It takes over the steps that completed and runs the others again. The run that ended does not change. While that run is being undone, the new one waits, and the steps that were undone run again. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.
          */
         post: operations["retry-pipeline-run"];
         delete?: never;
@@ -3635,7 +3635,7 @@ export type paths = {
         put?: never;
         /**
          * Replay a pipeline subtree
-         * @description Replays a pipeline step and all of its downstream dependent steps. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.
+         * @description Creates a pipeline run linked to one that ended. It runs this step, every step after it, and every unfinished step again, and takes over the other steps that completed. The run that ended does not change. While that run is being undone, the new one waits. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.
          */
         post: operations["replay-pipeline-subtree"];
         delete?: never;
@@ -3655,7 +3655,7 @@ export type paths = {
         put?: never;
         /**
          * Retry a pipeline step
-         * @description Retries a failed pipeline step. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.
+         * @description Creates a pipeline run linked to one that ended. It takes over the steps that completed, and runs this step and every unfinished step again. The run that ended does not change. While that run is being undone, the new one waits. 409 when a step that completed already used the result of this one: replay the subtree instead. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.
          */
         post: operations["retry-pipeline-step"];
         delete?: never;
@@ -5488,8 +5488,6 @@ export type components = {
             /** Format: int64 */
             paused: number;
             /** Format: int64 */
-            pending: number;
-            /** Format: int64 */
             running: number;
             /** Format: int64 */
             total: number;
@@ -6131,24 +6129,6 @@ export type components = {
             project_id?: string;
             slug?: string;
         };
-        CompensationPlan: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example http://localhost:8080/schemas/CompensationPlan.json
-             */
-            readonly $schema?: string;
-            PipelineRunID: string;
-            Steps: components["schemas"]["CompensationStep"][] | null;
-        };
-        CompensationStep: {
-            CompensationJobID: string;
-            OriginalOutput: unknown;
-            StepRef: string;
-            StepRunID: string;
-            /** Format: int64 */
-            TimeoutSecs: number;
-        };
         CostAnalytics: {
             /**
              * Format: uri
@@ -6531,6 +6511,7 @@ export type components = {
             };
             /** Format: int64 */
             timeout_secs?: number;
+            undo_on_failure?: boolean;
             version_policy?: string;
         };
         CreateProjectRequest: {
@@ -7668,6 +7649,7 @@ export type components = {
             };
             /** Format: int64 */
             timeout_secs?: number;
+            undo_on_failure?: boolean;
             /** Format: date-time */
             updated_at: string;
             updated_by?: string;
@@ -7693,6 +7675,8 @@ export type components = {
             expected_completion_at?: string;
             /** Format: date-time */
             expires_at?: string;
+            /** @enum {string} */
+            failure_reason?: "job_error" | "system_error";
             /** Format: date-time */
             finished_at?: string;
             id: string;
@@ -7711,7 +7695,7 @@ export type components = {
             /** Format: date-time */
             started_at?: string;
             /** @enum {string} */
-            status: "pending" | "running" | "paused" | "completed" | "failed" | "timed_out" | "canceled" | "compensating" | "compensated" | "compensation_failed";
+            status: "running" | "paused" | "completed" | "failed" | "timed_out" | "canceled";
             tags?: {
                 [key: string]: string;
             };
@@ -7719,6 +7703,10 @@ export type components = {
                 [key: string]: string;
             };
             triggered_by: string;
+            undo_on_failure?: boolean;
+            /** @enum {string} */
+            undo_state?: "running" | "done" | "failed";
+            waits_for_undo_of?: string;
         };
         PipelineStep: {
             approval_approvers?: string[] | null;
@@ -8739,6 +8727,32 @@ export type components = {
             /** Format: int64 */
             version?: number;
         };
+        UndoPlan: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/UndoPlan.json
+             */
+            readonly $schema?: string;
+            pipeline_run_id: string;
+            steps: components["schemas"]["UndoPlanStep"][] | null;
+            undo_state?: string;
+        };
+        UndoPlanStep: {
+            compensation_job_id: string;
+            error?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            job_run_id?: string;
+            original_output?: unknown;
+            /** Format: date-time */
+            started_at?: string;
+            status?: string;
+            step_ref: string;
+            step_run_id: string;
+            /** Format: int64 */
+            timeout_secs?: number;
+        };
         UpdateAnomalyConfigRequest: {
             /**
              * Format: uri
@@ -8985,6 +8999,7 @@ export type components = {
             };
             /** Format: int64 */
             timeout_secs?: number;
+            undo_on_failure?: boolean;
             version_policy?: string;
         };
         UpdatePipelineResponseBody: {
@@ -9021,6 +9036,7 @@ export type components = {
             };
             /** Format: int64 */
             timeout_secs?: number;
+            undo_on_failure?: boolean;
             /** Format: date-time */
             updated_at: string;
             updated_by?: string;
@@ -24112,7 +24128,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompensationPlan"];
+                    "application/json": components["schemas"]["PipelineRun"];
                 };
             };
             /** @description Bad Request */
@@ -24151,6 +24167,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unprocessable Entity */
             422: {
                 headers: {
@@ -24162,6 +24187,15 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24188,7 +24222,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompensationPlan"];
+                    "application/json": components["schemas"]["UndoPlan"];
                 };
             };
             /** @description Bad Request */
@@ -25034,7 +25068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PipelineRun"];
                 };
             };
             /** @description Bad Request */
@@ -25120,7 +25154,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PipelineRun"];
                 };
             };
             /** @description Bad Request */

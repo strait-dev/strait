@@ -719,3 +719,13 @@ func limitedJobCreatesOf(mock *APIStoreMock) int {
 	n, _ := limitedJobCreates.get(mock)
 	return n
 }
+
+// ListUndoSteps and ListUndoStepWork answer that no undo made a plan and that no step left anything
+// behind. The plan itself is proved in internal/pipelines.
+func (mock *APIStoreMock) ListUndoSteps(context.Context, store.ProjectScope, string) ([]domain.CompensationRun, error) {
+	return nil, nil
+}
+
+func (mock *APIStoreMock) ListUndoStepWork(context.Context, store.ProjectScope, string) ([]store.UndoStepWork, error) {
+	return nil, nil
+}

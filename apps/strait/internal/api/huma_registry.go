@@ -1661,13 +1661,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-pipeline-run", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}",
-		Summary: "Get a pipeline run", Description: "Returns details of a specific pipeline run including step statuses.",
+		Summary: "Get a pipeline run", Description: "Returns a pipeline run. undo_state says how far the undo of an ended run is, and failure_reason why a run failed: job_error for a step that failed, system_error for a run that Strait ended.",
 		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
 	}, s.handleGetPipelineRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "cancel-pipeline-run", Method: http.MethodDelete, Path: "/v1/pipeline-runs/{pipelineRunID}",
-		Summary: "Cancel a pipeline run", Description: "Cancels an active pipeline run and all its pending steps.",
+		Summary: "Cancel a pipeline run", Description: "Cancels an active pipeline run and its open steps. The run is canceled at once, and its undo starts if a step has a compensation_job_id. A run that ended is not changed.",
 		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleCancelPipelineRun)
 
@@ -1734,32 +1734,32 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "retry-pipeline-step", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry",
-		Summary: "Retry a pipeline step", Description: "Retries a failed pipeline step. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
+		Summary: "Retry a pipeline step", Description: "Creates a pipeline run linked to one that ended. It takes over the steps that completed, and runs this step and every unfinished step again. The run that ended does not change. While that run is being undone, the new one waits. 409 when a step that completed already used the result of this one: replay the subtree instead. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
 		Tags: []string{tagPipelineSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
 	}, s.handleRetryPipelineStep)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-pipeline-subtree", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree",
-		Summary: "Replay a pipeline subtree", Description: "Replays a pipeline step and all of its downstream dependent steps. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
+		Summary: "Replay a pipeline subtree", Description: "Creates a pipeline run linked to one that ended. It runs this step, every step after it, and every unfinished step again, and takes over the other steps that completed. The run that ended does not change. While that run is being undone, the new one waits. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
 		Tags: []string{tagPipelineSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
 	}, s.handleReplayPipelineSubtree)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "retry-pipeline-run", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/retry",
-		Summary: "Retry a pipeline run", Description: "Retries a failed pipeline run from the beginning. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
+		Summary: "Retry a pipeline run", Description: "Creates a pipeline run linked to one that ended. It takes over the steps that completed and runs the others again. The run that ended does not change. While that run is being undone, the new one waits, and the steps that were undone run again. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
 		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
 	}, s.handleRetryPipelineRun)
 
 	// -- Compensation --
 	RegisterTypedOp(api, OpMeta{
 		ID: "compensate-pipeline-run", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/compensate",
-		Summary: "Compensate a failed pipeline run", Description: "Triggers compensation for previously completed steps in reverse topological order. Only valid for failed or timed_out runs.",
-		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		Summary: "Undo a pipeline run", Description: "Starts the undo of a failed, timed out or canceled pipeline run and returns the run with undo_state running. The undo waits until no step is under way, then runs the compensation job of every step that completed, or that started and never answered, in reverse dependency order. The run keeps its status. 409 when no step has a compensation job or when the run was retried.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
 	}, s.handleCompensatePipelineRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-compensation-plan", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/compensation-plan",
-		Summary: "Get compensation plan", Description: "Returns the compensation plan for a pipeline run without executing it. Shows which steps would be compensated and in what order.",
+		Summary: "Get compensation plan", Description: "Returns the undo of a pipeline run: the steps in the order they are undone, with the status of each once the undo made its plan. Before that it is a preview.",
 		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleGetCompensationPlan)
 

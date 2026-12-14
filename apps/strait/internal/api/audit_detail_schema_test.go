@@ -135,7 +135,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionPipelineRunResumed:              {"pipeline_id": "wf-1"},
 	domain.AuditActionPipelineDeadLetterReplayed:      {"kind": "sleep", "subject_id": "subject-1"},
 	domain.AuditActionPipelineRunRetried:              {"original_run_id": "wf-run-old"},
-	domain.AuditActionPipelineRunSubtreeReplayed:      {"from_step_ref": "step-a", "reset_steps": 3},
+	domain.AuditActionPipelineRunSubtreeReplayed:      {"original_run_id": "wf-run-old", "from_step_ref": "step-a"},
 	domain.AuditActionPipelineRunBulkCancelled:        {"total": 5, "count": 5},
 	domain.AuditActionPipelineRunBulkReplayed:         {"total": 5, "count": 5},
 	domain.AuditActionPipelineRunCompensated:          {"pipeline_id": "wf-1"},

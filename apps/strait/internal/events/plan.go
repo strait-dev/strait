@@ -97,7 +97,7 @@ func (e *batchEvent) mayDeliver() bool {
 		return true
 	}
 	if e.pipeline != nil {
-		_, announced := pipelineWebhookType(e.pipeline.State)
+		_, announced := e.pipeline.webhookType()
 		return announced
 	}
 	if !e.fansOut() || e.event.Topic == topicRunDeleted {
@@ -207,7 +207,7 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 			continue
 		}
 		if e.pipeline != nil {
-			e.hooks = pipelineHooks(hooks[e.event.ProjectID], e.pipeline.State)
+			e.hooks = pipelineHooks(hooks[e.event.ProjectID], *e.pipeline)
 			continue
 		}
 		if e.approval != nil {

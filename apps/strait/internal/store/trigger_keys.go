@@ -34,10 +34,12 @@ const TriggerKeyTTL = 24 * time.Hour
 
 // The states in which a run keeps its key past the window. An expired run never
 // did its work, so a repeat of its trigger must find it instead of starting
-// another.
+// another. A pipeline run also keeps it until its undo has ended.
 const (
-	triggerKeyHeldRunStates      = `('scheduled', 'queued', 'running', 'waiting', 'paused', 'expired')`
-	triggerKeyHeldPipelineStates = `('pending', 'running', 'paused', 'compensating')`
+	triggerKeyHeldRunStates = `('scheduled', 'queued', 'running', 'waiting', 'paused', 'expired')`
+	// state-ok: read for the one run a key points at, found by its id.
+	triggerKeyHeldRun      = `r.state IN ` + triggerKeyHeldRunStates
+	triggerKeyHeldPipeline = `(r.status IN ('running', 'paused') OR r.undo_state = 'running')`
 )
 
 // TriggerKey is one idempotency key of a job or a pipeline.
@@ -67,21 +69,21 @@ func triggerKeyClaimSQL(definitions, environment string) string {
 
 // triggerKeyTakeOverSQL hands a locked key to a new run when the run it points
 // at no longer answers for it.
-func triggerKeyTakeOverSQL(runs, state, heldStates string) string {
+func triggerKeyTakeOverSQL(runs, held string) string {
 	return `
 		UPDATE trigger_keys k
 		SET run_id = $2::uuid, created_at = NOW(), expires_at = NOW() + $3::bigint * INTERVAL '1 microsecond'
 		WHERE k.id = $1::uuid
-		  AND ` + triggerKeyFree(runs, state, heldStates)
+		  AND ` + triggerKeyFree(runs, held)
 }
 
 // triggerKeyFree is the condition that the run key k points at no longer answers for it: gone,
 // or no longer holding it with the window closed.
-func triggerKeyFree(runs, state, heldStates string) string {
+func triggerKeyFree(runs, held string) string {
 	return `NOT EXISTS (
 			SELECT 1 FROM ` + runs + ` r
 			WHERE r.id = k.run_id AND r.project_id = k.project_id
-			  AND (k.expires_at > NOW() OR r.` + state + ` IN ` + heldStates + `))`
+			  AND (k.expires_at > NOW() OR ` + held + `))`
 }
 
 // ClaimTriggerKey gives key to runID inside db's transaction. When the key
@@ -94,11 +96,11 @@ func ClaimTriggerKey(ctx context.Context, db DBTX, key TriggerKey, runID string)
 	defer span.End()
 
 	claim := triggerKeyClaimSQL("jobs", "d.environment_id")
-	takeOver := triggerKeyTakeOverSQL("runs", "state", triggerKeyHeldRunStates)
+	takeOver := triggerKeyTakeOverSQL("runs", triggerKeyHeldRun)
 	notFound := ErrJobNotFound
 	if key.Kind == TriggerKeyPipeline {
 		claim = triggerKeyClaimSQL("pipelines", "NULL::uuid")
-		takeOver = triggerKeyTakeOverSQL("pipeline_runs", "status", triggerKeyHeldPipelineStates)
+		takeOver = triggerKeyTakeOverSQL("pipeline_runs", triggerKeyHeldPipeline)
 		notFound = ErrPipelineNotFound
 	}
 
@@ -218,7 +220,7 @@ func (q *Queries) DeleteExpiredIdempotencyEntries(ctx context.Context, limit int
 			SELECT k.id FROM trigger_keys k
 			WHERE k.expires_at <= NOW()
 			  AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = k.run_id AND r.state IN `+triggerKeyHeldRunStates+`)
-			  AND NOT EXISTS (SELECT 1 FROM pipeline_runs w WHERE w.id = k.run_id AND w.status IN `+triggerKeyHeldPipelineStates+`)
+			  AND NOT EXISTS (SELECT 1 FROM pipeline_runs r WHERE r.id = k.run_id AND `+triggerKeyHeldPipeline+`)
 			ORDER BY k.expires_at
 			LIMIT $1
 		)

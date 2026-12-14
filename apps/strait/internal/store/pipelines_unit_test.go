@@ -42,14 +42,15 @@ func fillPipelineDest(dest []any, id string, createdAt time.Time) {
 	*mustBe[**string](dest[10]) = &cron
 	*mustBe[**string](dest[11]) = &cronTimezone
 	*mustBe[*bool](dest[12]) = true
-	*mustBe[*[]byte](dest[13]) = []byte(`{"team":"platform"}`)
-	*mustBe[**string](dest[14]) = &versionID
-	*mustBe[**string](dest[15]) = &versionPolicy
-	*mustBe[*bool](dest[16]) = true
-	*mustBe[**string](dest[17]) = &createdBy
-	*mustBe[**string](dest[18]) = &updatedBy
-	*mustBe[*time.Time](dest[19]) = createdAt
-	*mustBe[*time.Time](dest[20]) = createdAt.Add(time.Minute)
+	*mustBe[*bool](dest[13]) = true
+	*mustBe[*[]byte](dest[14]) = []byte(`{"team":"platform"}`)
+	*mustBe[**string](dest[15]) = &versionID
+	*mustBe[**string](dest[16]) = &versionPolicy
+	*mustBe[*bool](dest[17]) = true
+	*mustBe[**string](dest[18]) = &createdBy
+	*mustBe[**string](dest[19]) = &updatedBy
+	*mustBe[*time.Time](dest[20]) = createdAt
+	*mustBe[*time.Time](dest[21]) = createdAt.Add(time.Minute)
 }
 
 func testPipeline() *domain.Pipeline {
@@ -66,6 +67,7 @@ func testPipeline() *domain.Pipeline {
 		Cron:                "*/5 * * * *",
 		CronTimezone:        "UTC",
 		SkipIfRunning:       true,
+		UndoOnFailure:       true,
 		BackwardsCompatible: true,
 		CreatedBy:           "user-create",
 		UpdatedBy:           "user-update",
@@ -109,7 +111,7 @@ func TestCreatePipeline(t *testing.T) {
 		require.Equal(t, 1, wf.Version)
 		require.Equal(t, createdAt, wf.CreatedAt)
 		require.Equal(t, 2, queryRows)
-		require.Len(t, insertArgs, 19)
+		require.Len(t, insertArgs, 20)
 		require.Empty(t, insertArgs[18], "a caller bound to no environment makes a project-wide pipeline")
 		require.Equal(t, "project-1", insertArgs[1])
 		require.JSONEq(t, `{"team":"platform"}`, string(mustBe[[]byte](insertArgs[12])))
@@ -405,9 +407,10 @@ func TestUpdatePipeline(t *testing.T) {
 		require.Len(t, statements, 2, "the row is locked before the update statement")
 		require.Contains(t, statements[0], "FOR UPDATE")
 		require.Contains(t, statements[1], "|| ':v' || version || '-pre'", "the snapshot is named from the locked row, not the caller copy")
-		require.Len(t, capturedArgs, 16)
+		require.Len(t, capturedArgs, 17)
 		require.NotEmpty(t, capturedArgs[12])
 		require.Equal(t, string(domain.VersionPolicyMinor), capturedArgs[14])
+		require.Equal(t, true, capturedArgs[16], "undo_on_failure")
 	})
 
 	t.Run("maps missing pipeline and wraps scan errors", func(t *testing.T) {
@@ -592,9 +595,10 @@ func TestScanPipeline(t *testing.T) {
 			*mustBe[*int](dest[8]) = 4
 			*mustBe[*int](dest[9]) = 2
 			*mustBe[*bool](dest[12]) = false
-			*mustBe[*bool](dest[16]) = false
-			*mustBe[*time.Time](dest[19]) = createdAt
+			*mustBe[*bool](dest[13]) = false
+			*mustBe[*bool](dest[17]) = false
 			*mustBe[*time.Time](dest[20]) = createdAt
+			*mustBe[*time.Time](dest[21]) = createdAt
 			return nil
 		}))
 
@@ -614,7 +618,7 @@ func TestScanPipeline(t *testing.T) {
 		t.Parallel()
 
 		_, err := scanPipeline(pipelineScanFunc(func(dest ...any) error {
-			*mustBe[*[]byte](dest[13]) = []byte(`{"broken"`)
+			*mustBe[*[]byte](dest[14]) = []byte(`{"broken"`)
 			return nil
 		}))
 		require.ErrorContains(t, err, "unmarshal job tags")

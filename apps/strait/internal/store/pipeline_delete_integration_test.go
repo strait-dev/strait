@@ -68,7 +68,7 @@ func TestDeletePipeline_RejectsActiveRuns(t *testing.T) {
 	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "delete-active-pipeline", Slug: "delete-active-pipeline-" + newID(), Enabled: true, Version: 1}
 	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	run := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual}
+	run := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 

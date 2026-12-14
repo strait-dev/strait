@@ -91,7 +91,7 @@ func TestDeliveryDedupeKey(t *testing.T) {
 		recorder := newRequestRecorder(t)
 		keys := []string{
 			recorder.send(t, pipeline("d-1", "sub-1", "wfr-1", "failed", "2026-06-07T12:00:00Z")),
-			recorder.send(t, pipeline("d-2", "sub-1", "wfr-1", "compensated", "2026-06-07T12:00:00Z")),
+			recorder.send(t, pipeline("d-2", "sub-1", "wfr-1", "canceled", "2026-06-07T12:00:00Z")),
 			recorder.send(t, pipeline("d-3", "sub-1", "wfr-2", "failed", "2026-06-07T12:00:00Z")),
 			recorder.send(t, pipeline("d-4", "sub-2", "wfr-1", "failed", "2026-06-07T12:00:00Z")),
 		}

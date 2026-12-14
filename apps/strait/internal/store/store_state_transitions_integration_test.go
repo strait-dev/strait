@@ -116,7 +116,7 @@ func stCreateJob(t *testing.T, ctx context.Context, q *store.Queries, projectID 
 
 // 1. Pipeline run status transitions
 
-func TestPipelineRunStatus_ValidTransition_PendingToRunningToCompleted(t *testing.T) {
+func TestPipelineRunStatus_ValidTransition_RunningToCompleted(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
@@ -131,13 +131,6 @@ func TestPipelineRunStatus_ValidTransition_PendingToRunningToCompleted(t *testin
 	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-
-	// pending -> running
-	now := time.Now().UTC()
-	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": now,
-	})
-	require.NoError(t, err)
 
 	got, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -160,7 +153,7 @@ func TestPipelineRunStatus_ValidTransition_PendingToRunningToCompleted(t *testin
 			Status)
 }
 
-func TestPipelineRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T) {
+func TestPipelineRunStatus_ValidTransition_RunningToFailed(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
@@ -176,14 +169,8 @@ func TestPipelineRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T
 		ProjectID: new(projectID),
 	})
 
-	// pending -> running
-	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
 	// running -> failed with error message
-	err = q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
+	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
 		"error":       "step timeout exceeded",
 		"finished_at": time.Now().UTC(),
 	})
@@ -225,7 +212,7 @@ func TestPipelineRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
 	require.ErrorAs(t, err, &te)
 }
 
-func TestPipelineRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
+func TestPipelineRunStatus_InvalidTransition_FailedToRunning(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
@@ -242,7 +229,7 @@ func TestPipelineRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
 		Status:    stPtr(domain.WfStatusFailed),
 	})
 
-	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusFailed, domain.WfStatusPending, nil)
+	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusFailed, domain.WfStatusRunning, nil)
 	require.Error(t, err)
 
 	var te *domain.InvalidTransitionError
@@ -264,12 +251,6 @@ func TestPipelineRunStatus_ConcurrentUpdates(t *testing.T) {
 	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-
-	// Move to running first.
-	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": time.Now().UTC(),
-	})
-	require.NoError(t, err)
 
 	// Two concurrent attempts to move from running -> completed and running -> failed.
 	// Only one should succeed; the other should hit a conflict.
@@ -334,20 +315,8 @@ func TestPipelineRunStatus_IdempotentTransition(t *testing.T) {
 		ProjectID: new(projectID),
 	})
 
-	// pending -> running
-	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
-	// Attempt same transition again -- should succeed idempotently or return conflict.
-	// The code returns nil if already in target state (idempotent).
-	err = q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, nil)
-	require.NoError(t, err)
-
-	// This might fail with conflict because from=pending but current=running.
-	// The implementation checks: if rows affected == 0 and current == target, returns nil.
-	// But here from=pending, current=running, target=running -- it should return nil (idempotent).
+	// The run is already in the state the move asks for, so the move is done.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPaused, domain.WfStatusRunning, nil))
 }
 
 // 2. Step run status transitions
@@ -1091,4 +1060,12 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 		string(events[0].Details))
 
 	// Empty details should be stored as {}.
+}
+
+// setPipelineRunStarted sets when a run started. The store sets it once, when the run is created or
+// let go after the undo it waited for.
+func setPipelineRunStarted(t *testing.T, ctx context.Context, id string, at time.Time) {
+	t.Helper()
+	_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET started_at = $2 WHERE id = $1`, id, at)
+	require.NoError(t, err)
 }

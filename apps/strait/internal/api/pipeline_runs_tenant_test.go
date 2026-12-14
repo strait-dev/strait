@@ -409,8 +409,8 @@ func TestTenantIsolation_RetryPipelineStep_OwnProject(t *testing.T) {
 	srv := newPipelineRunTestServerWithCallback(t, ms)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wfr-a/steps/step-one/retry", "", projectA))
-	require.Equal(t, http.StatusOK,
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wfr-a-failed/steps/step-one/retry", "", projectA))
+	require.Equal(t, http.StatusCreated,
 		w.Code,
 	)
 }
@@ -421,7 +421,7 @@ func TestTenantIsolation_RetryPipelineStep_CrossProject(t *testing.T) {
 	srv := newPipelineRunTestServerWithCallback(t, ms)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wfr-a/steps/step-one/retry", "", projectB))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wfr-a-failed/steps/step-one/retry", "", projectB))
 	require.Equal(t, http.StatusNotFound,
 
 		w.Code)
@@ -435,8 +435,8 @@ func TestTenantIsolation_ReplayPipelineSubtree_OwnProject(t *testing.T) {
 	srv := newPipelineRunTestServerWithCallback(t, ms)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wfr-a/steps/step-one/replay-subtree", "", projectA))
-	require.Equal(t, http.StatusOK,
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wfr-a-failed/steps/step-one/replay-subtree", "", projectA))
+	require.Equal(t, http.StatusCreated,
 		w.Code,
 	)
 }
@@ -447,7 +447,7 @@ func TestTenantIsolation_ReplayPipelineSubtree_CrossProject(t *testing.T) {
 	srv := newPipelineRunTestServerWithCallback(t, ms)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wfr-a/steps/step-one/replay-subtree", "", projectB))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/wfr-a-failed/steps/step-one/replay-subtree", "", projectB))
 	require.Equal(t, http.StatusNotFound,
 
 		w.Code)

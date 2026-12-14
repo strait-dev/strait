@@ -134,16 +134,12 @@ func (s *StepCallback) ReleaseDependents(ctx context.Context, jobIDs ...string) 
 	}
 }
 
-// moveCanceledSteps records the ends of the steps and compensations the canceled
-// runs executed.
+// moveCanceledSteps records the ends of the steps the canceled runs executed, and wakes the undos
+// whose jobs they are.
 func (s *StepCallback) moveCanceledSteps(ctx context.Context, runs []*domain.JobRun) error {
 	var steps []*domain.JobRun
 	for _, run := range runs {
-		handled, err := s.handleCompensationJobTerminal(ctx, run)
-		if err != nil {
-			return err
-		}
-		if !handled && run.PipelineStepRunID != "" {
+		if !s.wakeUndoOfJob(ctx, run) && run.PipelineStepRunID != "" {
 			steps = append(steps, run)
 		}
 	}

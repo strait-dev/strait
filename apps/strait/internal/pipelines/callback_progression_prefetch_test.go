@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -25,25 +26,32 @@ func TestPipelineProgressionShouldStop(t *testing.T) {
 		status domain.PipelineRunStatus
 		want   bool
 	}{
-		{name: "pending", status: domain.WfStatusPending, want: false},
 		{name: "running", status: domain.WfStatusRunning, want: false},
 		{name: "paused", status: domain.WfStatusPaused, want: true},
 		{name: "completed", status: domain.WfStatusCompleted, want: true},
 		{name: "failed", status: domain.WfStatusFailed, want: true},
 		{name: "timed out", status: domain.WfStatusTimedOut, want: true},
 		{name: "canceled", status: domain.WfStatusCanceled, want: true},
-		{name: "compensating", status: domain.WfStatusCompensating, want: false},
-		{name: "compensated", status: domain.WfStatusCompensated, want: true},
-		{name: "compensation failed", status: domain.WfStatusCompensationFailed, want: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			require.Equal(t, tt.want, pipelineProgressionShouldStop(tt.status))
+			require.Equal(t, tt.want, pipelineProgressionShouldStop(&domain.PipelineRun{Status: tt.status}))
 		})
 	}
+}
+
+// TestPipelineProgressionShouldStop_Held pins that a retry that waits for the undo of its old run
+// starts no step, though it is running.
+func TestPipelineProgressionShouldStop_Held(t *testing.T) {
+	t.Parallel()
+	run := &domain.PipelineRun{Status: domain.WfStatusRunning, WaitsForUndoOf: "wfr-old"}
+	require.True(t, pipelineProgressionShouldStop(run))
+	now := time.Now()
+	run.StartedAt = &now
+	require.False(t, pipelineProgressionShouldStop(run))
 }
 
 // TestPrefetchStepOutputs_BatchesAllDeps verifies that a single

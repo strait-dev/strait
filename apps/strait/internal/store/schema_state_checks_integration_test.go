@@ -33,12 +33,18 @@ var schemaStateColumns = map[string][]string{
 	"endpoint_circuit_state.state": stateNames(domain.CircuitStates()),
 	"idempotency_keys.status":      stateNames(domain.IdempotencyKeyStatuses()),
 	"outbox_claims.status":         stateNames(domain.OutboxClaimStatuses()),
-	"run_attempts.outcome":         stateNames(domain.AttemptOutcomes()),
-	"run_stats.outcome":            stateNames(domain.RunStatsOutcomes()),
-	"runs.failure_reason":          stateNames(domain.FailureReasons()),
-	"runs.state":                   stateNames(domain.RunStates()),
-	"worker_tasks.status":          stateNames(domain.WorkerTaskStatuses()),
-	"workers.status":               stateNames(domain.WorkerStatuses()),
+	"pipeline_runs.failure_reason": stateNames(domain.FailureReasons()),
+	"pipeline_runs.status": stateNames([]domain.PipelineRunStatus{
+		domain.WfStatusRunning, domain.WfStatusPaused, domain.WfStatusCompleted,
+		domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
+	}),
+	"pipeline_runs.undo_state": stateNames([]domain.UndoState{domain.UndoRunning, domain.UndoDone, domain.UndoFailed}),
+	"run_attempts.outcome":     stateNames(domain.AttemptOutcomes()),
+	"run_stats.outcome":        stateNames(domain.RunStatsOutcomes()),
+	"runs.failure_reason":      stateNames(domain.FailureReasons()),
+	"runs.state":               stateNames(domain.RunStates()),
+	"worker_tasks.status":      stateNames(domain.WorkerTaskStatuses()),
+	"workers.status":           stateNames(domain.WorkerStatuses()),
 }
 
 // schemaUncheckedStateColumns are the state columns of tables a later phase
@@ -50,7 +56,6 @@ var schemaUncheckedStateColumns = map[string]string{
 	"notification_deliveries.status": "P6",
 	"webhook_deliveries.status":      "P6",
 	"worker_tasks.result_status":     "P4",
-	"pipeline_runs.status":           "P5",
 	"pipeline_step_approvals.status": "P5",
 	"pipeline_step_runs.status":      "P5",
 }

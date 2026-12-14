@@ -31,8 +31,10 @@ func init() {
 	)
 }
 
-func pipelineProgressionShouldStop(status domain.PipelineRunStatus) bool {
-	return status == domain.WfStatusPaused || status.IsTerminal()
+// pipelineProgressionShouldStop reports whether no step of the run may start now: the run is paused,
+// final, or a retry that waits for the undo of an older run.
+func pipelineProgressionShouldStop(run *domain.PipelineRun) bool {
+	return run.Status == domain.WfStatusPaused || run.Status.IsTerminal() || run.Held()
 }
 
 func (s *StepCallback) recordStepWaitDuration(ctx context.Context, stepRun domain.PipelineStepRun) {
@@ -49,7 +51,6 @@ func (s *StepCallback) recordStepWaitDuration(ctx context.Context, stepRun domai
 	s.metrics.PipelineStepWaitDuration.Record(ctx, wait)
 }
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // Finalizes a pipeline run; the terminal checks stay beside the fenced writes.
 func (s *StepCallback) checkPipelineCompletion(ctx context.Context, pipelineRunID string, wc *wfCtx) error {
 	scope, err := wc.scope()
 	if err != nil {
@@ -76,20 +77,7 @@ func (s *StepCallback) checkPipelineCompletion(ctx context.Context, pipelineRunI
 
 	now := time.Now()
 	if hasBlockingFailedStep(wc.steps, summary.FailedStepRefs) {
-		if err := s.setPipelineRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{fieldFinishedAt: now}); err != nil {
-			return fmt.Errorf("mark pipeline run failed: %w", err)
-		}
-		s.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, -1) })
-		wfRun.Status = domain.WfStatusFailed
-		wfRun.FinishedAt = &now
-		if wfRun.ParentPipelineRunID != "" {
-			stepRuns, listErr := s.store.ListStepRunsByPipelineRunScoped(ctx, scope, pipelineRunID, maxStepRunsListed, nil)
-			if listErr != nil {
-				return fmt.Errorf("list step runs: %w", listErr)
-			}
-			return s.propagateToParent(ctx, wfRun, stepRuns)
-		}
-		return nil
+		return s.failPipelineRun(ctx, scope, wfRun, now)
 	}
 
 	if err := s.setPipelineRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusCompleted, map[string]any{fieldFinishedAt: now}); err != nil {
@@ -100,6 +88,30 @@ func (s *StepCallback) checkPipelineCompletion(ctx context.Context, pipelineRunI
 	wfRun.FinishedAt = &now
 	if wfRun.ParentPipelineRunID != "" {
 		stepRuns, listErr := s.store.ListStepRunsByPipelineRunScoped(ctx, scope, pipelineRunID, maxStepRunsListed, nil)
+		if listErr != nil {
+			return fmt.Errorf("list step runs: %w", listErr)
+		}
+		return s.propagateToParent(ctx, wfRun, stepRuns)
+	}
+	return nil
+}
+
+// failPipelineRun ends a run because of a failed step, starts the undo its pipeline asks for, and tells the
+// parent.
+func (s *StepCallback) failPipelineRun(ctx context.Context, scope storepkg.ProjectScope, wfRun *domain.PipelineRun, now time.Time) error {
+	if err := s.setPipelineRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{
+		fieldFinishedAt: now, fieldFailureReason: string(domain.FailureReasonJobError),
+	}); err != nil {
+		return fmt.Errorf("mark pipeline run failed: %w", err)
+	}
+	s.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, -1) })
+	wfRun.Status = domain.WfStatusFailed
+	wfRun.FinishedAt = &now
+	if err := s.beginUndoAtEnd(ctx, wfRun); err != nil {
+		return err
+	}
+	if wfRun.ParentPipelineRunID != "" {
+		stepRuns, listErr := s.store.ListStepRunsByPipelineRunScoped(ctx, scope, wfRun.ID, maxStepRunsListed, nil)
 		if listErr != nil {
 			return fmt.Errorf("list step runs: %w", listErr)
 		}
@@ -609,7 +621,7 @@ func (s *StepCallback) ReconcilePipelineRun(ctx context.Context, pipelineRunID s
 		if err != nil {
 			return err
 		}
-		if pipelineProgressionShouldStop(wc.run.Status) {
+		if pipelineProgressionShouldStop(wc.run) {
 			return nil
 		}
 		scope, err := wc.scope()
@@ -627,7 +639,7 @@ func (s *StepCallback) ReconcilePipelineRun(ctx context.Context, pipelineRunID s
 		if err := s.finishSteps(ctx, finished); err != nil {
 			return fmt.Errorf("reconcile pipeline run %s: %w", pipelineRunID, err)
 		}
-		if pipelineProgressionShouldStop(wc.run.Status) {
+		if pipelineProgressionShouldStop(wc.run) {
 			return nil
 		}
 		if err := s.startAllReady(ctx, wc); err != nil {

@@ -17,9 +17,8 @@ import (
 	"strait/internal/telemetry"
 )
 
-// retryStepRuns builds the step runs of a retry: the steps that completed in the
-// original run keep their output and the others start over, pending when they
-// need no step still to run.
+// retryStepRuns builds the step runs of a retry: the steps in completed, which ended in the original
+// run, keep their output and the others start over, pending when they need no step still to run.
 func retryStepRuns(
 	pipelineRunID string,
 	steps []domain.PipelineStep,
@@ -104,6 +103,7 @@ func newRetryRun(
 	then.Version = original.PipelineVersion
 	then.VersionID = original.PipelineVersionID
 	then.MaxParallelSteps = original.MaxParallelSteps
+	then.UndoOnFailure = original.UndoOnFailure
 	then.Tags = nil
 	run := newPipelineRun(ctx, &then, original.PipelineID, original.ProjectID, cloneRaw(original.Payload),
 		domain.TriggerRetry, "", "", &domain.PipelineSnapshot{ID: snapshotID}, original.Tags)
@@ -114,18 +114,107 @@ func newRetryRun(
 	return run
 }
 
-// RetryPipelineRun creates a new pipeline run that replays from the first failed step.
-// Steps that completed successfully in the original run are copied as-is (pre-completed),
-// while the failed step and all downstream steps are re-executed from scratch. The new
-// run, its step runs, their state and the first job runs are stored in one transaction.
+// RetryPipelineRun makes a new run linked to a final one. The steps that completed are taken over with
+// their results and every other step runs again. The original run does not change.
 //
-//nolint:cyclop,gocognit,gocyclo,maintidx // Creates the retry run and carries completed state in one transaction.
-func (e *PipelineEngine) RetryPipelineRun(
-	ctx context.Context,
-	originalRunID string,
-) (*domain.PipelineRun, error) {
+// While the original run is being undone the new run is stored and waits: both use the same names in the
+// world, so the undo would take back the new work. The undo starts it when it ends, and the timeout
+// of the new run counts from then.
+func (e *PipelineEngine) RetryPipelineRun(ctx context.Context, originalRunID string) (*domain.PipelineRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "pipeline.RetryPipelineRun")
 	defer span.End()
+
+	return e.retryRun(ctx, originalRunID, func([]domain.PipelineStep, map[string]domain.PipelineStepRun) ([]string, error) {
+		return nil, nil
+	})
+}
+
+// RetryPipelineStep is RetryPipelineRun that also runs the named step again. It refuses a step that a
+// completed step depends on, because that one already ran on its result.
+func (e *PipelineEngine) RetryPipelineStep(ctx context.Context, originalRunID, stepRef string) (*domain.PipelineRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "pipeline.RetryPipelineStep")
+	defer span.End()
+
+	return e.retryRun(ctx, originalRunID, func(steps []domain.PipelineStep, completed map[string]domain.PipelineStepRun) ([]string, error) {
+		if !stepRefExists(steps, stepRef) {
+			return nil, retryRefused("step %s is not in this pipeline run", stepRef)
+		}
+		for _, dependent := range dependentsByRef(steps)[stepRef] {
+			if _, ran := completed[dependent]; ran {
+				return nil, retryRefused("step %s already ran on the result of %s: replay the steps from %s instead", dependent, stepRef, stepRef)
+			}
+		}
+		return []string{stepRef}, nil
+	})
+}
+
+// ReplayPipelineSteps is RetryPipelineRun that also runs the named step and every step after it again.
+func (e *PipelineEngine) ReplayPipelineSteps(ctx context.Context, originalRunID, stepRef string) (*domain.PipelineRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "pipeline.ReplayPipelineSteps")
+	defer span.End()
+
+	return e.retryRun(ctx, originalRunID, func(steps []domain.PipelineStep, _ map[string]domain.PipelineStepRun) ([]string, error) {
+		if !stepRefExists(steps, stepRef) {
+			return nil, retryRefused("step %s is not in this pipeline run", stepRef)
+		}
+		return append(descendants(dependentsByRef(steps), stepRef), stepRef), nil
+	})
+}
+
+// retryRefused is the error of a retry or replay that the state of the run does not allow.
+func retryRefused(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", domain.ErrRetryRefused, fmt.Sprintf(format, args...))
+}
+
+// undoneRefs are the steps an undo of the run takes back, with every step that ran on their results.
+// Which steps the undo will reach is not known while it waits, so every step with an undo job counts.
+func undoneRefs(steps []domain.PipelineStep) []string {
+	dependents := dependentsByRef(steps)
+	var refs []string
+	for i := range steps {
+		if steps[i].CompensationJobID != "" {
+			refs = append(append(refs, steps[i].StepRef), descendants(dependents, steps[i].StepRef)...)
+		}
+	}
+	return refs
+}
+
+// undoToWaitFor returns the run whose undo has to end before a retry of original may start, if any. It
+// takes the lock of original, so no undo of it starts after this, and fills in its undo state. A
+// retry that never started itself waits for an older run, and so does the retry of it.
+func (e *PipelineEngine) undoToWaitFor(ctx context.Context, original *domain.PipelineRun) (string, error) {
+	ids := []string{original.ID}
+	if original.Held() {
+		ids = append(ids, original.WaitsForUndoOf)
+	}
+	locked, err := e.store.LockPipelineRuns(ctx, ids)
+	if err != nil {
+		return "", fmt.Errorf("lock original pipeline run: %w", err)
+	}
+	waitsFor := ""
+	for i := range locked {
+		run := &locked[i]
+		if run.ID == original.ID {
+			original.UndoState = run.UndoState
+		}
+		// The older run wins: a retry that never started leaves nothing to undo.
+		if run.UndoState == domain.UndoRunning && (waitsFor == "" || run.ID != original.ID) {
+			waitsFor = run.ID
+		}
+	}
+	return waitsFor, nil
+}
+
+// retryRun creates the linked run of a retry or replay. again names the steps to run again besides those
+// that did not complete. The new run, its step runs, their state and the first job runs are stored in one
+// transaction.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // Creates the retry run and carries completed state in one transaction.
+func (e *PipelineEngine) retryRun(
+	ctx context.Context,
+	originalRunID string,
+	again func([]domain.PipelineStep, map[string]domain.PipelineStepRun) ([]string, error),
+) (*domain.PipelineRun, error) {
 	telemetry.AddSentryBreadcrumb(ctx, "pipeline.state", "pipeline retry requested", map[string]any{
 		"original_pipeline_run_id": originalRunID,
 	})
@@ -138,7 +227,7 @@ func (e *PipelineEngine) RetryPipelineRun(
 		return nil, fmt.Errorf("original pipeline run not found: %s", originalRunID)
 	}
 	if !origRun.Status.IsTerminal() {
-		return nil, fmt.Errorf("cannot retry pipeline run %s: status is %s (must be terminal)", originalRunID, origRun.Status)
+		return nil, retryRefused("pipeline run %s is %s and only a run that ended can be retried", originalRunID, origRun.Status)
 	}
 
 	scope, err := projectScopeOf(origRun.ProjectID)
@@ -173,32 +262,45 @@ func (e *PipelineEngine) RetryPipelineRun(
 	}
 	completed := make(map[string]domain.PipelineStepRun, len(origStepRuns))
 	for i := range origStepRuns {
-		sr := &origStepRuns[i]
-		if sr.Status == domain.StepCompleted {
+		if sr := &origStepRuns[i]; sr.Status == domain.StepCompleted {
 			completed[sr.StepRef] = *sr
 		}
+	}
+	rerun, err := again(steps, completed)
+	if err != nil {
+		return nil, err
 	}
 
 	var wfRun *domain.PipelineRun
 	var readyCount int
 	err = e.inTransition(ctx, func(ctx context.Context, e *PipelineEngine) error {
+		original := *origRun
+		waitsFor, err := e.undoToWaitFor(ctx, &original)
+		if err != nil {
+			return err
+		}
+		refs := rerun
+		if original.UndoState != domain.UndoNone {
+			refs = slices.Concat(rerun, undoneRefs(steps))
+		}
+		carried := lo.OmitByKeys(completed, refs)
+
 		now := time.Now()
-		wfRun = newRetryRun(ctx, wf, origRun, snapshotID)
-		stepRuns := retryStepRuns(wfRun.ID, steps, completed, now)
+		wfRun = newRetryRun(ctx, wf, &original, snapshotID)
+		wfRun.WaitsForUndoOf = waitsFor
+		stepRuns := retryStepRuns(wfRun.ID, steps, carried, now)
 		readyCount = lo.CountBy(stepRuns, func(sr domain.PipelineStepRun) bool { return sr.Status == domain.StepPending })
 
 		// A retry is a new run, so it takes a place under the run limit.
 		if err := startPipelineRun(ctx, e.store, wfRun, stepRuns, now, wf.MaxConcurrentRuns); err != nil {
 			return fmt.Errorf("start retry pipeline run: %w", err)
 		}
-		wfRun.Status = domain.WfStatusRunning
-		wfRun.StartedAt = &now
 		e.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, 1) })
 
 		// The state the completed steps left behind goes with their output.
-		for i := range origStepRuns {
-			sr := &origStepRuns[i]
-			if sr.Status != domain.StepCompleted || sr.JobRunID == "" {
+		for i := range steps {
+			sr, ok := carried[steps[i].StepRef]
+			if !ok || sr.JobRunID == "" {
 				continue
 			}
 			if err := e.store.CopyRunState(ctx, sr.JobRunID, wfRun.ID); err != nil {
@@ -206,6 +308,9 @@ func (e *PipelineEngine) RetryPipelineRun(
 			}
 		}
 
+		if wfRun.Held() {
+			return nil
+		}
 		return e.startFirstSteps(ctx, wfRun, steps, stepRuns)
 	})
 	if err != nil {

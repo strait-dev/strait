@@ -140,7 +140,7 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 				SELECT 1 FROM pipeline_step_runs s
 				JOIN pipeline_runs w ON w.id = s.pipeline_run_id
 				WHERE s.id = r.pipeline_step_run_id
-				  AND w.status IN ('pending', 'running', 'paused', 'compensating'))`,
+				  AND (w.status IN ('running', 'paused') OR w.undo_state = 'running'))`,
 			"finished_at, id", projectID, limit,
 			latest, cutoffs.DeadLetter, cutoffs.Finished, SweepKeyWindow.Seconds())
 		if err != nil || len(ids) == 0 {

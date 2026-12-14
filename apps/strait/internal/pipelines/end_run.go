@@ -17,7 +17,7 @@ import (
 // A pipeline run that is ended from outside its steps (a cancel, its timeout or
 // a recovery policy) is closed the same way every time: the run takes its status,
 // its open steps, job runs and waits are canceled, the child runs below it are
-// canceled with it, and the pipeline run waiting for it as a step hears of it.
+// canceled with it, its undo starts if it has one, and the pipeline run waiting for it as a step hears of it.
 
 // runCloser is what closing a pipeline run writes.
 type runCloser interface {
@@ -28,10 +28,9 @@ type runCloser interface {
 	CancelEventTriggersByPipelineRunScoped(ctx context.Context, scope storepkg.TenantScope, pipelineRunID string) (int64, error)
 }
 
-// closedRun is a run closeRun closed, as it is now, and the status it had.
+// closedRun is a run closeRun closed, as it is now.
 type closedRun struct {
-	run  domain.PipelineRun
-	from domain.PipelineRunStatus
+	run domain.PipelineRun
 	// requested is a run the caller named, not one ended with its parent.
 	requested bool
 }
@@ -42,11 +41,13 @@ func closeRun(ctx context.Context, w runCloser, run domain.PipelineRun, end doma
 	if err != nil {
 		return closedRun{}, err
 	}
-	from, now := run.Status, time.Now()
-	if err := w.UpdatePipelineRunStatusScoped(ctx, scope, run.ID, from, end.Status, map[string]any{
-		fieldFinishedAt: now,
-		fieldError:      end.Error,
-	}); err != nil {
+	now := time.Now()
+	fields := map[string]any{fieldFinishedAt: now, fieldError: end.Error}
+	if end.Status == domain.WfStatusFailed {
+		run.FailureReason = cmp.Or(end.FailureReason, domain.FailureReasonSystemError)
+		fields[fieldFailureReason] = string(run.FailureReason)
+	}
+	if err := w.UpdatePipelineRunStatusScoped(ctx, scope, run.ID, run.Status, end.Status, fields); err != nil {
 		return closedRun{}, fmt.Errorf("end pipeline run: %w", err)
 	}
 	reason := end.Reason
@@ -63,12 +64,11 @@ func closeRun(ctx context.Context, w runCloser, run domain.PipelineRun, end doma
 		return closedRun{}, fmt.Errorf("cancel waits of the pipeline run: %w", err)
 	}
 	run.Status, run.Error, run.FinishedAt = end.Status, end.Error, &now
-	return closedRun{run: run, from: from}, nil
+	return closedRun{run: run}, nil
 }
 
 // closeRunTrees ends, in the transaction of w, the runs among ids that belong to
-// the project and that end applies to, and cancels the child runs below them. A
-// child run that is compensating is left to finish undoing its work.
+// the project and that end applies to, and cancels the child runs below them.
 func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]closedRun, error) {
 	runs, err := w.LockPipelineRunTreesScoped(ctx, scope, ids)
 	if err != nil {
@@ -78,7 +78,7 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 	childEnd := domain.PipelineRunEnd{
 		Status: domain.WfStatusCanceled,
 		Error:  cmp.Or(end.Reason, end.Error),
-		From:   []domain.PipelineRunStatus{domain.WfStatusPending, domain.WfStatusRunning, domain.WfStatusPaused},
+		From:   []domain.PipelineRunStatus{domain.WfStatusRunning, domain.WfStatusPaused},
 	}
 
 	var closed []closedRun
@@ -113,11 +113,7 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 // reportClosedRun tells the rest of the engine about a run closeRun closed, in
 // the same transaction.
 func (s *StepCallback) reportClosedRun(ctx context.Context, closed *closedRun) error {
-	// Only a run that was still going counts as active: a compensating run left
-	// that count when it failed.
-	if closed.from == domain.WfStatusRunning || closed.from == domain.WfStatusPaused {
-		s.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, -1) })
-	}
+	s.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, -1) })
 	scope, err := projectScopeOf(closed.run.ProjectID)
 	if err != nil {
 		return err
@@ -127,6 +123,9 @@ func (s *StepCallback) reportClosedRun(ctx context.Context, closed *closedRun) e
 		return fmt.Errorf("read the jobs of the canceled runs: %w", err)
 	}
 	s.ReleaseDependents(ctx, canceledJobs...)
+	if err := s.beginUndoAtEnd(ctx, &closed.run); err != nil {
+		return err
+	}
 	if err := s.propagateToParent(ctx, &closed.run, nil); err != nil {
 		return fmt.Errorf("tell the parent pipeline run: %w", err)
 	}

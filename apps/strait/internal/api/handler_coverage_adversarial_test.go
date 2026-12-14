@@ -671,6 +671,14 @@ func (m *advMockPipelineEngine) RetryPipelineRun(ctx context.Context, originalRu
 	return &domain.PipelineRun{ID: "new-" + originalRunID}, nil
 }
 
+func (m *advMockPipelineEngine) RetryPipelineStep(ctx context.Context, pipelineRunID, _ string) (*domain.PipelineRun, error) {
+	return m.RetryPipelineRun(ctx, pipelineRunID)
+}
+
+func (m *advMockPipelineEngine) ReplayPipelineSteps(ctx context.Context, pipelineRunID, _ string) (*domain.PipelineRun, error) {
+	return m.RetryPipelineRun(ctx, pipelineRunID)
+}
+
 func advNewTestServerWithPipelineEngine(t *testing.T, s APIStore, we PipelineTrigger) *Server {
 	t.Helper()
 	cfg := &config.Config{

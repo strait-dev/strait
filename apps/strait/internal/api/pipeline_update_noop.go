@@ -39,10 +39,10 @@ func pipelineDefinitionUnchanged(before, after *domain.Pipeline, requestedSteps 
 
 // pipelineSettings are the fields of a pipeline that a new version records, tags
 // aside, in a form that compares.
-func pipelineSettings(wf *domain.Pipeline) [12]any {
-	return [12]any{
+func pipelineSettings(wf *domain.Pipeline) [13]any {
+	return [13]any{
 		wf.Name, wf.Slug, wf.Description, wf.Enabled, wf.TimeoutSecs, wf.MaxConcurrentRuns, wf.MaxParallelSteps,
-		wf.Cron, wf.CronTimezone, wf.SkipIfRunning, wf.VersionPolicy, wf.BackwardsCompatible,
+		wf.Cron, wf.CronTimezone, wf.SkipIfRunning, wf.UndoOnFailure, wf.VersionPolicy, wf.BackwardsCompatible,
 	}
 }
 

@@ -3736,8 +3736,7 @@ func TestPipelineRun_CRUD(t *testing.T) {
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		run1))
 	require.NotEmpty(t, run1.ID)
-	require.Equal(t, domain.
-		WfStatusPending,
+	require.Equal(t, domain.WfStatusRunning,
 		run1.
 			Status)
 	require.Equal(t, domain.
@@ -3821,15 +3820,15 @@ func TestPipelineRun_CRUD(t *testing.T) {
 
 		3)
 
-	status := domain.WfStatusRunning
-	onlyRunning, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), &status, 10, nil)
+	status := domain.WfStatusFailed
+	onlyFailed, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), &status, 10, nil)
 	require.NoError(t, err)
-	require.Len(t, onlyRunning,
+	require.Len(t, onlyFailed,
 
 		1)
-	require.Equal(t, run2.ID,
+	require.Equal(t, run3.ID,
 
-		onlyRunning[0].ID,
+		onlyFailed[0].ID,
 	)
 
 	if _, err := q.GetPipelineRun(ctx, newID()); !errors.Is(err, store.ErrPipelineRunNotFound) {
@@ -3861,13 +3860,7 @@ func TestPipelineRun_StatusTransition(t *testing.T) {
 		run))
 
 	startedAt := time.Now().UTC().Truncate(time.Microsecond)
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.
-		ID, domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		map[string]any{"started_at": startedAt}))
+	setPipelineRunStarted(t, ctx, run.ID, startedAt)
 
 	running, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -4884,7 +4877,7 @@ func TestPipelineRunLabels_CRUD(t *testing.T) {
 	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	wfRunID := newID()
-	wfRun := &domain.PipelineRun{ID: wfRunID, PipelineID: wfID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	wfRun := &domain.PipelineRun{ID: wfRunID, PipelineID: wfID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
@@ -5139,22 +5132,15 @@ func TestCountRunningPipelineRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, count)
 
-	// Create pending run (not running)
-	wfRun1 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	// Create paused run (not running)
+	wfRun1 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPaused, TriggeredBy: "manual"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun1))
 
 	// Create running run
-	wfRun2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	wfRun2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun2.
-		ID, domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		nil))
 
 	count, err = q.CountRunningPipelineRuns(ctx, wf.ID)
 	require.NoError(t, err)
@@ -5203,16 +5189,9 @@ func TestDeletePipelineRunsFinishedBefore(t *testing.T) {
 	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// Create a completed run with finished_at in the past
-	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun.
-		ID, domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		nil))
 
 	oldTime := time.Now().UTC().Add(-48 * time.Hour)
 	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun.
@@ -5226,16 +5205,9 @@ func TestDeletePipelineRunsFinishedBefore(t *testing.T) {
 		}))
 
 	// Create a recent running run (should not be deleted)
-	wfRun2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	wfRun2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun2.
-		ID, domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		nil))
 
 	deleted, err := q.DeletePipelineRunsFinishedBefore(ctx, time.Now().UTC().Add(-24*time.Hour), 100)
 	require.NoError(t, err)
@@ -5265,7 +5237,7 @@ func TestGetPipelineRunsByParent(t *testing.T) {
 		parentRun,
 	))
 
-	childRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "pipeline"}
+	childRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "pipeline"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		childRun),
 	)
@@ -6094,33 +6066,17 @@ func TestListPipelineRunsByProject(t *testing.T) {
 	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// Create 3 pipeline runs with different statuses
-	run1 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	run1 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPaused, TriggeredBy: "manual"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		run1))
 
-	run2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
+	run2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		run2))
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run2.
-		ID, domain.WfStatusPending,
 
-		domain.
-			WfStatusRunning,
-
-		nil))
-
-	// Transition to running
-
-	run3 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "cron"}
+	run3 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "cron"}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		run3))
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run3.
-		ID, domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		nil))
 	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run3.
 		ID, domain.WfStatusRunning,
 
@@ -7809,7 +7765,7 @@ func TestListPipelineRunsByTag(t *testing.T) {
 		PipelineID:      wf.ID,
 		ProjectID:       projectID,
 		Tags:            map[string]string{"release": "v2"},
-		Status:          domain.WfStatusPending,
+		Status:          domain.WfStatusRunning,
 		TriggeredBy:     domain.TriggerManual,
 		PipelineVersion: wf.Version,
 	}
@@ -7820,7 +7776,7 @@ func TestListPipelineRunsByTag(t *testing.T) {
 		PipelineID:      wf.ID,
 		ProjectID:       projectID,
 		Tags:            map[string]string{"release": "v1"},
-		Status:          domain.WfStatusPending,
+		Status:          domain.WfStatusRunning,
 		TriggeredBy:     domain.TriggerManual,
 		PipelineVersion: wf.Version,
 	}

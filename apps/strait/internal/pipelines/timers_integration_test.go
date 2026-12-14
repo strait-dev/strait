@@ -32,6 +32,8 @@ type timerStack struct {
 	queue       *queue.PgQueQueue
 	callback    *pipelines.StepCallback
 	maxParallel int
+	// undoOnFailure makes the pipelines of run undo a failed run by themselves.
+	undoOnFailure bool
 }
 
 func newTimerStack(t *testing.T) *timerStack {
@@ -60,6 +62,10 @@ func (s *timerStack) run(t *testing.T, steps ...domain.PipelineStep) *domain.Pip
 	wf := testutil.MustCreatePipeline(t, ctx, s.queries, &testutil.PipelineOpts{ProjectID: &s.project})
 	if s.maxParallel > 0 {
 		_, err := s.db.Pool.Exec(ctx, `UPDATE pipelines SET max_parallel_steps = $2 WHERE id = $1`, wf.ID, s.maxParallel)
+		require.NoError(t, err)
+	}
+	if s.undoOnFailure {
+		_, err := s.db.Pool.Exec(ctx, `UPDATE pipelines SET undo_on_failure = true WHERE id = $1`, wf.ID)
 		require.NoError(t, err)
 	}
 	for i := range steps {

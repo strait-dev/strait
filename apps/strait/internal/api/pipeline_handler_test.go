@@ -27,7 +27,8 @@ type mockPipelineTrigger struct {
 	skipStepFn          func(ctx context.Context, pipelineRunID, stepRef, reason string) error
 	forceCompleteStepFn func(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error
 	resumePipelineFn    func(ctx context.Context, pipelineRunID string) error
-	reopenStepsFn       func(ctx context.Context, pipelineRunID string, stepRefs []string) (int, error)
+	retryFromStepFn     func(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineRun, error)
+	undoPipelineRunFn   func(ctx context.Context, pipelineRunID string) (*domain.PipelineRun, error)
 	onJobRunTerminal    func(ctx context.Context, run *domain.JobRun) error
 	onEventReceivedFn   func(ctx context.Context, trigger *domain.EventTrigger) error
 	onStepFailedFn      func(ctx context.Context, pipelineRunID string, stepRunID string)
@@ -77,11 +78,22 @@ func (m *mockPipelineTrigger) ResumePipelineRun(ctx context.Context, pipelineRun
 	return nil
 }
 
-func (m *mockPipelineTrigger) ReopenSteps(ctx context.Context, pipelineRunID string, stepRefs []string) (int, error) {
-	if m.reopenStepsFn != nil {
-		return m.reopenStepsFn(ctx, pipelineRunID, stepRefs)
+func (m *mockPipelineTrigger) RetryPipelineStep(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineRun, error) {
+	if m.retryFromStepFn != nil {
+		return m.retryFromStepFn(ctx, pipelineRunID, stepRef)
 	}
-	return len(stepRefs), nil
+	return &domain.PipelineRun{ID: "wr-retry", RetryOfRunID: pipelineRunID, Status: domain.WfStatusRunning}, nil
+}
+
+func (m *mockPipelineTrigger) ReplayPipelineSteps(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineRun, error) {
+	return m.RetryPipelineStep(ctx, pipelineRunID, stepRef)
+}
+
+func (m *mockPipelineTrigger) UndoPipelineRun(ctx context.Context, pipelineRunID string) (*domain.PipelineRun, error) {
+	if m.undoPipelineRunFn != nil {
+		return m.undoPipelineRunFn(ctx, pipelineRunID)
+	}
+	return &domain.PipelineRun{ID: pipelineRunID, Status: domain.WfStatusFailed, UndoState: domain.UndoRunning}, nil
 }
 
 func (m *mockPipelineTrigger) RetryPipelineRun(ctx context.Context, originalRunID string) (*domain.PipelineRun, error) {
@@ -763,8 +775,8 @@ func TestHandleGetActiveVersions_ReturnsVersionBreakdown_PIPE025(t *testing.T) {
 			require.Equal(t, "wf-1", pipelineID)
 
 			return []store.ActiveVersion{
-				{VersionID: "v-2", Version: 2, Pending: 3, Running: 5, Paused: 1, Total: 9},
-				{VersionID: "v-1", Version: 1, Pending: 0, Running: 1, Paused: 0, Total: 1},
+				{VersionID: "v-2", Version: 2, Running: 5, Paused: 4, Total: 9},
+				{VersionID: "v-1", Version: 1, Running: 1, Paused: 0, Total: 1},
 			}, nil
 		},
 	}
@@ -1900,61 +1912,37 @@ func TestHandleGetPipelineRunExplain(t *testing.T) {
 
 func TestHandleRetryPipelineStep(t *testing.T) {
 	t.Parallel()
-	cb := &mockPipelineTrigger{resumePipelineFn: func(_ context.Context, pipelineRunID string) error {
-		require.Equal(t, "wr-1", pipelineRunID)
+	for _, route := range []string{"retry", "replay-subtree"} {
+		t.Run("PIPE-135 "+route+" answers with the new run", func(t *testing.T) {
+			t.Parallel()
+			trigger := &mockPipelineTrigger{retryFromStepFn: func(_ context.Context, pipelineRunID, stepRef string) (*domain.PipelineRun, error) {
+				assert.Equal(t, "wr-1", pipelineRunID)
+				assert.Equal(t, "review", stepRef)
+				return &domain.PipelineRun{ID: "wr-2", RetryOfRunID: pipelineRunID, Status: domain.WfStatusRunning}, nil
+			}}
+			srv := newPipelineTestServer(t, finalRunStore(domain.WfStatusFailed), &mockQueue{}, nil, trigger)
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/"+route, ""))
 
-		return nil
-	}}
-	ms := &APIStoreMock{
-		GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-			return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusPaused}, nil
-		},
-		GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.PipelineStepRun, error) {
-			return &domain.PipelineStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepFailed}, nil
-		},
-		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, status domain.StepRunStatus, _ map[string]any) error {
-			require.False(t, id != "sr-1" ||
-				status !=
-					domain.
-						StepPending,
-			)
-
-			return nil
-		},
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			var run domain.PipelineRun
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &run))
+			assert.Equal(t, "wr-2", run.ID)
+			assert.Equal(t, "wr-1", run.RetryOfRunID)
+		})
 	}
-	srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/retry", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
 }
 
-func TestHandleReplayPipelineSubtree(t *testing.T) {
-	t.Parallel()
-	cb := &mockPipelineTrigger{resumePipelineFn: func(_ context.Context, _ string) error { return nil }}
-	ms := &APIStoreMock{
-		GetPipelineRunFunc: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
-			return &domain.PipelineRun{ProjectID: "proj-1", ID: "wr-1", PipelineID: "wf-1", PipelineVersion: 1}, nil
+// finalRunStore has one run in the given status, with one step.
+func finalRunStore(status domain.PipelineRunStatus) *APIStoreMock {
+	return &APIStoreMock{
+		GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: status}, nil
 		},
-		ListStepsByPipelineVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
-			return []domain.PipelineStep{{StepRef: "a"}, {StepRef: "b", DependsOn: []string{"a"}}, {StepRef: "c", DependsOn: []string{"b"}}}, nil
-		},
-		ListStepRunsByPipelineRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.PipelineStepRun, error) {
-			return []domain.PipelineStepRun{{ID: "sr-a", StepRef: "a", Status: domain.StepCompleted}, {ID: "sr-b", StepRef: "b", Status: domain.StepFailed}, {ID: "sr-c", StepRef: "c", Status: domain.StepPending}}, nil
-		},
-		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, status domain.StepRunStatus, _ map[string]any) error {
-			require.Equal(t, domain.StepPending,
-				status,
-			)
-
-			return nil
+		GetStepRunByPipelineRunAndRefFunc: func(context.Context, string, string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepFailed}, nil
 		},
 	}
-	srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/b/replay-subtree", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
 }
 
 func TestHandlePausePipelineRun_ErrorPaths(t *testing.T) {
@@ -2013,25 +2001,6 @@ func TestHandlePausePipelineRun_ErrorPaths(t *testing.T) {
 		require.Equal(t, http.StatusOK,
 			w.Code)
 		require.Equal(t, 0, updateCalls)
-	})
-
-	t.Run("not_running", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusPending}, nil
-			},
-		}
-
-		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/pause", ""))
-		require.Equal(t, http.StatusBadRequest,
-
-			w.Code)
-		require.Contains(
-			t, w.Body.
-				String(), "only be paused from running state")
 	})
 
 	t.Run("update_conflict", func(t *testing.T) {
@@ -3111,166 +3080,59 @@ func TestHandleClonePipeline(t *testing.T) {
 	})
 }
 
-func TestHandleRetryPipelineStep_ErrorPaths(t *testing.T) {
+// TestHandleRetryFromStep_ErrorPaths covers the two routes that name a step. They share their checks.
+func TestHandleRetryFromStep_ErrorPaths(t *testing.T) {
 	t.Parallel()
-
-	t.Run("step_not_found", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusPaused}, nil
-			},
-			GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.PipelineStepRun, error) {
-				return nil, nil
-			},
-		}
-		cb := &mockPipelineTrigger{}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/retry", ""))
-		require.Equal(t, http.StatusNotFound,
-			w.
-				Code)
-	})
-
-	t.Run("step_lookup_error", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusPaused}, nil
-			},
-			GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.PipelineStepRun, error) {
-				return nil, errors.New("step lookup failed")
-			},
-		}
-		cb := &mockPipelineTrigger{}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/retry", ""))
-		require.Equal(t, http.StatusInternalServerError, w.Code)
-	})
-
-	t.Run("step_not_terminal", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusRunning}, nil
-			},
-			GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.PipelineStepRun, error) {
-				return &domain.PipelineStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepRunning}, nil
-			},
-		}
-		cb := &mockPipelineTrigger{}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/retry", ""))
-		require.Equal(t, http.StatusBadRequest,
-
-			w.Code)
-	})
-
-	t.Run("run_not_found", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
-				return nil, store.ErrPipelineRunNotFound
-			},
-		}
-		cb := &mockPipelineTrigger{}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/retry", ""))
-		require.Equal(t, http.StatusNotFound,
-			w.
-				Code)
-	})
-
-	t.Run("reopen_refused", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusCompleted}, nil
-			},
-			GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.PipelineStepRun, error) {
-				return &domain.PipelineStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepFailed}, nil
-			},
-		}
-		cb := &mockPipelineTrigger{reopenStepsFn: func(context.Context, string, []string) (int, error) {
-			return 0, fmt.Errorf("%w: a pipeline run that is completed cannot be reopened", domain.ErrReopenRefused)
+	refuse := func(err error) *mockPipelineTrigger {
+		return &mockPipelineTrigger{retryFromStepFn: func(context.Context, string, string) (*domain.PipelineRun, error) {
+			return nil, err
 		}}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/retry", ""))
-		require.Equal(t, http.StatusConflict, w.Code)
-		require.Contains(t, w.Body.String(), "cannot be reopened")
-	})
+	}
+	stepLookup := func(err error) *APIStoreMock {
+		ms := finalRunStore(domain.WfStatusFailed)
+		ms.GetStepRunByPipelineRunAndRefFunc = func(context.Context, string, string) (*domain.PipelineStepRun, error) { return nil, err }
+		return ms
+	}
+	noRun := &APIStoreMock{GetPipelineRunFunc: func(context.Context, string) (*domain.PipelineRun, error) {
+		return nil, store.ErrPipelineRunNotFound
+	}}
 
-	t.Run("reopen_error", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusFailed}, nil
-			},
-			GetStepRunByPipelineRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.PipelineStepRun, error) {
-				return &domain.PipelineStepRun{ID: "sr-1", StepRef: "review", Status: domain.StepFailed}, nil
-			},
+	for _, tc := range []struct {
+		name     string
+		store    *APIStoreMock
+		trigger  *mockPipelineTrigger
+		want     int
+		contains string
+	}{
+		{"run not found", noRun, refuse(nil), http.StatusNotFound, "not found"},
+		{"step not found", stepLookup(nil), refuse(nil), http.StatusNotFound, "step run not found"},
+		{"step lookup error", stepLookup(errors.New("step lookup failed")), refuse(nil), http.StatusInternalServerError, ""},
+		{"run still running", finalRunStore(domain.WfStatusRunning), refuse(nil), http.StatusBadRequest, "terminal state"},
+		{"run paused", finalRunStore(domain.WfStatusPaused), refuse(nil), http.StatusBadRequest, "terminal state"},
+		{"engine refuses", finalRunStore(domain.WfStatusFailed), refuse(fmt.Errorf("%w: step review did not end", domain.ErrRetryRefused)), http.StatusConflict, "did not end"},
+		{"pipeline disabled", finalRunStore(domain.WfStatusFailed), refuse(domain.ErrPipelineDisabled), http.StatusConflict, "pipeline is disabled"},
+		{"at the run limit", finalRunStore(domain.WfStatusFailed), refuse(domain.ErrPipelineRunLimit), http.StatusConflict, "max_concurrent_runs"},
+		{"store error", finalRunStore(domain.WfStatusFailed), refuse(errors.New("db write failed")), http.StatusInternalServerError, ""},
+	} {
+		for _, route := range []string{"retry", "replay-subtree"} {
+			t.Run("PIPE-135 "+route+" "+tc.name, func(t *testing.T) {
+				t.Parallel()
+				srv := newPipelineTestServer(t, tc.store, &mockQueue{}, nil, tc.trigger)
+				w := httptest.NewRecorder()
+				srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/"+route, ""))
+				require.Equal(t, tc.want, w.Code, w.Body.String())
+				assert.Contains(t, w.Body.String(), tc.contains)
+				assert.NotContains(t, w.Body.String(), "db write failed")
+			})
 		}
-		cb := &mockPipelineTrigger{reopenStepsFn: func(context.Context, string, []string) (int, error) {
-			return 0, errors.New("db write failed")
-		}}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/retry", ""))
-		require.Equal(t, http.StatusInternalServerError, w.Code)
-	})
-}
+	}
 
-func TestHandleReplayPipelineSubtree_ErrorPaths(t *testing.T) {
-	t.Parallel()
-
-	t.Run("run_not_found", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
-				return nil, store.ErrPipelineRunNotFound
-			},
-		}
-		cb := &mockPipelineTrigger{}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/a/replay-subtree", ""))
-		require.Equal(t, http.StatusNotFound,
-			w.
-				Code)
-	})
-
-	t.Run("step_not_in_version", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetPipelineRunFunc: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: "wr-1", PipelineID: "wf-1", PipelineVersion: 1}, nil
-			},
-			ListStepsByPipelineVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
-				return []domain.PipelineStep{{StepRef: "x"}, {StepRef: "y"}}, nil
-			},
-		}
-		cb := &mockPipelineTrigger{}
-		srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/missing/replay-subtree", ""))
-		require.Equal(t, http.StatusNotFound,
-			w.
-				Code)
-	})
-
-	t.Run("callback_unavailable", func(t *testing.T) {
+	t.Run("engine unavailable", func(t *testing.T) {
 		t.Parallel()
 		srv := newPipelineTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/a/replay-subtree", ""))
-		require.Equal(t, http.StatusServiceUnavailable,
-
-			w.Code)
+		require.Equal(t, http.StatusServiceUnavailable, w.Code)
 	})
 }
 

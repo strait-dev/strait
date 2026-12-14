@@ -194,9 +194,6 @@ func (s *Server) handlePausePipelineRun(ctx context.Context, input *PausePipelin
 	if run.Status == domain.WfStatusPaused {
 		return &PausePipelineRunOutput{Body: run}, nil
 	}
-	if run.Status != domain.WfStatusRunning {
-		return nil, huma.Error400BadRequest("pipeline run can only be paused from running state")
-	}
 
 	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
@@ -463,6 +460,18 @@ func (s *Server) handleRetryPipelineRun(ctx context.Context, input *RetryPipelin
 // retryPipelineRun starts the retry of a pipeline run the caller may retry. The
 // single and the bulk route run it.
 func (s *Server) retryPipelineRun(ctx context.Context, pipelineRunID string) (original, retry *domain.PipelineRun, err error) {
+	return s.retryOwnedRun(ctx, pipelineRunID, func(run *domain.PipelineRun) (*domain.PipelineRun, error) {
+		return s.pipelineEngine.RetryPipelineRun(ctx, run.ID)
+	})
+}
+
+// retryOwnedRun calls retry for a final run the caller may act on, and turns what the engine refuses
+// into its answer.
+func (s *Server) retryOwnedRun(
+	ctx context.Context,
+	pipelineRunID string,
+	retry func(*domain.PipelineRun) (*domain.PipelineRun, error),
+) (original, newRun *domain.PipelineRun, err error) {
 	run, err := s.ownedPipelineRunToAct(ctx, pipelineRunID)
 	if err != nil {
 		return nil, nil, err
@@ -471,8 +480,13 @@ func (s *Server) retryPipelineRun(ctx context.Context, pipelineRunID string) (or
 		return nil, nil, huma.Error400BadRequest("can only retry a pipeline run in terminal state")
 	}
 
-	newRun, err := s.pipelineEngine.RetryPipelineRun(ctx, pipelineRunID)
+	newRun, err = retry(run)
+	var answered huma.StatusError
 	switch {
+	case errors.As(err, &answered):
+		return nil, nil, err
+	case errors.Is(err, domain.ErrRetryRefused):
+		return nil, nil, huma.Error409Conflict(err.Error())
 	case errors.Is(err, domain.ErrPipelineRunLimit):
 		return nil, nil, huma.Error409Conflict("pipeline is at max_concurrent_runs")
 	case errors.Is(err, domain.ErrPipelineDisabled):
@@ -610,133 +624,62 @@ type RetryPipelineStepInput struct {
 	PipelineRunID string `path:"pipelineRunID"`
 	StepRef       string `path:"stepRef"`
 }
-type RetryPipelineStepOutput struct{ Body any }
+type RetryPipelineStepOutput struct{ Body *domain.PipelineRun }
 
 func (s *Server) handleRetryPipelineStep(ctx context.Context, input *RetryPipelineStepInput) (*RetryPipelineStepOutput, error) {
-	if s.pipelineCallback == nil {
-		return nil, huma.Error503ServiceUnavailable("pipeline callback unavailable")
-	}
-
-	run, err := s.ownedPipelineRunToAct(ctx, input.PipelineRunID)
+	newRun, err := s.retryFromStep(ctx, input.PipelineRunID, input.StepRef, PipelineTrigger.RetryPipelineStep)
 	if err != nil {
 		return nil, err
 	}
-
-	scope, err := requestProjectScope(run.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	stepRun, err := s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, scope, input.PipelineRunID, input.StepRef)
-	if err != nil {
-		return nil, lookupError(err, store.ErrPipelineStepRunNotFound, "pipeline step run not found", "failed to get pipeline step run")
-	}
-	if stepRun == nil {
-		return nil, huma.Error404NotFound("pipeline step run not found")
-	}
-	if !stepRun.Status.IsTerminal() {
-		return nil, huma.Error400BadRequest("step run must be terminal to retry")
-	}
-
-	if _, err := s.pipelineCallback.ReopenSteps(ctx, run.ID, []string{input.StepRef}); err != nil {
-		return nil, reopenError(err)
-	}
-	// ReopenSteps leaves a paused run paused: resuming it starts the step.
-	if run.Status == domain.WfStatusPaused {
-		if err := s.pipelineCallback.ResumePipelineRun(ctx, input.PipelineRunID); err != nil {
-			return nil, resumeError(err)
-		}
-	}
-
-	updated, _ := s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, scope, input.PipelineRunID, input.StepRef)
-
-	s.emitAuditEvent(ctx, domain.AuditActionPipelineStepRetried, "pipeline_step", stepRun.ID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionPipelineStepRetried, "pipeline_run", newRun.ID, map[string]any{
 		fieldPipelineRunID: input.PipelineRunID,
 		fieldStepRef:       input.StepRef,
 	})
-
-	return &RetryPipelineStepOutput{Body: map[string]any{fieldStepRun: updated}}, nil
+	return &RetryPipelineStepOutput{Body: newRun}, nil
 }
 
 type ReplayPipelineSubtreeInput struct {
 	PipelineRunID string `path:"pipelineRunID"`
 	StepRef       string `path:"stepRef"`
 }
-type ReplayPipelineSubtreeOutput struct{ Body any }
+type ReplayPipelineSubtreeOutput struct{ Body *domain.PipelineRun }
 
 func (s *Server) handleReplayPipelineSubtree(ctx context.Context, input *ReplayPipelineSubtreeInput) (*ReplayPipelineSubtreeOutput, error) {
-	if s.pipelineCallback == nil {
-		return nil, huma.Error503ServiceUnavailable("pipeline callback unavailable")
-	}
-	run, err := s.ownedPipelineRunToAct(ctx, input.PipelineRunID)
+	newRun, err := s.retryFromStep(ctx, input.PipelineRunID, input.StepRef, PipelineTrigger.ReplayPipelineSteps)
 	if err != nil {
 		return nil, err
 	}
-	scope, err := requestProjectScope(run.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	steps, err := s.pipelineStore().ListStepsByPipelineVersionScoped(ctx, scope, run.PipelineID, run.PipelineVersion)
-	if err != nil {
-		return nil, internalError("failed to list pipeline steps", err)
-	}
-	refs, found := pipelineSubtreeRefs(steps, input.StepRef)
-	if !found {
-		return nil, huma.Error404NotFound("step not found in pipeline version")
-	}
-	reset, err := s.pipelineCallback.ReopenSteps(ctx, input.PipelineRunID, refs)
-	if err != nil {
-		return nil, reopenError(err)
-	}
-	if run.Status == domain.WfStatusPaused {
-		if err := s.pipelineCallback.ResumePipelineRun(ctx, input.PipelineRunID); err != nil {
-			return nil, resumeError(err)
-		}
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionPipelineRunSubtreeReplayed, "pipeline_run", input.PipelineRunID, map[string]any{
-		"from_step_ref": input.StepRef,
-		"reset_steps":   reset,
+	s.emitAuditEvent(ctx, domain.AuditActionPipelineRunSubtreeReplayed, "pipeline_run", newRun.ID, map[string]any{
+		fieldOriginalRunID: input.PipelineRunID,
+		"from_step_ref":    input.StepRef,
 	})
-
-	return &ReplayPipelineSubtreeOutput{Body: map[string]any{"reset_steps": reset}}, nil
+	return &ReplayPipelineSubtreeOutput{Body: newRun}, nil
 }
 
-// pipelineSubtreeRefs is the step named from and every step that depends on it,
-// directly or not, sorted. It reports false when no step has that ref.
-func pipelineSubtreeRefs(steps []domain.PipelineStep, from string) ([]string, bool) {
-	children := map[string][]string{}
-	exists := false
-	for i := range steps {
-		st := &steps[i]
-		if st.StepRef == from {
-			exists = true
+// retryFromStep makes the linked run of a retry or replay that names a step of the run.
+func (s *Server) retryFromStep(
+	ctx context.Context,
+	pipelineRunID, stepRef string,
+	retry func(engine PipelineTrigger, ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineRun, error),
+) (*domain.PipelineRun, error) {
+	if s.pipelineEngine == nil {
+		return nil, huma.Error503ServiceUnavailable("pipeline engine unavailable")
+	}
+	_, newRun, err := s.retryOwnedRun(ctx, pipelineRunID, func(run *domain.PipelineRun) (*domain.PipelineRun, error) {
+		scope, err := requestProjectScope(run.ProjectID)
+		if err != nil {
+			return nil, err
 		}
-		for _, dep := range st.DependsOn {
-			children[dep] = append(children[dep], st.StepRef)
+		stepRun, err := s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, scope, pipelineRunID, stepRef)
+		if err != nil {
+			return nil, lookupError(err, store.ErrPipelineStepRunNotFound, "pipeline step run not found", "failed to get pipeline step run")
 		}
-	}
-	if !exists {
-		return nil, false
-	}
-	toReset := map[string]struct{}{from: {}}
-	queue := []string{from}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, ch := range children[cur] {
-			if _, ok := toReset[ch]; ok {
-				continue
-			}
-			toReset[ch] = struct{}{}
-			queue = append(queue, ch)
+		if stepRun == nil {
+			return nil, huma.Error404NotFound("pipeline step run not found")
 		}
-	}
-	refs := make([]string, 0, len(toReset))
-	for ref := range toReset {
-		refs = append(refs, ref)
-	}
-	sort.Strings(refs)
-	return refs, true
+		return retry(s.pipelineEngine, ctx, pipelineRunID, stepRef)
+	})
+	return newRun, err
 }
 
 // resumeError is the answer to a run the engine did not resume.
@@ -745,15 +688,6 @@ func resumeError(err error) error {
 		return huma.Error409Conflict(domain.ErrPipelineRunNotPaused.Error())
 	}
 	return internalError("failed to resume pipeline run", err)
-}
-
-// reopenError is the answer to a retry or replay the engine did not reopen: a state it does not
-// reopen is the caller's to change, anything else is ours.
-func reopenError(err error) error {
-	if errors.Is(err, domain.ErrReopenRefused) {
-		return huma.Error409Conflict(err.Error())
-	}
-	return internalError("failed to reopen pipeline steps", err)
 }
 
 type GetPipelineRunTimelineInput struct {

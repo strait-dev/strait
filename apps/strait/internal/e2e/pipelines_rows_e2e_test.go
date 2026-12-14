@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -572,4 +573,72 @@ func TestPipelineNoChangeSaveE2E(t *testing.T) {
 		gotVersion, _ = versionOf()
 		assert.Equal(t, version+1, gotVersion, "a real change still cuts a version")
 	})
+}
+
+func TestPipelineUndoE2E(t *testing.T) {
+	t.Run("E2E-027 a step that fails after an approval undoes the steps before it in reverse", func(t *testing.T) {
+		mustCleanWf(t)
+		ctx := context.Background()
+		rig := newPipelineRig(t)
+		projectID := testutil.ID("proj-e27-" + newID())
+		jobs := map[string]string{}
+		for _, name := range []string{"charge", "refund", "ship", "recall", "notify"} {
+			jobs[name] = asString(t, wfCreateJob(t, rig.srv, projectID, name, "e27-"+name+"-"+newID()), "id")
+		}
+		wf := wfCreatePipeline(t, rig.srv, projectID, "Order", "e27-wf-"+newID(), []map[string]any{
+			{"step_ref": "charge", "job_id": jobs["charge"], "compensation_job_id": jobs["refund"]},
+			{"step_ref": "ok", "step_type": "approval", "approval_approvers": []string{"approver@example.com"}, "approval_timeout_secs": 3600, "depends_on": []string{"charge"}},
+			{"step_ref": "ship", "job_id": jobs["ship"], "compensation_job_id": jobs["recall"], "depends_on": []string{"ok"}},
+			{"step_ref": "notify", "job_id": jobs["notify"], "depends_on": []string{"ship"}},
+		})
+		runID := asString(t, wfTriggerPipeline(t, rig.srv, asString(t, wf, "id"), projectID, nil, nil), "id")
+
+		rig.finishJobStep(t, runID, "charge", domain.RunStateCompleted)
+		approve := authedRequest(http.MethodPost, "/v1/pipeline-runs/"+runID+"/steps/ok/approve", `{}`, projectID)
+		approve.Header.Set("X-Actor-Id", "approver@example.com")
+		w := httptest.NewRecorder()
+		rig.srv.ServeHTTP(w, approve)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		rig.finishJobStep(t, runID, "ship", domain.RunStateCompleted)
+		rig.finishJobStep(t, runID, "notify", domain.RunStateFailed)
+
+		w = wfDoReqIn(rig.srv, projectID, http.MethodPost, "/v1/pipeline-runs/"+runID+"/compensate", "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), `"undo_state":"running"`)
+		rig.fireTimers(t)
+		for _, undo := range []string{"recall", "refund"} {
+			var jobRunID string
+			require.NoError(t, testEnv.DB.Pool.QueryRow(ctx,
+				`SELECT id::text FROM runs WHERE definition_id = $1 AND state = 'queued'`, jobs[undo]).Scan(&jobRunID), "the turn of %s", undo)
+			require.NoError(t, testStore.UpdateRunStatus(ctx, jobRunID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now().UTC()}))
+			require.NoError(t, testStore.UpdateRunStatus(ctx, jobRunID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now().UTC()}))
+			run, err := testStore.GetRun(ctx, jobRunID)
+			require.NoError(t, err)
+			require.NoError(t, rig.cb.OnJobRunTerminal(ctx, run))
+			rig.fireTimers(t)
+		}
+
+		w = wfDoReqIn(rig.srv, projectID, http.MethodGet, "/v1/pipeline-runs/"+runID, "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		run := mustDecodeObject(t, w)
+		assert.Equal(t, "failed", asString(t, run, "status"))
+		assert.Equal(t, "done", asString(t, run, "undo_state"))
+		assert.Equal(t, "job_error", asString(t, run, "failure_reason"))
+
+		w = wfDoReqIn(rig.srv, projectID, http.MethodGet, "/v1/pipeline-runs/"+runID+"/compensation-plan", "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var plan pipelines.UndoPlan
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &plan))
+		require.Len(t, plan.Steps, 2)
+		assert.Equal(t, []string{"ship", "charge"}, []string{plan.Steps[0].StepRef, plan.Steps[1].StepRef})
+		for _, step := range plan.Steps {
+			assert.Equal(t, domain.CompensationCompleted, step.Status)
+		}
+	})
+}
+
+func wfDoReqIn(srv *api.Server, projectID, method, path, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(method, path, body, projectID))
+	return w
 }

@@ -153,6 +153,7 @@ func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
 			Store:            m,
 			Queue:            &mockQueue{},
 			PipelineCallback: &mockPipelineTrigger{},
+			PipelineEngine:   &mockPipelineTrigger{},
 		})
 		closeOnCleanup(t, srv)
 		rec := httptest.NewRecorder()

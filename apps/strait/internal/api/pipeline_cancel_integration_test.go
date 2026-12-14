@@ -17,7 +17,7 @@ import (
 
 // waitingChild triggers a pipeline whose one step is a pipeline that waits for an
 // event, and returns both runs.
-func (f *reopenFixture) waitingChild(t *testing.T) (parentRunID, childRunID string) {
+func (f *pipelineRouteFixture) waitingChild(t *testing.T) (parentRunID, childRunID string) {
 	t.Helper()
 	ctx := context.Background()
 	define := func(step domain.PipelineStep) *domain.Pipeline {
@@ -41,19 +41,19 @@ func TestIntegration_PipelineRunCancelRoutes(t *testing.T) {
 
 	for _, route := range []struct {
 		name   string
-		cancel func(f *reopenFixture, project, runID string) *http.Request
+		cancel func(f *pipelineRouteFixture, project, runID string) *http.Request
 		reason string
 	}{
 		{
 			name: "cancel",
-			cancel: func(_ *reopenFixture, project, runID string) *http.Request {
+			cancel: func(_ *pipelineRouteFixture, project, runID string) *http.Request {
 				return authedProjectRequest(http.MethodDelete, "/v1/pipeline-runs/"+runID, "", project)
 			},
 			reason: "canceled by user",
 		},
 		{
 			name: "bulk cancel",
-			cancel: func(_ *reopenFixture, project, runID string) *http.Request {
+			cancel: func(_ *pipelineRouteFixture, project, runID string) *http.Request {
 				return authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-cancel",
 					`{"pipeline_run_ids":["`+runID+`"]}`, project)
 			},
@@ -61,7 +61,7 @@ func TestIntegration_PipelineRunCancelRoutes(t *testing.T) {
 		},
 	} {
 		t.Run("PIPE-217 "+route.name+" cancels the waits of a run and tells the pipeline waiting for it", func(t *testing.T) {
-			f := newReopenFixture(t)
+			f := newPipelineRouteFixture(t)
 			parent, child := f.waitingChild(t)
 
 			w := httptest.NewRecorder()
@@ -83,7 +83,7 @@ func TestIntegration_PipelineRunCancelRoutes(t *testing.T) {
 	}
 
 	t.Run("PIPE-218 a bulk cancel of a pipeline and its child ends both as canceled", func(t *testing.T) {
-		f := newReopenFixture(t)
+		f := newPipelineRouteFixture(t)
 		parent, child := f.waitingChild(t)
 
 		w := httptest.NewRecorder()

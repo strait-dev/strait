@@ -475,10 +475,16 @@ func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
 		t.Parallel()
 
 		assert.ElementsMatch(t, enumNames(
-			domain.WfStatusPending, domain.WfStatusRunning, domain.WfStatusPaused, domain.WfStatusCompleted,
-			domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled, domain.WfStatusCompensating,
-			domain.WfStatusCompensated, domain.WfStatusCompensationFailed,
+			domain.WfStatusRunning, domain.WfStatusPaused, domain.WfStatusCompleted,
+			domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
 		), enumOf("PipelineRun", "status"))
+	})
+
+	t.Run("REST-148 a pipeline run's failure reason and undo state are enums", func(t *testing.T) {
+		t.Parallel()
+
+		assert.ElementsMatch(t, enumNames(domain.FailureReasonJobError, domain.FailureReasonSystemError), enumOf("PipelineRun", "failure_reason"))
+		assert.ElementsMatch(t, enumNames(domain.UndoRunning, domain.UndoDone, domain.UndoFailed), enumOf("PipelineRun", "undo_state"))
 	})
 
 	t.Run("REST-148 a pipeline step's type is an enum", func(t *testing.T) {

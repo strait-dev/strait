@@ -35,7 +35,7 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 	pipelineRun := func() *domain.PipelineRun {
 		run := &domain.PipelineRun{
 			PipelineID: pipeline, PipelineVersion: 1, ProjectID: p.id,
-			Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual,
+			Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual,
 		}
 		require.NoError(t, p.admin.CreatePipelineRun(ctx, run))
 		return run
@@ -103,7 +103,7 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 			p.send(t, a.method, "/v1/pipeline-runs/"+other.ID+a.path, p.aa, nil, http.StatusForbidden)
 			p.send(t, a.method, "/v1/pipeline-runs/"+other.ID+a.path, p.bb, nil, http.StatusNotFound)
 		}
-		assert.Equal(t, 1, p.count(t, `SELECT count(*) FROM pipeline_runs WHERE id = $1 AND status = 'pending'`, other.ID))
+		assert.Equal(t, 1, p.count(t, `SELECT count(*) FROM pipeline_runs WHERE id = $1 AND status = 'running'`, other.ID))
 		p.send(t, http.MethodDelete, "/v1/pipeline-runs/"+other.ID, p.project, nil, http.StatusOK)
 	})
 }

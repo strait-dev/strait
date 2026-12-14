@@ -51,9 +51,9 @@ func contractEvents(t *testing.T, project string) []namedEvent {
 				add(projectID, topic, "run", run, map[string]any{"run_id": run, "job_id": testutil.ID("relay-job"), "state": state}, state)
 			}
 		}
-		for _, topic := range []string{topicPipelineRunCreated, topicPipelineRunStateChanged, "pipeline_run.deleted"} {
-			for _, state := range []string{"pending", "running", "paused", "completed", "failed", "timed_out", "canceled", "compensating", "compensated", "compensation_failed"} {
-				for _, from := range []string{"running", "compensating"} {
+		for _, topic := range []string{topicPipelineRunCreated, topicPipelineRunStateChanged, topicPipelineRunUndoChanged, "pipeline_run.deleted"} {
+			for _, state := range []string{"running", "paused", "completed", "failed", "timed_out", "canceled"} {
+				for _, from := range []string{"running", "paused"} {
 					run := id("pipeline-run")
 					add(projectID, topic, "pipeline_run", run, map[string]any{"pipeline_run_id": run, "state": state, "from": from}, from+" to "+state)
 				}

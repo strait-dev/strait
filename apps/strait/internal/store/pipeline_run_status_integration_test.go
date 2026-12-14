@@ -21,7 +21,7 @@ func TestUpdatePipelineRunStatus_RunNotFound_ReturnsErrPipelineRunNotFound(t *te
 	mustClean(t, ctx)
 
 	nonExistentID := newID()
-	err := q.UpdatePipelineRunStatus(ctx, nonExistentID, domain.WfStatusPending, domain.WfStatusRunning, nil)
+	err := q.UpdatePipelineRunStatus(ctx, nonExistentID, domain.WfStatusPaused, domain.WfStatusRunning, nil)
 	assert.ErrorIs(t, err, store.ErrPipelineRunNotFound,
 		"expected ErrPipelineRunNotFound for missing run, got: %v", err)
 }
@@ -49,10 +49,10 @@ func TestUpdatePipelineRunStatus_WrongFromStatus_ReturnsConflictError(t *testing
 		TriggeredBy: domain.TriggerManual,
 	}
 	require.NoError(t, q.CreatePipelineRun(ctx, run))
-	// run is now in WfStatusPending
+	// run is now in WfStatusRunning
 
-	// Attempt transition from WfStatusRunning (wrong) to WfStatusCompleted; run is actually pending.
-	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusCompleted, map[string]any{
+	// Attempt transition from WfStatusPaused (wrong) to WfStatusCompleted; run is actually running.
+	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPaused, domain.WfStatusCompleted, map[string]any{
 		"finished_at": time.Now().UTC(),
 	})
 	require.Error(t, err, "expected an error when from status does not match actual status")
@@ -83,16 +83,11 @@ func TestUpdatePipelineRunStatus_AlreadyInTargetStatus_ReturnsNil(t *testing.T) 
 		TriggeredBy: domain.TriggerManual,
 	}
 	require.NoError(t, q.CreatePipelineRun(ctx, run))
-	// run is now in WfStatusPending
+	// run is now in WfStatusRunning
 
-	// Transition pending -> running.
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": time.Now().UTC(),
-	}))
-
-	// Call again with the same from=pending, to=running; the run is already running,
+	// Move from=paused, to=running; the run is already running,
 	// so from does not match, but to matches the current state. The store should return nil (idempotent).
-	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
+	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPaused, domain.WfStatusRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})
 	assert.NoError(t, err, "expected nil when run is already in the target status (idempotent)")

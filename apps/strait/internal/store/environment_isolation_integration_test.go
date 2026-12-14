@@ -488,7 +488,7 @@ func environmentPipelineRun(t *testing.T, ctx context.Context, q *store.Queries,
 	t.Helper()
 	wf := environmentPipelineRow(t, ctx, q, projectID, environmentID)
 	run := &domain.PipelineRun{
-		ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending,
+		ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning,
 		TriggeredBy: domain.TriggerManual, Tags: map[string]string{"isolation": wf.ID},
 	}
 	require.NoError(t, q.CreatePipelineRun(ctx, run))

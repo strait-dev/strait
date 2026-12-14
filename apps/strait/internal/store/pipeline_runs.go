@@ -37,7 +37,7 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 		run.ID = uuid.Must(uuid.NewV7()).String()
 	}
 	if run.Status == "" {
-		run.Status = domain.WfStatusPending
+		run.Status = domain.WfStatusRunning
 	}
 	if run.TriggeredBy == "" {
 		run.TriggeredBy = domain.TriggerManual
@@ -84,18 +84,19 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 				pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
 				retry_of_run_id, parent_pipeline_run_id, parent_step_run_id,
 				tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id,
-				expected_completion_at, environment_id
+				expected_completion_at, environment_id, undo_on_failure, waits_for_undo_of
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
 				$16::jsonb, $17, $18, $19::jsonb, $20, $21,
 				COALESCE(
 					(SELECT w.environment_id FROM pipelines w WHERE w.id = $2),
 					NULLIF($22::text, '')::uuid,
-					(SELECT p.environment_id FROM pipeline_runs p WHERE p.id = $14)))
-			RETURNING id, project_id, environment_id, expires_at, created_at
+					(SELECT p.environment_id FROM pipeline_runs p WHERE p.id = $14)),
+				$23, $24)
+			RETURNING id, project_id, environment_id, expires_at, started_at, waits_for_undo_of, created_at
 		),
 		timer AS (` + timerInsert(`SELECT 'pipeline_timeout', id::text, project_id, environment_id, expires_at
-			FROM created WHERE expires_at IS NOT NULL`) + `)
+			FROM created WHERE expires_at IS NOT NULL AND (waits_for_undo_of IS NULL OR started_at IS NOT NULL)`) + `)
 		SELECT created_at FROM created`
 
 	err := q.db.QueryRow(
@@ -123,6 +124,8 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 		dbscan.NilIfEmptyString(run.PipelineSnapshotID),
 		run.ExpectedCompletionAt,
 		callerEnvironment(ctx),
+		run.UndoOnFailure,
+		dbscan.NilIfEmptyString(run.WaitsForUndoOf),
 	).Scan(&run.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -142,7 +145,7 @@ func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun
 const pipelineRunSelect = `
 		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
 		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
+		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
 		FROM pipeline_runs`
 
 func (q *Queries) GetPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error) {
@@ -170,7 +173,7 @@ func (q *Queries) GetPipelineRunWithCacheVersion(ctx context.Context, id string)
 	query := `
 		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
 		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), cache_version
+		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of, cache_version
 		FROM pipeline_runs
 		WHERE id = $1`
 
@@ -217,7 +220,7 @@ func (q *Queries) listRunsOfPipeline(ctx context.Context, pipelineID, projectID,
 	query := `
 		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
 		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
+		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
 		FROM pipeline_runs
 		WHERE pipeline_id = $1` + inProject + inEnvironment(&args, "environment_id", environmentID) +
 		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
@@ -259,7 +262,7 @@ func (q *Queries) ListPipelineRunsByProjectScoped(ctx context.Context, scope Ten
 	baseQuery := `
 		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
 		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
+		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
 		FROM pipeline_runs
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
@@ -307,7 +310,8 @@ func (q *Queries) DeletePipelineRunsFinishedBefore(ctx context.Context, before t
 		WITH doomed AS (
 			SELECT id
 			FROM pipeline_runs
-			WHERE status IN ('completed', 'failed', 'timed_out', 'canceled', 'compensated', 'compensation_failed')
+			WHERE status IN ('completed', 'failed', 'timed_out', 'canceled')
+			  AND undo_state IS DISTINCT FROM 'running'
 			  AND finished_at IS NOT NULL
 			  AND finished_at < $1
 			ORDER BY finished_at ASC
@@ -363,6 +367,7 @@ func (q *Queries) updatePipelineRunStatus(ctx context.Context, id string, from, 
 		"finished_at":            {},
 		"expires_at":             {},
 		"expected_completion_at": {},
+		"failure_reason":         {},
 	}
 
 	setClauses := []string{setStatusClause}
@@ -575,6 +580,8 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 	var traceContextJSON []byte
 	var pipelineSnapshotID *string
 	var expectedCompletionAt *time.Time
+	var undoState *domain.UndoState
+	var waitsForUndoOf *string
 	dest := []any{
 		&run.ID,
 		&run.PipelineID,
@@ -599,6 +606,10 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 		&pipelineSnapshotID,
 		&expectedCompletionAt,
 		&run.EnvironmentID,
+		&undoState,
+		&run.FailureReason,
+		&run.UndoOnFailure,
+		&waitsForUndoOf,
 	}
 	if includeCacheVersion {
 		dest = append(dest, &run.CacheVersion)
@@ -631,6 +642,8 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 	}
 	run.PipelineSnapshotID = lo.FromPtr(pipelineSnapshotID)
 	run.ExpectedCompletionAt = expectedCompletionAt
+	run.UndoState = lo.FromPtr(undoState)
+	run.WaitsForUndoOf = lo.FromPtr(waitsForUndoOf)
 
 	return &run, nil
 }
@@ -639,23 +652,25 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 // one transaction. With maxRunning above 0 it refuses the run with
 // domain.ErrPipelineRunLimit when the pipeline already has that many running:
 // the count and the insert are made under one lock, so two callers cannot both
-// take the last place.
+// take the last place. A run that waits for an undo is stored without a start
+// time, and StartRunsHeldByUndo starts it.
 //
-//nolint:cyclop,gocognit,gocyclo // One transaction: the run limit, the run and its step runs.
+//nolint:gocognit // One transaction: the run limit, the run and its step runs.
 func (q *Queries) CreatePipelineRunBootstrap(ctx context.Context, run *domain.PipelineRun, stepRuns []domain.PipelineStepRun, startedAt time.Time, maxRunning int) error {
 	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreatePipelineRunBootstrap")
 	defer span.End()
 
+	run.Status, run.StartedAt = domain.WfStatusRunning, &startedAt
+	if run.WaitsForUndoOf != "" {
+		run.StartedAt = nil
+	}
 	_, ok := q.db.(TxBeginner)
 	if !ok {
 		if maxRunning > 0 {
 			return noTxSupportError("create pipeline run with a run limit")
 		}
 		if err := q.CreatePipelineRun(ctx, run); err != nil {
-			return err
-		}
-		if err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{fieldStartedAt: startedAt}); err != nil {
 			return err
 		}
 		for i := range stepRuns {
@@ -675,9 +690,6 @@ func (q *Queries) CreatePipelineRunBootstrap(ctx context.Context, run *domain.Pi
 		}
 		if err := txQ.CreatePipelineRun(ctx, run); err != nil {
 			return fmt.Errorf("create pipeline run bootstrap: %w", err)
-		}
-		if err := txQ.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{fieldStartedAt: startedAt}); err != nil {
-			return fmt.Errorf("mark pipeline running bootstrap: %w", err)
 		}
 		for i := range stepRuns {
 			sr := stepRuns[i]
@@ -758,7 +770,7 @@ func (q *Queries) ListStalledPipelineRuns(ctx context.Context, threshold time.Du
 	query := `
 		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
 		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
+		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
 		FROM pipeline_runs wr
 		WHERE wr.status = 'running'
 		  AND wr.started_at IS NOT NULL
@@ -806,7 +818,7 @@ func (q *Queries) ListPipelineRunsByTagScoped(ctx context.Context, scope TenantS
 	query := `
 		SELECT id, pipeline_id, project_id, status, triggered_by, payload,
 		       pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
+		       retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of
 		FROM pipeline_runs
 		WHERE project_id = $1 AND ` + liveProject("$1")
 	return listTagged(ctx, q.db, taggedQuery[domain.PipelineRun]{
@@ -825,7 +837,7 @@ func (q *Queries) CountActivePipelineRunsByVersion(ctx context.Context, pipeline
 		FROM pipeline_runs
 		WHERE pipeline_id = $1
 		  AND pipeline_version_id = $2
-		  AND status IN ('pending', 'running', 'paused')
+		  AND status IN ('running', 'paused')
 	`, pipelineID, versionID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count active pipeline runs by version: %w", err)
@@ -837,7 +849,6 @@ func (q *Queries) CountActivePipelineRunsByVersion(ctx context.Context, pipeline
 type ActiveVersion struct {
 	VersionID string `json:"version_id"`
 	Version   int    `json:"version"`
-	Pending   int    `json:"pending"`
 	Running   int    `json:"running"`
 	Paused    int    `json:"paused"`
 	Total     int    `json:"total"`
@@ -877,13 +888,12 @@ func (q *Queries) listActivePipelineVersions(ctx context.Context, pipelineID, pr
 		SELECT
 			COALESCE(pipeline_version_id, ''),
 			pipeline_version,
-			COUNT(*) FILTER (WHERE status = 'pending') AS pending,
 			COUNT(*) FILTER (WHERE status = 'running') AS running,
 			COUNT(*) FILTER (WHERE status = 'paused') AS paused,
 			COUNT(*) AS total
 		FROM pipeline_runs
 		WHERE pipeline_id = $1
-		  AND status IN ('pending', 'running', 'paused')`+within+`
+		  AND status IN ('running', 'paused')`+within+`
 		GROUP BY pipeline_version_id, pipeline_version
 		ORDER BY pipeline_version DESC
 	`, args...)
@@ -895,7 +905,7 @@ func (q *Queries) listActivePipelineVersions(ctx context.Context, pipelineID, pr
 	var versions []ActiveVersion
 	for rows.Next() {
 		var v ActiveVersion
-		if err := rows.Scan(&v.VersionID, &v.Version, &v.Pending, &v.Running, &v.Paused, &v.Total); err != nil {
+		if err := rows.Scan(&v.VersionID, &v.Version, &v.Running, &v.Paused, &v.Total); err != nil {
 			return nil, fmt.Errorf("list active pipeline versions scan: %w", err)
 		}
 		versions = append(versions, v)

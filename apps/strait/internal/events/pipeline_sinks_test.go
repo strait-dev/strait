@@ -93,12 +93,9 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 		{"pipeline_run.state_changed", "failed", []string{failedSub.ID}},
 		{"pipeline_run.state_changed", "timed_out", []string{failedSub.ID}},
 		{"pipeline_run.state_changed", "canceled", []string{failedSub.ID}},
-		{"pipeline_run.state_changed", "compensated", []string{failedSub.ID}},
-		{"pipeline_run.state_changed", "compensation_failed", []string{failedSub.ID}},
 		{"pipeline_run.state_changed", "running", nil},
 		{"pipeline_run.state_changed", "paused", nil},
-		{"pipeline_run.state_changed", "compensating", nil},
-		{"pipeline_run.created", "pending", nil},
+		{"pipeline_run.created", "running", nil},
 		{"pipeline_run.deleted", "completed", nil},
 	} {
 		t.Run(fmt.Sprintf("PIPE-191 %s %s", tc.topic, tc.state), func(t *testing.T) {
@@ -127,6 +124,37 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 			assert.Equal(t, []string{memory.events[0].ID}, envelopeIDs(t, sinks.messages), "the live update")
 		})
 	}
+
+	t.Run("PIPE-160 the end of an undo is an event of its own, and not a second failure", func(t *testing.T) {
+		t.Parallel()
+		doneSub := subscription("undo-done", project, domain.WebhookEventUndoCompleted)
+		undoFailedSub := subscription("undo-failed", project, domain.WebhookEventUndoFailed)
+		for undo, want := range map[string][]string{
+			"running": {},
+			"done":    {doneSub.ID},
+			"failed":  {undoFailedSub.ID},
+		} {
+			memory := newRelayMemory()
+			memory.subscriptions = []domain.WebhookSubscription{completedSub, failedSub, doneSub, undoFailedSub}
+			run := testutil.ID("relay-wf-undo")
+			memory.events = []store.OutboxEvent{relayCapturedEvent(t, 1, project, "pipeline_run.undo_changed", "pipeline_run", run, map[string]any{
+				"pipeline_run_id": run, "pipeline_id": testutil.ID("relay-pipeline"), "project_id": project,
+				"state": "failed", "undo_state": undo, "failure_reason": "job_error",
+			})}
+			relay, _ := newTestRelay(t, memory)
+
+			require.NoError(t, relay.Drain(context.Background()))
+
+			subscribed := make([]string, 0, len(memory.webhooks))
+			for _, delivery := range memory.webhooks {
+				subscribed = append(subscribed, delivery.SubscriptionID)
+				assert.JSONEq(t, fmt.Sprintf(`{"failure_reason":"job_error","from":"","project_id":%q,"reason":"","timestamp":"2026-03-04T05:06:07Z",`+
+					`"to":"failed","type":"pipeline_undo_change","undo_state":%q,"pipeline_id":%q,"pipeline_run_id":%q}`,
+					project, undo, testutil.ID("relay-pipeline"), run), string(delivery.Payload))
+			}
+			assert.Equal(t, want, subscribed, undo)
+		}
+	})
 
 	t.Run("PIPE-191 EVT-040 the delivery carries the transition and a key from the event", func(t *testing.T) {
 		t.Parallel()
@@ -178,18 +206,17 @@ func TestRelayPipelineAnalytics(t *testing.T) {
 		return analytics.records
 	}
 
-	t.Run("EVT-220 a pipeline run gets one row, for the first final state it reaches", func(t *testing.T) {
+	t.Run("EVT-220 a pipeline run gets one row, for the final state it reaches and not for its undo", func(t *testing.T) {
 		t.Parallel()
-		compensated, canceledWhilePending := testutil.ID("relay-wfa-compensated"), testutil.ID("relay-wfa-canceled")
+		undone, canceled := testutil.ID("relay-wfa-undone"), testutil.ID("relay-wfa-canceled")
 		memory := newRelayMemory()
 		memory.events = []store.OutboxEvent{
-			relayPipelineEvent(t, 1, project, compensated, "pipeline_run.created", "", "pending"),
-			relayPipelineEvent(t, 2, project, compensated, "pipeline_run.state_changed", "pending", "running"),
-			relayPipelineEvent(t, 3, project, compensated, "pipeline_run.state_changed", "running", "failed"),
-			relayPipelineEvent(t, 4, project, compensated, "pipeline_run.state_changed", "failed", "compensating"),
-			relayPipelineEvent(t, 5, project, compensated, "pipeline_run.state_changed", "compensating", "compensated"),
-			relayPipelineEvent(t, 6, project, canceledWhilePending, "pipeline_run.state_changed", "pending", "canceled"),
-			relayPipelineEvent(t, 7, project, canceledWhilePending, "pipeline_run.deleted", "", "canceled"),
+			relayPipelineEvent(t, 1, project, undone, "pipeline_run.created", "", "running"),
+			relayPipelineEvent(t, 2, project, undone, "pipeline_run.state_changed", "running", "failed"),
+			relayPipelineEvent(t, 3, project, undone, "pipeline_run.undo_changed", "", "failed"),
+			relayPipelineEvent(t, 4, project, undone, "pipeline_run.undo_changed", "", "failed"),
+			relayPipelineEvent(t, 5, project, canceled, "pipeline_run.state_changed", "running", "canceled"),
+			relayPipelineEvent(t, 6, project, canceled, "pipeline_run.deleted", "", "canceled"),
 		}
 
 		records := export(t, memory)
@@ -202,7 +229,7 @@ func TestRelayPipelineAnalytics(t *testing.T) {
 				CreatedAt: pipelineEventTime, StartedAt: &started, FinishedAt: &finished,
 			}
 		}
-		testutil.AssertEqual(t, records, []any{row(compensated, "failed"), row(canceledWhilePending, "canceled")})
+		testutil.AssertEqual(t, records, []any{row(undone, "failed"), row(canceled, "canceled")})
 	})
 
 	t.Run("PIPE-185 a step that ran gets a row with its error and a bounded attempt", func(t *testing.T) {

@@ -27,12 +27,13 @@ var runWriters = map[string]string{
 	"internal/store/run_moves.go:buildMoveRunsSQLWith": "charges: its callers add runChargeEffect (buildMoveRunsSQL, the batch)",
 
 	// Set cancels, built by moveRunsSQL, which charges.
-	"internal/store/run_deadline.go:cancelDescendantsOf":     "charges: moveRunsSQL",
-	"internal/store/run_moves.go:BulkCancelRuns":             "charges: moveRunsSQL",
-	"internal/store/run_moves.go:cancelChildRuns":            "charges: moveRunsSQL",
-	"internal/store/run_moves.go:BulkCancelByFilterScoped":   "charges: moveRunsSQL",
-	"internal/store/run_moves.go:cancelActiveRunsForJob":     "charges: moveRunsSQL",
-	"internal/store/run_moves.go:cancelJobRunsByPipelineRun": "charges: moveRunsSQL",
+	"internal/store/run_deadline.go:cancelDescendantsOf":             "charges: moveRunsSQL",
+	"internal/store/run_moves.go:BulkCancelRuns":                     "charges: moveRunsSQL",
+	"internal/store/run_moves.go:cancelChildRuns":                    "charges: moveRunsSQL",
+	"internal/store/run_moves.go:BulkCancelByFilterScoped":           "charges: moveRunsSQL",
+	"internal/store/run_moves.go:cancelActiveRunsForJob":             "charges: moveRunsSQL",
+	"internal/store/run_moves.go:cancelJobRunsByPipelineRun":         "charges: moveRunsSQL",
+	"internal/store/pipeline_undo.go:CancelIdleJobRunsByPipelineRun": "charges: moveRunsSQL",
 
 	// Moves between unfinished states, and writes that leave the state alone.
 	"internal/store/run_moves.go:RescheduleRun":                  "ends none: to queued or scheduled",

@@ -327,7 +327,11 @@ func (s *StepCallback) finishJobSteps(ctx context.Context, runs []*domain.JobRun
 	finished := make([]finishedStep, 0, len(steps))
 	for i := range steps {
 		wc, run := contexts[steps[i].PipelineRunID], byJobRun[steps[i].JobRunID]
-		if wc == nil || run == nil || steps[i].Status.IsTerminal() {
+		if wc == nil || run == nil {
+			continue
+		}
+		if steps[i].Status.IsTerminal() {
+			s.wakeUndoOfStep(ctx, wc.run)
 			continue
 		}
 		finished = append(finished, s.jobStepEnd(wc, run, &steps[i]))

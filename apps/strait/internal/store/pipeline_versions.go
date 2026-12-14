@@ -26,11 +26,11 @@ func (q *Queries) CreatePipelineVersionSnapshot(ctx context.Context, pipelineID 
 	insertVersion := `
 		INSERT INTO pipeline_versions (
 			id, pipeline_id, version, project_id, name, slug, description, enabled,
-			timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
+			timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure,
 			version_id, created_by, updated_by, environment_id
 		)
 		SELECT $1, id, version, project_id, name, slug, description, enabled,
-		       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
+		       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure,
 		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''), environment_id
 		FROM pipelines
 		WHERE id = $2 AND version = $3
@@ -47,6 +47,7 @@ func (q *Queries) CreatePipelineVersionSnapshot(ctx context.Context, pipelineID 
 			cron = EXCLUDED.cron,
 			cron_timezone = EXCLUDED.cron_timezone,
 			skip_if_running = EXCLUDED.skip_if_running,
+			undo_on_failure = EXCLUDED.undo_on_failure,
 			version_id = EXCLUDED.version_id,
 			created_by = EXCLUDED.created_by,
 			updated_by = EXCLUDED.updated_by`
@@ -288,7 +289,7 @@ func (q *Queries) listPipelineVersions(ctx context.Context, pipelineID string, l
 		SELECT id, pipeline_id, version, project_id, name, slug,
 		       COALESCE(description, ''), enabled,
 		       timeout_secs, max_concurrent_runs, max_parallel_steps,
-		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running,
+		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running, undo_on_failure,
 		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''),
 		       created_at
 		FROM pipeline_versions
@@ -308,7 +309,7 @@ func (q *Queries) listPipelineVersions(ctx context.Context, pipelineID string, l
 		if err := rows.Scan(
 			&v.ID, &v.PipelineID, &v.Version, &v.ProjectID, &v.Name, &v.Slug,
 			&v.Description, &v.Enabled, &v.TimeoutSecs, &v.MaxConcurrentRuns,
-			&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning,
+			&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning, &v.UndoOnFailure,
 			&v.VersionID, &v.CreatedBy, &v.UpdatedBy, &v.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan pipeline version: %w", err)
@@ -349,7 +350,7 @@ func (q *Queries) getPipelineVersion(ctx context.Context, pipelineID string, ver
 		SELECT id, pipeline_id, version, project_id, name, slug,
 		       COALESCE(description, ''), enabled,
 		       timeout_secs, max_concurrent_runs, max_parallel_steps,
-		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running,
+		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running, undo_on_failure,
 		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''),
 		       created_at
 		FROM pipeline_versions
@@ -363,7 +364,7 @@ func (q *Queries) getPipelineVersion(ctx context.Context, pipelineID string, ver
 	err := q.db.QueryRow(ctx, query, args...).Scan(
 		&v.ID, &v.PipelineID, &v.Version, &v.ProjectID, &v.Name, &v.Slug,
 		&v.Description, &v.Enabled, &v.TimeoutSecs, &v.MaxConcurrentRuns,
-		&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning,
+		&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning, &v.UndoOnFailure,
 		&v.VersionID, &v.CreatedBy, &v.UpdatedBy, &v.CreatedAt,
 	)
 	if err != nil {
@@ -408,7 +409,7 @@ func (q *Queries) getPipelineVersionByVersionID(ctx context.Context, pipelineID,
 		SELECT id, pipeline_id, version, project_id, name, slug,
 		       COALESCE(description, ''), enabled,
 		       timeout_secs, max_concurrent_runs, max_parallel_steps,
-		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running,
+		       COALESCE(cron, ''), COALESCE(cron_timezone, ''), skip_if_running, undo_on_failure,
 		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''),
 		       created_at
 		FROM pipeline_versions
@@ -418,7 +419,7 @@ func (q *Queries) getPipelineVersionByVersionID(ctx context.Context, pipelineID,
 	err := q.db.QueryRow(ctx, query, args...).Scan(
 		&v.ID, &v.PipelineID, &v.Version, &v.ProjectID, &v.Name, &v.Slug,
 		&v.Description, &v.Enabled, &v.TimeoutSecs, &v.MaxConcurrentRuns,
-		&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning,
+		&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning, &v.UndoOnFailure,
 		&v.VersionID, &v.CreatedBy, &v.UpdatedBy, &v.CreatedAt,
 	)
 	if err != nil {

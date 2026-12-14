@@ -2367,6 +2367,14 @@ func (m *mockPipelineEngineForIdem) RetryPipelineRun(_ context.Context, _ string
 	return nil, nil
 }
 
+func (m *mockPipelineEngineForIdem) RetryPipelineStep(context.Context, string, string) (*domain.PipelineRun, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (m *mockPipelineEngineForIdem) ReplayPipelineSteps(context.Context, string, string) (*domain.PipelineRun, error) {
+	return nil, errors.New("not implemented")
+}
+
 func newTestServerWithPipelineEngine(t *testing.T, s APIStore, q *mockQueue, wf PipelineTrigger) *Server {
 	t.Helper()
 	cfg := &config.Config{
@@ -2401,7 +2409,7 @@ func TestIdempotency_PipelineTriggerIgnoresIdempotencyHeader(t *testing.T) {
 	mockWFEngine := &mockPipelineEngineForIdem{
 		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggerCount++
-			return &domain.PipelineRun{ID: "wfrun-1", PipelineID: wfID, Status: domain.WfStatusPending}, nil
+			return &domain.PipelineRun{ID: "wfrun-1", PipelineID: wfID, Status: domain.WfStatusRunning}, nil
 		},
 	}
 

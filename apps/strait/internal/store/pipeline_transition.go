@@ -23,7 +23,7 @@ const readyStepsPerRun = 200
 
 const lockedPipelineRunColumns = `id, pipeline_id, project_id, status, triggered_by, payload,
 	pipeline_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-	retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')`
+	retry_of_run_id, parent_pipeline_run_id, parent_step_run_id, created_at, tags, pipeline_version_id, created_by, trace_context, pipeline_snapshot_id, expected_completion_at, COALESCE(environment_id::text, ''), undo_state, failure_reason, undo_on_failure, waits_for_undo_of`
 
 // LockPipelineRuns locks the runs until the transaction ends and returns them.
 // Every step transition of a run takes this lock first, so two steps of one run
@@ -188,14 +188,14 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 			steps = append(steps, id)
 		case TimerRunDeadline:
 			jobRuns = append(jobRuns, id)
-		case TimerPipelineTimeout:
+		case TimerPipelineTimeout, TimerUndo:
 			pipelineRuns = append(pipelineRuns, id)
 		case TimerApprovalExpiry, TimerApprovalEscalation:
 			// Their owner locks the runs of its approvals itself.
 		}
 	}
-	// A run past its timeout ends the child runs below it, so its tree is taken
-	// first, a child before its parent.
+	// A run past its timeout ends the child runs below it, and an undo reads them,
+	// so the tree of such a run is taken first, a child before its parent.
 	if len(pipelineRuns) > 0 {
 		if _, err := q.lockPipelineRunTrees(ctx, true, `id = ANY($1::uuid[])`, pipelineRuns); err != nil {
 			return fmt.Errorf("lock pipeline runs of timers: %w", err)

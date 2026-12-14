@@ -26,8 +26,8 @@ func TestDeletePipelineRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing
 	oldFinishedAt := time.Now().UTC().Add(-72 * time.Hour)
 	terminalStatuses := []domain.PipelineRunStatus{
 		domain.WfStatusTimedOut,
-		domain.WfStatusCompensated,
-		domain.WfStatusCompensationFailed,
+		domain.WfStatusFailed,
+		domain.WfStatusCanceled,
 	}
 	deletedIDs := make([]string, 0, len(terminalStatuses))
 	for _, status := range terminalStatuses {
@@ -43,14 +43,14 @@ func TestDeletePipelineRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing
 		deletedIDs = append(deletedIDs, run.ID)
 	}
 
-	active := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusCompensating, TriggeredBy: domain.TriggerManual}
+	active := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusFailed, TriggeredBy: domain.TriggerManual}
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		active))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET finished_at = $1 WHERE id = $2`, oldFinishedAt, active.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_runs SET finished_at = $1, undo_state = 'running' WHERE id = $2`, oldFinishedAt, active.ID); err != nil {
 		require.Failf(t, "test failure",
 
-			"set finished_at for compensating: %v", err)
+			"set finished_at for the run being undone: %v", err)
 	}
 
 	deleted, err := q.DeletePipelineRunsFinishedBefore(ctx, time.Now().UTC().Add(-24*time.Hour), 100)
@@ -67,6 +67,6 @@ func TestDeletePipelineRunsFinishedBefore_IncludesAllTerminalStatuses(t *testing
 	if _, err := q.GetPipelineRun(ctx, active.ID); err != nil {
 		require.Failf(t, "test failure",
 
-			"GetPipelineRun(active compensating) error = %v", err)
+			"GetPipelineRun(active undo) error = %v", err)
 	}
 }

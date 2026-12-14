@@ -43,15 +43,14 @@ run, a pipeline run, a step run or a journal step.
 | Module | Holds | Go code |
 |---|---|---|
 | `PipelineFSM.tla` | `WfStates`, `WfMoves`, `TerminalWfStates`, `WfStep(s, t)` | `validPipelineTransitions`, `ValidatePipelineTransition`, `PipelineRunStatus.IsTerminal` in `internal/domain/pipeline_fsm.go` |
-| `StepRunFSM.tla` | `SRStates`, `SRMoves`, `SRReopens`, `FinalSRStates`, `SRStep(s, t)`, `SRReopen(s, t)` | `validStepTransitions`, `ValidateStepTransition`, `validStepReopens`, `ValidateStepReopen` in the same file |
+| `StepRunFSM.tla` | `SRStates`, `SRMoves`, `FinalSRStates`, `SRStep(s, t)` | `validStepTransitions`, `ValidateStepTransition` in the same file |
 | `StepFSM.tla` | `StepStates`, `StepMoves`, `JournalStep(s, t)` | `stepMoves` in `internal/domain/step_state.go` |
 
 A spec links the module it uses, defines `WfMovesLegal`, `StepMovesLegal` or `JournalMovesLegal`
 over its variable, and lists it under `PROPERTIES` in its main configuration.
 `TestSpecsPipelineFSMsMatchDomain` derives each table from the Go code (and checks the switch of
 `ValidatePipelineTransition` and `ValidateStepTransition` against it), and `TestSpecsUseOneRunFSM`
-fails a spec that links one of these modules without checking its steps, or that names a
-compensation state without extending `PipelineFSM`. [pipelinerun](../pipelinerun/README.md) is the
+fails a spec that links one of these modules without checking its steps. [pipelinerun](../pipelinerun/README.md) is the
 model that uses them.
 
 ## The failure-reason rule

@@ -31,7 +31,7 @@ var sharedModules = map[string]struct{ step, property string }{
 	"FailureReason": {"", ""},
 }
 
-// compensationWords name a pipeline run state and nothing else.
+// compensationWords were pipeline run states. The undo of a run is undo_state now, so no spec uses them.
 var compensationWords = regexp.MustCompile(`"(compensating|compensated|compensation_failed)"`)
 
 // specsWithOwnRunStates lists the specs whose quoted run-state word is not the state of a run
@@ -203,10 +203,7 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 				assert.Regexp(t, `(?m)^`+use.property+`\s*==`, src, "%s must define %s", dir, use.property)
 				assert.Regexp(t, `\b`+use.property+`\b`, string(cfg), "%s.cfg must check %s", name, use.property)
 			}
-			if !extended["PipelineFSM"] {
-				assert.Empty(t, compensationWords.FindString(src),
-					"%s names a pipeline run state and does not extend PipelineFSM", dir)
-			}
+			assert.Empty(t, compensationWords.FindString(src), "%s names a pipeline run state that does not exist", dir)
 
 			if reason, own := specsWithOwnRunStates[dir]; own {
 				assert.NotEmpty(t, reason)

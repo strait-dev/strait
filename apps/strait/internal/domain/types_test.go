@@ -15,7 +15,7 @@ func TestPipelineRunStatus_IsTerminal(t *testing.T) {
 		status   PipelineRunStatus
 		expected bool
 	}{
-		{WfStatusPending, false},
+		{WfStatusPaused, false},
 		{WfStatusRunning, false},
 		{WfStatusCompleted, true},
 		{WfStatusFailed, true},

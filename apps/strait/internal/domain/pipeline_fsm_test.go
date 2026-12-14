@@ -28,15 +28,13 @@ func TestValidatePipelineTransition_InvalidTransitions(t *testing.T) {
 		to   PipelineRunStatus
 	}{
 		{WfStatusCompleted, WfStatusRunning},
-		{WfStatusCompleted, WfStatusPending},
 		{WfStatusFailed, WfStatusCompleted},
-		{WfStatusCompensated, WfStatusRunning},
-		{WfStatusCompensationFailed, WfStatusRunning},
-		{WfStatusPending, WfStatusCompleted},
-		{WfStatusRunning, WfStatusPending},
-		{WfStatusPaused, WfStatusPending},
+		{WfStatusFailed, WfStatusRunning},
+		{WfStatusTimedOut, WfStatusRunning},
 		{WfStatusCanceled, WfStatusRunning},
-		{WfStatusCanceled, WfStatusPending},
+		{PipelineRunStatus("pending"), WfStatusRunning},
+		{WfStatusRunning, PipelineRunStatus("pending")},
+		{WfStatusFailed, PipelineRunStatus("compensating")},
 		{PipelineRunStatus("unknown"), WfStatusRunning},
 	}
 
@@ -63,22 +61,14 @@ func TestValidatePipelineTransition_UnknownStatus(t *testing.T) {
 func TestValidatePipelineTransition_TerminalHaveNoTransitions(t *testing.T) {
 	t.Parallel()
 	// These statuses have zero outbound transitions.
-	fullyTerminal := []PipelineRunStatus{WfStatusCompleted, WfStatusCanceled, WfStatusCompensated, WfStatusCompensationFailed}
+	fullyTerminal := []PipelineRunStatus{WfStatusCompleted, WfStatusFailed, WfStatusTimedOut, WfStatusCanceled}
 	for _, status := range fullyTerminal {
 		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
 			transitions, ok := validPipelineTransitions[status]
 			assert.True(t,
 				ok)
 			assert.Empty(t, transitions)
-		})
-	}
-	// failed and timed_out can compensate, or reopen when an operator retries a step.
-	for _, status := range []PipelineRunStatus{WfStatusFailed, WfStatusTimedOut} {
-		t.Run(string(status)+"_can_compensate_or_reopen", func(t *testing.T) {
-			t.Parallel()
-			assert.ElementsMatch(t,
-				[]PipelineRunStatus{WfStatusRunning, WfStatusCompensating},
-				validPipelineTransitions[status])
 		})
 	}
 }
@@ -86,16 +76,12 @@ func TestValidatePipelineTransition_TerminalHaveNoTransitions(t *testing.T) {
 func TestAllPipelineStatusesCovered(t *testing.T) {
 	t.Parallel()
 	allStatuses := []PipelineRunStatus{
-		WfStatusPending,
 		WfStatusRunning,
 		WfStatusPaused,
 		WfStatusCompleted,
 		WfStatusFailed,
 		WfStatusTimedOut,
 		WfStatusCanceled,
-		WfStatusCompensating,
-		WfStatusCompensated,
-		WfStatusCompensationFailed,
 	}
 
 	for _, status := range allStatuses {
@@ -116,16 +102,12 @@ func TestPipelineRunStatusIsTerminal_AllStatuses(t *testing.T) {
 		status   PipelineRunStatus
 		expected bool
 	}{
-		{WfStatusPending, false},
 		{WfStatusRunning, false},
 		{WfStatusPaused, false},
 		{WfStatusCompleted, true},
 		{WfStatusFailed, true},
 		{WfStatusTimedOut, true},
 		{WfStatusCanceled, true},
-		{WfStatusCompensating, false},
-		{WfStatusCompensated, true},
-		{WfStatusCompensationFailed, true},
 	}
 
 	for _, tc := range tests {
@@ -140,19 +122,17 @@ func TestPipelineRunStatusIsValid(t *testing.T) {
 	t.Parallel()
 	valid := []PipelineRunStatus{
 		WfStatusRunning,
-		WfStatusCompensating,
-		WfStatusCompensated,
-		WfStatusCompensationFailed,
+		WfStatusPaused,
+		WfStatusTimedOut,
 	}
 	for _, status := range valid {
 		require.True(t,
 			status.
 				IsValid())
 	}
-	require.False(t,
-		PipelineRunStatus(
-			"not-valid",
-		).IsValid())
+	for _, status := range []PipelineRunStatus{"not-valid", "pending", "compensating", "compensated", "compensation_failed"} {
+		require.False(t, status.IsValid(), status)
+	}
 }
 
 func TestValidatePipelineTransition_ErrorTypes(t *testing.T) {

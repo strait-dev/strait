@@ -10,7 +10,6 @@ import (
 
 // allPipelineRunStatuses enumerates every PipelineRunStatus constant.
 var allPipelineRunStatuses = []PipelineRunStatus{
-	WfStatusPending,
 	WfStatusRunning,
 	WfStatusPaused,
 	WfStatusCompleted,
@@ -58,7 +57,7 @@ func TestPipelineFSM_UnknownStatus(t *testing.T) {
 		err, &unknownErr,
 	)
 
-	err = ValidatePipelineTransition(WfStatusPending, PipelineRunStatus("imaginary"))
+	err = ValidatePipelineTransition(WfStatusRunning, PipelineRunStatus("imaginary"))
 	require.Error(t,
 		err)
 

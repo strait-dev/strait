@@ -38,7 +38,7 @@ func TestPipelineConflictsAnswerAFixedMessage(t *testing.T) {
 		return rec
 	}
 
-	for _, path := range []string{"/v1/pipeline-runs/wfr-1/resume", "/v1/pipeline-runs/wfr-1/steps/a/retry"} {
+	for _, path := range []string{"/v1/pipeline-runs/wfr-1/resume"} {
 		for name, conflict := range map[string]error{
 			"the run is no longer paused": fmt.Errorf("%w: wfr-1", domain.ErrPipelineRunNotPaused),
 			"another writer moved it":     fmt.Errorf("resume pipeline run: %w: id wfr-1", store.ErrPipelineRunStatusConflict),

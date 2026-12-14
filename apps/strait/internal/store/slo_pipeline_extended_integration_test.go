@@ -568,10 +568,7 @@ func TestPipelineRun_ListStalledPipelineRuns_HappyPath(t *testing.T) {
 		run))
 
 	past := time.Now().UTC().Add(-2 * time.Hour)
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.ID, domain.
-		WfStatusPending,
-
-		domain.WfStatusRunning, map[string]any{"started_at": past}))
+	setPipelineRunStarted(t, ctx, run.ID, past)
 
 	stalled, err := q.ListStalledPipelineRuns(ctx, 1*time.Hour)
 	require.NoError(t, err)
@@ -599,10 +596,7 @@ func TestPipelineRun_ListStalledPipelineRuns_ExcludesRecentRuns(t *testing.T) {
 	run := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.ID, domain.
-		WfStatusPending,
-
-		domain.WfStatusRunning, map[string]any{"started_at": time.Now().UTC()}))
+	setPipelineRunStarted(t, ctx, run.ID, time.Now().UTC())
 
 	stalled, err := q.ListStalledPipelineRuns(ctx, 1*time.Hour)
 	require.NoError(t, err)
@@ -738,21 +732,17 @@ func TestPipelineRun_ListActivePipelineVersions_StatusCounts(t *testing.T) {
 	})
 	vid := "v-counts-" + newID()
 
-	// 1 pending, 1 running.
-	pending := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
-	pending.PipelineVersionID = vid
+	// 1 paused, 1 running.
+	paused := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
+	paused.PipelineVersionID, paused.Status = vid, domain.WfStatusPaused
 	require.NoError(t, q.CreatePipelineRun(ctx,
-		pending))
+		paused))
 
 	running := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
 	running.PipelineVersionID = vid
 	require.NoError(t, q.CreatePipelineRun(ctx,
 		running))
-	require.NoError(t, q.UpdatePipelineRunStatus(ctx, running.ID,
-		domain.WfStatusPending,
-
-		domain.WfStatusRunning,
-		map[string]any{"started_at": time.Now().UTC()}))
+	setPipelineRunStarted(t, ctx, running.ID, time.Now().UTC())
 
 	versions, err := q.ListActivePipelineVersions(ctx, wf.ID)
 	require.NoError(t, err)
@@ -761,7 +751,7 @@ func TestPipelineRun_ListActivePipelineVersions_StatusCounts(t *testing.T) {
 	for _, v := range versions {
 		if v.VersionID == vid {
 			found = true
-			require.Equal(t, 1, v.Pending)
+			require.Equal(t, 1, v.Paused)
 			require.Equal(t, 1, v.Running)
 			require.Equal(t, 2, v.Total)
 		}

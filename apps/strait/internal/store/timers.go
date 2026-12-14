@@ -31,6 +31,9 @@ const (
 	// TimerStepAdvance runs a step's transition again after it failed or was
 	// lost. The subject is the step run.
 	TimerStepAdvance TimerKind = "step_advance"
+	// TimerUndo moves the undo of a final pipeline run on. The subject is the
+	// pipeline run.
+	TimerUndo TimerKind = "undo"
 )
 
 // Timer is one row of the timers table.

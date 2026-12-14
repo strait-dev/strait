@@ -202,7 +202,7 @@ func TestStatusReadModel_GetPipelineRunColdFallbackUsesStoreCacheVersion(t *test
 	require.NoError(t, err)
 	require.Equal(t, domain.WfStatusRunning, got.Status)
 
-	ok, err := model.CompareAndSet(context.Background(), "wfr-1", &domain.PipelineRun{ID: "wfr-1", Status: domain.WfStatusPending}, 9)
+	ok, err := model.CompareAndSet(context.Background(), "wfr-1", &domain.PipelineRun{ID: "wfr-1", Status: domain.WfStatusPaused}, 9)
 	require.NoError(t, err)
 	require.False(t, ok)
 

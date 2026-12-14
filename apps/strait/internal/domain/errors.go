@@ -9,9 +9,13 @@ import (
 var (
 	ErrJobDisabled = errors.New("job is disabled")
 
-	// ErrReopenRefused is wrapped by the error the retry and replay routes get when the pipeline
-	// run or a step is in a state they do not reopen. Its message says which.
-	ErrReopenRefused = errors.New("reopen refused")
+	// ErrRetryRefused is wrapped by the error of a retry or replay that the state of the pipeline run or
+	// of the step does not allow. Its message says why.
+	ErrRetryRefused = errors.New("retry refused")
+
+	// ErrUndoRefused is wrapped by the error of a request to undo a pipeline run that cannot be undone.
+	// Its message says why.
+	ErrUndoRefused = errors.New("undo refused")
 
 	// ErrIdempotencyConflict is returned when an insert fails due to the
 	// idempotency unique index constraint (idx_runs_idempotency). Callers

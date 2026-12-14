@@ -244,7 +244,7 @@ func TestUpdateStepRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 func TestUpdatePipelineRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 	t.Parallel()
 	q := &Queries{}
-	err := q.UpdatePipelineRunStatus(t.Context(), "wf-1", domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
+	err := q.UpdatePipelineRunStatus(t.Context(), "wf-1", domain.WfStatusPaused, domain.WfStatusRunning, map[string]any{
 		"admin_column": "hack",
 	})
 	require.Error(

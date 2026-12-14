@@ -222,7 +222,7 @@ func TestPipeline_PayloadSchemaBypass(t *testing.T) {
 			}
 			trigger := &mockPipelineTrigger{
 				triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
-					return &domain.PipelineRun{ID: "wr-1", Status: domain.WfStatusPending}, nil
+					return &domain.PipelineRun{ID: "wr-1", Status: domain.WfStatusRunning}, nil
 				},
 			}
 			srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, trigger)
@@ -351,7 +351,7 @@ func TestPipeline_LabelInjection(t *testing.T) {
 	}
 	trigger := &mockPipelineTrigger{
 		triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
-			return &domain.PipelineRun{ID: "wr-1", Status: domain.WfStatusPending}, nil
+			return &domain.PipelineRun{ID: "wr-1", Status: domain.WfStatusRunning}, nil
 		},
 	}
 	srv := newPipelineTestServer(t, ms, &mockQueue{}, &mockPublisher{}, trigger)

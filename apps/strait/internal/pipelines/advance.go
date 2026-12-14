@@ -78,7 +78,7 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 			continue
 		}
 		var conditionSkipped []finishedStep
-		if !pipelineProgressionShouldStop(wc.run.Status) {
+		if !pipelineProgressionShouldStop(wc.run) {
 			conditionSkipped, err = s.startReady(ctx, wc, readyAfter(advance, byRun[wc.run.ID]), &jobs)
 			if err != nil {
 				return nil, err
@@ -470,8 +470,11 @@ func (s *StepCallback) parentOutputs(ctx context.Context, wc *wfCtx, step *domai
 }
 
 // startAllReady starts every ready step of a run from a fresh read of its steps,
-// for a run that is resumed or repaired.
+// for a run that is resumed or repaired. A run that waits for an undo starts nothing.
 func (s *StepCallback) startAllReady(ctx context.Context, wc *wfCtx) error {
+	if wc.run.Held() {
+		return nil
+	}
 	scope, err := wc.scope()
 	if err != nil {
 		return err

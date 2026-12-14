@@ -29,10 +29,11 @@ func fillPipelineVersionDest(dest []any, id string, createdAt time.Time) {
 	*mustBe[*string](dest[11]) = "*/5 * * * *"
 	*mustBe[*string](dest[12]) = "UTC"
 	*mustBe[*bool](dest[13]) = true
-	*mustBe[*string](dest[14]) = "version-id-2"
-	*mustBe[*string](dest[15]) = "user-a"
-	*mustBe[*string](dest[16]) = "user-b"
-	*mustBe[*time.Time](dest[17]) = createdAt
+	*mustBe[*bool](dest[14]) = true
+	*mustBe[*string](dest[15]) = "version-id-2"
+	*mustBe[*string](dest[16]) = "user-a"
+	*mustBe[*string](dest[17]) = "user-b"
+	*mustBe[*time.Time](dest[18]) = createdAt
 }
 
 func requirePipelineVersion(t *testing.T, got *domain.PipelineVersion, id string, createdAt time.Time) {
@@ -52,6 +53,7 @@ func requirePipelineVersion(t *testing.T, got *domain.PipelineVersion, id string
 	require.Equal(t, "*/5 * * * *", got.Cron)
 	require.Equal(t, "UTC", got.CronTimezone)
 	require.True(t, got.SkipIfRunning)
+	require.True(t, got.UndoOnFailure)
 	require.Equal(t, "version-id-2", got.VersionID)
 	require.Equal(t, "user-a", got.CreatedBy)
 	require.Equal(t, "user-b", got.UpdatedBy)

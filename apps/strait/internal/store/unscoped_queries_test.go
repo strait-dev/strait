@@ -45,7 +45,7 @@ var unscopedReads = map[string][]string{
 	// it names.
 	"keyed by the id of a row or of its parent, with no tenant filter of its own": {
 		"CountActiveRunsForJob", "CountActivePipelineRunsByVersion", "CountBatchBufferItems",
-		"CountIncompleteCompensationRuns", "CountNonTerminalStepRuns", "CountRunIterations",
+		"CountNonTerminalStepRuns", "CountRunIterations",
 		"CountRunningPipelineRuns", "CountRunsForJobSince", "GetCostGateDefaultAction",
 		"GetDebugBundle", "GetEventTriggerByEventKey",
 		"GetEventTriggerByJobRunID", "GetEventTriggerByStepRunID", "GetJobAtVersion",
@@ -141,7 +141,7 @@ var unscopedStatements = map[string][]string{
 		"CancelDescendantsOfRuns", "CancelEventTriggerByJobRun",
 		"CancelJobRunsByPipelineRun", "CancelNonTerminalStepRuns", "CancelRunDescendants",
 		"CancelRunsReplacedByCronFire", "ClaimDueDebouncePending", "ClaimDueDebouncePendingInTx", "ClearRetry",
-		"CompleteDebouncePending", "CompleteDebouncePendingInTx", "CopyRunState", "CreateCompensationRun",
+		"CompleteDebouncePending", "CompleteDebouncePendingInTx", "CopyRunState",
 		"CreateEventSubscription", "CreateJobDependency", "CreateRunCheckpoint", "CreateRunIteration",
 		"CreateRunIterationForActiveRun", "CreateRunResourceSnapshot", "CreatePipelineRunLabels",
 		"CreatePipelineStep", "CreatePipelineStepApproval", "CreatePipelineStepDecision",
@@ -152,8 +152,8 @@ var unscopedStatements = map[string][]string{
 		"IncrementAuditDeadletterAttempt", "IncrementStepRunAttempt", "InsertEvent", "InsertSLOEvaluation",
 		"LockRunsOfEventWaits", "LockPipelineRuns", "LockPipelineRunsOfTimers", "LockPipelineStep",
 		"LockPipelineStepByJobRunID", "LockPipelineStepsByJobRunIDs", "MarkAPIKeyRotated",
-		"MarkApprovalStepWaiting", "MarkAuditDeadletterReclaimed", "MarkCompensationRunStarted",
-		"MarkCompensationRunTerminalByJobRunID", "MarkJobRunsPausedByPipelineRun",
+		"MarkApprovalStepWaiting", "MarkAuditDeadletterReclaimed",
+		"MarkJobRunsPausedByPipelineRun",
 		"MoveRuns", "PinLogDrainBatch", "ReopenWaitingStepRun",
 		"RequeuePausedJobRuns", "RequeuePausedRuns", "RescheduleDebouncePending",
 		"ResetWorkerTaskFinalizingToResultReceived", "ResolveStepRuns", "ResumeFromReceivedWait",

@@ -57,8 +57,8 @@ func fillPipelineRunDest(dest []any, id string, createdAt time.Time) {
 	*mustBe[**string](dest[20]) = &snapshotID
 	*mustBe[**time.Time](dest[21]) = &expectedCompletionAt
 	*mustBe[*string](dest[22]) = "environment-1"
-	if len(dest) > 23 {
-		*mustBe[*int64](dest[23]) = 42
+	if len(dest) > 27 {
+		*mustBe[*int64](dest[27]) = 42
 	}
 }
 
@@ -100,14 +100,14 @@ func TestCreatePipelineRun(t *testing.T) {
 
 		require.NoError(t, New(db).CreatePipelineRun(context.Background(), run))
 		require.NotEmpty(t, run.ID)
-		require.Equal(t, domain.WfStatusPending, run.Status)
+		require.Equal(t, domain.WfStatusRunning, run.Status)
 		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
 		require.Equal(t, 1, run.PipelineVersion)
 		require.Equal(t, createdAt, run.CreatedAt)
 		require.Equal(t, 2, queryRows)
-		require.Len(t, insertArgs, 22)
+		require.Len(t, insertArgs, 24)
 		require.Equal(t, run.ID, insertArgs[0])
-		require.Equal(t, domain.WfStatusPending, insertArgs[3])
+		require.Equal(t, domain.WfStatusRunning, insertArgs[3])
 		require.JSONEq(t, `{"release":"v2"}`, string(mustBe[[]byte](insertArgs[15])))
 		require.JSONEq(t, `{"trace_id":"abc"}`, string(mustBe[[]byte](insertArgs[18])))
 		require.Equal(t, "snapshot-1", insertArgs[19])
@@ -230,7 +230,7 @@ func TestPipelineRunLookupsAndScan(t *testing.T) {
 			*mustBe[*string](dest[0]) = "run-1"
 			*mustBe[*string](dest[1]) = "pipeline-1"
 			*mustBe[*string](dest[2]) = "project-1"
-			*mustBe[*domain.PipelineRunStatus](dest[3]) = domain.WfStatusPending
+			*mustBe[*domain.PipelineRunStatus](dest[3]) = domain.WfStatusRunning
 			*mustBe[*string](dest[4]) = domain.TriggerManual
 			*mustBe[*int](dest[6]) = 1
 			*mustBe[*int](dest[7]) = 2
@@ -267,7 +267,7 @@ func TestPipelineRunLookupsAndScan(t *testing.T) {
 					*mustBe[*string](dest[0]) = "run-1"
 					*mustBe[*string](dest[1]) = "pipeline-1"
 					*mustBe[*string](dest[2]) = "project-1"
-					*mustBe[*domain.PipelineRunStatus](dest[3]) = domain.WfStatusPending
+					*mustBe[*domain.PipelineRunStatus](dest[3]) = domain.WfStatusRunning
 					*mustBe[*string](dest[4]) = domain.TriggerManual
 					*mustBe[*int](dest[6]) = 1
 					*mustBe[*int](dest[7]) = 2
@@ -425,7 +425,7 @@ func TestPipelineRunListQueries(t *testing.T) {
 func TestCreatePipelineRunBootstrapFallback(t *testing.T) {
 	t.Parallel()
 
-	t.Run("creates run marks running and inserts step runs without transaction support", func(t *testing.T) {
+	t.Run("creates a running run and its step runs without transaction support", func(t *testing.T) {
 		t.Parallel()
 
 		queryRows := 0
@@ -439,10 +439,9 @@ func TestCreatePipelineRunBootstrapFallback(t *testing.T) {
 					return nil
 				}}
 			},
-			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				execs++
-				require.Contains(t, sql, "UPDATE pipeline_runs")
-				return pgconn.NewCommandTag("UPDATE 1"), nil
+				return pgconn.CommandTag{}, nil
 			},
 		}
 		run := &domain.PipelineRun{PipelineID: "pipeline-1", ProjectID: "project-1"}
@@ -453,20 +452,20 @@ func TestCreatePipelineRunBootstrapFallback(t *testing.T) {
 
 		require.NoError(t, New(db).CreatePipelineRunBootstrap(context.Background(), run, stepRuns, time.Now().UTC(), 0))
 		require.Equal(t, 3, queryRows)
-		require.Equal(t, 1, execs)
+		require.Zero(t, execs, "the run is stored as running")
+		require.Equal(t, domain.WfStatusRunning, run.Status)
+		require.NotNil(t, run.StartedAt)
 	})
 
-	t.Run("returns create run update and step run errors", func(t *testing.T) {
+	t.Run("returns create run and step run errors", func(t *testing.T) {
 		t.Parallel()
 
 		tests := []struct {
 			name      string
 			failQuery int
-			failExec  bool
 			want      string
 		}{
 			{name: "create run", failQuery: 1, want: "create run failed"},
-			{name: "update", failExec: true, want: "update pipeline run status"},
 			{name: "step run", failQuery: 2, want: "create pipeline step run"},
 		}
 
@@ -487,9 +486,6 @@ func TestCreatePipelineRunBootstrapFallback(t *testing.T) {
 						}}
 					},
 					execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-						if tt.failExec {
-							return pgconn.CommandTag{}, errors.New("update pipeline run status")
-						}
 						return pgconn.NewCommandTag("UPDATE 1"), nil
 					},
 				}
@@ -528,7 +524,7 @@ func (b *pipelineRunBootstrapBeginner) Begin(context.Context) (pgx.Tx, error) {
 	return b.tx, nil
 }
 
-func newPipelineRunBootstrapTx(failQuery int, failExec bool, failText string) *pipelineRunBootstrapTx {
+func newPipelineRunBootstrapTx(failQuery int, failText string) *pipelineRunBootstrapTx {
 	queryRows := 0
 	tx := &pipelineRunBootstrapTx{}
 	tx.fakeTx = &fakeTx{
@@ -543,9 +539,6 @@ func newPipelineRunBootstrapTx(failQuery int, failExec bool, failText string) *p
 			}}
 		},
 		execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-			if failExec {
-				return pgconn.CommandTag{}, errors.New(failText)
-			}
 			return pgconn.NewCommandTag("UPDATE 1"), nil
 		},
 	}
@@ -558,7 +551,7 @@ func TestCreatePipelineRunBootstrapTransaction(t *testing.T) {
 	t.Run("commits transaction after creating run and step runs", func(t *testing.T) {
 		t.Parallel()
 
-		tx := newPipelineRunBootstrapTx(0, false, "")
+		tx := newPipelineRunBootstrapTx(0, "")
 		db := &pipelineRunBootstrapBeginner{tx: tx}
 
 		err := New(db).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, []domain.PipelineStepRun{{StepRef: "build"}}, time.Now().UTC(), 0)
@@ -566,21 +559,19 @@ func TestCreatePipelineRunBootstrapTransaction(t *testing.T) {
 		require.Equal(t, 1, tx.commits)
 		require.Zero(t, tx.rollbacks)
 		require.Equal(t, 2, tx.queryRowCalls)
-		require.Equal(t, 1, tx.execCalls)
+		require.Zero(t, tx.execCalls)
 	})
 
-	t.Run("wraps transactional create update and step errors", func(t *testing.T) {
+	t.Run("wraps transactional create and step errors", func(t *testing.T) {
 		t.Parallel()
 
 		tests := []struct {
 			name      string
 			failQuery int
-			failExec  bool
 			failText  string
 			want      string
 		}{
 			{name: "create run", failQuery: 1, failText: "create failed", want: "create pipeline run bootstrap"},
-			{name: "update run", failExec: true, failText: "update failed", want: "mark pipeline running bootstrap"},
 			{name: "step run", failQuery: 2, failText: "step failed", want: "create pipeline step run bootstrap build"},
 		}
 
@@ -588,7 +579,7 @@ func TestCreatePipelineRunBootstrapTransaction(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 
-				tx := newPipelineRunBootstrapTx(tt.failQuery, tt.failExec, tt.failText)
+				tx := newPipelineRunBootstrapTx(tt.failQuery, tt.failText)
 				err := New(&pipelineRunBootstrapBeginner{tx: tx}).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, []domain.PipelineStepRun{{StepRef: "build"}}, time.Now().UTC(), 0)
 				require.ErrorContains(t, err, tt.want)
 				require.ErrorContains(t, err, tt.failText)
@@ -620,10 +611,10 @@ func TestUpdatePipelineRunStatusUnit(t *testing.T) {
 			"error":      "",
 		}
 
-		err := New(db).UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPending, domain.WfStatusRunning, fields)
+		err := New(db).UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPaused, domain.WfStatusRunning, fields)
 		require.NoError(t, err)
 		require.Contains(t, capturedSQL, "error = $4, payload = $5, started_at = $6")
-		require.Equal(t, []any{domain.WfStatusRunning, "run-1", domain.WfStatusPending, nil, json.RawMessage(`{}`), time.Unix(10, 0).UTC()}, capturedArgs)
+		require.Equal(t, []any{domain.WfStatusRunning, "run-1", domain.WfStatusPaused, nil, json.RawMessage(`{}`), time.Unix(10, 0).UTC()}, capturedArgs)
 	})
 
 	t.Run("rejects invalid transitions and disallowed fields", func(t *testing.T) {
@@ -633,7 +624,7 @@ func TestUpdatePipelineRunStatusUnit(t *testing.T) {
 		err := q.UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusCompleted, domain.WfStatusRunning, nil)
 		require.ErrorContains(t, err, "invalid pipeline status transition")
 
-		err = q.UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"status": "bad"})
+		err = q.UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPaused, domain.WfStatusRunning, map[string]any{"status": "bad"})
 		require.Error(t, err)
 		var fieldErr *domain.FieldError
 		require.ErrorAs(t, err, &fieldErr)
@@ -649,7 +640,7 @@ func TestUpdatePipelineRunStatusUnit(t *testing.T) {
 			wantErr       string
 		}{
 			{name: "idempotent", currentStatus: domain.WfStatusRunning},
-			{name: "conflict", currentStatus: domain.WfStatusPending, wantErr: "update pipeline run status conflict"},
+			{name: "conflict", currentStatus: domain.WfStatusFailed, wantErr: "update pipeline run status conflict"},
 		}
 
 		for _, tt := range tests {
@@ -667,7 +658,7 @@ func TestUpdatePipelineRunStatusUnit(t *testing.T) {
 						}}
 					},
 				}
-				err := New(db).UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPending, domain.WfStatusRunning, nil)
+				err := New(db).UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPaused, domain.WfStatusRunning, nil)
 				if tt.wantErr == "" {
 					require.NoError(t, err)
 					return
@@ -728,10 +719,9 @@ func TestPipelineRunMaintenanceQueries(t *testing.T) {
 					func(dest ...any) error {
 						*mustBe[*string](dest[0]) = "version-2"
 						*mustBe[*int](dest[1]) = 2
-						*mustBe[*int](dest[2]) = 1
-						*mustBe[*int](dest[3]) = 2
-						*mustBe[*int](dest[4]) = 3
-						*mustBe[*int](dest[5]) = 6
+						*mustBe[*int](dest[2]) = 2
+						*mustBe[*int](dest[3]) = 3
+						*mustBe[*int](dest[4]) = 5
 						return nil
 					},
 				}}, nil
@@ -740,6 +730,6 @@ func TestPipelineRunMaintenanceQueries(t *testing.T) {
 
 		got, err := New(db).ListActivePipelineVersions(context.Background(), "pipeline-1")
 		require.NoError(t, err)
-		require.Equal(t, []ActiveVersion{{VersionID: "version-2", Version: 2, Pending: 1, Running: 2, Paused: 3, Total: 6}}, got)
+		require.Equal(t, []ActiveVersion{{VersionID: "version-2", Version: 2, Running: 2, Paused: 3, Total: 5}}, got)
 	})
 }

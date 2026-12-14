@@ -198,7 +198,7 @@ func (e *PipelineEngine) triggerPipelineInternal(
 		"parent_pipeline_run_id": parentPipelineRunID,
 		"parent_step_run_id":     parentStepRunID,
 	})
-	triggerStatus := "success"
+	triggerStatus := outcomeSuccess
 	defer func() {
 		e.recordTrigger(ctx, triggerStatus)
 	}()
@@ -340,8 +340,6 @@ func (e *PipelineEngine) createRunnablePipelineRun(
 		return nil, nil, err
 	}
 
-	wfRun.Status = domain.WfStatusRunning
-	wfRun.StartedAt = &now
 	e.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, 1) })
 	telemetry.AddSentryBreadcrumb(ctx, "pipeline.state", "pipeline run started", map[string]any{
 		keyPipelineID:    wfRun.PipelineID,
@@ -428,7 +426,7 @@ func newPipelineRun(
 		PipelineID:          pipelineID,
 		ProjectID:           projectID,
 		Tags:                pipelineRunTags(wf.Tags, extraTags),
-		Status:              domain.WfStatusPending,
+		Status:              domain.WfStatusRunning,
 		TriggeredBy:         triggeredBy,
 		PipelineVersion:     wf.Version,
 		PipelineVersionID:   wf.VersionID,
@@ -438,6 +436,7 @@ func newPipelineRun(
 		ParentPipelineRunID: parentPipelineRunID,
 		ParentStepRunID:     parentStepRunID,
 		TraceContext:        pipelineTraceContext(ctx),
+		UndoOnFailure:       wf.UndoOnFailure,
 	}
 	if wf.TimeoutSecs > 0 {
 		expiresAt := time.Now().Add(time.Duration(wf.TimeoutSecs) * time.Second)
@@ -551,7 +550,8 @@ func startPipelineRun(
 }
 
 // startFirstSteps starts the ready steps of a run that was just stored, in one
-// transition, under the limits and conditions every later step is held to.
+// transition, under the limits and conditions every later step is held to. Its caller leaves
+// out a run that waits for an undo: the end of the undo starts those.
 func (e *PipelineEngine) startFirstSteps(
 	ctx context.Context,
 	wfRun *domain.PipelineRun,
@@ -640,4 +640,5 @@ func applyPipelineVersion(wf *domain.Pipeline, version *domain.PipelineVersion) 
 	wf.Cron = version.Cron
 	wf.CronTimezone = version.CronTimezone
 	wf.SkipIfRunning = version.SkipIfRunning
+	wf.UndoOnFailure = version.UndoOnFailure
 }

@@ -726,6 +726,14 @@ func (e secSweepEngine) RetryPipelineRun(_ context.Context, runID string) (*doma
 	return nil, errors.New("sweep engine refused")
 }
 
+func (e secSweepEngine) RetryPipelineStep(ctx context.Context, runID, _ string) (*domain.PipelineRun, error) {
+	return e.RetryPipelineRun(ctx, runID)
+}
+
+func (e secSweepEngine) ReplayPipelineSteps(ctx context.Context, runID, _ string) (*domain.PipelineRun, error) {
+	return e.RetryPipelineRun(ctx, runID)
+}
+
 func newSecSweepServer(t *testing.T) (*Server, *secSweepStore) {
 	t.Helper()
 	return newSecSweepServerWithEngine(t, nil)

@@ -12,18 +12,29 @@ import (
 // and each attempt keeps the run's idempotency key. A run that reaches a final state has no attempt
 // left for the step, so its failure is the step's failure.
 
-// failPipelineAndCancel marks the pipeline as failed, cancels remaining steps, and propagates to parent.
+// failPipelineAndCancel marks the pipeline as failed, cancels remaining steps, starts the undo its
+// pipeline asks for, and propagates to parent. A step takes the deadline of its pipeline run, so a step
+// that failed past that deadline ended because the pipeline run timed out, whichever timer came first.
 func (s *StepCallback) failPipelineAndCancel(ctx context.Context, wfRun *domain.PipelineRun, stepRun *domain.PipelineStepRun) error {
 	// A paused run fails with the step: its open steps are canceled below, so it would have
 	// nothing to resume.
 	if wfRun.Status == domain.WfStatusRunning || wfRun.Status == domain.WfStatusPaused {
 		now := time.Now()
-		if err := s.setPipelineRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{fieldError: stepRun.Error, fieldFinishedAt: now}); err != nil {
+		to := domain.WfStatusFailed
+		fields := map[string]any{fieldError: stepRun.Error, fieldFinishedAt: now, fieldFailureReason: string(domain.FailureReasonJobError)}
+		if wfRun.ExpiresAt != nil && !now.Before(*wfRun.ExpiresAt) {
+			to = domain.WfStatusTimedOut
+			fields = map[string]any{fieldError: pipelineTimedOut, fieldFinishedAt: now}
+		}
+		if err := s.setPipelineRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, to, fields); err != nil {
 			return fmt.Errorf("mark pipeline failed: %w", err)
 		}
 		s.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, -1) })
-		wfRun.Status = domain.WfStatusFailed
+		wfRun.Status = to
 		wfRun.FinishedAt = &now
+		if err := s.beginUndoAtEnd(ctx, wfRun); err != nil {
+			return err
+		}
 	}
 	if err := s.cancelRemainingSteps(ctx, wfRun.ProjectID, stepRun.PipelineRunID); err != nil {
 		return fmt.Errorf("cancel remaining steps: %w", err)

@@ -28,6 +28,9 @@ const (
 	// kind it does not know.
 	unhandledTimersInterval = time.Minute
 
+	// pipelineTimedOut is the error of a pipeline run whose deadline passed.
+	pipelineTimedOut = "pipeline timed out"
+
 	costGateApprovalPrefix = "costgate:"
 	costGateTimeoutActor   = "system:cost-gate-timeout"
 )
@@ -348,11 +351,12 @@ type firedTimers struct {
 	runs         []domain.JobRun
 	pipelines    []closedRun
 	stepAdvances []string
+	undos        []string
 }
 
 // apply runs the effects of taken on q, the transaction that deleted them.
 //
-//nolint:cyclop,gocognit,gocyclo // Applies the taken timers in the transaction that took them.
+//nolint:cyclop,gocognit,gocyclo,maintidx // Applies the taken timers in the transaction that took them.
 func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store.Timer, fired *firedTimers) error {
 	subjects := make(map[store.TimerKind][]string, len(taken))
 	var costGates []store.Timer
@@ -369,6 +373,7 @@ func (d *TimerDriver) apply(ctx context.Context, q *store.Queries, taken []store
 	}
 
 	fired.stepAdvances = subjects[store.TimerStepAdvance]
+	fired.undos = subjects[store.TimerUndo]
 
 	var err error
 	if ids := subjects[store.TimerSleep]; len(ids) > 0 {
@@ -520,7 +525,7 @@ func (d *TimerDriver) timeOutPipeline(ctx context.Context, q *store.Queries, pip
 	}
 	end := domain.PipelineRunEnd{
 		Status: domain.WfStatusTimedOut,
-		Error:  "pipeline timed out",
+		Error:  pipelineTimedOut,
 		From:   []domain.PipelineRunStatus{domain.WfStatusRunning, domain.WfStatusPaused},
 	}
 	if !end.Applies(run.Status) {
@@ -579,6 +584,11 @@ func (d *TimerDriver) advance(ctx context.Context, q *store.Queries, callback *S
 	for i := range fired.pipelines {
 		if err := callback.reportClosedRun(ctx, &fired.pipelines[i]); err != nil {
 			return err
+		}
+	}
+	for _, id := range fired.undos {
+		if err := callback.advanceUndo(ctx, id); err != nil {
+			return fmt.Errorf("undo pipeline run: %w", err)
 		}
 	}
 	return nil

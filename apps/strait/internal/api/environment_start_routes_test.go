@@ -91,11 +91,7 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 			return []domain.PipelineStepRun{{ID: "sr-" + runID, PipelineRunID: runID, StepRef: "run", Status: domain.StepFailed}}, nil
 		},
 		UpdatePipelineRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
-			f.record("reopen " + id)
-			return nil
-		},
-		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, _ domain.StepRunStatus, _ map[string]any) error {
-			f.record("reset " + id)
+			f.record("move " + id)
 			return nil
 		},
 		GetEventSourceFunc: func(_ context.Context, id, projectID string) (*domain.EventSource, error) {
@@ -120,9 +116,9 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 			f.record("resume " + id)
 			return nil
 		},
-		reopenStepsFn: func(_ context.Context, id string, _ []string) (int, error) {
-			f.record("reopen " + id)
-			return 1, nil
+		retryFromStepFn: func(_ context.Context, id, _ string) (*domain.PipelineRun, error) {
+			f.record("retry " + id)
+			return &domain.PipelineRun{ID: "new", ProjectID: "proj-1"}, nil
 		},
 	}
 	f.store, f.engine = ms, engine

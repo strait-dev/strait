@@ -53,6 +53,7 @@ func (q *Queries) DeadLetterTimer(ctx context.Context, kind TimerKind, subjectID
 		           WHEN 'approval_timeout' THEN (SELECT pipeline_run_id FROM pipeline_step_approvals WHERE id = $2)
 		           WHEN 'step_advance' THEN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE id = $3::uuid)
 		           WHEN 'pipeline_timeout' THEN $3::uuid
+		           WHEN 'undo' THEN $3::uuid
 		           WHEN 'run_deadline' THEN (
 		               SELECT s.pipeline_run_id FROM runs r
 		               JOIN pipeline_step_runs s ON s.id = r.pipeline_step_run_id
@@ -201,6 +202,7 @@ func (q *Queries) ScheduleStepRepairs(ctx context.Context, grace time.Duration, 
 			  AND ready.started_at IS NULL
 			  AND ready.created_at <= now() - $1::interval
 			  AND r.status = 'running'
+			  AND (r.waits_for_undo_of IS NULL OR r.started_at IS NOT NULL)
 			  AND NOT EXISTS (
 			      SELECT 1 FROM pipeline_step_runs busy
 			      WHERE busy.pipeline_run_id = ready.pipeline_run_id

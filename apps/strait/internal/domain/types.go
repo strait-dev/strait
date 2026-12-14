@@ -35,6 +35,8 @@ const (
 	WebhookEventRunCanceled       = "run.canceled"
 	WebhookEventPipelineCompleted = "pipeline.completed"
 	WebhookEventPipelineFailed    = "pipeline.failed"
+	WebhookEventUndoCompleted     = "undo.completed"
+	WebhookEventUndoFailed        = "undo.failed"
 	WebhookEventSLOBudgetWarning  = "slo.budget_warning"
 
 	WebhookEventApprovalRequested = "approval.requested"
@@ -1014,6 +1016,7 @@ type PipelineVersion struct {
 	Cron              string    `json:"cron,omitempty"`
 	CronTimezone      string    `json:"cron_timezone,omitempty"`
 	SkipIfRunning     bool      `json:"skip_if_running,omitempty"`
+	UndoOnFailure     bool      `json:"undo_on_failure,omitempty"`
 	VersionID         string    `json:"version_id,omitempty"`
 	CreatedBy         string    `json:"created_by,omitempty"`
 	UpdatedBy         string    `json:"updated_by,omitempty"`
@@ -1073,22 +1076,38 @@ type DeploymentVersion struct {
 type PipelineRunStatus string
 
 const (
-	WfStatusPending            PipelineRunStatus = "pending"
-	WfStatusRunning            PipelineRunStatus = "running"
-	WfStatusPaused             PipelineRunStatus = "paused"
-	WfStatusCompleted          PipelineRunStatus = "completed"
-	WfStatusFailed             PipelineRunStatus = "failed"
-	WfStatusTimedOut           PipelineRunStatus = "timed_out"
-	WfStatusCanceled           PipelineRunStatus = "canceled"
-	WfStatusCompensating       PipelineRunStatus = "compensating"
-	WfStatusCompensated        PipelineRunStatus = "compensated"
-	WfStatusCompensationFailed PipelineRunStatus = "compensation_failed"
+	WfStatusRunning   PipelineRunStatus = "running"
+	WfStatusPaused    PipelineRunStatus = "paused"
+	WfStatusCompleted PipelineRunStatus = "completed"
+	WfStatusFailed    PipelineRunStatus = "failed"
+	WfStatusTimedOut  PipelineRunStatus = "timed_out"
+	WfStatusCanceled  PipelineRunStatus = "canceled"
 )
+
+// UndoState is how far the undo of a final pipeline run is. The status of the run does not change
+// with it. The zero value is a run that has no undo.
+type UndoState string
+
+const (
+	UndoNone    UndoState = ""
+	UndoRunning UndoState = "running"
+	UndoDone    UndoState = "done"
+	// UndoFailed is an undo that ended with a step that could not be undone. The other steps were.
+	UndoFailed UndoState = "failed"
+)
+
+// Ended reports whether the undo is over. A run without an undo has none to wait for.
+func (u UndoState) Ended() bool { return u == UndoDone || u == UndoFailed }
+
+// Undoable reports whether a pipeline run that ended with s can be undone. A completed run has
+// nothing to take back, and one that is not over still does its work.
+func (s PipelineRunStatus) Undoable() bool {
+	return s == WfStatusFailed || s == WfStatusTimedOut || s == WfStatusCanceled
+}
 
 func (s PipelineRunStatus) IsTerminal() bool {
 	switch s {
-	case WfStatusCompleted, WfStatusFailed, WfStatusTimedOut, WfStatusCanceled,
-		WfStatusCompensated, WfStatusCompensationFailed:
+	case WfStatusCompleted, WfStatusFailed, WfStatusTimedOut, WfStatusCanceled:
 		return true
 	default:
 		return false
@@ -1097,8 +1116,7 @@ func (s PipelineRunStatus) IsTerminal() bool {
 
 func (s PipelineRunStatus) IsValid() bool {
 	switch s {
-	case WfStatusPending, WfStatusRunning, WfStatusPaused, WfStatusCompleted, WfStatusFailed, WfStatusTimedOut, WfStatusCanceled,
-		WfStatusCompensating, WfStatusCompensated, WfStatusCompensationFailed:
+	case WfStatusRunning, WfStatusPaused, WfStatusCompleted, WfStatusFailed, WfStatusTimedOut, WfStatusCanceled:
 		return true
 	default:
 		return false
@@ -1346,26 +1364,29 @@ type Pipeline struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"project_id"`
 	// EnvironmentID pins the pipeline to one environment; "" is the whole project.
-	EnvironmentID       string            `json:"environment_id,omitempty"`
-	Name                string            `json:"name"`
-	Slug                string            `json:"slug"`
-	Description         string            `json:"description,omitempty"`
-	Tags                map[string]string `json:"tags,omitempty"`
-	Enabled             bool              `json:"enabled"`
-	Version             int               `json:"version"`
-	TimeoutSecs         int               `json:"timeout_secs,omitempty"`
-	MaxConcurrentRuns   int               `json:"max_concurrent_runs,omitempty"`
-	MaxParallelSteps    int               `json:"max_parallel_steps,omitempty"`
-	Cron                string            `json:"cron,omitempty"`
-	CronTimezone        string            `json:"cron_timezone,omitempty"`
-	SkipIfRunning       bool              `json:"skip_if_running,omitempty"`
-	VersionID           string            `json:"version_id,omitempty"`
-	VersionPolicy       VersionPolicy     `json:"version_policy,omitempty" enum:"pin,latest,minor"`
-	BackwardsCompatible bool              `json:"backwards_compatible,omitempty"`
-	CreatedBy           string            `json:"created_by,omitempty"`
-	UpdatedBy           string            `json:"updated_by,omitempty"`
-	CreatedAt           time.Time         `json:"created_at"`
-	UpdatedAt           time.Time         `json:"updated_at"`
+	EnvironmentID     string            `json:"environment_id,omitempty"`
+	Name              string            `json:"name"`
+	Slug              string            `json:"slug"`
+	Description       string            `json:"description,omitempty"`
+	Tags              map[string]string `json:"tags,omitempty"`
+	Enabled           bool              `json:"enabled"`
+	Version           int               `json:"version"`
+	TimeoutSecs       int               `json:"timeout_secs,omitempty"`
+	MaxConcurrentRuns int               `json:"max_concurrent_runs,omitempty"`
+	MaxParallelSteps  int               `json:"max_parallel_steps,omitempty"`
+	Cron              string            `json:"cron,omitempty"`
+	CronTimezone      string            `json:"cron_timezone,omitempty"`
+	SkipIfRunning     bool              `json:"skip_if_running,omitempty"`
+	// UndoOnFailure undoes the steps of a run that fails or times out without a request. A canceled
+	// run is always undone.
+	UndoOnFailure       bool          `json:"undo_on_failure,omitempty"`
+	VersionID           string        `json:"version_id,omitempty"`
+	VersionPolicy       VersionPolicy `json:"version_policy,omitempty" enum:"pin,latest,minor"`
+	BackwardsCompatible bool          `json:"backwards_compatible,omitempty"`
+	CreatedBy           string        `json:"created_by,omitempty"`
+	UpdatedBy           string        `json:"updated_by,omitempty"`
+	CreatedAt           time.Time     `json:"created_at"`
+	UpdatedAt           time.Time     `json:"updated_at"`
 }
 
 // PipelineStep represents a step (node) within a pipeline DAG.
@@ -1517,18 +1538,28 @@ type PipelineRun struct {
 	PipelineID string `json:"pipeline_id"`
 	ProjectID  string `json:"project_id"`
 	// EnvironmentID pins the run to one environment; "" is the whole project.
-	EnvironmentID        string            `json:"environment_id,omitempty"`
-	Tags                 map[string]string `json:"tags,omitempty"`
-	Status               PipelineRunStatus `json:"status" enum:"pending,running,paused,completed,failed,timed_out,canceled,compensating,compensated,compensation_failed"`
-	TriggeredBy          string            `json:"triggered_by"`
-	PipelineVersion      int               `json:"pipeline_version"`
-	MaxParallelSteps     int               `json:"max_parallel_steps,omitempty"`
-	Payload              json.RawMessage   `json:"payload,omitempty"`
-	Error                string            `json:"error,omitempty"`
-	StartedAt            *time.Time        `json:"started_at,omitempty"`
-	FinishedAt           *time.Time        `json:"finished_at,omitempty"`
-	ExpiresAt            *time.Time        `json:"expires_at,omitempty"`
-	RetryOfRunID         string            `json:"retry_of_run_id,omitempty"`
+	EnvironmentID string            `json:"environment_id,omitempty"`
+	Tags          map[string]string `json:"tags,omitempty"`
+	Status        PipelineRunStatus `json:"status" enum:"running,paused,completed,failed,timed_out,canceled"`
+	// FailureReason says why a failed run failed: job_error for a step, system_error for a run Strait
+	// ended. It is empty in every other status.
+	FailureReason FailureReason `json:"failure_reason,omitempty" enum:"job_error,system_error"`
+	// UndoState is empty for a run that has no undo.
+	UndoState UndoState `json:"undo_state,omitempty" enum:"running,done,failed"`
+	// UndoOnFailure is the setting of the pipeline version the run was made from.
+	UndoOnFailure    bool            `json:"undo_on_failure,omitempty"`
+	TriggeredBy      string          `json:"triggered_by"`
+	PipelineVersion  int             `json:"pipeline_version"`
+	MaxParallelSteps int             `json:"max_parallel_steps,omitempty"`
+	Payload          json.RawMessage `json:"payload,omitempty"`
+	Error            string          `json:"error,omitempty"`
+	StartedAt        *time.Time      `json:"started_at,omitempty"`
+	FinishedAt       *time.Time      `json:"finished_at,omitempty"`
+	ExpiresAt        *time.Time      `json:"expires_at,omitempty"`
+	RetryOfRunID     string          `json:"retry_of_run_id,omitempty"`
+	// WaitsForUndoOf is the run whose undo has to end before this retry starts. The run is held while
+	// it has no StartedAt.
+	WaitsForUndoOf       string            `json:"waits_for_undo_of,omitempty"`
 	ParentPipelineRunID  string            `json:"parent_pipeline_run_id,omitempty"`
 	ParentStepRunID      string            `json:"parent_step_run_id,omitempty"`
 	PipelineVersionID    string            `json:"pipeline_version_id,omitempty"`
@@ -1539,6 +1570,10 @@ type PipelineRun struct {
 	CreatedAt            time.Time         `json:"created_at"`
 	CacheVersion         int64             `json:"-"`
 }
+
+// Held reports whether the run is a retry that has not started because it waits for the undo of an older
+// run.
+func (r *PipelineRun) Held() bool { return r.WaitsForUndoOf != "" && r.StartedAt == nil }
 
 // PipelineStepRun represents execution of a single step within a pipeline run.
 type PipelineStepRun struct {

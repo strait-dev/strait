@@ -65,6 +65,7 @@ type createPipelineRequest struct {
 	Cron              string                `json:"cron,omitempty"`
 	CronTimezone      string                `json:"cron_timezone,omitempty"`
 	SkipIfRunning     bool                  `json:"skip_if_running,omitempty"`
+	UndoOnFailure     bool                  `json:"undo_on_failure,omitempty"`
 	VersionPolicy     string                `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor"`
 	Steps             []pipelineStepRequest `json:"steps,omitempty"`
 }
@@ -81,6 +82,7 @@ type updatePipelineRequest struct {
 	Cron                *string                `json:"cron,omitempty"`
 	CronTimezone        *string                `json:"cron_timezone,omitempty"`
 	SkipIfRunning       *bool                  `json:"skip_if_running,omitempty"`
+	UndoOnFailure       *bool                  `json:"undo_on_failure,omitempty"`
 	VersionPolicy       *string                `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor"`
 	BackwardsCompatible *bool                  `json:"backwards_compatible,omitempty"`
 	Steps               *[]pipelineStepRequest `json:"steps,omitempty"`
@@ -175,6 +177,7 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		Cron:              req.Cron,
 		CronTimezone:      req.CronTimezone,
 		SkipIfRunning:     req.SkipIfRunning,
+		UndoOnFailure:     req.UndoOnFailure,
 		VersionPolicy:     domain.VersionPolicyPin,
 		CreatedBy:         actorFromContext(ctx),
 		UpdatedBy:         actorFromContext(ctx),
@@ -496,6 +499,9 @@ func (s *Server) applyPipelineUpdate(ctx context.Context, state *updatePipelineS
 	}
 	if req.SkipIfRunning != nil {
 		wf.SkipIfRunning = *req.SkipIfRunning
+	}
+	if req.UndoOnFailure != nil {
+		wf.UndoOnFailure = *req.UndoOnFailure
 	}
 	if req.Tags != nil {
 		if err := validateTags(*req.Tags); err != nil {
@@ -968,6 +974,7 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 		Cron:                sourceWf.Cron,
 		CronTimezone:        sourceWf.CronTimezone,
 		SkipIfRunning:       sourceWf.SkipIfRunning,
+		UndoOnFailure:       sourceWf.UndoOnFailure,
 		Tags:                sourceWf.Tags,
 		VersionPolicy:       sourceWf.VersionPolicy,
 		BackwardsCompatible: sourceWf.BackwardsCompatible,

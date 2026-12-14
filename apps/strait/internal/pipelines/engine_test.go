@@ -111,10 +111,8 @@ func (m *mockEngineStore) CreatePipelineRunBootstrap(ctx context.Context, run *d
 	if m.createPipelineRunBootstrapFn != nil {
 		return m.createPipelineRunBootstrapFn(ctx, run, stepRuns, startedAt)
 	}
+	run.Status, run.StartedAt = domain.WfStatusRunning, &startedAt
 	if err := m.CreatePipelineRun(ctx, run); err != nil {
-		return err
-	}
-	if err := m.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": startedAt}); err != nil {
 		return err
 	}
 	for i := range stepRuns {
@@ -452,17 +450,6 @@ func TestTriggerPipeline_PIPE052_PIPE056_PIPE057_PIPE059(t *testing.T) {
 			},
 			createPipelineRunFn: func(_ context.Context, run *domain.PipelineRun) error {
 				run.ID = "wr-1"
-				return nil
-			},
-			updatePipelineRunStatusFn: func(_ context.Context, _ string, from, to domain.PipelineRunStatus, _ map[string]any) error {
-				require.False(t,
-					from != domain.
-						WfStatusPending ||
-						to !=
-							domain.
-								WfStatusRunning,
-				)
-
 				return nil
 			},
 			createPipelineStepRunFn: func(_ context.Context, sr *domain.PipelineStepRun) error {
@@ -1176,10 +1163,10 @@ func BenchmarkMergePayloads(b *testing.B) {
 }
 
 type mockCallbackStore struct {
+	undosBegun []string
 	// lockStepsErr refuses every group of step ends.
 	lockStepsErr error
 
-	reopenStepRunsFn                    func(ctx context.Context, scope store.ProjectScope, pipelineRunID string, reopen []store.StepReopen, uncount map[string]int) (int64, error)
 	getStepRunByJobRunIDFn              func(ctx context.Context, jobRunID string) (*domain.PipelineStepRun, error)
 	getPipelineStepRunFn                func(ctx context.Context, id string) (*domain.PipelineStepRun, error)
 	listPipelineStepRunsByIDsFn         func(ctx context.Context, ids []string) ([]domain.PipelineStepRun, error)
@@ -1216,8 +1203,6 @@ type mockCallbackStore struct {
 	getEventTriggerByEventKeyProjectFn  func(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
 	updateEventTriggerStatusFn          func(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	createPipelineStepDecisionFn        func(ctx context.Context, d *domain.PipelineStepDecision) error
-	markCompensationRunTerminalFn       func(ctx context.Context, jobRunID, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
-	countIncompleteCompensationRunsFn   func(ctx context.Context, pipelineRunID string) (int, error)
 	scheduleRetryFn                     func(ctx context.Context, runID string, at time.Time, attempt int) error
 	listPipelineEnvironmentIDsFn        func(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) ([]string, error)
 	getRunEnvironmentIDFn               func(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
@@ -1273,20 +1258,6 @@ func (m *mockCallbackStore) CreatePipelineStepDecision(ctx context.Context, d *d
 		return m.createPipelineStepDecisionFn(ctx, d)
 	}
 	return nil
-}
-
-func (m *mockCallbackStore) MarkCompensationRunTerminalByJobRunID(ctx context.Context, jobRunID, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error) {
-	if m.markCompensationRunTerminalFn != nil {
-		return m.markCompensationRunTerminalFn(ctx, jobRunID, status, output, errMsg, finishedAt)
-	}
-	return nil, nil
-}
-
-func (m *mockCallbackStore) CountIncompleteCompensationRuns(ctx context.Context, pipelineRunID string) (int, error) {
-	if m.countIncompleteCompensationRunsFn != nil {
-		return m.countIncompleteCompensationRunsFn(ctx, pipelineRunID)
-	}
-	return 0, nil
 }
 
 func (m *mockCallbackStore) GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.PipelineStepRun, error) {
@@ -1653,13 +1624,6 @@ func (m *mockCallbackStore) GetPipelineSnapshot(_ context.Context, _, _ string) 
 
 func (m *mockCallbackStore) ListStepRunsWithCounts(ctx context.Context, _ store.ProjectScope, pipelineRunID string) ([]domain.PipelineStepRun, error) {
 	return m.ListStepRunsByPipelineRun(ctx, pipelineRunID, 10000, nil)
-}
-
-func (m *mockCallbackStore) ReopenStepRuns(ctx context.Context, scope store.ProjectScope, pipelineRunID string, reopen []store.StepReopen, uncount map[string]int) (int64, error) {
-	if m.reopenStepRunsFn != nil {
-		return m.reopenStepRunsFn(ctx, scope, pipelineRunID, reopen, uncount)
-	}
-	return int64(len(reopen)), nil
 }
 
 func (m *mockCallbackStore) ScheduleRetry(ctx context.Context, runID string, at time.Time, attempt int) error {
@@ -4374,7 +4338,7 @@ func TestRetryPipelineRun(t *testing.T) {
 		require.Error(t,
 			err)
 		assert.Contains(
-			t, err.Error(), "must be terminal",
+			t, err.Error(), "only a run that ended can be retried",
 		)
 	})
 

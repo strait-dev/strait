@@ -1373,8 +1373,8 @@ func (c chainingStepCallback) ForceCompleteStep(ctx context.Context, pipelineRun
 	return c.steps.ForceCompleteStep(ctx, pipelineRunID, stepRef, result)
 }
 
-func (c chainingStepCallback) ReopenSteps(ctx context.Context, pipelineRunID string, stepRefs []string) (int, error) {
-	return c.steps.ReopenSteps(ctx, pipelineRunID, stepRefs)
+func (c chainingStepCallback) UndoPipelineRun(ctx context.Context, pipelineRunID string) (*domain.PipelineRun, error) {
+	return c.steps.UndoPipelineRun(ctx, pipelineRunID)
 }
 
 func (c chainingStepCallback) ResumePipelineRun(ctx context.Context, pipelineRunID string) error {

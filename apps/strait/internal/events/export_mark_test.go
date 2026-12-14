@@ -42,7 +42,7 @@ func exportSamples(t *testing.T, project string) []struct {
 		{"run completed", relayRunEvent(t, 4, project, run, topicRunStateChanged, "completed"), true},
 		{"run failed", relayRunEvent(t, 5, project, run, topicRunStateChanged, "failed"), true},
 		{"run deleted", relayRunEvent(t, 6, project, run, topicRunDeleted, "completed"), false},
-		{"pipeline run started", relayPipelineEvent(t, 7, project, testutil.ID("export-mark-wfr-1"), "pipeline_run.state_changed", "pending", "running"), false},
+		{"pipeline run started", relayPipelineEvent(t, 7, project, testutil.ID("export-mark-wfr-1"), "pipeline_run.state_changed", "paused", "running"), false},
 		{"pipeline run completed", relayPipelineEvent(t, 8, project, testutil.ID("export-mark-wfr-2"), "pipeline_run.state_changed", "running", "completed"), true},
 		{"pipeline step not started", relayStepEvent(t, 9, project, testutil.ID("export-mark-step-1"), "pending", false), false},
 		{"pipeline step finished", relayStepEvent(t, 10, project, testutil.ID("export-mark-step-2"), "completed", true), true},

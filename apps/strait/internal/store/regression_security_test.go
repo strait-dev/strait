@@ -154,7 +154,7 @@ func TestRegression_PipelineRunAllowlist(t *testing.T) {
 			err := q.UpdatePipelineRunStatus(
 				t.Context(),
 				"wfrun-1",
-				domain.WfStatusPending, domain.WfStatusRunning,
+				domain.WfStatusPaused, domain.WfStatusRunning,
 				map[string]any{col: "injected"},
 			)
 			assertFieldError(t, err, col)

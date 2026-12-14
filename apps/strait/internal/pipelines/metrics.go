@@ -168,10 +168,13 @@ func pipelineStepKind(wc *wfCtx, stepRun *domain.PipelineStepRun) string {
 	return string(step.StepType)
 }
 
+// outcomeSuccess is the outcome label of what ended well.
+const outcomeSuccess = "success"
+
 func pipelineStepOutcome(status domain.StepRunStatus) string {
 	switch status {
 	case domain.StepCompleted:
-		return "success"
+		return outcomeSuccess
 	case domain.StepFailed:
 		return "failure"
 	case domain.StepSkipped:

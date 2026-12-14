@@ -255,7 +255,7 @@ func (q *Queries) GetCanaryTargetHealth(ctx context.Context, scope ProjectScope,
 		FROM pipeline_runs
 		WHERE pipeline_id = $1 AND project_id = $2 AND pipeline_version = $3
 		  AND created_at >= $4 AND finished_at >= $5
-		  AND status IN ('completed', 'failed', 'timed_out', 'compensated', 'compensation_failed')
+		  AND status IN ('completed', 'failed', 'timed_out')
 		  AND `+liveProject("$2"),
 		canary.PipelineID, projectID, canary.TargetVersion, canary.CreatedAt, canary.UpdatedAt,
 	).Scan(&runs, &failed, &p99Secs)

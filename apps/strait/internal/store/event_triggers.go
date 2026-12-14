@@ -931,7 +931,6 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 	finished := make([]string, 0, 6)
 	for _, status := range []domain.PipelineRunStatus{
 		domain.WfStatusCompleted, domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
-		domain.WfStatusCompensated, domain.WfStatusCompensationFailed,
 	} {
 		finished = append(finished, string(status))
 	}

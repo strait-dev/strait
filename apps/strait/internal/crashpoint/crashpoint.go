@@ -107,6 +107,15 @@ const (
 	// waits, after the waits were marked received and their steps completed and before those
 	// steps are counted and advanced.
 	PipelineAfterEventsReceived Point = "pipeline.after_events_received"
+	// PipelineUndoPlanned fires in the transaction of the undo timer, after the plan of the undo
+	// was saved and before its first job runs are created.
+	PipelineUndoPlanned Point = "pipeline.undo_planned"
+	// PipelineUndoStepsStarted fires in the same kind of transaction, after the job runs of undo
+	// steps were created and their steps marked running and before the commit.
+	PipelineUndoStepsStarted Point = "pipeline.undo_steps_started"
+	// PipelineUndoEnded fires there after the end of the undo was recorded and the retries that
+	// waited for it were started, before the commit.
+	PipelineUndoEnded Point = "pipeline.undo_ended"
 	// TimersBeforeWaitedRunTimeout fires after an expired event wait is marked timed
 	// out and before the run it holds is ended.
 	TimersBeforeWaitedRunTimeout Point = "timers.before_waited_run_timeout"
@@ -173,6 +182,9 @@ func Names() []Point {
 		SchedulerAfterStaleMoves,
 		PipelineAfterEventsReceived,
 		PipelineBeforeStartReady,
+		PipelineUndoPlanned,
+		PipelineUndoStepsStarted,
+		PipelineUndoEnded,
 		TimersBeforeWaitedRunTimeout,
 		TimersBeforeCommit,
 		SchedulerAfterScheduleAdvance,

@@ -11,15 +11,12 @@
 (* this file.                                                              *)
 (***************************************************************************)
 
-WfStates == {"pending", "running", "paused", "completed", "failed", "timed_out",
-             "canceled", "compensating", "compensated", "compensation_failed"}
+WfStates == {"running", "paused", "completed", "failed", "timed_out", "canceled"}
 
 \* internal/domain/pipeline_fsm.go, validPipelineTransitions: a state with no
-\* entry is final. A failed or timed out run moves to running when an operator retries
-\* one of its steps.
+\* entry is final. A run that ended never moves: a retry is a new run linked to it,
+\* and its undo has a state of its own (specs/undo).
 WfMoves == {
-    <<"pending", "running">>,
-    <<"pending", "canceled">>,
     <<"running", "paused">>,
     <<"running", "completed">>,
     <<"running", "failed">>,
@@ -29,22 +26,13 @@ WfMoves == {
     <<"paused", "completed">>,
     <<"paused", "failed">>,
     <<"paused", "timed_out">>,
-    <<"paused", "canceled">>,
-    <<"failed", "running">>,
-    <<"failed", "compensating">>,
-    <<"timed_out", "running">>,
-    <<"timed_out", "compensating">>,
-    <<"compensating", "compensated">>,
-    <<"compensating", "compensation_failed">>,
-    <<"compensating", "canceled">>
+    <<"paused", "canceled">>
 }
 
 FinalWfStates == {s \in WfStates : \A t \in WfStates : <<s, t>> \notin WfMoves}
 
-\* PipelineRunStatus.IsTerminal: a run in one of these states is over for the
-\* engine, though failed and timed_out can still move to compensating.
-TerminalWfStates == {"completed", "failed", "timed_out", "canceled",
-                     "compensated", "compensation_failed"}
+\* PipelineRunStatus.IsTerminal: the states a run never leaves.
+TerminalWfStates == {"completed", "failed", "timed_out", "canceled"}
 
 IsWfState(s) == s \in WfStates
 

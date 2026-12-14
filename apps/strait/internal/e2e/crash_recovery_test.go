@@ -243,7 +243,7 @@ func TestCrashRecovery_PipelineRunVersionUpdate(t *testing.T) {
 		wr := &domain.PipelineRun{
 			PipelineID:      wf.ID,
 			ProjectID:       projectID,
-			Status:          domain.WfStatusPending,
+			Status:          domain.WfStatusRunning,
 			TriggeredBy:     "api",
 			PipelineVersion: wf.Version,
 		}

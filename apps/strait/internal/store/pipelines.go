@@ -46,10 +46,10 @@ func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline) error 
 		INSERT INTO pipelines (
 			id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
 			max_parallel_steps, cron, cron_timezone, skip_if_running,
-			tags, version_id, version_policy, backwards_compatible, created_by, updated_by, environment_id
+			tags, version_id, version_policy, backwards_compatible, created_by, updated_by, environment_id, undo_on_failure
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $9, $10, $11, $12,
-			$13::jsonb, $14, $15, $16, $17, $18, NULLIF($19::text, '')::uuid)
+			$13::jsonb, $14, $15, $16, $17, $18, NULLIF($19::text, '')::uuid, $20)
 		RETURNING created_at, updated_at, version`
 
 	err = q.db.QueryRow(
@@ -74,6 +74,7 @@ func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline) error 
 		dbscan.NilIfEmptyString(w.CreatedBy),
 		dbscan.NilIfEmptyString(w.UpdatedBy),
 		callerEnvironment(ctx),
+		w.UndoOnFailure,
 	).Scan(&w.CreatedAt, &w.UpdatedAt, &w.Version)
 	if err != nil {
 		return fmt.Errorf("create pipeline: %w", pipelineSlugError(err, w.Slug))
@@ -106,7 +107,7 @@ func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID st
 // pipelineSelect is the columns scanPipeline reads.
 const pipelineSelect = `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines`
 
 func (q *Queries) GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error) {
@@ -133,7 +134,7 @@ func (q *Queries) GetPipelineBySlug(ctx context.Context, projectID, slug string)
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines
 		WHERE project_id = $1 AND slug = $2`
 
@@ -161,7 +162,7 @@ func (q *Queries) ListPipelinesScoped(ctx context.Context, scope TenantScope, li
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines
 		WHERE project_id = $1 AND ` + liveProject("$1")
 
@@ -230,11 +231,11 @@ func (q *Queries) updatePipelineLocked(ctx context.Context, w *domain.Pipeline) 
 		WITH snapshot AS (
 			INSERT INTO pipeline_versions (
 				id, pipeline_id, version, project_id, name, slug, description, enabled,
-				timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
+				timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure,
 				backwards_compatible, created_by, updated_by, environment_id
 			)
 			SELECT id || ':v' || version || '-pre', id, version, project_id, name, slug, description, enabled,
-			       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
+			       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure,
 			       backwards_compatible, created_by, updated_by, environment_id
 			FROM pipelines WHERE id = $11
 			ON CONFLICT DO NOTHING
@@ -255,6 +256,7 @@ func (q *Queries) updatePipelineLocked(ctx context.Context, w *domain.Pipeline) 
 		    updated_by = $14,
 		    version_policy = $15,
 		    backwards_compatible = $16,
+		    undo_on_failure = $17,
 		    version = version + 1,
 		    updated_at = NOW()
 		WHERE id = $11
@@ -279,6 +281,7 @@ func (q *Queries) updatePipelineLocked(ctx context.Context, w *domain.Pipeline) 
 		dbscan.NilIfEmptyString(w.UpdatedBy),
 		string(w.VersionPolicy),
 		w.BackwardsCompatible,
+		w.UndoOnFailure,
 	).Scan(&w.UpdatedAt, &w.Version, &w.VersionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -304,7 +307,7 @@ func (q *Queries) DeletePipeline(ctx context.Context, id string) error {
 }
 
 // ErrPipelineHasActiveRuns is returned when deleting a pipeline that still has
-// non-terminal runs.
+// runs that are not over, or whose undo is not.
 var ErrPipelineHasActiveRuns = errors.New("pipeline has active runs")
 
 func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
@@ -321,7 +324,7 @@ func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
 		SELECT COUNT(*)
 		FROM pipeline_runs
 		WHERE pipeline_id = $1
-		  AND status NOT IN ('completed', 'failed', 'timed_out', 'canceled', 'compensated', 'compensation_failed')`,
+		  AND (status IN ('running', 'paused') OR undo_state = 'running')`,
 		id,
 	).Scan(&activeCount)
 	if err != nil {
@@ -378,6 +381,7 @@ func scanPipeline(scanner scanTarget) (*domain.Pipeline, error) {
 		&cron,
 		&cronTimezone,
 		&pipeline.SkipIfRunning,
+		&pipeline.UndoOnFailure,
 		&tagsJSON,
 		&versionID,
 		&versionPolicy,
@@ -417,7 +421,7 @@ func scanPipeline(scanner scanTarget) (*domain.Pipeline, error) {
 const cronPipelineColumns = `w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
 		       w.max_parallel_steps, w.cron,
 		       COALESCE(NULLIF(w.cron_timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = w.project_id)),
-		       w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at, COALESCE(w.environment_id::text, '')`
+		       w.skip_if_running, w.undo_on_failure, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at, COALESCE(w.environment_id::text, '')`
 
 func (q *Queries) ListCronPipelines(ctx context.Context) ([]domain.Pipeline, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronPipelines")
@@ -474,7 +478,7 @@ func (q *Queries) ListPipelinesByTagScoped(ctx context.Context, scope TenantScop
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM pipelines
 		WHERE project_id = $1 AND ` + liveProject("$1")
 	return listTagged(ctx, q.db, taggedQuery[domain.Pipeline]{

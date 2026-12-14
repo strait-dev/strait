@@ -124,7 +124,7 @@ type PipelineCallback interface {
 	ApproveStep(ctx context.Context, pipelineRunID, stepRef, approver string) error
 	ResumePipelineRun(ctx context.Context, pipelineRunID string) error
 	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error)
-	ReopenSteps(ctx context.Context, pipelineRunID string, stepRefs []string) (int, error)
+	UndoPipelineRun(ctx context.Context, pipelineRunID string) (*domain.PipelineRun, error)
 	SkipStep(ctx context.Context, pipelineRunID, stepRef, reason, actor string) error
 	ForceCompleteStep(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error
 }
@@ -139,6 +139,8 @@ type PipelineTrigger interface {
 		extraTags map[string]string,
 	) (*domain.PipelineRun, error)
 	RetryPipelineRun(ctx context.Context, originalRunID string) (*domain.PipelineRun, error)
+	RetryPipelineStep(ctx context.Context, originalRunID, stepRef string) (*domain.PipelineRun, error)
+	ReplayPipelineSteps(ctx context.Context, originalRunID, stepRef string) (*domain.PipelineRun, error)
 }
 
 const (

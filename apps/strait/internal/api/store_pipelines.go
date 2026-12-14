@@ -38,6 +38,7 @@ type PipelineStore interface {
 // PipelineRunStore is what the pipeline run handlers need: runs, step runs,
 // approvals and the events that used up their retries.
 type PipelineRunStore interface {
+	pipelineUndoStore
 	GetPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error)
 	GetPipelineRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineRun, error)
 	ListPipelineRunsScoped(ctx context.Context, scope store.TenantScope, pipelineID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error)

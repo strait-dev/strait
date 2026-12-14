@@ -381,7 +381,7 @@ func BuildPipelineRun(pipelineID string, opts *PipelineRunOpts) *domain.Pipeline
 		ID:          uuid.Must(uuid.NewV7()).String(),
 		PipelineID:  pipelineID,
 		ProjectID:   ID(fmt.Sprintf("project-%d", n)),
-		Status:      domain.WfStatusPending,
+		Status:      domain.WfStatusRunning,
 		TriggeredBy: domain.TriggerManual,
 	}
 
