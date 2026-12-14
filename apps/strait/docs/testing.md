@@ -209,7 +209,7 @@ containers ([`crash-job.sh`](../../../.github/scripts/crash-job.sh)); a run by h
 a time. Every top-level crash test belongs to exactly one shard.
 `apps/strait/scripts/crash-shards.sh check` fails when a test is in no shard or in two, or a shard
 selects nothing, so a new test needs a line in the JSON file (move or split a shard when its job
-plans more than 12 minutes). The first job also runs `go test -tags crash ./internal/crashpoint/...`,
+plans more than 12 minutes). The first job also runs `go test -tags crash ./internal/crashpoint/... ./internal/approvals/...`,
 the only place the kill points' own tests run.
 
 | Run | Kills | Strict | Production-lease shard | Lanes | Job timeout |

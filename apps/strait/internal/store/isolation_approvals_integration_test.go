@@ -77,8 +77,8 @@ func approvalReads(q *store.Queries, approval *store.Approval) (get, list func(c
 		return isolationSeen(err, store.ErrApprovalMissing)
 	}
 	list = func(ctx context.Context, scope store.TenantScope) (bool, error) {
-		listed, err := q.ListApprovalsForVoter(ctx, scope, store.ApprovalVoter{ActorID: "u", Keys: []string{"u"}}, 10, "")
-		return slices.ContainsFunc(listed, func(a store.Approval) bool { return a.ID == approval.ID }), err
+		listed, err := q.ListApprovals(ctx, scope, store.ApprovalVoter{ActorID: "u", Keys: []string{"u"}}, store.ApprovalFilter{Limit: 10})
+		return slices.ContainsFunc(listed, func(a store.ApprovalCase) bool { return a.Approval.ID == approval.ID }), err
 	}
 	return get, list
 }
