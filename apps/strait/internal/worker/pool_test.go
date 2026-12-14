@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -287,6 +288,26 @@ func TestRUNS463_TheCountersOfAPool(t *testing.T) {
 	})
 	require.Zero(t, p.RunningWorkers())
 	require.Zero(t, p.WaitingTasks())
+}
+
+// A run that ends just after the deadline of a shutdown still saves its result before the
+// process closes its database pool.
+func TestRUNS465_AShutdownOutOfTimeWaitsForATaskThatEndsInTheGrace(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p := NewPool(1)
+		var saved atomic.Bool
+		p.Submit(t.Context(), func() {
+			time.Sleep(poolStopGrace / 2)
+			saved.Store(true)
+		})
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		start := time.Now()
+		require.ErrorIs(t, p.Shutdown(ended), context.Canceled)
+		require.True(t, saved.Load())
+		require.Less(t, time.Since(start), poolStopGrace)
+	})
 }
 
 // A claimed run in the queue starts although the context it was claimed under has ended, also

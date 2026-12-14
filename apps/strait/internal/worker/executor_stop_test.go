@@ -34,7 +34,7 @@ func requireNoNewGoroutine(t *testing.T, before goleak.Option) {
 // alone. A later drain finds the work done.
 //
 //nolint:paralleltest // looks for the goroutines of the whole process
-func TestRUNS460_ADrainReturnsAtItsDeadlineAndCutsNoCall(t *testing.T) {
+func TestRUNS460_ADrainReturnsSoonAfterItsDeadlineAndCutsNoCall(t *testing.T) {
 	before := goleak.IgnoreCurrent()
 
 	called, answer := make(chan struct{}), make(chan struct{})
@@ -90,7 +90,7 @@ func TestRUNS460_ADrainReturnsAtItsDeadlineAndCutsNoCall(t *testing.T) {
 	require.ErrorIs(t, poolErr, context.DeadlineExceeded)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.GreaterOrEqual(t, took, budget)
-	assert.Less(t, took, budget+400*time.Millisecond, "the hanging call does not hold the shutdown")
+	assert.Less(t, took, budget+poolStopGrace+400*time.Millisecond, "the hanging call does not hold the shutdown")
 	assert.False(t, cut.Load(), "the call goes on")
 	assert.Empty(t, transitions())
 	assert.True(t, exec.pool.busy())
