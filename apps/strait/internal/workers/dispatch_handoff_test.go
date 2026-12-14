@@ -50,10 +50,10 @@ func TestWorkerDispatch_ReturnsTheHandedOffResult(t *testing.T) {
 		got, err := d.WorkerDispatch(ctx, run, job)
 
 		require.NoError(t, err)
-		tasks := queries.snapshotTasks()
-		require.Len(t, tasks, 1)
-		assert.Equal(t, tasks[0].ID, got.AssignmentID)
-		assert.Equal(t, domain.WorkerTaskStatusAssigned, tasks[0].Status)
+		stored := queries.snapshotTasks()
+		require.Len(t, stored, 1)
+		assert.Equal(t, stored[0].ID, got.AssignmentID)
+		assert.Equal(t, domain.WorkerTaskStatusAssigned, stored[0].Status)
 	})
 }
 

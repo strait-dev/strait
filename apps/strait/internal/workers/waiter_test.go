@@ -28,15 +28,15 @@ func TestTaskWaiterSurvivesAPanic(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		tasks := &panickingTasks{}
-		w := newTaskWaiter(tasks, nil)
+		stored := &panickingTasks{}
+		w := newTaskWaiter(stored, nil)
 		seen, stop := w.watch("task")
 		defer stop()
 		wg := tasks.New(t)
 		wg.Go(func() { w.run(ctx) })
 
 		assert.Equal(t, "task", (<-seen).ID)
-		assert.Equal(t, 2, tasks.looks)
+		assert.Equal(t, 2, stored.looks)
 		cancel()
 		wg.Wait()
 	})

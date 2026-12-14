@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"strait/internal/pubsub"
-	"strait/internal/testutil/tasks"
 )
 
 // noopPub is a non-nil pubsub.Publisher used by unit tests that need to

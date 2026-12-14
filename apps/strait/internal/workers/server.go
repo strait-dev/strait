@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
@@ -254,16 +253,16 @@ func (s *Server) Serve(ctx context.Context) error {
 	// return, which also ends the loops and the stop watcher when Serve fails on
 	// its own.
 	ctx, cancel := context.WithCancel(ctx)
-	var bgWG, shutdownWG conc.WaitGroup
-	defer bgWG.Wait()
-	defer shutdownWG.Wait()
+	background, shutdown := newServerLoops(ctx), newServerLoops(ctx)
+	defer background.wait(ctx)
+	defer shutdown.wait(ctx)
 	defer cancel()
 
 	for _, loop := range s.backgroundLoops() {
-		bgWG.Go(func() { loop(ctx) })
+		background.start("grpc server background", func() { loop(ctx) })
 	}
 
-	shutdownWG.Go(func() {
+	shutdown.start("grpc server shutdown", func() {
 		<-ctx.Done()
 		s.drain(context.WithoutCancel(ctx))
 	})
@@ -424,16 +423,16 @@ func (s *Server) startStreamWork(ctx context.Context) (stop func()) {
 	// (the caller defers this first, so it runs last); until then leases are renewed, log lines
 	// published and workers told to stop what was canceled.
 	streamCtx, stopStreamWork := context.WithCancel(context.WithoutCancel(ctx))
-	streamWG := &conc.WaitGroup{}
-	streamWG.Go(func() { s.liveness.run(streamCtx) })
-	streamWG.Go(func() { s.logs.run(streamCtx) })
-	streamWG.Go(func() { s.audit.run(streamCtx) })
+	loops := newServerLoops(ctx)
+	loops.start("grpc worker liveness", func() { s.liveness.run(streamCtx) })
+	loops.start("grpc worker log publisher", func() { s.logs.run(streamCtx) })
+	loops.start("grpc worker audit", func() { s.audit.run(streamCtx) })
 	if s.delivery != nil {
-		streamWG.Go(func() { s.delivery.run(streamCtx) })
+		loops.start("grpc worker delivery", func() { s.delivery.run(streamCtx) })
 	}
 	return func() {
 		stopStreamWork()
-		streamWG.Wait()
+		loops.wait(ctx)
 	}
 }
 

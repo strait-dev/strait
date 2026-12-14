@@ -777,11 +777,11 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 	require.Equal(t, assignment.GetAssignmentId(), got.out.AssignmentID)
 	require.Equal(t, workertask.StatusSuccess, got.out.Status)
 
-	tasks := queries.snapshotTasks()
-	require.Len(t, tasks, 1)
-	require.Equal(t, assignment.GetAssignmentId(), tasks[0].ID)
-	require.Equal(t, 1, tasks[0].Attempt)
-	require.Equal(t, domain.WorkerTaskStatusAssigned, tasks[0].Status)
+	stored := queries.snapshotTasks()
+	require.Len(t, stored, 1)
+	require.Equal(t, assignment.GetAssignmentId(), stored[0].ID)
+	require.Equal(t, 1, stored[0].Attempt)
+	require.Equal(t, domain.WorkerTaskStatusAssigned, stored[0].Status)
 	require.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
 	require.Empty(t, queries.withdrawn, "an assignment that reached the stream stays a call")
 }

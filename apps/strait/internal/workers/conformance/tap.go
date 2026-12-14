@@ -7,7 +7,7 @@ import (
 	"io"
 	"net"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -29,7 +29,7 @@ type tap struct {
 	gs   *grpc.Server
 	// loops are the server and the readers of the workers' streams. A reader is blocked in
 	// its stream until the handler has returned, so it cannot be waited for there.
-	loops conc.WaitGroup
+	loops *tick.Scope
 }
 
 func startTap(ctx context.Context, gatewayAddr string, check *checker) (*tap, error) {
@@ -48,9 +48,14 @@ func startTap(ctx context.Context, gatewayAddr string, check *checker) (*tap, er
 	t := &tap{
 		gateway: conn, check: check, addr: listener.Addr().String(),
 		gs: grpc.NewServer(grpc.MaxRecvMsgSize(2 * protocol.MaxReceivedMessageBytes)),
+		// stop ends the loops, also after ctx.
+		loops: tick.Open(context.WithoutCancel(ctx), tick.NoLimit),
 	}
 	workerv1.RegisterWorkerServiceServer(t.gs, t)
-	t.loops.Go(func() { _ = t.gs.Serve(listener) })
+	t.loops.Go("conformance tap", func(context.Context) (tick.None, error) {
+		_ = t.gs.Serve(listener)
+		return tick.None{}, nil
+	})
 	return t, nil
 }
 
@@ -67,19 +72,21 @@ func (t *tap) StreamTasks(worker workerv1.WorkerService_StreamTasksServer) error
 		t.check.ended(number, "server", err)
 		return err
 	}
-	t.loops.Go(func() {
+	t.loops.Go("conformance tap reader", func(context.Context) (tick.None, error) {
 		if err := t.fromWorker(number, worker, gateway); !errors.Is(err, io.EOF) {
 			t.check.ended(number, "worker", err)
 			cancel()
 		}
+		return tick.None{}, nil
 	})
 	return t.fromServer(number, worker, gateway)
 }
 
-func (t *tap) stop() {
+// stop returns the panic of a loop.
+func (t *tap) stop(ctx context.Context) error {
 	t.gs.Stop()
 	_ = t.gateway.Close()
-	t.loops.Wait()
+	return t.loops.Close(context.WithoutCancel(ctx))
 }
 
 // fromWorker passes the worker's messages on until the stream ends. The error is io.EOF

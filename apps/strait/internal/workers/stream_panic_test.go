@@ -79,6 +79,7 @@ func TestWorkerStreamEndsWhenOneOfItsGoroutinesPanics(t *testing.T) {
 		t.Cleanup(cancel)
 		closeSub := true
 		return ctx, cancel, workerStreamLoopConfig{
+			loops:       newStreamLoops(ctx),
 			handlerGate: &streamHandlerGate{},
 			ctx:         ctx,
 			registered: registeredWorkerStream{

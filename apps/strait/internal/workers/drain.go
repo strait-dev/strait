@@ -6,8 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sourcegraph/conc"
-
 	"strait/internal/domain"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -263,13 +261,13 @@ func (s *Server) drain(ctx context.Context) {
 	}
 	s.streams.close()
 	// Closes the listener and tells clients to open new streams elsewhere. Open ones go on.
-	var stopping conc.WaitGroup
+	stopping := newServerLoops(ctx)
 	stopped := make(chan struct{})
-	stopping.Go(func() {
+	stopping.start("grpc server graceful stop", func() {
 		defer close(stopped)
 		s.gs.GracefulStop()
 	})
-	defer stopping.Wait()
+	defer stopping.wait(ctx)
 
 	s.takeOutOfService(graceCtx)
 	s.finishCalls(graceCtx, deadline)

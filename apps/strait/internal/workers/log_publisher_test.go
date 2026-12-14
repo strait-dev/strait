@@ -15,10 +15,10 @@ import (
 )
 
 // runLogPublisher runs p until the returned stop function is called.
-func runLogPublisher(t testing.TB, p *logPublisher) (stop func()) {
-	t.Helper()
+func runLogPublisher(tb testing.TB, p *logPublisher) (stop func()) {
+	tb.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	wg := tasks.New(t)
+	wg := tasks.New(tb)
 	wg.Go(func() { p.run(ctx) })
 	return func() {
 		cancel()
@@ -40,11 +40,11 @@ func numbered(from, to int) []string {
 
 // blockedLogPublisher returns a running publisher whose first publish is held
 // until release is called.
-func blockedLogPublisher(t testing.TB, capacity int) (p *logPublisher, rec *batchRecorder, release, stop func()) {
-	t.Helper()
+func blockedLogPublisher(tb testing.TB, capacity int) (p *logPublisher, rec *batchRecorder, release, stop func()) {
+	tb.Helper()
 	rec = &batchRecorder{gate: make(chan struct{}), entered: make(chan struct{}, 64)}
 	p = newLogPublisher(rec, capacity)
-	stop = runLogPublisher(t, p)
+	stop = runLogPublisher(tb, p)
 	p.enqueue(context.Background(), logMessage(0))
 	<-rec.entered
 	return p, rec, func() { close(rec.gate) }, stop

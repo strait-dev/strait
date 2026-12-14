@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc/codes"
 
 	"strait/internal/config"
@@ -158,6 +157,7 @@ type workerService struct {
 }
 
 type workerStreamLoopConfig struct {
+	loops                       streamLoops
 	handlerGate                 *streamHandlerGate
 	ctx                         context.Context //nolint:containedctx // Lives exactly as long as the one stream loop it configures.
 	stream                      workerv1.WorkerService_StreamTasksServer
@@ -182,8 +182,8 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	// and receive loops block on the transport, which only the return of the
 	// handler ends, so waiting for them here could not return.
 	listenCtx, stopListeners := context.WithCancel(cfg.ctx)
-	var listeners, transport conc.WaitGroup
-	defer listeners.Wait()
+	listeners := &streamListeners{loops: cfg.loops}
+	defer listeners.wait()
 	defer stopListeners()
 	watchesKey := cfg.apiKeyHasExpiry || cfg.expireKeySub != nil || cfg.registered.worker.token != nil
 	// One extra slot: the send stall watchdog reports from a timer callback in
@@ -195,18 +195,18 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	)+1+maxExtraResultWrites)
 
 	if disconnectSub != nil {
-		listenForWorkerForceDisconnect(listenCtx, &listeners, streamErr, disconnectSub, reg.GetWorkerId(), cfg.projectID)
+		listenForWorkerForceDisconnect(listenCtx, listeners, streamErr, disconnectSub, reg.GetWorkerId(), cfg.projectID)
 	}
 	if cfg.revokeKeySub != nil {
 		*cfg.closeRevokeSubOnEarlyReturn = false
-		s.listenForAPIKeyRevocation(listenCtx, &listeners, streamErr, cfg.revokeKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
+		s.listenForAPIKeyRevocation(listenCtx, listeners, streamErr, cfg.revokeKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
 	}
 	if watchesKey {
 		*cfg.closeExpireSubOnEarlyReturn = false
-		s.listenForAPIKeyExpiry(listenCtx, &listeners, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
+		s.listenForAPIKeyExpiry(listenCtx, listeners, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
 	}
 	cw := cfg.registered.worker
-	startWorkerSendLoop(cfg.ctx, &transport, streamErr, cfg.registered.sendCh, cfg.stream,
+	startWorkerSendLoop(cfg.ctx, cfg.loops, streamErr, cfg.registered.sendCh, cfg.stream,
 		withSendAbort(cw.abortCh, cw.abortReason),
 		withSendHandoff(cw.handoff),
 		withSendFinish(cw.ending.finished()),
@@ -215,7 +215,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	s.startWorkerRecvLoop(
 		cfg.ctx,
 		cfg.handlerGate,
-		&transport,
+		cfg.loops,
 		streamErr,
 		cfg.stream,
 		reg.GetWorkerId(),
@@ -322,7 +322,7 @@ func workerStreamGoroutineCount(disconnectSub, revokeKeySub *pubsub.Subscription
 func (s *workerService) startWorkerRecvLoop(
 	ctx context.Context,
 	gate *streamHandlerGate,
-	wg *conc.WaitGroup,
+	loops loopGroup,
 	streamErr chan<- error,
 	stream workerv1.WorkerService_StreamTasksServer,
 	workerID string,
@@ -330,7 +330,7 @@ func (s *workerService) startWorkerRecvLoop(
 	guard *workerStreamGuard,
 ) {
 	var results storingResults
-	goStreamLoop(wg, "receive", reportStreamEnd(streamErr), func() {
+	goStreamLoop(loops, loopReceive, reportStreamEnd(streamErr), func() {
 		defer gate.markRecvDone()
 		for {
 			gate.receiving(true)
@@ -360,7 +360,7 @@ func (s *workerService) startWorkerRecvLoop(
 			}
 			if msg.GetTaskResult() != nil && s.takeResultWrite() {
 				stored := results.begin(runIDOf(msg))
-				goStreamLoop(wg, "result", reportStreamEnd(streamErr), func() {
+				goStreamLoop(loops, loopResult, reportStreamEnd(streamErr), func() {
 					defer s.endResultWrite()
 					defer stored()
 					if !handleNext() {
@@ -424,13 +424,13 @@ func (s *workerService) handleWorkerMessageRecovered(
 
 func listenForWorkerForceDisconnect(
 	ctx context.Context,
-	wg *conc.WaitGroup,
+	loops loopGroup,
 	streamErr chan<- error,
 	disconnectSub *pubsub.Subscription,
 	workerID string,
 	projectID string,
 ) {
-	goStreamLoop(wg, "force disconnect listener", reportStreamEnd(streamErr), func() {
+	goStreamLoop(loops, loopForceDisconnect, reportStreamEnd(streamErr), func() {
 		defer disconnectSub.Close()
 		signalCh := disconnectSub.Ch
 		for {
