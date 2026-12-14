@@ -1,7 +1,6 @@
 package webhook
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 
@@ -46,10 +45,20 @@ func dedupeKey(d *domain.WebhookDelivery) string {
 }
 
 func hashDedupeKey(parts ...string) string {
-	h := sha256.New()
+	s := hmacScratchPool.Get().(*hmacScratch)
+	h := s.hash
+	h.Reset()
 	for _, part := range parts {
-		_, _ = h.Write([]byte(part))
-		_, _ = h.Write([]byte{0})
+		writeHashString(h, s, part)
+		_, _ = h.Write(dedupeKeySeparator)
 	}
-	return dedupeKeyPrefix + hex.EncodeToString(h.Sum(nil))[:dedupeKeyHexLen]
+	h.Sum(s.inner[:0])
+	h.Reset()
+	var out [len(dedupeKeyPrefix) + dedupeKeyHexLen]byte
+	copy(out[:], dedupeKeyPrefix)
+	hex.Encode(out[len(dedupeKeyPrefix):], s.inner[:dedupeKeyHexLen/2])
+	hmacScratchPool.Put(s)
+	return string(out[:])
 }
+
+var dedupeKeySeparator = []byte{0}

@@ -9,12 +9,9 @@ package webhook
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	cryptorand "crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -287,7 +284,22 @@ func (n *DeliveryWorker) RunWorker(ctx context.Context, pollInterval time.Durati
 	defer abortSends(nil)
 	n.Wake()
 
+	var refillTimer *time.Timer
 	var refill <-chan time.Time
+	stopRefill := func() {
+		if refillTimer != nil && !refillTimer.Stop() {
+			select {
+			case <-refillTimer.C:
+			default:
+			}
+		}
+		refill = nil
+	}
+	defer func() {
+		if refillTimer != nil {
+			refillTimer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -301,15 +313,22 @@ func (n *DeliveryWorker) RunWorker(ctx context.Context, pollInterval time.Durati
 		case unit := <-d.finished:
 			d.release(sendCtx, unit)
 			if d.more && refill == nil {
-				refill = time.After(dispatchCoalesce)
+				if refillTimer == nil {
+					refillTimer = time.NewTimer(dispatchCoalesce)
+				} else {
+					refillTimer.Reset(dispatchCoalesce)
+				}
+				refill = refillTimer.C
 			}
 			continue
 		case <-ticker.C:
+			stopRefill()
 		case <-n.wake:
+			stopRefill()
 		case <-refill:
+			refill = nil
 		}
 
-		refill = nil
 		if ctx.Err() == nil && !n.stopping() {
 			d.fill(ctx, sendCtx)
 		}
@@ -858,22 +877,56 @@ func webhookDeliveryTimeout(attempts int) time.Duration {
 	return firstDeliveryTimeout
 }
 
+var (
+	headerContentTypeKey = http.CanonicalHeaderKey("Content-Type")
+	headerTriggerIDKey   = http.CanonicalHeaderKey("X-Strait-Trigger-Id")
+	headerRunIDKey       = http.CanonicalHeaderKey("X-Run-Id")
+	headerJobIDKey       = http.CanonicalHeaderKey("X-Job-Id")
+	headerDeliveryIDKey  = http.CanonicalHeaderKey("X-Strait-Delivery-Id")
+	headerAttemptKey     = http.CanonicalHeaderKey("X-Strait-Attempt")
+	headerDedupeKey      = http.CanonicalHeaderKey(dedupeKeyHeader)
+	headerEventIDKey     = http.CanonicalHeaderKey(eventIDHeader)
+	contentTypeJSONValue = []string{"application/json"}
+)
+
 func applyDeliveryMetadataHeaders(req *http.Request, d *domain.WebhookDelivery) {
-	req.Header.Set("Content-Type", "application/json")
+	headers := req.Header
+	if len(headers) == 0 {
+		headers = make(http.Header, 8)
+		req.Header = headers
+	}
+	// The header values share one array instead of allocating a slice per
+	// header. Header.Set creates one slice for each value it stores.
+	var values [7]string
+	headers[headerContentTypeKey] = contentTypeJSONValue
+	i := 0
 	if d.EventTriggerID != "" {
-		req.Header.Set("X-Strait-Trigger-Id", d.EventTriggerID)
+		values[i] = d.EventTriggerID
+		headers[headerTriggerIDKey] = values[i : i+1 : i+1]
+		i++
 	}
 	if d.RunID != "" {
-		req.Header.Set("X-Run-Id", d.RunID)
+		values[i] = d.RunID
+		headers[headerRunIDKey] = values[i : i+1 : i+1]
+		i++
 	}
 	if d.JobID != "" {
-		req.Header.Set("X-Job-Id", d.JobID)
+		values[i] = d.JobID
+		headers[headerJobIDKey] = values[i : i+1 : i+1]
+		i++
 	}
-	req.Header.Set("X-Strait-Delivery-Id", d.ID)
-	req.Header.Set("X-Strait-Attempt", deliveryAttemptHeader(d.Attempts, d.MaxAttempts))
-	req.Header.Set(dedupeKeyHeader, dedupeKey(d))
+	values[i] = d.ID
+	headers[headerDeliveryIDKey] = values[i : i+1 : i+1]
+	i++
+	values[i] = deliveryAttemptHeader(d.Attempts, d.MaxAttempts)
+	headers[headerAttemptKey] = values[i : i+1 : i+1]
+	i++
+	values[i] = dedupeKey(d)
+	headers[headerDedupeKey] = values[i : i+1 : i+1]
+	i++
 	if id := publicEventID(d); id != "" {
-		req.Header.Set(eventIDHeader, id) //nolint:canonicalheader // keeps the documented spelling; Set canonicalizes it on the wire
+		values[i] = id
+		headers[headerEventIDKey] = values[i : i+1 : i+1]
 	}
 }
 
@@ -920,19 +973,19 @@ func applyDeliverySignatureHeaders(
 	secrets deliverySigningSecrets,
 	now time.Time,
 ) {
-	req.Header.Set("X-Strait-Idempotency-Key", ComputeIdempotencyKey([]byte(secrets.current), d.ID, d.Attempts))
-	req.Header.Set("X-Strait-Replay-Key", ComputeReplayKey([]byte(secrets.current), d.ID))
+	req.Header.Set("X-Strait-Idempotency-Key", computeIdempotencyKeyString(secrets.current, d.ID, d.Attempts))
+	req.Header.Set("X-Strait-Replay-Key", computeReplayKeyString(secrets.current, d.ID))
 	if secrets.current == "" {
 		return
 	}
 
-	sig := ComputeTimestampedHMACSHA256(secrets.current, signatureTimestamp, body)
-	req.Header.Set("X-Strait-Signature", "v1="+sig)
-	req.Header.Set("X-Webhook-Signature", "v1="+sig)
+	sig := "v1=" + ComputeTimestampedHMACSHA256(secrets.current, signatureTimestamp, body)
+	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Webhook-Signature", sig)
 	if secrets.previous != "" && secrets.previousGraceExpires != nil && now.Before(*secrets.previousGraceExpires) {
-		oldSig := ComputeTimestampedHMACSHA256(secrets.previous, signatureTimestamp, body)
-		req.Header.Set("X-Strait-Signature-Old", "v1="+oldSig)
-		req.Header.Set("X-Webhook-Signature-Old", "v1="+oldSig)
+		oldSig := "v1=" + ComputeTimestampedHMACSHA256(secrets.previous, signatureTimestamp, body)
+		req.Header.Set("X-Strait-Signature-Old", oldSig)
+		req.Header.Set("X-Webhook-Signature-Old", oldSig)
 	}
 }
 
@@ -1525,20 +1578,9 @@ func ComputeReplayKey(secret []byte, deliveryID string) string {
 	if len(secret) == 0 {
 		return ComputeReplayKeyUnsigned(deliveryID)
 	}
-	mac := hmac.New(sha256.New, secret)
-	writeStringToHash(mac, deliveryID)
-	// Truncate the raw HMAC bytes before hex-encoding rather than
-	// hex-encoding all 32 bytes and slicing 32 chars off the end: same
-	// output, roughly half the intermediate allocation on a hot
-	// signing path. replayKeyHexLen hex chars == replayKeyHexLen/2 raw
-	// bytes.
-	var digest [sha256.Size]byte
-	sum := mac.Sum(digest[:0])
-	rawLen := min(replayKeyHexLen/2, len(sum))
-	var out [len(replayKeyPrefix) + replayKeyHexLen]byte
-	copy(out[:], replayKeyPrefix)
-	hex.Encode(out[len(replayKeyPrefix):], sum[:rawLen])
-	return string(out[:])
+	s := hmacBegin(secret)
+	writeHashString(s.hash, s, deliveryID)
+	return encodeTruncatedKey(replayKeyPrefix, hmacEnd(s))
 }
 
 func ComputeIdempotencyKey(secret []byte, deliveryID string, attempt int) string {
@@ -1546,33 +1588,53 @@ func ComputeIdempotencyKey(secret []byte, deliveryID string, attempt int) string
 		return ""
 	}
 	if len(secret) == 0 {
-		var raw strings.Builder
-		raw.Grow(len(deliveryID) + 1 + maxInt64Digits)
-		raw.WriteString(deliveryID)
-		raw.WriteByte(':')
-		raw.WriteString(strconv.Itoa(attempt))
-		return raw.String()
+		return unsignedIdempotencyKey(deliveryID, attempt)
 	}
-	mac := hmac.New(sha256.New, secret)
-	writeStringToHash(mac, deliveryID)
-	_, _ = mac.Write(idempotencyKeySeparatorBytes)
-	var attemptBuf [20]byte
-	attemptBytes := strconv.AppendInt(attemptBuf[:0], int64(attempt), 10)
-	_, _ = mac.Write(attemptBytes)
-	var digest [sha256.Size]byte
-	sum := mac.Sum(digest[:0])
-	rawLen := min(replayKeyHexLen/2, len(sum))
-	var out [len(idempotencyKeyPrefix) + replayKeyHexLen]byte
-	copy(out[:], idempotencyKeyPrefix)
-	hex.Encode(out[len(idempotencyKeyPrefix):], sum[:rawLen])
-	return string(out[:])
+	s := hmacBegin(secret)
+	writeHashString(s.hash, s, deliveryID)
+	_, _ = s.hash.Write(idempotencyKeySeparatorBytes)
+	attemptBytes := strconv.AppendInt(s.stamp[:0], int64(attempt), 10)
+	_, _ = s.hash.Write(attemptBytes)
+	return encodeTruncatedKey(idempotencyKeyPrefix, hmacEnd(s))
 }
 
-func writeStringToHash(w io.Writer, value string) {
-	if value == "" {
-		return
+// computeReplayKeyString is ComputeReplayKey for a string secret, without the
+// []byte conversion of the secret on the delivery path.
+func computeReplayKeyString(secret, deliveryID string) string {
+	if deliveryID == "" {
+		return ""
 	}
-	_, _ = w.Write([]byte(value))
+	if secret == "" {
+		return ComputeReplayKeyUnsigned(deliveryID)
+	}
+	s := hmacBeginString(secret)
+	writeHashString(s.hash, s, deliveryID)
+	return encodeTruncatedKey(replayKeyPrefix, hmacEnd(s))
+}
+
+// computeIdempotencyKeyString is ComputeIdempotencyKey for a string secret.
+func computeIdempotencyKeyString(secret, deliveryID string, attempt int) string {
+	if deliveryID == "" || attempt < 1 {
+		return ""
+	}
+	if secret == "" {
+		return unsignedIdempotencyKey(deliveryID, attempt)
+	}
+	s := hmacBeginString(secret)
+	writeHashString(s.hash, s, deliveryID)
+	_, _ = s.hash.Write(idempotencyKeySeparatorBytes)
+	attemptBytes := strconv.AppendInt(s.stamp[:0], int64(attempt), 10)
+	_, _ = s.hash.Write(attemptBytes)
+	return encodeTruncatedKey(idempotencyKeyPrefix, hmacEnd(s))
+}
+
+func unsignedIdempotencyKey(deliveryID string, attempt int) string {
+	var raw strings.Builder
+	raw.Grow(len(deliveryID) + 1 + maxInt64Digits)
+	raw.WriteString(deliveryID)
+	raw.WriteByte(':')
+	raw.WriteString(strconv.Itoa(attempt))
+	return raw.String()
 }
 
 // ComputeReplayKeyUnsigned derives a deterministic replay key for
