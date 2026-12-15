@@ -69,9 +69,3 @@ func (s waitShape) conform(t *testing.T, rec *wftrace.Recorder) {
 	require.NoError(t, os.WriteFile(cfg, []byte(config), 0o600))
 	tracelog.Conform(t, rec.Log(), tracelog.Model{Spec: spec, Config: cfg, Hidden: 6})
 }
-
-// record records one step that committed, and fails the test when the recorder cannot.
-func record(t *testing.T, rec *wftrace.Recorder, action string, params []any, changes ...wftrace.Change) {
-	t.Helper()
-	require.NoError(t, rec.Record(action, params, changes...))
-}
