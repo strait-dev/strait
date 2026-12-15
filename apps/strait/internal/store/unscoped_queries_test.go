@@ -58,6 +58,7 @@ var unscopedReads = map[string][]string{
 		"GetWorkerProjectByID", "GetWorkerTask", "GetPipelineRunWithCacheVersion", "GetPipelineRunsByParent",
 		"GetPipelineStepCompletionSummary", "GetPipelineStepRun",
 		"GetPipelineVersion", "GetPipelineVersionByVersionID", "ListActivePipelineVersions",
+		"GetWorkflowCallRun", "GetWorkflowRetryPolicy", "ListWorkflowChildrenToCancel", "ListWorkflowEventCandidates",
 		"ListBatchBufferItems", "ListDependentsByDependencyJob", "ListEvents", "ListEventsAsc", "ListEventsByRunFiltered",
 		"ListFailedStepRunRefs", "ListJobDependencies",
 		"ListJobSLOs", "ListRunCheckpoints", "ListRunOutputs",
@@ -118,6 +119,7 @@ var unscopedStatements = map[string][]string{
 		"SetAuditExportRowCap", "SetProjectContext", "StreamAuditEvents",
 		"SumProjectDailyCostMicrousd", "TakeOverWorkerTasks", "TryAcquireCronFire", "UpdateEventSource",
 		"UpdateLogDrain", "UserHasProjectAccess", "VerifyAuditChain", "VerifyAuditChainIncremental",
+		"RearmWorkflowTimer",
 	},
 	"writes records that name their own project": {
 		"AppendAuditEvents", "AppendAuditEventsUnannounced", "AppendAuditEventsWithCommit", "AssignMemberRole", "ClaimCronFires",
@@ -134,6 +136,7 @@ var unscopedStatements = map[string][]string{
 		"MoveSchedules", "ProvisionProject", "RecordLateWorkerAnswer", "RecordWorkerAnswer", "RegisterWorker", "SetTriggerKeyRun",
 		"UpdateClaimedNotificationDelivery", "UpdateClaimedWebhookDeliveries",
 		"UpdateWebhookDelivery", "UpsertDebouncePending", "UpsertPipelinePolicy",
+		"OpenWorkflowWaits", "SaveWorkflowSteps",
 	},
 	"keyed by the id of a row or of its parent, with no tenant filter of its own": {
 		"AdvanceLogDrain", "AreJobDependenciesSatisfied", "AwaitRunChild", "BatchUpdateHeartbeat",
@@ -166,6 +169,10 @@ var unscopedStatements = map[string][]string{
 		"UpdateRunStatusTrimmed", "UpdateStepRunStatus", "UpdateStepRunStatusFrom", "UpdateWorkerTaskStatus",
 		"PublishPipeline", "PublishPipelineDraft", "UpdatePipeline", "UpdatePipelineRunStatus", "UpsertRunOutput",
 		"UpsertRunState",
+		"CloseLostWorkflowWaits", "CloseWorkflowWaitsOfEndedRuns", "LockWorkflowRuns", "NextWorkflowEventWaits",
+		"PassWorkflowEventKeys", "ReadOpenEventWaitsOfRuns", "ReadOpenWorkflowWaits", "ReadWorkflowChildEnds",
+		"RearmWorkflowWaitTimers", "ReleaseWorkflowCleanup", "ResolveWorkflowSteps", "ResolveWorkflowWaits",
+		"RunsOfWorkflowWaits", "StartWorkflowChild",
 	},
 	"works across projects for a background loop and takes no SystemScope": {
 		"ActivateDueRuns", "ActivateScheduledRuns", "AggregateCostStatsHourly", "AggregateHourlyStats",

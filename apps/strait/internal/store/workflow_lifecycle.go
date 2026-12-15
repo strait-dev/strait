@@ -42,8 +42,6 @@ type WorkflowQueuedAnnouncer func(ctx context.Context, tx DBTX, runs []*domain.J
 
 // workflowControlLockSQL locks a workflow run of the scope and reads what a pause or a resume decides on. The run is
 // locked before its attempt, as every move locks them.
-//
-// run-kinds: workflow. The id comes from the request, and the condition names the kind.
 const workflowControlLockSQL = `
 SELECT r.state, r.ready_generation, r.attempt, a.attempt_number IS NOT NULL, COALESCE(a.pause_requested, false),
 	COALESCE(a.waits_resolved, 0)
@@ -89,8 +87,6 @@ WHERE run_id = $1::uuid AND attempt_number = $2 AND outcome IS NULL`
 
 // workflowPauseMoveSQL pauses a queued or a waiting workflow run. Its claim number goes up, which ends a claim of a
 // queued run that has not started yet, and the suspended attempt of a waiting run takes the new number.
-//
-// run-kinds: workflow. The id comes from the request, and the condition names the kind.
 var workflowPauseMoveSQL = quietMoveRunsSQL(
 	`SELECT id FROM runs WHERE id = $1::uuid AND kind = 'workflow' AND state = $2::text FOR UPDATE`,
 	`state = 'paused', ready_generation = r.ready_generation + 1`,
@@ -176,8 +172,6 @@ const workflowPauseOfSQL = `
 SELECT ready_generation, waits_resolved FROM workflow_run_pauses WHERE run_id = $1::uuid`
 
 // workflowResumeWaitingSQL sends a paused run back to the wait it was paused in.
-//
-// run-kinds: workflow. The id comes from the request, and the condition names the kind.
 var workflowResumeWaitingSQL = quietMoveRunsSQL(
 	`SELECT id FROM runs WHERE id = $1::uuid AND kind = 'workflow' AND state = 'paused' FOR UPDATE`,
 	`state = 'waiting', ready_generation = r.ready_generation + 1`,
@@ -185,8 +179,6 @@ var workflowResumeWaitingSQL = quietMoveRunsSQL(
 )
 
 // workflowResumeQueuedSQL queues a paused run. Its next call reads the journal and finds what changed meanwhile.
-//
-// run-kinds: workflow. The id comes from the request, and the condition names the kind.
 var workflowResumeQueuedSQL = quietMoveRunsSQL(
 	`SELECT id FROM runs WHERE id = $1::uuid AND kind = 'workflow' AND state = 'paused' FOR UPDATE`,
 	`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(), next_retry_at = NULL`,
@@ -288,8 +280,6 @@ func ResumesToWaiting(pausedGeneration int64, pausedWaits int, generation int64,
 // workflowCancelSQL cancels one unfinished workflow run of the project. It locks what an end of a child locks and
 // closes the open attempt in the same statement, so a save after it is refused with run_ended (specs/deadline, rules 1
 // and 2), and the cleanup run is created by the trigger of the move.
-//
-// run-kinds: workflow. The id comes from the request, and the condition names the kind.
 var workflowCancelSQL = moveRunsSQL(
 	`SELECT id FROM runs WHERE id = $3::uuid AND project_id = $4::uuid AND kind = 'workflow'
 	   AND ($5::text = '' OR environment_id = NULLIF($5::text, '')::uuid)
@@ -299,8 +289,6 @@ var workflowCancelSQL = moveRunsSQL(
 )
 
 // workflowRunStateSQL reads the state of a workflow run of the scope.
-//
-// run-kinds: workflow. The id comes from the request, and the condition names the kind.
 const workflowRunStateSQL = `
 SELECT state FROM runs WHERE id = $1::uuid AND project_id = $2::uuid AND kind = 'workflow'
   AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)`

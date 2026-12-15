@@ -28,7 +28,7 @@ func (p *workflowOpenPlan) openInvoke(ctx context.Context, q *Queries, wait *wor
 	if p.run.depth+1 > MaxWorkflowInvokeDepth {
 		return nil, failedWait(ErrorTypeDepthExceeded, "an invoke may nest at most "+strconv.Itoa(MaxWorkflowInvokeDepth)+" deep"), nil
 	}
-	found, err := q.findInvokeTarget(ctx, p.projectID, p.run.environmentID, &target)
+	found, err := q.getInvokeTarget(ctx, p.projectID, p.run.environmentID, &target)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -54,9 +54,9 @@ func failedWait(errorType, message string) *workflowWaitMet {
 	return &workflowWaitMet{state: StepStateFailed, errorJSON: encoded}
 }
 
-// findInvokeTarget looks up the job or workflow of an invoke in the project and environment of the run, with the
+// getInvokeTarget looks up the job or workflow of an invoke in the project and environment of the run, with the
 // version it names, and fills in its ids. A disabled or archived target is not found.
-func (q *Queries) findInvokeTarget(ctx context.Context, projectID string, environmentID *string, target *WorkflowInvokeTarget) (bool, error) {
+func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environmentID *string, target *WorkflowInvokeTarget) (bool, error) {
 	var (
 		definition, version *string
 		err                 error

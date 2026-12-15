@@ -21,8 +21,6 @@ const WorkflowCleanupTrigger = "cleanup"
 // workflowCleanupDueSQL makes the cleanup run of a parent due now, when the call that held the parent's last claim
 // reports its end: no customer code of the parent runs any more (specs/workflowcleanup, rule 4). The attempt of that
 // claim is closed by the end of the parent, and keeps the claim number it had.
-//
-// run-kinds: workflow. The cleanup run is named by its parent, and the condition names the kind.
 const workflowCleanupDueSQL = `
 UPDATE runs c SET scheduled_at = now()
 FROM workflow_cleanups l
@@ -61,8 +59,6 @@ type WorkflowCleanupParent struct {
 }
 
 // workflowCleanupParentSQL reads the parent of a cleanup run of the project.
-//
-// run-kinds: workflow. The parent is named by its cleanup run, and the condition names the kind.
 const workflowCleanupParentSQL = `
 SELECT p.id::text, COALESCE(p.idempotency_key, '')
 FROM workflow_cleanups l
@@ -93,8 +89,6 @@ func (q *Queries) GetWorkflowCleanupParent(ctx context.Context, scope TenantScop
 }
 
 // workflowCleanupOfSQL reads the cleanup run of a parent of the project.
-//
-// run-kinds: workflow. The cleanup run is named by its parent, and the condition names the kind.
 const workflowCleanupOfSQL = `
 SELECT c.id::text, c.state FROM workflow_cleanups l
 JOIN runs c ON c.id = l.cleanup_run_id AND c.kind = 'workflow'

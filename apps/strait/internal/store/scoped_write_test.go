@@ -45,6 +45,7 @@ var (
 		"forRecord":                   "is the binding of a record's project",
 		"AnnounceProjectDelete":       "appends to the platform chain under a SystemScope; the project it names is the one deleted, not a tenant to write as",
 		"insertRecordEntry":           "is the Record writer, which appends the entries of many projects in one batch under the audit platform reason",
+		"RearmWorkflowTimer":          "the timer driver of workflow waits runs across projects under the platform scope; the project id is the column of the timer row it writes again, not a tenant to write as",
 	}
 	// boundByCaller are the helpers that write or lock on the transaction or the
 	// bound queries of their caller. TestScopedWritesBind requires every caller to
@@ -58,6 +59,8 @@ var (
 		"registerWorkflowsTx", "lockWorkflowsForRegistration", "registerWorkflowEndpoint", "insertWorkflowVersions",
 		"moveWorkflowVersions", "setCurrentWorkflowVersions", "lockWorkflowForTrigger", "triggerWorkflowTx",
 		"lockWorkflowCall", "moveWorkflowCall",
+		"openWorkflowWaits", "lockWorkflowWaitRun", "holdWorkflowEventKeys",
+		"lockWorkflowControl", "pauseWorkflowRunNow", "workflowRunNotCanceled",
 	}
 )
 

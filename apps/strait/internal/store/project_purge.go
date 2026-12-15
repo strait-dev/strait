@@ -275,6 +275,8 @@ var purgeSteps = []purgeStep{
 	purgeOwned("log_drain_feed"),
 	purgeOwned("run_waits"),
 	purgeOwned("workflow_run_waits"),
+	purgeOwned("workflow_run_pauses"),
+	purgeOwned("workflow_cleanups"),
 	purgeRows("event_subscriptions", purgeOfSources),
 	purgeOwned("events"),
 	purgeOwned("event_sources"),

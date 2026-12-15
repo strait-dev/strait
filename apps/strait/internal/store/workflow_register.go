@@ -110,7 +110,7 @@ func (q *Queries) RegisterWorkflows(ctx context.Context, scope TenantScope, reg 
 		return nil, err
 	}
 	if complete {
-		q.releaseHeldAfterRegistration(ctx, scope, known)
+		q.releaseHeldAfterRegistration(ctx, registrationProject(scope), known)
 		return known, nil
 	}
 
@@ -126,20 +126,21 @@ func (q *Queries) RegisterWorkflows(ctx context.Context, scope TenantScope, reg 
 	if err != nil {
 		return nil, fmt.Errorf("register workflows: %w", err)
 	}
-	q.releaseHeldAfterRegistration(ctx, scope, out)
+	q.releaseHeldAfterRegistration(ctx, registrationProject(scope), out)
 	return out, nil
+}
+
+// registrationProject is the project of a registration, as a scope of the project alone: a held run is found by
+// its version, whatever its environment.
+func registrationProject(scope TenantScope) ProjectScope {
+	return ProjectScope{projectID: scope.ProjectID()}
 }
 
 // releaseHeldAfterRegistration queues the runs that the hold policy paused because their code version was gone,
 // for each version the registration names: the version answers again. It runs after the registration committed
 // and does not fail it, since the answer may carry a signing secret that is shown once; a release that fails is
 // logged, and the next registration, which repeats this one, releases the runs.
-func (q *Queries) releaseHeldAfterRegistration(ctx context.Context, scope TenantScope, out *WorkflowsRegistered) {
-	project, err := NewProjectScope(scope.ProjectID())
-	if err != nil {
-		slog.WarnContext(ctx, "release held workflow runs", "error", err)
-		return
-	}
+func (q *Queries) releaseHeldAfterRegistration(ctx context.Context, project ProjectScope, out *WorkflowsRegistered) {
 	for i := range out.Workflows {
 		if out.Workflows[i].VersionID == "" {
 			continue
