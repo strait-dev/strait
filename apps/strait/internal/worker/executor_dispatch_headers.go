@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	straitcrypto "strait/internal/crypto"
@@ -90,6 +91,8 @@ func (e *Executor) dispatchHeaders(ctx context.Context, job *domain.Job, run *do
 // maxCheckpointHeaderBytes leaves a larger checkpoint out of the request.
 const maxCheckpointHeaderBytes = 64 << 10
 
+const secretHeaderPrefix = "X-Secret-"
+
 // buildDispatchHeaders returns the headers a job adds to an HTTP call: its
 // decrypted secrets (X-Secret-*) and, on retries, the durable-resume headers
 // (X-Last-Checkpoint / X-Checkpoint-At / X-Previous-Error). The primary and
@@ -101,9 +104,27 @@ func buildDispatchHeaders(run *domain.JobRun, secrets []domain.JobSecret, cp *do
 		headerCount += 3
 	}
 	headers := make(map[string]string, headerCount)
+
+	// All secret header keys share one immutable backing string and are sliced
+	// from it, so one allocation serves every key. The slices never outlive the
+	// backing string they reference, and nothing can mutate a string.
+	keyBytes := 0
+	for i := range secrets {
+		keyBytes += len(secretHeaderPrefix) + len(secrets[i].SecretKey)
+	}
+	var keyBuilder strings.Builder
+	keyBuilder.Grow(keyBytes)
+	for i := range secrets {
+		keyBuilder.WriteString(secretHeaderPrefix)
+		keyBuilder.WriteString(secrets[i].SecretKey)
+	}
+	keyBlock := keyBuilder.String()
+	offset := 0
 	for i := range secrets {
 		secret := &secrets[i]
-		headers["X-Secret-"+secret.SecretKey] = string(secret.Value.Reveal())
+		keyLen := len(secretHeaderPrefix) + len(secret.SecretKey)
+		headers[keyBlock[offset:offset+keyLen]] = secret.Value.RevealString()
+		offset += keyLen
 	}
 
 	if run.Attempt > 1 {

@@ -243,3 +243,13 @@ type SecretValue struct{ SealedValue }
 func NewSecretValue(value []byte) SecretValue {
 	return SecretValue{SealedValue: NewSealedValue(value)}
 }
+
+// RevealString returns the secret as a string. Converting the held bytes copies
+// them once into immutable string storage, so the result never aliases a slice
+// a caller could mutate. A zero SecretValue reveals as an empty string.
+func (s SecretValue) RevealString() string {
+	if s.secret == nil {
+		return ""
+	}
+	return string(**s.secret)
+}
