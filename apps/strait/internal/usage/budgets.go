@@ -65,6 +65,8 @@ type BudgetTx interface {
 	OpenCostHold(ctx context.Context, scope store.ProjectScope, hold domain.CostHold) error
 	// RecordUncalledClaim keeps a claim that was held before its call from being charged.
 	RecordUncalledClaim(ctx context.Context, scope store.ProjectScope, runID string) error
+	// AnnounceQueuedWorkflowRun sends the ready event of a workflow run the transaction queued.
+	AnnounceQueuedWorkflowRun(ctx context.Context, scope store.ProjectScope, runID string) error
 	CloseCostHold(ctx context.Context, scope store.ProjectScope, runID, releasedBy string, approved []string) (bool, error)
 	GetCostHold(ctx context.Context, scope store.ProjectScope, runID string) (domain.CostHold, error)
 	ApprovedCostBudgets(ctx context.Context, scope store.ProjectScope, runID string) ([]string, error)
@@ -107,7 +109,8 @@ func NewPGBudgetStore(queries *store.Queries) BudgetData { return pgBudgetStore{
 
 // InBudgetTx implements BudgetData.
 func (s pgBudgetStore) InBudgetTx(ctx context.Context, fn func(ctx context.Context, tx BudgetTx) error) error {
-	return s.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error { return fn(ctx, q) })
+	// A workflow run a hold releases is announced in the transaction, which a cold queue route runs again.
+	return s.RunInTxAnnouncingWorkflows(ctx, func(ctx context.Context, q *store.Queries) error { return fn(ctx, q) })
 }
 
 // Budgets keeps cost budgets and decides what they let runs do.

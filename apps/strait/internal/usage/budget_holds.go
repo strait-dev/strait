@@ -123,6 +123,10 @@ func requeue(ctx context.Context, tx BudgetTx, scope store.ProjectScope, hold do
 		hold.RunID, domain.RunStatePaused, domain.RunStateQueued, map[string]any{
 			"started_at": nil, "finished_at": nil,
 		})
+	if err == nil && hold.WorkflowID != "" {
+		// A workflow run gets its ready event with the move, as one a registration releases does.
+		err = tx.AnnounceQueuedWorkflowRun(ctx, scope, hold.RunID)
+	}
 	return err == nil, err
 }
 

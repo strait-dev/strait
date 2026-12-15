@@ -283,6 +283,10 @@ func (f *fakeBudgetData) OpenCostHold(_ context.Context, scope store.ProjectScop
 	return nil
 }
 
+func (f *fakeBudgetData) AnnounceQueuedWorkflowRun(context.Context, store.ProjectScope, string) error {
+	return nil
+}
+
 func (f *fakeBudgetData) RecordUncalledClaim(_ context.Context, _ store.ProjectScope, runID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -131,6 +131,39 @@ func (q *Queries) SetWorkflowQueuedAnnouncer(announce WorkflowQueuedAnnouncer) {
 	q.workflowQueued = announce
 }
 
+// releasedWorkflowRunSQL reads a workflow run its transaction moved to queued, as its ready event needs it.
+var releasedWorkflowRunSQL = "SELECT " + RunColumns("r", "NULL::timestamptz") + ", r.ready_generation FROM runs r" +
+	" WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow' AND r.state = 'queued'"
+
+// AnnounceQueuedWorkflowRun sends, in q's transaction, the ready event of a workflow run the transaction moved to
+// queued, such as one a cost budget released, so it never waits for the reconciler. Without an announcer it sends
+// nothing. A route not set up is an error with UnpreparedRouteKeys: the caller's transaction runs in
+// RunInTxAnnouncingWorkflows, which sets the route up and runs it again.
+func (q *Queries) AnnounceQueuedWorkflowRun(ctx context.Context, scope ProjectScope, runID string) error {
+	if q.workflowQueued == nil {
+		return nil
+	}
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("announce queued workflow run: %w", err)
+	}
+	runs, err := queryReleasedRuns(ctx, q.db, releasedWorkflowRunSQL, runID, projectID)
+	if err != nil {
+		return fmt.Errorf("announce queued workflow run: %w", err)
+	}
+	if len(runs) == 0 {
+		return nil
+	}
+	return q.workflowQueued.AnnounceQueuedInTx(ctx, q.db, runs)
+}
+
+// RunInTxAnnouncingWorkflows is RunInTx for a transaction that may announce queued workflow runs: when the announcer
+// finds a queue route not set up, the transaction rolls back, the route is set up with no transaction held, and fn
+// runs again from the start.
+func (q *Queries) RunInTxAnnouncingWorkflows(ctx context.Context, fn func(context.Context, *Queries) error) error {
+	return q.runInTxAnnouncing(ctx, q.workflowQueued, fn)
+}
+
 // ReleaseHeldWorkflowRuns queues the runs of a code version that the hold policy paused, at most 500, because a
 // registration brought the version back, and sends their ready events in the same transaction, so no released run
 // waits for the reconciler. It returns how many it queued. A run that a person paused afterwards is no longer held,
