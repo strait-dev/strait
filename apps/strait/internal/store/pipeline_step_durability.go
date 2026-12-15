@@ -79,17 +79,20 @@ func (q *Queries) ReleaseApprovedStepRuns(ctx context.Context, scope ProjectScop
 	return nil
 }
 
-// ReopenWaitingStepRun puts a `waiting` step back to `pending` so the engine
-// starts it again. It is a no-op when the step has moved on.
+// ReopenWaitingStepRun clears the start time of a `waiting` step that lost its
+// wait, so the engine starts it again and writes the wait again. The step keeps
+// its status: it waits for its start as a step a limit of the run holds back
+// does, and `waiting` to `pending` is no move of the step table. It is a no-op
+// when the step has moved on or has its wait.
 func (q *Queries) ReopenWaitingStepRun(ctx context.Context, id string) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReopenWaitingStepRun")
 	defer span.End()
 
 	tag, err := q.db.Exec(ctx, `
 		UPDATE pipeline_step_runs s
-		SET status = 'pending', started_at = NULL
+		SET started_at = NULL
 		WHERE s.id = $1
-		  AND s.status = 'waiting'
+		  AND s.status = 'waiting' AND s.started_at IS NOT NULL
 		  AND NOT EXISTS (
 			SELECT 1 FROM runs r JOIN approvals a ON a.project_id = r.project_id AND a.run_id = r.id
 			WHERE r.id = s.pipeline_run_id AND r.kind = 'pipeline' AND a.pipeline_step_run_id = s.id)

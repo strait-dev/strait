@@ -1021,8 +1021,9 @@ func (r *Reaper) repairStalledRuns(ctx context.Context) {
 }
 
 // repairWaitingStepsWithoutWait restarts a step that waits with neither an
-// approval row nor an event trigger. Nothing can settle such a step, so it goes
-// back to `pending` and the run starts it again, which writes the wait row.
+// approval row nor an event trigger. Nothing can settle such a step, so it loses
+// its start time, still `waiting`, and the run starts it again, which writes the
+// wait row.
 func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {
 	waiting, err := r.store.ListWaitingStepRunsWithoutWait(ctx, stepRepairGrace, 100)
 	if err != nil {
