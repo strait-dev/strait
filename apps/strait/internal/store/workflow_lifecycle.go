@@ -38,7 +38,56 @@ type WorkflowRunControl struct {
 
 // WorkflowQueuedAnnouncer sends the ready events of runs that the transaction tx moved to queued, so a resumed run is
 // never left queued without one.
-type WorkflowQueuedAnnouncer func(ctx context.Context, tx DBTX, runs []*domain.JobRun) error
+type WorkflowQueuedAnnouncer interface {
+	// AnnounceQueuedInTx sends the events on tx and takes no other connection: a queue route this process has not
+	// set up is an error with UnpreparedRouteKeys, and the transaction then rolls back and starts again once
+	// PrepareRoutes, with no transaction held, has set the routes up. A transaction that waited for a second
+	// connection while it held one could wait for itself when the pool has no other free.
+	AnnounceQueuedInTx(ctx context.Context, tx DBTX, runs []*domain.JobRun) error
+	// PrepareRoutes sets up queue routes. It is called holding no transaction.
+	PrepareRoutes(ctx context.Context, routeKeys []string) error
+}
+
+// WorkflowAnnounceFunc is a WorkflowQueuedAnnouncer that never needs a queue route set up.
+type WorkflowAnnounceFunc func(ctx context.Context, tx DBTX, runs []*domain.JobRun) error
+
+// AnnounceQueuedInTx calls f.
+func (f WorkflowAnnounceFunc) AnnounceQueuedInTx(ctx context.Context, tx DBTX, runs []*domain.JobRun) error {
+	return f(ctx, tx, runs)
+}
+
+// PrepareRoutes does nothing: f needs no route set up.
+func (WorkflowAnnounceFunc) PrepareRoutes(context.Context, []string) error { return nil }
+
+// unpreparedRoutes is the error of an announcer that needs queue routes this process has not set up.
+type unpreparedRoutes interface {
+	UnpreparedRouteKeys() []string
+}
+
+// maxWorkflowRoutePrepares bounds the passes of a transaction that announces: each pass sets up the routes the one
+// before it found missing, and a route stays set up once it is.
+const maxWorkflowRoutePrepares = 4
+
+// runInTxAnnouncing runs fn in a transaction of q, whose announce may find a queue route not set up. The transaction
+// then rolls back, the routes are set up with no transaction held, and fn runs again from the start. Inside a
+// transaction of the caller the error goes back to the caller, which holds that transaction and must roll it back.
+func (q *Queries) runInTxAnnouncing(ctx context.Context, announce WorkflowQueuedAnnouncer, fn func(context.Context, *Queries) error) error {
+	err := q.RunInTx(ctx, fn)
+	if q.joinsOpenTx(ctx) {
+		return err
+	}
+	for range maxWorkflowRoutePrepares {
+		var unprepared unpreparedRoutes
+		if announce == nil || !errors.As(err, &unprepared) {
+			return err
+		}
+		if err := announce.PrepareRoutes(ctx, unprepared.UnpreparedRouteKeys()); err != nil {
+			return fmt.Errorf("prepare queue routes: %w", err)
+		}
+		err = q.RunInTx(ctx, fn)
+	}
+	return err
+}
 
 // workflowControlLockSQL locks a workflow run of the scope and reads what a pause or a resume decides on. The run is
 // locked before its attempt, as every move locks them.
@@ -206,7 +255,7 @@ func (q *Queries) ResumeWorkflowRun(ctx context.Context, scope TenantScope, runI
 		return WorkflowRunControl{}, fmt.Errorf("resume workflow run: %w", err)
 	}
 	var out WorkflowRunControl
-	err = bound.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
+	err = bound.runInTxAnnouncing(ctx, announce, func(ctx context.Context, tx *Queries) error {
 		row, err := tx.lockWorkflowControl(ctx, runID, projectID, environmentID)
 		if err != nil {
 			return err
@@ -261,7 +310,7 @@ func (q *Queries) resumeWorkflowRunNow(ctx context.Context, runID string, row wo
 		// The reconciler of the queue sends a ready event for a queued run that has none.
 		return nil
 	}
-	return announce(ctx, q.db, runs)
+	return announce.AnnounceQueuedInTx(ctx, q.db, runs)
 }
 
 // workflowStillWaits reports whether a paused run may go back to its wait: it was paused while it waited, nothing

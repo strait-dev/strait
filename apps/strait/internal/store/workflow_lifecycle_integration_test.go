@@ -153,10 +153,10 @@ func TestWorkflowResumeOfAPausedRun(t *testing.T) { // WFL-100
 		rec.do("Pause", nil, wftrace.Run("paused"))
 
 		var announced []*domain.JobRun
-		control, err := q.ResumeWorkflowRun(ctx, run.scope(t), run.id, func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
+		control, err := q.ResumeWorkflowRun(ctx, run.scope(t), run.id, store.WorkflowAnnounceFunc(func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
 			announced = runs
 			return nil
-		})
+		}))
 		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateQueued, control.To)
 		require.Len(t, announced, 1)
@@ -164,6 +164,23 @@ func TestWorkflowResumeOfAPausedRun(t *testing.T) { // WFL-100
 		assert.Equal(t, domain.RunStateQueued, lifecycleState(t, ctx, run.id))
 		rec.do("Resume", nil, wftrace.Run("queued"))
 		rec.conform()
+	})
+
+	t.Run("a route not set up rolls the resume back, and it runs again once the route is", func(t *testing.T) {
+		mustClean(t, ctx)
+		run := mustLifecycleRun(t, ctx, newID(), "")
+		_, err := q.PauseWorkflowRun(ctx, run.scope(t), run.id)
+		require.NoError(t, err)
+
+		announcer := &coldRouteAnnouncer{}
+		control, err := q.ResumeWorkflowRun(ctx, run.scope(t), run.id, announcer)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateQueued, control.To)
+		assert.Equal(t, 2, announcer.passes, "the first pass found the route cold and rolled back")
+		assert.Equal(t, []string{"http"}, announcer.prepared, "the route is set up between the passes")
+		require.Len(t, announcer.announced, 1)
+		assert.Equal(t, run.id, announcer.announced[0].ID)
+		assert.Equal(t, domain.RunStateQueued, lifecycleState(t, ctx, run.id))
 	})
 
 	t.Run("paused while waiting goes back to its wait", func(t *testing.T) {
@@ -400,4 +417,31 @@ func sleepingCall(t *testing.T, ctx context.Context, q *store.Queries, run *life
 	endLifecycleCall(t, ctx, q, *run, store.WorkflowCallMove{To: domain.RunStateWaiting})
 	require.Equal(t, domain.RunStateWaiting, lifecycleState(t, ctx, run.id))
 	rec.do("Suspend", []any{1}, wftrace.Run("waiting"), wftrace.Set("open", false))
+}
+
+// coldRouteAnnouncer answers its first announce as the queue does under DeferRouteSetup on a route this process has
+// not set up, and sends the events once PrepareRoutes has run.
+type coldRouteAnnouncer struct {
+	passes    int
+	prepared  []string
+	announced []*domain.JobRun
+}
+
+type coldRouteError struct{ key string }
+
+func (e coldRouteError) Error() string                 { return "queue route is not set up: " + e.key }
+func (e coldRouteError) UnpreparedRouteKeys() []string { return []string{e.key} }
+
+func (a *coldRouteAnnouncer) AnnounceQueuedInTx(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
+	a.passes++
+	if len(a.prepared) == 0 {
+		return coldRouteError{key: "http"}
+	}
+	a.announced = append(a.announced, runs...)
+	return nil
+}
+
+func (a *coldRouteAnnouncer) PrepareRoutes(_ context.Context, routeKeys []string) error {
+	a.prepared = append(a.prepared, routeKeys...)
+	return nil
 }

@@ -111,14 +111,14 @@ func TestControlsResumeAnnouncesTheQueuedRun(t *testing.T) { // WFL-100
 	t.Parallel()
 	db := &lifecycleStore{control: store.WorkflowRunControl{To: domain.RunStateQueued, Changed: true}}
 	announced := false
-	controls := NewControls(db, func(context.Context, store.DBTX, []*domain.JobRun) error {
+	controls := NewControls(db, store.WorkflowAnnounceFunc(func(context.Context, store.DBTX, []*domain.JobRun) error {
 		announced = true
 		return nil
-	})
+	}))
 	_, err := controls.Resume(context.Background(), lifecycleScope(t, uuid.NewString()), "run-1")
 	require.NoError(t, err)
 	require.NotNil(t, db.announce, "the ready event is sent in the transaction of the resume")
-	require.NoError(t, db.announce(context.Background(), nil, nil))
+	require.NoError(t, db.announce.AnnounceQueuedInTx(context.Background(), nil, nil))
 	assert.True(t, announced)
 }
 

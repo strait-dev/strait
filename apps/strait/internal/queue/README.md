@@ -35,7 +35,9 @@ The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it
   `runDefinition` (`pgque_claim.go`) reads the limits of a run from its job or its workflow, so the
   `max_concurrency` and `max_concurrency_per_key` of a workflow park and release its runs on the path of a
   job's (`queue_release_parked` and `release_parked_on_slot_free` read both, migration
-  `000110_worker_workflow_routes`). A workflow has no pause or disabled flag here.
+  `000110_worker_workflow_routes`). A workflow has no pause or disabled flag here. `WorkflowQueued` is the
+  announcer the store gets for the runs a resume or a release of held runs queues: it sends under
+  `DeferRouteSetup`, and the store rolls back, calls its `PrepareRoutes` and runs the transaction again.
 - **Claim:** `Dequeue`, `DequeueN`, `DequeueNByProject`, `DequeueNForWorkerQueues`. A returned run is
   `running`, with an open attempt and a slot.
 - **Admission before the transaction:** `AdmitEnqueue` (with `WithAdmittedEnqueue` on the context) takes

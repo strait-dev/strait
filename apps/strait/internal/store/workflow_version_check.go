@@ -144,7 +144,7 @@ func (q *Queries) ReleaseHeldWorkflowRuns(ctx context.Context, scope ProjectScop
 		return 0, fmt.Errorf("release held workflow runs: %w", err)
 	}
 	released := 0
-	err = bound.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
+	err = bound.runInTxAnnouncing(ctx, q.workflowQueued, func(ctx context.Context, tx *Queries) error {
 		released = 0
 		held, err := tx.lockHeldWorkflowRuns(ctx, scope, versionID)
 		if err != nil {
@@ -165,7 +165,7 @@ func (q *Queries) ReleaseHeldWorkflowRuns(ctx context.Context, scope ProjectScop
 		if q.workflowQueued == nil || len(queued) == 0 {
 			return nil
 		}
-		return q.workflowQueued(ctx, tx.db, queued)
+		return q.workflowQueued.AnnounceQueuedInTx(ctx, tx.db, queued)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("release held workflow runs: %w", err)

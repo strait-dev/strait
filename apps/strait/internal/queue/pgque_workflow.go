@@ -58,3 +58,23 @@ func (q *PgQueQueue) WorkflowRunCreatedInTx(ctx context.Context, tx store.DBTX, 
 	}
 	return nil
 }
+
+// WorkflowQueued returns q as the store sends the ready events of the workflow runs a transaction of its own queues,
+// such as a resume or a release of held runs. The events are sent under DeferRouteSetup, as a pipeline transition
+// sends those of its job runs: a route this process has not set up rolls the transaction back, PrepareRoutes sets it
+// up with no transaction held, and the transaction runs again.
+func (q *PgQueQueue) WorkflowQueued() store.WorkflowQueuedAnnouncer {
+	return workflowQueued{q: q}
+}
+
+type workflowQueued struct{ q *PgQueQueue }
+
+var _ store.WorkflowQueuedAnnouncer = workflowQueued{}
+
+func (w workflowQueued) AnnounceQueuedInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+	return w.q.AnnounceQueuedInTx(DeferRouteSetup(ctx), tx, runs)
+}
+
+func (w workflowQueued) PrepareRoutes(ctx context.Context, routeKeys []string) error {
+	return w.q.PrepareRoutes(ctx, routeKeys)
+}

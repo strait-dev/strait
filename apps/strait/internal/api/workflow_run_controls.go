@@ -23,9 +23,9 @@ import (
 
 const workflowRunControlPath = "/workflow-runs/{runID}"
 
-// workflowRunQueuedAnnouncer sends the ready events of runs a transaction queued. The PgQue queue has it.
+// workflowRunQueuedAnnouncer gives what sends the ready events of runs a transaction queued. The PgQue queue has it.
 type workflowRunQueuedAnnouncer interface {
-	AnnounceQueuedInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error
+	WorkflowQueued() store.WorkflowQueuedAnnouncer
 }
 
 // workflowCleanupParents finds the parent of a cleanup run.
@@ -101,7 +101,7 @@ func (s *Server) workflowControls() *workflows.Controls {
 	}
 	var announce store.WorkflowQueuedAnnouncer
 	if queue, ok := s.queue.(workflowRunQueuedAnnouncer); ok {
-		announce = queue.AnnounceQueuedInTx
+		announce = queue.WorkflowQueued()
 	}
 	return workflows.NewControls(db, announce)
 }
@@ -155,6 +155,9 @@ func (s *Server) controlWorkflowRun(ctx context.Context, runID, operation, actio
 	case errors.Is(err, store.ErrWorkflowRunFinal), errors.Is(err, store.ErrWorkflowRunNotPaused):
 		return nil, invalidRunState(control.From, operation)
 	case err != nil:
+		if refused := admissionAPIError(err); refused != nil {
+			return nil, refused
+		}
 		return nil, internalError("failed to "+operation+" workflow run", err)
 	}
 	run, err := s.tenantRun(ctx, runID)

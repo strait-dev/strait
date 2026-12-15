@@ -602,7 +602,7 @@ func TestReleaseHeldWorkflowRunsAnnouncesThem(t *testing.T) {
 		f, m := hold(t)
 		q := mustStore(t)
 		var announced []string
-		q.SetWorkflowQueuedAnnouncer(func(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+		q.SetWorkflowQueuedAnnouncer(store.WorkflowAnnounceFunc(func(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
 			for _, run := range runs {
 				// The transaction of the release sees the run queued: the event goes out with the move.
 				var state string
@@ -612,7 +612,7 @@ func TestReleaseHeldWorkflowRunsAnnouncesThem(t *testing.T) {
 				announced = append(announced, run.ID+":"+state)
 			}
 			return nil
-		})
+		}))
 		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
 		require.NoError(t, err)
 		assert.Equal(t, 1, released)
@@ -622,12 +622,29 @@ func TestReleaseHeldWorkflowRunsAnnouncesThem(t *testing.T) {
 		assert.False(t, row.versionHeld)
 	})
 
+	t.Run("a route not set up rolls the release back, and it runs again once the route is", func(t *testing.T) {
+		f, m := hold(t)
+		q := mustStore(t)
+		announcer := &coldRouteAnnouncer{}
+		q.SetWorkflowQueuedAnnouncer(announcer)
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.NoError(t, err)
+		assert.Equal(t, 1, released)
+		assert.Equal(t, 2, announcer.passes, "the first pass found the route cold and rolled back")
+		assert.Equal(t, []string{"http"}, announcer.prepared)
+		require.Len(t, announcer.announced, 1)
+		assert.Equal(t, m.id, announcer.announced[0].ID)
+		row := m.read()
+		assert.Equal(t, "queued", row.state)
+		assert.False(t, row.versionHeld)
+	})
+
 	t.Run("an announcement that fails leaves the run held", func(t *testing.T) {
 		f, m := hold(t)
 		q := mustStore(t)
-		q.SetWorkflowQueuedAnnouncer(func(context.Context, store.DBTX, []*domain.JobRun) error {
+		q.SetWorkflowQueuedAnnouncer(store.WorkflowAnnounceFunc(func(context.Context, store.DBTX, []*domain.JobRun) error {
 			return errors.New("the queue refused the events")
-		})
+		}))
 		_, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
 		require.Error(t, err)
 		row := m.read()

@@ -61,12 +61,12 @@ func TestConform_ResumeAfterAWaitEndedWhilePaused(t *testing.T) { // WFL-070, WF
 	rec.do("Event", nil, wftrace.Set("wait", "resolved"), wftrace.Step("2", 6))
 
 	var announced []string
-	control, err := q.ResumeWorkflowRun(ctx, run.scope(t), run.id, func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
+	control, err := q.ResumeWorkflowRun(ctx, run.scope(t), run.id, store.WorkflowAnnounceFunc(func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
 		for _, r := range runs {
 			announced = append(announced, r.ID)
 		}
 		return nil
-	})
+	}))
 	require.NoError(t, err)
 	assert.Equal(t, domain.RunStateQueued, control.To, "a run back in a wait that ended would sleep for good")
 	assert.Equal(t, []string{run.id}, announced, "the queued run gets its ready event in the resume")
