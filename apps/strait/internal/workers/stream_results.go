@@ -240,6 +240,10 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 // judgeResult gives a result the status it is stored with, and returns what the worker has to be told of
 // its output, or nil.
 func judgeResult(workerID, message string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
+	if tr.GetWorkflowOutcome() != nil {
+		tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
+		return judgeWorkflowResult(message, tr)
+	}
 	// Cap error message so a worker can't bloat DB rows or page logs.
 	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
 	if tr.GetStatus() == workertask.StatusDeclared || tr.GetStatus() == workertask.StatusReference {
@@ -503,6 +507,12 @@ func inFlightTaskResult(t *workerv1.InFlightTask) (*workerv1.TaskResult, bool) {
 	result := &workerv1.TaskResult{
 		RunId: t.GetRunId(), AssignmentId: t.GetAssignmentId(), Attempt: t.GetAttempt(), ClaimGeneration: t.GetClaimGeneration(),
 		FailureReason: t.GetFailureReason(), DeclaredError: t.GetDeclaredError(),
+	}
+	if outcome := t.GetWorkflowOutcome(); outcome != nil && t.GetStatus() != statusRunning {
+		// A workflow call that ended: judgeResult turns the outcome and the output into the outcome document.
+		result.Status, result.WorkflowOutcome = workertask.StatusSuccess, outcome
+		result.OutputJson, result.OutputRef, result.ErrorMessage = t.GetOutputJson(), t.GetOutputRef(), t.GetErrorMessage()
+		return result, true
 	}
 	switch t.GetStatus() {
 	case "completed":

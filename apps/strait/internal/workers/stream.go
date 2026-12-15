@@ -147,6 +147,9 @@ type workerService struct {
 	// its stream's receive loop. With a nil channel every result is stored by the
 	// loop itself.
 	resultWrites chan struct{}
+	// stepSaveWrites holds a token for each step save of this node being written. With a nil channel the
+	// saves of a stream are bounded only by maxStreamStepSaves.
+	stepSaveWrites chan struct{}
 	// delivery sends the workers of this process the tasks other processes addressed to it. It is
 	// nil in a process that dispatches to its workers itself.
 	delivery *delivery
@@ -323,7 +326,7 @@ func workerStreamGoroutineCount(revokeKeySub *pubsub.Subscription, hasExpiry boo
 	return goroutineCount
 }
 
-//nolint:gocognit // Stream guard and message handling of the durability path stay together.
+//nolint:gocognit,maintidx // Stream guard and message handling of the durability path stay together.
 func (s *workerService) startWorkerRecvLoop(
 	ctx context.Context,
 	gate *streamHandlerGate,
@@ -335,6 +338,7 @@ func (s *workerService) startWorkerRecvLoop(
 	guard *workerStreamGuard,
 ) {
 	var results storingResults
+	saves := newStreamSaves()
 	goStreamLoop(loops, loopReceive, reportStreamEnd(streamErr), func() {
 		defer gate.markRecvDone()
 		for {
@@ -356,6 +360,9 @@ func (s *workerService) startWorkerRecvLoop(
 			readRunID(msg)
 			// What a worker sends for one run is handled in the order it was sent.
 			results.wait(runIDOf(msg))
+			if s.beside(ctx, gate, loops, saves, streamErr, workerID, projectID, msg) {
+				continue
+			}
 			if !gate.enter() {
 				return
 			}

@@ -34,7 +34,8 @@ The call:
 - `NewEngine(db, EngineConfig) (*Engine, error)` and `Engine.RunCall(ctx, runID, claim)`: make one call over HTTP
   of a run the caller claimed, and end it. A run whose claim moved on is left alone.
 - `Engine.End(ctx, scope, run, CallEnd)`: end a call from its outcome, refusal or failure under the lock of the
-  run. A worker's outcome is to end its call with it; the gateway does not send it yet.
+  run. A worker's outcome ends its call with it (`FinishWorkerCall`), as the gateway stores it from the
+  workflow outcome of the worker's result.
 - `NewSaver(db) *Saver`, `Saver.Save(ctx, Caller, *SaveRequest)` and `Saver.ReadSteps`: the save and the journal
   read of a call. `Saver.SaveStreamSteps` is the same save for a `StepSave` on a worker stream.
   `Saver.ReadParentSteps` (a `ParentStepReader`) answers `GET .../steps?of=parent`: the next pages of the parent's
@@ -116,6 +117,11 @@ the store directly, with the same definition checks from `internal/domain`.
 - A refusal of one save is an answer of that save, never an error of the statement, so one bad save does not fail
   the group (`specs/groupcommit`, rule 1). If the group's statement fails, each caller saves alone.
 - Only a call that saved nothing counts toward `max_attempts`. A call that saved goes on with the same attempt.
+- A worker-mode call that no connected worker takes is the version-gone rule of the protocol when no live worker
+  of the run's code version has been seen for a minute (`versionGoneAfter`) and a live worker serves another
+  version of the workflow for as long: the run moves to that version (the current one first), or is paused with
+  its alert under `hold`. Otherwise it stays queued and is retried after 1 s, doubling to 60 s on the attempt's
+  `versions_gone`, never in a busy loop. The count is per attempt, as on the HTTP path.
 - A fresh row comes back without its result: the client has what it sent.
 - Journal pages are in step key order, which is what their cursor is.
 - Results in object storage (`result_ref`) are refused for now; the call sends an inline limit of 256 KiB.

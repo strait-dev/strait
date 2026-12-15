@@ -27,7 +27,10 @@ off the call path, also from the pass over late results that one process at a ti
   `RunValues` (payloads and results in object storage), and the worker
   dispatcher.
 - `SetWorkflowCaller(WorkflowCaller)`, before `Run`: a claimed run of kind `workflow` goes to it and never
-  through the job path. Without one such a run keeps its claim until its lease ends.
+  through the job path. Without one such a run keeps its claim until its lease ends. The heartbeat holds the
+  claim of a workflow call while it is open, over HTTP and on a worker, as for a job attempt
+  (the beatWorkflow guard of the runs and drain models). An answer to a workflow call on a worker that nobody
+  waited for goes to `WorkflowCaller.FinishWorkerCall`, which ends it only under the claim of its task.
 
 ## Hides
 

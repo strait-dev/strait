@@ -108,6 +108,12 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 	if !call.EndsAt.IsZero() {
 		a.Deadline = timestamppb.New(call.EndsAt)
 	}
+	if call.Workflow != nil {
+		if err := s.workflowAssignment(a, &task, now); err != nil {
+			return nil, err
+		}
+		return sendable(a)
+	}
 
 	// The worker's SDK authenticates its calls about the run with this token. A task is never
 	// assigned without one: every call would be refused and the run would hang until it timed out.

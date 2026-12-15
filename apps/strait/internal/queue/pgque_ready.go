@@ -418,16 +418,17 @@ func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, 
 }
 
 func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain.JobRun, error) {
+	// run-kinds: job, workflow. runDefinition reads the definition of a run of either kind; any other has none.
 	rows, err := db.Query(ctx, `
 		SELECT r.id, r.definition_id, r.project_id, r.state, r.attempt, r.priority,
 		       r.dispatch_mode, r.queue_name
 		FROM runs r
-		LEFT JOIN jobs j ON j.id = r.definition_id AND r.kind <> 'workflow'
+		LEFT JOIN `+runDefinition+` ON true
 		LEFT JOIN strait_pgque_ready_events emit
 		  ON emit.run_id = r.id AND emit.ready_generation = r.ready_generation
 		WHERE r.state = 'queued' AND r.index_state = 'active'
 		  AND (emit.run_id IS NULL OR emit.emitted_at < NOW() - make_interval(secs => $2::double precision))
-		  AND (j.enabled AND NOT j.paused OR `+workflowClaimable+`) IS TRUE
+		  AND (j.enabled AND NOT j.paused) IS TRUE
 		  AND (r.next_retry_at IS NULL OR r.next_retry_at <= NOW())
 		  AND NOT EXISTS (
 		      SELECT 1 FROM run_parked p
@@ -481,7 +482,11 @@ const releaseParkedRunsSQL = `
 	FROM (
 		SELECT j.id
 		FROM waiting w
-		JOIN jobs j ON j.id = w.definition_id
+		CROSS JOIN LATERAL (
+			SELECT id, enabled, paused, max_concurrency FROM jobs WHERE id = w.definition_id
+			UNION ALL
+			SELECT id, true, false, max_concurrency FROM workflows WHERE id = w.definition_id
+		) j
 		WHERE j.enabled AND NOT j.paused
 		  AND (COALESCE(j.max_concurrency, 0) = 0
 		       OR j.max_concurrency > (SELECT count(*) FROM run_slots s WHERE s.definition_id = j.id))

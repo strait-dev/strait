@@ -17,19 +17,23 @@ type WorkflowRunReady struct {
 }
 
 // AnnounceWorkflowRunInTx sends the ready event of a workflow run in the transaction that created
-// it, so the run and its event commit together. The event goes to the route of the HTTP jobs: a
-// workflow run takes the same claim, lease, priority and turns of the projects as a job run.
-//
-// A run of a workflow served by workers gets no event and stays queued, and the reconciler leaves
-// it so too: the worker stream does not carry a workflow call yet, and a worker that claimed one
-// would run it as a job. It reports sent false then.
+// it, so the run and its event commit together. A workflow run takes the same claim, lease, priority,
+// turns of the projects and limits of its definition as a job run. A run served over HTTP goes to the
+// route of the HTTP jobs; one served by workers goes to the route of its project, queue and
+// environment, which the engines that hold workers of that queue claim from. The worker the call then
+// goes to serves the workflow in the code version of the run. It reports whether it sent the event.
 func (q *PgQueQueue) AnnounceWorkflowRunInTx(ctx context.Context, tx store.DBTX, run WorkflowRunReady) (sent bool, err error) {
-	if run.Mode == domain.ExecutionModeWorker {
-		return false, nil
-	}
 	ready := &domain.JobRun{
 		Kind: domain.RunKindWorkflow, ID: run.RunID, ProjectID: run.ProjectID, Status: domain.RunStateQueued,
 		Priority: run.Priority, ExecutionMode: domain.ExecutionModeHTTP,
+	}
+	if run.Mode == domain.ExecutionModeWorker {
+		ready.ExecutionMode = domain.ExecutionModeWorker
+		// The route of a worker-mode run is that of its definition and queue, which the run row holds.
+		if err := tx.QueryRow(ctx, `SELECT definition_id::text, queue_name FROM runs WHERE id = $1::uuid AND kind = 'workflow'`,
+			run.RunID).Scan(&ready.JobID, &ready.QueueName); err != nil {
+			return false, fmt.Errorf("announce workflow run: read its route: %w", err)
+		}
 	}
 	if err := q.AnnounceQueuedInTx(ctx, tx, []*domain.JobRun{ready}); err != nil {
 		return false, fmt.Errorf("announce workflow run: %w", err)
