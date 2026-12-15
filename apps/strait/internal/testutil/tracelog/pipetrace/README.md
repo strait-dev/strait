@@ -9,7 +9,7 @@ across its kills.
 - `Watch(t, pool)` installs the log in the database of the pool, and checks, when the test ends, every pipeline run
   created after it.
 - `WatchMoves(t, pool)` is `Watch` for a test of the store, which writes the rows of a run in the states it needs. Each
-  run is checked from each state the test set up, against the tables of `specs/common` (`RunFSM`, `StepRunFSM`): every
+  run is checked from each state the test set up, against the tables of `specs/common` ([RunFSM.tla](../../../../specs/common/RunFSM.tla), [StepRunFSM.tla](../../../../specs/common/StepRunFSM.tla)): every
   later write must be one of their edges, and a final run never moves. A setup is the transaction that created the run,
   the insert of a step run, and a write made with `Fixture`.
 - `Fixture(t, pool, sql, args...)` runs a write of the test's setup, which `WatchMoves` does not take as a move of the

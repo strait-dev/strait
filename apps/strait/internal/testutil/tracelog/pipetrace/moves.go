@@ -156,7 +156,7 @@ func checkMoves(dir string, sh shape, seg segment) (*tracelog.Log, tracelog.Mode
 		return nil, tracelog.Model{}, "", err
 	}
 	for _, name := range []string{"RunFSM.tla", "StepRunFSM.tla"} {
-		body, err := os.ReadFile(filepath.Join(src, name)) //nolint:gosec // a model of this repository
+		body, err := os.ReadFile(filepath.Join(src, name))
 		if err != nil {
 			return nil, tracelog.Model{}, "", fmt.Errorf("read the tables: %w", err)
 		}

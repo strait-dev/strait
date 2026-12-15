@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -154,10 +155,10 @@ func TestBranchCrash(t *testing.T) {
 			return wftrace.Set("row", func() map[string]any {
 				m := make(map[string]any, n)
 				for i := 1; i <= n; i++ {
-					m[fmt.Sprint(i)] = "none"
+					m[strconv.Itoa(i)] = "none"
 				}
 				for _, i := range done {
-					m[fmt.Sprint(i+1)] = "completed"
+					m[strconv.Itoa(i+1)] = "completed"
 				}
 				return m
 			}())
@@ -183,7 +184,7 @@ func TestBranchCrash(t *testing.T) {
 		assert.Len(t, b.rows(t, run), 5)
 		kept := true
 		for i, s := range saved {
-			kept = kept && (i >= 3 || string(s.Result) == fmt.Sprint(i))
+			kept = kept && (i >= 3 || string(s.Result) == strconv.Itoa(i))
 		}
 		// The next call reaches the five branches and saves the two that had no row.
 		require.NoError(t, all.See(rows(5, 0, 1, 2, 3, 4), wftrace.Set("twice", !kept)))

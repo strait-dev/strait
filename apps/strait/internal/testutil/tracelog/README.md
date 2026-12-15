@@ -34,7 +34,7 @@ model that passes says nothing about code that has moved away from it; this is t
 `go test ./internal/testutil/tracelog` needs no checker. Tests that run the checker on real code have the build tag
 `integration`, in the package of the code they check. Every test job of CI installs the checker
 (`.github/actions/everystate`), so a recording is checked in the shard that runs its test, on each pull request. The
-`specs` job also runs the tests whose name starts with `TestConform_`, beside the models:
+`specs` job also runs the tests whose names begin with TestConform_, beside the models:
 
 ```sh
 npm install -g everystate@0.4.11

@@ -17,15 +17,15 @@ type log struct {
 }
 
 func (l *log) create(tx, steps string) *log {
-	return l.add(move{tx: tx, state: ptr("running"), undo: ptr("none"), steps: []byte(steps)})
+	return l.add(move{tx: tx, state: new("running"), undo: new("none"), steps: []byte(steps)})
 }
 
 func (l *log) step(tx, ref, state string) *log {
-	return l.add(move{tx: tx, step: ptr(ref), state: ptr(state)})
+	return l.add(move{tx: tx, step: new(ref), state: new(state)})
 }
 
 func (l *log) run(tx, state, undo string) *log {
-	return l.add(move{tx: tx, state: ptr(state), undo: ptr(undo)})
+	return l.add(move{tx: tx, state: new(state), undo: new(undo)})
 }
 
 func (l *log) add(m move) *log {
@@ -33,8 +33,6 @@ func (l *log) add(m move) *log {
 	l.moves = append(l.moves, m)
 	return l
 }
-
-func ptr(s string) *string { return &s }
 
 // twoJobs is a pipeline of two job steps, b after a.
 const twoJobs = `[{"step_ref":"a","step_type":"job"},{"step_ref":"b","step_type":"job","depends_on":["a"],"on_failure":"continue"}]`
@@ -170,12 +168,12 @@ func TestStoreRecordingsAreCheckedAgainstTheTables(t *testing.T) {
 		return errs
 	}
 	fixture := func(l *log, tx, state string) *log {
-		return l.add(move{tx: tx, state: ptr(state), undo: ptr("none"), fixture: true})
+		return l.add(move{tx: tx, state: new(state), undo: new("none"), fixture: true})
 	}
 
 	t.Run("SPECS-032 a run a test made failed starts there, and the moves of the code after a setup are checked from it", func(t *testing.T) {
 		t.Parallel()
-		l := (&log{}).add(move{tx: "1", state: ptr("failed"), undo: ptr("none"), steps: []byte(`[]`), inserted: true}).
+		l := (&log{}).add(move{tx: "1", state: new("failed"), undo: new("none"), steps: []byte(`[]`), inserted: true}).
 			run("2", "failed", "running").run("3", "failed", "done")
 		fixture(l, "4", "running")
 		l.run("5", "completed", "none")
@@ -187,7 +185,7 @@ func TestStoreRecordingsAreCheckedAgainstTheTables(t *testing.T) {
 
 	t.Run("SPECS-032 a step the code takes from waiting back to pending is refused", func(t *testing.T) {
 		t.Parallel()
-		l := (&log{}).create("1", twoJobs).add(move{tx: "2", step: ptr("a"), state: ptr("waiting"), inserted: true}).
+		l := (&log{}).create("1", twoJobs).add(move{tx: "2", step: new("a"), state: new("waiting"), inserted: true}).
 			step("3", "a", "pending")
 		errs := check(t, l)
 		require.Len(t, errs, 1)

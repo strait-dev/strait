@@ -254,7 +254,7 @@ func applyAll(from line, writes []move) line {
 func changes(from line, writes []move) []move {
 	run, undo, kept := from.run, from.undo, from.kept
 	sr := maps.Clone(from.sr)
-	var out []move
+	out := make([]move, 0, len(writes))
 	for _, w := range writes {
 		switch {
 		case w.step != nil:
@@ -331,7 +331,7 @@ func checkRun(dir string, moves []move) (*tracelog.Log, tracelog.Model, string, 
 		return nil, tracelog.Model{}, "", err
 	}
 	for _, name := range []string{"PipelineRun.tla", "RunFSM.tla", "StepRunFSM.tla"} {
-		body, err := os.ReadFile(filepath.Join(src, name)) //nolint:gosec // a model of this repository
+		body, err := os.ReadFile(filepath.Join(src, name))
 		if err != nil {
 			return nil, tracelog.Model{}, "", fmt.Errorf("read the model: %w", err)
 		}
@@ -339,7 +339,7 @@ func checkRun(dir string, moves []move) (*tracelog.Log, tracelog.Model, string, 
 			return nil, tracelog.Model{}, "", fmt.Errorf("copy the model: %w", err)
 		}
 	}
-	base, err := os.ReadFile(filepath.Join(src, "PipelineRun.cfg")) //nolint:gosec // a model of this repository
+	base, err := os.ReadFile(filepath.Join(src, "PipelineRun.cfg"))
 	if err != nil {
 		return nil, tracelog.Model{}, "", fmt.Errorf("read the configuration: %w", err)
 	}
