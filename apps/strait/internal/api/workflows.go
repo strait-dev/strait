@@ -114,7 +114,9 @@ type workflowResponse struct {
 }
 
 type CreateWorkflowInput struct {
-	Body createWorkflowRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body createWorkflowRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type CreateWorkflowOutput struct {
 	Body workflowResponse
@@ -127,8 +129,8 @@ func workflowSlugConflict(slug string) error {
 //nolint:gocognit,gocyclo,maintidx,cyclop // Tenant checks and the create transaction stay together.
 func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflowInput) (*CreateWorkflowOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateCreateWorkflowRequest(&req); err != nil {
+		return nil, err
 	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
@@ -305,7 +307,9 @@ func (s *Server) handleListWorkflows(ctx context.Context, input *ListWorkflowsIn
 
 type UpdateWorkflowInput struct {
 	WorkflowID string `path:"workflowID"`
-	Body       updateWorkflowRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body updateWorkflowRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type updateWorkflowResponseBody struct {
@@ -321,17 +325,16 @@ type UpdateWorkflowOutput struct {
 }
 
 func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflowInput) (*UpdateWorkflowOutput, error) {
+	req := input.Body
+	if err := validateUpdateWorkflowRequest(&req); err != nil {
+		return nil, err
+	}
 	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.requireWorkflowEnvironment(ctx, wf.ID); err != nil {
 		return nil, err
-	}
-
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
 	}
 
 	state := newUpdateWorkflowState(wf)
@@ -651,7 +654,9 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 
 type TriggerWorkflowInput struct {
 	WorkflowID string `path:"workflowID"`
-	Body       triggerWorkflowRequest
+	// The request body has no validate tags, and the handler checks the run's
+	// tags and reserved values itself, so the generic reflection pass skips it.
+	Body triggerWorkflowRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type TriggerWorkflowOutput struct {
 	Body any
@@ -677,10 +682,6 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	}
 
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
 	if len(req.Tags) > 0 {
 		if err := validateTriggerTags(req.Tags); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
@@ -743,7 +744,9 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 
 type DryRunWorkflowInput struct {
 	WorkflowID string `path:"workflowID"`
-	Body       dryRunWorkflowRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body dryRunWorkflowRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type DryRunWorkflowOutput struct {
 	Body any
@@ -751,8 +754,8 @@ type DryRunWorkflowOutput struct {
 
 func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflowInput) (*DryRunWorkflowOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateDryRunWorkflowRequest(&req); err != nil {
+		return nil, err
 	}
 	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {

@@ -64,7 +64,9 @@ type UpdateJobRequest struct {
 // UpdateJobInput is the typed input for updating a job.
 type UpdateJobInput struct {
 	JobID string `path:"jobID"`
-	Body  UpdateJobRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body UpdateJobRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 // UpdateJobOutput is the typed output for updating a job.
@@ -72,8 +74,12 @@ type UpdateJobOutput struct {
 	Body *domain.Job
 }
 
+//nolint:cyclop,gocyclo // update field checks and persistence stay in handler order
 func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*UpdateJobOutput, error) {
 	req := input.Body
+	if err := validateUpdateJobRequestFields(req); err != nil {
+		return nil, err
+	}
 
 	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {

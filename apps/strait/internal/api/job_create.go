@@ -62,7 +62,10 @@ type CreateJobRequest struct {
 
 // CreateJobInput is the typed input for creating a job.
 type CreateJobInput struct {
-	Body CreateJobRequest
+	// The handler validates the request fields directly in validateCreateJobFields,
+	// so the generic reflection pass skips the body. The batch route validates
+	// each item through the same check.
+	Body CreateJobRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 // CreateJobOutput is the typed output for creating a job.
@@ -251,8 +254,8 @@ func (s *Server) resolveCreateJobSigningSecret(req *CreateJobRequest) (string, e
 // applies defaults, and checks plan gates that do not depend on execution mode.
 // It mutates req to apply defaults (MaxAttempts, TimeoutSecs, RetryPriorityBoost).
 func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequest) error {
-	if err := s.validate.Struct(req); err != nil {
-		return newValidationError(err)
+	if err := validateCreateJobRequest(req); err != nil {
+		return err
 	}
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return err

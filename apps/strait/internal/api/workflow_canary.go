@@ -20,7 +20,9 @@ type CreateCanaryDeploymentRequest struct {
 }
 
 type CreateCanaryInput struct {
-	Body CreateCanaryDeploymentRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body CreateCanaryDeploymentRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type CreateCanaryOutput struct {
@@ -30,8 +32,8 @@ type CreateCanaryOutput struct {
 func (s *Server) handleCreateCanaryDeployment(ctx context.Context, input *CreateCanaryInput) (*CreateCanaryOutput, error) {
 	req := input.Body
 
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateCreateCanaryDeploymentRequest(&req); err != nil {
+		return nil, err
 	}
 
 	if err := workflow.ValidateCanaryRequest(req.WorkflowID, req.SourceVersion, req.TargetVersion, req.TrafficPct); err != nil {
@@ -79,7 +81,9 @@ type UpdateCanaryRequest struct {
 
 type UpdateCanaryInput struct {
 	WorkflowID string `path:"workflowID"`
-	Body       UpdateCanaryRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body UpdateCanaryRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type UpdateCanaryOutput struct {
@@ -87,8 +91,8 @@ type UpdateCanaryOutput struct {
 }
 
 func (s *Server) handleUpdateCanaryDeployment(ctx context.Context, input *UpdateCanaryInput) (*UpdateCanaryOutput, error) {
-	if err := s.validate.Struct(&input.Body); err != nil {
-		return nil, newValidationError(err)
+	if err := validateUpdateCanaryRequest(&input.Body); err != nil {
+		return nil, err
 	}
 
 	scope, err := s.canaryScope(ctx, input.WorkflowID)

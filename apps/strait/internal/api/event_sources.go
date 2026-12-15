@@ -49,7 +49,9 @@ type SubscribeToEventSourceRequest struct {
 }
 
 type CreateEventSourceInput struct {
-	Body CreateEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body CreateEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type CreateEventSourceOutput struct {
@@ -57,14 +59,14 @@ type CreateEventSourceOutput struct {
 }
 
 func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEventSourceInput) (*CreateEventSourceOutput, error) {
+	req := input.Body
+	if err := validateCreateEventSourceRequest(&req); err != nil {
+		return nil, err
+	}
 	// An event source belongs to the whole project, so only a project-wide key
 	// makes, changes or deletes one.
 	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
 		return nil, err
-	}
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
 	}
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
@@ -155,10 +157,16 @@ func (s *Server) handleGetEventSource(ctx context.Context, input *GetEventSource
 
 type UpdateEventSourceInput struct {
 	SourceID string `path:"sourceID"`
-	Body     UpdateEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body UpdateEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEventSourceInput) (*struct{}, error) {
+	req := input.Body
+	if err := validateUpdateEventSourceRequest(&req); err != nil {
+		return nil, err
+	}
 	// An event source belongs to the whole project: every environment's
 	// subscriptions fan out from it.
 	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
@@ -168,7 +176,6 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	req := input.Body
 	patch := eventSourceFieldPatch(req)
 	if req.SignatureSecret != nil {
 		if err := s.patchSignatureSecret(patch, *req.SignatureSecret); err != nil {
@@ -272,7 +279,9 @@ func (s *Server) handleDeleteEventSource(ctx context.Context, input *DeleteEvent
 
 type SubscribeToEventSourceInput struct {
 	SourceID string `path:"sourceID"`
-	Body     SubscribeToEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body SubscribeToEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type SubscribeToEventSourceOutput struct {
 	Body *domain.EventSubscription
@@ -280,8 +289,8 @@ type SubscribeToEventSourceOutput struct {
 
 func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *SubscribeToEventSourceInput) (*SubscribeToEventSourceOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateSubscribeToEventSourceRequest(&req); err != nil {
+		return nil, err
 	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
