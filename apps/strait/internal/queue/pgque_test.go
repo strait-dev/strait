@@ -4064,10 +4064,10 @@ func (r *pgQueClaimedRunRows) Next() bool {
 }
 
 func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
-	// The claim query appends a no-budget flag and the queue wait to the run columns; the
-	// other run-returning statements scan the plain 43.
-	if len(dest) != 43 && len(dest) != 45 {
-		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 43 or 45", len(dest))
+	// The claim query appends the kind, a no-budget flag and the queue wait to the run columns;
+	// the other run-returning statements scan the plain 43.
+	if len(dest) != 43 && len(dest) != 46 {
+		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 43 or 46", len(dest))
 	}
 	run := r.values[r.idx-1]
 	now := time.Now()
@@ -4123,13 +4123,21 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 			return nil
 		},
 	}
-	if len(dest) == 45 {
+	if len(dest) == 46 {
 		assignments = append(assignments,
-			func() error { return assignBoolDest(dest[43], run.NoCostBudget) },
 			func() error {
-				wait, ok := dest[44].(*time.Duration)
+				kind, ok := dest[43].(*domain.RunKind)
 				if !ok {
-					return fmt.Errorf("destination %T is not *time.Duration", dest[44])
+					return fmt.Errorf("destination %T is not *domain.RunKind", dest[43])
+				}
+				*kind = run.Kind
+				return nil
+			},
+			func() error { return assignBoolDest(dest[44], run.NoCostBudget) },
+			func() error {
+				wait, ok := dest[45].(*time.Duration)
+				if !ok {
+					return fmt.Errorf("destination %T is not *time.Duration", dest[45])
 				}
 				*wait = run.QueueWait
 				return nil

@@ -28,6 +28,11 @@ The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it
   (key claim, backpressure, admission, ready event) in round trips that grow with the projects and
   routes, not the runs, and creates all of them or none. `CheckRunRoutes` asks the route question
   without writing.
+- **Workflow runs:** `AnnounceWorkflowRunInTx` sends the ready event of a workflow run in the transaction
+  that created it. The run goes to the route of the HTTP jobs and the claim takes it as it takes a job run,
+  with its `Kind` set so the executor hands it to the workflow engine. A workflow has no job row, pause or
+  concurrency limit here, so its runs are never parked. A run of a workflow served by workers gets no event
+  and the reconciler leaves it queued, because the worker stream does not carry a workflow call yet.
 - **Claim:** `Dequeue`, `DequeueN`, `DequeueNByProject`, `DequeueNForWorkerQueues`. A returned run is
   `running`, with an open attempt and a slot.
 - **Admission before the transaction:** `AdmitEnqueue` (with `WithAdmittedEnqueue` on the context) takes

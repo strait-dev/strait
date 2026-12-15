@@ -434,8 +434,8 @@ type JobSecret struct {
 }
 
 type JobRun struct {
-	// Kind is what a run being created is a run of, whose id JobID then holds. Empty means a job. No read
-	// sets it.
+	// Kind is what a run being created is a run of, whose id JobID then holds. Empty means a job. Of
+	// the reads, only the queue's claim sets it.
 	Kind      RunKind           `json:"-"`
 	ID        string            `json:"id"`
 	JobID     string            `json:"job_id"`

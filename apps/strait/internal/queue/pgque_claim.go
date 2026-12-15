@@ -90,6 +90,13 @@ const pgQueLockLimitedJobsSQL = `
 		ORDER BY r.definition_id
 	) limited`
 
+// workflowClaimable says a run of the claim's row r is a workflow run the engine calls. A workflow
+// has no job row, no pause and no concurrency limit, so its run is never parked, and a disabled
+// workflow keeps the runs it pinned. Only a workflow that its endpoint serves over HTTP is
+// claimed: the worker stream does not carry a workflow call yet, so a worker-mode workflow run
+// gets no ready event (AnnounceQueuedInTx) and never reaches a claim.
+const workflowClaimable = `(r.kind = 'workflow' AND r.dispatch_mode = 'http')`
+
 // pgQueClaimSQL wins runs with a compare-and-set: a run is claimed only while it
 // is queued at the generation its ready event names. The rows are locked in id
 // order, so two processes handed the same batch wait for each other instead of
@@ -113,8 +120,8 @@ eligible AS (
 	       COALESCE(j.max_concurrency_per_key, 0) AS key_limit
 	FROM input i
 	JOIN runs r ON r.id = i.id AND r.ready_generation = i.generation AND (r.state = 'queued') IS TRUE
-	JOIN jobs j ON j.id = r.definition_id
-	WHERE j.enabled AND NOT j.paused
+	LEFT JOIN jobs j ON j.id = r.definition_id AND r.kind <> 'workflow'
+	WHERE (j.enabled AND NOT j.paused OR ` + workflowClaimable + `) IS TRUE
 	  AND (r.next_retry_at IS NULL OR r.next_retry_at <= now())
 	  AND (r.deadline_at IS NULL OR r.deadline_at > now())
 	  AND (r.expires_at IS NULL OR r.expires_at > now() OR NOT ` + store.RunNeverStarted("r") + `)
@@ -177,7 +184,7 @@ moved AS (
 	RETURNING old.state AS from_state, old.next_retry_at AS was_due_at, r.*
 )` + store.RunClaimEffects("$9::interval") + `,
 run_unparked AS (DELETE FROM run_parked p USING moved m WHERE p.run_id = m.id RETURNING p.run_id, p.released_at)
-SELECT ` + store.RunColumns("m", "now()") + `, m.ready_generation,
+SELECT ` + store.RunColumns("m", "now()") + `, m.ready_generation, m.kind,
        NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.project_id = m.project_id)
        AND NOT EXISTS (SELECT 1 FROM cost_budgets b WHERE b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = m.project_id)),
        now() - GREATEST(m.queued_at, m.was_due_at, u.released_at)
@@ -243,18 +250,21 @@ const pgQueParkSQL = `
 		queue_name = EXCLUDED.queue_name, payload = EXCLUDED.payload,
 		gate = NULL, attempt = NULL, parked_at = now(), released_at = NULL`
 
-// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
-const pgQueStillQueuedSQL = `
+// pgQueStillQueuedSQL reads which runs of a claim are still queued and may be parked. A run it leaves out
+// counts as won by another claim and its event is done with, so a workflow run, which has no job row, is
+// read too, and never parks.
+var pgQueStillQueuedSQL = `
 	SELECT r.id, r.ready_generation, r.project_id::text,
-	       NOT j.enabled OR j.paused
-	       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0
+	       COALESCE(NOT j.enabled OR j.paused
+	       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0, false)
 	FROM runs r
-	JOIN jobs j ON j.id = r.definition_id
+	LEFT JOIN jobs j ON j.id = r.definition_id AND r.kind <> 'workflow'
 	WHERE r.id = ANY($1::uuid[]) AND (r.state = 'queued') IS TRUE
 	  AND NOT EXISTS (
 	      SELECT 1 FROM run_parked p
 	      WHERE p.run_id = r.id AND p.ready_generation = r.ready_generation AND p.released_at IS NULL
-	  )`
+	  )
+	  AND (j.id IS NOT NULL OR ` + workflowClaimable + `) IS TRUE`
 
 // claimBatch claims up to limit of the runs the candidates name, and parks those
 // whose job has no room, in one round trip. queueName is the PgQue queue the
