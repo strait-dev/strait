@@ -11,7 +11,8 @@ import (
 // whose failure ended it under failFast, or a select row that Strait resolves with the wait that came first. The
 // row is saved before customer code sees the outcome, and the first save wins, so every later call sees the same
 // winner. Saving a race or a failed all closes the open waits under the branches that lost, in the statement that
-// saves it; a wait such a branch opens later is closed at once (workflow_branch_lost, migration 000103).
+// saves it: their journal rows fail, their wait rows close, and a closed invoke asks for the cancel of its child.
+// A wait such a branch opens later is closed at once (workflow_branch_lost, migration 000103).
 
 // WorkflowBranchCanceledError is the error a wait under a branch that lost is closed with.
 const WorkflowBranchCanceledError = `{"type":"strait.branch_canceled","message":"another branch decided","retry":false}`
@@ -21,6 +22,13 @@ const WorkflowBranchCanceledError = `{"type":"strait.branch_canceled","message":
 // failed keeps none, since its failed branch has ended. A row saved before (a repeat, or another winner that came
 // first) closes nothing. The rows it reads were committed before the statement: a save that decides a group goes
 // in a round with no other save of its run (workflowRoundMarks), so no wait of that run is written beside it.
+//
+// The wait rows of the failed steps close in the same statement, and a closed invoke writes the timer that
+// cancels its child, as the close of the losers of a select does (closeSelectLosers): the child of a lost branch
+// is canceled because its branch lost, not when the parent next resolves a wait. The child moves in a transaction
+// of its own, which locks no parent (specs/workflowwait, CancelReachesChild). A start of the child holds the
+// attempt this statement holds, so it either comes first and the cancel finds the child, or comes after and finds
+// its wait closed.
 const workflowBranchCloseCTE = `
 closed AS (
 	UPDATE workflow_run_steps s SET
@@ -38,6 +46,19 @@ closed AS (
 	  AND starts_with(s.branch, d.prefix)
 	  AND (d.kind = 'all'
 		OR split_part(substr(s.branch, length(d.prefix) + 1), '/', 1) <> workflow_branch_escape(d.decided_by))
+	RETURNING s.run_id, s.step_key
+),
+lost_waits AS (
+	UPDATE workflow_run_waits w SET state = 'canceled', closed_at = now()
+	FROM closed c
+	WHERE w.run_id = c.run_id AND w.step_key = c.step_key AND w.state = 'open'
+	RETURNING w.run_id, w.kind, w.project_id, w.environment_id
+),
+lost_children AS (
+	INSERT INTO timers (kind, subject_id, project_id, environment_id, fire_at)
+	SELECT DISTINCT ON (run_id) 'workflow_cancel_children', run_id::text, project_id, environment_id, now()
+	FROM lost_waits WHERE kind = 'invoke' ORDER BY run_id
+	ON CONFLICT (kind, subject_id) DO UPDATE SET fire_at = EXCLUDED.fire_at, attempts = 0, last_error = NULL
 )`
 
 // workflowWaitStateSQL and workflowWaitErrorSQL are the state and the error a row of workflowSaveSQL is written
