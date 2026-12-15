@@ -15,13 +15,13 @@ rows, moves and answers through it, so a lost turn there would stop every call o
 6. A batch saves all items that are not refused, or none of them, also when the process dies (`AllOrNone`).
 7. An answer names the row that is saved, also when one item is sent twice, in one batch or in two (`AnswerIsSaved`).
 8. The journal of a run never holds more than `max_steps` rows, also when several saves of the run share a statement
-   (`StepsBounded`). The code breaks this one today, see Findings.
+   (`StepsBounded`). The code broke this one until the fix in Findings.
 
 ## Rules the save of a step must follow
 
-Promises 5 to 8 are for the step saves of P5-20. Checked against the engine branch (v2-p5-p3-engine):
-store.SaveWorkflowSteps, workflowSaveRounds, workflowSaveSQL and workflows.Saver.Save. Those names live on that
-branch, so they are written without code marks until it merges.
+Promises 5 to 8 are for the step saves of P5-20: `store.SaveWorkflowSteps`, `workflowSaveRounds`,
+`workflowSaveSQL` and `workflows.Saver.Save`. `workflows.TestConform_SaverStepCap` runs three saves through the
+Saver's group against `GroupCommitSaver.cfg`.
 
 1. **A refusal is an answer of the statement**, one per item (`claim_lost`, `code_changed`, over a limit). It is never an SQL error. An error
    fails the whole statement, so everything that can fail for one item, such as bad JSON, a key that is too long or a value that is too large, is checked
@@ -33,7 +33,11 @@ branch, so they are written without code marks until it merges.
    ids, not in the order they came. When the group fails, workflows.Saver.Save sends the save again alone.
 3. **Answer with the saved row.** `INSERT ... ON CONFLICT DO NOTHING` returns no row for an item that is saved already, and a
    read in the same statement cannot see a row that another transaction committed while this one waited for the lock. Such
-   an item is read again in a second statement. Only a repeated save pays for it.
+   an item is read again in a second statement. Only a repeated save pays for it. The code uses `ON CONFLICT DO
+   UPDATE`, which locks and returns the committed row, so the answer needs no second statement. What a save is
+   judged by (met, the rows of the journal, which steps are new) is read by `workflow_journal_counts`, a VOLATILE
+   function the statement calls once it holds the attempt: its query takes a snapshot after the lock wait, so it
+   holds the rows another save of the same call committed while this one waited.
 4. The same key twice in one batch is one row, and both callers get it. `ON CONFLICT DO UPDATE` fails when one
    statement touches a row twice, which the rounds of rule 2 prevent; the code needs DO UPDATE for the next try of a step.
 5. An error says nothing about the commit: the items may be saved. The client sends the save again.
@@ -57,7 +61,7 @@ branch, so they are written without code marks until it merges.
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `GroupCommit.cfg` | the code, with one refused item and one sent twice | holds, 81,990 distinct states |
+| `GroupCommit.cfg` | the code, with one refused item and one sent twice | holds |
 | `GroupCommitMore.cfg` | five callers, no refusal | holds |
 | `GroupCommitNoFaults.cfg` | five callers, and no statement fails | holds, 97,912 states |
 | `GroupCommitBroken.cfg` | the turn is passed on after `do` without a `defer` | breaks `EveryCallerReturns`: one panic stops every later call |
@@ -67,17 +71,19 @@ branch, so they are written without code marks until it merges.
 | `GroupCommitBrokenRefusalFails.cfg` | a refusal is an error of the statement | breaks `RefusalIsAlone` |
 | `GroupCommitBrokenTwoCommits.cfg` | the items commit one by one | breaks `AllOrNone` |
 | `GroupCommitBrokenOwnRow.cfg` | a repeated save is answered with what the caller sent | breaks `AnswerIsSaved` |
-| `GroupCommitFindingStepCap.cfg` | the code today, three saves of one run, max_steps 1 | breaks `StepsBounded` |
-| `GroupCommitFixedStepCap.cfg` | the new rows of earlier saves in the statement count | holds, 4,190 states |
+| `GroupCommitBrokenStepCap.cfg` | the code before the fix: each save of a statement judged alone, three saves of one run, max_steps 1 | breaks `StepsBounded` |
+| `GroupCommitStepCap.cfg` | the code: the new rows of earlier saves in the statement count | holds, 4,190 states |
+| `GroupCommitSaver.cfg` | the run of `TestConform_SaverStepCap`: a refused save holds the turn, two saves of one run with max_steps 1 follow | holds |
 
 ## Findings
 
-`GroupCommitFindingStepCap.cfg`, in the code's words: a run has max_steps 1 and an empty journal. Two branches of one
-call save steps b and c, and both saves join one group and one round. workflowSaveSQL judges each save against the
-journal as it was before the statement: 0 rows plus 1 new row is not over 1, for each. Both are saved, and the journal
-holds 2 rows. With more branches it can pass max_steps by up to the size of a round. Fix: count, for each save, the new
-rows of the saves of the same run before it in the round (a window sum over the saves of a run), or put the saves of
-one run in different rounds.
+`GroupCommitBrokenStepCap.cfg`, in the code's words: a run has max_steps 1 and an empty journal. Two branches of
+one call save steps b and c, and both saves join one group and one round. workflowSaveSQL judged each save against
+the journal as it was before the statement: 0 rows plus 1 new row is not over 1, for each. Both were saved, and the
+journal held 2 rows. Fixed: the `judged` part of workflowSaveSQL adds, for each save, the new rows of the saves of
+the same run before it in the round (a window sum). A save refused as over the limit still counts for the saves
+after it, as `Earlier` in the model does: a refusal too many, never a row too many. Test:
+`workflows.TestConform_SaverStepCap`.
 
 ## Bounds and limits
 

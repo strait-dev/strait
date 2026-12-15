@@ -146,21 +146,36 @@ type WorkflowCallEnd struct {
 	CountRows bool
 }
 
-// workflowCallLockSQL locks the run of a call that ends and reads what decides its move. The run is locked before
-// its attempt, as every move locks them.
+// workflowCallLockSQL locks the run of a call that ends, then, while the claim of the call holds it, its open
+// attempt, and reads the run. The run is locked before its attempt, as every move locks them. A save locks only the
+// attempt, so holding it is what keeps a save of the claim from committing between the read of what the call
+// saved and the move (specs/workflowall-tools, EndLocksAttempt).
 const workflowCallLockSQL = `
-SELECT r.state, r.ready_generation, r.attempt, r.max_attempts, COALESCE(a.pause_requested, false),
-	EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = r.id AND s.saved_claim = $3::bigint),
-	COALESCE((SELECT max(p.attempt_number) FROM run_attempts p WHERE p.run_id = r.id AND p.saved_steps), 0)
-FROM runs r
-LEFT JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
-WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow'
-FOR NO KEY UPDATE OF r`
+WITH r AS (
+	SELECT r.id, r.state, r.ready_generation, r.attempt, r.max_attempts FROM runs r
+	WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow'
+	FOR NO KEY UPDATE
+),
+a AS (
+	SELECT COALESCE(a.pause_requested, false) AS pause_requested
+	FROM run_attempts a JOIN r ON a.run_id = r.id AND a.attempt_number = r.attempt
+	WHERE a.outcome IS NULL AND r.state = 'running' AND r.ready_generation = $3::bigint AND r.attempt = $4
+	FOR NO KEY UPDATE OF a
+)
+SELECT r.state, r.ready_generation, r.attempt, r.max_attempts, COALESCE((SELECT a.pause_requested FROM a), false)
+FROM r`
 
-// workflowCallStepsSQL reads rows of the journal in a statement of their own, after the run is locked, so it sees
-// a wait that resolved while the end waited for the lock (specs/workflowcall, rule 3).
-const workflowCallStepsSQL = `
-SELECT step_key, state, next_try_at FROM workflow_run_steps WHERE run_id = $1::uuid AND step_key = ANY($2::uuid[])`
+// workflowCallSavedSQL reads what the claim of the call saved and the rows of the journal the end asks about. It
+// is a statement of its own, after the locks: its snapshot holds every save that committed before the end took the
+// attempt, and a wait that resolved while the end waited for the run (specs/workflowcall, rule 3).
+const workflowCallSavedSQL = `
+SELECT h.saved, h.last_saved, s.step_key, s.state, s.next_try_at
+FROM (
+	SELECT EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = $1::uuid AND s.saved_claim = $2::bigint) AS saved,
+		COALESCE((SELECT max(p.attempt_number) FROM run_attempts p WHERE p.run_id = $1::uuid AND p.saved_steps), 0)
+			AS last_saved
+) h
+LEFT JOIN workflow_run_steps s ON s.run_id = $1::uuid AND s.step_key = ANY($3::uuid[])`
 
 // EndWorkflowCall ends one call of a run of the scope: it locks the run, reads its state, and makes the move
 // decide returns, all in one transaction. decide may run more than once, and must have no other effect.
@@ -213,13 +228,13 @@ func (q *Queries) endWorkflowCallInTx(ctx context.Context, scope ProjectScope, p
 
 func (q *Queries) lockWorkflowCall(ctx context.Context, projectID string, end WorkflowCallEnd) (WorkflowCallState, error) {
 	var (
-		state                           WorkflowCallState
-		name                            string
-		generation                      int64
-		attempt, maxAttempts, lastSaved int32
+		state                WorkflowCallState
+		name                 string
+		generation           int64
+		attempt, maxAttempts int32
 	)
-	err := q.db.QueryRow(ctx, workflowCallLockSQL, end.RunID, projectID, end.Claim).Scan(&name, &generation, &attempt,
-		&maxAttempts, &state.PauseRequested, &state.Saved, &lastSaved)
+	err := q.db.QueryRow(ctx, workflowCallLockSQL, end.RunID, projectID, end.Claim, end.Attempt).Scan(&name, &generation,
+		&attempt, &maxAttempts, &state.PauseRequested)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkflowCallState{}, ErrRunNotFound
 	}
@@ -227,26 +242,32 @@ func (q *Queries) lockWorkflowCall(ctx context.Context, projectID string, end Wo
 		return WorkflowCallState{}, err
 	}
 	state.State = domain.RunStateName(name)
-	state.Attempt, state.MaxAttempts, state.LastSavedAttempt = int(attempt), int(maxAttempts), int(lastSaved)
+	state.Attempt, state.MaxAttempts = int(attempt), int(maxAttempts)
 	state.Held = state.State == domain.RunStateRunning && generation == end.Claim && state.Attempt == end.Attempt
 	state.Steps = make(map[uuid.UUID]JournalStepState, len(end.Steps))
-	if len(end.Steps) == 0 {
-		return state, nil
+	steps := end.Steps
+	if steps == nil {
+		steps = []uuid.UUID{}
 	}
-	rows, err := q.db.Query(ctx, workflowCallStepsSQL, end.RunID, end.Steps)
+	rows, err := q.db.Query(ctx, workflowCallSavedSQL, end.RunID, end.Claim, steps)
 	if err != nil {
 		return WorkflowCallState{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var (
-			key  uuid.UUID
-			step JournalStepState
+			lastSaved int32
+			key       *uuid.UUID
+			stepState *string
+			nextTry   *time.Time
 		)
-		if err := rows.Scan(&key, &step.State, &step.NextTry); err != nil {
+		if err := rows.Scan(&state.Saved, &lastSaved, &key, &stepState, &nextTry); err != nil {
 			return WorkflowCallState{}, err
 		}
-		state.Steps[key] = step
+		state.LastSavedAttempt = int(lastSaved)
+		if key != nil && stepState != nil {
+			state.Steps[*key] = JournalStepState{State: *stepState, NextTry: nextTry}
+		}
 	}
 	return state, rows.Err()
 }
