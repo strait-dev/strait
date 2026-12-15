@@ -31,7 +31,11 @@ type ConnectedWorker struct {
 	ProtocolVersion string
 	Queues          []string
 	// JobSlugs are the jobs the worker said it runs. With none it takes every job of its queues.
-	JobSlugs       []string
+	JobSlugs []string
+	// CodeVersion is the build the worker runs, and Workflows the slugs of it that it may be called
+	// for: those its registration listed and Strait accepted. Neither changes after Register.
+	CodeVersion    string
+	Workflows      map[string]struct{}
 	SlotsTotal     int32
 	SlotsAvailable int32
 	Status         string                         // active | draining

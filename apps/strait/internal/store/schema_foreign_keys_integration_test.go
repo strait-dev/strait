@@ -80,7 +80,7 @@ func TestSchemaForeignKeys(t *testing.T) {
 		testutil.AssertEqual(t, onDelete, map[string]string{
 			"connections": cascade, "deployment_versions": cascade, "environments": refused, "jobs": refused,
 			"log_drains": cascade, "notification_channels": cascade, "secrets": cascade,
-			"webhook_subscriptions": cascade, "pipelines": refused,
+			"webhook_subscriptions": cascade, "pipelines": refused, "workflow_endpoints": refused, "workflows": refused,
 		})
 	})
 

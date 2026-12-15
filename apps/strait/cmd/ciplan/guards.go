@@ -52,6 +52,7 @@ var sourceGuards = []guard{
 	{dir: "internal/domain", tests: []string{
 		"TestDOM086_ErrorTagsAreUnique", "TestSpecsFailureReasonMatchesDomain", "TestSpecsRunFSMMatchesDomain",
 		"TestSpecsUseOneRunFSM", "TestSpecsPipelineFSMsMatchDomain", "TestSpecsWaitApprovalFSMsMatchCode",
+		"TestStepKey", "TestStepTypesAreTheOnesOfTheProtocol",
 	}},
 	{dir: "internal/events", tests: []string{"TestStrongCachePoliciesHaveOutboxInvalidation"}},
 	{dir: "internal/gostmtlint", tests: []string{"TestServerCodeHasNoGoStatement", "TestRepositoryHasNoRetiredImport"}},

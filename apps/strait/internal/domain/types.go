@@ -173,18 +173,20 @@ var SystemRolePermissions = map[string][]string{
 		ScopeJobsRead, ScopeJobsWrite, ScopeJobsTrigger,
 		ScopeRunsRead, ScopeRunsWrite,
 		ScopePipelinesRead, ScopePipelinesWrite, ScopePipelinesTrigger,
+		ScopeWorkflowsRead, ScopeWorkflowsWrite, ScopeWorkflowsTrigger,
 		ScopeSecretsRead, ScopeStatsRead,
 		ScopeProjectsRead, ScopeProjectsWrite,
 		ScopeDLQRead, ScopeDLQReplay,
 	},
 	"viewer": {
-		ScopeJobsRead, ScopeRunsRead, ScopePipelinesRead, ScopeStatsRead,
+		ScopeJobsRead, ScopeRunsRead, ScopePipelinesRead, ScopeWorkflowsRead, ScopeStatsRead,
 		ScopeProjectsRead, ScopeDLQRead,
 	},
 	"triggerer": {
 		ScopeJobsRead, ScopeJobsTrigger,
 		ScopeRunsRead,
 		ScopePipelinesRead, ScopePipelinesTrigger,
+		ScopeWorkflowsRead, ScopeWorkflowsTrigger,
 		ScopeProjectsRead,
 	},
 }
@@ -432,6 +434,9 @@ type JobSecret struct {
 }
 
 type JobRun struct {
+	// Kind is what a run being created is a run of, whose id JobID then holds. Empty means a job. No read
+	// sets it.
+	Kind      RunKind           `json:"-"`
 	ID        string            `json:"id"`
 	JobID     string            `json:"job_id"`
 	ProjectID string            `json:"project_id"`

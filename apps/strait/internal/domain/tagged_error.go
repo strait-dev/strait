@@ -44,6 +44,7 @@ var (
 	_ TaggedError = (*RunNotFoundError)(nil)
 	_ TaggedError = (*UndecodableError)(nil)
 	_ TaggedError = (*TriggerWindowError)(nil)
+	_ TaggedError = (*WorkflowFieldError)(nil)
 )
 
 // taggedErrors lists one constructor per tagged error, for DecodeError.
@@ -61,6 +62,7 @@ var taggedErrors = []func() TaggedError{
 	func() TaggedError { return &RunNotFoundError{} },
 	func() TaggedError { return &UndecodableError{} },
 	func() TaggedError { return &TriggerWindowError{} },
+	func() TaggedError { return &WorkflowFieldError{} },
 }
 
 const errorTagField = "_tag"

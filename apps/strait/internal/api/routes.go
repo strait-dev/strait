@@ -735,6 +735,11 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/{deadLetterID}/replay", TypedHandler(s, http.StatusOK, s.handleReplayPipelineDeadLetter))
 		})
 
+		r.Route("/workflows", func(r chi.Router) {
+			r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsWrite), rateLimit(workflowRegisterRateLimit, time.Minute)).Post("/register", TypedHandler(s, http.StatusOK, s.handleRegisterWorkflows))
+			r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsTrigger), triggerLimit).Post("/{workflowID}/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerWorkflow))
+		})
+
 		r.Route("/approvals", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListApprovals))
 			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/{approvalID}", TypedHandler(s, http.StatusOK, s.handleGetApproval))

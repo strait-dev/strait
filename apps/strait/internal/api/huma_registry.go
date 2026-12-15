@@ -157,6 +157,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleUpdateProjectBudget)
 
 	registerCostBudgetOps(api, s)
+	registerWorkflowOps(api, s)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-config", Method: http.MethodGet, Path: "/v1/anomaly-config",

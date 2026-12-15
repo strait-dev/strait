@@ -31,6 +31,7 @@ func sampleTaggedErrors() []TaggedError {
 		&InvalidMetadataError{Problem: MetadataTooDeep},
 		&RunNotFoundError{RunID: "run_" + vectorSuffix},
 		&UndecodableError{Problem: UndecodableUnknownTag},
+		&WorkflowFieldError{Field: "workflows[0].slug", Reason: "must be lowercase"},
 	}
 }
 

@@ -36,6 +36,7 @@ import (
 	"strait/internal/ratelimit"
 	"strait/internal/store"
 	"strait/internal/telemetry"
+	"strait/internal/workflows"
 	"strait/schemas"
 )
 
@@ -248,6 +249,7 @@ type Server struct {
 	authLimiter                *ratelimit.AuthLimiter
 	encryptor                  Encryptor
 	approvals                  ApprovalService
+	workflows                  *workflows.Service
 	projectLimit               ProjectCreateLimit
 	costService                CostService
 	budgetService              BudgetService
@@ -354,6 +356,7 @@ type ServerDeps struct {
 	RetentionLimit       RetentionLimit        // Optional: configured retention a project setting cannot exceed.
 	RunAdmission         queue.RunAdmission    // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
 	Approvals            ApprovalService       // Optional: approvals, their routes and settings. Without it those routes answer 503.
+	Workflows            *workflows.Service    // Optional: code-first workflows. Without it their routes answer 503.
 	AnomalyService       AnomalyService        // Optional: cost spike detection and thresholds.
 	PriorityLimit        DispatchPriorityLimit // Optional: limit seam consulted for non-zero dispatch priorities.
 	CHExporter           *clickhouse.Exporter  // Optional: enables ClickHouse analytics export from API handlers.
@@ -405,6 +408,8 @@ const (
 )
 
 // NewServer creates a new HTTP API server with the given dependencies.
+//
+//nolint:maintidx // It copies each dependency into the server once; its length is its list of fields.
 func NewServer(deps ServerDeps) *Server {
 	maxBody := deps.Config.MaxRequestBodySize
 	if maxBody <= 0 {
@@ -439,6 +444,7 @@ func NewServer(deps ServerDeps) *Server {
 		authLimiter:        ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
 		encryptor:          deps.Encryptor,
 		approvals:          deps.Approvals,
+		workflows:          deps.Workflows,
 		chExporter:         deps.CHExporter,
 		version:            deps.Version,
 		startedAt:          time.Now(),
