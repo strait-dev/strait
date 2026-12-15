@@ -23,12 +23,13 @@ import { useEffect } from "react";
 import { AlertIcon } from "@/lib/icons";
 import { captureException } from "@/lib/sentry";
 
-const ErrorComponent = ({ error }: { error: Error }) => {
+const ErrorComponent = ({ error }: { error: unknown }) => {
   const router = useRouter();
 
   const queryClientErrorBoundary = useQueryErrorResetBoundary();
 
   const isDev = process.env.NODE_ENV !== "production";
+  const normalized = error instanceof Error ? error : new Error(String(error));
 
   useEffect(() => {
     queryClientErrorBoundary.reset();
@@ -38,10 +39,10 @@ const ErrorComponent = ({ error }: { error: Error }) => {
     captureException(error, {
       tags: {
         location: "error_boundary",
-        error_type: error.name,
+        error_type: normalized.name,
       },
     });
-  }, [error]);
+  }, [error, normalized.name]);
 
   return (
     <div className="mt-8 flex items-center justify-center p-4">
@@ -76,11 +77,13 @@ const ErrorComponent = ({ error }: { error: Error }) => {
                 <AccordionContent>
                   <DescriptionList size="sm">
                     <DescriptionTerm>Error details</DescriptionTerm>
-                    <DescriptionDetails>{error.message}</DescriptionDetails>
+                    <DescriptionDetails>
+                      {normalized.message}
+                    </DescriptionDetails>
                     <DescriptionTerm>Error trace</DescriptionTerm>
                     <DescriptionDetails>
                       <CodeBlock
-                        code={error.stack ?? error.message}
+                        code={normalized.stack ?? normalized.message}
                         copyable={false}
                         maxHeight={320}
                         wrap

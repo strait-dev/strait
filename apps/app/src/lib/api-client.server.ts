@@ -43,15 +43,28 @@ export class ApiClientError extends Data.TaggedError("ApiClientError")<{
 /** The `Error` thrown by `apiRequest`; `status` is the HTTP status of a failed API response. */
 export type ApiRequestError = Error & { status?: number };
 
+const errorStatuses = new WeakMap<Error, number>();
+
+const errorWithStatusPrototype = Object.create(Error.prototype, {
+  status: {
+    configurable: true,
+    get(this: Error) {
+      return errorStatuses.get(this);
+    },
+  },
+}) as Error;
+
 /**
  * Converts a typed client failure into the legacy `Error` shape thrown by `apiRequest`.
- * The status is an own property for callers on the server. Only the message crosses the
- * server function boundary, so browser code reads the status with `apiErrorStatus`.
+ * The status lives behind a prototype getter for server callers. Seroval serializes
+ * own properties of an Error, so neither the status nor the API client cause crosses
+ * the server function boundary; browser code reads the status from the message.
  */
 export function apiClientErrorToError(error: ApiClientError): ApiRequestError {
-  const converted: ApiRequestError = new Error(error.message, { cause: error });
+  const converted = new Error(error.message) as ApiRequestError;
   if (error.status !== undefined) {
-    converted.status = error.status;
+    Object.setPrototypeOf(converted, errorWithStatusPrototype);
+    errorStatuses.set(converted, error.status);
   }
   return converted;
 }
