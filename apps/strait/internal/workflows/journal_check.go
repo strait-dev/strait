@@ -117,6 +117,9 @@ func checkStep(step *StepWrite, field string) *ProtocolError {
 	if !containsString(states, step.State) {
 		return refuse(CodeBadRequest, field+".state", "is not a state a step of this type is saved in")
 	}
+	if err := checkPatched(step, field); err != nil {
+		return err
+	}
 	if step.ResultRef != nil {
 		// A value in object storage needs its reference row in the transaction that saves the step, which a
 		// group of saves does not have yet. The call says so with an inline limit of the most a row holds.
