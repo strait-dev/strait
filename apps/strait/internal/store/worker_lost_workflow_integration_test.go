@@ -73,19 +73,14 @@ func seedLostWorkflowRun(t *testing.T, ctx context.Context, q *store.Queries, at
 	return l
 }
 
-// WFL-224, workflowcall rule 5: the disconnect sweep gives back the workflow run of a worker it lost, as it does a
-// job run. Only an empty call spends an attempt: one whose claim saved a step goes back on the same attempt with
-// its steps saved, and an empty call at the limit is left running for the reaper, as a job's last attempt is.
-func TestRequeueOpenWorkerTasks_WorkflowRunOfALostWorker_WFL224(t *testing.T) {
-	checkLostWorkflowRuns(t, nil)
-}
-
-// lostRunConform checks what the sweep did to a run it gave back: its state, how many attempts it spent, and
-// the task row it failed.
+// lostRunConform checks what the sweep did to a run it gave back or left running: its state, how many attempts it
+// spent, and the task row it failed.
 type lostRunConform func(t *testing.T, state string, spent int, delivered, canceled bool)
 
-// checkLostWorkflowRuns runs the cases of WFL-224, and hands each run the sweep gave back to conform when it is
-// not nil.
+// checkLostWorkflowRuns runs the cases of WFL-224, workflowcall rule 5: the disconnect sweep gives back the
+// workflow run of a worker it lost, as it does a job run. Only an empty call spends an attempt: one whose claim
+// saved a step goes back on the same attempt with its steps saved, and an empty call at the limit is left
+// running for the reaper, as a job's last attempt is. It hands each run to conform.
 func checkLostWorkflowRuns(t *testing.T, conform lostRunConform) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -153,9 +148,7 @@ func checkLostWorkflowRuns(t *testing.T, conform lostRunConform) {
 			} else {
 				assert.Empty(t, runError)
 			}
-			if tc.requeued && conform != nil {
-				conform(t, state, attempt-tc.attempt, delivered, canceled)
-			}
+			conform(t, state, attempt-tc.attempt, delivered, canceled)
 		})
 	}
 }

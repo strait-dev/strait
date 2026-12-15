@@ -1,4 +1,4 @@
-//go:build integration && longtest
+//go:build integration
 
 package store_test
 
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
 	"strait/internal/testutil/tracelog"
 	"strait/internal/testutil/tracelog/gwtrace"
 	"strait/internal/testutil/tracelog/wrtrace"
@@ -14,7 +15,8 @@ import (
 
 // WFL-224 recorded: each give-back of the disconnect sweep is a Requeue of specs/workerresult, and one that
 // spends the attempt is the Recover of specs/gatewayroute, whose sweep always spends it. The last empty call
-// leaves a failed task beside a running run for the reaper, a state neither model has, so it is not recorded.
+// leaves a failed task beside a running run for the reaper: the GiveUpLast of specs/workerresult, on a run
+// whose first claim is on its last attempt.
 func TestConform_LostWorkerWorkflowRun_WFL224(t *testing.T) {
 	checkLostWorkflowRuns(t, conformLostWorkflowRun)
 }
@@ -27,6 +29,12 @@ func conformLostWorkflowRun(t *testing.T, state string, spent int, delivered, ca
 	require.NoError(t, result.Record("ClaimRun", nil, wrtrace.Run("running"), wrtrace.Task(1, wrtrace.Open),
 		wrtrace.TaskAttempt(1, 1), wrtrace.Waits(1)))
 	require.NoError(t, result.Record("KillEngine", nil, wrtrace.Waits()))
+	if state == string(domain.RunStateRunning) {
+		require.Zero(t, spent, "a run left for the reaper keeps its attempt")
+		require.NoError(t, result.Record("GiveUpLast", nil, wrtrace.Task(1, wrtrace.GivenUp)))
+		tracelog.Conform(t, result.Log(), wrtrace.OnLastAttempt(wrtrace.Model(2, 0)))
+		return
+	}
 	require.NoError(t, result.Record("Requeue", nil, wrtrace.Run(state), wrtrace.Claim(2), wrtrace.Attempt(1+spent),
 		wrtrace.Task(1, wrtrace.GivenUp)))
 	tracelog.Conform(t, result.Log(), wrtrace.Model(2, 0))
