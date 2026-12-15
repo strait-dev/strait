@@ -26,13 +26,6 @@ type WaitTimers struct {
 	admit store.WorkflowChildAdmit
 }
 
-// AdmitChildren sets the run limits a child of an invoke must pass, as the trigger of a run does (decision of the
-// founder, 2026-12-15). It is called before the timers fire.
-func (w *WaitTimers) AdmitChildren(admit store.WorkflowChildAdmit) *WaitTimers {
-	w.admit = admit
-	return w
-}
-
 // NewWaitTimers returns the owner of the timers of workflow waits. filter evaluates the filters of event waits;
 // nil fits only waits without a filter.
 func NewWaitTimers(queries *store.Queries, filter EventFilter, logger *slog.Logger) *WaitTimers {
@@ -40,6 +33,13 @@ func NewWaitTimers(queries *store.Queries, filter EventFilter, logger *slog.Logg
 		logger = slog.Default()
 	}
 	return &WaitTimers{queries: queries, filter: filter, logger: logger}
+}
+
+// AdmitChildren sets the run limits a child of an invoke must pass, as the trigger of a run does (decision of the
+// founder, 2026-12-15). It is called before the timers fire.
+func (w *WaitTimers) AdmitChildren(admit store.WorkflowChildAdmit) *WaitTimers {
+	w.admit = admit
+	return w
 }
 
 // TimerKinds are the kinds FireTaken fires.

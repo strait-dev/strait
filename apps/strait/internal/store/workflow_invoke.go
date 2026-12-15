@@ -141,16 +141,16 @@ const ErrorTypeQuotaExceeded = "strait.quota_exceeded"
 type WorkflowChildAdmit func(ctx context.Context, tx DBTX, projectID string) (bool, error)
 
 // The wait of a child at a run limit: its timer fires again after the time the wait has been open, at least
-// workflowChildRetryMin and at most workflowChildRetryMax, so the tries are 1 s apart, then 2, 4, up to 60 s.
+// workflowChildRetryFirst and at most workflowChildRetryLongest, so the tries are 1 s apart, then 2, 4, up to 60 s.
 const (
-	workflowChildRetryMin = time.Second
-	workflowChildRetryMax = time.Minute
+	workflowChildRetryFirst   = time.Second
+	workflowChildRetryLongest = time.Minute
 )
 
 // workflowChildRetryAt is when the start of a child at a run limit is tried again: the delay doubles with the time
 // the wait has been open, from 1 s to 60 s, and never goes past the invoke's own timeout, when the step fails.
 func workflowChildRetryAt(openedAt, now time.Time, timeoutAt *time.Time) time.Time {
-	delay := min(max(now.Sub(openedAt), workflowChildRetryMin), workflowChildRetryMax)
+	delay := min(max(now.Sub(openedAt), workflowChildRetryFirst), workflowChildRetryLongest)
 	at := now.Add(delay)
 	if timeoutAt != nil && timeoutAt.Before(at) {
 		at = *timeoutAt
@@ -205,14 +205,8 @@ func (q *Queries) StartWorkflowChildAdmitted(ctx context.Context, waitID string,
 	if err := json.Unmarshal([]byte(invokeText), &target); err != nil {
 		return start, fmt.Errorf("start child run: read the target: %w", err)
 	}
-	if admit != nil {
-		admitted, err := admit(ctx, q.db, projectID)
-		if err != nil {
-			return start, fmt.Errorf("start child run: admit: %w", err)
-		}
-		if !admitted {
-			return start, q.holdChildAtLimit(ctx, &start, projectID, target.TimeoutMs, openedAt, now)
-		}
+	if held, err := q.admitChild(ctx, &start, admit, projectID, target.TimeoutMs, openedAt, now); err != nil || held {
+		return start, err
 	}
 	child := workflowChild{
 		id: start.ChildRunID, parent: start.ParentRunID, projectID: projectID, environmentID: environmentID,
@@ -228,6 +222,21 @@ func (q *Queries) StartWorkflowChildAdmitted(ctx context.Context, waitID string,
 	}
 	start.Started = true
 	return start, nil
+}
+
+// admitChild asks admit, when set, for the child of start. At a limit it holds the child back and reports true.
+func (q *Queries) admitChild(ctx context.Context, start *WorkflowChildStart, admit WorkflowChildAdmit, projectID string, timeoutMs int64, openedAt, now time.Time) (bool, error) {
+	if admit == nil {
+		return false, nil
+	}
+	admitted, err := admit(ctx, q.db, projectID)
+	if err != nil {
+		return false, fmt.Errorf("start child run: admit: %w", err)
+	}
+	if admitted {
+		return false, nil
+	}
+	return true, q.holdChildAtLimit(ctx, start, projectID, timeoutMs, openedAt, now)
 }
 
 // holdChildAtLimit is the start of a child at a run limit: the step fails once the invoke's own timeout passed, and

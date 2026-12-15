@@ -173,6 +173,45 @@ func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID stri
 	return store.New(tx).CountRunsForJobSince(ctx, jobID, since)
 }
 
+// ProjectQuotaReader reads the quotas of a project, in tx.
+type ProjectQuotaReader func(ctx context.Context, tx store.DBTX, projectID string) (*store.ProjectQuota, error)
+
+// TxProjectQuotas reads the quotas of a project from its settings, in the transaction of the caller.
+func TxProjectQuotas(ctx context.Context, tx store.DBTX, projectID string) (*store.ProjectQuota, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	return store.New(tx).GetProjectQuota(ctx, scope)
+}
+
+// AdmitChild returns the limits a workflow step holds for the child run it starts, as a trigger does for a run
+// (decision of the founder, 2026-12-15): the project's daily cost budget, and its run quotas counted in tx under
+// the project's admission lock and settings row. The caller took the admission lock before it locked any run, so
+// this takes no lock timeout and waits for nothing a trigger holds while it waits for a run (specs/lockorder,
+// ChildStartAdmitsFirst). A child carries no priority of its own, and the job rate limit is the trigger's alone.
+// At a limit it reports false: the child waits and is tried again, and the quota is never passed
+// (specs/admission, ChildDecide).
+func (a Admission) AdmitChild(quotas ProjectQuotaReader) store.WorkflowChildAdmit {
+	return func(ctx context.Context, tx store.DBTX, projectID string) (bool, error) {
+		quota, err := quotas(ctx, tx, projectID)
+		if err != nil {
+			return false, fmt.Errorf("read project quota: %w", err)
+		}
+		err = a.CheckCostBudget(ctx, projectID, quota)
+		if err == nil && hasRunQuota(quota) {
+			project := &domain.Job{ProjectID: projectID}
+			if err = lockAdmissionRows(ctx, tx, project, quota); err == nil {
+				err = a.checkRunQuotas(ctx, tx, project, quota)
+			}
+		}
+		if errors.Is(err, ErrLimitReached) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+}
+
 // guardInTx locks the counted rows, checks the limits and calls fn in tx. nested
 // says that the guard runs inside the caller's transaction.
 func (a Admission) guardInTx(ctx context.Context, tx store.DBTX, nested bool, job *domain.Job, quota *store.ProjectQuota, fn func(ctx context.Context, tx store.DBTX) error) error {
@@ -267,43 +306,4 @@ func checkBothRunQuotas(ctx context.Context, tx store.DBTX, projectID string, qu
 		return ErrExecutingQuota
 	}
 	return nil
-}
-
-// ProjectQuotaReader reads the quotas of a project, in tx.
-type ProjectQuotaReader func(ctx context.Context, tx store.DBTX, projectID string) (*store.ProjectQuota, error)
-
-// TxProjectQuotas reads the quotas of a project from its settings, in the transaction of the caller.
-func TxProjectQuotas(ctx context.Context, tx store.DBTX, projectID string) (*store.ProjectQuota, error) {
-	scope, err := store.NewProjectScope(projectID)
-	if err != nil {
-		return nil, err
-	}
-	return store.New(tx).GetProjectQuota(ctx, scope)
-}
-
-// AdmitChild returns the limits a workflow step holds for the child run it starts, as a trigger does for a run
-// (decision of the founder, 2026-12-15): the project's daily cost budget, and its run quotas counted in tx under
-// the project's admission lock and settings row. The caller took the admission lock before it locked any run, so
-// this takes no lock timeout and waits for nothing a trigger holds while it waits for a run (specs/lockorder,
-// ChildStartAdmitsFirst). A child carries no priority of its own, and the job rate limit is the trigger's alone.
-// At a limit it reports false: the child waits and is tried again, and the quota is never passed
-// (specs/admission, ChildDecide).
-func (a Admission) AdmitChild(quotas ProjectQuotaReader) store.WorkflowChildAdmit {
-	return func(ctx context.Context, tx store.DBTX, projectID string) (bool, error) {
-		quota, err := quotas(ctx, tx, projectID)
-		if err != nil {
-			return false, fmt.Errorf("read project quota: %w", err)
-		}
-		err = a.CheckCostBudget(ctx, projectID, quota)
-		if err == nil && hasRunQuota(quota) {
-			project := &domain.Job{ProjectID: projectID}
-			if err = lockAdmissionRows(ctx, tx, project, quota); err == nil {
-				err = a.checkRunQuotas(ctx, tx, project, quota)
-			}
-		}
-		if errors.Is(err, ErrLimitReached) {
-			return false, nil
-		}
-		return err == nil, err
-	}
 }
