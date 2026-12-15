@@ -4,7 +4,7 @@
 -- job budgets match job_id only, and a workflow has none. The workflow goes with its rows, as a deleted run
 -- takes its rows and a deleted job its budgets. A workflow is deleted rarely and these tables hold only live
 -- claims, so the keys have no index, as job_id has none. The checks and keys are added NOT VALID and validated
--- by 999001.
+-- by 000112.
 ALTER TABLE cost_reservations ADD COLUMN workflow_id uuid;
 ALTER TABLE cost_reservations ALTER COLUMN job_id DROP NOT NULL;
 ALTER TABLE cost_reservations ADD CONSTRAINT cost_reservations_definition_check

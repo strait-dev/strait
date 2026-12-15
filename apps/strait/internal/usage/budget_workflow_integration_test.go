@@ -268,8 +268,8 @@ func TestBudgetsReleaseAWorkflowRunWithItsReadyEvent(t *testing.T) {
 	})
 }
 
-// A reservation or a hold names a workflow that exists, and exactly one definition: the keys and checks of 999000,
-// validated by 999001.
+// A reservation or a hold names a workflow that exists, and exactly one definition: the keys and checks of 000111,
+// validated by 000112.
 func TestCostRowsOfAWorkflowNameAnExistingWorkflow(t *testing.T) {
 	ctx := context.Background()
 	f := newBudgetFixture(t)

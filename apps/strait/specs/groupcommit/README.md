@@ -50,7 +50,7 @@ Saver's group against `GroupCommitSaver.cfg`.
    UPDATE`, which locks and returns the committed row, so the answer needs no second statement. What a save is
    judged by (met, the rows of the journal, which steps are new) is read by `workflow_journal_counts`, a VOLATILE
    function the statement calls once it holds the attempt: its query takes a snapshot after the lock wait, so it
-   holds the rows another save of the same call committed while this one waited. Since migration 995000 it reads
+   holds the rows another save of the same call committed while this one waited. Since migration 000113 it reads
    in three statements, each with a snapshot of its own after the lock: the new keys, then the rows of the journal
    only when a key is new, then the rows of other claims only for the first save of a call. Every writer of
    journal rows holds the attempt, so the three see the same rows.
