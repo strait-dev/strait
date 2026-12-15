@@ -164,11 +164,11 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 	for _, runID := range runIDs {
 		run, ok := runsMap[runID]
 		if !ok || run == nil {
-			selection.appendFailure(runID, wordFailed, "run not found")
+			selection.appendFailure(runID, "run not found")
 			continue
 		}
 		if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-			selection.appendFailure(runID, wordFailed, "run not found")
+			selection.appendFailure(runID, "run not found")
 			continue
 		}
 		if run.Status.IsFinal() {
@@ -178,7 +178,7 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 		// A workflow run is canceled by its own route, which also cancels the call that holds it
 		// (specs/workflowcall, rule 4); the store leaves it out of a bulk cancel too.
 		if err := s.refuseWorkflowRun(ctx, run, runOperationCancel); err != nil {
-			selection.appendFailure(runID, wordFailed, err.Error())
+			selection.appendFailure(runID, err.Error())
 			continue
 		}
 		selection.cancelableIDs = append(selection.cancelableIDs, runID)
@@ -205,8 +205,8 @@ func (s *bulkCancelSelection) nameAsSent(runIDs, sent []string) {
 	}
 }
 
-func (s *bulkCancelSelection) appendFailure(id, status, errMsg string) {
-	s.results = append(s.results, BulkCancelResult{ID: id, Status: status, Error: errMsg})
+func (s *bulkCancelSelection) appendFailure(id, errMsg string) {
+	s.results = append(s.results, BulkCancelResult{ID: id, Status: wordFailed, Error: errMsg})
 	s.failed++
 }
 
@@ -247,7 +247,7 @@ func (s *Server) reportMissedBulkCancels(ctx context.Context, selection *bulkCan
 			selection.appendSkipped(id, run.Status)
 			continue
 		}
-		selection.appendFailure(id, wordFailed, "failed to cancel (status may have changed)")
+		selection.appendFailure(id, "failed to cancel (status may have changed)")
 	}
 }
 

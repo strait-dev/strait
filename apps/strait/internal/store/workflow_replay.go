@@ -100,44 +100,59 @@ func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope TenantScop
 		replay = WorkflowReplay{}
 		txQ := q.withDB(tx)
 		if admit != nil {
-			err := tx.QueryRow(ctx, workflowReplayMadeSQL, runID, projectID, environmentID).Scan(&replay.RunID, &replay.WorkflowID)
-			switch {
-			case err == nil:
-				return nil
-			case !errors.Is(err, pgx.ErrNoRows):
-				return fmt.Errorf("look up the replay: %w", err)
-			}
-			if err := admit(ctx, tx, projectID); err != nil {
+			made, err := admitWorkflowReplay(ctx, tx, admit, runID, projectID, environmentID, &replay)
+			if err != nil || made {
 				return err
 			}
 		}
-		source, err := txQ.lockWorkflowDeadLetter(ctx, scope, runID)
-		if err != nil {
-			return err
-		}
-		var existing string
-		err = tx.QueryRow(ctx, workflowReplayOfSQL, source.RunID).Scan(&existing)
-		switch {
-		case err == nil:
-			replay.RunID, replay.WorkflowID = existing, source.WorkflowID
-			return nil
-		case !errors.Is(err, pgx.ErrNoRows):
-			return fmt.Errorf("look up the replay: %w", err)
-		}
-		if source.VersionID == "" {
-			return ErrWorkflowNotReplayable
-		}
-		id, err := create(ctx, tx, source)
-		if err != nil {
-			return err
-		}
-		replay = WorkflowReplay{RunID: id, WorkflowID: source.WorkflowID, Created: true}
-		return nil
+		made, err := txQ.makeWorkflowReplay(ctx, tx, scope, runID, create)
+		replay = made
+		return err
 	})
 	if err != nil {
 		return WorkflowReplay{}, fmt.Errorf("replay workflow dead letter: %w", err)
 	}
 	return replay, nil
+}
+
+// makeWorkflowReplay locks the dead letter runID and returns the run that replays it: the one made before, or a new
+// one from create.
+func (q *Queries) makeWorkflowReplay(ctx context.Context, tx DBTX, scope TenantScope, runID string, create WorkflowRunCreator) (WorkflowReplay, error) {
+	source, err := q.lockWorkflowDeadLetter(ctx, scope, runID)
+	if err != nil {
+		return WorkflowReplay{}, err
+	}
+	var existing string
+	err = tx.QueryRow(ctx, workflowReplayOfSQL, source.RunID).Scan(&existing)
+	switch {
+	case err == nil:
+		return WorkflowReplay{RunID: existing, WorkflowID: source.WorkflowID}, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return WorkflowReplay{}, fmt.Errorf("look up the replay: %w", err)
+	}
+	if source.VersionID == "" {
+		return WorkflowReplay{}, ErrWorkflowNotReplayable
+	}
+	id, err := create(ctx, tx, source)
+	if err != nil {
+		return WorkflowReplay{}, err
+	}
+	return WorkflowReplay{RunID: id, WorkflowID: source.WorkflowID, Created: true}, nil
+}
+
+// admitWorkflowReplay finds the replay an earlier request made, unlocked, and reports it in replay; with none, it holds
+// the limits of the project with admit before any lock of the replay is taken.
+func admitWorkflowReplay(
+	ctx context.Context, tx DBTX, admit WorkflowRunAdmit, runID, projectID, environmentID string, replay *WorkflowReplay,
+) (made bool, err error) {
+	err = tx.QueryRow(ctx, workflowReplayMadeSQL, runID, projectID, environmentID).Scan(&replay.RunID, &replay.WorkflowID)
+	switch {
+	case err == nil:
+		return true, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return false, fmt.Errorf("look up the replay: %w", err)
+	}
+	return false, admit(ctx, tx, projectID)
 }
 
 func (q *Queries) lockWorkflowDeadLetter(ctx context.Context, scope TenantScope, runID string) (WorkflowReplaySource, error) {
