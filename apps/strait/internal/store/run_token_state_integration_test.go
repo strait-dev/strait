@@ -50,7 +50,7 @@ func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.
 	got, err := q.GetRunTokenState(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.RunTokenState{
-		State: domain.RunStateRunning, Attempt: 2, ClaimGeneration: 1, ProjectID: projectID,
+		State: domain.RunStateRunning, Attempt: 2, ClaimGeneration: 1, ProjectID: projectID, Kind: domain.RunKindJob,
 	}, got)
 }
 
@@ -97,7 +97,7 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 	got, err := q.GetRunTokenState(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.RunTokenState{
-		State: domain.RunStateRunning, Attempt: 2, ClaimGeneration: 1, ProjectID: projectID,
+		State: domain.RunStateRunning, Attempt: 2, ClaimGeneration: 1, ProjectID: projectID, Kind: domain.RunKindJob,
 	}, got)
 	require.NoError(t, q.EnsureRunActiveForAttempt(ctx, scopedProject(projectID), run.
 		ID, 2))

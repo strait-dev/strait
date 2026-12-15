@@ -20,7 +20,8 @@ CONSTANTS
   PauseSaves,   \* a pause leaves the claim alone, so the step in flight can still be saved
   CountEmpty,   \* only a call that saved nothing counts against the run
   HoldCleanup,  \* the cleanup run starts only after the last call is over
-  SweepPauses   \* the lease sweep pauses a running run that has a pause request
+  SweepPauses,  \* the lease sweep pauses a running run that has a pause request
+  ScopedToken   \* the job routes of the SDK plane refuse a workflow run and the token of its call
 
 Steps == 1..3
 WaitPos == 2
@@ -185,6 +186,17 @@ Complete(c) ==
   /\ call' = [call EXCEPT ![c] = "over"]
   /\ UNCHANGED <<lease, claim, journal, wait, pos, snap, res, used, saved, empty, faults, pauses, bad>>
 
+\* The token of a call, or of a job, on a job route of the SDK plane (/complete, /fail, /continue,
+\* /heartbeat and the rest): it ends the run as a job, past the engine, which ends the call, saves the
+\* journal and charges the compute. Only in a Broken configuration.
+\* Code: api.Server.admitRunToken refuses it with workflowRunTokenScope; without that, the handlers of
+\* internal/api/sdk.go and store.UpdateRunStatusForActiveRunScoped.
+SDKEnd(c) ==
+  /\ ~ScopedToken
+  /\ call[c] = "live" /\ Holds(c) /\ run = "running"
+  /\ run' = "completed" /\ open' = FALSE
+  /\ UNCHANGED <<lease, claim, journal, wait, call, pos, snap, res, used, saved, empty, cleanup, faults, pauses, bad>>
+
 \* A call that meets a pause, or has nothing left to do while the run is paused, ends.
 YieldPaused(c) ==
   /\ call[c] = "live" /\ ~res[c] /\ Holds(c) /\ run = "paused"
@@ -269,7 +281,7 @@ StartCleanup ==
 
 CallStep(c) ==
   \/ Retrace(c) \/ Work(c) \/ Save(c) \/ Check(c) \/ LateWrite(c) \/ Refused(c) \/ OpenWait(c)
-  \/ Suspend(c) \/ Hear(c) \/ Complete(c) \/ YieldPaused(c) \/ Dropped(c)
+  \/ Suspend(c) \/ Hear(c) \/ Complete(c) \/ YieldPaused(c) \/ Dropped(c) \/ SDKEnd(c)
 Fault == \E c \in Calls : Crash(c) \/ Continue(c) \/ SaveReplyLost(c)
 
 Next == Claim \/ (\E c \in Calls : CallStep(c)) \/ Fault \/ Event \/ LeaseOut \/ Pause \/ Resume \/ Cancel \/ LeaseEnds

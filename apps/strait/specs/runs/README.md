@@ -47,9 +47,10 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 | `RunsFull.cfg` | the code with every path that writes `runs.state` (dependency holds, snooze, non-retryable endings, the dead-letter cap, bulk cancel, retention) | every safety property | holds, 504,402 distinct states |
 | `RunsLive.cfg` | the same, with the loops and wakes fair | `Terminates`, `TimersFire`, `QueuedMovesOn` | holds, 5,309 distinct states |
 | `RunsBroken*.cfg` | one guard removed | the property that guard keeps | must fail |
-| `RunsWorkflow.cfg` | a run of kind workflow (`"workflow"` in `Features`), with `beatWorkflow` and `workflowRules` | every property | holds, 3,564 distinct states |
+| `RunsWorkflow.cfg` | a run of kind workflow (`"workflow"` in `Features`), with `beatWorkflow`, `workflowRules` and `sdkScope`, and the SDK routes on | every property | holds, 3,564 distinct states (the SDK routes are refused, so they add none) |
 | `RunsBrokenWorkflowBeat.cfg` | a workflow run without `beatWorkflow` | `ReaperSparesHealthyExecutor` | must fail |
 | `RunsBrokenWorkflowRetry.cfg` | a workflow run with `beatWorkflow`, without `workflowRules` | `DeadLetterOnlyWhenSpent` | must fail |
+| `RunsBrokenWorkflowSdk.cfg` | a workflow run without `sdkScope`: `/complete`, `/fail` and `/wait-for-event` take the token of its call | `EngineAloneMovesWorkflow` | must fail |
 
 ## What the guards are for
 
@@ -115,7 +116,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `Succeed` | `handleSuccessWithStats`, `completeRunWithWebhook`, `internal/worker` |
 | `FailLast` | `handleFailure`, `handleTimeout`, `internal/worker` |
 | `FailRetry` | `requeueRunForRetry`, `internal/worker/executor_retry.go`: one write sets the state, attempt and `next_retry_at` |
-| `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun` |
+| `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun`. With `sdkScope`, `admitRunToken` refuses them on a workflow run (`workflowRunTokenScope`, `GetRunTokenState` reads `runs.kind`) |
 | `SdkWait`, `Wake` | `handleSDKWaitForEvent`, `handleSDKSpawn`; the event or child that moves the run back to `queued` |
 | `DeadlinePasses` | `TimerDriver.timeOutRuns`, `internal/pipelines/timers.go`, fired by the run's `run_deadline` timer |
 | `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go`. A beat of a workflow call whose lease a journal save renewed less than a third of it ago writes nothing: the lease is `fresh` already, which is what `Flush` leaves (`TestWorkflowCallBeat_SkipsALeaseRenewedInItsLastThird_RUNS092`) |

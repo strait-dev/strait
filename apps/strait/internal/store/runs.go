@@ -80,6 +80,8 @@ type RunTokenState struct {
 	Attempt         int
 	ClaimGeneration int64
 	ProjectID       string
+	// Kind is the kind of the run. The SDK plane keeps a workflow run to the routes of the workflow protocol.
+	Kind domain.RunKind
 }
 
 // GetRunTokenState returns what a run token is checked against, or ErrRunNotFound.
@@ -89,8 +91,8 @@ func (q *Queries) GetRunTokenState(ctx context.Context, id string) (RunTokenStat
 
 	var run RunTokenState
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
-	err := q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation, project_id FROM runs WHERE id = $1`, id).
-		Scan(&run.State, &run.Attempt, &run.ClaimGeneration, &run.ProjectID)
+	err := q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation, project_id, kind FROM runs WHERE id = $1`, id).
+		Scan(&run.State, &run.Attempt, &run.ClaimGeneration, &run.ProjectID, &run.Kind)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return RunTokenState{}, ErrRunNotFound
