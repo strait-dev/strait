@@ -43,9 +43,6 @@ const (
 
 var versionGonePolicies = []VersionGonePolicy{VersionGoneMoveOn, VersionGoneHold}
 
-// VersionGonePolicies returns every policy.
-func VersionGonePolicies() []VersionGonePolicy { return slices.Clone(versionGonePolicies) }
-
 // Valid reports whether p is one of the policies.
 func (p VersionGonePolicy) Valid() bool { return slices.Contains(versionGonePolicies, p) }
 
