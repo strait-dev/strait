@@ -36,6 +36,8 @@ The call:
   run. A worker's outcome is to end its call with it; the gateway does not send it yet.
 - `NewSaver(db) *Saver`, `Saver.Save(ctx, Caller, *SaveRequest)` and `Saver.ReadSteps`: the save and the journal
   read of a call. `Saver.SaveStreamSteps` is the same save for a `StepSave` on a worker stream.
+  `Saver.ReadParentSteps` (a `ParentStepReader`) answers `GET .../steps?of=parent`: the next pages of the parent's
+  journal for the call of a cleanup run.
 - `NewStepRoutes(StepStore, tokenKey) *StepRoutes`: the HTTP handlers `Save` and `Read` of `POST` and
   `GET /sdk/v1/runs/{runID}/steps`, which `api` mounts (`Server.SetWorkflowStepRoutes`). They check the protocol
   header, read the caller from the bearer run token and refuse a token of another run.
@@ -107,7 +109,7 @@ the store directly, with the same definition checks from `internal/domain`.
   environment. The statement is the fence: the token only names who asks.
 - The call of a cleanup run saves only steps of type `cleanup`, and over HTTP only such a call saves one: the flag is
   in the signed token, so a replay of the parent that runs on past its journal starts no step of the parent
-  (`specs/workflowcleanup`, NoNewStep).
+  (`specs/workflowcleanup`, NoNewStep). Only that token reads the parent's journal, found from its own run.
 - A move of a run to waiting or paused gives its open attempt the new claim number, so a late save of the old call
   is refused (`run_sql.go`, `run_attempt_close`). Ending the run closes the attempt in the same statement.
 - A refusal of one save is an answer of that save, never an error of the statement, so one bad save does not fail

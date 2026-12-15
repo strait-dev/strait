@@ -3,7 +3,10 @@ package workflows
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,4 +94,74 @@ func TestCheckCleanupSave(t *testing.T) {
 	assert.Equal(t, CodeBadRequest, refusal.Code)
 	assert.Nil(t, checkCleanupSave(stream, save("cleanup")))
 	assert.Nil(t, checkCleanupSave(stream, save("run")))
+}
+
+// parentStepStore answers a read of the parent's journal with the caller and cursor it was asked for.
+type parentStepStore struct {
+	fakeStepStore
+	callers []Caller
+	afters  []string
+}
+
+func (f *parentStepStore) ReadParentSteps(_ context.Context, caller Caller, after string) (*StepsPage, error) {
+	f.callers = append(f.callers, caller)
+	f.afters = append(f.afters, after)
+	if !caller.Cleanup {
+		return nil, refuse(CodeForbidden, "of", "only a cleanup call reads the journal of its parent")
+	}
+	return &StepsPage{Steps: []JournalStep{{Name: "charge", Type: "run", State: StepCompleted}}}, nil
+}
+
+func cleanupTokenFor(t *testing.T, runID string, cleanup bool) string {
+	t.Helper()
+	now := time.Now()
+	token, err := SignCallToken(httpKey, CallToken{
+		Subject: runID, Attempt: 1, Claim: 3, ProjectID: httpProject, EnvironmentID: "env", Cleanup: cleanup,
+	}, now, now.Add(time.Minute))
+	require.NoError(t, err)
+	return token
+}
+
+func getSteps(t *testing.T, h http.Handler, token, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sdk/v1/runs/"+httpRun+"/steps?"+query, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// GET steps?of=parent pages through the parent's journal with the token of the cleanup call, and with no other
+// token: a call of the run itself is refused, and so is a read of resolved waits in the parent.
+func TestStepRoutes_ReadParentPages(t *testing.T) {
+	t.Parallel()
+	steps := &parentStepStore{}
+	h := stepRouter(steps)
+
+	rec := getSteps(t, h, cleanupTokenFor(t, httpRun, true), "of=parent&after=0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a80")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var page StepsPage
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
+	require.Len(t, page.Steps, 1)
+	assert.Equal(t, "charge", page.Steps[0].Name)
+	require.Len(t, steps.callers, 1)
+	assert.True(t, steps.callers[0].Cleanup)
+	assert.Equal(t, httpRun, steps.callers[0].RunID, "the parent is found from the run of the token")
+	assert.Equal(t, "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a80", steps.afters[0])
+
+	rec = getSteps(t, h, cleanupTokenFor(t, httpRun, false), "of=parent")
+	assert.Equal(t, http.StatusForbidden, rec.Code, "the call of a run that is no cleanup run")
+
+	rec = getSteps(t, h, cleanupTokenFor(t, httpRun, true), "of=parent&seen=1")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = getSteps(t, h, cleanupTokenFor(t, httpRun, true), "of=child")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Len(t, steps.callers, 2, "a bad request reaches no store")
+
+	// A store that cannot read a parent answers a server error, not the run's own journal.
+	rec = getSteps(t, stepRouter(&fakeStepStore{}), cleanupTokenFor(t, httpRun, true), "of=parent")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	body, err := io.ReadAll(rec.Body)
+	require.NoError(t, err)
+	assert.False(t, strings.Contains(string(body), "steps"))
 }
