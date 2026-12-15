@@ -13,7 +13,9 @@ runs:
       env:
         VERSION: 0.4.11
         SHA512: 957a1f7864ba6cf5f1d1c6029b9d5da9c468b789b1d9c125b36bfe093b3791fd72ac6dead942ee4dcfa5544d80e094df5371678d11117ad49703bf41ebb6381b
-      run: |
+      # EVERYSTATE below is a fixed path under RUNNER_TEMP, not attacker-controlled; the tests of later steps
+      # read it to find the checker.
+      run: | # zizmor: ignore[github-env]
         set -euo pipefail
         dir="$RUNNER_TEMP/everystate"
         mkdir -p "$dir"
