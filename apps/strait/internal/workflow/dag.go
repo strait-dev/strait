@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"slices"
 
 	"github.com/samber/lo"
@@ -177,8 +178,99 @@ func PlanOrder(steps []domain.WorkflowStep) []string {
 // DependencyOrder lists the positions of steps, each after the dependencies that are in the list.
 // A dependency that no step has is ignored.
 func DependencyOrder(steps []domain.WorkflowStep) []int {
+	if order, ok := dependencyOrderIfListed(steps); ok {
+		return order
+	}
 	g := newStepGraph(steps)
 	return g.walk(slices.Clone(g.waits), false)
+}
+
+// dependencyOrderIfListed returns the list's own order when every dependency
+// names an earlier step. Other inputs, including unknown refs and cycles, need
+// the graph walk; duplicate refs with dependencies also fall back to it.
+//
+//nolint:gocognit // the listed-order fast path checks refs and dependency order in one pass.
+func dependencyOrderIfListed(steps []domain.WorkflowStep) ([]int, bool) {
+	if len(steps) == 0 {
+		return []int{}, true
+	}
+	hasDependencies := false
+	for i := range steps {
+		if len(steps[i].DependsOn) > 0 {
+			hasDependencies = true
+			break
+		}
+	}
+	if hasDependencies {
+		index := newStepRefTable(steps)
+		for i := range steps {
+			for _, dep := range steps[i].DependsOn {
+				if _, ok := index.find(dep); !ok {
+					return nil, false
+				}
+			}
+			if !index.addFirst(i) {
+				return nil, false
+			}
+		}
+	}
+	order := make([]int, len(steps))
+	for i := range order {
+		order[i] = i
+	}
+	return order, true
+}
+
+const stepRefTableMinSlots = 8
+
+// stepRefTable maps a step ref to its first position without the map
+// allocation and hashing overhead of a full graph build.
+type stepRefTable struct {
+	steps []domain.WorkflowStep
+	slots []int
+	seed  maphash.Seed
+}
+
+func newStepRefTable(steps []domain.WorkflowStep) *stepRefTable {
+	slots := stepRefTableMinSlots
+	for slots < len(steps)+len(steps)/2 {
+		slots *= 2
+	}
+	return &stepRefTable{
+		steps: steps,
+		slots: make([]int, slots),
+		seed:  maphash.MakeSeed(),
+	}
+}
+
+func (t *stepRefTable) find(ref string) (int, bool) {
+	mask := uint64(len(t.slots) - 1) //nolint:gosec // slots is at least one and fits the mask
+	for pos := maphash.String(t.seed, ref) & mask; ; pos = (pos + 1) & mask {
+		entry := t.slots[pos]
+		if entry == 0 {
+			return 0, false
+		}
+		idx := entry - 1
+		if t.steps[idx].StepRef == ref {
+			return idx, true
+		}
+	}
+}
+
+// addFirst inserts idx and reports false when its ref is already present.
+func (t *stepRefTable) addFirst(idx int) bool {
+	ref := t.steps[idx].StepRef
+	mask := uint64(len(t.slots) - 1) //nolint:gosec // slots is at least one and fits the mask
+	for pos := maphash.String(t.seed, ref) & mask; ; pos = (pos + 1) & mask {
+		entry := t.slots[pos]
+		if entry == 0 {
+			t.slots[pos] = idx + 1
+			return true
+		}
+		if t.steps[entry-1].StepRef == ref {
+			return false
+		}
+	}
 }
 
 // Roots lists, sorted, the refs of the steps that depend on nothing.

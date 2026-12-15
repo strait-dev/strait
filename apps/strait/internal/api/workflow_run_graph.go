@@ -1,6 +1,7 @@
 package api
 
 import (
+	"hash/maphash"
 	"slices"
 	"time"
 
@@ -8,14 +9,90 @@ import (
 	"strait/internal/workflow"
 )
 
+const stepIndexMinSlots = 8
+
+// stepIndexTable maps each step ref to its last position without allocating
+// a map entry for every step.
+type stepIndexTable struct {
+	steps     []domain.WorkflowStep
+	slots     []int
+	seed      maphash.Seed
+	duplicate bool
+}
+
+func newStepIndexTable(steps []domain.WorkflowStep) *stepIndexTable {
+	slots := stepIndexMinSlots
+	for slots < len(steps)+len(steps)/2 {
+		slots *= 2
+	}
+	return &stepIndexTable{
+		steps: steps,
+		slots: make([]int, slots),
+		seed:  maphash.MakeSeed(),
+	}
+}
+
+func (t *stepIndexTable) find(ref string) (int, bool) {
+	mask := uint64(len(t.slots) - 1) //nolint:gosec // slots is at least one and fits the mask
+	for pos := maphash.String(t.seed, ref) & mask; ; pos = (pos + 1) & mask {
+		entry := t.slots[pos]
+		if entry == 0 {
+			return 0, false
+		}
+		idx := entry - 1
+		if t.steps[idx].StepRef == ref {
+			return idx, true
+		}
+	}
+}
+
+func (t *stepIndexTable) set(idx int) {
+	ref := t.steps[idx].StepRef
+	mask := uint64(len(t.slots) - 1) //nolint:gosec // slots is at least one and fits the mask
+	for pos := maphash.String(t.seed, ref) & mask; ; pos = (pos + 1) & mask {
+		entry := t.slots[pos]
+		if entry == 0 {
+			t.slots[pos] = idx + 1
+			return
+		}
+		if t.steps[entry-1].StepRef == ref {
+			t.duplicate = true
+			t.slots[pos] = idx + 1
+			return
+		}
+	}
+}
+
+// listedDependencyOrder reuses the step index to recognize a list that already
+// puts every dependency first. Any other list falls back to workflow's graph
+// walk.
+func listedDependencyOrder(steps []domain.WorkflowStep, index *stepIndexTable) ([]int, bool) {
+	if index.duplicate {
+		return nil, false
+	}
+	for i := range steps {
+		for _, dep := range steps[i].DependsOn {
+			depIdx, ok := index.find(dep)
+			if !ok || depIdx >= i {
+				return nil, false
+			}
+		}
+	}
+	order := make([]int, len(steps))
+	for i := range order {
+		order[i] = i
+	}
+	return order, true
+}
+
 func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[string]domain.WorkflowStepRun, now time.Time) (criticalPath []string, estimatedMS, leftMS int64) {
 	if len(steps) == 0 {
 		return nil, 0, 0
 	}
 
-	stepIndex := make(map[string]int, len(steps))
+	stepIndex := newStepIndexTable(steps)
 	for i := range steps {
-		stepIndex[steps[i].StepRef] = i
+		stepIndex.set(i)
 	}
 
 	longestByStep, remainingByStep, prev := longestStepPaths(steps, stepIndex, runByRef, now)
@@ -30,7 +107,8 @@ func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[stri
 
 	remainingMS := int64(0)
 	for _, ref := range path {
-		remainingMS += remainingByStep[stepIndex[ref]]
+		stepIdx, _ := stepIndex.find(ref)
+		remainingMS += remainingByStep[stepIdx]
 	}
 	return path, pathDistance, remainingMS
 }
@@ -38,14 +116,18 @@ func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[stri
 // longestStepPaths walks the steps in dependency order. For each it returns the
 // longest time to its end, the time it still needs, and the parent on that
 // longest path or -1.
-func longestStepPaths(steps []domain.WorkflowStep, stepIndex map[string]int, runByRef map[string]domain.WorkflowStepRun, now time.Time) (longestByStep, remainingByStep []int64, prev []int) {
+func longestStepPaths(steps []domain.WorkflowStep, stepIndex *stepIndexTable, runByRef map[string]domain.WorkflowStepRun, now time.Time) (longestByStep, remainingByStep []int64, prev []int) {
 	prev = make([]int, len(steps))
 	for i := range prev {
 		prev[i] = -1
 	}
 	longestByStep = make([]int64, len(steps))
 	remainingByStep = make([]int64, len(steps))
-	for _, stepIdx := range workflow.DependencyOrder(steps) {
+	order, listed := listedDependencyOrder(steps, stepIndex)
+	if !listed {
+		order = workflow.DependencyOrder(steps)
+	}
+	for _, stepIdx := range order {
 		step := &steps[stepIdx]
 		stepRun := runByRef[step.StepRef]
 		totalEstimateMS, remainingMS := estimateStepTiming(step, stepRun, now)
@@ -54,7 +136,7 @@ func longestStepPaths(steps []domain.WorkflowStep, stepIndex map[string]int, run
 		bestParentIdx := -1
 		bestParentDistance := int64(0)
 		for _, dep := range step.DependsOn {
-			depIdx, ok := stepIndex[dep]
+			depIdx, ok := stepIndex.find(dep)
 			if !ok {
 				continue
 			}
