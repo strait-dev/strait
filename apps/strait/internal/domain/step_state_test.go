@@ -25,11 +25,10 @@ func TestDOM070_StepStates(t *testing.T) {
 
 func TestDOM071_StepMoveTable(t *testing.T) {
 	t.Parallel()
+	// design.md section 2: no running step waits, and no wait runs.
 	allowed := map[[2]StepState]bool{
-		{StepStateRunning, StepStateWaiting}:   true,
 		{StepStateRunning, StepStateCompleted}: true,
 		{StepStateRunning, StepStateFailed}:    true,
-		{StepStateWaiting, StepStateRunning}:   true,
 		{StepStateWaiting, StepStateCompleted}: true,
 		{StepStateWaiting, StepStateFailed}:    true,
 	}

@@ -12,12 +12,12 @@
 
 StepStates == {"running", "waiting", "completed", "failed"}
 
-\* internal/domain/step_state.go, stepMoves: a state with no entry is final.
+\* internal/domain/step_state.go, stepMoves: a state with no entry is final. As design.md section 2: the
+\* next try of a running step ends it completed or failed, or leaves it running; a wait ends completed or
+\* failed. A running step never waits and a wait never runs.
 StepMoves == {
-    <<"running", "waiting">>,
     <<"running", "completed">>,
     <<"running", "failed">>,
-    <<"waiting", "running">>,
     <<"waiting", "completed">>,
     <<"waiting", "failed">>
 }

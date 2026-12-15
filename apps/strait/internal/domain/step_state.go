@@ -16,12 +16,15 @@ const (
 
 const stepStateSubject = "step_state"
 
-// stepMoves is the complete move table. A state with no entry is final. A
-// waiting step may finish without running again: a sleep ends, an event
-// arrives, or its wait times out.
+// stepMoves is the complete move table of design.md section 2. A state with
+// no entry is final. A running step is one whose try failed with tries left:
+// its next try ends it completed or failed, or leaves it running. A waiting
+// step ends when its wait does: a sleep ends, an event arrives, or the wait
+// times out. A running step never waits and a wait never runs: the save of
+// steps (store.workflowSaveSQL) and the end of a wait keep to this table.
 var stepMoves = map[StepState][]StepState{
-	StepStateRunning: {StepStateWaiting, StepStateCompleted, StepStateFailed},
-	StepStateWaiting: {StepStateRunning, StepStateCompleted, StepStateFailed},
+	StepStateRunning: {StepStateCompleted, StepStateFailed},
+	StepStateWaiting: {StepStateCompleted, StepStateFailed},
 }
 
 var stepStates = []StepState{StepStateRunning, StepStateWaiting, StepStateCompleted, StepStateFailed}
