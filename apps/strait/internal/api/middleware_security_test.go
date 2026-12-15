@@ -122,7 +122,7 @@ func TestSecurityHeaders_StripsFingerprintingHeaders(t *testing.T) {
 	t.Parallel()
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Powered-By", "Express")
-		w.Header().Set("X-AspNet-Version", "4.0")
+		w.Header().Set("X-Aspnet-Version", "4.0")
 		w.WriteHeader(http.StatusOK)
 	}))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
@@ -131,7 +131,7 @@ func TestSecurityHeaders_StripsFingerprintingHeaders(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 
 	require.Empty(t, rec.Header().Get("X-Powered-By"))
-	require.Empty(t, rec.Header().Get("X-AspNet-Version"))
+	require.Empty(t, rec.Header().Get("X-Aspnet-Version"))
 }
 
 func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {

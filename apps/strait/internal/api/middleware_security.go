@@ -60,21 +60,14 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 var fingerprintHeaders = []string{
 	"Server",
 	"X-Powered-By",
-	"X-AspNet-Version",
-	"X-AspNetMvc-Version",
+	"X-Aspnet-Version",
+	"X-Aspnetmvc-Version",
 }
 
 // serverHeaderStripper wraps http.ResponseWriter to strip server fingerprint
 // headers before they are sent.
 type serverHeaderStripper struct {
 	http.ResponseWriter
-}
-
-func (s *serverHeaderStripper) stripFingerprintHeaders() {
-	h := s.Header()
-	for _, name := range fingerprintHeaders {
-		h.Del(name)
-	}
 }
 
 func (s *serverHeaderStripper) WriteHeader(code int) {
@@ -100,6 +93,13 @@ func (s *serverHeaderStripper) Flush() {
 // to inspect the original writer (e.g. chi's timeout middleware).
 func (s *serverHeaderStripper) Unwrap() http.ResponseWriter {
 	return s.ResponseWriter
+}
+
+func (s *serverHeaderStripper) stripFingerprintHeaders() {
+	h := s.Header()
+	for _, name := range fingerprintHeaders {
+		h.Del(name)
+	}
 }
 
 func (s *Server) requestIsHTTPS(r *http.Request) bool {
