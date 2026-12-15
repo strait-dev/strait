@@ -41,11 +41,12 @@ type liveGateway struct {
 	drain func(grace time.Duration)
 }
 
-func (r *routing) apiKey() {
+// apiKey is the key of the fake workers, with workers:connect and the scopes more.
+func (r *routing) apiKey(more ...string) {
 	r.t.Helper()
 	require.NoError(r.t, r.q.CreateAPIKey(context.Background(), &domain.APIKey{
 		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: r.projectID, Name: "workers",
-		KeyHash: hashGRPCAPIKey(deliveryRawKey), KeyPrefix: "strait", Scopes: []string{domain.ScopeWorkersConnect},
+		KeyHash: hashGRPCAPIKey(deliveryRawKey), KeyPrefix: "strait", Scopes: append([]string{domain.ScopeWorkersConnect}, more...),
 	}))
 }
 
@@ -134,6 +135,9 @@ type workerOptions struct {
 	inFlight []*workerv1.InFlightTask
 	// work is how long the worker takes for a task. A negative one never answers.
 	work time.Duration
+	// workflows are the slugs of the workflows the worker registers in codeVersion.
+	workflows   []string
+	codeVersion string
 }
 
 const neverAnswers = -1
@@ -151,10 +155,15 @@ func (g *liveGateway) connect(workerID string, o workerOptions) *fakeWorker {
 	stream, err := g.client.StreamTasks(ctx)
 	require.NoError(t, err)
 	w := &fakeWorker{t: t, id: workerID, stream: stream, leave: cancel, ended: make(chan error, 1)}
+	workflows := make([]*workerv1.WorkflowDefinition, len(o.workflows))
+	for i, slug := range o.workflows {
+		workflows[i] = &workerv1.WorkflowDefinition{Slug: slug, Name: slug}
+	}
 	require.NoError(t, stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{
 		Registration: &workerv1.WorkerRegistration{
 			ProtocolVersion: testProtocolVersion, WorkerId: workerID, Name: workerID, Hostname: "host", SdkVersion: "1.0.0", SdkLanguage: "go",
 			Queues: []string{g.r.job.Queue}, JobSlugs: o.jobs, SlotsTotal: o.slots, SlotsAvailable: o.slots - o.used, InFlightTasks: o.inFlight,
+			Workflows: workflows, CodeVersion: o.codeVersion,
 		},
 	}}))
 	connected := make(chan struct{})

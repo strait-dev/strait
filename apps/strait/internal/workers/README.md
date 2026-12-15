@@ -83,7 +83,9 @@ API key, and appends to the Record.
    assignment, then goes to the dispatch that waits for it, or to the `WorkerRunResultFinalizer` when
    none does.
 4. **End.** A stream ends when the worker leaves, its key is revoked or expires, its connection token ends
-   with no refresh, an operator disconnects it, it breaks a bound, or the process drains. Cleanup requeues its open assignments and marks the worker offline.
+   with no refresh, an operator disconnects it, it breaks a bound, or the process drains. Cleanup requeues its open assignments and marks the worker offline. The run of a workflow call is requeued by the same statement under rule 5 of
+   `specs/workflowcall`: a call whose claim saved a step goes back on the same attempt, and only an empty call
+   spends one (`store.RequeueOpenWorkerTasks`).
 5. **Sweep.** Every node closes its silent streams and recovers the assignments of workers that no live
    node holds. One `engine` or `all` process at a time finalizes the late results.
 
@@ -409,7 +411,9 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 
 ## Testing
 
-Unit tests over fakes, and integration tests (`-tags integration`) against Postgres and Redis.
+Unit tests over fakes, and integration tests (`-tags integration`) against Postgres and Redis. The routing of a
+workflow call to the worker of its code version (`TestSenderWorkflowDispatch_RoutesToTheWorkerOfTheVersion_DISP008`)
+is recorded for `specs/gatewayroute` and checked by `TestConform_WorkflowRoute_DISP008` (tags `integration,longtest`).
 The crash harness drives the stream from a fake worker (`crash.WorkerClient`). `TestGatewayLoad` in
 `test/loadtest` holds 10,000 workers on one gateway ([numbers](../../docs/perf/gateway.md)). The scenario ID
 prefixes are `WRK` and, for the messages, `PROTO`.

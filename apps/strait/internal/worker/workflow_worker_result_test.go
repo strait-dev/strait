@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,7 +65,8 @@ func TestFinalizeWorkerRunResult_WorkflowCall_WFL224(t *testing.T) {
 	assert.Equal(t, workerTaskStatusFor(answer), status)
 }
 
-// beatingWorkflowCaller reads, while the call is open, which claims the heartbeat sender holds.
+// beatingWorkflowCaller reads, while the call is open, which claims the heartbeat sender holds, and sends one
+// beat of them.
 type beatingWorkflowCaller struct {
 	recordingWorkflowCaller
 
@@ -72,8 +74,9 @@ type beatingWorkflowCaller struct {
 	claims    map[string]int64
 }
 
-func (b *beatingWorkflowCaller) RunCall(context.Context, string, int64) (orcstore.WorkflowCallMove, error) {
+func (b *beatingWorkflowCaller) RunCall(ctx context.Context, _ string, _ int64) (orcstore.WorkflowCallMove, error) {
 	_, b.claims = b.heartbeat.activeRuns()
+	b.heartbeat.flush(ctx)
 	return orcstore.WorkflowCallMove{}, nil
 }
 
@@ -86,15 +89,28 @@ func TestExecuteWorkflowCall_BeatsWhileTheCallIsOpen(t *testing.T) {
 	for _, mode := range []domain.ExecutionMode{domain.ExecutionModeHTTP, domain.ExecutionModeWorker} {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
-			exec := newDeadlineExecutor(t, &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{}}, nil)
-			caller := &beatingWorkflowCaller{heartbeat: exec.heartbeat}
-			exec.SetWorkflowCaller(caller)
-			run := testRun(1)
-			run.Kind, run.ExecutionMode, run.ClaimGeneration = domain.RunKindWorkflow, mode, 5
-
-			exec.executeWorkflowCall(t.Context(), run)
-			assert.Equal(t, map[string]int64{run.ID: 5}, caller.claims, "the call beats on its claim while it is open")
-			assert.Zero(t, exec.heartbeat.ActiveCount(), "the claim is given back when the call ends")
+			beatWorkflowCall(t, mode)
 		})
 	}
+}
+
+// beatWorkflowCall runs one workflow call in mode, checks that it beat on its claim while it was open and gave
+// the claim back, and returns the runs of the beat it sent.
+func beatWorkflowCall(t *testing.T, mode domain.ExecutionMode) []string {
+	t.Helper()
+	st := &mockExecutorStore{}
+	exec := newDeadlineExecutor(t, &deadlineExecutorStore{mockExecutorStore: st}, nil)
+	caller := &beatingWorkflowCaller{heartbeat: exec.heartbeat}
+	exec.SetWorkflowCaller(caller)
+	run := testRun(1)
+	run.Kind, run.ExecutionMode, run.ClaimGeneration = domain.RunKindWorkflow, mode, 5
+
+	exec.executeWorkflowCall(t.Context(), run)
+	assert.Equal(t, map[string]int64{run.ID: 5}, caller.claims, "the call beats on its claim while it is open")
+	st.mu.Lock()
+	beat := slices.Clone(st.heartbeatRunIDs)
+	st.mu.Unlock()
+	assert.Equal(t, []string{run.ID}, beat, "the beat sent during the call names the run")
+	assert.Zero(t, exec.heartbeat.ActiveCount(), "the claim is given back when the call ends")
+	return beat
 }
