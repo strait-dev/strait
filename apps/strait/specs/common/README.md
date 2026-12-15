@@ -66,6 +66,22 @@ it: [pipelinerun](../pipelinerun/README.md) describes a pipeline run by `runs.st
 `runs.undo_state`, and `TestPipelineStatusWords` (`internal/domain/run_kind_state_test.go`) checks that
 both have the same names and the same moves.
 
+## The wait and approval modules
+
+| Module | Holds | Go code |
+|---|---|---|
+| `WaitFSM.tla` | `WaitStates`, `WaitMoves`, `FinalWaitStates`, `WaitStep(s, t)` | `domain.EventTriggerStatuses`, the CHECK `run_waits_status_check`, and every `UPDATE run_waits ... SET status` of `internal/`, `cmd/` and the migrations |
+| `ApprovalFSM.tla` | `ApprovalStates`, `ApprovalMoves`, `FinalApprovalStates`, `ApprovalStep(s, t)` | the `State` constants of `internal/approvals`, the CHECK `approvals_state_check`, and every `UPDATE approvals ... SET state` |
+
+Neither has a Go move table: each statement guards its own move in its `WHERE`. So
+`TestSpecsWaitApprovalFSMsMatchCode` (`internal/domain/specs_waitapprovalfsm_test.go`) derives the table from the
+statements. It fails when a statement ends a wait without `status = 'waiting'` or an approval without
+`state = 'pending'` in its `WHERE`, when a statement sets a state from a parameter that is not listed in the test
+with what it may set, and when the moves of the statements and of the module differ in either direction. The
+statements are found by text, so one built in pieces across Go functions can escape it: list such a statement by
+hand. `store.Queries.UpdateEventTriggerStatus` moves a wait without the guard and is listed as having no caller
+outside tests.
+
 ## The failure-reason rule
 
 `FailureReason.tla` holds the reasons and the states that carry one, once: `FailureReasons`,

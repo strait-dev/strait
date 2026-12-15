@@ -17,7 +17,9 @@ The model came before the code (P5-18). Ticket P5-20 fills in the Go names of th
    (`CompleteIsWhole`).
 7. The cleanup run follows an end (`CleanupOnlyAtEnd`, `CleanupRuns`) and never runs beside a call that holds its lease
    (`CleanupAlone`, `NoStepInCleanup`).
-8. `runs.state` takes only the moves a code-first run has in [RunFSM](../common/README.md) (`RunMovesLegal`).
+8. A pause request is never lost: when the lease of its call runs out, the sweep pauses the run (`PauseNotLost`). The code
+   does not keep this yet (`WorkflowCallFindingSweepPause.cfg`).
+9. `runs.state` takes only the moves a code-first run has in [RunFSM](../common/README.md) (`RunMovesLegal`).
 
 ## Rules the code must follow
 
@@ -43,8 +45,9 @@ The model came before the code (P5-18). Ticket P5-20 fills in the Go names of th
 | `Check`, `LateWrite` | the same save as a read and a later write; only in a Broken configuration |
 | `OpenWait`, `Event`, `Hear`, `Suspend` | the wait is opened, resolved, told to a live call, and the call ends as `waiting` |
 | `Complete`, `Continue`, `YieldPaused`, `Dropped` | the other ends of a call |
-| `Crash`, `LeaseOut` | a process dies; the sweep of leases |
-| `Pause`, `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due |
+| `Crash`, `LeaseOut` | a process dies; the sweep of leases, which today treats a run with a pause request as running (SweepPauses is FALSE) |
+| `Pause`, `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due. The cancel closes the attempt in its transaction (store.Queries.CancelWorkflowRun of P5-25) |
+| `LeaseEnds` | the lease of the attempt a cancel closed ends: the call reported its end, or time passed; the trigger workflow_run_cleanup made the cleanup run due then |
 
 A run that is `paused` with `open` stands for "running, pause asked for".
 
@@ -52,8 +55,8 @@ A run that is `paused` with `open` stands for "running, pause asked for".
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowCall.cfg` | the design: 5 calls, 3 faults, 1 pause, cancel | holds, 516,285 states |
-| `WorkflowCallLive.cfg` | 6 calls, 2 faults | every run ends, every cancel gets its cleanup, 104,957 states |
+| `WorkflowCall.cfg` | the code: 5 calls, 3 faults, 1 pause, cancel | holds, 617,916 states |
+| `WorkflowCallLive.cfg` | 6 calls, 2 faults | every run ends, every cancel gets its cleanup, 128,114 states |
 | `WorkflowCallBroken.cfg` | no claim check | breaks `NoStaleSave` |
 | `WorkflowCallBrokenUnlocked.cfg` | the check and the write are not one locked step | breaks `NoStaleSave` |
 | `WorkflowCallBrokenOwnResult.cfg` | the client keeps its own result, and no claim check | breaks `SamePast` |
@@ -61,6 +64,8 @@ A run that is `paused` with `open` stands for "running, pause asked for".
 | `WorkflowCallBrokenPauseFences.cfg` | a pause ends the claim, as `releasesRunClaim` does today | breaks `PauseKeepsStep` |
 | `WorkflowCallBrokenCountAll.cfg` | every lost call counts | breaks `ProgressSurvives` |
 | `WorkflowCallBrokenEarlyCleanup.cfg` | the cleanup run starts with the cancel | breaks `CleanupAlone` |
+| `WorkflowCallFindingSweepPause.cfg` | the code: the lease sweep moves a run with a pause request to `queued`, and the next claim starts without it | breaks `PauseNotLost`: Claim, Pause (a request), LeaseOut |
+| `WorkflowCallFixedSweepPause.cfg` | the sweep pauses such a run | holds, 561,279 states |
 
 ## Left out
 

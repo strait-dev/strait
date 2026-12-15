@@ -24,7 +24,10 @@ The model came before the code (P5-18). Tickets P5-16 and P5-20 fill in the Go n
 2. **The server decides.** In the statement that saves the failure it sets `failed` when this was the last try, when the
    error must not be retried, or when the next try would start after the window. Else it sets `running`, the count, and
    `next_try_at = now() + delay` by the clock of the database. The client sends the error and whether it can be retried.
-3. **`next_try_at` goes out with the journal and with each reply.** The client treats a step before that time as blocked, for
+   Each of the three ends is the server's own check: a client that alone stops at an error that must not be retried, or at
+   the window, does not stop the next call of an older or another client.
+3. **`next_try_at` is fixed by the save and goes out with the journal and with each reply.** A call never counts the delay
+   again from its own start: after a kill the next call keeps the time the failure saved. The client treats a step before that time as blocked, for
    whatever reason the call started. A wake for branch A must not run branch B early.
 4. **The timer is a row of the same transaction** as the failure. It wakes the run only if the run is `waiting`.
 5. **The end of a call looks at `next_try_at`** under the lock of the run: when it has come, the run is `queued`. The client
@@ -55,6 +58,9 @@ A delay of 0 needs no new call: the client may try again in the same call.
 | `StepRetryBrokenClientStops.cfg` | nothing on the server stops the step | breaks `NeverAbovePolicy` |
 | `StepRetryBrokenLostTimer.cfg` | the timer is not saved with the failure | breaks `DelayEnds` |
 | `StepRetryBrokenBlindSleep.cfg` | the end of a call does not look at the time | breaks `DelayEnds` |
+| `StepRetryBrokenFatalRetried.cfg` | the server retries an error that must not be retried | breaks `FatalStops` |
+| `StepRetryBrokenNoWindow.cfg` | the server does not compare the next try with the window | breaks `WindowKept` |
+| `StepRetryBrokenDelayFromCall.cfg` | each call counts the delay from its own start | breaks `DelayStays` |
 
 ## Left out
 

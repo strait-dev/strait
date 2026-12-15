@@ -3,16 +3,22 @@
 A run replays its journal against the code of its version, while new versions are deployed and old ones stop answering:
 the mismatch check, `step.patched`, the `hold` policy, and the replay of a dead letter.
 
-The model came before the code (P5-18). Ticket P5-24 fills in the Go names.
+The model came before the code (P5-18) and is checked against the code of P5-24 (branch v2-p5-wf-versions, 3c70daab2).
+The Go names below live on that branch, so they are written without code marks until it merges.
 
 ## Promises
 
 1. A change of the code is found before any new step runs (`FoundBeforeSave`), and a run completes only when the code met
    every saved step (`CompleteFits`).
-2. Code that fits is never called changed (`NoFalseAlarm`).
+2. Code that fits is never called changed (`NoFalseAlarm`), and a change is not tried again: the run is in the dead letter
+   queue at once (`ChangeNotRetried`).
 3. `step.patched` gives one answer in the life of a run (`PatchStays`).
 4. A version that is gone ends no run (`GoneLosesNoRun`), with `hold` too, and the run goes on later (`Ends`).
 5. A request to replay a dead letter makes one new run (`OneReplay`), and the old run stays as it is (`OldRunStays`).
+6. A run is pinned only to a version registered for its workflow (`PinIsRegistered`). When the endpoint names a version
+   nobody registered, the pin stays and the run is called again after 1 s, doubling to 60 s (protocol rule 19).
+7. A pause by a person ends only by a person (`PersonPauseStays`): a registration releases only the runs that `hold`
+   paused. The code breaks this one today, see Findings.
 
 ## Rules the code must follow
 
@@ -31,7 +37,8 @@ The model came before the code (P5-18). Ticket P5-24 fills in the Go names.
 6. `code_changed` ends the run `dead_letter` at once: no retry, no timer, no cleanup run.
 7. **`version_gone` is an answer, not a failed call.** It does not count as a call that saved nothing, and it changes no try.
    With the default policy the run moves to the version that is current now and is queued. With `hold` it is `paused` with a
-   reason, and an alert goes out. The run is released by hand or by a deploy that brings the version back.
+   reason, and an alert goes out. The run is released by hand or by a registration that brings the version back.
+9. **A resume by hand clears `version_held`.** Otherwise the flag outlives the pause it marked.
 8. **A replay has a key**: the new run is unique for the old run and the request. The old run is never written.
 
 ## Where the design was not complete
@@ -46,8 +53,11 @@ The model came before the code (P5-18). Ticket P5-24 fills in the Go names.
 | Action | Code to write |
 |---|---|
 | `Claim`, `Crash`, `Complete` | the call of the run, see [workflowcall](../workflowcall/README.md) |
-| `Save`, `CodeChanged` | the first or a later save of a call, and the end with `code_changed` |
-| `Deploy`, `Gone`, `Release` | a new version, the answer `version_gone`, and the release of a held run |
+| `SaveStep`, `CodeChanged` | the first or a later save of a call (store.SaveWorkflowSteps), and the end with `code_changed` (store.EndWorkflowCall) |
+| `Deploy` | a new version answers; it may not be registered yet |
+| `Gone` | the end of a call with `version_gone`: store.applyWorkflowVersionGone, one statement (workflowVersionGoneSQL) that pins the run to the named version when it is registered and is not its own, counts versions_gone on the attempt, sets version_held, and writes the alert of a hold |
+| `Register(v)` | a registration of version v: store.ReleaseHeldWorkflowRuns, which locks the paused runs of v with version_held (workflowHeldRunsSQL), clears the flag (workflowReleaseAttemptSQL) and queues them |
+| `Release`, `PersonPause` | a resume or a pause by a person, which leaves run_attempts as it is |
 | `Replay` | the request to replay a dead letter, sent once or twice |
 
 `Walk` is the replay of the client. It is one function of the code and the journal, as the code of a workflow has to be.
@@ -56,17 +66,36 @@ The model came before the code (P5-18). Ticket P5-24 fills in the Go names.
 
 | Configuration | Codes or mutation | Result |
 |---|---|---|
-| `WorkflowVersion.cfg` | a step gets another name | holds, 435 states |
+| `WorkflowVersion.cfg` | a step gets another name | holds, 1,037 states |
 | `WorkflowVersionSame.cfg` | a deploy without a change | holds, never `dead_letter` |
 | `WorkflowVersionPatched.cfg`, `WorkflowVersionLive.cfg` | the change is behind `step.patched` | hold |
 | `WorkflowVersionShorter.cfg` | the code ends earlier | holds |
-| `WorkflowVersionHold.cfg`, `WorkflowVersionLiveHold.cfg` | with `hold` | hold |
+| `WorkflowVersionHold.cfg`, `WorkflowVersionLiveHold.cfg` | with `hold` | hold, 1,874 states |
+| `WorkflowVersionFindingHeldPause.cfg` | the code today, with `hold` | breaks `PersonPauseStays` |
+| `WorkflowVersionFixedHeldPause.cfg` | a resume clears `version_held` | holds, 1,067 states |
+| `WorkflowVersionBrokenPinUnregistered.cfg` | `version_gone` pins to the named version, registered or not | breaks `PinIsRegistered` |
 | `WorkflowVersionBroken.cfg` | the check is only at the end | breaks `FoundBeforeSave` |
 | `WorkflowVersionBrokenNoEndCheck.cfg` | no check at the end | breaks `CompleteFits` |
 | `WorkflowVersionBrokenLosers.cfg` | the rows of losers count as not met | breaks `NoFalseAlarm` |
 | `WorkflowVersionBrokenNoMarker.cfg` | a "yes" is not saved | breaks `PatchStays` |
 | `WorkflowVersionBrokenGoneCounts.cfg` | a version that is gone counts as an empty call | breaks `GoneLosesNoRun` |
 | `WorkflowVersionBrokenReplay.cfg` | a replay has no key | breaks `OneReplay` |
+| `WorkflowVersionBrokenChangeRetried.cfg` | `code_changed` counts as a failed call and the run is queued again | breaks `ChangeNotRetried` |
+| `WorkflowVersionBrokenReplayOld.cfg` | a replay queues the old run again | breaks `OldRunStays` |
+
+## Findings
+
+`WorkflowVersionFindingHeldPause.cfg`, in the code's words: version 2 is deployed and version 1 no longer answers. The run
+pinned to version 1 is claimed and its call ends with `version_gone`; with `hold`, the run is paused and its attempt gets
+version_held. A person resumes it: the run is queued and version_held stays. A person pauses it again. The endpoint of
+version 1 registers again, and ReleaseHeldWorkflowRuns finds the run paused with version_held on its attempt and queues it:
+the pause of the person is gone. Fix: clear version_held in the resume (rule 9), or only release a run whose pause reason
+is still the hold.
+
+## Bounds
+
+Two versions (three with `Patched`), one race of two branches, one patch, two faults (crashes and pauses by a person),
+two calls that save nothing, two replay requests. Every config checks all reachable states.
 
 ## Left out
 

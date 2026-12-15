@@ -21,7 +21,9 @@ CONSTANTS
     Faults,     \* TRUE: a statement can fail, panic, or lose its answer after the commit
     RefuseAlone, \* a refusal is an answer of the statement; FALSE: it is an error of the whole statement
     OneCommit,  \* the items of a batch commit together
-    ReadSaved   \* an item that is saved already is answered with the saved row
+    ReadSaved,  \* an item that is saved already is answered with the saved row
+    MaxSteps,   \* runs.max_steps: the most rows of the journal; every item is a new row of one run
+    OneSnapshot \* the code today: each save of a statement is judged against the journal before it
 
 ASSUME {Deferred, TurnFirst, OldestNext, OwnAnswer, Faults, RefuseAlone, OneCommit, ReadSaved} \subseteq BOOLEAN /\ MaxBatch > 0
 
@@ -31,9 +33,10 @@ VARIABLES
     waiting,    \* numbers of the batches that wait, in order
     running,    \* Group.running
     got,        \* per caller, the caller whose item its answer holds, or "refused"
-    table       \* per item, the caller whose row is saved
+    table,      \* per item, the caller whose row is saved
+    over        \* callers refused with too_many_steps
 
-vars == <<at, batches, waiting, running, got, table>>
+vars == <<at, batches, waiting, running, got, table, over>>
 Item(c) == IF c \in Twins THEN "twin" ELSE c
 Items == {Item(c) : c \in Callers}
 
@@ -45,11 +48,12 @@ States == {"waits", "turn", "runs", "passing", "done", "stuck"}
 Init ==
     /\ at = [c \in Callers |-> "new"] /\ got = [c \in Callers |-> None]
     /\ batches = <<>> /\ waiting = <<>> /\ running = FALSE /\ table = [k \in Items |-> None]
+    /\ over = {}
 
 \* The context of the caller ended before it joined.
 Leave(c) ==
     /\ at[c] = "new" /\ at' = [at EXCEPT ![c] = "left"]
-    /\ UNCHANGED <<batches, waiting, running, got, table>>
+    /\ UNCHANGED <<batches, waiting, running, got, table, over>>
 
 \* Group.join. Without TurnFirst the batch that runs still takes callers.
 Open ==
@@ -67,19 +71,29 @@ Join(c) ==
           ELSE /\ batches' = Append(batches, new)
                /\ waiting' = IF running THEN Append(waiting, n) ELSE waiting
                /\ running' = TRUE
-    /\ UNCHANGED <<got, table>>
+    /\ UNCHANGED <<got, table, over>>
 
 \* Group.run, of the first caller
 Start(i) ==
     /\ batches[i].state = "turn"
     /\ batches' = [batches EXCEPT ![i].state = "runs", ![i].sent = batches[i].items]
-    /\ UNCHANGED <<at, waiting, running, got, table>>
+    /\ UNCHANGED <<at, waiting, running, got, table, over>>
+
+Sent(i) == batches[i].sent
+\* workflowSaveSQL, judged: a save with a new row is refused when the journal would pass max_steps. The code
+\* counts the journal as it was before the statement for every save in it (OneSnapshot); the fix counts
+\* the new rows of the saves before it in the statement too.
+Fresh(i, x) == Sent(i)[x] \notin Refused /\ table[Item(Sent(i)[x])] = None
+Before == Cardinality({k \in Items : table[k] # None})
+Earlier(i, x) == Cardinality({Item(Sent(i)[y]) : y \in {y \in 1..(x - 1) : Fresh(i, y)}} \ {Item(Sent(i)[x])})
+Over(i, x) == Fresh(i, x) /\ Before + (IF OneSnapshot THEN 0 ELSE Earlier(i, x)) + 1 > MaxSteps
+\* The refusals of the first n items, which commit with them.
+OverIn(i, n) == {Sent(i)[x] : x \in {x \in 1..n : Over(i, x)}}
 
 \* The rows after the first n items of the batch commit. The first save of an item stays.
-Sent(i) == batches[i].sent
 RowsAfter(i, n) ==
     [k \in Items |->
-        LET mine == {x \in 1..n : Item(Sent(i)[x]) = k /\ Sent(i)[x] \notin Refused}
+        LET mine == {x \in 1..n : Item(Sent(i)[x]) = k /\ Sent(i)[x] \notin Refused /\ ~Over(i, x)}
         IN IF table[k] # None \/ mine = {} THEN table[k] ELSE Sent(i)[CHOOSE x \in mine : \A y \in mine : x <= y]]
 
 \* The statement answers every item, or the batch has no answer: an error, a panic, the time limit, or
@@ -93,6 +107,7 @@ Return(i) ==
         /\ ~Faults => ok = whole /\ ~panic
         /\ ~whole => ~ok /\ n = 0
         /\ table' = RowsAfter(i, n)
+        /\ over' = over \cup OverIn(i, n)
         /\ batches' = [batches EXCEPT ![i].ok = ok, ![i].state = IF panic /\ ~Deferred THEN "stuck" ELSE "passing"]
     /\ UNCHANGED <<at, waiting, running, got>>
 
@@ -106,7 +121,7 @@ Pass(i) ==
             IN /\ waiting' = SubSeq(waiting, 1, k - 1) \o SubSeq(waiting, k + 1, Len(waiting))
                /\ batches' = [batches EXCEPT ![i].state = "done", ![waiting[k]].state = "turn"]
                /\ UNCHANGED running
-    /\ UNCHANGED <<at, got, table>>
+    /\ UNCHANGED <<at, got, table, over>>
 
 PlaceOf(i, c) == CHOOSE k \in 1..Len(batches[i].items) : batches[i].items[k] = c
 In(i, c) == \E k \in 1..Len(batches[i].items) : batches[i].items[k] = c
@@ -120,9 +135,9 @@ Answer(c) ==
            IN /\ at' = [at EXCEPT ![c] = IF has THEN "answered" ELSE "failed"]
               /\ got' = [got EXCEPT ![c] =
                   IF ~has THEN None
-                  ELSE IF batches[i].sent[place] \in Refused THEN "refused"
+                  ELSE IF batches[i].sent[place] \in Refused \cup over THEN "refused"
                   ELSE IF ReadSaved THEN table[Item(batches[i].sent[place])] ELSE batches[i].sent[place]]
-    /\ UNCHANGED <<batches, waiting, running, table>>
+    /\ UNCHANGED <<batches, waiting, running, table, over>>
 
 Next ==
     \/ \E c \in Callers : Leave(c) \/ Join(c) \/ Answer(c)
@@ -151,21 +166,24 @@ InOneBatch ==
 
 \* An answer is the one of the caller's own item.
 AnswerIsOwn == \A c \in Callers : at[c] = "answered" =>
-    IF c \in Refused THEN got[c] = "refused" ELSE got[c] \in Callers /\ Item(got[c]) = Item(c)
+    IF c \in Refused \cup over THEN got[c] = "refused" ELSE got[c] \in Callers /\ Item(got[c]) = Item(c)
 
 \* An answer names the row that is saved, also for an item sent twice.
-AnswerIsSaved == \A c \in Callers : at[c] = "answered" /\ c \notin Refused => got[c] = table[Item(c)]
+AnswerIsSaved == \A c \in Callers : at[c] = "answered" /\ c \notin Refused \cup over => got[c] = table[Item(c)]
 
 \* A refused item does not fail the others: with no fault, every caller that joined has an answer.
 RefusalIsAlone == ~Faults => \A c \in Callers : at[c] # "failed"
 
 \* A batch saves all of its items that are not refused, or none of them.
 AllOrNone == \A i \in 1..Len(batches) :
-    LET mine == {c \in Callers : In(i, c) /\ c \notin Refused}
+    LET mine == {c \in Callers : In(i, c) /\ c \notin Refused \cup over}
         saved == {c \in mine : table[Item(c)] # None}
     IN batches[i].state \in {"passing", "done"} => saved = mine \/ (mine \ Twins) \cap saved = {}
 
 OneStatement == Cardinality({i \in 1..Len(batches) : batches[i].state \in {"turn", "runs", "passing"}}) <= 1
+
+\* The journal of a run never holds more than max_steps rows.
+StepsBounded == Cardinality({k \in Items : table[k] # None}) <= MaxSteps
 
 BatchIsBounded == \A i \in 1..Len(batches) : Len(batches[i].items) <= MaxBatch
 

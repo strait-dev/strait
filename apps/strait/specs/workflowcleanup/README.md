@@ -3,7 +3,15 @@
 `step.defer` registers cleanups while the run works. When the run ends, a cleanup run of its own carries them out, after the
 last call of the run is over.
 
-The model came before the code (P5-18). Ticket P5-25 fills in the Go names.
+The model came before the code (P5-18). Checked against the code of P5-25 (branch `v2-p5-wf-lifecycle`, 4cc4c4f37) on
+2026-12-15: the trigger `workflow_run_cleanup` of migration `990500_workflow_lifecycle` creates the cleanup run in the move
+that ends the parent, due when the lease of its closed attempt ends, and `workflows.cleanupFailed` ends a cleanup run
+`failed` when one of its cleanups used up its tries (WFL-Q21).
+
+## Bounds
+
+3 cleanups, a lease of 2, times 0 to 4, 2 faults (a kill of the cleanup call, a lost creation, a call that dies). One
+parent that may wait between calls and end `completed`, `failed`, `canceled`, `timed_out` or `dead_letter` (code changed).
 
 ## Promises
 
@@ -13,7 +21,8 @@ The model came before the code (P5-18). Ticket P5-25 fills in the Go names.
 3. Cleanups run in the reverse of the order they were registered in (`ReverseOrder`).
 4. A cleanup that finished is never run again, also after a kill (`NoRepeat`). The one under way at the kill runs again,
    with the same key.
-5. A cleanup that used up its tries does not stop the others (`EachHasItsTurn`).
+5. A cleanup that used up its tries does not stop the others (`EachHasItsTurn`), and the cleanup run then ends `failed`
+   (`FailureShows`).
 6. A cleanup call starts no step of the run that ended (`NoNewStep`).
 
 ## Rules the code must follow
@@ -44,20 +53,22 @@ The model came before the code (P5-18). Ticket P5-25 fills in the Go names.
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
 | `Register`, `Beat` | the save of `step.defer`; a save or a heartbeat that renews the lease |
-| `Complete`, `Cancel`, `CodeChanged` | the moves that end the run |
+| `Complete`, `Cancel`, `CodeChanged` | the moves that end the run, each firing the trigger workflow_run_cleanup: store.Queries.EndWorkflowCall, store.Queries.CancelWorkflowRun, the deadline (branches of P5-20 and P5-25) |
+| `Suspend`, `Wake` | the call ends `waiting`; a wait resolves and a new call claims the run |
 | `CreateLater`, `CreateLost` | a cleanup run created after the commit; only in a Broken configuration |
 | `Report`, `Dies`, `LeaseOut` | the last call reports its end, dies, or loses its lease |
-| `Release`, `Claim`, `Finish`, `CrashClean` | the cleanup run becomes due, is claimed, ends, or loses its call |
+| `Release`, `Claim`, `Finish`, `CrashClean` | the cleanup run becomes due, is claimed, ends (workflows.cleanupFailed when one failed), or loses its call |
 | `Begin`, `EndOne`, `NewStep` | one cleanup starts and is saved; a replay that runs on past the journal |
 
 ## Configurations
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowCleanup.cfg`, `WorkflowCleanupLive.cfg` | the design: 3 cleanups, 2 faults | hold, 2,881 states |
+| `WorkflowCleanup.cfg`, `WorkflowCleanupLive.cfg` | the code: 3 cleanups, 2 faults | hold, 9,228 states |
+| `WorkflowCleanupBrokenHidesFailure.cfg` | the cleanup run ends `completed` though a cleanup failed | breaks `FailureShows` |
 | `WorkflowCleanupBroken.cfg` | due at once, with the call still open | breaks `CleanupAlone` |
 | `WorkflowCleanupBrokenLateBeat.cfg` | a heartbeat after the end renews the lease | breaks `CleanupAlone` |
 | `WorkflowCleanupBrokenTwoCommits.cfg` | the cleanup run is created after the end | breaks `CleanupEnds` |
