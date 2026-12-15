@@ -27,7 +27,8 @@ func orgMember(t *testing.T, org, person string, role domain.OrgRole) {
 }
 
 // The founder's decision of 2026-12-15: an owner or admin of the organization
-// with no role in the project answers approvals as every admin of the project.
+// answers approvals as every admin of the project, whatever project role they
+// also hold: the higher of the two wins.
 func TestOrgManagers(t *testing.T) {
 	t.Run("APPR-020 an owner or admin of the organization without a project role sees and decides", func(t *testing.T) {
 		for _, role := range []domain.OrgRole{domain.OrgRoleOwner, domain.OrgRoleAdmin} {
@@ -81,14 +82,28 @@ func TestOrgManagers(t *testing.T) {
 		assert.Zero(t, decisions(t, a))
 	})
 
-	t.Run("APPR-020 a project role, not the organization role, rules a member who holds one", func(t *testing.T) {
+	t.Run("APPR-020 an admin of the organization who is a project viewer decides as an admin", func(t *testing.T) {
 		w := newWorld(t)
 		org := w.inOrg(t)
-		orgMember(t, org, "viewer", domain.OrgRoleAdmin)
 		a := w.step(t, nil)
 		_, err := w.s.Decide(t.Context(), w.scope, w.user("viewer"), approve(a))
-		require.Error(t, err)
+		require.Error(t, err, "a viewer alone may not decide")
 		assert.Equal(t, approvals.StatePending, state(t, a))
+
+		orgMember(t, org, "viewer", domain.OrgRoleAdmin)
+		waiting, err := w.inbox(t, "viewer", 0, "")
+		require.NoError(t, err)
+		require.Len(t, waiting, 1)
+		assert.Equal(t, a.ID, waiting[0].ID)
+		decided, err := w.s.Decide(t.Context(), w.scope, w.user("viewer"), approve(a))
+		require.NoError(t, err)
+		assert.Equal(t, "viewer", decided.Decision.ActorID)
+		assert.Equal(t, approvals.StateApproved, state(t, a))
+
+		own := w.step(t, func(r *approvals.StepRequest) { r.RequestedBy = "viewer" })
+		_, err = w.s.Decide(t.Context(), w.scope, w.user("viewer"), approve(own))
+		require.ErrorIs(t, err, approvals.ErrNotApprover, "self approval stays refused")
+		assert.Equal(t, approvals.StatePending, state(t, own))
 	})
 
 	t.Run("APPR-021 an admin of another organization does not", func(t *testing.T) {

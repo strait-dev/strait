@@ -66,15 +66,15 @@ type ApprovalCase struct {
 	ReasonCodes       []string
 }
 
-// approverIsOrgManager says the person $2 holds no role in the project $1 and is
-// an owner or admin of the project's organization. Such a person answers
-// approvals as every admin of the project does, and only approvals: everywhere
-// else an organization role opens no project. Another organization's managers
-// do not match, because the organization is the project's own.
-const approverIsOrgManager = `(NOT EXISTS (SELECT 1 FROM project_member_roles m WHERE m.project_id = $1 AND m.user_id = $2)
-		AND EXISTS (SELECT 1 FROM projects p JOIN org_members o ON o.org_id = p.org_id
-			WHERE p.id = $1 AND p.deleted_at IS NULL AND o.user_id = $2
-			  AND o.role IN ('` + string(domain.OrgRoleOwner) + `', '` + string(domain.OrgRoleAdmin) + `')))`
+// approverIsOrgManager says the person $2 is an owner or admin of the
+// organization of the project $1. Such a person answers approvals as every admin
+// of the project does, whatever project role they also hold: the higher of the
+// two wins. It counts only for approvals: everywhere else an organization role
+// opens no project. Another organization's managers do not match, because the
+// organization is the project's own.
+const approverIsOrgManager = `EXISTS (SELECT 1 FROM projects p JOIN org_members o ON o.org_id = p.org_id
+		WHERE p.id = $1 AND p.deleted_at IS NULL AND o.user_id = $2
+		  AND o.role IN ('` + string(domain.OrgRoleOwner) + `', '` + string(domain.OrgRoleAdmin) + `'))`
 
 // approvalVoterCTE is what the statements know about the voter: $1 is the project,
 // $2 the actor, $3 the keys the caller worked out and $4 the permission a person
@@ -203,7 +203,7 @@ func (q *Queries) GetApprovalCase(ctx context.Context, scope TenantScope, approv
 
 // GetApproverPermissionsScoped returns what a person may do about the approvals
 // of a project: what their role grants, every permission for an owner or admin of
-// the project's organization who holds no role there, and nil for nobody. It
+// the project's organization, whatever their role, and nil for nobody. It
 // agrees with what the statements that read an approval decide.
 func (q *Queries) GetApproverPermissionsScoped(ctx context.Context, scope ProjectScope, userID string) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetApproverPermissions")

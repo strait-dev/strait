@@ -122,8 +122,8 @@ States: `pending` moves once to `approved`, `rejected`, `expired` or `canceled`.
   it is slower than a missing one.
 - A caller whose own transaction is rolled back with a refusal, as a request of the API is, would
   lose that entry with it. It sets `Config.CallerRecordsRefusals` and writes the entry after.
-- An owner or admin of the project's organization who holds no role in the project sees and answers
-  approvals as every admin of the project does, and is held to the same rules, self approval
+- An owner or admin of the project's organization sees and answers approvals as every admin of the
+  project does, whatever project role they also hold (the higher of the two wins), and is held to the same rules, self approval
   included. This is the one place an organization role counts in a project. The managers of another
   organization never count. Their place in the organization is read and held like a role.
 - A held action takes an answer from a person only. A pipeline step also takes a key or a machine
