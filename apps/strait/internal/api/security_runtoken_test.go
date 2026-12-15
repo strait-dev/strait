@@ -44,6 +44,11 @@ func secRunTokenRoutes(t *testing.T, srv *Server) []secSweepRoute {
 	var routes []secSweepRoute
 	require.NoError(t, chi.Walk(srv.router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		route = strings.ReplaceAll(route, "/*/", "/")
+		// The step routes of workflow runs take the token of a call, not a run token: the workflows module checks
+		// it, and TestStepRoutes_TokenOfAnotherRun_WFL027 refuses the token of another run there.
+		if route == "/sdk/v1"+workflowStepsPath {
+			return nil
+		}
 		if strings.HasPrefix(route, "/sdk/v1/runs/{runID}") && method != http.MethodOptions && method != http.MethodHead {
 			routes = append(routes, secSweepRoute{Method: method, Route: route})
 		}
