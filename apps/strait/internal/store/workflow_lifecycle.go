@@ -187,6 +187,12 @@ var workflowResumeQueuedSQL = quietMoveRunsSQL(
 
 const workflowPauseForgetSQL = `DELETE FROM workflow_run_pauses WHERE run_id = $1::uuid`
 
+// workflowResumeUnholdSQL ends the hold of a run that a person resumes (specs/workflowversion, rule 9). The flag
+// would outlive the pause it marked, and a registration of the version would then end a later pause by a person.
+const workflowResumeUnholdSQL = `
+UPDATE run_attempts SET version_held = false
+WHERE run_id = $1::uuid AND attempt_number = $2::int AND version_held`
+
 // ResumeWorkflowRun resumes a workflow run of the scope. A running run with a pause request loses the request and its
 // call goes on. A paused run goes back to waiting when it was paused while it waited and no wait of it resolved since,
 // and to the queue in every other case: one call too many is cheap, a lost wake is not (specs/workflowcall, NoLostWake).
@@ -232,6 +238,9 @@ func (q *Queries) resumeWorkflowRunNow(ctx context.Context, runID string, row wo
 		return err
 	}
 	if _, err := q.db.Exec(ctx, workflowPauseForgetSQL, runID); err != nil {
+		return err
+	}
+	if _, err := q.db.Exec(ctx, workflowResumeUnholdSQL, runID, row.attempt); err != nil {
 		return err
 	}
 	out.Changed = true
