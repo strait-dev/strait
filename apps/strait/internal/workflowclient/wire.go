@@ -47,8 +47,7 @@ const (
 	OutcomeVersionGone = "version_gone"
 )
 
-// The types below are the messages of the protocol as JSON. The stream carries the same fields, and
-// convert.go turns one into the other. A field that may be absent has omitzero: omitempty would also
+// The types below are the messages of the protocol as JSON. The stream carries the same fields. A field that may be absent has omitzero: omitempty would also
 // drop a result that is null, which is not the same as no result.
 
 // Call is what Strait sends to have a run go on.
