@@ -241,3 +241,27 @@ func TestGroup_GapGathersTheNextBatch(t *testing.T) {
 	h.mu.Unlock()
 	assert.Less(t, apart, gap, "three bytes fill a statement, which ends the gap")
 }
+
+// specs/groupcommit NoStarving: a key over its share of the queue gets ErrBusy while the queue still takes the
+// items of other keys, and a key gets its share back as its items leave the queue.
+func TestGroup_KeyShareOfTheQueue(t *testing.T) {
+	t.Parallel()
+	h := &heldGroup{hold: make(chan struct{})}
+	g := NewLimited(h.do, Limits[string]{MaxQueue: 4, MaxKeyQueue: 2, Key: func(s string) string { return s[:1] }})
+	wg := tasks.New(t)
+	queueBehind(t, g, wg, "x0", "p1", "p2")
+	_, err := g.Add(t.Context(), "p3")
+	require.ErrorIs(t, err, ErrBusy, "p holds its share")
+	queueBehind2 := func(item string, waiting int) {
+		wg.Go(func() { _, _ = g.Add(t.Context(), item) })
+		require.Eventually(t, func() bool { return g.Waiting() == waiting }, time.Second, time.Millisecond)
+	}
+	queueBehind2("q1", 3)
+	queueBehind2("q2", 4)
+	close(h.hold)
+	wg.Wait()
+	got, err := g.Add(t.Context(), "p4")
+	require.NoError(t, err, "p has its share back once its items left the queue")
+	assert.Equal(t, "p4", got)
+	assert.Equal(t, [][]string{{"x0"}, {"p1", "p2", "q1", "q2"}, {"p4"}}, h.got(), "p3 was never carried out")
+}

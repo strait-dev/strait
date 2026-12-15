@@ -41,7 +41,14 @@ type Limits[In any] struct {
 	// MaxQueue and MaxQueueBytes are the most items, and bytes, that may wait for a statement; 0 has no limit.
 	// A call over either gets ErrBusy.
 	MaxQueue, MaxQueueBytes int
+	// MaxKeyQueue and MaxKeyQueueBytes are the most items, and bytes, of one key that may wait; 0 has no limit.
+	// A key over its share gets ErrBusy while the queue still has room for the others, so one tenant cannot fill
+	// the queue and get every other refused.
+	MaxKeyQueue, MaxKeyQueueBytes int
 }
+
+// load is what one key has in the queue.
+type load struct{ items, bytes int }
 
 // Group turns the calls that arrive together into one statement. One statement is under way at a time: a
 // call that finds none leads one at once, and the calls that arrive while one is under way wait in a queue.
@@ -59,6 +66,7 @@ type Group[In, Out any] struct {
 	gapping    bool             // the leader waits out the gap
 	queue      []*call[In, Out] // the calls that wait for a statement, oldest first
 	queueBytes int              // the bytes of queue
+	byKey      map[string]load  // the items and bytes of each key in queue, with MaxKeyQueue or MaxKeyQueueBytes
 	lastSize   int              // the items of the statement that started last
 	lastStart  time.Time        // when it started
 }
@@ -70,7 +78,7 @@ func New[In, Out any](do func(ctx context.Context, items []In) ([]Out, error)) *
 
 // NewLimited returns a Group whose batches do carries out within limits.
 func NewLimited[In, Out any](do func(ctx context.Context, items []In) ([]Out, error), limits Limits[In]) *Group[In, Out] {
-	return &Group[In, Out]{do: do, limits: limits, filled: make(chan struct{}, 1)}
+	return &Group[In, Out]{do: do, limits: limits, filled: make(chan struct{}, 1), byKey: make(map[string]load)}
 }
 
 // call is one item and its caller.
@@ -132,6 +140,10 @@ func (g *Group[In, Out]) join(c *call[In, Out]) (leads bool, err error) {
 	}
 	g.queue = append(g.queue, c)
 	g.queueBytes += c.size
+	if g.shared() {
+		l := g.byKey[c.key]
+		g.byKey[c.key] = load{items: l.items + 1, bytes: l.bytes + c.size}
+	}
 	if !g.running {
 		g.running = true
 		return true, nil
@@ -147,8 +159,33 @@ func (g *Group[In, Out]) join(c *call[In, Out]) (leads bool, err error) {
 
 func (g *Group[In, Out]) queueFull(c *call[In, Out]) bool {
 	l := &g.limits
-	return (l.MaxQueue > 0 && len(g.queue) >= l.MaxQueue) ||
-		(l.MaxQueueBytes > 0 && len(g.queue) > 0 && g.queueBytes+c.size > l.MaxQueueBytes)
+	if (l.MaxQueue > 0 && len(g.queue) >= l.MaxQueue) ||
+		(l.MaxQueueBytes > 0 && len(g.queue) > 0 && g.queueBytes+c.size > l.MaxQueueBytes) {
+		return true
+	}
+	mine := g.byKey[c.key]
+	return (l.MaxKeyQueue > 0 && mine.items >= l.MaxKeyQueue) ||
+		(l.MaxKeyQueueBytes > 0 && mine.items > 0 && mine.bytes+c.size > l.MaxKeyQueueBytes)
+}
+
+// shared reports whether the queue keeps a share for each key.
+func (g *Group[In, Out]) shared() bool {
+	return g.limits.MaxKeyQueue > 0 || g.limits.MaxKeyQueueBytes > 0
+}
+
+// left takes the calls of batch out of the share of their keys. g.mu is held.
+func (g *Group[In, Out]) left(batch []*call[In, Out]) {
+	if !g.shared() {
+		return
+	}
+	for _, c := range batch {
+		l := g.byKey[c.key]
+		if l.items <= 1 {
+			delete(g.byKey, c.key)
+			continue
+		}
+		g.byKey[c.key] = load{items: l.items - 1, bytes: l.bytes - c.size}
+	}
 }
 
 // statementWaits reports whether the queue holds a full statement. g.mu is held.
@@ -233,6 +270,7 @@ func (g *Group[In, Out]) form() (batch []*call[In, Out], items []In) {
 	} else {
 		batch = g.take()
 	}
+	g.left(batch)
 	if g.limits.Gap > 0 {
 		g.lastSize, g.lastStart = len(batch), time.Now()
 	}

@@ -26,6 +26,9 @@ rows, moves and answers through it, so a lost turn there would stop every call o
 13. Only a batch of more than one item is followed by the gap (`LoneGoesAtOnce`): a call that saves one step after
     the other never waits for company. The gap ends with its timer, the context of the leader, or a queue that
     holds a full batch, so it never waits for company that does not come (`EveryCallerReturns`).
+14. One project cannot starve another (`NoStarving`): a project holds at most `MaxShare` of the queue (a quarter of
+    it in the Saver), so a caller is answered busy only when its own project holds its share, or when the queue is
+    full and no project in it holds more than its share.
 
 ## Rules the save of a step must follow
 
@@ -63,7 +66,7 @@ Saver's group against `GroupCommitSaver.cfg`.
 | Action | Code |
 |---|---|
 | `Leave` | `Group.Add` with a context that has ended: it joins nothing |
-| `Busy` | `Group.join` with `queueFull`: `ErrBusy`, which `workflows.Saver.busy` answers `rate_limited` with `retry_after_ms` |
+| `Busy` | `Group.join` with `queueFull` (the whole queue, or the share of the project: `Group.shared`, `Group.byKey`): `ErrBusy`, which `workflows.Saver.busy` answers `rate_limited` with `retry_after_ms` |
 | `Join` | `Group.join`, under the lock: the call goes to the end of `queue`; with no statement under way it leads one |
 | `EndGap` | `Group.waitGap`: the timer, `ctx.Done()` of the leader, or `filled`, which `join` sends once `statementWaits` |
 | `Form` | `Group.form` and `Group.take`, then the start of `do` in `Group.lead`: turns of `Limits.Key`, `MaxBatch`, `Limits.MaxBytes` |
@@ -79,7 +82,7 @@ Saver's group against `GroupCommitSaver.cfg`.
 | `GroupCommit.cfg` | the code, with one refused item and one sent twice | holds, 155,354 states |
 | `GroupCommitMore.cfg` | five callers, no refusal, a queue of two | holds, 6,439,732 states |
 | `GroupCommitNoFaults.cfg` | five callers, and no statement fails | holds, 332,872 states |
-| `GroupCommitLimits.cfg` | the limits together: two projects, one large save, a queue of two, batches of two items or two bytes | holds, 319,928 states |
+| `GroupCommitLimits.cfg` | the limits together: two projects, one large save, a queue of two with a share of one, batches of two items or two bytes | holds, 236,728 states |
 | `GroupCommitBroken.cfg` | the turn is passed on after `do` without a `defer` | breaks `EveryCallerReturns`: one panic stops every later call |
 | `GroupCommitBrokenOpenTurn.cfg` | a batch takes callers after its statement started | breaks `InOneBatch`: the statement runs without the item |
 | `GroupCommitBrokenNewest.cfg` | a batch is formed from the newest items of the queue | breaks `InOrder`, and the oldest callers wait longest |
@@ -93,6 +96,7 @@ Saver's group against `GroupCommitSaver.cfg`.
 | `GroupCommitBrokenBytes.cfg` | only `MaxBatch` bounds a batch | breaks `BytesBounded` |
 | `GroupCommitBrokenNoTurns.cfg` | a full batch takes the oldest items whatever their project | breaks `FairTurns`: one project fills the batch |
 | `GroupCommitBrokenUnbounded.cfg` | the queue takes every caller | breaks `QueueBounded` |
+| `GroupCommitBrokenStarving.cfg` | only the whole queue is bounded, no share for each project | breaks `NoStarving`: one project fills the queue and the other is answered busy |
 | `GroupCommitStepCap.cfg` | the code: the new rows of earlier saves in the statement count | holds, 6,122 states |
 | `GroupCommitSaver.cfg` | the run of `TestConform_SaverStepCap`: a refused save holds the turn, two saves of one run with max_steps 1 follow | holds |
 
@@ -110,8 +114,9 @@ after it, as `Earlier` in the model does: a refusal too many, never a row too ma
 
 Four or five callers with one item each, and batches of 2 for the 128 of the code: enough for one batch that runs, one
 that is full and one that forms. `max_steps` is 9 except in the step cap configurations, where it is 1 with three
-callers, all saves of one run. Two projects, items of 1 or 2 bytes, `MaxBytes` 2 and a queue of 2 stand for the
-1 MiB of a statement, the 1,024 saves and 32 MiB of the queue, and the projects of the code.
+callers, all saves of one run. Two projects, items of 1 or 2 bytes, `MaxBytes` 2, a queue of 2 and a share of 1 stand for the
+1 MiB of a statement, the 1,024 saves and 32 MiB of the queue, the share of 256 saves and 8 MiB of each project,
+and the projects of the code.
 
 - Time is not in the model: the gap may end at any moment after it starts, as its timer or the leader's context
   may end it. That 2.5 ms gives fewer commits for each save is measured, not proved (`BenchmarkGroupSteady`).
@@ -129,5 +134,5 @@ callers, all saves of one run. Two projects, items of 1 or 2 bytes, `MaxBytes` 2
 cd apps/strait/specs/groupcommit
 everystate GroupCommit.tla                                   # exit 0
 everystate -config GroupCommitBroken.cfg GroupCommit.tla     # exit 13, EveryCallerReturns
-../../scripts/check-specs.sh groupcommit                     # all 19, about a minute
+../../scripts/check-specs.sh groupcommit                     # all 20, about a minute
 ```

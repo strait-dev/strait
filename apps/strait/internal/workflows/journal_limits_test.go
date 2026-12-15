@@ -104,3 +104,71 @@ func postBody(t *testing.T, h http.Handler, body io.Reader, length int64) *httpt
 	h.ServeHTTP(rec, req)
 	return rec
 }
+
+// One project cannot fill the queue of the Saver and get the saves of another refused: a project over its share of
+// the queue is answered rate_limited, and a save of another project still gets in.
+func TestSaver_OneProjectCannotFillTheQueue(t *testing.T) {
+	t.Parallel()
+	held := &heldSaveStore{started: make(chan struct{}), release: make(chan struct{})}
+	s := NewSaver(held)
+	a := Caller{RunID: httpRun, ProjectID: httpProject, Attempt: 1, Claim: 3}
+	b := Caller{RunID: httpOther, ProjectID: "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a62", Attempt: 1, Claim: 3}
+	ctx := t.Context()
+
+	wg := tasks.New(t)
+	wg.Go(func() {
+		_, err := s.Save(ctx, a, completedSave("first"))
+		assert.NoError(t, err)
+	})
+	<-held.started
+
+	// A floods: each save is queued behind the held statement until A is refused.
+	refused := make(chan error, 1)
+	queued := 0
+	for queued < maxQueuedSaves {
+		wg.Go(func() {
+			if _, err := s.Save(ctx, a, completedSave("flood")); err != nil {
+				refused <- err
+			}
+		})
+		var err error
+		require.Eventually(t, func() bool {
+			select {
+			case err = <-refused:
+				return true
+			default:
+				return s.group.Waiting() == queued+1
+			}
+		}, 5*time.Second, 50*time.Microsecond)
+		if err != nil {
+			refusal, ok := errors.AsType[*ProtocolError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, CodeRateLimited, refusal.Code)
+			break
+		}
+		queued++
+	}
+	assert.Less(t, queued, maxQueuedSaves, "A was refused before it filled the queue")
+
+	// B still gets in.
+	done := make(chan error, 1)
+	wg.Go(func() {
+		_, err := s.Save(ctx, b, completedSave("other"))
+		done <- err
+	})
+	var bErr error
+	require.Eventually(t, func() bool {
+		select {
+		case bErr = <-done:
+			return true
+		default:
+			return s.group.Waiting() == queued+1
+		}
+	}, 5*time.Second, time.Millisecond)
+	require.NoError(t, bErr, "B was refused")
+	assert.Equal(t, maxQueuedSaves/projectQueueShare, queued, "A holds its share of the queue")
+
+	close(held.release)
+	wg.Wait()
+	assert.NoError(t, <-done)
+}

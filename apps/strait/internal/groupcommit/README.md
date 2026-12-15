@@ -9,7 +9,8 @@ right before a call.
 - `New(do) *Group[In, Out]`: `do` carries out a batch in one statement and answers each item, in order.
 - `NewLimited(do, Limits[In]) *Group[In, Out]`: the same within limits: `Gap` after a statement of more than
   one item, `Size` and `MaxBytes` of a statement, `Key` for turns of the tenants when a statement is full, and
-  `MaxQueue` and `MaxQueueBytes` of the queue. The zero `Limits` is `New`.
+  `MaxQueue` and `MaxQueueBytes` of the queue, and `MaxKeyQueue` and `MaxKeyQueueBytes`, the share of the
+  queue one key may hold. The zero `Limits` is `New`.
 - `ErrBusy`: the queue was full and nothing was carried out; the caller sends the item again later.
 - `Group.Add(ctx, item) (Out, error)`: carries out `item` with the batch it joins and returns its own
   answer. An error is the batch's and says nothing about the item, so the caller decides whether to try
@@ -36,8 +37,8 @@ None.
 ## How it works
 
 1. A call that finds no statement under way leads one at once.
-2. The calls that arrive meanwhile wait in the queue, oldest first. A call that finds the queue full gets
-   `ErrBusy` at once.
+2. The calls that arrive meanwhile wait in the queue, oldest first. A call that finds the queue full, or its
+   key at its share of the queue, gets `ErrBusy` at once, so one tenant cannot fill the queue for the others.
 3. When a statement ends, the oldest call of the queue leads the next. After a statement of more than one item
    it first waits out `Gap` from the start of that statement, so the saves that arrive meanwhile share the next
    commit. The timer, the end of its own context, or a queue that holds a full statement ends the gap.

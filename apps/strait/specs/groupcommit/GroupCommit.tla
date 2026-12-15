@@ -35,10 +35,12 @@ CONSTANTS
     MaxQueue,   \* most items that wait for a batch
     Bounded,    \* a caller that finds the queue full is answered busy; FALSE: it always waits
     GapAfterGroup, \* only a batch of more than one item is followed by the gap; FALSE: every batch
+    MaxShare,   \* most items of one project in the queue (MaxKeyQueue)
+    Shares,     \* a project over MaxShare is answered busy; FALSE: only the whole queue is bounded
     GapEnds     \* the gap ends with its time, the context of the leader or a full batch; FALSE: only a full batch ends it
 
 ASSUME {Deferred, TurnFirst, OldestNext, OwnAnswer, Faults, RefuseAlone, OneCommit, ReadSaved, Turns, ByBytes, Bounded,
-        GapAfterGroup, GapEnds} \subseteq BOOLEAN /\ MaxBatch > 0 /\ MaxQueue > 0
+        GapAfterGroup, GapEnds, Shares} \subseteq BOOLEAN /\ MaxBatch > 0 /\ MaxQueue > 0 /\ MaxShare > 0
 
 VARIABLES
     at,         \* per caller: "new", "waits", "answered", "failed", "left" or "busy"
@@ -50,9 +52,10 @@ VARIABLES
     last,       \* Group.lastSize: the items of the batch that started last, 0 before the first
     got,        \* per caller, the caller whose item its answer holds, or "refused"
     table,      \* per item, the caller whose row is saved
-    over        \* callers refused with too_many_steps
+    over,       \* callers refused with too_many_steps
+    refused     \* each busy answer: the caller, the items of its project and the most of any project in the queue
 
-vars == <<at, queue, batches, running, lead, gap, last, got, table, over>>
+vars == <<at, queue, batches, running, lead, gap, last, got, table, over, refused>>
 Item(c) == IF c \in Twins THEN "twin" ELSE c
 Items == {Item(c) : c \in Callers}
 Project(c) == IF c \in Other THEN "q" ELSE "p"
@@ -73,7 +76,7 @@ Bytes(seq) == Len(seq) + Cardinality({k \in 1..Len(seq) : seq[k] \in Big})
 Init ==
     /\ at = [c \in Callers |-> "new"] /\ got = [c \in Callers |-> None]
     /\ queue = <<>> /\ batches = <<>> /\ running = FALSE /\ lead = FALSE /\ gap = None /\ last = 0
-    /\ table = [k \in Items |-> None] /\ over = {}
+    /\ table = [k \in Items |-> None] /\ over = {} /\ refused = {}
 
 \* Group.lead: the gap follows a batch of more than one item (GapAfterGroup), so a lone save after a quiet moment
 \* goes at once.
@@ -82,18 +85,24 @@ GapFor(size) == IF GapAfterGroup THEN size > 1 ELSE size > 0
 \* The context of the caller ended before it joined.
 Leave(c) ==
     /\ at[c] = "new" /\ at' = [at EXCEPT ![c] = "left"]
-    /\ UNCHANGED <<queue, batches, running, lead, gap, last, got, table, over>>
+    /\ UNCHANGED <<refused, queue, batches, running, lead, gap, last, got, table, over>>
 
 \* Group.join, the queue is full: ErrBusy, which the Saver answers rate_limited with a retry delay.
+Mine(c) == CountOf(queue, Project(c))
+Most == IF queue = <<>> THEN 0 ELSE CHOOSE n \in {CountOf(queue, Project(x)) : x \in Range(queue)} :
+    \A x \in Range(queue) : CountOf(queue, Project(x)) <= n
+Full(c) == Bounded /\ running /\ (Len(queue) >= MaxQueue \/ (Shares /\ Mine(c) >= MaxShare))
+
 Busy(c) ==
-    /\ at[c] = "new" /\ Bounded /\ running /\ Len(queue) >= MaxQueue
+    /\ at[c] = "new" /\ Full(c)
     /\ at' = [at EXCEPT ![c] = "busy"]
+    /\ refused' = refused \cup {[who |-> c, mine |-> Mine(c), most |-> Most]}
     /\ UNCHANGED <<queue, batches, running, lead, gap, last, got, table, over>>
 
 \* Group.join: the caller waits in the queue; with no statement under way it leads the next one. Without TurnFirst
 \* it may also join the statement under way.
 Join(c) ==
-    /\ at[c] = "new" /\ ~(Bounded /\ running /\ Len(queue) >= MaxQueue)
+    /\ at[c] = "new" /\ ~Full(c)
     /\ at' = [at EXCEPT ![c] = "waits"]
     /\ \/ /\ queue' = Append(queue, c)
           /\ IF running THEN UNCHANGED <<running, lead, gap>>
@@ -104,7 +113,7 @@ Join(c) ==
                 /\ batches[i].state = "runs" /\ Len(batches[i].items) < MaxBatch
                 /\ batches' = [batches EXCEPT ![i].items = Append(@, c)]
           /\ UNCHANGED <<queue, running, lead, gap>>
-    /\ UNCHANGED <<last, got, table, over>>
+    /\ UNCHANGED <<refused, last, got, table, over>>
 
 \* Group.waitGap: the timer, the context of the leader, or a queue that fills a batch ends it. Without GapEnds only a
 \* full batch does.
@@ -112,7 +121,7 @@ EndGap ==
     /\ lead /\ gap = "waits"
     /\ GapEnds \/ Len(queue) >= MaxBatch \/ (ByBytes /\ Bytes(queue) >= MaxBytes)
     /\ gap' = "over"
-    /\ UNCHANGED <<at, queue, batches, running, lead, last, got, table, over>>
+    /\ UNCHANGED <<refused, at, queue, batches, running, lead, last, got, table, over>>
 
 \* Group.take. The projects take turns, in the order of their oldest item: the first item of each, then the second
 \* of each, and so on. The batch stops at MaxBatch items, and before an item that would pass MaxBytes; its first item
@@ -135,7 +144,7 @@ Form ==
           /\ queue' = SelectSeq(queue, LAMBDA x : x \notin Range(b))
           /\ last' = Len(b)
     /\ lead' = FALSE /\ gap' = None
-    /\ UNCHANGED <<at, running, got, table, over>>
+    /\ UNCHANGED <<refused, at, running, got, table, over>>
 
 Sent(i) == batches[i].sent
 \* workflowSaveSQL, judged: a save with a new row is refused when the journal would pass max_steps. The code
@@ -167,7 +176,7 @@ Return(i) ==
         /\ table' = RowsAfter(i, n)
         /\ over' = over \cup OverIn(i, n)
         /\ batches' = [batches EXCEPT ![i].ok = ok, ![i].state = IF panic /\ ~Deferred THEN "stuck" ELSE "passing"]
-    /\ UNCHANGED <<at, queue, running, lead, gap, last, got>>
+    /\ UNCHANGED <<refused, at, queue, running, lead, gap, last, got>>
 
 \* Group.next, deferred in Group.lead, then the wake of the callers of the batch: the oldest caller of the queue leads
 \* the next batch, after the gap when this batch had more than one item.
@@ -177,7 +186,7 @@ Pass(i) ==
     /\ IF queue = <<>>
        THEN running' = FALSE /\ UNCHANGED <<lead, gap>>
        ELSE lead' = TRUE /\ gap' = (IF GapFor(last) THEN "waits" ELSE None) /\ UNCHANGED running
-    /\ UNCHANGED <<at, queue, last, got, table, over>>
+    /\ UNCHANGED <<refused, at, queue, last, got, table, over>>
 
 PlaceOf(i, c) == CHOOSE k \in 1..Len(batches[i].items) : batches[i].items[k] = c
 In(i, c) == \E k \in 1..Len(batches[i].items) : batches[i].items[k] = c
@@ -193,7 +202,7 @@ Answer(c) ==
                   IF ~has THEN None
                   ELSE IF batches[i].sent[place] \in Refused \cup over THEN "refused"
                   ELSE IF ReadSaved THEN table[Item(batches[i].sent[place])] ELSE batches[i].sent[place]]
-    /\ UNCHANGED <<queue, batches, running, lead, gap, last, table, over>>
+    /\ UNCHANGED <<refused, queue, batches, running, lead, gap, last, table, over>>
 
 Next ==
     \/ \E c \in Callers : Leave(c) \/ Busy(c) \/ Join(c) \/ Answer(c)
@@ -260,6 +269,10 @@ FairTurns == \A i \in 1..Len(batches) : \A x \in batches[i].left : \A y \in Rang
 
 \* The queue has a limit, and a caller over it is answered busy and saves nothing.
 QueueBounded == Len(queue) <= MaxQueue
+
+\* One project cannot starve another: a caller is answered busy only when its own project holds its share of the
+\* queue, or when the queue is full and no project in it holds more than its share.
+NoStarving == \A r \in refused : r.mine >= MaxShare \/ r.most <= MaxShare
 
 \* A batch waits out the gap only after a batch of more than one item: a lone save after a quiet moment goes at once.
 LoneGoesAtOnce == \A i \in 1..Len(batches) : batches[i].gapped => batches[i].after > 1

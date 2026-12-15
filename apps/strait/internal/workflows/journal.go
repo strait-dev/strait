@@ -65,6 +65,9 @@ const (
 	// answered rate_limited, and the client sends it again after retry_after_ms.
 	maxQueuedSaves     = 8 * groupcommit.MaxBatch
 	maxQueuedSaveBytes = 32 << 20
+	// projectQueueShare is the part of the queue one project may hold: a project over it is answered rate_limited
+	// while the saves of other projects still get in.
+	projectQueueShare = 4
 	// saveStepOverhead stands for the columns of a row besides its result and error.
 	saveStepOverhead = 64
 	// busyRetryMs is the least delay of a save refused rate_limited; up to as much again is added at random, so
@@ -83,6 +86,9 @@ var saveLimits = groupcommit.Limits[store.WorkflowSave]{
 	Key:           func(save store.WorkflowSave) string { return save.ProjectID },
 	MaxQueue:      maxQueuedSaves,
 	MaxQueueBytes: maxQueuedSaveBytes,
+	// One project cannot fill the queue and get every other refused.
+	MaxKeyQueue:      maxQueuedSaves / projectQueueShare,
+	MaxKeyQueueBytes: maxQueuedSaveBytes / projectQueueShare,
 }
 
 // saveSize is about the bytes a save writes.
