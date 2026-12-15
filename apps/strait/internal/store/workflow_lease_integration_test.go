@@ -163,3 +163,20 @@ func TestConform_WorkflowLeaseSweep(t *testing.T) {
 		assert.Equal(t, domain.RunStateRunning, lifecycleState(t, ctx, run.id))
 	})
 }
+
+// The generic run routes read the kind of a run to refuse a workflow run; a run of another project is not found.
+func TestIsWorkflowRun(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+	run := mustLifecycleRun(t, ctx, newID(), "")
+
+	workflow, err := q.IsWorkflowRun(ctx, run.scope(t), run.id)
+	require.NoError(t, err)
+	assert.True(t, workflow)
+
+	other, err := store.NewProjectScope(newID())
+	require.NoError(t, err)
+	_, err = q.IsWorkflowRun(ctx, other, run.id)
+	require.ErrorIs(t, err, store.ErrRunNotFound)
+}

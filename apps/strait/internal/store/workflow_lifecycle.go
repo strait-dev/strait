@@ -349,3 +349,29 @@ func (q *Queries) workflowRunNotCanceled(ctx context.Context, runID, projectID, 
 	}
 	return ErrWorkflowRunFinal
 }
+
+// runIsWorkflowSQL reads whether a run of the project is a code-first workflow run.
+//
+// run-kinds: all. It reads the kind of a run of any kind.
+const runIsWorkflowSQL = `SELECT kind = 'workflow' FROM runs WHERE id = $1::uuid AND project_id = $2::uuid`
+
+// IsWorkflowRun reports whether a run of the scope is a code-first workflow run. A run outside the scope is
+// ErrRunNotFound. The generic run routes refuse a workflow run, whose moves only its own routes make.
+func (q *Queries) IsWorkflowRun(ctx context.Context, scope TenantScope, runID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.IsWorkflowRun")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return false, fmt.Errorf("read run kind: %w", err)
+	}
+	var workflow bool
+	err = q.db.QueryRow(ctx, runIsWorkflowSQL, runID, projectID).Scan(&workflow)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrRunNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read run kind: %w", err)
+	}
+	return workflow, nil
+}
