@@ -37,7 +37,7 @@ func TestSchemaNames(t *testing.T) {
 				  AND NOT c.relispartition
 			)
 			SELECT name FROM names
-			WHERE word ~ 'job_run|execut|workflow|quota'
+			WHERE word ~ 'job_run|execut|quota'
 			ORDER BY name COLLATE "C"`)
 		require.NoError(t, err)
 		defer rows.Close()

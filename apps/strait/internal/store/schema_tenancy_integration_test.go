@@ -50,7 +50,7 @@ var schemaProjectLevel = []string{
 	"environments", "event_sources", "idempotency_keys", "job_groups", "oidc_claim_mappings",
 	"project_member_roles", "project_rate_limits", "project_roles", "project_settings", "project_tombstones",
 	"record_checkpoints", "record_heads", "record_legal_holds", "resource_policies", "tag_policies",
-	"usage_daily", "usage_leases", "pipeline_policies", "pipeline_undo_waits",
+	"usage_daily", "usage_leases", "pipeline_policies", "pipeline_undo_waits", "workflow_run_steps",
 }
 
 // schemaProjectOptional is the tables where a row may name no project.

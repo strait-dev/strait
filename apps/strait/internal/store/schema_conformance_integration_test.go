@@ -56,6 +56,7 @@ var schemaNaturalKeys = map[string]string{
 	"timers":                    "kind,subject_id",
 	"usage_daily":               "project_id,day,meter,shard",
 	"usage_lease_shards":        "lease_id,shard",
+	"workflow_run_steps":        "run_id,step_key",
 	"pipeline_run_labels":       "pipeline_run_id,label_key",
 	"pipeline_undo_waits":       "run_id",
 }

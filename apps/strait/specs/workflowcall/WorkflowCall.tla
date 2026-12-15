@@ -60,6 +60,8 @@ Running(c) == call[c] \in {"live", "checked"}
 Holds(c) == open /\ claim = c /\ run \in {"running", "paused"}
 
 \* The engine claims the queued run and sends a call with the journal.
+\* Code: queue.pgQueClaimSQL (claimBatch), which takes a workflow run by workflowClaimable and opens
+\* its attempt (store.RunClaimEffects); then workflows.Engine.RunCall sends the call (Engine.Body).
 Claim ==
   /\ run = "queued" /\ claim < MaxClaims /\ ~open
   /\ LET c == claim + 1 IN
@@ -101,6 +103,8 @@ Write(c) ==
 
 \* The save: the claim check and the insert in one transaction that locks the attempt row. Every move
 \* that takes the right to save away writes that row too, so the two cannot pass each other.
+\* Code: store.SaveWorkflowSteps, workflowSaveSQL: held locks the attempt and checks the claim, judged
+\* and written insert the rows; reached by workflows.Saver.Save (HTTP) and Saver.SaveStreamSteps.
 Save(c) ==
   /\ LockedCheck /\ call[c] = "live" /\ res[c]
   /\ Fence => Holds(c)
@@ -114,6 +118,7 @@ Check(c) ==
 LateWrite(c) == call[c] = "checked" /\ Write(c)
 
 \* The save commits and its reply is lost: the client sends it again.
+\* Code: the same workflowSaveSQL; the reply is lost on the way back to the client.
 SaveReplyLost(c) ==
   /\ LockedCheck /\ call[c] = "live" /\ res[c] /\ faults < MaxFaults
   /\ Fence => Holds(c)
@@ -125,6 +130,8 @@ SaveReplyLost(c) ==
   /\ UNCHANGED <<run, claim, open, wait, call, pos, snap, res, used, empty, cleanup, pauses>>
 
 \* A refused save ends the call.
+\* Code: workflowSaveSQL answers claim_lost or run_ended (WorkflowClaimLost, WorkflowRunEnded), and
+\* workflows.Saver.reply turns it into the refusal the call ends on.
 Refused(c) ==
   /\ Fence /\ call[c] = "live" /\ res[c] /\ ~Holds(c)
   /\ call' = [call EXCEPT ![c] = "over"]
@@ -133,6 +140,7 @@ Refused(c) ==
   /\ UNCHANGED <<run, claim, open, journal, wait, pos, snap, used, saved, empty, cleanup, faults, pauses>>
 
 \* The client opens the wait. Other branches of the function may still run, so the call goes on.
+\* Code: workflowSaveSQL writing a row in state waiting.
 OpenWait(c) ==
   /\ call[c] = "live" /\ pos[c] = WaitPos /\ snap[c][WaitPos] = None
   /\ wait = "none" /\ Holds(c)
@@ -140,6 +148,9 @@ OpenWait(c) ==
   /\ UNCHANGED <<run, claim, open, journal, call, pos, snap, res, used, empty, cleanup, faults, pauses, bad>>
 
 \* The call ends because nothing can go on before the wait resolves.
+\* Code: workflows.Engine.End and decider.decideWaiting; store.EndWorkflowCall locks the run and the
+\* attempt (workflowCallLockSQL) and moveWorkflowCall moves it to waiting and raises the claim
+\* (run_attempt_close in store/run_sql.go), or to queued when a wait already resolved.
 Suspend(c) ==
   /\ call[c] = "live" /\ pos[c] = WaitPos /\ snap[c][WaitPos] = None /\ wait # "none" /\ Holds(c)
   /\ call' = [call EXCEPT ![c] = "over"]
@@ -149,6 +160,7 @@ Suspend(c) ==
   /\ UNCHANGED <<claim, journal, wait, pos, snap, res, used, saved, cleanup, faults, pauses, bad>>
 
 \* The event: its wait, the journal and the wake of the run are one transaction.
+\* Code: store.ResolveWorkflowSteps, workflowResolveSQL, in the transaction that wakes the run.
 Event ==
   /\ wait = "open" /\ run \notin Final
   /\ wait' = "resolved"
@@ -162,6 +174,8 @@ Hear(c) ==
   /\ snap' = [snap EXCEPT ![c][WaitPos] = journal[WaitPos]]
   /\ UNCHANGED <<run, claim, open, journal, wait, call, pos, res, used, saved, empty, cleanup, faults, pauses, bad>>
 
+\* Code: workflows.decider.decideOutcome; store.EndWorkflowCall moves the run to completed and closes the
+\* attempt in the same statement.
 Complete(c) ==
   /\ call[c] = "live" /\ pos[c] > 3 /\ Holds(c) /\ run = "running"
   /\ run' = "completed" /\ open' = FALSE /\ cleanup' = "started"
@@ -176,6 +190,7 @@ YieldPaused(c) ==
 
 \* A call ends early after its time budget is used up, or when it heard of a pause that is over by now.
 \* It saved at least one step, or the pause is why it saved none.
+\* Code: workflows.decider.decide on a progress outcome; store.EndWorkflowCall moves the run to queued.
 Continue(c) ==
   /\ call[c] = "live" /\ ~res[c] /\ Holds(c) /\ run = "running" /\ pos[c] \in Steps
   /\ saved \/ pauses > 0
@@ -210,6 +225,8 @@ LeaseOut ==
        /\ cleanup' = IF run = "running" /\ n >= MaxEmpty THEN "started" ELSE cleanup
   /\ UNCHANGED <<claim, journal, wait, call, pos, snap, res, used, saved, pauses>>
 
+\* Code: store.RequestWorkflowPause, workflowPauseRequestSQL, sets pause_requested on the open attempt and
+\* leaves the claim, so the step in flight is still saved; the save reply carries the pause.
 Pause ==
   /\ pauses < Pauses /\ run \in {"queued", "running", "waiting"}
   /\ pauses' = pauses + 1 /\ run' = "paused"

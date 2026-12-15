@@ -55,6 +55,7 @@ var (
 		"createNotificationChannelWithProjectLimitLocked", "createWebhookSubscriptionWithLimitsLocked", "takePipelineRunPlace",
 		"publishPipelineLocked", "lockPipelineGraph", "createCanaryDeployment",
 		"holdEventKey",
+		"lockWorkflowCall", "moveWorkflowCall",
 	}
 )
 

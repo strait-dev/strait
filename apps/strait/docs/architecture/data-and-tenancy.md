@@ -205,6 +205,7 @@ bound key.
 | `usage_leases` | project | none | Metered allowance of the project. |
 | `pipeline_policies` | project | none | Pipeline policy of the project. |
 | `pipeline_undo_waits` | project | none | The run whose undo a held pipeline run waits for; the run has the environment. |
+| `workflow_run_steps` | project | none | The saved steps of a workflow run; the run has the environment. |
 
 An index of a table with `project_id` leads with it, and an index of an environment-level table
 leads with `(project_id, environment_id)`. A list that a project-wide caller pages in time order
