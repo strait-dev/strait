@@ -39,6 +39,8 @@ type WorkflowCallRun struct {
 	// WaitsResolved is the number of the last wait of the run that resolved when the call was read. The journal
 	// read after it holds all of them.
 	WaitsResolved int
+	// Cleanup says the run carries out the cleanups of another run (specs/workflowcleanup).
+	Cleanup bool
 }
 
 // workflowCallRunSQL reads a run that a claim took, with its version and workflow.
@@ -47,7 +49,7 @@ SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), w.i
 	r.state, r.attempt, r.max_attempts, r.ready_generation, COALESCE(r.idempotency_key, ''), r.payload, r.payload_ref,
 	r.deadline_at, r.lineage_depth, v.dispatch_mode, COALESCE(v.endpoint_id::text, ''), v.queue_name, v.protocol_version,
 	COALESCE(v.budget_ms, 0), COALESCE(v.timeout_ms, 0), v.retry::text, w.version_gone_policy,
-	COALESCE(a.waits_resolved, 0)
+	COALESCE(a.waits_resolved, 0), r.triggered_by IS NOT DISTINCT FROM 'cleanup'
 FROM runs r
 JOIN workflows w ON w.id = r.definition_id AND w.project_id = r.project_id
 JOIN workflow_versions v ON v.id = r.version_id AND v.workflow_id = w.id
@@ -72,7 +74,7 @@ func (q *Queries) GetWorkflowCallRun(ctx context.Context, runID string) (*Workfl
 	err := q.db.QueryRow(ctx, workflowCallRunSQL, runID).Scan(&run.RunID, &run.ProjectID, &run.EnvironmentID,
 		&run.WorkflowID, &run.VersionID, &run.Workflow, &run.CodeVersion, &state, &attempt, &maxAttempts, &run.Claim,
 		&run.IdempotencyKey, &run.Payload, &payloadRef, &run.DeadlineAt, &depth, &mode, &run.EndpointID, &run.Queue,
-		&run.Protocol, &budgetMs, &timeoutMs, &retry, &gone, &waits)
+		&run.Protocol, &budgetMs, &timeoutMs, &retry, &gone, &waits, &run.Cleanup)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrRunNotFound
 	}
@@ -185,12 +187,15 @@ func (q *Queries) EndWorkflowCall(ctx context.Context, scope ProjectScope, end W
 		move = decide(state)
 		if move.To == "" || !state.Held {
 			move.To = ""
-			return nil
+			return tx.releaseCleanupAtCallEnd(ctx, end, state.State)
 		}
 		if err := tx.applyWorkflowVersionGone(ctx, end, &move); err != nil {
 			return err
 		}
-		return tx.moveWorkflowCall(ctx, scope, end, state, move)
+		if err := tx.moveWorkflowCall(ctx, scope, end, state, move); err != nil {
+			return err
+		}
+		return tx.releaseCleanupAtCallEnd(ctx, end, move.To)
 	})
 	if err != nil {
 		return WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)

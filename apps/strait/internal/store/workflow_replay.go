@@ -146,11 +146,6 @@ func (q *Queries) lockWorkflowDeadLetter(ctx context.Context, scope TenantScope,
 	return source, nil
 }
 
-// workflowRunStateSQL reads the state of a workflow run of a project, in the environment when one is named.
-const workflowRunStateSQL = `
-SELECT state FROM runs WHERE id = $1::uuid AND project_id = $2::uuid AND kind = 'workflow'
-  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)`
-
 // whyNotWorkflowDeadLetter says why a run could not be locked as a dead letter of a workflow of the scope. A
 // run of another project, environment or kind is not found, so the answer does not tell them apart.
 func (q *Queries) whyNotWorkflowDeadLetter(ctx context.Context, scope TenantScope, runID string) error {

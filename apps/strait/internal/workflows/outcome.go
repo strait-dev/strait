@@ -330,6 +330,9 @@ func (d decider) decideOutcome(state store.WorkflowCallState) store.WorkflowCall
 // decideFailed ends a run whose function threw. With step, the step used its tries already, and the same journal
 // would throw the same error again, so the run ends at once. An error that says retry false ends it too.
 func (d decider) decideFailed(state store.WorkflowCallState, o *Outcome) store.WorkflowCallMove {
+	if move, ok := cleanupFailed(o); ok {
+		return move
+	}
 	if o.Step != "" {
 		key, _ := parseStepKey(o.Step)
 		if row, ok := state.Steps[key]; !ok || row.State != StepFailed {
