@@ -1,12 +1,13 @@
 //go:build crash
 
+//nolint:paralleltest // a crash test kills a child engine on a database it shares, and fires every due timer of it, so they run one at a time
 package workflows_test
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -143,7 +144,7 @@ func TestWaitCrash(t *testing.T) {
 	s := newSelectDB(t, "workflows-wait-crash")
 
 	t.Run("WFL-087 the engine dies while the run waits and the event comes: the next engine wakes the run once", func(t *testing.T) {
-		key := "failover-" + fmt.Sprint(time.Now().UnixNano())
+		key := "failover-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 		shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}}
 		trace := filepath.Join(t.TempDir(), "run.jsonl")
 		rec, err := shape.create(trace)
@@ -249,7 +250,7 @@ func TestWaitCrash(t *testing.T) {
 	})
 
 	t.Run("WFL-120 the engine dies after it chose the winner and before the commit: one winner is saved after restart", func(t *testing.T) {
-		key := "tie-" + fmt.Sprint(time.Now().UnixNano())
+		key := "tie-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 		branches := selectBranches{labelApproved, labelTimeout}
 		trace := filepath.Join(t.TempDir(), "run.jsonl")
 		rec, err := branches.recorder(trace)
@@ -283,7 +284,7 @@ func TestWaitCrash(t *testing.T) {
 	})
 
 	t.Run("WFL-121 the engine dies after the winner is saved: the restart uses it and decides nothing new", func(t *testing.T) {
-		key := "saved-" + fmt.Sprint(time.Now().UnixNano())
+		key := "saved-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 		branches := selectBranches{labelApproved, labelTimeout}
 		trace := filepath.Join(t.TempDir(), "run.jsonl")
 		rec, err := branches.recorder(trace)

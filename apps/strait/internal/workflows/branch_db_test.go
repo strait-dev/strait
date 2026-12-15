@@ -43,8 +43,8 @@ func (b *branchDB) run(t *testing.T) string {
 	id := uuid.Must(uuid.NewV7()).String()
 	_, err := b.pool.Exec(t.Context(), `
 		WITH r AS (
-			INSERT INTO runs (id, project_id, kind, definition_id, state, created_at, queued_at, started_at)
-			VALUES ($1, $2, 'workflow', $3, 'running', now(), now(), now())
+			INSERT INTO runs (id, project_id, kind, created_at, definition_id, queued_at, state, started_at)
+			VALUES ($1, $2, 'workflow', now(), $3, now(), 'running', now())
 		)
 		INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, heartbeat_at, lease_duration)
 		VALUES ($1, $2, 1, 1, now(), interval '30 seconds')`, id, b.project, uuid.NewString())
@@ -61,7 +61,7 @@ func write(branch, name string, counter int, kind, state string) store.WorkflowS
 }
 
 // decision is the row of a race or an all that names the branch that decided it.
-func decision(kind, name, state, by string, result, errorJSON string) store.WorkflowStepWrite {
+func decision(kind, name, state, by, result, errorJSON string) store.WorkflowStepWrite {
 	w := write("", name, 0, kind, state)
 	w.DecidedBy = by
 	if result != "" {
@@ -105,29 +105,8 @@ func (b *branchDB) rows(t *testing.T, runID string) map[uuid.UUID]store.JournalR
 	page, err := b.q.ReadWorkflowJournal(t.Context(), scope, runID, uuid.Nil, 1<<20)
 	require.NoError(t, err)
 	byKey := make(map[uuid.UUID]store.JournalRow, len(page.Rows))
-	for _, row := range page.Rows {
-		byKey[row.Key] = row
+	for i := range page.Rows {
+		byKey[page.Rows[i].Key] = page.Rows[i]
 	}
 	return byKey
-}
-
-// lost asks the database whether a group around the branch was decided against it.
-func (b *branchDB) lost(t *testing.T, runID, branch string) bool {
-	t.Helper()
-	var lost bool
-	require.NoError(t, b.pool.QueryRow(t.Context(), `SELECT workflow_branch_lost($1, $2)`, runID, branch).Scan(&lost))
-	return lost
-}
-
-// errorType is the type of the saved error of a row.
-func errorType(t *testing.T, row store.JournalRow) string {
-	t.Helper()
-	if row.Error == nil {
-		return ""
-	}
-	var e struct {
-		Type string `json:"type"`
-	}
-	require.NoError(t, json.Unmarshal(row.Error, &e))
-	return e.Type
 }

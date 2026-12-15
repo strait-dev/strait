@@ -58,9 +58,9 @@ func (s *selectDB) run(t *testing.T) string {
 	id := uuid.Must(uuid.NewV7()).String()
 	_, err := s.pool.Exec(t.Context(), `
 		WITH r AS (
-			INSERT INTO runs (id, project_id, kind, definition_id, state, created_at, queued_at, started_at, attempt,
+			INSERT INTO runs (id, project_id, kind, definition_id, state, created_at, queued_at, attempt, started_at,
 				ready_generation)
-			VALUES ($1, $2, 'workflow', $3, 'running', clock_timestamp(), now(), now(), 1, 1)
+			VALUES ($1, $2, 'workflow', $3, 'running', clock_timestamp(), now(), 1, now(), 1)
 		)
 		INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, heartbeat_at, lease_duration)
 		VALUES ($1, $2, 1, 1, now(), interval '30 seconds')`, id, s.project, uuid.NewString())
@@ -162,27 +162,26 @@ func (s *selectDB) finishChild(t *testing.T, run string, to domain.RunStateName,
 	var child string
 	require.NoError(t, s.pool.QueryRow(t.Context(),
 		`SELECT child_run_id::text FROM workflow_run_waits WHERE run_id = $1 AND kind = 'invoke'`, run).Scan(&child))
-	moves := []store.RunMove{{
-		RunID: child, From: domain.RunStateQueued, To: domain.RunStateRunning,
-		Fields: map[string]any{"started_at": time.Now()},
-	}}
 	finished := map[string]any{"finished_at": time.Now()}
 	if result != "" {
 		finished["result"] = json.RawMessage(result)
 	}
-	if to == domain.RunStateCanceled {
-		moves = nil
-		finished["error"] = "canceled by a person"
-	}
+	moves := make([]store.RunMove, 0, 2)
 	from := domain.RunStateRunning
-	if moves == nil {
+	if to == domain.RunStateCanceled {
 		from = domain.RunStateQueued
+		finished["error"] = "canceled by a person"
+	} else {
+		moves = append(moves, store.RunMove{
+			RunID: child, From: domain.RunStateQueued, To: domain.RunStateRunning,
+			Fields: map[string]any{"started_at": time.Now()},
+		})
 	}
 	moves = append(moves, store.RunMove{RunID: child, From: from, To: to, Fields: finished})
-	for _, move := range moves {
-		results, err := s.q.MoveRuns(store.PlatformContext(t.Context(), store.PlatformScheduler), []store.RunMove{move})
+	for i := range moves {
+		results, err := s.q.MoveRuns(store.PlatformContext(t.Context(), store.PlatformScheduler), moves[i:i+1])
 		require.NoError(t, err)
-		require.NoError(t, results[0], "move %s to %s", move.From, move.To)
+		require.NoError(t, results[0], "move %s to %s", moves[i].From, moves[i].To)
 	}
 	return child
 }
@@ -292,11 +291,12 @@ func conformSelect(t *testing.T, rec *wftrace.Recorder, branches int) {
 	body, err := os.ReadFile(filepath.Join(specs, "WorkflowSelect.tla"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "WorkflowSelect.tla"), body, 0o600))
-	set := "{1"
+	names := make([]string, 0, branches)
+	names = append(names, "1")
 	for i := 2; i <= branches; i++ {
-		set += ", " + branchName(i)
+		names = append(names, branchName(i))
 	}
-	set += "}"
+	set := "{" + strings.Join(names, ", ") + "}"
 	config := "SPECIFICATION Spec\nCONSTANTS\n  Branches = " + set + "\n  MaxCalls = 4\n  SaveWinner = TRUE\n" +
 		"  PathKeys = TRUE\nINVARIANTS TypeOK OneWinner OwnResult WinnerEnded\nCHECK_DEADLOCK FALSE\n"
 	cfg := filepath.Join(dir, "WorkflowSelect.cfg")
@@ -312,9 +312,9 @@ func (s *selectDB) decisionOf(t *testing.T, run, name string) store.JournalRow {
 	page, err := s.q.ReadWorkflowJournal(t.Context(), scope, run, uuid.Nil, 1<<20)
 	require.NoError(t, err)
 	key := domain.StepKey("", name, 0)
-	for _, row := range page.Rows {
-		if row.Key == key {
-			return row
+	for i := range page.Rows {
+		if page.Rows[i].Key == key {
+			return page.Rows[i]
 		}
 	}
 	t.Fatalf("run %s has no row %q", run, name)

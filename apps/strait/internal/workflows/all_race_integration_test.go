@@ -4,6 +4,7 @@ package workflows_test
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"sync"
 	"testing"
@@ -238,4 +239,25 @@ func TestBranchSQL(t *testing.T) {
 		assert.Equal(t, text, back, text)
 	}
 	assert.False(t, b.lost(t, b.run(t), ""), "a step outside of groups never lost")
+}
+
+// lost asks the database whether a group around the branch was decided against it.
+func (b *branchDB) lost(t *testing.T, runID, branch string) bool {
+	t.Helper()
+	var lost bool
+	require.NoError(t, b.pool.QueryRow(t.Context(), `SELECT workflow_branch_lost($1, $2)`, runID, branch).Scan(&lost))
+	return lost
+}
+
+// errorType is the type of the saved error of a row.
+func errorType(t *testing.T, row store.JournalRow) string {
+	t.Helper()
+	if row.Error == nil {
+		return ""
+	}
+	var e struct {
+		Type string `json:"type"`
+	}
+	require.NoError(t, json.Unmarshal(row.Error, &e))
+	return e.Type
 }

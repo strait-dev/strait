@@ -1,5 +1,6 @@
 //go:build crash
 
+//nolint:paralleltest // a crash test kills a child engine on a database it shares, and fires every due timer of it, so they run one at a time
 package workflows_test
 
 import (
@@ -86,8 +87,8 @@ func TestBranchCrashChild(t *testing.T) {
 
 // branchStep is the step fetch of branch i of the all pages, with its own result.
 func branchStep(i int) store.WorkflowStepWrite {
-	w := write(workflows.ChildBranch("", "pages", 0, fmt.Sprint(i)), "fetch", 0, "run", store.StepStateCompleted)
-	w.Result = json.RawMessage(fmt.Sprint(i))
+	w := write(workflows.ChildBranch("", "pages", 0, strconv.Itoa(i)), "fetch", 0, "run", store.StepStateCompleted)
+	w.Result = json.RawMessage(strconv.Itoa(i))
 	return w
 }
 
@@ -172,13 +173,13 @@ func TestBranchCrash(t *testing.T) {
 		steps := make([]store.WorkflowStepWrite, 5)
 		for i := range steps {
 			steps[i] = branchStep(i)
-			steps[i].Result = json.RawMessage(fmt.Sprint(10 + i))
+			steps[i].Result = json.RawMessage(strconv.Itoa(10 + i))
 		}
 		saved := b.save(t, run, steps...)
 		for i, s := range saved {
 			assert.Equal(t, i >= 3, s.Fresh, "branch %d", i)
 			if i < 3 {
-				assert.JSONEq(t, fmt.Sprint(i), string(s.Result), "branch %d keeps its saved result", i)
+				assert.JSONEq(t, strconv.Itoa(i), string(s.Result), "branch %d keeps its saved result", i)
 			}
 		}
 		assert.Len(t, b.rows(t, run), 5)
