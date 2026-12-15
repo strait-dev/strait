@@ -8,8 +8,8 @@ model of its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
 
 ## Promises
 
-1. An event stored after the run started is never missed, before, during or after the opening of its wait
-   (`NoEventMissed`). One stored earlier is never taken (`NoOldEvent`).
+1. An event stored after the run was created is never missed, also while the run is still queued, and before, during
+   or after the opening of its wait (`NoEventMissed`). One stored earlier is never taken (`NoOldEvent`).
 2. A run uses each event once (`EventOnce`), and a wait takes the oldest one it can (`OldestFirst`).
 3. A wait has one result and it never changes (`ResultStays`). A timeout never beats an event that was stored before it
    (`EventBeatsTimeout`).
@@ -26,7 +26,7 @@ model of its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
 
 1. Take the lock of the event key, **shared**: `pg_advisory_xact_lock_shared` on a hash of project, environment and key.
 2. Lock the run's row, then the open `run_attempts` row, and check the claim as a save does.
-3. In a **new statement**, look for the oldest event with this key, stored since the run started, that fits the filter and
+3. In a **new statement**, look for the oldest event with this key, stored after `runs.created_at`, that fits the filter and
    that no wait of this run has used. A statement that takes the lock and reads the events at once reads a snapshot from
    before the lock, and misses the event it waited for. So the open of an event wait cannot be one statement.
 4. Insert the wait and the journal row: `waiting`, or `completed` with the event. A child run is created here too. The due time
@@ -68,9 +68,9 @@ have no fixed order, because two processes make them.
 - **Rule 9 is new.** In design.md the client saves the winner and the losers stay open until then. After
   `select({approved: event X, timeout})` ends with the timeout, an event X that arrives before the winner is saved is
   taken by the losing wait. A later `waitForEvent(X)` then never gets it.
-- **"Started" is the first claim.** An event that arrives after the trigger, while the run stands in the queue, is ignored
-  (founder decision 6 and WFL-084), and the run may then wait for ever. The model does what was decided. I recommend to
-  count from `runs.created_at` instead: it is the same rule with one other column.
+- **"Started" was the first claim.** An event that arrives after the trigger, while the run stands in the queue, was then
+  ignored (founder decision 6 and WFL-084), and the run could wait for ever. Section 8 of design.md now counts from
+  `runs.created_at`, and so does the model (`FromCreate`). `WorkflowWaitBrokenFromClaim.cfg` shows the old rule fail.
 - **Events are deleted after 7 to 30 days**, and a run may sleep for 30 days before it opens its wait. An event that
   an open run may still take must not be deleted, or the promise needs an end date in the docs.
 - **One statement for a save** holds for plain steps only. Opening an event wait needs three.
@@ -79,6 +79,7 @@ have no fixed order, because two processes make them.
 
 | Action | Code to write |
 |---|---|
+| `Create` | the insert of the run, which sets `created_at` |
 | `Claim`, `Hear`, `Suspend`, `Complete`, `Crash` | the call of a run, see [workflowcall](../workflowcall/README.md); a crash also rolls back an open transaction |
 | `OpenAsk`, `OpenLock`, `OpenCommit` | the transaction that opens a wait: it starts, has its locks, commits |
 | `EventLock`, `EventCommit` | the transaction that stores an event |
@@ -92,13 +93,15 @@ have no fixed order, because two processes make them.
 
 | Configuration | Shape or mutation | Result |
 |---|---|---|
-| `WorkflowWait.cfg` | an event wait, then one with a timeout, beside a sleep; 2 events | holds, 24,883 states |
-| `WorkflowWaitMixed.cfg` | an event wait, a sleep and a child at once | holds, 405,531 states |
-| `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 37,958 states |
-| `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 14,067 states |
+| `WorkflowWait.cfg` | an event wait, then one with a timeout, beside a sleep; 2 events | holds, 24,917 states |
+| `WorkflowWaitMixed.cfg` | an event wait, a sleep and a child at once | holds, 405,565 states |
+| `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 37,992 states |
+| `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 14,101 states |
 | `WorkflowWaitLive.cfg`, `WorkflowWaitLiveMixed.cfg` | the first two, with every loop fair | every run ends |
 | `WorkflowWaitLiveCancel.cfg` | with a cancel | the cancel reaches the child |
 | `WorkflowWaitBroken.cfg` | no lock on the event key | breaks `NoEventMissed` |
+| `WorkflowWaitBrokenFromClaim.cfg` | events count from the first claim, not from the creation of the run | breaks `NoEventMissed` |
+| `WorkflowWaitBrokenAnyEvent.cfg` | a wait takes any event of its key, also one stored before the run | breaks `NoOldEvent` |
 | `WorkflowWaitBrokenStaleRead.cfg` | the lock and the read of the events are one statement | breaks `NoEventMissed` |
 | `WorkflowWaitBrokenLostMatch.cfg` | a stored event has no mark | breaks `NoEventMissed` |
 | `WorkflowWaitBrokenNoRunLock.cfg` | an open does not lock the run | breaks `EventOnce` |

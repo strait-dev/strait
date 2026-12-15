@@ -24,7 +24,9 @@ CONSTANTS
   ReportBlocked, \* the end of a call asks for results the call has not heard, not for any result
   LookAtEnd,     \* the end of a call looks at the waits at all
   SweepKids,     \* a sweep repeats the cancel of the child runs of a canceled run
-  ChildWithWait  \* the child run is created in the transaction that opens its wait
+  ChildWithWait, \* the child run is created in the transaction that opens its wait
+  FromCreate,    \* the events of a run count from runs.created_at; FALSE: from its first claim
+  OnlyNew        \* a wait takes only events of the run's time; FALSE: any event of the key
 
 Waits == 1..Len(Kind)
 Never == 99
@@ -32,7 +34,9 @@ None == 0
 
 VARIABLES
   now,      \* the database clock
-  run, started,  \* started: how many events were stored when the run started, or -1
+  run, created, claimed,
+  born,     \* how many events were stored when the run was created, or -1
+  started,  \* how many events were stored when the run started by the rule of the code, or -1
   live,     \* a call is running
   heard,    \* the settled waits the last call knew of
   died,     \* the last call died, so the next one may have nothing new
@@ -49,11 +53,11 @@ VARIABLES
   faults,
   bad       \* names of promises a step broke
 
-vars == <<now, run, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
+vars == <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
 NoTx == [w |-> None, at |-> "none", take |-> None]
 
 Init ==
-  /\ now = 0 /\ run = "queued" /\ started = -1 /\ live = FALSE /\ heard = {} /\ died = FALSE /\ tx = NoTx
+  /\ now = 0 /\ run = "queued" /\ created = FALSE /\ claimed = FALSE /\ born = -1 /\ started = -1 /\ live = FALSE /\ heard = {} /\ died = FALSE /\ tx = NoTx
   /\ wait = [w \in Waits |-> "none"] /\ due = [w \in Waits |-> Never] /\ got = [w \in Waits |-> None]
   /\ opened = <<>> /\ log = <<>> /\ ev = [e \in Events |-> "none"] /\ marked = {} /\ picked = {}
   /\ kids = [w \in Waits |-> 0] /\ child = [w \in Waits |-> "none"] /\ faults = 0 /\ bad = {}
@@ -62,7 +66,9 @@ Final == {"completed", "canceled"}
 Settled == {w \in Waits : wait[w] \notin {"none", "open"}}
 Used == {got[w] : w \in Waits} \ {None}
 \* The events of a list that this run may take: stored after it started, and not used by it.
-Usable(list) == {i \in 1..Len(list) : i > started /\ list[i] \notin Used}
+Usable(list) == {i \in 1..Len(list) : (~OnlyNew \/ i > started) /\ list[i] \notin Used}
+\* The events the run is owed by the promise: stored after it was created, and not used.
+Owed == {i \in 1..Len(log) : i > born /\ log[i] \notin Used}
 Oldest(list) == list[CHOOSE i \in Usable(list) : \A j \in Usable(list) : i <= j]
 \* Who holds the run's row keeps the others out.
 Take(w) == IF Kind[w] = "event" /\ Usable(log) # {} THEN Oldest(log) ELSE None
@@ -82,12 +88,19 @@ Resolve(w, how, e) ==
 
 \* ---------------------------------------------------------------- the call
 
+\* The insert of the run. Events may be stored before it, and while the run is queued.
+Create ==
+  /\ ~created /\ created' = TRUE /\ born' = Len(log)
+  /\ started' = IF FromCreate THEN Len(log) ELSE -1
+  /\ UNCHANGED <<now, run, claimed, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
+
 Claim ==
-  /\ run = "queued" /\ ~live
+  /\ created /\ run = "queued" /\ ~live
   /\ run' = "running" /\ live' = TRUE /\ heard' = Settled /\ died' = FALSE
   /\ started' = IF started = -1 THEN Len(log) ELSE started
-  /\ bad' = IF started # -1 /\ ~died /\ Settled = heard THEN bad \cup {"IdleCall"} ELSE bad
-  /\ UNCHANGED <<now, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults>>
+  /\ bad' = IF claimed /\ ~died /\ Settled = heard THEN bad \cup {"IdleCall"} ELSE bad
+  /\ claimed' = TRUE
+  /\ UNCHANGED <<now, created, born, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults>>
 
 \* The branch that won the select, as the code sees it.
 GroupDone == Group \cap heard # {}
@@ -99,7 +112,7 @@ Ready(w) ==
 OpenAsk(w) ==
   /\ live /\ tx.at = "none" /\ Ready(w)
   /\ tx' = [w |-> w, at |-> "asks", take |-> Take(w)]
-  /\ UNCHANGED <<now, run, started, live, heard, died, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
 
 \* It has the key (shared), then the run's row and the attempt. The claim check is here too.
 OpenLock ==
@@ -109,7 +122,7 @@ OpenLock ==
   /\ IF Kind[tx.w] = "child" /\ ~ChildWithWait
        THEN kids' = [kids EXCEPT ![tx.w] = @ + 1] /\ child' = [child EXCEPT ![tx.w] = "running"]
        ELSE UNCHANGED <<kids, child>>
-  /\ UNCHANGED <<now, run, started, live, heard, died, wait, due, got, opened, log, ev, marked, picked, faults, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, wait, due, got, opened, log, ev, marked, picked, faults, bad>>
 
 \* It inserts the wait, or a wait that has its result already, and commits.
 OpenCommit ==
@@ -126,13 +139,13 @@ OpenCommit ==
              THEN kids' = [kids EXCEPT ![w] = @ + 1] /\ child' = [child EXCEPT ![w] = "running"]
              ELSE UNCHANGED <<kids, child>>
   /\ tx' = NoTx
-  /\ UNCHANGED <<now, started, live, heard, died, log, ev, marked, picked, faults, bad>>
+  /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, log, ev, marked, picked, faults, bad>>
 
 \* A live call hears of results with the reply to a save or a heartbeat.
 Hear ==
   /\ live /\ tx.at = "none" /\ run = "running" /\ heard # Settled
   /\ heard' = Settled
-  /\ UNCHANGED <<now, run, started, live, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
 
 Finished == \A w \in Waits : w \in heard \/ (w \in Group /\ GroupDone)
 
@@ -141,19 +154,19 @@ Suspend ==
   /\ live /\ tx.at = "none" /\ run = "running" /\ ~Finished /\ \A w \in Waits : ~Ready(w)
   /\ live' = FALSE
   /\ run' = IF LookAtEnd /\ (IF ReportBlocked THEN Settled \ heard ELSE Settled) # {} THEN "queued" ELSE "waiting"
-  /\ UNCHANGED <<now, started, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, created, claimed, born, started, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
 
 Complete ==
   /\ live /\ tx.at = "none" /\ run = "running" /\ Finished
   /\ live' = FALSE /\ run' = "completed"
   /\ wait' = [w \in Waits |-> IF wait[w] = "open" THEN "closed" ELSE wait[w]]
-  /\ UNCHANGED <<now, started, heard, died, tx, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, created, claimed, born, started, heard, died, tx, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
 
 \* The call dies at any point: its open transaction rolls back, its lease runs out, the run is queued.
 Crash ==
   /\ live /\ faults < MaxFaults /\ run = "running"
   /\ faults' = faults + 1 /\ live' = FALSE /\ died' = TRUE /\ tx' = NoTx /\ run' = "queued"
-  /\ UNCHANGED <<now, started, heard, wait, due, got, opened, log, ev, marked, picked, kids, child, bad>>
+  /\ UNCHANGED <<now, created, claimed, born, started, heard, wait, due, got, opened, log, ev, marked, picked, kids, child, bad>>
 
 \* ---------------------------------------------------------------- events
 
@@ -162,18 +175,18 @@ EventLock(e) ==
   /\ ev[e] = "none" /\ \A f \in Events : f < e => ev[f] # "none"
   /\ KeyLock => tx.at # "holds" /\ \A f \in Events : ev[f] # "holds"
   /\ ev' = [ev EXCEPT ![e] = "holds"]
-  /\ UNCHANGED <<now, run, started, live, heard, died, tx, wait, due, got, opened, log, marked, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, marked, picked, kids, child, faults, bad>>
 
 EventCommit(e) ==
   /\ ev[e] = "holds"
   /\ ev' = [ev EXCEPT ![e] = "stored"] /\ log' = Append(log, e) /\ marked' = marked \cup {e}
-  /\ UNCHANGED <<now, run, started, live, heard, died, tx, wait, due, got, opened, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, picked, kids, child, faults, bad>>
 
 \* The process that matches a stored event dies. Its mark stays in the table, so a sweep does it again.
 MatchLost(e) ==
   /\ e \in marked /\ ~DurableMatch /\ faults < MaxFaults
   /\ faults' = faults + 1 /\ marked' = marked \ {e}
-  /\ UNCHANGED <<now, run, started, live, heard, died, tx, wait, due, got, opened, log, ev, picked, kids, child, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, picked, kids, child, bad>>
 
 \* A later transaction reads the open waits of the key, one block of runs at a time, locks their runs and
 \* pairs waits and events from the oldest on. A wait that is not committed is not in what it reads, so
@@ -188,7 +201,7 @@ Match(e) ==
           THEN /\ Resolve(FirstWait, "event", give)
                /\ bad' = IF give # Oldest(log) THEN bad \cup {"NotOldest"} ELSE bad
           ELSE UNCHANGED <<wait, got, run, bad>>
-  /\ UNCHANGED <<now, started, live, heard, died, tx, due, opened, log, ev, picked, kids, child, faults>>
+  /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, tx, due, opened, log, ev, picked, kids, child, faults>>
 
 \* ---------------------------------------------------------------- timers and children
 
@@ -196,14 +209,14 @@ Match(e) ==
 Tick ==
   /\ now < MaxTime /\ \E w \in Waits : wait[w] = "open" /\ due[w] # Never /\ now < due[w]
   /\ now' = now + 1
-  /\ UNCHANGED <<run, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
 
 \* A leader reads the due waits. A leader that stalls after this acts on an old list, next to a new one.
 Pick(w) ==
   /\ wait[w] = "open" /\ w \notin picked
   /\ due[w] <= (IF DbClock THEN now ELSE now + 1)
   /\ picked' = picked \cup {w}
-  /\ UNCHANGED <<now, run, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, kids, child, faults, bad>>
 
 Fire(w) ==
   /\ w \in picked /\ RowFree /\ run \notin Final
@@ -214,30 +227,30 @@ Fire(w) ==
         ELSE /\ IF event /\ TimerLooks THEN Resolve(w, "event", Oldest(log)) ELSE Resolve(w, "timeout", None)
              /\ bad' = bad \cup (IF event /\ ~TimerLooks THEN {"TimeoutOverEvent"} ELSE {})
                            \cup (IF now < due[w] THEN {"Early"} ELSE {})
-  /\ UNCHANGED <<now, started, live, heard, died, tx, due, opened, log, ev, marked, kids, child, faults>>
+  /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, tx, due, opened, log, ev, marked, kids, child, faults>>
 
 ChildEnds(w) ==
   /\ child[w] = "running" /\ child' = [child EXCEPT ![w] = "done"]
-  /\ UNCHANGED <<now, run, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, faults, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, faults, bad>>
 \* The end of the child reaches its parent in a later transaction, which a sweep repeats after a kill.
 Tell(w) ==
   /\ child[w] = "done" /\ wait[w] = "open" /\ RowFree
   /\ Resolve(w, "done", None)
-  /\ UNCHANGED <<now, started, live, heard, died, tx, due, opened, log, ev, marked, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, tx, due, opened, log, ev, marked, picked, kids, child, faults, bad>>
 
 Cancel ==
-  /\ Cancels /\ run \notin Final /\ RowFree
+  /\ Cancels /\ created /\ run \notin Final /\ RowFree
   /\ run' = "canceled" /\ live' = FALSE /\ tx' = NoTx
   /\ wait' = [w \in Waits |-> IF wait[w] = "open" THEN "closed" ELSE wait[w]]
-  /\ UNCHANGED <<now, started, heard, died, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
+  /\ UNCHANGED <<now, created, claimed, born, started, heard, died, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
 
 \* The child runs are canceled after the commit, each in its own transaction, so that no transaction
 \* locks a parent and its child.
 CancelChild(w) ==
   /\ run = "canceled" /\ child[w] = "running" /\ child' = [child EXCEPT ![w] = "canceled"]
-  /\ UNCHANGED <<now, run, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, faults, bad>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, faults, bad>>
 
-CallStep == Claim \/ OpenLock \/ OpenCommit \/ Hear \/ Suspend \/ Complete \/ \E w \in Waits : OpenAsk(w)
+CallStep == Create \/ Claim \/ OpenLock \/ OpenCommit \/ Hear \/ Suspend \/ Complete \/ \E w \in Waits : OpenAsk(w)
 Other ==
   \/ \E e \in Events : EventCommit(e) \/ Match(e)
   \/ Tick \/ \E w \in Waits : Pick(w) \/ Fire(w) \/ ChildEnds(w) \/ Tell(w) \/ CancelChild(w)
@@ -258,15 +271,15 @@ TypeOK ==
   /\ ev \in [Events -> {"none", "holds", "stored"}] /\ marked \subseteq Events /\ heard \subseteq Waits
   /\ live => run = "running"
 
-\* An event stored after the run started is never missed: for each pair of an open wait and an unused
-\* event there is a mark, so a match that makes the pair is still to come.
+\* An event stored after the run was created is never missed: for each pair of an open wait and an
+\* unused event there is a mark, so a match that makes the pair is still to come.
 NoEventMissed ==
-  (run \notin Final /\ started # -1) =>
-     Cardinality(OpenEventWaits) <= Cardinality(marked) \/ Cardinality(Usable(log)) <= Cardinality(marked)
+  (run \notin Final /\ created) =>
+     Cardinality(OpenEventWaits) <= Cardinality(marked) \/ Cardinality(Owed) <= Cardinality(marked)
 \* A run uses each event once.
 EventOnce == \A v, w \in Waits : v # w /\ got[v] # None => got[v] # got[w]
-\* A run never takes an event stored before it started.
-NoOldEvent == \A w \in Waits : got[w] # None => \E i \in 1..Len(log) : log[i] = got[w] /\ i > started
+\* A run never takes an event stored before it was created.
+NoOldEvent == \A w \in Waits : got[w] # None => \E i \in 1..Len(log) : log[i] = got[w] /\ i > born
 \* A wait takes the oldest event it can.
 OldestFirst == "NotOldest" \notin bad
 \* A wait does not time out over an event that was stored in time.
