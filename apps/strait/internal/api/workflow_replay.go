@@ -55,7 +55,7 @@ func registerWorkflowReplayOps(api huma.API, s *Server) {
 		Summary: "Replay a dead letter of a workflow run",
 		Description: "Starts a new run of the workflow from the start, with the same input, on its current version, linked to the dead letter by replay_of_run_id. " +
 			"The dead letter does not change. One run replays a dead letter: a repeat of the request answers with that run and created false.",
-		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500, 503},
 	}, s.handleReplayWorkflowRun)
 }
 

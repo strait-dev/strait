@@ -36,3 +36,21 @@ func (q *PgQueQueue) AnnounceWorkflowRunInTx(ctx context.Context, tx store.DBTX,
 	}
 	return true, nil
 }
+
+// WorkflowRunCreatedInTx counts a new workflow run once on the usage meter, as a job run is counted
+// when it is enqueued, and then sends its ready event, both in the transaction that created it. A
+// refusal of the meter rolls the run back. A workflow run counts once however many calls or steps it
+// takes: only its creation passes here.
+func (q *PgQueQueue) WorkflowRunCreatedInTx(ctx context.Context, tx store.DBTX, run WorkflowRunReady) error {
+	created := &domain.JobRun{
+		Kind: domain.RunKindWorkflow, ID: run.RunID, ProjectID: run.ProjectID, Status: domain.RunStateQueued,
+		Priority: run.Priority, ExecutionMode: run.Mode, Attempt: 1,
+	}
+	if err := q.admitRuns(ctx, tx, []*domain.JobRun{created}); err != nil {
+		return fmt.Errorf("count workflow run: %w", err)
+	}
+	if _, err := q.AnnounceWorkflowRunInTx(ctx, tx, run); err != nil {
+		return err
+	}
+	return nil
+}

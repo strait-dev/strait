@@ -207,20 +207,28 @@ var insertWorkflowRunSQL = `
 WITH moved AS (
 	INSERT INTO runs (id, project_id, environment_id, kind, definition_id, version_id, state, attempt, max_attempts,
 		queue_name, priority, concurrency_key, dispatch_mode, payload, triggered_by, created_by, idempotency_key,
-		queued_at, expires_at, deadline_at)
+		queued_at, expires_at, deadline_at, replay_of_run_id, tags)
 	VALUES ($1::uuid, $2::uuid, $3::uuid, 'workflow', $4::uuid, $5::uuid, 'queued', 1, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14,
-		now(), now() + NULLIF($15::bigint, 0) * interval '1 microsecond', now() + NULLIF($16::bigint, 0) * interval '1 microsecond')
+		now(), now() + NULLIF($15::bigint, 0) * interval '1 microsecond', now() + NULLIF($16::bigint, 0) * interval '1 microsecond',
+		$17::uuid, COALESCE($18::jsonb, '{}'::jsonb))
 	RETURNING ` + runInsertMoved + `, expires_at
 ),` + runCreatedOutboxEffect + `,
 ` + runTimerEffect() + `
 SELECT m.created_at, m.expires_at, m.deadline_at FROM moved m`
 
 func insertWorkflowRun(ctx context.Context, db DBTX, run *domain.WorkflowRun, startWithin, runTimeout time.Duration) error {
+	return insertWorkflowRunLinked(ctx, db, run, startWithin, runTimeout, "", nil)
+}
+
+// insertWorkflowRunLinked is insertWorkflowRun for a run that replays replayOf, with the tags of that run.
+func insertWorkflowRunLinked(ctx context.Context, db DBTX, run *domain.WorkflowRun, startWithin, runTimeout time.Duration,
+	replayOf string, tags json.RawMessage,
+) error {
 	err := db.QueryRow(ctx, insertWorkflowRunSQL,
 		run.ID, run.ProjectID, nilIfEmptyString(run.EnvironmentID), run.WorkflowID, run.VersionID, run.MaxAttempts, run.QueueName,
 		run.Priority, nilIfEmptyString(run.ConcurrencyKey), string(run.DispatchMode), dbscan.NilIfEmptyRawMessage(run.Payload),
 		run.TriggeredBy, nilIfEmptyString(run.CreatedBy), nilIfEmptyString(run.IdempotencyKey),
-		startWithin.Microseconds(), runTimeout.Microseconds(),
+		startWithin.Microseconds(), runTimeout.Microseconds(), nilIfEmptyString(replayOf), dbscan.NilIfEmptyRawMessage(tags),
 	).Scan(&run.CreatedAt, &run.ExpiresAt, &run.DeadlineAt)
 	if err != nil {
 		return fmt.Errorf("create workflow run: %w", err)
@@ -269,4 +277,61 @@ func (q *Queries) getWorkflowRun(ctx context.Context, projectID, environmentID, 
 		run.Payload = payload
 	}
 	return &run, nil
+}
+
+// WorkflowReplayRunCreator returns the WorkflowRunCreator of the trigger: it creates the run that replays a dead
+// letter as a trigger creates a run, on the version the replay names, with the input, priority, concurrency key and
+// tags of the dead letter, and then calls created in the same transaction, so a replay is counted and queued as any
+// other run of the workflow.
+func WorkflowReplayRunCreator(created WorkflowRunCreated) WorkflowRunCreator {
+	return func(ctx context.Context, tx DBTX, source WorkflowReplaySource) (string, error) {
+		version, err := readWorkflowVersionForReplay(ctx, tx, source.ProjectID, source.VersionID)
+		if err != nil {
+			return "", err
+		}
+		run := &domain.WorkflowRun{
+			ID: uuid.Must(uuid.NewV7()).String(), ProjectID: source.ProjectID, EnvironmentID: source.EnvironmentID,
+			WorkflowID: source.WorkflowID, VersionID: source.VersionID, CodeVersion: version.codeVersion,
+			State: domain.RunStateQueued, Attempt: 1, MaxAttempts: version.maxAttempts, DispatchMode: version.mode,
+			QueueName: version.queue, Priority: source.Priority, ConcurrencyKey: source.ConcurrencyKey,
+			Payload: source.Payload, TriggeredBy: domain.TriggerReplay,
+		}
+		if source.PayloadRef != nil {
+			run.Payload = nil
+		}
+		if err := insertWorkflowRunLinked(ctx, tx, run, 0, version.runTimeout, source.RunID, source.Tags); err != nil {
+			return "", err
+		}
+		if source.PayloadRef != nil {
+			ref := *source.PayloadRef
+			owner := &domain.JobRun{ID: run.ID, ProjectID: run.ProjectID, ReplayOfRunID: source.RunID, PayloadRef: &ref}
+			if err := attachRunPayload(ctx, tx, owner); err != nil {
+				return "", err
+			}
+		}
+		if created != nil {
+			if err := created(ctx, tx, run); err != nil {
+				return "", err
+			}
+		}
+		return run.ID, nil
+	}
+}
+
+// readWorkflowVersionForReplay reads what a new run takes from the version a replay names.
+func readWorkflowVersionForReplay(ctx context.Context, db DBTX, projectID, versionID string) (workflowForTrigger, error) {
+	var t workflowForTrigger
+	var runTimeoutMS int64
+	err := db.QueryRow(ctx, `
+		SELECT code_version, max_attempts, COALESCE(run_timeout_ms, 0), dispatch_mode, queue_name
+		FROM workflow_versions WHERE id = $1::uuid AND project_id = $2::uuid`, versionID, projectID,
+	).Scan(&t.codeVersion, &t.maxAttempts, &runTimeoutMS, &t.mode, &t.queue)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflowForTrigger{}, ErrWorkflowNotReplayable
+	}
+	if err != nil {
+		return workflowForTrigger{}, fmt.Errorf("read the version of a replay: %w", err)
+	}
+	t.runTimeout = time.Duration(runTimeoutMS) * time.Millisecond
+	return t, nil
 }

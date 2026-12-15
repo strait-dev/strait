@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -109,6 +110,7 @@ func (q *Queries) RegisterWorkflows(ctx context.Context, scope TenantScope, reg 
 		return nil, err
 	}
 	if complete {
+		q.releaseHeldAfterRegistration(ctx, scope, known)
 		return known, nil
 	}
 
@@ -124,7 +126,28 @@ func (q *Queries) RegisterWorkflows(ctx context.Context, scope TenantScope, reg 
 	if err != nil {
 		return nil, fmt.Errorf("register workflows: %w", err)
 	}
+	q.releaseHeldAfterRegistration(ctx, scope, out)
 	return out, nil
+}
+
+// releaseHeldAfterRegistration queues the runs that the hold policy paused because their code version was gone,
+// for each version the registration names: the version answers again. It runs after the registration committed
+// and does not fail it, since the answer may carry a signing secret that is shown once; a release that fails is
+// logged, and the next registration, which repeats this one, releases the runs.
+func (q *Queries) releaseHeldAfterRegistration(ctx context.Context, scope TenantScope, out *WorkflowsRegistered) {
+	project, err := NewProjectScope(scope.ProjectID())
+	if err != nil {
+		slog.WarnContext(ctx, "release held workflow runs", "error", err)
+		return
+	}
+	for i := range out.Workflows {
+		if out.Workflows[i].VersionID == "" {
+			continue
+		}
+		if _, err := q.ReleaseHeldWorkflowRuns(ctx, project, out.Workflows[i].VersionID); err != nil {
+			slog.WarnContext(ctx, "release held workflow runs", "version_id", out.Workflows[i].VersionID, "error", err)
+		}
+	}
 }
 
 // GetRegisteredWorkflows reads what Strait knows of a registration. Each entry of Workflows has a

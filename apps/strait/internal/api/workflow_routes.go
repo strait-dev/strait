@@ -191,9 +191,13 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// workflowAPIError answers a refusal of the workflows service with its protocol code. Any other
+// workflowAPIError answers a refusal of the workflows service with its protocol code, and a
+// refusal of the usage meter, which counts a new run, as every run create answers it. Any other
 // error is a 500 that names no detail.
 func workflowAPIError(err error) error {
+	if usageErr := usageAPIError(err); usageErr != nil {
+		return usageErr
+	}
 	refusal, ok := errors.AsType[*workflows.Error](err)
 	if !ok {
 		return err

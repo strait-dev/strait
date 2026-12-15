@@ -643,6 +643,7 @@ type apiServerDeps struct {
 	encryptor          api.Encryptor
 	approvals          api.ApprovalService
 	workflows          *workflows.Service
+	workflowReplays    api.WorkflowReplayer
 	analyticsStore     api.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
 	usage              *usageRuntime
@@ -741,12 +742,13 @@ func startAPIServer(deps apiServerDeps) {
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		Approvals:            deps.approvals,
 		Workflows:            deps.workflows,
+		WorkflowReplays:      deps.workflowReplays,
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		LogDrainAllowlist:    deps.logDrainAllow,
 	})
-	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(workflows.NewSaver(queries), cfg.JWTSigningKey))
+	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(newWorkflowSaver(queries), cfg.JWTSigningKey))
 	registerAPIMetrics(deps.metrics, srv)
 
 	httpServer := &http.Server{
@@ -935,7 +937,7 @@ func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries
 		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		workers.WithVersion(version),
 		workers.WithSecretDecryptor(decryptor),
-		workers.WithStepSaver(workflows.NewSaver(queries)),
+		workers.WithStepSaver(newWorkflowSaver(queries)),
 	}
 	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
 		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
@@ -1194,17 +1196,37 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	return nil
 }
 
-// newWorkflows builds the code-first workflows service on queries. An endpoint address passes the
-// outbound guard of the deployment at registration, as at every call.
-func newWorkflows(queries *store.Queries, cfg *config.Config) (*workflows.Service, error) {
+// newWorkflowSaver builds the saver of workflow steps, which evaluates the filters of event waits as the timers
+// of waits and the delivery of events do.
+func newWorkflowSaver(queries *store.Queries) *workflows.Saver {
+	saver := workflows.NewSaver(queries)
+	saver.SetEventFilter(eventfilter.Eval)
+	return saver
+}
+
+// newWorkflows builds the code-first workflows service on queries, and the replays of their dead letters. An
+// endpoint address passes the outbound guard of the deployment at registration, as at every call. A new run, from a
+// trigger or a replay, is counted once on the usage meter and gets its ready event in the transaction that creates
+// it (runs).
+func newWorkflows(queries *store.Queries, cfg *config.Config, runs *queue.PgQueQueue) (*workflows.Service, api.WorkflowReplayer, error) {
+	created := func(ctx context.Context, tx store.DBTX, run *domain.WorkflowRun) error {
+		return runs.WorkflowRunCreatedInTx(ctx, tx, queue.WorkflowRunReady{
+			RunID: run.ID, ProjectID: run.ProjectID, Priority: run.Priority, Mode: run.DispatchMode,
+		})
+	}
 	service, err := workflows.New(workflows.Config{
-		Store:    queries,
-		CheckURL: httputil.AllowPrivate(cfg.AllowPrivateEndpoints).Validate,
+		Store:      queries,
+		CheckURL:   httputil.AllowPrivate(cfg.AllowPrivateEndpoints).Validate,
+		RunCreated: created,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("workflows: %w", err)
+		return nil, nil, fmt.Errorf("workflows: %w", err)
 	}
-	return service, nil
+	replays, err := workflows.NewReplays(queries, store.WorkflowReplayRunCreator(created))
+	if err != nil {
+		return nil, nil, fmt.Errorf("workflow replays: %w", err)
+	}
+	return service, replays, nil
 }
 
 // newApprovals builds the approvals module on queries. An answer and an expiry move the
