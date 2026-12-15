@@ -21,7 +21,7 @@ import (
 var (
 	writeSQL = regexp.MustCompile(`(?i)\b(INSERT\s+INTO|UPDATE\s+[a-z_]+(\s+(AS\s+)?[a-z]+)?\s+SET|DELETE\s+FROM|FOR\s+(NO\s+KEY\s+)?UPDATE)\b`)
 	// readName is how a method that only reads is named.
-	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|CostBudgetsForRun|Stream(Jobs|Pipelines|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkEnvironmentParent|checkSecretJob|checkJobUnused|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|CronPipelineRunExists|[cC]heckPipelineLoop|CheckPipelineStart|acquireWebhookProjectLimitLock)`)
+	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|CostBudgetsForRun|Stream(Jobs|Pipelines|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkEnvironmentParent|checkSecretJob|checkJobUnused|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues|EndpointSecrets)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|CronPipelineRunExists|[cC]heckPipelineLoop|CheckPipelineStart|acquireWebhookProjectLimitLock)`)
 	// bindsItself sets its scope in a transaction of its own: both purges remove
 	// the rows of a project that no longer reads as live.
 	bindsItself = []string{"forWrite", "PurgeProjectBatch", "PurgeRecordBatch"}
@@ -45,6 +45,8 @@ var (
 		"forRecord":                   "is the binding of a record's project",
 		"AnnounceProjectDelete":       "appends to the platform chain under a SystemScope; the project it names is the one deleted, not a tenant to write as",
 		"insertRecordEntry":           "is the Record writer, which appends the entries of many projects in one batch under the audit platform reason",
+		"admitChild":                  "runs in StartWorkflowChildAdmitted, which the timer driver of workflow waits calls across projects under the platform scope; the project id names the run quota to admit against, not a tenant to write as",
+		"holdChildAtLimit":            "runs in StartWorkflowChildAdmitted under the platform scope of the timer driver; the project id is the column of the invoke timer row it arms again, not a tenant to write as",
 		"RearmWorkflowTimer":          "the timer driver of workflow waits runs across projects under the platform scope; the project id is the column of the timer row it writes again, not a tenant to write as",
 	}
 	// boundByCaller are the helpers that write or lock on the transaction or the
@@ -58,7 +60,7 @@ var (
 		"holdEventKey",
 		"registerWorkflowsTx", "lockWorkflowsForRegistration", "registerWorkflowEndpoint", "insertWorkflowVersions",
 		"moveWorkflowVersions", "setCurrentWorkflowVersions", "lockWorkflowForTrigger", "triggerWorkflowTx", "workflowTriggerKeyHolder",
-		"lockWorkflowCall", "moveWorkflowCall", "endWorkflowCallInTx",
+		"lockWorkflowCall", "moveWorkflowCall", "endWorkflowCallInTx", "settleWorkflowCall",
 		"openWorkflowWaits", "lockWorkflowWaitRun", "holdWorkflowEventKeys",
 		"lockWorkflowControl", "pauseWorkflowRunNow", "workflowRunNotCanceled",
 	}

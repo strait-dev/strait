@@ -1006,9 +1006,8 @@ SELECT count(*) FROM moved`
 // of its lease ago neither locks nor writes it (leaseNotRenewedSQL): the lease has at least two
 // thirds left, the next beat comes within a third (STALE_THRESHOLD is at least three heartbeat
 // intervals), and the lease sweep reads the same heartbeat_at. A job attempt is always beaten, by
-// the same plan as before the condition.
-//
-// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+// the same plan as before the condition. Every run kind beats here: a claim, a run token or the job
+// run of a step names the run, and the kind is compared only for the lease a save renewed.
 const runHeartbeatSQL = `
 WITH beating AS MATERIALIZED (
 	SELECT a.id
@@ -1024,9 +1023,8 @@ UPDATE run_attempts a SET heartbeat_at = now() FROM beating b WHERE a.id = b.id`
 
 // runHeartbeatOneSQL is runHeartbeatSQL for one run. Its update locks the one open attempt it
 // writes and waits for no other row, so it cannot be part of a cycle of waits and needs no
-// ordered lock of its own. That lock is a write-ahead log record of its own (specs/lockorder).
-//
-// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+// ordered lock of its own. That lock is a write-ahead log record of its own (specs/lockorder). It
+// beats every run kind, as runHeartbeatSQL does.
 const runHeartbeatOneSQL = `
 UPDATE run_attempts a SET heartbeat_at = now()
 FROM runs r

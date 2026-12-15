@@ -38,6 +38,7 @@ func projectSlots(project string) string {
 // runningRunsOf is the FROM list and WHERE clause of the running runs r of the projects the condition
 // project selects, such as "= $1".
 func runningRunsOf(project string) string {
+	// run-kinds: job, workflow, agent, external. A slot of a job or of a workflow names the run.
 	return projectSlots(project) + runIsRunning + " WHERE r.project_id " + project
 }
 

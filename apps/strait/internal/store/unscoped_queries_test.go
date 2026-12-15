@@ -172,7 +172,7 @@ var unscopedStatements = map[string][]string{
 		"CloseLostWorkflowWaits", "CloseWorkflowWaitsOfEndedRuns", "LockWorkflowRuns", "NextWorkflowEventWaits",
 		"PassWorkflowEventKeys", "ReadOpenEventWaitsOfRuns", "ReadOpenWorkflowWaits", "ReadWorkflowChildEnds",
 		"RearmWorkflowWaitTimers", "ReleaseWorkflowCleanup", "ResolveWorkflowSteps", "ResolveWorkflowWaits",
-		"RunsOfWorkflowWaits", "StartWorkflowChild",
+		"RunsOfWorkflowWaits", "StartWorkflowChild", "StartWorkflowChildAdmitted", "LockWorkflowChildAdmission",
 	},
 	"works across projects for a background loop and takes no SystemScope": {
 		"ActivateDueRuns", "ActivateScheduledRuns", "AggregateCostStatsHourly", "AggregateHourlyStats",
@@ -205,7 +205,7 @@ var unscopedStatements = map[string][]string{
 	},
 	"runs the caller's statements, or sets the session up for them": {
 		"AcquireConn", "CheckPoolScope", "ContextReadingFrom", "ContextWithTx", "ContextWithTxEnd", "Defer",
-		"EnterPlatformScope", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
+		"EnterPlatformScope", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunInTxAnnouncingWorkflows", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
 		"SetAdmissionTimeouts", "WithSavepoint", "WithTx", "WithTxQueries",
 	},
 }

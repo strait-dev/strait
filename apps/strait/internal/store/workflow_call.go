@@ -56,6 +56,9 @@ const workflowCallRunColumns = `r.id::text, r.project_id::text, COALESCE(r.envir
 	COALESCE(v.budget_ms, 0), COALESCE(v.timeout_ms, 0), v.retry::text, w.version_gone_policy,
 	COALESCE(a.waits_resolved, 0), r.triggered_by IS NOT DISTINCT FROM 'cleanup'`
 
+// workflowCallRunFrom joins a run to its workflow, its version and its open attempt.
+//
+// run-kinds: workflow. The run joins its workflow and workflow version, which only a workflow run has.
 const workflowCallRunFrom = `
 FROM runs r
 JOIN workflows w ON w.id = r.definition_id AND w.project_id = r.project_id
