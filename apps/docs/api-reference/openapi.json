@@ -6689,6 +6689,27 @@
             "type": "string"
           },
           "condition": {},
+          "cost_gate_default_action": {
+            "description": "What the cost gate does when nobody answers in time: approve starts the job, reject fails the step. Absent is reject. Needs cost_gate_threshold_microusd.",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "cost_gate_threshold_microusd": {
+            "description": "For a job step: when the estimated cost of its job, in millionths of a US dollar, is over this, the step waits for an approval before its job starts. 0 or absent is no gate.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cost_gate_timeout_secs": {
+            "description": "Seconds the approval of the cost gate waits for an answer before cost_gate_default_action applies. 0 or absent is 3600. Needs cost_gate_threshold_microusd.",
+            "format": "int64",
+            "maximum": 2592000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "depends_on": {
             "items": {
               "type": "string"

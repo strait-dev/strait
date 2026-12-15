@@ -22,35 +22,39 @@ import (
 )
 
 type pipelineStepRequest struct {
-	JobID                   string                    `json:"job_id,omitempty"`
-	StepRef                 string                    `json:"step_ref" validate:"required"`
-	DependsOn               []string                  `json:"depends_on,omitempty"`
-	Condition               json.RawMessage           `json:"condition,omitempty"`
-	OnFailure               domain.FailurePolicy      `json:"on_failure,omitempty"`
-	Payload                 json.RawMessage           `json:"payload,omitempty"`
-	StepType                domain.PipelineStepType   `json:"step_type,omitempty"`
-	ApprovalTimeoutSecs     int                       `json:"approval_timeout_secs,omitempty"`
-	ApprovalApprovers       []string                  `json:"approval_approvers,omitempty"`
-	RetryMaxAttempts        int                       `json:"retry_max_attempts,omitempty" minimum:"0" maximum:"100" doc:"Attempts each run of the step may make. 0 or absent keeps the job's max_attempts."`
-	RetryBackoff            domain.RetryBackoffPolicy `json:"retry_backoff,omitempty"`
-	RetryInitialDelaySecs   int                       `json:"retry_initial_delay_secs,omitempty"`
-	RetryMaxDelaySecs       int                       `json:"retry_max_delay_secs,omitempty"`
-	TimeoutSecsOverride     int                       `json:"timeout_secs_override,omitempty"`
-	OutputTransform         string                    `json:"output_transform,omitempty"`
-	SubPipelineID           string                    `json:"sub_pipeline_id,omitempty"`
-	MaxNestingDepth         int                       `json:"max_nesting_depth,omitempty"`
-	EventKey                string                    `json:"event_key,omitempty"`
-	EventTimeoutSecs        int                       `json:"event_timeout_secs,omitempty"`
-	EventNotifyURL          string                    `json:"event_notify_url,omitempty"`
-	EventFilterExpr         json.RawMessage           `json:"event_filter_expr,omitempty" doc:"For a wait_for_event step: only an event whose payload matches resolves it."`
-	EventEmitKey            string                    `json:"event_emit_key,omitempty"`
-	SleepDurationSecs       int                       `json:"sleep_duration_secs,omitempty"`
-	ConcurrencyKey          string                    `json:"concurrency_key,omitempty"`
-	ResourceClass           string                    `json:"resource_class,omitempty"`
-	ExpectedDurationSecs    int                       `json:"expected_duration_secs,omitempty"`
-	StageNotifications      json.RawMessage           `json:"stage_notifications,omitempty"`
-	CompensationJobID       string                    `json:"compensation_job_id,omitempty"`
-	CompensationTimeoutSecs int                       `json:"compensation_timeout_secs,omitempty"`
+	JobID                 string                    `json:"job_id,omitempty"`
+	StepRef               string                    `json:"step_ref" validate:"required"`
+	DependsOn             []string                  `json:"depends_on,omitempty"`
+	Condition             json.RawMessage           `json:"condition,omitempty"`
+	OnFailure             domain.FailurePolicy      `json:"on_failure,omitempty"`
+	Payload               json.RawMessage           `json:"payload,omitempty"`
+	StepType              domain.PipelineStepType   `json:"step_type,omitempty"`
+	ApprovalTimeoutSecs   int                       `json:"approval_timeout_secs,omitempty"`
+	ApprovalApprovers     []string                  `json:"approval_approvers,omitempty"`
+	RetryMaxAttempts      int                       `json:"retry_max_attempts,omitempty" minimum:"0" maximum:"100" doc:"Attempts each run of the step may make. 0 or absent keeps the job's max_attempts."`
+	RetryBackoff          domain.RetryBackoffPolicy `json:"retry_backoff,omitempty"`
+	RetryInitialDelaySecs int                       `json:"retry_initial_delay_secs,omitempty"`
+	RetryMaxDelaySecs     int                       `json:"retry_max_delay_secs,omitempty"`
+	TimeoutSecsOverride   int                       `json:"timeout_secs_override,omitempty"`
+	OutputTransform       string                    `json:"output_transform,omitempty"`
+	SubPipelineID         string                    `json:"sub_pipeline_id,omitempty"`
+	MaxNestingDepth       int                       `json:"max_nesting_depth,omitempty"`
+	EventKey              string                    `json:"event_key,omitempty"`
+	EventTimeoutSecs      int                       `json:"event_timeout_secs,omitempty"`
+	EventNotifyURL        string                    `json:"event_notify_url,omitempty"`
+	EventFilterExpr       json.RawMessage           `json:"event_filter_expr,omitempty" doc:"For a wait_for_event step: only an event whose payload matches resolves it."`
+	EventEmitKey          string                    `json:"event_emit_key,omitempty"`
+	SleepDurationSecs     int                       `json:"sleep_duration_secs,omitempty"`
+	ConcurrencyKey        string                    `json:"concurrency_key,omitempty"`
+	ResourceClass         string                    `json:"resource_class,omitempty"`
+	// The cost gate of a job step. The engine reads these three: see holdAtCostGate in internal/pipelines.
+	CostGateThresholdMicrousd int64           `json:"cost_gate_threshold_microusd,omitempty" minimum:"0" doc:"For a job step: when the estimated cost of its job, in millionths of a US dollar, is over this, the step waits for an approval before its job starts. 0 or absent is no gate."`
+	CostGateTimeoutSecs       int             `json:"cost_gate_timeout_secs,omitempty" minimum:"0" maximum:"2592000" doc:"Seconds the approval of the cost gate waits for an answer before cost_gate_default_action applies. 0 or absent is 3600. Needs cost_gate_threshold_microusd."`
+	CostGateDefaultAction     string          `json:"cost_gate_default_action,omitempty" enum:"approve,reject" doc:"What the cost gate does when nobody answers in time: approve starts the job, reject fails the step. Absent is reject. Needs cost_gate_threshold_microusd."`
+	ExpectedDurationSecs      int             `json:"expected_duration_secs,omitempty"`
+	StageNotifications        json.RawMessage `json:"stage_notifications,omitempty"`
+	CompensationJobID         string          `json:"compensation_job_id,omitempty"`
+	CompensationTimeoutSecs   int             `json:"compensation_timeout_secs,omitempty"`
 }
 
 type createPipelineRequest struct {
