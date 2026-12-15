@@ -147,10 +147,8 @@ func TestSpecsWaitApprovalFSMsMatchCode(t *testing.T) {
 			"moveEventTrigger": "canceled",
 		}
 		// Statements that move a wait without the guard, with the reason they may.
-		unguarded := map[string]string{
-			// No caller outside tests; reported, since a caller would move a final wait.
-			"UpdateEventTriggerStatus": "no caller outside tests",
-		}
+		// None today.
+		unguarded := map[string]string{}
 		code := map[[2]string]bool{}
 		statements := movingStatements(t, "run_waits", "status",
 			regexp.MustCompile(`(?:\w+\.)?status\s*=\s*('waiting'|\$\d+)`))

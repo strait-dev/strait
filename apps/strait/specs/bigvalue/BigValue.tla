@@ -118,7 +118,7 @@ Take(o, v) ==
   /\ v \in got \/ ~Free(v)
   /\ row[v] \in {"stored", "used"} \/ ~TakeChecks
   /\ IF o \in CopyOwners /\ ~TakeOnCopy
-     \* The code today: decider.decideOutcome writes the output_ref of a workflow call into runs.result_ref,
+     \* The code before the fix: decider.decideOutcome wrote the output_ref of a workflow call into runs.result_ref,
      \* and childResult the result_ref of a child into its parent's journal row, with no TakeBigValues.
      THEN /\ copies' = [copies EXCEPT ![o] = v]
           /\ owner' = [owner EXCEPT ![o] = "here"]

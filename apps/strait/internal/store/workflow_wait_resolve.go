@@ -31,6 +31,9 @@ type WorkflowWaitResult struct {
 	StepState string
 	Result    json.RawMessage
 	ResultRef json.RawMessage
+	// FromRunID is the run whose result ResultRef copies, the child of an invoke. The parent takes the value from
+	// it, so it never refers to a value of another run it cannot reach.
+	FromRunID string
 	Error     json.RawMessage
 	TimedOut  bool
 }
@@ -238,6 +241,9 @@ type closedWait struct {
 func (q *Queries) resolveRunWaits(ctx context.Context, runID string, results []WorkflowWaitResult) (int, error) {
 	ended, err := q.closeFirstWaits(ctx, runID, results)
 	if err != nil || len(ended) == 0 {
+		return 0, err
+	}
+	if err := q.takeWaitResults(ctx, runID, ended, results); err != nil {
 		return 0, err
 	}
 	var (
@@ -455,4 +461,48 @@ func (q *Queries) RearmWorkflowWaitTimers(ctx context.Context, waitIDs []string)
 		return fmt.Errorf("rearm wait timers: %w", err)
 	}
 	return nil
+}
+
+// valueUnavailableError is the step error of a result whose large value its run could not take.
+const valueUnavailableError = `{"type":"strait.value_unavailable","message":"the result names a value this run cannot use","retry":false}`
+
+// takeWaitResults makes the run the owner of each large value a result of its waits copies into its journal, in the
+// transaction that writes the rows (design.md section 8 item 6, specs/bigvalue TakeOnCopy): the value then lives
+// until this run is deleted too. The value must be one the run the result comes from uploaded or owns, in the
+// project of this run. A result whose value cannot be taken is written as a failed step with no reference.
+func (q *Queries) takeWaitResults(ctx context.Context, runID string, ended map[string]closedWait, results []WorkflowWaitResult) error {
+	var projectID string
+	for i := range results {
+		r := &results[i]
+		if _, ok := ended[r.WaitID]; !ok || r.ResultRef == nil {
+			continue
+		}
+		if projectID == "" {
+			// run-kinds: workflow. The caller holds the run locked.
+			if err := q.db.QueryRow(ctx, `SELECT project_id::text FROM runs WHERE id = $1::uuid`, runID).Scan(&projectID); err != nil {
+				return fmt.Errorf("read the project of a workflow run: %w", err)
+			}
+		}
+		err := takeWaitResult(ctx, q.db, projectID, runID, r)
+		if err == nil {
+			continue
+		}
+		if !bigValueRefused(err) {
+			return err
+		}
+		r.StepState, r.Result, r.ResultRef, r.Error = StepStateFailed, nil, nil, json.RawMessage(valueUnavailableError)
+	}
+	return nil
+}
+
+func takeWaitResult(ctx context.Context, tx DBTX, projectID, runID string, r *WorkflowWaitResult) error {
+	var ref domain.ValueRef
+	if err := json.Unmarshal(r.ResultRef, &ref); err != nil {
+		return BigValueNotFound("")
+	}
+	from := []ValueOwner{RunValueOwner(projectID, runID)}
+	if r.FromRunID != "" {
+		from = append(from, RunValueOwner(projectID, r.FromRunID))
+	}
+	return TakeBigValues(ctx, tx, RunValueOwner(projectID, runID), from, ref)
 }

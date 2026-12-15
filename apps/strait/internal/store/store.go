@@ -335,7 +335,6 @@ type EventTriggerStore interface {
 	GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
 	GetEventTriggerByStepRunID(ctx context.Context, stepRunID string) (*domain.EventTrigger, error)
 	GetEventTriggerByJobRunID(ctx context.Context, jobRunID string) (*domain.EventTrigger, error)
-	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, pipelineRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
 	CancelEventTriggerByJobRun(ctx context.Context, jobRunID string) error

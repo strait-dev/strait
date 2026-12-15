@@ -322,7 +322,7 @@ func (b *waitBatch) startChildren(ctx context.Context, q *store.Queries) ([]stor
 // strait.child_failed.
 func childResult(end *store.WorkflowChildEnd) store.WorkflowWaitResult {
 	result := store.WorkflowWaitResult{
-		WaitID: end.WaitID, RunID: end.ParentRunID, WaitState: store.WorkflowWaitResolved,
+		WaitID: end.WaitID, RunID: end.ParentRunID, WaitState: store.WorkflowWaitResolved, FromRunID: end.ChildRunID,
 	}
 	if end.State == domain.RunStateCompleted {
 		result.StepState, result.Result, result.ResultRef = StepCompleted, end.Result, end.ResultRef

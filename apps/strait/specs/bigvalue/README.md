@@ -30,7 +30,7 @@ and `internal/store/bigvalue.go`.
 | `SweepForget` | `Values.forget` |
 | `PutCrash`, `SweepCrash` | the process dies, or loses the answer |
 | `TagDeletes` | a lifecycle rule of the bucket; only in a Broken configuration |
-| `Take` of a `CopyOwners` owner | `decider.decideOutcome` writes the `output_ref` of a workflow call into `runs.result_ref`, and `childResult` copies the `result_ref` of a child into the journal row of its parent: with TakeOnCopy false, as the code is, the key is written into `copies` and no row of `big_value_refs` |
+| `Take` of a `CopyOwners` owner | `store.takeWorkflowOutput` in `store.EndWorkflowCall`, the transaction that writes `runs.result_ref` from the `output_ref` of a workflow call, and `store.takeWaitResults` in `store.ResolveWorkflowWaits`, the transaction that writes the `result_ref` of a child into the journal row of its parent: both call `TakeBigValues` (TakeOnCopy). With TakeOnCopy false, as the code was, the key is written into `copies` and no row of `big_value_refs` |
 
 ## Configurations
 
@@ -47,8 +47,8 @@ and `internal/store/bigvalue.go`.
 | `BigValueBrokenNoReservation.cfg` | no row before the upload | breaks `EveryObjectIsKnown` |
 | `BigValueBrokenLateUpload.cfg` | a delete does not wait for the end of the upload | breaks `EveryObjectIsKnown` |
 | `BigValueBrokenNoSweep.cfg` | the sweep stops | breaks `NoOrphanForEver` |
-| `BigValueCopy.cfg` | owner 2 copies a reference and takes the value (`TakeOnCopy`) | hold |
-| `BigValueFindingCopy.cfg` | owner 2 copies a reference as the code does | breaks `ReferenceHasItsObject`: the sweep finds no owner and deletes the object the copy names |
+| `BigValueCopy.cfg` | the code: owner 2 copies a reference and takes the value (`TakeOnCopy`); `TestEndWorkflowCall_OutputTakesItsValue` and `TestResolveWorkflowWaits_ChildResultTakesItsValue` conform to it | hold |
+| `BigValueBrokenCopy.cfg` | owner 2 copies a reference as the code did before the fix | breaks `ReferenceHasItsObject`: the sweep finds no owner and deletes the object the copy names |
 
 ## Not in the model
 

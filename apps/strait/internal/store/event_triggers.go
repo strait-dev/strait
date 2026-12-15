@@ -242,45 +242,6 @@ func (q *Queries) GetEventTriggerByJobRunID(ctx context.Context, jobRunID string
 	return trigger, nil
 }
 
-// UpdateEventTriggerStatus updates the status and related fields of an event trigger.
-func (q *Queries) UpdateEventTriggerStatus(
-	ctx context.Context,
-	id string,
-	status string,
-	responsePayload json.RawMessage,
-	receivedAt *time.Time,
-	errMsg string,
-) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEventTriggerStatus")
-	defer span.End()
-
-	query := `
-		UPDATE run_waits
-		SET status = $1,
-		    response_payload = $2,
-		    received_at = $3,
-		    error = $4
-		WHERE id = $5`
-
-	tag, err := q.db.Exec(
-		ctx,
-		query,
-		status,
-		dbscan.NilIfEmptyRawMessage(responsePayload),
-		receivedAt,
-		dbscan.NilIfEmptyString(errMsg),
-		id,
-	)
-	if err != nil {
-		return fmt.Errorf("update event trigger status: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
-	}
-
-	return nil
-}
-
 // eventTriggerInScope is the SQL condition that an event trigger belongs to the live project bound
 // to parameter project and, when the next parameter is not empty, to that environment.
 func eventTriggerInScope(project int) string {

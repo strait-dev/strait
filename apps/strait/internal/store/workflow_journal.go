@@ -112,8 +112,16 @@ type WorkflowSavedStep struct {
 // gets no row back and writes nothing.
 //
 // A row already in the journal is kept, so its first save wins and a repeat gets it back. Only the next try of a
-// step that failed with tries left changes the row. The first save of a call carries met, the rows the code of the
-// call walked; the journal must hold exactly that many rows that other claims saved (specs/workflowversion).
+// step that failed with tries left changes the row, and only to a state a try ends in: a running step never
+// becomes waiting (design.md section 2, domain.TransitionStep). The first save of a call carries met, the rows the
+// code of the call walked; the journal must hold exactly that many rows that other claims first saved, so the
+// retry of a row by this claim, saved and then sent again, is not a change of code (specs/workflowall-tools,
+// MetFix).
+//
+// Each save is judged by workflow_journal_counts once its attempt is held, in a snapshot taken after the lock
+// (specs/groupcommit, rule 3), and against the new rows of the saves of its run before it in the round, so that
+// saves of one run that share a statement together stay within max_steps (rule 7). A save refused as over the
+// limit still counts for those after it: a refusal too many, never a row too many.
 const workflowSaveSQL = `
 WITH saves AS MATERIALIZED (
 	SELECT * FROM unnest($1::int[], $2::uuid[], $3::uuid[], $4::text[], $5::int[], $6::bigint[], $7::int[], $8::int[],
@@ -141,26 +149,27 @@ held AS MATERIALIZED (
 	ORDER BY a.run_id
 	FOR NO KEY UPDATE OF a
 ),
-judged AS MATERIALIZED (
-	SELECT h.save, h.attempt_id,
-		CASE
-			WHEN q.met >= 0 AND q.met <> (
-				SELECT count(*) FROM workflow_run_steps s WHERE s.run_id = q.run_id AND s.saved_claim <> q.claim)
-				THEN 'code_changed'
-			WHEN n.fresh > 0 AND (
-				SELECT count(*) FROM (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = q.run_id LIMIT q.max_steps + 1) c
-			) + n.fresh > q.max_steps
-				THEN 'too_many_steps'
-			ELSE 'saved'
-		END AS verdict,
-		n.fresh
+counted AS MATERIALIZED (
+	SELECT h.save, h.attempt_id, q.run_id, q.max_steps, n.total, n.fresh,
+		q.met >= 0 AND q.met <> n.others AS code_changed
 	FROM held h
 	JOIN saves q ON q.save = h.save
-	CROSS JOIN LATERAL (
-		SELECT count(*) AS fresh FROM asked k
-		WHERE k.save = q.save
-		  AND NOT EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = q.run_id AND s.step_key = k.step_key)
-	) n
+	CROSS JOIN LATERAL workflow_journal_counts(q.run_id, q.claim, q.met >= 0, q.max_steps + 1,
+		ARRAY(SELECT k.step_key FROM asked k WHERE k.save = q.save)) n
+),
+judged AS MATERIALIZED (
+	SELECT c.save, c.attempt_id,
+		CASE
+			WHEN c.code_changed THEN 'code_changed'
+			WHEN c.fresh > 0 AND c.total + c.earlier + c.fresh > c.max_steps THEN 'too_many_steps'
+			ELSE 'saved'
+		END AS verdict,
+		c.fresh
+	FROM (
+		SELECT c.*, COALESCE(sum(c.fresh) FILTER (WHERE NOT c.code_changed) OVER (
+			PARTITION BY c.run_id ORDER BY c.save ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS earlier
+		FROM counted c
+	) c
 ),
 beat AS (
 	UPDATE run_attempts a SET
@@ -178,7 +187,7 @@ beat AS (
 written AS (
 	INSERT INTO workflow_run_steps AS s (run_id, step_key, project_id, counter, attempt, saved_claim, started_at,
 		first_failed_at, next_try_at, defer_order, result_size, branch, name, kind, state, decided_by, error, result_ref,
-		result)
+		result, first_claim)
 	SELECT q.run_id, k.step_key, q.project_id, k.counter, k.step_attempt, q.claim,
 		now() - make_interval(secs => k.took_ms / 1000.0),
 		CASE WHEN k.state IN ('running', 'failed') THEN now() END,
@@ -187,21 +196,21 @@ written AS (
 			SELECT count(*) FROM workflow_run_steps d WHERE d.run_id = q.run_id AND d.kind = 'defer'
 		) + row_number() OVER (PARTITION BY q.run_id, k.kind = 'defer' ORDER BY k.save, k.ord) END,
 		COALESCE(octet_length(k.result), 0), k.branch, k.name, k.kind, ` + workflowWaitStateSQL + `, NULLIF(k.decided_by, ''),
-		` + workflowWaitErrorSQL + `, k.result_ref::json, k.result::json
+		` + workflowWaitErrorSQL + `, k.result_ref::json, k.result::json, q.claim
 	FROM asked k
 	JOIN saves q ON q.save = k.save
 	JOIN judged j ON j.save = k.save AND j.verdict = 'saved'
 	ORDER BY q.run_id, k.step_key
 	ON CONFLICT (run_id, step_key) DO UPDATE SET
-		state = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.state ELSE s.state END,
-		saved_claim = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.saved_claim ELSE s.saved_claim END,
-		saved_at = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.saved_at ELSE s.saved_at END,
-		next_try_at = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.next_try_at ELSE s.next_try_at END,
-		result_size = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.result_size ELSE s.result_size END,
-		error = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.error ELSE s.error END,
-		result_ref = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.result_ref ELSE s.result_ref END,
-		result = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.result ELSE s.result END,
-		attempt = CASE WHEN s.state = 'running' AND excluded.attempt > s.attempt THEN excluded.attempt ELSE s.attempt END
+		state = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.state ELSE s.state END,
+		saved_claim = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.saved_claim ELSE s.saved_claim END,
+		saved_at = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.saved_at ELSE s.saved_at END,
+		next_try_at = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.next_try_at ELSE s.next_try_at END,
+		result_size = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.result_size ELSE s.result_size END,
+		error = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.error ELSE s.error END,
+		result_ref = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.result_ref ELSE s.result_ref END,
+		result = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.result ELSE s.result END,
+		attempt = CASE WHEN ` + workflowNextTrySQL + ` THEN excluded.attempt ELSE s.attempt END
 	RETURNING s.run_id, s.step_key, s.state, s.attempt, s.decided_by, s.timed_out, s.child_run_id,
 		GREATEST(0, (extract(epoch FROM s.next_try_at - now()) * 1000)::bigint) AS retry_in_ms,
 		old.attempt IS DISTINCT FROM new.attempt AS fresh,
@@ -219,6 +228,11 @@ JOIN judged j ON j.save = q.save
 LEFT JOIN asked k ON k.save = q.save AND j.verdict = 'saved'
 LEFT JOIN written w ON w.run_id = q.run_id AND w.step_key = k.step_key
 ORDER BY q.save, k.ord`
+
+// workflowNextTrySQL says a save is the next try of a running step: a later attempt, ended in a state a try ends
+// in. Only then does the save change a row that is there; it never touches first_claim.
+const workflowNextTrySQL = `s.state = 'running' AND excluded.attempt > s.attempt
+		AND excluded.state IN ('running', 'completed', 'failed')`
 
 // workflowRunEndedSQL tells a save that lost its claim from one whose run is over.
 const workflowRunEndedSQL = `
@@ -663,7 +677,7 @@ type WorkflowStepResolution struct {
 
 // workflowResolveSQL ends the waits of steps of one run and counts them on the run's attempt, so the reply to the
 // next save of a call tells it of them. It locks the attempt before the journal rows, as a save does, and a step
-// that is no longer waiting is left as it is.
+// that is no longer waiting is left as it is. A wait ends completed or failed, never running (design.md section 2).
 const workflowResolveSQL = `
 WITH asked AS (
 	SELECT * FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bool[]) WITH ORDINALITY
@@ -671,7 +685,7 @@ WITH asked AS (
 ),
 open AS MATERIALIZED (
 	SELECT s.step_key FROM workflow_run_steps s JOIN asked k ON k.step_key = s.step_key
-	WHERE s.run_id = $1::uuid AND s.state = 'waiting'
+	WHERE s.run_id = $1::uuid AND s.state = 'waiting' AND k.state IN ('completed', 'failed')
 ),
 counted AS (
 	UPDATE run_attempts a SET waits_resolved = COALESCE(a.waits_resolved, 0) + (SELECT count(*) FROM open)
@@ -686,7 +700,7 @@ UPDATE workflow_run_steps s SET
 	result_size = COALESCE(octet_length(k.result), 0), timed_out = k.timed_out,
 	resolved_seq = (SELECT before FROM counted) + (SELECT count(*) FROM open o WHERE o.step_key <= s.step_key)
 FROM asked k
-WHERE s.run_id = $1::uuid AND s.step_key = k.step_key AND s.state = 'waiting'
+WHERE s.run_id = $1::uuid AND s.step_key = k.step_key AND s.state = 'waiting' AND k.state IN ('completed', 'failed')
 RETURNING s.step_key`
 
 // ResolveWorkflowSteps ends the waits of steps of a run. It returns how many it ended. The caller holds the run

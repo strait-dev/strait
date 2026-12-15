@@ -208,9 +208,9 @@ func TestSaveWorkflowSteps_ClaimCheck(t *testing.T) {
 		WITH a AS (UPDATE run_attempts SET outcome = 'canceled', finished_at = now() WHERE run_id = $1)
 		UPDATE runs SET state = 'canceled', finished_at = now() WHERE id = $1`, run)
 	require.NoError(t, err)
-	record(t, r, "Cancel", nil, wftrace.Run("canceled"))
-	// The call hears its claim is gone and its attempt is closed.
-	record(t, r, "Dropped", []any{1}, wftrace.Set("open", false))
+	// The cancel closes the attempt in its transaction, and the call hears its claim is gone.
+	record(t, r, "Cancel", nil, wftrace.Run("canceled"), wftrace.Set("open", false))
+	record(t, r, "Dropped", []any{1})
 	assert.Equal(t, store.WorkflowRunEnded, j.saveOne(t, j.save(run, claim, -1, stepWrite("e", `1`))).Verdict)
 	see(t, r)
 

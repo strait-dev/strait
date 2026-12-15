@@ -8873,49 +8873,6 @@ func TestEventTriggerGetByJobRunID(t *testing.T) {
 		ID)
 }
 
-func TestUpdateEventTriggerStatus(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-event-trigger-update-status-" + newID())
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
-	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-update-status-"+newID(), time.Now().UTC().Add(-time.Minute), nil, nil)
-
-	response := json.RawMessage(`{"ok":true}`)
-	receivedAt := time.Now().UTC().Truncate(time.Microsecond)
-	errMsg := "delivery failed once"
-	require.NoError(t, q.UpdateEventTriggerStatus(ctx, trigger.
-		ID, domain.
-		EventTriggerStatusReceived,
-
-		response,
-		&receivedAt,
-		errMsg,
-	))
-
-	got, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		got.
-			Status)
-	require.False(t, got.ReceivedAt ==
-		nil ||
-		!got.ReceivedAt.
-			Equal(receivedAt))
-	require.True(t, jsonEqual(got.ResponsePayload,
-
-		response,
-	))
-	require.Equal(t, errMsg,
-
-		got.Error,
-	)
-}
-
 func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

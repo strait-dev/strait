@@ -58,8 +58,9 @@ Each rule is a constant; the Broken configuration of a rule turns it off.
 | LostOpensClosed | a wait opened under a branch that lost is closed as it opens (`workflow_branch_lost`) |
 | SweepKeeps | the sweep of events keeps one that an unfinished run created before it may take |
 
-Four fixes are constants too, FALSE in the configurations of the code as it is: MetFix, EndLocksAttempt,
-SweepPauses and EndClosesWaits (see Findings).
+Four fixes are constants too: MetFix, EndLocksAttempt, SweepPauses and EndClosesWaits (see Findings).
+The code has the first two, so the configurations of the code turn them on and check their promises;
+SweepPauses and EndClosesWaits are still FALSE there.
 
 ## What each action stands for
 
@@ -85,19 +86,23 @@ SweepPauses and EndClosesWaits (see Findings).
 
 ## Findings
 
-Each Finding configuration is the code as it is, and fails on the promise it names.
+Each finding was the code as it was. The first two are fixed, and their Broken configuration keeps the old code
+as a mutation that fails on the promise it names. The third is still the code.
 
-1. `WorkflowAllToolsFindingMetResend.cfg`, `NoFalseCodeChange`. Call 1 saves `r` running. Call 2 walks
-   the journal (met 1), and its first save holds `r` completed after its retry; the server updates the row
-   and sets saved_claim to 2. The reply is lost and the client sends the same bytes again. Now no row has
-   saved_claim other than 2, so met 1 does not match, the answer is code_changed and the run goes to the
+1. `WorkflowAllToolsBrokenMetResend.cfg`, `NoFalseCodeChange`. Call 1 saves `r` running. Call 2 walks
+   the journal (met 1), and its first save holds `r` completed after its retry; the server updated the row
+   and set saved_claim to 2. The reply is lost and the client sends the same bytes again. No row had
+   saved_claim other than 2, so met 1 did not match, the answer was code_changed and the run went to the
    dead letter queue with no cleanup run. Protocol line 213 says a repeated save gets 200 and met is not
-   checked. Fix (MetFix): count rows by the claim that first saved them, or skip met for a repeated save.
-2. `WorkflowAllToolsFindingEndRace.cfg`, `ProgressSurvives`. The engine times a call out. lockWorkflowCall
-   locks the run and reads that the claim saved nothing. A save of the same claim commits in between,
-   because it locks only the attempt. The move counts the call as empty: attempt plus one, or the dead
-   letter queue at max_attempts, though the call saved a step. Fix (EndLocksAttempt): lock the attempt
-   too in workflowCallLockSQL (FOR NO KEY UPDATE OF r, a).
+   checked. Fixed (MetFix): `workflow_run_steps.first_claim` keeps the claim that first saved a row, and met
+   counts by it (migration 991000, workflow_journal_counts). Test:
+   `store_test.TestSaveWorkflowSteps_ResentRetryIsNoCodeChange`.
+2. `WorkflowAllToolsBrokenEndRace.cfg`, `ProgressSurvives`. The engine times a call out. lockWorkflowCall
+   locked the run and read that the claim saved nothing. A save of the same claim committed in between,
+   because it locks only the attempt. The move counted the call as empty: attempt plus one, or the dead
+   letter queue at max_attempts, though the call saved a step. Fixed (EndLocksAttempt): workflowCallLockSQL
+   locks the open attempt after the run while the claim holds it, and workflowCallSavedSQL reads what the
+   claim saved in a later statement. Test: `store_test.TestEndWorkflowCall_SaveWaitsForTheEnd`.
 3. `WorkflowAllToolsFindingSweepPause.cfg`, `PauseNotLost`. A person asks to pause a running run. The
    lease of its call runs out; the sweep ends the call as failed and queues the run, and the next claim
    resets pause_requested. The pause is gone. Fix (SweepPauses): the sweep pauses a run that has a pause
@@ -142,20 +147,20 @@ so with them a walk ends after 7 steps on average. The first walk leaves them ou
 (3.5 million states, 35 seconds). Both passed on the model before the join. On the joined model
 (child start, cancel timer, lost branches, event sweep) both pass again: 20.0 million states in
 6 minutes 6 seconds, and 4.0 million states in 1 minute 14 seconds, each in 48 MB.
-Both use the Fixed configuration, so that the four findings above do not stop the walk, and every
+Both use the Fixed configuration, so that the open findings above do not stop the walk, and every
 promise is checked.
 
 ## Configurations
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowAllTools.cfg` | the code as it is, ends, no pause or deploy | holds, 8,666,458 states |
-| `WorkflowAllToolsPause.cfg` | the code as it is, pause and deploy, no ends | holds, 13,258,207 states |
+| `WorkflowAllTools.cfg` | the code as it is (MetFix and EndLocksAttempt on), ends, no pause or deploy | holds, 8,666,458 states |
+| `WorkflowAllToolsPause.cfg` | the code as it is (MetFix and EndLocksAttempt on), pause and deploy, no ends | holds, 13,258,207 states |
 | `WorkflowAllToolsFixed.cfg` | the four fixes on, every promise, ends | holds, 6,180,385 states |
 | `WorkflowAllToolsFixedPause.cfg` | the four fixes on, every promise, pause and deploy | holds, 7,385,455 states |
 | `WorkflowAllToolsFindingChildRuns.cfg` | the code as it is | breaks `CancelReachesChild` |
-| `WorkflowAllToolsFindingMetResend.cfg` | the code as it is | breaks `NoFalseCodeChange` |
-| `WorkflowAllToolsFindingEndRace.cfg` | the code as it is | breaks `ProgressSurvives` |
+| `WorkflowAllToolsBrokenMetResend.cfg` | met counts by the claim that last saved a row | breaks `NoFalseCodeChange` |
+| `WorkflowAllToolsBrokenEndRace.cfg` | the end of a call locks only the run | breaks `ProgressSurvives` |
 | `WorkflowAllToolsFindingSweepPause.cfg` | the code as it is | breaks `PauseNotLost` |
 | `WorkflowAllToolsBroken.cfg` | no claim check on a save | breaks `NoStaleSave` |
 | `WorkflowAllToolsBrokenOwnResult.cfg` | no claim check, and the client goes on with its own result | breaks `SamePast` |
