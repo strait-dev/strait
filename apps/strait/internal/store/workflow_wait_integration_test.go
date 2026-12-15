@@ -306,6 +306,13 @@ func TestConform_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t *te
 	run := w.runningWorkflow(t)
 	record(t, rec, "Create", nil, wftrace.Set("created", true))
 	record(t, rec, "Claim", nil, wftrace.Run("running"))
+	// The parent and the job live in an environment, so the child shows which environment it takes.
+	env := &domain.Environment{Name: "prd", Slug: "prd-" + newID()}
+	require.NoError(t, w.q.CreateEnvironment(t.Context(), scopedProject(w.project), env))
+	_, err := w.Pool.Exec(t.Context(), `UPDATE jobs SET environment_id = $2 WHERE id = $1`, w.definition, env.ID)
+	require.NoError(t, err)
+	_, err = w.Pool.Exec(t.Context(), `UPDATE runs SET environment_id = $2 WHERE id = $1`, run, env.ID)
+	require.NoError(t, err)
 
 	spec := store.WorkflowWaitSpec{Kind: store.WorkflowWaitInvoke, Invoke: &store.WorkflowInvokeTarget{
 		Kind: store.InvokeJob, Slug: w.jobSlug, Input: json.RawMessage(`{"to":"a"}`),
@@ -338,16 +345,19 @@ func TestConform_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t *te
 		}
 	}
 	var (
-		children int
-		parent   string
-		kind     string
+		children    int
+		parent      string
+		kind        string
+		environment *string
 	)
 	require.NoError(t, w.Pool.QueryRow(t.Context(), `
-		SELECT count(*) OVER (), parent_run_id::text, kind FROM runs WHERE parent_run_id = $1`, run).
-		Scan(&children, &parent, &kind))
+		SELECT count(*) OVER (), parent_run_id::text, kind, environment_id::text FROM runs WHERE parent_run_id = $1`, run).
+		Scan(&children, &parent, &kind, &environment))
 	assert.Equal(t, 1, children, "one child, also when its start is repeated")
 	assert.Equal(t, run, parent)
 	assert.Equal(t, "job", kind)
+	require.NotNil(t, environment, "the child job run has an environment")
+	assert.Equal(t, env.ID, *environment, "the child job run runs in the environment of its parent")
 	ends, err := w.q.ReadWorkflowChildEnds(ctx, []store.WorkflowChildRef{{ProjectID: w.project, RunID: child}})
 	require.NoError(t, err)
 	assert.Empty(t, ends, "a child that has not ended tells its parent nothing")
