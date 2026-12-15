@@ -140,7 +140,11 @@ func (q *Queries) closeLostWaitsOfRun(ctx context.Context, runID string, waits [
 		return nil
 	}
 	// Waits before the journal (specs/workflowwaitlocks, rule 1).
-	if err := q.closeSelectLosers(ctx, runID, closing); err != nil {
+	runs := make([]string, len(closing))
+	for i := range runs {
+		runs[i] = runID
+	}
+	if err := q.closeSelectLosers(ctx, runs, closing); err != nil {
 		return err
 	}
 	if len(failing) == 0 {
