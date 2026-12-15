@@ -46,8 +46,10 @@ type WorkflowSave struct {
 	RunID, ProjectID string
 	// EnvironmentID is the environment the caller is bound to, or empty for every environment of the project.
 	EnvironmentID string
-	Attempt       int
-	Claim         int64
+	// Attempt is the attempt of the call, or 0 for the one open attempt of the claim, as a worker's save names
+	// none.
+	Attempt int
+	Claim   int64
 	// WorkerID and AssignmentID name the task of a worker that sends the save on its stream. Both are empty
 	// over HTTP, where the run token is the proof.
 	WorkerID, AssignmentID string
@@ -127,7 +129,7 @@ held AS MATERIALIZED (
 	SELECT q.save, q.run_id, a.id AS attempt_id, a.heartbeat_at, a.lease_duration, a.pause_requested, a.waits_resolved,
 		a.saved_steps
 	FROM saves q
-	JOIN run_attempts a ON a.run_id = q.run_id AND a.attempt_number = q.run_attempt
+	JOIN run_attempts a ON a.run_id = q.run_id AND (q.run_attempt = 0 OR a.attempt_number = q.run_attempt)
 	WHERE a.project_id = q.project_id AND a.claim_generation = q.claim AND a.outcome IS NULL
 	  AND (q.environment_id = '' OR a.environment_id = NULLIF(q.environment_id, '')::uuid)
 	  AND (q.assignment_id = '' OR EXISTS (

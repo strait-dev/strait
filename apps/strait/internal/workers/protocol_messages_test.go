@@ -97,7 +97,7 @@ func TestProtocolMessages(t *testing.T) {
 			workerMessageTokenRefresh: workerMessageHandle,
 			workerMessageDrain:        workerMessageHandle,
 			workerMessageToolCatalog:  workerMessageIgnore,
-			workerMessageStepSave:     workerMessageIgnore,
+			workerMessageStepSave:     workerMessageHandle,
 			workerMessageUnknown:      workerMessageRefuse,
 		}
 		require.Len(t, workerMessageRules, len(kinds), "every kind has a rule")

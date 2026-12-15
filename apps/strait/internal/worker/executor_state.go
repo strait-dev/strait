@@ -31,7 +31,9 @@ type Executor struct {
 	httpClient  *http.Client
 	// endpointGuard is the deployment's outbound guard, for the URLs the executor
 	// chooses itself.
-	endpointGuard  httputil.Guard
+	endpointGuard httputil.Guard
+	// workflowCalls makes the calls of workflow runs. Nil leaves a claimed workflow run to its lease.
+	workflowCalls  WorkflowCaller
 	pollInterval   time.Duration
 	wakePollGap    time.Duration
 	wakePollGapMax time.Duration

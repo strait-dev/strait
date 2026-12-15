@@ -40,6 +40,10 @@ func (e *Executor) execute(ctx context.Context, run *domain.JobRun) {
 
 func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	run := ec.Run
+	if run.Kind == domain.RunKindWorkflow {
+		e.executeWorkflowCall(ctx, run)
+		return
+	}
 
 	job, policy, ok := e.resolveDispatchJobAndPolicy(ctx, run)
 	if !ok {

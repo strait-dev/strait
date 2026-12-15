@@ -54,6 +54,7 @@ import (
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workers"
+	"strait/internal/workflows"
 )
 
 const (
@@ -741,6 +742,7 @@ func startAPIServer(deps apiServerDeps) {
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		LogDrainAllowlist:    deps.logDrainAllow,
+		WorkflowSteps:        workflows.NewSaver(queries),
 	})
 	registerAPIMetrics(deps.metrics, srv)
 
@@ -930,6 +932,7 @@ func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries
 		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		workers.WithVersion(version),
 		workers.WithSecretDecryptor(decryptor),
+		workers.WithStepSaver(workflows.NewSaver(queries)),
 	}
 	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
 		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
@@ -1087,6 +1090,7 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	stopGateways := applyWorkersToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
+	setWorkflowEngine(exec, cfg, deps.dispatch.queries)
 	if workerPlane != nil {
 		workerPlane.SetRunResultFinalizer(exec)
 	}
