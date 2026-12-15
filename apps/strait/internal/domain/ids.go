@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -372,8 +373,10 @@ func acceptedUUID(id uuid.UUID) bool {
 type IDGenerator struct {
 	now func() time.Time
 
-	mu sync.Mutex
-	ms uint64
+	mu      sync.Mutex
+	entropy [1024]byte
+	pos     int
+	ms      uint64
 	// hi and lo hold the 74 bits after the timestamp: 10 bits in hi, 64 in lo.
 	hi uint64
 	lo uint64
@@ -389,6 +392,10 @@ var defaultIDGenerator = NewIDGenerator(time.Now)
 // NewID returns a new UUIDv7 from the process-wide generator.
 func NewID() uuid.UUID { return defaultIDGenerator.New() }
 
+// NewIDString returns a new UUIDv7 from the process-wide generator in its
+// lower-case text form, formatting it in one allocation.
+func NewIDString() string { return defaultIDGenerator.NewString() }
+
 const (
 	idMaxMillis = 1<<48 - 1
 	idHiMask    = 1<<10 - 1
@@ -399,13 +406,10 @@ const (
 // monotonic random), so the timestamp stays the real one for any realistic
 // burst.
 func (g *IDGenerator) New() uuid.UUID {
-	var entropy [16]byte
-	// crypto/rand.Read never returns an error; it stops the process instead.
-	_, _ = rand.Read(entropy[:])
-
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	entropy := g.takeEntropy()
 	switch ms := idMillis(g.now()); {
 	case ms > g.ms:
 		g.ms = ms
@@ -423,6 +427,37 @@ func (g *IDGenerator) New() uuid.UUID {
 		}
 	}
 	return composeUUIDv7(g.ms, g.hi, g.lo)
+}
+
+// NewString returns the next id in lower-case UUID text form. Formatting the
+// value directly avoids the extra allocation uuid.UUID.String makes.
+func (g *IDGenerator) NewString() string {
+	id := g.New()
+	var out [36]byte
+	hex.Encode(out[0:8], id[0:4])
+	out[8] = '-'
+	hex.Encode(out[9:13], id[4:6])
+	out[13] = '-'
+	hex.Encode(out[14:18], id[6:8])
+	out[18] = '-'
+	hex.Encode(out[19:23], id[8:10])
+	out[23] = '-'
+	hex.Encode(out[24:36], id[10:16])
+	return string(out[:])
+}
+
+// takeEntropy returns the next 16 random bytes while g.mu is held. A chunk
+// keeps one crypto/rand read for 64 ids instead of one read per id.
+func (g *IDGenerator) takeEntropy() [16]byte {
+	if g.pos == 0 {
+		// crypto/rand.Read never returns an error; it stops the process instead.
+		_, _ = rand.Read(g.entropy[:])
+	}
+	offset := g.pos * 16
+	g.pos = (g.pos + 1) % (len(g.entropy) / 16)
+	var entropy [16]byte
+	copy(entropy[:], g.entropy[offset:offset+16])
+	return entropy
 }
 
 // seed fills the random part with its top bit clear, which leaves room to

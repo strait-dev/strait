@@ -183,6 +183,8 @@ func isIdempotencyTransientError(err error) bool {
 // connection for as long as the first request runs: it answers from the committed
 // row, or "pending" when there is none. Transient failures (40001/40P01/55P03)
 // are retried up to idempotencyMaxAttempts times.
+//
+//nolint:gocognit,maintidx // the retry and backoff arms stay on one locked path
 func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key, requestHash string, ttl time.Duration) (outcome string, code int, headers http.Header, body []byte, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireIdempotencyKey")
 	defer span.End()
@@ -205,12 +207,24 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 	}
 
 	var lastErr error
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for attempt := range idempotencyMaxAttempts {
 		if attempt > 0 {
+			delay := idempotencyBackoffWithJitter(attempt)
+			if timer == nil {
+				timer = time.NewTimer(delay)
+			} else {
+				timer.Reset(delay)
+			}
 			select {
 			case <-ctx.Done():
 				return "", 0, nil, nil, ctx.Err()
-			case <-time.After(idempotencyBackoffWithJitter(attempt)):
+			case <-timer.C:
 			}
 		}
 		// Locks that stay split belong to another key, so the last attempt goes

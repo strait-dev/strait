@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/hex"
 	"strconv"
 	"sync"
 	"time"
@@ -52,7 +53,55 @@ type cronFire struct {
 // job or pipeline that carries the cron expression, so its ID also fixes the
 // environment; the claim itself is scoped by project.
 func cronFireKey(scheduleID string, scheduledAt time.Time) string {
-	return "schedule:" + scheduleID + ":" + scheduledAt.UTC().Truncate(time.Minute).Format(time.RFC3339)
+	var buf [128]byte
+	b, _, _ := appendCronFireKey(buf[:0], scheduleID, scheduledAt)
+	return string(b)
+}
+
+// appendCronFireKey appends the fire key to b and returns the range of its
+// truncated RFC3339 minute.
+func appendCronFireKey(b []byte, scheduleID string, scheduledAt time.Time) (out []byte, timeStart, timeEnd int) {
+	b = append(b, "schedule:"...)
+	b = append(b, scheduleID...)
+	b = append(b, ':')
+	timeStart = len(b)
+	b = scheduledAt.UTC().Truncate(time.Minute).AppendFormat(b, time.RFC3339)
+	timeEnd = len(b)
+	return b, timeStart, timeEnd
+}
+
+// cronJobFireIdentity returns the run id, fire key and scheduled time text of
+// one job fire in one string allocation. The strings are immutable and share
+// the same backing bytes.
+func cronJobFireIdentity(scheduleID string, scheduledAt time.Time) (runID, key, scheduledAtText string) {
+	id := domain.NewID()
+	var buf [160]byte
+	b := buf[:0]
+	idStart := len(b)
+	var idText [36]byte
+	hex.Encode(idText[0:8], id[0:4])
+	idText[8] = '-'
+	hex.Encode(idText[9:13], id[4:6])
+	idText[13] = '-'
+	hex.Encode(idText[14:18], id[6:8])
+	idText[18] = '-'
+	hex.Encode(idText[19:23], id[8:10])
+	idText[23] = '-'
+	hex.Encode(idText[24:36], id[10:16])
+	b = append(b, idText[:]...)
+	idEnd := len(b)
+	keyStart := len(b)
+	b, timeStart, timeEnd := appendCronFireKey(b, scheduleID, scheduledAt)
+	keyEnd := len(b)
+	atStart, atEnd := timeStart, timeEnd
+	at := scheduledAt.UTC()
+	if truncated := at.Truncate(time.Minute); !at.Equal(truncated) {
+		atStart = len(b)
+		b = at.AppendFormat(b, time.RFC3339)
+		atEnd = len(b)
+	}
+	all := string(b)
+	return all[idStart:idEnd], all[keyStart:keyEnd], all[atStart:atEnd]
 }
 
 // cronFireDedupeTTL outlives the 24 hour idempotency window with a margin.
@@ -173,9 +222,10 @@ func parseCronScheduleUncached(expr, timezone string) cron.Schedule {
 	return schedule
 }
 
-// cronRunMetadata records which scheduled time a run stands for.
-func cronRunMetadata(fire cronFire) map[string]string {
-	metadata := map[string]string{cronMetaScheduledAt: fire.scheduledAt.UTC().Format(time.RFC3339)}
+// cronRunMetadataAt records the scheduled time text already formatted by the
+// caller. Every run gets a map of its own.
+func cronRunMetadataAt(fire cronFire, scheduledAtText string) map[string]string {
+	metadata := map[string]string{cronMetaScheduledAt: scheduledAtText}
 	if fire.catchUp {
 		metadata[cronMetaCatchUp] = strconv.FormatBool(true)
 	}

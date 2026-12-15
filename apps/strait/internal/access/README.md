@@ -44,6 +44,9 @@ the API wires to the store and its caches.
   - `CheckPipelineRead`, `CheckPipelineRun(ctx, actor, run)` and `CheckPipelineRunRead`: the
     routes under a pipeline or a run. A read admits a row pinned to the actor's environment
     whatever it runs; a write also holds the job rule.
+  - `CheckPipelineRuns(ctx, scope, actor, runs)` is that check for many runs: an optional
+    `StartTargetBatchStore` loads the pipelines, version step sets, jobs and canaries once and
+    the same walks run in memory, and a failed batch read falls back to the single-run checks.
 - `ProjectPaths.Scope(ctx, actor, action, target)` is the one rule for a request that names
   a project, and returns the store scope of it. A caller names the project it acts in; the
   management secret also names others of that project's organization, and an organization key

@@ -292,6 +292,143 @@ func TestBuildPipelineTimelineRelationships_NestedOverlapOrdering(t *testing.T) 
 		!criticalRefs["tail"])
 }
 
+func TestBuildPipelineTimelineRelationships_DenseEquivalence(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	staggered := make([]pipelineTimelineWindow, 48)
+	for i := range staggered {
+		start := base.Add(time.Duration(i*3) * time.Second)
+		end := start.Add(time.Duration(1+(i*7)%25) * time.Second)
+		staggered[i] = pipelineTimelineWindow{
+			ref:   fmt.Sprintf("staggered-%02d", i),
+			start: start,
+			end:   end,
+		}
+	}
+	tests := []struct {
+		name    string
+		windows []pipelineTimelineWindow
+	}{
+		{name: "dense 32", windows: denseTimelineWindows(base, 32)},
+		{name: "dense 96", windows: denseTimelineWindows(base, 96)},
+		{name: "staggered", windows: staggered},
+		{
+			name: "boundaries and zero duration",
+			windows: []pipelineTimelineWindow{
+				{ref: "a", start: base, end: base.Add(10 * time.Second)},
+				{ref: "b", start: base.Add(5 * time.Second), end: base.Add(5 * time.Second)},
+				{ref: "c", start: base.Add(10 * time.Second), end: base.Add(12 * time.Second)},
+				{ref: "d", start: base.Add(10 * time.Second), end: base.Add(20 * time.Second)},
+				{ref: "e", start: base.Add(20 * time.Second), end: base.Add(20 * time.Second)},
+			},
+		},
+		{
+			name: "unsorted windows",
+			windows: []pipelineTimelineWindow{
+				{ref: "late", start: base.Add(5 * time.Second), end: base.Add(10 * time.Second)},
+				{ref: "early", start: base, end: base.Add(6 * time.Second)},
+				{ref: "wide", start: base.Add(2 * time.Second), end: base.Add(20 * time.Second)},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gotParallel, gotCritical := buildPipelineTimelineRelationships(tt.windows)
+			wantParallel, wantCritical := referencePipelineTimelineRelationships(tt.windows)
+			require.Equal(t, wantParallel, gotParallel)
+			require.Equal(t, wantCritical, gotCritical)
+		})
+	}
+}
+
+func denseTimelineWindows(base time.Time, size int) []pipelineTimelineWindow {
+	windows := make([]pipelineTimelineWindow, size)
+	for i := range windows {
+		windows[i] = pipelineTimelineWindow{
+			ref:   fmt.Sprintf("step-%02d", i),
+			start: base.Add(time.Duration(i) * time.Millisecond),
+			end:   base.Add(time.Hour),
+		}
+	}
+	return windows
+}
+
+// referencePipelineTimelineRelationships is the pairwise form the indexed
+// sweep in buildPipelineTimelineRelationships must reproduce exactly.
+//
+//nolint:gocritic // unnamed results are clear from the signature
+func referencePipelineTimelineRelationships(windows []pipelineTimelineWindow) (map[string][]string, map[string]bool) {
+	parallelMap := make(map[string][]string, len(windows))
+	criticalRefs := make(map[string]bool, len(windows))
+	if len(windows) == 0 {
+		return parallelMap, criticalRefs
+	}
+	for _, window := range windows {
+		criticalRefs[window.ref] = true
+	}
+	counts := make([]int, len(windows))
+	total := 0
+	drop := func(a, b pipelineTimelineWindow) {
+		if b.end.After(a.end) {
+			criticalRefs[a.ref] = false
+		}
+		if a.end.After(b.end) {
+			criticalRefs[b.ref] = false
+		}
+	}
+	active := make([]pipelineTimelineWindow, 0, min(len(windows), timelineActiveHint))
+	for i, a := range windows {
+		kept := active[:0]
+		for _, prior := range active {
+			if !prior.end.After(a.start) {
+				continue
+			}
+			kept = append(kept, prior)
+			counts[i]++
+			total++
+			drop(a, prior)
+		}
+		active = kept
+		for j := i + 1; j < len(windows) && windows[j].start.Before(a.end); j++ {
+			next := windows[j]
+			counts[i]++
+			total++
+			drop(a, next)
+		}
+		active = append(active, a)
+	}
+	if total == 0 {
+		return parallelMap, criticalRefs
+	}
+	storage := make([]string, total)
+	offset := 0
+	for i, count := range counts {
+		if count == 0 {
+			continue
+		}
+		parallelMap[windows[i].ref] = storage[offset : offset : offset+count]
+		offset += count
+	}
+	active = active[:0]
+	for i, a := range windows {
+		kept := active[:0]
+		for _, prior := range active {
+			if !prior.end.After(a.start) {
+				continue
+			}
+			kept = append(kept, prior)
+			parallelMap[a.ref] = append(parallelMap[a.ref], prior.ref)
+		}
+		active = kept
+		for j := i + 1; j < len(windows) && windows[j].start.Before(a.end); j++ {
+			parallelMap[a.ref] = append(parallelMap[a.ref], windows[j].ref)
+		}
+		active = append(active, a)
+	}
+	return parallelMap, criticalRefs
+}
+
 func TestEstimatePipelineCriticalPath_DeterministicWideReadyQueue(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)

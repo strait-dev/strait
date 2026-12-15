@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -89,6 +90,55 @@ func (q *Queries) ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSL
 	}
 
 	return results, rows.Err()
+}
+
+// ListJobSLOsByJobIDs reads the objectives of many jobs in one query, ordered by
+// job and then as ListJobSLOs orders one job. Duplicate or unknown job IDs have
+// no rows.
+func (q *Queries) ListJobSLOsByJobIDs(ctx context.Context, jobIDs []string) ([]domain.JobSLOStatus, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSLOsByJobIDs")
+	defer span.End()
+
+	jobIDs = lo.Compact(lo.Uniq(jobIDs))
+	if len(jobIDs) == 0 {
+		return nil, nil
+	}
+	sql := `
+		SELECT s.id, s.job_id, s.project_id, s.metric, s.target, s.window_hours, s.created_at,
+		       LEAST(s.window_hours, ` + sloRetentionHours("$2") + `),
+		       e.current_value, e.budget_remaining, e.evaluated_at
+		FROM job_slos s
+		LEFT JOIN project_settings ps ON ps.project_id = s.project_id
+		LEFT JOIN LATERAL (
+			SELECT current_value, budget_remaining, evaluated_at
+			FROM job_slo_evaluations
+			WHERE slo_id = s.id
+			ORDER BY evaluated_at DESC
+			LIMIT 1
+		) e ON true
+		WHERE s.job_id = ANY($1::uuid[])
+		ORDER BY s.job_id, s.metric, s.window_hours
+	`
+	rows, err := q.db.Query(ctx, sql, jobIDs, domain.DefaultRunRetentionDays)
+	if err != nil {
+		return nil, fmt.Errorf("list job slos by ids: %w", err)
+	}
+	defer rows.Close()
+	var results []domain.JobSLOStatus
+	for rows.Next() {
+		var status domain.JobSLOStatus
+		if err := rows.Scan(
+			&status.ID, &status.JobID, &status.ProjectID, &status.Metric, &status.Target, &status.WindowHours, &status.CreatedAt,
+			&status.EvaluationHours, &status.CurrentValue, &status.BudgetRemaining, &status.EvaluatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("list job slos by ids: scan: %w", err)
+		}
+		results = append(results, status)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list job slos by ids: %w", err)
+	}
+	return results, nil
 }
 
 func (q *Queries) DeleteJobSLO(ctx context.Context, id string) error {

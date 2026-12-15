@@ -9,7 +9,6 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel/attribute"
@@ -593,7 +592,7 @@ func (s *Server) marshalAndCapDetails(ctx context.Context, action string, detail
 			"shapes", shapes)
 	}
 
-	detailsJSON, err := json.Marshal(details)
+	detailsJSON, err := marshalAuditDetails(details)
 	if err != nil {
 		return nil, err
 	}
@@ -643,6 +642,7 @@ func (s *Server) validateActorForEmit(ctx context.Context, action string) (actor
 
 func (s *Server) auditEventFromContext(
 	ctx context.Context,
+	projectID string,
 	actorID string,
 	actorType string,
 	action string,
@@ -651,8 +651,11 @@ func (s *Server) auditEventFromContext(
 	details json.RawMessage,
 ) *domain.AuditEvent {
 	markRequestAudited(ctx)
+	if projectID == "" {
+		projectID = projectIDFromContext(ctx)
+	}
 	return &domain.AuditEvent{
-		ProjectID:     projectIDFromContext(ctx),
+		ProjectID:     projectID,
 		ActorID:       actorID,
 		ActorType:     actorType,
 		Action:        action,
@@ -748,7 +751,13 @@ func (s *Server) knownAuditAction(ctx context.Context, action, resourceType, res
 // from ctx before returning so the committer does not observe a cancelled
 // request context.
 func (s *Server) emitAuditEventAsync(ctx context.Context, action, resourceType, resourceID string, details map[string]any) {
-	ev := s.buildOrDropAuditEvent(ctx, action, resourceType, resourceID, details)
+	s.emitAuditEventAsyncForProject(ctx, "", action, resourceType, resourceID, details)
+}
+
+// emitAuditEventAsyncForProject is emitAuditEventAsync for a caller that knows
+// the event's project id without adding it to the request context.
+func (s *Server) emitAuditEventAsyncForProject(ctx context.Context, projectID, action, resourceType, resourceID string, details map[string]any) {
+	ev := s.buildOrDropAuditEventForProject(ctx, projectID, action, resourceType, resourceID, details)
 	if ev == nil {
 		return
 	}
@@ -761,9 +770,9 @@ func (s *Server) dispatchAuditEventAsync(ctx context.Context, ev *domain.AuditEv
 	// Every later try writes this id, so a try that committed without saying so
 	// cannot be written a second time.
 	if ev.ID == "" {
-		ev.ID = uuid.Must(uuid.NewV7()).String()
+		ev.ID = domain.NewIDString()
 	}
-	if afterRequestTx(ctx, func() { s.submitAuditEvent(ev) }) {
+	if s.afterRequestTxAudit(ctx, ev) {
 		return
 	}
 	s.submitAuditEvent(ev)

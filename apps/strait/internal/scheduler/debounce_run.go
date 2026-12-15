@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 )
 
@@ -55,5 +53,5 @@ func debounceRunID(pendingID string) string {
 	if pendingID != "" {
 		return pendingID
 	}
-	return uuid.Must(uuid.NewV7()).String()
+	return domain.NewIDString()
 }

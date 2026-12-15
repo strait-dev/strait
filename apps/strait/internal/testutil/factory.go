@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -42,7 +40,7 @@ type JobOpts struct {
 func BuildJob(opts *JobOpts) *domain.Job {
 	n := nextSeq()
 	job := &domain.Job{
-		ID:            uuid.Must(uuid.NewV7()).String(),
+		ID:            domain.NewIDString(),
 		ProjectID:     ID(fmt.Sprintf("project-%d", n)),
 		Name:          fmt.Sprintf("job-%d", n),
 		Slug:          fmt.Sprintf("slug-%d", n),
@@ -134,7 +132,7 @@ func FailureReasonFor(status domain.RunStateName) domain.FailureReason {
 
 func BuildRun(job *domain.Job, opts *RunOpts) *domain.JobRun {
 	run := &domain.JobRun{
-		ID:            uuid.Must(uuid.NewV7()).String(),
+		ID:            domain.NewIDString(),
 		JobID:         job.ID,
 		ProjectID:     job.ProjectID,
 		Status:        "",
@@ -214,7 +212,7 @@ func MustAwaitChild(tb testing.TB, ctx context.Context, q *store.Queries, parent
 	tb.Helper()
 
 	err := q.CreateEventTrigger(ctx, &domain.EventTrigger{
-		ID:          uuid.Must(uuid.NewV7()).String(),
+		ID:          domain.NewIDString(),
 		EventKey:    domain.SpawnAwaitEventKeyPrefix + childID,
 		ProjectID:   parent.ProjectID,
 		SourceType:  "job_run",
@@ -256,7 +254,7 @@ type PipelineOpts struct {
 func BuildPipeline(opts *PipelineOpts) *domain.Pipeline {
 	n := nextSeq()
 	wf := &domain.Pipeline{
-		ID:        uuid.Must(uuid.NewV7()).String(),
+		ID:        domain.NewIDString(),
 		ProjectID: ID(fmt.Sprintf("project-%d", n)),
 		Name:      fmt.Sprintf("pipeline-%d", n),
 		Slug:      fmt.Sprintf("wf-slug-%d", n),
@@ -318,9 +316,9 @@ type PipelineStepOpts struct {
 func BuildPipelineStep(pipelineID string, opts *PipelineStepOpts) *domain.PipelineStep {
 	n := nextSeq()
 	step := &domain.PipelineStep{
-		ID:         uuid.Must(uuid.NewV7()).String(),
+		ID:         domain.NewIDString(),
 		PipelineID: pipelineID,
-		JobID:      uuid.Must(uuid.NewV7()).String(),
+		JobID:      domain.NewIDString(),
 		StepRef:    fmt.Sprintf("step-%d", n),
 	}
 
@@ -365,7 +363,7 @@ func AddPipelineStep(ctx context.Context, s store.Store, step *domain.PipelineSt
 	if !ok {
 		return fmt.Errorf("add pipeline step: %T has no transactions", s)
 	}
-	step.ID = cmp.Or(step.ID, uuid.Must(uuid.NewV7()).String())
+	step.ID = cmp.Or(step.ID, domain.NewIDString())
 	step.OnFailure = cmp.Or(step.OnFailure, domain.FailPipeline)
 	step.StepType = step.StepType.OrJob()
 	step.RetryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
@@ -447,7 +445,7 @@ type PipelineRunOpts struct {
 func BuildPipelineRun(pipelineID string, opts *PipelineRunOpts) *domain.PipelineRun {
 	n := nextSeq()
 	wfRun := &domain.PipelineRun{
-		ID:          uuid.Must(uuid.NewV7()).String(),
+		ID:          domain.NewIDString(),
 		PipelineID:  pipelineID,
 		ProjectID:   ID(fmt.Sprintf("project-%d", n)),
 		Status:      domain.WfStatusRunning,
@@ -510,7 +508,7 @@ type PipelineStepRunOpts struct {
 func BuildPipelineStepRun(pipelineRunID, pipelineStepID string, opts *PipelineStepRunOpts) *domain.PipelineStepRun {
 	n := nextSeq()
 	sr := &domain.PipelineStepRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
+		ID:             domain.NewIDString(),
 		PipelineRunID:  pipelineRunID,
 		PipelineStepID: pipelineStepID,
 		StepRef:        fmt.Sprintf("step-%d", n),
@@ -578,7 +576,7 @@ func MustCreateEvent(tb testing.TB, ctx context.Context, s store.Store, runID st
 	tb.Helper()
 
 	event := &domain.RunEvent{
-		ID:      uuid.Must(uuid.NewV7()).String(),
+		ID:      domain.NewIDString(),
 		RunID:   runID,
 		Type:    domain.EventType("log"),
 		Level:   "info",

@@ -682,3 +682,7 @@ func (*mockSchedulerStore) GetPipelineRun(context.Context, string) (*domain.Pipe
 func (m *mockSchedulerStore) ListRetrySettingsOfSteps(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]*domain.PipelineStep, error) {
 	return m.reaper.ListRetrySettingsOfSteps(ctx, system, stepRunIDs)
 }
+
+func (*mockSchedulerStore) GetRunsByIDs(context.Context, []string) (map[string]*domain.JobRun, error) {
+	return map[string]*domain.JobRun{}, nil
+}

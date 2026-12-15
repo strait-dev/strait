@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -29,7 +28,7 @@ func (q *Queries) CreateAuditEventDeadletter(ctx context.Context, ev *domain.Aud
 	defer span.End()
 
 	if ev.ID == "" {
-		ev.ID = uuid.Must(uuid.NewV7()).String()
+		ev.ID = domain.NewIDString()
 	}
 	details := RedactAuditDetails(ev.Details)
 	if len(details) == 0 {
@@ -706,7 +705,7 @@ func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context,
 			return nil, fmt.Errorf("delete audit deadletter older than with audit: marshal marker: %w", err)
 		}
 		ev := &domain.AuditEvent{
-			ID:           uuid.Must(uuid.NewV7()).String(),
+			ID:           domain.NewIDString(),
 			ProjectID:    projectID,
 			ActorID:      auditSystemActor,
 			ActorType:    auditSystemActor,

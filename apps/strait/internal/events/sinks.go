@@ -4,17 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
 )
+
+// nilUUID is the canonical text of the zero UUID. Comparing against it avoids
+// formatting uuid.Nil on every event.
+const nilUUID = "00000000-0000-0000-0000-000000000000"
 
 // Topics of the capture triggers. A cache topic is the prefix and the aggregate
 // type.
@@ -78,14 +79,14 @@ func runState(status string) (domain.RunStateName, bool) {
 // decodeRun reads a run event. It reports false for an event that is not about a
 // run or whose payload cannot be read.
 func decodeRun(event store.OutboxEvent) (runPayload, bool) {
-	var run runPayload
 	switch event.Topic {
 	case topicRunCreated, topicRunStateChanged, topicRunDeleted:
 	default:
-		return run, false
+		return runPayload{}, false
 	}
+	var run runPayload
 	if err := json.Unmarshal(event.Payload, &run); err != nil || run.RunID == "" {
-		return run, false
+		return runPayload{}, false
 	}
 	return run, true
 }
@@ -353,7 +354,7 @@ func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
 	default:
 		return pubsub.PubSubMessage{}, false
 	}
-	if event.ProjectID == uuid.Nil.String() {
+	if event.ProjectID == nilUUID {
 		return pubsub.PubSubMessage{}, false
 	}
 	action := "update"
@@ -432,6 +433,14 @@ type cachePayload struct {
 	Version   int64  `json:"version"`
 }
 
+func decodeCachePayload(data []byte) (cachePayload, bool) {
+	var payload cachePayload
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return cachePayload{}, false
+	}
+	return payload, true
+}
+
 // cacheKeys maps a cache aggregate to the cached value it makes stale. The
 // namespaces are the ones the strong cache policies declare.
 var cacheKeys = map[string]struct {
@@ -467,6 +476,17 @@ var cacheKeys = map[string]struct {
 // state gate answers.
 var projectStateTopics = []string{"project.suspended", "project.resumed", "project.deleted", "project.revived"}
 
+// isProjectStateTopic reports whether topic is a project change that alters what
+// the API's project state gate answers.
+func isProjectStateTopic(topic string) bool {
+	switch topic {
+	case "project.suspended", "project.resumed", "project.deleted", "project.revived":
+		return true
+	default:
+		return false
+	}
+}
+
 // staleEntry is the cached value an event makes stale.
 type staleEntry struct {
 	namespace, key string
@@ -479,19 +499,22 @@ type staleEntry struct {
 // invalidation returns the cache entry an event makes stale, or nil: for a topic
 // that makes none, and for a row with no addressable key.
 func invalidation(event store.OutboxEvent) *staleEntry {
-	if slices.Contains(projectStateTopics, event.Topic) {
+	if isProjectStateTopic(event.Topic) {
 		if event.ProjectID == "" {
 			return nil
 		}
 		return &staleEntry{namespace: domain.ProjectStateCacheNamespace, key: event.ProjectID, version: event.CreatedAt.UnixNano()}
 	}
 	aggregate, isCache := strings.CutPrefix(event.Topic, cacheTopicPrefix)
-	target, known := cacheKeys[aggregate]
-	if !isCache || !known {
+	if !isCache {
 		return nil
 	}
-	var payload cachePayload
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+	target, known := cacheKeys[aggregate]
+	if !known {
+		return nil
+	}
+	payload, ok := decodeCachePayload(event.Payload)
+	if !ok {
 		return nil
 	}
 	key := target.key(payload)

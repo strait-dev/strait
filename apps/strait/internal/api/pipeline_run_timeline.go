@@ -1,6 +1,7 @@
 package api
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -101,11 +102,15 @@ func buildPipelineTimelineRelationships(windows []pipelineTimelineWindow) (paral
 		return parallelMap, criticalRefs
 	}
 
-	for _, w := range windows {
-		criticalRefs[w.ref] = true
+	counts, criticalByWindow, totalParallelRefs := countPipelineTimelineRelationships(windows)
+	for i := range windows {
+		criticalRefs[windows[i].ref] = true
 	}
-
-	counts, totalParallelRefs := countPipelineTimelineRelationships(windows, criticalRefs)
+	for i, onCritical := range criticalByWindow {
+		if !onCritical {
+			criticalRefs[windows[i].ref] = false
+		}
+	}
 	if totalParallelRefs == 0 {
 		return parallelMap, criticalRefs
 	}
@@ -114,12 +119,14 @@ func buildPipelineTimelineRelationships(windows []pipelineTimelineWindow) (paral
 	offset := 0
 	for i, count := range counts {
 		if count == 0 {
+			counts[i] = -1
 			continue
 		}
-		parallelMap[windows[i].ref] = storage[offset : offset : offset+count]
+		parallelMap[windows[i].ref] = storage[offset : offset+count]
+		counts[i] = offset
 		offset += count
 	}
-	fillPipelineTimelineRelationships(windows, parallelMap)
+	fillPipelineTimelineRelationships(windows, counts, storage)
 	return parallelMap, criticalRefs
 }
 
@@ -128,71 +135,97 @@ const timelineActiveHint = 64
 
 func countPipelineTimelineRelationships(
 	windows []pipelineTimelineWindow,
-	criticalRefs map[string]bool,
-) (perWindow []int, total int) {
-	var counts []int
-	totalParallelRefs := 0
-	countOverlap := func(windowIdx int) {
-		if counts == nil {
-			counts = make([]int, len(windows))
-		}
-		counts[windowIdx]++
-		totalParallelRefs++
+) (perWindow []int, criticalByWindow []bool, total int) {
+	n := len(windows)
+	counts := make([]int, n)
+	critical := make([]bool, n)
+	for i := range critical {
+		critical[i] = true
 	}
-
-	activeCap := min(len(windows), timelineActiveHint)
-	active := make([]pipelineTimelineWindow, 0, activeCap)
-	for i, a := range windows {
+	sorted := timelineWindowsSortedByStart(windows)
+	activeCap := min(n, timelineActiveHint)
+	active := make([]int, 0, activeCap)
+	for i := range windows {
+		a := &windows[i]
 		kept := active[:0]
-		for _, prior := range active {
-			if !prior.end.After(a.start) {
+		for _, priorIdx := range active {
+			if !windows[priorIdx].end.After(a.start) {
 				continue
 			}
-			kept = append(kept, prior)
-			countOverlap(i)
-			dropShorterWindow(criticalRefs, a, prior)
+			kept = append(kept, priorIdx)
+			counts[i]++
+			dropShorterIndexedWindow(critical, windows, i, priorIdx)
 		}
 		active = kept
-
-		for j := i + 1; j < len(windows) && windows[j].start.Before(a.end); j++ {
-			next := windows[j]
-			countOverlap(i)
-			dropShorterWindow(criticalRefs, a, next)
+		if sorted {
+			counts[i] += timelineFutureOverlapCount(windows, i)
+		} else {
+			for j := i + 1; j < n && windows[j].start.Before(a.end); j++ {
+				counts[i]++
+				dropShorterIndexedWindow(critical, windows, i, j)
+			}
 		}
-		active = append(active, a)
+		total += counts[i]
+		active = append(active, i)
 	}
-	return counts, totalParallelRefs
+	return counts, critical, total
 }
 
-// dropShorterWindow takes off the critical path whichever of two overlapping
-// steps ends first.
-func dropShorterWindow(criticalRefs map[string]bool, a, b pipelineTimelineWindow) {
-	if b.end.After(a.end) {
-		criticalRefs[a.ref] = false
+func timelineWindowsSortedByStart(windows []pipelineTimelineWindow) bool {
+	for i := 1; i < len(windows); i++ {
+		if windows[i].start.Before(windows[i-1].start) {
+			return false
+		}
 	}
-	if a.end.After(b.end) {
-		criticalRefs[b.ref] = false
+	return true
+}
+
+func timelineFutureOverlapCount(windows []pipelineTimelineWindow, i int) int {
+	rest := windows[i+1:]
+	return sort.Search(len(rest), func(j int) bool {
+		return !rest[j].start.Before(windows[i].end)
+	})
+}
+
+// dropShorterIndexedWindow takes off the critical path whichever of two
+// overlapping steps ends first.
+func dropShorterIndexedWindow(critical []bool, windows []pipelineTimelineWindow, a, b int) {
+	if windows[b].end.After(windows[a].end) {
+		critical[a] = false
+	} else if windows[a].end.After(windows[b].end) {
+		critical[b] = false
 	}
 }
 
-func fillPipelineTimelineRelationships(windows []pipelineTimelineWindow, parallelMap map[string][]string) {
-	activeCap := min(len(windows), timelineActiveHint)
-	active := make([]pipelineTimelineWindow, 0, activeCap)
-	for i, a := range windows {
+// fillPipelineTimelineRelationships writes each window's parallel refs straight
+// into the shared storage. cursors holds each window's write offset, or -1 when
+// it has no parallel refs.
+func fillPipelineTimelineRelationships(windows []pipelineTimelineWindow, cursors []int, storage []string) {
+	n := len(windows)
+	activeCap := min(n, timelineActiveHint)
+	active := make([]int, 0, activeCap)
+	for i := range windows {
+		a := &windows[i]
+		cursor := cursors[i]
 		kept := active[:0]
-		for _, prior := range active {
-			if !prior.end.After(a.start) {
+		for _, priorIdx := range active {
+			if !windows[priorIdx].end.After(a.start) {
 				continue
 			}
-			kept = append(kept, prior)
-			parallelMap[a.ref] = append(parallelMap[a.ref], prior.ref)
+			kept = append(kept, priorIdx)
+			if cursor >= 0 {
+				storage[cursor] = windows[priorIdx].ref
+				cursor++
+			}
 		}
 		active = kept
-
-		for j := i + 1; j < len(windows) && windows[j].start.Before(a.end); j++ {
-			parallelMap[a.ref] = append(parallelMap[a.ref], windows[j].ref)
+		if cursor >= 0 {
+			for j := i + 1; j < n && windows[j].start.Before(a.end); j++ {
+				storage[cursor] = windows[j].ref
+				cursor++
+			}
 		}
-		active = append(active, a)
+		active = append(active, i)
 	}
 }
 
@@ -211,9 +244,9 @@ func newPipelineTimelineWaitTracker(stepRuns []domain.PipelineStepRun) pipelineT
 			finishedAt = append(finishedAt, *sr.FinishedAt)
 		}
 	}
-	sort.Slice(finishedAt, func(i, j int) bool {
-		return finishedAt[i].Before(finishedAt[j])
-	})
+	if len(finishedAt) > 1 {
+		slices.SortFunc(finishedAt, time.Time.Compare)
+	}
 	return pipelineTimelineWaitTracker{finishedAt: finishedAt}
 }
 

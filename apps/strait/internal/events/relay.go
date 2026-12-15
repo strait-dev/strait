@@ -756,7 +756,7 @@ func publisherTrace(ctx context.Context, event store.OutboxEvent) context.Contex
 	if event.TraceContext == "" {
 		return ctx
 	}
-	return propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{"traceparent": event.TraceContext})
+	return propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{traceparentHeader: event.TraceContext})
 }
 
 // failure decides what happens to an event whose delivery failed.

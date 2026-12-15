@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -35,7 +34,7 @@ func (q *Queries) CreateProjectRole(ctx context.Context, role *domain.ProjectRol
 	defer span.End()
 
 	if role.ID == "" {
-		role.ID = uuid.Must(uuid.NewV7()).String()
+		role.ID = domain.NewIDString()
 	}
 	if role.ParentRoleID == role.ID {
 		return fmt.Errorf("parent role cannot reference itself: %w", ErrRoleParentCycle)
@@ -216,7 +215,7 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 		return fmt.Errorf("assign member role: %w", err)
 	}
 	if m.ID == "" {
-		m.ID = uuid.Must(uuid.NewV7()).String()
+		m.ID = domain.NewIDString()
 	}
 
 	query := `
@@ -484,7 +483,7 @@ func (q *Queries) CreateResourcePolicy(ctx context.Context, p *domain.ResourcePo
 	defer span.End()
 
 	if p.ID == "" {
-		p.ID = uuid.Must(uuid.NewV7()).String()
+		p.ID = domain.NewIDString()
 	}
 
 	query := `
@@ -585,7 +584,7 @@ func (q *Queries) CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) erro
 	defer span.End()
 
 	if p.ID == "" {
-		p.ID = uuid.Must(uuid.NewV7()).String()
+		p.ID = domain.NewIDString()
 	}
 	query := `
 		INSERT INTO tag_policies (id, project_id, resource_type, user_id, tag_key, tag_value, actions)
@@ -760,7 +759,7 @@ func (q *Queries) SeedProjectSystemRoles(ctx context.Context, projectID string) 
 
 	for name, perms := range domain.SystemRolePermissions {
 		role := &domain.ProjectRole{
-			ID:          uuid.Must(uuid.NewV7()).String(),
+			ID:          domain.NewIDString(),
 			ProjectID:   projectID,
 			Name:        name,
 			Description: "System role: " + name,

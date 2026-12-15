@@ -388,6 +388,7 @@ func (s *StepCallback) ForceCompleteStep(ctx context.Context, pipelineRunID, ste
 	})
 }
 
+//nolint:gocyclo,cyclop // force-complete checks the step, writes completion and advances in one path.
 func (s *StepCallback) forceCompleteStep(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error {
 	wc, wcErr := s.loadWfCtx(ctx, pipelineRunID)
 	if wcErr != nil {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -19,7 +18,7 @@ func (q *Queries) CreateRunResourceSnapshot(ctx context.Context, snapshot *domai
 	defer span.End()
 
 	if snapshot.ID == "" {
-		snapshot.ID = uuid.Must(uuid.NewV7()).String()
+		snapshot.ID = domain.NewIDString()
 	}
 
 	query := `
@@ -53,7 +52,7 @@ func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, sco
 	}
 
 	if snapshot.ID == "" {
-		snapshot.ID = uuid.Must(uuid.NewV7()).String()
+		snapshot.ID = domain.NewIDString()
 	}
 
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.

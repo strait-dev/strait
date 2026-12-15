@@ -142,7 +142,7 @@ func (b *Bus) PublishUpdate(ctx context.Context, namespace, key string, version 
 // again whenever it has no subscription, and drops the local caches each time
 // messages may have been lost.
 //
-//nolint:gocognit // the subscribe loop and its backoff share one state
+//nolint:gocognit,gocyclo,cyclop // subscribe, backoff and flush stay on one reconnect path
 func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 	if !b.canSubscribe(registry) {
 		<-ctx.Done()
@@ -150,6 +150,14 @@ func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 	}
 	delay := busRetryFloor
 	failing := false
+	timer := time.NewTimer(0)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for ctx.Err() == nil {
 		sub, err := b.publisher.Subscribe(ctx, b.channel)
 		switch {
@@ -176,9 +184,10 @@ func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 				delay = busRetryFloor
 			}
 		}
+		timer.Reset(delay)
 		select {
 		case <-ctx.Done():
-		case <-time.After(delay):
+		case <-timer.C:
 		}
 		delay = min(2*delay, busRetryCeiling)
 	}

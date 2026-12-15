@@ -57,6 +57,8 @@ func (e *SLOEvaluator) Wake(jobID string) {
 // It warns only for an objective whose last evaluation was not already below the
 // threshold: a busy job is woken every few seconds, and the repeated warning
 // stays on the timer.
+//
+//nolint:gocognit,gocyclo,cyclop,maintidx // batch and single-job fallback stay together
 func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
 	e.wake.mu.Lock()
 	jobs := slices.Sorted(maps.Keys(e.wake.jobs))
@@ -67,19 +69,38 @@ func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
 		slos   []domain.JobSLO
 		warned []bool
 	)
-	for _, jobID := range jobs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		objectives, err := e.store.ListJobSLOs(ctx, jobID)
+	type sloBatchLister interface {
+		ListJobSLOsByJobIDs(ctx context.Context, jobIDs []string) ([]domain.JobSLOStatus, error)
+	}
+	loaded := false
+	if batch, ok := e.store.(sloBatchLister); ok {
+		objectives, err := batch.ListJobSLOsByJobIDs(ctx, jobs)
 		if err != nil {
-			e.logger.Warn("list slos for early evaluation", "job_id", jobID, "error", err)
-			continue
+			e.logger.Warn("list slos for early evaluation in one batch; trying one job at a time", "jobs", len(jobs), "error", err)
+		} else {
+			loaded = true
+			for i := range objectives {
+				objective := &objectives[i]
+				slos = append(slos, objective.JobSLO)
+				warned = append(warned, objective.BudgetRemaining != nil && budgetBelowWarning(*objective.BudgetRemaining))
+			}
 		}
-		for i := range objectives {
-			objective := &objectives[i]
-			slos = append(slos, objective.JobSLO)
-			warned = append(warned, objective.BudgetRemaining != nil && budgetBelowWarning(*objective.BudgetRemaining))
+	}
+	if !loaded {
+		for _, jobID := range jobs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			objectives, err := e.store.ListJobSLOs(ctx, jobID)
+			if err != nil {
+				e.logger.Warn("list slos for early evaluation", "job_id", jobID, "error", err)
+				continue
+			}
+			for i := range objectives {
+				objective := &objectives[i]
+				slos = append(slos, objective.JobSLO)
+				warned = append(warned, objective.BudgetRemaining != nil && budgetBelowWarning(*objective.BudgetRemaining))
+			}
 		}
 	}
 	if len(slos) == 0 {

@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"strings"
@@ -113,4 +114,11 @@ func TestHashHiddenField(t *testing.T) {
 			assert.Empty(t, got, name)
 		}
 	})
+}
+
+func TestSHA256StringMatchesSum256(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{"", "abc", strings.Repeat("a", 31), strings.Repeat("a", 32), strings.Repeat("a", 64), strings.Repeat("a", 65), strings.Repeat("strait-", 100)} {
+		assert.Equal(t, sha256.Sum256([]byte(input)), SHA256String(input), "input length %d", len(input))
+	}
 }

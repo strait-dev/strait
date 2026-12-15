@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
@@ -23,7 +22,7 @@ func (q *Queries) CreatePipelineStepRun(ctx context.Context, sr *domain.Pipeline
 	defer span.End()
 
 	if sr.ID == "" {
-		sr.ID = uuid.Must(uuid.NewV7()).String()
+		sr.ID = domain.NewIDString()
 	}
 	if sr.Status == "" {
 		sr.Status = domain.StepPending

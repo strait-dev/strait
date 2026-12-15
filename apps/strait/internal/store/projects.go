@@ -145,7 +145,7 @@ func (q *Queries) ProvisionProject(ctx context.Context, project *domain.Project,
 		if revived {
 			project.ID = tombstone
 		} else if project.ID == "" {
-			project.ID = uuid.Must(uuid.NewV7()).String()
+			project.ID = domain.NewIDString()
 		}
 		return tq.boundTo(project.ID).writeProvisionedProject(ctx, project, orgID, revived)
 	})
@@ -178,7 +178,7 @@ func (q *Queries) writeProvisionedProject(ctx context.Context, project *domain.P
 			INSERT INTO environments (id, project_id, name, slug, is_standard)
 			VALUES ($1, $2, $3, $4, TRUE)
 			ON CONFLICT (project_id, slug) DO NOTHING`,
-			uuid.Must(uuid.NewV7()).String(), project.ID, domain.StandardEnvironmentNames[slug], slug,
+			domain.NewIDString(), project.ID, domain.StandardEnvironmentNames[slug], slug,
 		); err != nil {
 			return fmt.Errorf("create standard environment %s: %w", slug, err)
 		}

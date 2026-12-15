@@ -101,6 +101,14 @@ func (d *TimerDriver) OnWaitEnded(listen func(context.Context, *domain.EventTrig
 
 // Run leads when it can and fires timers until ctx ends.
 func (d *TimerDriver) Run(ctx context.Context) {
+	timer := time.NewTimer(0)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for ctx.Err() == nil {
 		session, leader, err := store.LeadTimers(ctx, d.sessionURL)
 		if err != nil && ctx.Err() == nil {
@@ -112,9 +120,10 @@ func (d *TimerDriver) Run(ctx context.Context) {
 				d.logger.Warn("timer session close failed", "error", err)
 			}
 		}
+		timer.Reset(store.TimerIdleInterval)
 		select {
 		case <-ctx.Done():
-		case <-time.After(store.TimerIdleInterval):
+		case <-timer.C:
 		}
 	}
 }

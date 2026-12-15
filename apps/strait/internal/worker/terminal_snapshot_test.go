@@ -103,7 +103,7 @@ func TestRUNS_TerminalCallbackSeesPersistedOutcome(t *testing.T) {
 			"system": func(exec *Executor, run *domain.JobRun, _ *domain.Job) {
 				exec.handleSystemFailure(context.Background(), run, "job could not be loaded")
 			},
-			"refused": func(exec *Executor, run *domain.JobRun, job *domain.Job) {
+			"refused": func(exec *Executor, run *domain.JobRun, _ *domain.Job) {
 				exec.refuseRun(context.Background(), run, "endpoint is not allowed")
 			},
 		} {

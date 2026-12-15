@@ -13,6 +13,7 @@ import (
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
+//nolint:unparam // the identifiers are the stable test seam for the listener
 func (s *workerService) listenForAPIKeyRevocation(
 	ctx context.Context,
 	loops loopGroup,
@@ -23,47 +24,7 @@ func (s *workerService) listenForAPIKeyRevocation(
 	workerID string,
 	projectID string,
 ) {
-	goStreamLoop(loops, loopKeyRevocation, reportStreamEnd(streamErr), func() {
-		defer revokeKeySub.Close()
-		signalCh := revokeKeySub.Ch
-		for {
-			select {
-			case <-ctx.Done():
-				streamErr <- nil
-				return
-			case _, ok := <-signalCh:
-				// Only a delivered message revokes. A subscription that ended
-				// says nothing about the key.
-				if !ok {
-					signalCh = nil
-					continue
-				}
-				slog.Info("grpc worker api key revoked, closing stream",
-					fieldWorkerID, workerID,
-					"api_key_id", apiKeyID,
-					fieldProjectID, projectID,
-				)
-				// Also close via registry so co-located streams for the same key are notified.
-				s.registry.CloseByAPIKey(apiKeyID)
-				streamErr <- errAPIKeyRevoked
-				return
-			case <-cw.revokeCh:
-				// A reconnect under the same worker ID ends this stream, and the key is
-				// still fine. The worker must not be told that its key ended.
-				if cw.handoff.wasReplaced() {
-					streamErr <- errStreamReplaced
-					return
-				}
-				// Triggered locally by registry.CloseByAPIKey from another goroutine.
-				slog.Info("grpc worker api key revoked (local signal), closing stream",
-					fieldWorkerID, workerID,
-					"api_key_id", apiKeyID,
-				)
-				streamErr <- errAPIKeyRevoked
-				return
-			}
-		}
-	})
+	s.listenForAPIKey(ctx, loops, streamErr, revokeKeySub, nil, time.Time{}, false, cw, apiKeyID, workerID, projectID)
 }
 
 // keyDeadline is when the API key of a stream ends, as far as the stream knows. It
@@ -102,6 +63,8 @@ func (d *keyDeadline) stop() {
 // period of a rotated key is over, and when its connection token ends without a
 // refresh. It also answers the refreshes, so that one goroutine owns every deadline
 // of the stream (specs/streamauth). cw may be nil for a stream with no token.
+//
+//nolint:unparam // the identifiers are the stable test seam for the listener
 func (s *workerService) listenForAPIKeyExpiry(
 	ctx context.Context,
 	loops loopGroup,
@@ -114,15 +77,37 @@ func (s *workerService) listenForAPIKeyExpiry(
 	workerID string,
 	projectID string,
 ) {
-	watch := &streamKeyWatch{service: s, cw: cw, apiKeyID: apiKeyID, workerID: workerID, projectID: projectID, sub: expireKeySub}
+	s.listenForAPIKey(ctx, loops, streamErr, nil, expireKeySub, expiresAt, hasExpiry, cw, apiKeyID, workerID, projectID)
+}
+
+// listenForAPIKey runs the one goroutine of a stream that watches its API key:
+// revocation and expiry signals, the key deadline, the connection token and
+// refreshes, and local revocations. Revocation and expiry shared one goroutine
+// and one tick task per stream.
+func (s *workerService) listenForAPIKey(
+	ctx context.Context,
+	loops loopGroup,
+	streamErr chan<- error,
+	revokeKeySub, expireKeySub *pubsub.Subscription,
+	expiresAt time.Time,
+	hasExpiry bool,
+	cw *ConnectedWorker,
+	apiKeyID string,
+	workerID string,
+	projectID string,
+) {
+	watch := &streamKeyWatch{
+		service: s, cw: cw, apiKeyID: apiKeyID, workerID: workerID, projectID: projectID,
+		sub: expireKeySub, revokeSub: revokeKeySub,
+	}
 	if hasExpiry {
 		watch.key.shorten(expiresAt)
 	}
-	goStreamLoop(loops, loopKeyExpiry, reportStreamEnd(streamErr), func() {
+	goStreamLoop(loops, loopKeyWatch, reportStreamEnd(streamErr), func() {
 		defer watch.close()
 		err := watch.run(ctx)
-		// The reason goes first: closing the other streams of the key also wakes the
-		// revocation listener of this one.
+		// The reason goes first: closing the other streams of the key also wakes their
+		// key watchers.
 		streamErr <- err
 		if apiKeyEnded(err) {
 			s.registry.CloseByAPIKey(apiKeyID)
@@ -138,6 +123,8 @@ type streamKeyWatch struct {
 	workerID  string
 	projectID string
 	sub       *pubsub.Subscription
+	// revokeSub delivers this API key's revocation signal.
+	revokeSub *pubsub.Subscription
 
 	key keyDeadline
 	// tokenTimer fires when the connection token ends. It is nil for a stream with
@@ -155,17 +142,26 @@ func (w *streamKeyWatch) close() {
 	if w.sub != nil {
 		w.sub.Close()
 	}
+	if w.revokeSub != nil {
+		w.revokeSub.Close()
+	}
 }
 
 // run returns why the stream ends, or nil when it ended by itself.
 //
 //nolint:gocognit,gocyclo,cyclop,maintidx // One flat case for each event that concerns the key of a stream.
 func (w *streamKeyWatch) run(ctx context.Context) error {
-	var signals <-chan []byte
-	var reconnected, overflowed <-chan struct{}
+	var signals, revokeSignals <-chan []byte
+	var reconnected, overflowed, revokeCh <-chan struct{}
 	if w.sub != nil {
 		signals = w.sub.Ch
 		reconnected, overflowed = w.sub.Reconnected(), w.sub.Overflowed()
+	}
+	if w.revokeSub != nil {
+		revokeSignals = w.revokeSub.Ch
+	}
+	if w.cw != nil {
+		revokeCh = w.cw.revokeCh
 	}
 	var refreshes <-chan string
 	var tokenEnded <-chan time.Time
@@ -177,6 +173,7 @@ func (w *streamKeyWatch) run(ctx context.Context) error {
 	// The revocation and expiry channels share a connection, so one re-read here
 	// covers both after messages may have been lost.
 	var recheck apiKeyRecheck
+	defer recheck.stop()
 	for {
 		// A refresh that is ready together with the deadline must not win.
 		if w.key.passed() {
@@ -189,6 +186,33 @@ func (w *streamKeyWatch) run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case _, ok := <-revokeSignals:
+			// Only a delivered message revokes. A subscription that ended says
+			// nothing about the key.
+			if !ok {
+				revokeSignals = nil
+				continue
+			}
+			slog.Info("grpc worker api key revoked, closing stream",
+				fieldWorkerID, w.workerID,
+				"api_key_id", w.apiKeyID,
+				fieldProjectID, w.projectID,
+			)
+			// Also close via registry so co-located streams for the same key are notified.
+			w.service.registry.CloseByAPIKey(w.apiKeyID)
+			return errAPIKeyRevoked
+		case <-revokeCh:
+			// A reconnect under the same worker ID ends this stream, and the key is
+			// still fine. The worker must not be told that its key ended.
+			if w.cw.handoff.wasReplaced() {
+				return errStreamReplaced
+			}
+			// Triggered locally by registry.CloseByAPIKey from another goroutine.
+			slog.Info("grpc worker api key revoked (local signal), closing stream",
+				fieldWorkerID, w.workerID,
+				"api_key_id", w.apiKeyID,
+			)
+			return errAPIKeyRevoked
 		case payload, ok := <-signals:
 			if !ok {
 				signals = nil

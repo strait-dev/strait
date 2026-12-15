@@ -232,6 +232,10 @@ func (baseReaperStore) GetPipelineRun(context.Context, string) (*domain.Pipeline
 	return nil, nil
 }
 
+func (baseReaperStore) GetRunsByIDs(context.Context, []string) (map[string]*domain.JobRun, error) {
+	return map[string]*domain.JobRun{}, nil
+}
+
 // 1. monitorQueueDepth
 
 // qdStore answers the queue depth query.

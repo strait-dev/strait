@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -44,7 +43,7 @@ func (q *Queries) AcceptEvent(ctx context.Context, scope ProjectScope, event *do
 		return false, fmt.Errorf("accept event: %w", err)
 	}
 	if event.ID == "" {
-		event.ID = uuid.Must(uuid.NewV7()).String()
+		event.ID = domain.NewIDString()
 	}
 	if event.DedupeKey != "" {
 		var held bool

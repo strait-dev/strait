@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samber/lo"
@@ -26,11 +25,11 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	defer span.End()
 
 	if job.ID == "" {
-		job.ID = uuid.Must(uuid.NewV7()).String()
+		job.ID = domain.NewIDString()
 	}
 	job.Version = 1
 
-	job.VersionID = uuid.Must(uuid.NewV7()).String()
+	job.VersionID = domain.NewIDString()
 	if job.VersionPolicy == "" {
 		job.VersionPolicy = domain.VersionPolicyPin
 	}
@@ -338,7 +337,7 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 			fmt.Errorf("update job environment_id: %w", ErrScopeMismatch))
 	}
 
-	newVersionID := uuid.Must(uuid.NewV7()).String()
+	newVersionID := domain.NewIDString()
 	if job.Queue == "" {
 		job.Queue = defaultJobQueueName
 	}
@@ -455,7 +454,7 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 		newVersionID,
 		dbscan.NilIfEmptyString(job.UpdatedBy),
 		string(job.VersionPolicy),
-		uuid.Must(uuid.NewV7()).String(),
+		domain.NewIDString(),
 		job.BackwardsCompatible,
 		dbscan.NilIfZeroInt(job.MaxConcurrencyPerKey),
 		marshalJSONBOrDefault(job.DefaultRunMetadata, "{}"),

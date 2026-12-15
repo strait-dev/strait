@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -46,7 +47,7 @@ type MetricsCollector struct {
 	lastCollectTime time.Time
 
 	cancel context.CancelFunc
-	done   chan struct{}
+	loops  *tick.Scope
 
 	errMu      sync.Mutex
 	collectErr error
@@ -137,7 +138,6 @@ func NewMetricsCollector(cfg MetricsCollectorConfig) (*MetricsCollector, error) 
 		outputDir:   cfg.OutputDir,
 		interval:    cfg.Interval,
 		maxFileSize: defaultMaxFileSize,
-		done:        make(chan struct{}),
 	}, nil
 }
 
@@ -151,8 +151,11 @@ func (mc *MetricsCollector) Start(ctx context.Context) error {
 	}
 
 	ctx, mc.cancel = context.WithCancel(ctx)
-
-	go mc.collectLoop(ctx)
+	mc.loops = tick.Open(context.Background(), tick.NoLimit)
+	mc.loops.Go("metrics collector", func(context.Context) (tick.None, error) {
+		mc.collectLoop(ctx)
+		return tick.None{}, nil
+	})
 	return nil
 }
 
@@ -161,7 +164,9 @@ func (mc *MetricsCollector) Stop() error {
 	if mc.cancel != nil {
 		mc.cancel()
 	}
-	<-mc.done
+	if mc.loops != nil {
+		_ = mc.loops.Close(context.Background())
+	}
 
 	mc.fileMu.Lock()
 	defer mc.fileMu.Unlock()
@@ -223,8 +228,6 @@ func (mc *MetricsCollector) rotateFile() error {
 }
 
 func (mc *MetricsCollector) collectLoop(ctx context.Context) {
-	defer close(mc.done)
-
 	ticker := time.NewTicker(mc.interval)
 	defer ticker.Stop()
 

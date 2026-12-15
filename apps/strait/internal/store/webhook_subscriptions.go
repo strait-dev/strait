@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
@@ -20,7 +19,7 @@ func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.Web
 	defer span.End()
 
 	if sub.ID == "" {
-		sub.ID = uuid.Must(uuid.NewV7()).String()
+		sub.ID = domain.NewIDString()
 	}
 
 	query := `

@@ -46,7 +46,7 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 
 // triggerRunBase is what every run one request asks for shares.
 type triggerRunBase struct {
-	metadata  map[string]string
+	metadata  triggerRunMetadata
 	createdBy string
 	now       time.Time
 }
@@ -54,9 +54,8 @@ type triggerRunBase struct {
 // newTriggerRunBase reads the request once. route names the endpoint in the
 // metadata of its runs.
 func newTriggerRunBase(ctx context.Context, input *TriggerJobInput, route string, now time.Time) triggerRunBase {
-	metadata := sentryRunMetadata(ctx, route, nil)
 	return triggerRunBase{
-		metadata:  applyRunTraceHeaderMetadata(metadata, input.Traceparent, input.Tracestate, input.SentryTrace, input.Baggage),
+		metadata:  newTriggerRunMetadata(ctx, input, route),
 		createdBy: actorFromContext(ctx),
 		now:       now,
 	}
@@ -72,12 +71,7 @@ func (s *Server) newTriggerRun(base triggerRunBase, state *triggerRequestState) 
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	metadata := base.metadata
-	if dependencyKey := extractDependencyKey(state.payload); dependencyKey != "" {
-		// The other runs of the request share the base.
-		metadata = copyStringMapWithCapacity(metadata, 1)
-		metadata[dependencyKeyMetadata] = dependencyKey
-	}
+	metadata := base.metadata.newMap(extractDependencyKey(state.payload))
 
 	run := runs.NewRun(job, runs.Spec{
 		Run: domain.JobRun{
@@ -98,6 +92,7 @@ func (s *Server) newTriggerRun(base triggerRunBase, state *triggerRequestState) 
 			TimeoutSecsOverride:    req.TimeoutSecs,
 		},
 		JobDefaults: true,
+		OwnMetadata: true,
 		TTL:         triggerTTL(req),
 		DefaultTTL:  s.defaultRunTTL(),
 		Now:         base.now,
@@ -239,7 +234,7 @@ func (s *Server) emitImmediateTriggerAudit(
 	waitingRun bool,
 ) {
 	details := immediateTriggerAuditDetails(run, scheduledAt, idempotencyKey, waitingRun)
-	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, fieldJob, job.ID, details)
+	s.emitAuditEventAsyncForProject(ctx, job.ProjectID, domain.AuditActionJobTriggered, fieldJob, job.ID, details)
 }
 
 func immediateTriggerAuditDetails(

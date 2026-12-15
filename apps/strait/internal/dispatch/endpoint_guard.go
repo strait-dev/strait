@@ -3,9 +3,11 @@ package dispatch
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"sync"
 	"time"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 )
 
@@ -22,15 +24,18 @@ func EndpointKey(projectID, endpointURL string) string {
 	if projectID == "" {
 		return endpointURL
 	}
-	sum := sha256.Sum256([]byte(endpointURL))
+	sum := straitcrypto.SHA256String(endpointURL)
 	const prefix = "project:"
 	const separator = ":endpoint:"
-	out := make([]byte, len(prefix)+len(projectID)+len(separator)+sha256.Size*2)
-	n := copy(out, prefix)
-	n += copy(out[n:], projectID)
-	n += copy(out[n:], separator)
-	hex.Encode(out[n:], sum[:])
-	return string(out)
+	var digest [sha256.Size * 2]byte
+	hex.Encode(digest[:], sum[:])
+	var out strings.Builder
+	out.Grow(len(prefix) + len(projectID) + len(separator) + len(digest))
+	out.WriteString(prefix)
+	out.WriteString(projectID)
+	out.WriteString(separator)
+	out.Write(digest[:])
+	return out.String()
 }
 
 // GuardState is the circuit and health answer for one endpoint.

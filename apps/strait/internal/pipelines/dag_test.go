@@ -2,6 +2,7 @@ package pipelines
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -162,6 +163,108 @@ func TestValidateDAG_PIPE008(t *testing.T) {
 	}
 }
 
+func TestDependencyOrder_ListedAfterDependenciesReturnsPositions(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		steps []domain.PipelineStep
+		want  []int
+	}{
+		{
+			name:  "empty list",
+			steps: nil,
+			want:  []int{},
+		},
+		{
+			name: "independent steps keep list order",
+			steps: []domain.PipelineStep{
+				step("z"),
+				step("m"),
+				step("a"),
+			},
+			want: []int{0, 1, 2},
+		},
+		{
+			name: "dependencies listed before dependents",
+			steps: []domain.PipelineStep{
+				step("root-z"),
+				step("root-a"),
+				step("join", "root-z", "root-a"),
+				step("tail", "join"),
+			},
+			want: []int{0, 1, 2, 3},
+		},
+		{
+			name: "duplicate dependency ref listed before",
+			steps: []domain.PipelineStep{
+				step("root"),
+				step("child", "root", "root"),
+			},
+			want: []int{0, 1},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, DependencyOrder(tt.steps))
+		})
+	}
+}
+
+func TestDependencyOrder_FallbackMatchesFullGraph(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		steps []domain.PipelineStep
+	}{
+		{
+			name: "dependency listed after dependent",
+			steps: []domain.PipelineStep{
+				step("b", "a"),
+				step("a"),
+			},
+		},
+		{
+			name: "unknown dependency is ignored",
+			steps: []domain.PipelineStep{
+				step("a", "missing"),
+				step("b", "a"),
+			},
+		},
+		{
+			name: "self dependency",
+			steps: []domain.PipelineStep{
+				step("a"),
+				step("b", "b"),
+			},
+		},
+		{
+			name: "cycle",
+			steps: []domain.PipelineStep{
+				step("a", "b"),
+				step("b", "a"),
+			},
+		},
+		{
+			name: "duplicate step refs",
+			steps: []domain.PipelineStep{
+				step("a"),
+				step("b"),
+				step("a", "b"),
+				step("b", "a"),
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			g := newStepGraph(tt.steps)
+			want := g.walk(slices.Clone(g.waits), false)
+			assert.Equal(t, want, DependencyOrder(tt.steps))
+		})
+	}
+}
+
 func assertErrorContains(t *testing.T, err error, want string) {
 	t.Helper()
 	require.Error(t,
@@ -211,6 +314,29 @@ func BenchmarkTopoOrder_Chain1000(b *testing.B) {
 		if len(order) != len(steps) {
 			b.Fatalf("order length = %d, want %d", len(order), len(steps))
 		}
+	}
+}
+
+func BenchmarkDependencyOrder_ListedAfterDependencies(b *testing.B) {
+	for _, size := range []int{128, 512} {
+		b.Run(fmt.Sprintf("roots=%d", size), func(b *testing.B) {
+			steps := make([]domain.PipelineStep, 0, size+1)
+			deps := make([]string, 0, size)
+			for i := range size {
+				ref := fmt.Sprintf("root-%04d", i)
+				steps = append(steps, domain.PipelineStep{StepRef: ref})
+				deps = append(deps, ref)
+			}
+			steps = append(steps, domain.PipelineStep{StepRef: "join", DependsOn: deps})
+
+			b.ReportAllocs()
+			for b.Loop() {
+				order := DependencyOrder(steps)
+				if len(order) != len(steps) {
+					b.Fatalf("order length = %d, want %d", len(order), len(steps))
+				}
+			}
+		})
 	}
 }
 

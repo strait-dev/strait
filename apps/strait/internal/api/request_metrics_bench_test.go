@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -41,6 +42,43 @@ func BenchmarkRequestMetrics(b *testing.B) {
 	for b.Loop() {
 		handler.ServeHTTP(rec, req)
 	}
+}
+
+// TestRequestMetricsReusesOuterWrapResponseWriter checks that the middleware
+// reads the status from the response writer it was given when it already
+// tracks a status.
+func TestRequestMetricsReusesOuterWrapResponseWriter(t *testing.T) {
+	t.Parallel()
+
+	srv, reader := requestMetricsHarness(t)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	outer := chimw.NewWrapResponseWriter(rec, req.ProtoMajor)
+	srv.requestMetrics(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	})).ServeHTTP(outer, req)
+
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Equal(t, http.StatusCreated, outer.Status())
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	var recorded uint64
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			histogram, ok := m.Data.(metricdata.Histogram[float64])
+			if !ok {
+				continue
+			}
+			for _, point := range histogram.DataPoints {
+				status, _ := point.Attributes.Value("status")
+				if status.AsInt64() == http.StatusCreated {
+					recorded += point.Count
+				}
+			}
+		}
+	}
+	require.Equal(t, uint64(1), recorded)
 }
 
 // Requests of different statuses land in different series, and an unusual

@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
@@ -201,7 +200,7 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	drain := &domain.LogDrain{ID: uuid.Must(uuid.NewV7()).String(), ProjectID: req.ProjectID, Name: req.Name, DrainType: req.DrainType, EndpointURL: req.EndpointURL, AuthType: req.AuthType, AuthConfig: req.AuthConfig, LevelFilter: levels, Enabled: enabled}
+	drain := &domain.LogDrain{ID: domain.NewIDString(), ProjectID: req.ProjectID, Name: req.Name, DrainType: req.DrainType, EndpointURL: req.EndpointURL, AuthType: req.AuthType, AuthConfig: req.AuthConfig, LevelFilter: levels, Enabled: enabled}
 	if err := s.admitCreate(ctx, req.ProjectID, usage.LimitLogDrains); err != nil {
 		return nil, err
 	}

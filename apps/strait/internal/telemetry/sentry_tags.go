@@ -155,14 +155,13 @@ func SetSentryTag(scope *sentry.Scope, tag SentryTag, value string) {
 
 // ApplySentryRuntimeScope applies the required runtime tags to a scope.
 func ApplySentryRuntimeScope(scope *sentry.Scope, runtime SentryRuntime) {
-	for k, v := range RequiredSentryTags(
-		runtime.Subsystem,
-		runtime.Mode,
-		runtime.Region,
-		runtime.Version,
-	) {
-		SetSentryTag(scope, k, v)
+	if scope == nil {
+		return
 	}
+	SetSentryTag(scope, TagSubsystem, NormalizeSubsystem(runtime.Subsystem))
+	SetSentryTag(scope, TagMode, NormalizeMode(runtime.Mode))
+	SetSentryTag(scope, TagRegion, strings.ToLower(defaultTag(runtime.Region, "unknown")))
+	SetSentryTag(scope, TagVersion, defaultTag(runtime.Version, "unknown"))
 }
 
 // ApplySentryTags applies documented Sentry tags to a scope.
@@ -186,14 +185,20 @@ func SentryTagStrings(tags map[SentryTag]string) map[string]string {
 	return out
 }
 
+// FillRequiredSentryTags writes the baseline tags every Sentry event should
+// carry into tags, which must be non-nil and sized for its other entries too.
+func FillRequiredSentryTags(tags map[SentryTag]string, subsystem, mode, region, version string) {
+	tags[TagSubsystem] = NormalizeSubsystem(subsystem)
+	tags[TagMode] = NormalizeMode(mode)
+	tags[TagRegion] = strings.ToLower(defaultTag(region, "unknown"))
+	tags[TagVersion] = defaultTag(version, "unknown")
+}
+
 // RequiredSentryTags returns the baseline tags every Sentry event should carry.
 func RequiredSentryTags(subsystem, mode, region, version string) map[SentryTag]string {
-	return map[SentryTag]string{
-		TagSubsystem: NormalizeSubsystem(subsystem),
-		TagMode:      NormalizeMode(mode),
-		TagRegion:    strings.ToLower(defaultTag(region, "unknown")),
-		TagVersion:   defaultTag(version, "unknown"),
-	}
+	tags := make(map[SentryTag]string, 4)
+	FillRequiredSentryTags(tags, subsystem, mode, region, version)
+	return tags
 }
 
 func NormalizeSentryTagValue(value string) string {
@@ -247,6 +252,7 @@ func NormalizeHTTPStatusClass(status int) string {
 	return strconv.Itoa(status/100) + "xx"
 }
 
+//nolint:unparam // the fallback stays a parameter for callers that add a tag family
 func defaultTag(value, fallback string) string {
 	if value = NormalizeSentryTagValue(value); value != "" {
 		return value

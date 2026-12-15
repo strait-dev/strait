@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sort"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 // hashIdempotencyKey returns the SHA-256 digest of the idempotency key as hex,
@@ -15,7 +17,7 @@ func hashIdempotencyKey(key string) string {
 	if key == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(key))
+	sum := straitcrypto.SHA256String(key)
 	var out [sha256.Size * 2]byte
 	hex.Encode(out[:], sum[:])
 	return string(out[:])

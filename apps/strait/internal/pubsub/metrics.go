@@ -28,33 +28,60 @@ func initMetrics() {
 	})
 }
 
-// The labels are built once: a flood drops a message per message routed.
-var (
-	controlLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "control")))
-	dataLabel    = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "data")))
-	channelLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", "channel")))
+// The labels are built once: a flood drops a message per message routed. Each
+// group also has its option slice built once, because passing a measurement
+// option through the variadic interface allocates on every call.
+const (
+	groupControl = "control"
+	groupData    = "data"
+	groupChannel = "channel"
 )
 
-// groupLabel keeps the label set small: a connection for one channel is named
-// after that channel.
-func groupLabel(group string) metric.MeasurementOption {
+var (
+	controlLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", groupControl)))
+	dataLabel    = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", groupData)))
+	channelLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("group", groupChannel)))
+	controlOpts  = []metric.AddOption{controlLabel}
+	dataOpts     = []metric.AddOption{dataLabel}
+	channelOpts  = []metric.AddOption{channelLabel}
+)
+
+// groupOptions keeps the label set small: a connection for one channel is
+// named after that channel.
+func groupOptions(group string) []metric.AddOption {
 	switch group {
-	case "control":
-		return controlLabel
-	case "data":
-		return dataLabel
+	case groupControl:
+		return controlOpts
+	case groupData:
+		return dataOpts
 	}
-	return channelLabel
+	return channelOpts
 }
+
+func groupRecordOptions(group string) []metric.RecordOption {
+	switch group {
+	case groupControl:
+		return controlRecordOpts
+	case groupData:
+		return dataRecordOpts
+	}
+	return channelRecordOpts
+}
+
+var (
+	controlRecordOpts = []metric.RecordOption{controlLabel}
+	dataRecordOpts    = []metric.RecordOption{dataLabel}
+	channelRecordOpts = []metric.RecordOption{channelLabel}
+)
 
 func recordDropped(ctx context.Context, group string, n int) {
 	initMetrics()
-	dropped.Add(ctx, int64(n), groupLabel(group)) //nolint:nilaway // OTel returns a usable instrument alongside any error
+	dropped.Add(ctx, int64(n), groupOptions(group)...) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }
 
 func recordResubscribe(ctx context.Context, group string) {
 	initMetrics()
-	resubscribes.Add(ctx, 1, groupLabel(group)) //nolint:nilaway // OTel returns a usable instrument alongside any error
+	resubscribes.Add(ctx, 1, groupOptions(group)...) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }
 
 func recordConnected(ctx context.Context, group string, up bool) {
@@ -63,5 +90,5 @@ func recordConnected(ctx context.Context, group string, up bool) {
 	if up {
 		value = 1
 	}
-	connected.Record(ctx, value, groupLabel(group)) //nolint:nilaway // OTel returns a usable instrument alongside any error
+	connected.Record(ctx, value, groupRecordOptions(group)...) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }

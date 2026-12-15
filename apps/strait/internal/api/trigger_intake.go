@@ -9,13 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/tidwall/gjson"
 
 	"strait/internal/domain"
 	"strait/internal/runs"
@@ -29,9 +28,64 @@ func ensureJobTriggerable(job *domain.Job) error {
 	return triggerRunsAPIError(runs.CheckJob(job))
 }
 
+// validateTriggerRequest checks the struct-level bounds of a trigger without
+// the reflection-based validator, which dominates bulk trigger intake.
+//
+//nolint:gocyclo,cyclop // one bound check per public field keeps the order explicit
+func validateTriggerRequest(req *TriggerRequest) error {
+	var details []string
+	if req.Priority < 0 {
+		details = append(details, "priority: failed on 'min'")
+	} else if req.Priority > triggerMaxPriority {
+		details = append(details, "priority: failed on 'max'")
+	}
+	if req.TTLSecs != nil {
+		switch {
+		case *req.TTLSecs < 0:
+			details = append(details, "ttl_secs: failed on 'min'")
+		case *req.TTLSecs > triggerMaxTTLSecs:
+			details = append(details, "ttl_secs: failed on 'max'")
+		}
+	}
+	if utf8.RuneCountInString(req.ConcurrencyKey) > triggerMaxKeyLen {
+		details = append(details, "concurrency_key: failed on 'max'")
+	}
+	if utf8.RuneCountInString(req.DebounceKey) > triggerMaxKeyLen {
+		details = append(details, "debounce_key: failed on 'max'")
+	}
+	if utf8.RuneCountInString(req.BatchKey) > triggerMaxKeyLen {
+		details = append(details, "batch_key: failed on 'max'")
+	}
+	switch {
+	case req.MaxAttempts < 0:
+		details = append(details, "max_attempts: failed on 'min'")
+	case req.MaxAttempts > triggerMaxAttempts:
+		details = append(details, "max_attempts: failed on 'max'")
+	}
+	if req.RunTimeoutSecs < 0 {
+		details = append(details, "run_timeout_secs: failed on 'min'")
+	} else if req.RunTimeoutSecs > triggerMaxTTLSecs {
+		details = append(details, "run_timeout_secs: failed on 'max'")
+	}
+	if req.Version < 0 {
+		details = append(details, "version: failed on 'min'")
+	}
+	if len(details) == 0 {
+		return nil
+	}
+	return &typedAPIError{
+		status: http.StatusUnprocessableEntity,
+		apiError: APIError{
+			Code:    ErrorCodeValidationFailed,
+			Message: "validation failed",
+			Details: details,
+		},
+	}
+}
+
 func (s *Server) validateTriggerJobInput(input *TriggerJobInput, req *TriggerRequest) error {
-	if err := s.validate.Struct(req); err != nil {
-		return newValidationError(err)
+	if err := validateTriggerRequest(req); err != nil {
+		return err
 	}
 	if err := validateTriggerTraceHeaders(input); err != nil {
 		return huma.Error400BadRequest(err.Error())
@@ -112,18 +166,20 @@ const (
 	maxTriggerPayloadJSONDepth = 128
 )
 
+var canonicalEmptyPayload = json.RawMessage("{}")
+
 func canonicalizePayload(payload json.RawMessage) (body json.RawMessage, digest string, err error) {
 	if len(payload) == 0 || (len(payload) == 2 && payload[0] == '{' && payload[1] == '}') {
-		return json.RawMessage(`{}`), canonicalEmptyPayloadHash, nil
+		return canonicalEmptyPayload, canonicalEmptyPayloadHash, nil
 	}
 	if payloadJSONDepth(payload) > maxTriggerPayloadJSONDepth {
 		return nil, "", fmt.Errorf("payload nests deeper than %d levels", maxTriggerPayloadJSONDepth)
 	}
-	if !gjson.ValidBytes(payload) {
+	if !json.Valid(payload) {
 		return canonicalizePayloadSlow(payload)
 	}
 
-	canonical, err := appendCanonicalJSON(make([]byte, 0, len(payload)), gjson.ParseBytes(payload))
+	canonical, err := appendCanonicalRawJSON(make([]byte, 0, len(payload)), payload)
 	if err != nil {
 		return canonicalizePayloadSlow(payload)
 	}
@@ -187,85 +243,6 @@ func canonicalizePayloadSlow(payload json.RawMessage) (body json.RawMessage, dig
 	var hashHex [sha256.Size * 2]byte
 	hex.Encode(hashHex[:], hash[:])
 	return canonical, string(hashHex[:]), nil
-}
-
-var errDuplicateCanonicalObjectKey = errors.New("duplicate object key")
-
-type canonicalJSONMember struct {
-	key   string
-	value gjson.Result
-}
-
-func appendCanonicalJSON(dst []byte, value gjson.Result) ([]byte, error) {
-	switch value.Type {
-	case gjson.Null:
-		return append(dst, "null"...), nil
-	case gjson.False:
-		return append(dst, "false"...), nil
-	case gjson.True:
-		return append(dst, "true"...), nil
-	case gjson.Number:
-		return append(dst, value.Raw...), nil
-	case gjson.String:
-		return appendCanonicalJSONString(dst, value.Str), nil
-	case gjson.JSON:
-		if value.IsObject() {
-			return appendCanonicalJSONObject(dst, value)
-		}
-		if value.IsArray() {
-			return appendCanonicalJSONArray(dst, value)
-		}
-	}
-	return nil, errors.New("unsupported JSON value")
-}
-
-func appendCanonicalJSONObject(dst []byte, object gjson.Result) ([]byte, error) {
-	members := make([]canonicalJSONMember, 0, 2)
-	object.ForEach(func(key, value gjson.Result) bool {
-		members = append(members, canonicalJSONMember{key: key.Str, value: value})
-		return true
-	})
-	sort.Slice(members, func(i, j int) bool {
-		return members[i].key < members[j].key
-	})
-
-	dst = append(dst, '{')
-	for i, member := range members {
-		if i > 0 {
-			if member.key == members[i-1].key {
-				return nil, errDuplicateCanonicalObjectKey
-			}
-			dst = append(dst, ',')
-		}
-		dst = appendCanonicalJSONString(dst, member.key)
-		dst = append(dst, ':')
-		next, err := appendCanonicalJSON(dst, member.value)
-		if err != nil {
-			return nil, err
-		}
-		dst = next
-	}
-	dst = append(dst, '}')
-	return dst, nil
-}
-
-func appendCanonicalJSONArray(dst []byte, array gjson.Result) ([]byte, error) {
-	dst = append(dst, '[')
-	first := true
-	var appendErr error
-	array.ForEach(func(_, value gjson.Result) bool {
-		if !first {
-			dst = append(dst, ',')
-		}
-		first = false
-		dst, appendErr = appendCanonicalJSON(dst, value)
-		return appendErr == nil
-	})
-	if appendErr != nil {
-		return nil, appendErr
-	}
-	dst = append(dst, ']')
-	return dst, nil
 }
 
 func appendCanonicalJSONString(dst []byte, s string) []byte {

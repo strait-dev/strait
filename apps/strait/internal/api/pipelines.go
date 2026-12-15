@@ -117,7 +117,9 @@ type pipelineResponse struct {
 }
 
 type CreatePipelineInput struct {
-	Body createPipelineRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body createPipelineRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type CreatePipelineOutput struct {
 	Body pipelineResponse
@@ -130,8 +132,8 @@ func pipelineSlugConflict(slug string) error {
 //nolint:gocognit,gocyclo,maintidx,cyclop // Tenant checks and the create transaction stay together.
 func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipelineInput) (*CreatePipelineOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateCreatePipelineRequest(&req); err != nil {
+		return nil, err
 	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("pipeline not found")
@@ -287,7 +289,9 @@ func (s *Server) handleListPipelines(ctx context.Context, input *ListPipelinesIn
 
 type UpdatePipelineInput struct {
 	PipelineID string `path:"pipelineID"`
-	Body       updatePipelineRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body updatePipelineRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type updatePipelineResponseBody struct {
@@ -303,6 +307,10 @@ type UpdatePipelineOutput struct {
 }
 
 func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipelineInput) (*UpdatePipelineOutput, error) {
+	req := input.Body
+	if err := validateUpdatePipelineRequest(&req); err != nil {
+		return nil, err
+	}
 	wf, err := s.ownedPipeline(ctx, input.PipelineID)
 	if err != nil {
 		return nil, err
@@ -311,7 +319,6 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 		return nil, err
 	}
 
-	req := input.Body
 	state, err := s.preparePipelineUpdate(ctx, wf, req)
 	if err != nil {
 		return nil, err
@@ -345,9 +352,6 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 
 // preparePipelineUpdate checks an edit of wf and applies its settings to wf. It writes nothing.
 func (s *Server) preparePipelineUpdate(ctx context.Context, wf *domain.Pipeline, req updatePipelineRequest) (*updatePipelineState, error) {
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	state := newUpdatePipelineState(wf)
 	if err := s.preparePipelineStepUpdate(ctx, state, req); err != nil {
 		return nil, err
@@ -652,7 +656,9 @@ func (s *Server) handleDeletePipeline(ctx context.Context, input *DeletePipeline
 
 type TriggerPipelineInput struct {
 	PipelineID string `path:"pipelineID"`
-	Body       triggerPipelineRequest
+	// The request body has no validate tags, and the handler checks the run's
+	// tags and reserved values itself, so the generic reflection pass skips it.
+	Body triggerPipelineRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type TriggerPipelineOutput struct {
 	Body any
@@ -678,10 +684,6 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 	}
 
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
 	if len(req.Tags) > 0 {
 		if err := validateTriggerTags(req.Tags); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
@@ -747,7 +749,9 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 
 type DryRunPipelineInput struct {
 	PipelineID string `path:"pipelineID"`
-	Body       dryRunPipelineRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body dryRunPipelineRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type DryRunPipelineOutput struct {
 	Body any
@@ -755,8 +759,8 @@ type DryRunPipelineOutput struct {
 
 func (s *Server) handleDryRunPipeline(ctx context.Context, input *DryRunPipelineInput) (*DryRunPipelineOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateDryRunPipelineRequest(&req); err != nil {
+		return nil, err
 	}
 	wf, err := s.ownedPipeline(ctx, input.PipelineID)
 	if err != nil {

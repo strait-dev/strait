@@ -19,9 +19,26 @@ const ctxRequestAuditedKey contextKey = "request_audited"
 // markRequestAudited notes that the request has an audit event of its own.
 // Every place that builds one calls it.
 func markRequestAudited(ctx context.Context) {
+	if state := auditRequestState(ctx); state != nil {
+		state.requestAudited.Store(true)
+		return
+	}
 	if audited, ok := ctx.Value(ctxRequestAuditedKey).(*atomic.Bool); ok {
 		audited.Store(true)
 	}
+}
+
+// managementRequestRecord is the deferred completion of one management
+// request. Keeping it as a stack value avoids a per-request defer closure.
+type managementRequestRecord struct {
+	s       *Server
+	r       *http.Request
+	audited *atomic.Bool
+	status  int
+}
+
+func (m *managementRequestRecord) finish() {
+	m.s.recordManagementRequest(m.r, m.status, m.audited.Load())
 }
 
 // recordManagementRequests follows every request the management secret
@@ -29,18 +46,33 @@ func markRequestAudited(ctx context.Context) {
 // API is logged.
 func (s *Server) recordManagementRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		audited := &atomic.Bool{}
-		r = r.WithContext(context.WithValue(r.Context(), ctxRequestAuditedKey, audited))
-		wrapped := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+		var audited *atomic.Bool
+		if state := auditRequestState(r.Context()); state != nil {
+			audited = &state.requestAudited
+		} else {
+			audited = &atomic.Bool{}
+			r = r.WithContext(context.WithValue(r.Context(), ctxRequestAuditedKey, audited))
+		}
+		wrapped, ok := w.(chimw.WrapResponseWriter)
+		if !ok {
+			wrapped = chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+		}
 		// A handler that panics may have written before it did.
-		status := http.StatusInternalServerError
-		defer func() { s.recordManagementRequest(r, status, audited.Load()) }()
+		record := managementRequestRecord{
+			s:       s,
+			r:       r,
+			audited: audited,
+			status:  http.StatusInternalServerError,
+		}
+		defer record.finish()
 
 		next.ServeHTTP(wrapped, r)
 
-		if status = wrapped.Status(); status == 0 {
+		status := wrapped.Status()
+		if status == 0 {
 			status = http.StatusOK
 		}
+		record.status = status
 	})
 }
 
@@ -103,13 +135,17 @@ func (s *Server) recordManagementRequest(r *http.Request, status int, audited bo
 // resourceType / resourceID identify the touched resource (use empty
 // string when no specific resource id is available).
 func (s *Server) emitInternalSecretBypassAudit(ctx context.Context, gate, handler, resourceType, resourceID string) {
+	s.emitInternalSecretBypassAuditFor(ctx, "", gate, handler, resourceType, resourceID)
+}
+
+func (s *Server) emitInternalSecretBypassAuditFor(ctx context.Context, projectID, gate, handler, resourceType, resourceID string) {
 	caller := bypassCallerLabel(ctx)
 	// Use the async emitter: it runs on a background context with retries and a
 	// dead-letter fallback. The previous synchronous emit forwarded the live
 	// request context, so a client disconnect or transient DB error silently
 	// dropped this security-relevant audit row, exactly the forensic trail this
 	// helper exists to guarantee.
-	s.emitAuditEventAsync(ctx, domain.AuditActionInternalSecretBypass, resourceType, resourceID, map[string]any{
+	s.emitAuditEventAsyncForProject(ctx, projectID, domain.AuditActionInternalSecretBypass, resourceType, resourceID, map[string]any{
 		"gate":    gate,
 		"caller":  caller,
 		"handler": handler,
@@ -127,7 +163,7 @@ func auditContextWithProject(ctx context.Context, projectID string) context.Cont
 }
 
 func (s *Server) emitInternalSecretBypassAuditForProject(ctx context.Context, projectID, gate, handler, resourceType, resourceID string) {
-	s.emitInternalSecretBypassAudit(auditContextWithProject(ctx, projectID), gate, handler, resourceType, resourceID)
+	s.emitInternalSecretBypassAuditFor(ctx, projectID, gate, handler, resourceType, resourceID)
 }
 
 // emitInternalSecretBypassAuditIfProjectless records successful authorization

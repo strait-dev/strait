@@ -363,3 +363,26 @@ func TestDOM001_UndeclaredPrefix(t *testing.T) {
 	_, _, err = DecodeID("nope_" + vectorSuffix)
 	requireIDError(t, err, IDUnknownPrefix)
 }
+
+func TestIDStringFormatAndOrder(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 3, 4, 5, 6, 7, 8_000_000, time.UTC)
+	generator := NewIDGenerator(fixedClock(at))
+
+	previous := ""
+	for range 200 {
+		text := generator.NewString()
+		require.Len(t, text, 36)
+		require.Equal(t, byte('-'), text[8])
+		require.Equal(t, byte('-'), text[13])
+		require.Equal(t, byte('-'), text[18])
+		require.Equal(t, byte('-'), text[23])
+		parsed, err := uuid.Parse(text)
+		require.NoError(t, err)
+		require.Equal(t, uuid.Version(7), parsed.Version())
+		require.Equal(t, uuid.RFC4122, parsed.Variant())
+		require.Equal(t, at, IDTime(parsed))
+		require.Greater(t, text, previous)
+		previous = text
+	}
+}

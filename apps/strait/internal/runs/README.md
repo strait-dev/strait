@@ -11,7 +11,10 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   metadata under the run's own and a start deadline (`StartDeadline`: the caller's TTL, the job's,
   `DEFAULT_RUN_TTL_SECS`, then the attempt timeout plus a minute). Trigger, bulk trigger, event
   dispatch, replay, and batch flush in the API set it. A spawned or continued run and a
-  run of an undo job do not, so they never expire in the queue.
+  run of an undo job do not, so they never expire in the queue. `Spec.OwnMetadata` hands the
+  run its metadata map: `NewRun` keeps that map and merges job defaults into it in place, so the
+  caller must not keep, read or mutate it after the call. Without it, `NewRun` returns an
+  independent map.
 - `Triggerer.Trigger(ctx, TriggerRequest)` creates the run or returns the one that already holds its
   idempotency key (`TriggerResult.Existing`). `TriggerRequest.Run.Status` decides the path: `waiting` is stored
   without the queue, anything else is enqueued.

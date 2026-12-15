@@ -73,26 +73,93 @@ func (sh SecretShape) mayMatchBytes(b []byte) bool {
 // any ASCII case. The letters of the literals used here have no other Unicode
 // case form, so this finds what a case-insensitive pattern finds.
 func containsFold(s, lower string) bool {
-	for i := 0; i+len(lower) <= len(s); i++ {
-		if equalFoldAt(s[i:i+len(lower)], lower) {
+	if lower == "" {
+		return true
+	}
+	for start := 0; start+len(lower) <= len(s); {
+		i := indexFoldByteString(s[start:], lower[0])
+		if i < 0 {
+			return false
+		}
+		pos := start + i
+		if pos+len(lower) > len(s) {
+			return false
+		}
+		if equalFoldStringAt(s, pos, lower) {
 			return true
 		}
+		start = pos + 1
 	}
 	return false
 }
 
 func containsFoldBytes(b []byte, lower string) bool {
-	for i := 0; i+len(lower) <= len(b); i++ {
-		if equalFoldAt(string(b[i:i+len(lower)]), lower) {
+	if lower == "" {
+		return true
+	}
+	for start := 0; start+len(lower) <= len(b); {
+		i := indexFoldByte(b[start:], lower[0])
+		if i < 0 {
+			return false
+		}
+		pos := start + i
+		if pos+len(lower) > len(b) {
+			return false
+		}
+		if equalFoldBytesAt(b, pos, lower) {
 			return true
 		}
+		start = pos + 1
 	}
 	return false
 }
 
-func equalFoldAt(window, lower string) bool {
+func indexFoldByteString(s string, lower byte) int {
+	if lower >= 'a' && lower <= 'z' {
+		lo := strings.IndexByte(s, lower)
+		hi := strings.IndexByte(s, lower-('a'-'A'))
+		if lo < 0 {
+			return hi
+		}
+		if hi < 0 || lo < hi {
+			return lo
+		}
+		return hi
+	}
+	return strings.IndexByte(s, lower)
+}
+
+func indexFoldByte(b []byte, lower byte) int {
+	if lower >= 'a' && lower <= 'z' {
+		lo := bytes.IndexByte(b, lower)
+		hi := bytes.IndexByte(b, lower-('a'-'A'))
+		if lo < 0 {
+			return hi
+		}
+		if hi < 0 || lo < hi {
+			return lo
+		}
+		return hi
+	}
+	return bytes.IndexByte(b, lower)
+}
+
+func equalFoldStringAt(s string, pos int, lower string) bool {
 	for i := range len(lower) {
-		c := window[i]
+		c := s[pos+i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func equalFoldBytesAt(b []byte, pos int, lower string) bool {
+	for i := range len(lower) {
+		c := b[pos+i]
 		if 'A' <= c && c <= 'Z' {
 			c += 'a' - 'A'
 		}
@@ -125,19 +192,27 @@ func SecretShapes() []SecretShape { return slices.Clone(recordSecretShapes) }
 // returns the sorted names of the shapes it found. The value passed in is not
 // changed.
 func RedactSecretShapes(value any) (redactedValue any, shapes []string) {
-	found := map[string]struct{}{}
-	redacted, changed := redactValue(value, found)
+	// The map is allocated only when a shape matches: most audit details hold
+	// no secret.
+	var found map[string]struct{}
+	redacted, changed := redactValue(value, &found)
 	if !changed {
 		return value, nil
 	}
 	return redacted, slices.Sorted(maps.Keys(found))
 }
 
-func redactValue(value any, found map[string]struct{}) (any, bool) {
+//nolint:gocritic,cyclop // found stays nil until a shape matches; typed values stay in one branch.
+func redactValue(value any, found *map[string]struct{}) (any, bool) {
 	switch v := value.(type) {
 	case string:
-		redacted, changed := redactString(v, found)
-		return redacted, changed
+		out, changed := redactString(v, found)
+		if !changed {
+			// Returning value itself keeps the string from being boxed again
+			// for the common clean case.
+			return value, false
+		}
+		return out, true
 	case map[string]any:
 		return redactObject(v, found)
 	case []any:
@@ -176,14 +251,18 @@ func redactValue(value any, found map[string]struct{}) (any, bool) {
 	}
 }
 
-func redactString(v string, found map[string]struct{}) (string, bool) {
+//nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
+func redactString(v string, found *map[string]struct{}) (string, bool) {
 	out := v
 	for _, shape := range recordSecretShapes {
 		if !shape.mayMatch(out) {
 			continue
 		}
 		if shape.Pattern.MatchString(out) {
-			found[shape.Name] = struct{}{}
+			if *found == nil {
+				*found = make(map[string]struct{}, 1)
+			}
+			(*found)[shape.Name] = struct{}{}
 			out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
 		}
 	}
@@ -193,7 +272,9 @@ func redactString(v string, found map[string]struct{}) (string, bool) {
 // redactObject redacts values and keys. It copies v only when something
 // changes, keeps a deterministic key order on collisions, and never overwrites
 // a key that needed no redaction.
-func redactObject(v map[string]any, found map[string]struct{}) (any, bool) {
+//
+//nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
+func redactObject(v map[string]any, found *map[string]struct{}) (any, bool) {
 	keys := slices.Sorted(maps.Keys(v))
 	redactedKeys, reserved, keyChanged := redactObjectKeys(keys, found)
 
@@ -230,7 +311,9 @@ func redactObject(v map[string]any, found map[string]struct{}) (any, bool) {
 
 // redactObjectKeys redacts map keys and reserves the names that need no change,
 // so a redacted key never overwrites one that was already safe.
-func redactObjectKeys(keys []string, found map[string]struct{}) (redactedKeys map[string]string, reserved map[string]struct{}, keyChanged bool) {
+//
+//nolint:gocritic // found is allocated lazily by redactString.
+func redactObjectKeys(keys []string, found *map[string]struct{}) (redactedKeys map[string]string, reserved map[string]struct{}, keyChanged bool) {
 	redactedKeys = make(map[string]string, len(keys))
 	reserved = make(map[string]struct{}, len(keys))
 	for _, key := range keys {
@@ -256,7 +339,9 @@ func collisionFreeKey(base string, reserved map[string]struct{}) string {
 }
 
 // redactArray copies v only when one of its items changes.
-func redactArray(v []any, found map[string]struct{}) (any, bool) {
+//
+//nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
+func redactArray(v []any, found *map[string]struct{}) (any, bool) {
 	var out []any
 	for i, child := range v {
 		redacted, changed := redactValue(child, found)

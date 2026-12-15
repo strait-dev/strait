@@ -28,6 +28,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/leonardomso/tick"
+
 	"strait/internal/domain"
 )
 
@@ -103,7 +105,7 @@ type AuditEmitHarness struct {
 	sink  AuditEmitSink
 
 	ch      chan *domain.AuditEvent
-	done    chan struct{}
+	loops   *tick.Scope
 	startO  sync.Once
 	stopO   sync.Once
 	sendMu  sync.RWMutex
@@ -122,7 +124,6 @@ type AuditEmitHarness struct {
 	inFlight      atomic.Int64
 	peakQueue     atomic.Int64
 	pollerStopCh  chan struct{}
-	pollerDone    chan struct{}
 
 	// Latency ring buffer. Guarded by latMu.
 	latMu   sync.Mutex
@@ -150,11 +151,16 @@ func NewAuditEmitHarness(store AuditEmitStore, sink AuditEmitSink, cfg AuditEmit
 func (h *AuditEmitHarness) Start() {
 	h.startO.Do(func() {
 		h.ch = make(chan *domain.AuditEvent, h.cfg.BufferSize)
-		h.done = make(chan struct{})
 		h.pollerStopCh = make(chan struct{})
-		h.pollerDone = make(chan struct{})
-		go h.drain()
-		go h.pollQueueDepth()
+		h.loops = tick.Open(context.Background(), tick.NoLimit)
+		h.loops.Go("audit drain", func(context.Context) (tick.None, error) {
+			h.drain()
+			return tick.None{}, nil
+		})
+		h.loops.Go("audit queue depth", func(context.Context) (tick.None, error) {
+			h.pollQueueDepth()
+			return tick.None{}, nil
+		})
 	})
 }
 
@@ -171,11 +177,8 @@ func (h *AuditEmitHarness) Stop() {
 			close(h.pollerStopCh)
 		}
 	})
-	if h.done != nil {
-		<-h.done
-	}
-	if h.pollerDone != nil {
-		<-h.pollerDone
+	if h.loops != nil {
+		_ = h.loops.Close(context.Background())
 	}
 }
 
@@ -294,7 +297,6 @@ func (h *AuditEmitHarness) recordLatency(d time.Duration) {
 }
 
 func (h *AuditEmitHarness) drain() {
-	defer close(h.done)
 	for ev := range h.ch {
 		h.processOne(ev)
 		if written, ok := h.waiters.LoadAndDelete(ev); ok {
@@ -343,7 +345,6 @@ func (h *AuditEmitHarness) processOne(ev *domain.AuditEvent) {
 }
 
 func (h *AuditEmitHarness) pollQueueDepth() {
-	defer close(h.pollerDone)
 	t := time.NewTicker(h.cfg.QueuePollInterval)
 	defer t.Stop()
 	for {

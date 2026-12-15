@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -17,7 +16,7 @@ func (q *Queries) UpsertPipelinePolicy(ctx context.Context, p *domain.PipelinePo
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertPipelinePolicy")
 	defer span.End()
 	if p.ID == "" {
-		p.ID = uuid.Must(uuid.NewV7()).String()
+		p.ID = domain.NewIDString()
 	}
 	if p.ForbiddenStepTypes == nil {
 		p.ForbiddenStepTypes = []string{}

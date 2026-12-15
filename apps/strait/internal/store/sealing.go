@@ -151,12 +151,11 @@ var ErrProjectDeleted = errors.New("project is deleted")
 // requireWritableProject refuses a write into a soft-deleted project. The
 // rows of a deleted project are hidden and await the purge, so a new one would
 // outlive it unseen.
+const requireWritableProjectSQL = `SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NOT NULL)`
+
 func (q *Queries) requireWritableProject(ctx context.Context, projectID string) error {
 	var deleted bool
-	if err := q.db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NOT NULL)`,
-		projectID,
-	).Scan(&deleted); err != nil {
+	if err := q.db.QueryRow(ctx, requireWritableProjectSQL, projectID).Scan(&deleted); err != nil {
 		return fmt.Errorf("check project is writable: %w", err)
 	}
 	if deleted {

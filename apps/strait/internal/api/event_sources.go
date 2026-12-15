@@ -20,6 +20,12 @@ import (
 )
 
 const (
+	signatureAlgorithmHMACSHA256   = "hmac-sha256"
+	signatureAlgorithmStripeV1     = "stripe-v1"
+	signatureAlgorithmGitHubSHA256 = "github-sha256"
+)
+
+const (
 	eventSourceSignatureReplayTTL = 5 * time.Minute
 	// stripeV1Tolerance is the timestamp tolerance of stripe-v1 in either
 	// direction. A signature with a timestamp in the future stays valid for
@@ -35,9 +41,9 @@ const (
 // future halves of its absolute timestamp tolerance.
 func eventSourceReplayTTL(algorithm string) time.Duration {
 	switch algorithm {
-	case "hmac-sha256", "github-sha256":
+	case signatureAlgorithmHMACSHA256, signatureAlgorithmGitHubSHA256:
 		return eventDispatchDedupeWindow
-	case "stripe-v1":
+	case signatureAlgorithmStripeV1:
 		return stripeV1ReplayTTL
 	default:
 		return eventSourceSignatureReplayTTL
@@ -92,7 +98,9 @@ type SubscribeToEventSourceRequest struct {
 }
 
 type CreateEventSourceInput struct {
-	Body CreateEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body CreateEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type CreateEventSourceOutput struct {
@@ -100,14 +108,14 @@ type CreateEventSourceOutput struct {
 }
 
 func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEventSourceInput) (*CreateEventSourceOutput, error) {
+	req := input.Body
+	if err := validateCreateEventSourceRequest(&req); err != nil {
+		return nil, err
+	}
 	// An event source belongs to the whole project, so only a project-wide key
 	// makes, changes or deletes one.
 	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
 		return nil, err
-	}
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
 	}
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
@@ -196,10 +204,16 @@ func (s *Server) handleGetEventSource(ctx context.Context, input *GetEventSource
 
 type UpdateEventSourceInput struct {
 	SourceID string `path:"sourceID"`
-	Body     UpdateEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body UpdateEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEventSourceInput) (*struct{}, error) {
+	req := input.Body
+	if err := validateUpdateEventSourceRequest(&req); err != nil {
+		return nil, err
+	}
 	// An event source belongs to the whole project: every environment's
 	// subscriptions fan out from it.
 	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
@@ -208,10 +222,6 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
-	}
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
 	}
 	if req.SignatureSecret != nil && s.encryptor == nil {
 		return nil, huma.Error500InternalServerError("signature secret encryption is not configured")
@@ -357,7 +367,9 @@ func (s *Server) handleDeleteEventSource(ctx context.Context, input *DeleteEvent
 
 type SubscribeToEventSourceInput struct {
 	SourceID string `path:"sourceID"`
-	Body     SubscribeToEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body SubscribeToEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type SubscribeToEventSourceOutput struct {
 	Body *domain.EventSubscription
@@ -365,8 +377,8 @@ type SubscribeToEventSourceOutput struct {
 
 func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *SubscribeToEventSourceInput) (*SubscribeToEventSourceOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateSubscribeToEventSourceRequest(&req); err != nil {
+		return nil, err
 	}
 	if err := eventfilter.Validate(req.FilterExpr); err != nil {
 		return nil, huma.Error400BadRequest("filter_expr rejected: " + err.Error())
@@ -633,7 +645,7 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 	// is the only replay control and is kept for the inbound dedupe window (a
 	// signature replayed after that window cannot be distinguished from a fresh
 	// one; callers that need a hard freshness bound use stripe-v1).
-	case "hmac-sha256", "github-sha256", "stripe-v1":
+	case signatureAlgorithmHMACSHA256, signatureAlgorithmGitHubSHA256, signatureAlgorithmStripeV1:
 	default:
 		return "", nil
 	}

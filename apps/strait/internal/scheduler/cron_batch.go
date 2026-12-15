@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/robfig/cron/v3"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -41,7 +41,7 @@ type cronJobFire struct {
 	fire cronFire
 	key  string
 	ttl  time.Duration
-	run  *domain.JobRun
+	run  domain.JobRun
 	// now is the database clock the fire was taken at.
 	now time.Time
 
@@ -55,41 +55,46 @@ type cronJobFire struct {
 }
 
 func newCronJobFire(job *domain.Job, fire cronFire, now time.Time) *cronJobFire {
-	key := cronFireKey(job.ID, fire.scheduledAt)
-	return &cronJobFire{
-		job:  *job,
-		fire: fire,
-		key:  key,
-		now:  now,
-		ttl:  cronFireTTL(parseCronSchedule(job.Cron, job.Timezone), fire.scheduledAt, now),
-		run: &domain.JobRun{
-			ID:             uuid.Must(uuid.NewV7()).String(),
-			JobID:          job.ID,
-			ProjectID:      job.ProjectID,
-			Tags:           job.Tags,
-			TriggeredBy:    domain.TriggerCron,
-			JobVersion:     job.Version,
-			JobVersionID:   job.VersionID,
-			CreatedBy:      "system:cron",
-			ExecutionMode:  job.ExecutionMode,
-			QueueName:      job.Queue,
-			IdempotencyKey: key,
-			Metadata:       cronRunMetadata(fire),
-		},
+	f := &cronJobFire{}
+	f.init(job, parseCronSchedule(job.Cron, job.Timezone), fire, now)
+	return f
+}
+
+// init fills one job fire from its schedule and already parsed expression.
+func (f *cronJobFire) init(job *domain.Job, schedule cron.Schedule, fire cronFire, now time.Time) {
+	runID, key, scheduledAtText := cronJobFireIdentity(job.ID, fire.scheduledAt)
+	f.job = *job
+	f.fire = fire
+	f.key = key
+	f.now = now
+	f.ttl = cronFireTTL(schedule, fire.scheduledAt, now)
+	f.run = domain.JobRun{
+		ID:             runID,
+		JobID:          job.ID,
+		ProjectID:      job.ProjectID,
+		Tags:           job.Tags,
+		TriggeredBy:    domain.TriggerCron,
+		JobVersion:     job.Version,
+		JobVersionID:   job.VersionID,
+		CreatedBy:      "system:cron",
+		ExecutionMode:  job.ExecutionMode,
+		QueueName:      job.Queue,
+		IdempotencyKey: key,
+		Metadata:       cronRunMetadataAt(fire, scheduledAtText),
 	}
 }
 
 type cronScheduledJob struct {
 	schedule store.Schedule
 	next     time.Time
-	fire     *cronJobFire
+	fire     cronJobFire
 }
 
 type cronScheduledPipeline struct {
 	schedule store.Schedule
 	next     time.Time
 	fire     cronFire
-	pipeline domain.Pipeline
+	pipeline *domain.Pipeline
 }
 
 // cronBatch is what one take of due schedules asks for.
@@ -103,7 +108,11 @@ type cronBatch struct {
 }
 
 func (b cronBatch) jobFires() []*cronJobFire {
-	return lo.Map(b.jobs, func(j cronScheduledJob, _ int) *cronJobFire { return j.fire })
+	fires := make([]*cronJobFire, len(b.jobs))
+	for i := range b.jobs {
+		fires[i] = &b.jobs[i].fire
+	}
+	return fires
 }
 
 func (cs *CronScheduler) batchLimit() int {
@@ -221,7 +230,7 @@ func (cs *CronScheduler) runFireTx(
 // the fire that was refused stands alone, so the others still fire.
 func (cs *CronScheduler) fireApart(ctx context.Context, jobs []cronScheduledJob, now time.Time, failure error) {
 	if len(jobs) == 1 {
-		cs.settleFailedSchedule(ctx, jobs[0], now, failure)
+		cs.settleFailedSchedule(ctx, &jobs[0], now, failure)
 		return
 	}
 	cronMetrics.fallbacks.Add(ctx, 1)
@@ -232,7 +241,10 @@ func (cs *CronScheduler) fireApart(ctx context.Context, jobs []cronScheduledJob,
 		if ctx.Err() != nil {
 			return
 		}
-		keys := lo.Map(half, func(j cronScheduledJob, _ int) store.ScheduleKey { return j.schedule.Key })
+		keys := make([]store.ScheduleKey, len(half))
+		for i := range half {
+			keys[i] = half[i].schedule.Key
+		}
 		batch, err := cs.runScheduleBatch(ctx, func(ctx context.Context) (store.DueSchedules, error) {
 			return cs.store.TakeSchedules(ctx, cronLeaderScope, keys)
 		})
@@ -248,9 +260,14 @@ func (cs *CronScheduler) fireApart(ctx context.Context, jobs []cronScheduledJob,
 }
 
 // settleFailedSchedule moves the schedule of a fire whose transaction failed.
-func (cs *CronScheduler) settleFailedSchedule(ctx context.Context, job cronScheduledJob, now time.Time, failure error) {
+func (cs *CronScheduler) settleFailedSchedule(
+	ctx context.Context,
+	job *cronScheduledJob,
+	now time.Time,
+	failure error,
+) {
 	move := advancedSchedule(job.schedule, job.next)
-	if !cs.settleFailedJobFire(ctx, job.fire, failure) {
+	if !cs.settleFailedJobFire(ctx, &job.fire, failure) {
 		move = deferredSchedule(job.schedule, now, job.next)
 		cronMetrics.deferred.Add(ctx, 1)
 	}
@@ -260,8 +277,31 @@ func (cs *CronScheduler) settleFailedSchedule(ctx context.Context, job cronSched
 }
 
 // planBatch reads each due schedule and sorts it into fires and plain moves.
+//
+//nolint:gocognit,gocyclo,cyclop,maintidx // plan, schedule state and owned batch slices stay together
 func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
-	batch := cronBatch{now: due.Now, taken: len(due.Schedules)}
+	jobCount, pipelineCount := 0, 0
+	for _, s := range due.Schedules {
+		switch {
+		case s.Key.Kind == store.ScheduleKindJob && s.Job != nil:
+			jobCount++
+		case s.Key.Kind == store.ScheduleKindPipeline && s.Pipeline != nil:
+			pipelineCount++
+		}
+	}
+	batch := cronBatch{
+		now:       due.Now,
+		taken:     len(due.Schedules),
+		jobs:      make([]cronScheduledJob, 0, jobCount),
+		pipelines: make([]cronScheduledPipeline, 0, pipelineCount),
+		moves:     make([]store.ScheduleMove, 0, len(due.Schedules)),
+	}
+	var (
+		haveSchedule bool
+		lastExpr     string
+		lastTimezone string
+		lastSchedule cron.Schedule
+	)
 	for _, s := range due.Schedules {
 		// A suspended project keeps its watermark: the missed time is caught up
 		// when it comes back.
@@ -277,7 +317,11 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 			batch.moves = append(batch.moves, advancedSchedule(s, cronNever))
 			continue
 		}
-		schedule := parseCronSchedule(expr, timezone)
+		schedule := lastSchedule
+		if !haveSchedule || expr != lastExpr || timezone != lastTimezone {
+			schedule = parseCronSchedule(expr, timezone)
+			haveSchedule, lastExpr, lastTimezone, lastSchedule = true, expr, timezone, schedule
+		}
 		if schedule == nil {
 			slog.Warn("schedule cannot be read; it does not fire until it changes",
 				"kind", s.Key.Kind, "target_id", s.Key.TargetID, "project_id", s.ProjectID,
@@ -291,14 +335,13 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
 		case s.Key.Kind == store.ScheduleKindJob:
 			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
-			batch.jobs = append(batch.jobs, cronScheduledJob{
-				schedule: s, next: plan.next, fire: newCronJobFire(s.Job, plan.fire, due.Now),
-			})
+			batch.jobs = append(batch.jobs, cronScheduledJob{schedule: s, next: plan.next})
+			batch.jobs[len(batch.jobs)-1].fire.init(s.Job, schedule, plan.fire, due.Now)
 		case cs.pipelineTrigger == nil:
 			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
 		default:
 			batch.pipelines = append(batch.pipelines, cronScheduledPipeline{
-				schedule: s, next: plan.next, fire: plan.fire, pipeline: *s.Pipeline,
+				schedule: s, next: plan.next, fire: plan.fire, pipeline: s.Pipeline,
 			})
 		}
 	}
@@ -333,7 +376,7 @@ func (cs *CronScheduler) firePipelines(ctx context.Context, batch cronBatch) {
 		release, err := cs.takeFireSlot(ctx)
 		if err == nil {
 			defer release()
-			if cs.startCronPipelineRun(ctx, scheduled.pipeline, scheduled.fire, batch.now) {
+			if cs.startCronPipelineRun(ctx, *scheduled.pipeline, scheduled.fire, batch.now) {
 				moves[i] = advancedSchedule(scheduled.schedule, scheduled.next)
 				return
 			}
@@ -609,7 +652,7 @@ func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, 
 	if timezone == "" && quota != nil {
 		timezone = quota.Timezone
 	}
-	if err := cs.applyCronRunTiming(job, f.run, timezone, f.now); err != nil {
+	if err := cs.applyCronRunTiming(job, &f.run, timezone, f.now); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -645,17 +688,17 @@ func (cs *CronScheduler) createCronRuns(ctx context.Context, tx store.DBTX, fire
 	// from inside the transaction, so its route is checked first.
 	if len(fires) <= 1 {
 		for _, f := range fires {
-			if err := cs.queue.CheckRunRoutes(ctx, tx, []*domain.JobRun{f.run}); err != nil {
+			if err := cs.queue.CheckRunRoutes(ctx, tx, []*domain.JobRun{&f.run}); err != nil {
 				return err
 			}
-			if err := triggerAcceptedRun(ctx, cs.queue, tx, f.run); err != nil {
+			if err := triggerAcceptedRun(ctx, cs.queue, tx, &f.run); err != nil {
 				return fmt.Errorf("enqueue cron run: %w", err)
 			}
 			f.status = cronStatusSuccess
 		}
 		return nil
 	}
-	accepted := lo.Map(fires, func(f *cronJobFire, _ int) *domain.JobRun { return f.run })
+	accepted := lo.Map(fires, func(f *cronJobFire, _ int) *domain.JobRun { return &f.run })
 	triggerer := runs.NewTriggerer(nil, cs.queue, runs.WithBatchQueue(cs.queue))
 	if err := triggerer.TriggerAcceptedBatch(ctx, tx, accepted); err != nil {
 		return fmt.Errorf("enqueue cron runs: %w", err)
