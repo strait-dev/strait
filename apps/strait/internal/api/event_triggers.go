@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -40,6 +41,23 @@ func validateEventKey(key string) string {
 		if key[i] < ' ' {
 			return "event key contains invalid characters (control characters not allowed)"
 		}
+	}
+	return ""
+}
+
+// serverEventKeyReason is why a caller may not name a key of the server.
+const serverEventKeyReason = "event keys that start with " + domain.SpawnAwaitEventKeyPrefix +
+	" belong to the server, which ends the wait of a run for its child with them"
+
+// validateCallerEventKey is validateEventKey for a key a caller sends an event on or waits on.
+// Keys that start with spawn-await: are written by the server only: an event on one would end the
+// wait of a run for its child before the child ended.
+func validateCallerEventKey(key string) string {
+	if msg := validateEventKey(key); msg != "" {
+		return msg
+	}
+	if strings.HasPrefix(key, domain.SpawnAwaitEventKeyPrefix) {
+		return serverEventKeyReason
 	}
 	return ""
 }
@@ -92,7 +110,7 @@ func (s *Server) eventReach(ctx context.Context) domain.EventReach {
 
 // newKeyEvent checks what every send checks and returns the event of this caller with its project.
 func (s *Server) newKeyEvent(ctx context.Context, key string, payload json.RawMessage) (*domain.KeyEvent, store.ProjectScope, error) {
-	if errMsg := validateEventKey(key); errMsg != "" {
+	if errMsg := validateCallerEventKey(key); errMsg != "" {
 		return nil, store.ProjectScope{}, huma.Error400BadRequest(errMsg)
 	}
 	if err := validatePayloadSize(payload); err != nil {

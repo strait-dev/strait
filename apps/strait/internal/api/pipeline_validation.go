@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -206,6 +207,9 @@ func (s *Server) validatePipelineStepFields(ctx context.Context, step pipelineSt
 	if err := validatePipelineStepEventFilter(step, stepType); err != nil {
 		return err
 	}
+	if strings.HasPrefix(step.EventEmitKey, domain.SpawnAwaitEventKeyPrefix) {
+		return fmt.Errorf("step %s: event_emit_key: %s", step.StepRef, serverEventKeyReason)
+	}
 	if step.RetryMaxAttempts < 0 {
 		return fmt.Errorf("step %s: retry_max_attempts must be >= 0", step.StepRef)
 	}
@@ -283,6 +287,9 @@ func checkWaitStep(step pipelineStepRequest) error {
 	}
 	if len(step.EventKey) > maxEventKeyLength {
 		return errors.New("event_key must be at most 512 characters")
+	}
+	if strings.HasPrefix(step.EventKey, domain.SpawnAwaitEventKeyPrefix) {
+		return errors.New("event_key: " + serverEventKeyReason)
 	}
 	return nil
 }

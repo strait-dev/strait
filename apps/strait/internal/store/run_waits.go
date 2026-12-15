@@ -123,7 +123,8 @@ func (q *Queries) AddressEvent(ctx context.Context, scope ProjectScope, event *d
 }
 
 // SendPrefixEvents stores one event for each key with the prefix that an open wait the sender reaches
-// has now, at most eventPrefixKeyLimit, and returns how many it stored.
+// has now, at most eventPrefixKeyLimit, and returns how many it stored. The keys of the server
+// (domain.SpawnAwaitEventKeyPrefix) are never among them, whatever the prefix.
 func (q *Queries) SendPrefixEvents(ctx context.Context, scope ProjectScope, prefix string, event *domain.KeyEvent) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SendPrefixEvents")
 	defer span.End()
@@ -137,6 +138,7 @@ func (q *Queries) SendPrefixEvents(ctx context.Context, scope ProjectScope, pref
 			SELECT DISTINCT w.event_key FROM run_waits w
 			WHERE w.project_id = $1 AND w.status = 'waiting' AND w.trigger_type = 'event'
 			  AND w.event_key LIKE $2 ESCAPE '\'
+			  AND NOT starts_with(w.event_key, '`+domain.SpawnAwaitEventKeyPrefix+`')
 			  AND ($5::boolean OR w.environment_id IS NOT DISTINCT FROM $4::uuid)
 			  AND CASE WHEN w.source_type = 'pipeline_step' THEN $7::boolean ELSE $6::boolean END
 			  AND `+liveProject("$1")+`

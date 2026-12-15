@@ -42,6 +42,8 @@ aml-check:user_abc123
 
 Several runs, and several steps of one run, can wait on the same key. One event ends every wait on its key. Prefix keys by type and entity ID so that two things never share a key by accident.
 
+Keys that start with `spawn-await:` belong to Strait: it uses them while a run waits for a child it started. Sending an event on such a key, waiting on one, or naming one as the `event_emit_key` of a pipeline step answers `400`. A send by prefix never reaches them, whatever the prefix.
+
 ## Pipeline Waits
 
 Use a `wait_for_event` step when a pipeline needs an external signal before moving on.

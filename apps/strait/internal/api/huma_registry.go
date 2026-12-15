@@ -1567,7 +1567,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Events --
 	RegisterTypedOp(api, OpMeta{
 		ID: "dispatch-event", Method: http.MethodPost, Path: "/v1/events/dispatch",
-		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
+		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. An event_key that starts with spawn-await: belongs to the server and is refused with 400. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleDispatchEvent)
 	// A 503 for a failed target has the body of a 200, not of an error.
@@ -1600,7 +1600,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event-by-prefix", Method: http.MethodPost, Path: "/v1/events/prefix/{prefix}/send",
-		Summary: "Send event by prefix", Description: "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached.",
+		Summary: "Send event by prefix", Description: "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 429, 500},
 	}, s.handleSendEventByPrefix)
 
@@ -1618,7 +1618,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event", Method: http.MethodPost, Path: "/v1/events/{eventKey}/send",
-		Summary: "Send an event", Description: "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits.",
+		Summary: "Send an event", Description: "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits. A key that starts with spawn-await: belongs to the server and is refused with 400.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
 	}, s.handleSendEvent)
 
@@ -1974,7 +1974,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-wait-for-event", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/wait-for-event",
-		Summary: "Wait for an external event", Description: "Pauses the run until an external event with the specified key is received.",
+		Summary: "Wait for an external event", Description: "Pauses the run until an external event with the specified key is received. A key that starts with spawn-await: belongs to the server and is refused with 400.",
 		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleSDKWaitForEvent)
 

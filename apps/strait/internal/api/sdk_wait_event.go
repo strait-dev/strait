@@ -44,7 +44,7 @@ func normalizeSDKEventTimeoutSecs(timeoutSecs int) (int, error) {
 func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEventInput) (*SDKWaitForEventOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if errMsg := validateEventKey(req.EventKey); errMsg != "" {
+	if errMsg := validateCallerEventKey(req.EventKey); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
 	}
 	if req.NotifyURL != "" {
