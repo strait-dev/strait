@@ -42,9 +42,9 @@ import {
   STRAIT_API_SCOPES,
 } from "@/lib/oauth-scopes";
 import { getOIDCPrivateKey } from "@/lib/oidc-key.server";
+import { ensureProjectAdminRole } from "@/lib/project-roles.server";
 import { sendEmail } from "@/lib/resend.server";
 import { captureException } from "@/lib/sentry";
-import { ensureProjectAdminRole } from "@/lib/project-roles.server";
 import {
   removeAllOrganizationMembers,
   removeLeavingMember,
@@ -199,6 +199,7 @@ const createAuth = () => {
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
+      revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => {
         const { html, text } = resetPasswordEmail({ name: user.name, url });
         await sendEmail({
@@ -220,6 +221,23 @@ const createAuth = () => {
           text,
         });
       },
+    },
+    advanced: {
+      ipAddress: {
+        // server.ts replaces this header with the socket peer address and
+        // strips any client-supplied value before Better Auth sees it.
+        ipAddressHeaders: ["x-strait-client-ip"],
+      },
+      database: {
+        // Unit tests construct the auth instance against a stub pool with no
+        // tables; every real environment still validates the migrated schema.
+        validateSchema: process.env.NODE_ENV !== "test",
+      },
+    },
+    rateLimit: {
+      enabled: process.env.NODE_ENV === "production",
+      window: 10,
+      max: 100,
     },
     account: {
       // Store OAuth state in an encrypted cookie instead of the database.
