@@ -195,13 +195,23 @@ func (b *waitBatch) eventRuns(ctx context.Context, q *store.Queries) error {
 
 // results reads the open waits of the locked runs again and decides what ends them.
 func (b *waitBatch) results(ctx context.Context, q *store.Queries) ([]store.WorkflowWaitResult, error) {
-	pairing := newEventPairing(q, b.filter)
-	// Events first: a timeout never beats an event that was stored before it.
-	results, err := b.eventResults(ctx, q, pairing)
+	eventWaits, err := b.openEventWaits(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	due, err := b.dueResults(ctx, q, pairing)
+	var dueWaits []store.OpenWorkflowWait
+	if len(b.due) > 0 {
+		if dueWaits, err = q.ReadOpenWorkflowWaits(ctx, b.due); err != nil {
+			return nil, err
+		}
+	}
+	pairing := newEventPairing(q, b.filter, eventWaits, dueWaits)
+	// Events first: a timeout never beats an event that was stored before it.
+	results, err := eventResults(ctx, eventWaits, pairing)
+	if err != nil {
+		return nil, err
+	}
+	due, err := dueResults(ctx, q, dueWaits, pairing)
 	if err != nil {
 		return nil, err
 	}
@@ -223,8 +233,8 @@ func (b *waitBatch) results(ctx context.Context, q *store.Queries) ([]store.Work
 	return results, nil
 }
 
-// eventResults pairs the open event waits of the runs the events reach with the oldest events they may take.
-func (b *waitBatch) eventResults(ctx context.Context, q *store.Queries, pairing *eventPairing) ([]store.WorkflowWaitResult, error) {
+// openEventWaits reads the open event waits of the runs the events of the batch reach, on their keys.
+func (b *waitBatch) openEventWaits(ctx context.Context, q *store.Queries) ([]store.OpenWorkflowWait, error) {
 	if len(b.keys) == 0 {
 		return nil, nil
 	}
@@ -236,10 +246,11 @@ func (b *waitBatch) eventResults(ctx context.Context, q *store.Queries, pairing 
 	}
 	slices.Sort(runs)
 	slices.Sort(keys)
-	waits, err := q.ReadOpenEventWaitsOfRuns(ctx, runs, slices.Compact(keys))
-	if err != nil {
-		return nil, err
-	}
+	return q.ReadOpenEventWaitsOfRuns(ctx, runs, slices.Compact(keys))
+}
+
+// eventResults pairs the open event waits of the runs the events reach with the oldest events they may take.
+func eventResults(ctx context.Context, waits []store.OpenWorkflowWait, pairing *eventPairing) ([]store.WorkflowWaitResult, error) {
 	var results []store.WorkflowWaitResult
 	for i := range waits {
 		result, ok, err := pairing.take(ctx, &waits[i])
@@ -255,14 +266,7 @@ func (b *waitBatch) eventResults(ctx context.Context, q *store.Queries, pairing 
 
 // dueResults ends the sleeps and times out the event waits whose due time passed by the clock of the database. An
 // event wait that times out takes a stored event first, if it has one. A wait not yet due gets its timer again.
-func (b *waitBatch) dueResults(ctx context.Context, q *store.Queries, pairing *eventPairing) ([]store.WorkflowWaitResult, error) {
-	if len(b.due) == 0 {
-		return nil, nil
-	}
-	waits, err := q.ReadOpenWorkflowWaits(ctx, b.due)
-	if err != nil {
-		return nil, err
-	}
+func dueResults(ctx context.Context, q *store.Queries, waits []store.OpenWorkflowWait, pairing *eventPairing) ([]store.WorkflowWaitResult, error) {
 	var results []store.WorkflowWaitResult
 	var early []string
 	for i := range waits {
@@ -398,21 +402,77 @@ func encodeStepError(e *StepError) json.RawMessage {
 	return encoded
 }
 
-// eventCandidatesPerRead is how many events one read returns for a wait.
-const eventCandidatesPerRead = 8
+// eventCandidatesPerRead is how many events one read of a key returns.
+const eventCandidatesPerRead = 16
+
+// eventCandidatesKept is how many events of a key a batch keeps for the waits after the first: the oldest, which
+// almost every wait takes. A wait that reads past them reads on by itself, so a key with many stored events
+// costs a batch no more memory than this.
+const eventCandidatesKept = 4 * eventCandidatesPerRead
 
 // eventPairing gives open event waits the oldest event each may take, with the oldest wait of a run first. An
-// event is taken once in a run.
+// event is taken once in a run. The events of a key are read once for every wait of the batch on it, with the
+// runs that used each one, and paired here (design.md section 5: one block of runs costs a few statements, not a
+// few for each run).
 type eventPairing struct {
 	q    *store.Queries
 	fits store.WaitFilter
 	// used holds the run and event pairs taken in this batch, and ended the waits given an event.
 	used  map[string]bool
 	ended map[string]bool
+	keys  map[eventKeyOf]*eventCandidates
 }
 
-func newEventPairing(q *store.Queries, filter EventFilter) *eventPairing {
-	return &eventPairing{q: q, fits: fitsWith(filter), used: map[string]bool{}, ended: map[string]bool{}}
+// eventKeyOf is an event key of a project.
+type eventKeyOf struct{ project, key string }
+
+// eventCandidates are the events of one key read for the waits of a batch, oldest first.
+type eventCandidates struct {
+	query store.WorkflowEventQuery
+	// events are the first events of the key, at most eventCandidatesKept, read a page at a time as waits need
+	// them. more says a read may find others after them.
+	events []store.WorkflowEvent
+	more   bool
+	// usedBefore holds the run and event pairs taken before this batch, of the runs of query.
+	usedBefore map[string]bool
+}
+
+// newEventPairing prepares the reads of the keys of the event waits among waits: every run with a wait on a key
+// is named in its read, from the creation of the oldest.
+func newEventPairing(q *store.Queries, filter EventFilter, waits ...[]store.OpenWorkflowWait) *eventPairing {
+	p := &eventPairing{
+		q: q, fits: fitsWith(filter), used: map[string]bool{}, ended: map[string]bool{},
+		keys: map[eventKeyOf]*eventCandidates{},
+	}
+	for _, list := range waits {
+		for i := range list {
+			if list[i].Kind == store.WorkflowWaitEvent {
+				p.add(&list[i])
+			}
+		}
+	}
+	for _, c := range p.keys {
+		slices.Sort(c.query.RunIDs)
+		c.query.RunIDs = slices.Compact(c.query.RunIDs)
+	}
+	return p
+}
+
+func (p *eventPairing) add(wait *store.OpenWorkflowWait) {
+	of := eventKeyOf{project: wait.ProjectID, key: wait.EventKey}
+	c, ok := p.keys[of]
+	if !ok {
+		c = &eventCandidates{
+			query:      store.WorkflowEventQuery{ProjectID: wait.ProjectID, EventKey: wait.EventKey, From: wait.RunCreatedAt},
+			more:       true,
+			usedBefore: map[string]bool{},
+		}
+		p.keys[of] = c
+	}
+	if wait.RunCreatedAt.Before(c.query.From) {
+		c.query.From = wait.RunCreatedAt
+	}
+	c.query.RunIDs = append(c.query.RunIDs, wait.RunID)
 }
 
 // take finds the event the wait takes, if any.
@@ -420,27 +480,107 @@ func (p *eventPairing) take(ctx context.Context, wait *store.OpenWorkflowWait) (
 	if p.ended[wait.ID] {
 		return store.WorkflowWaitResult{}, false, nil
 	}
-	var after *store.WorkflowEvent
-	for {
-		events, err := p.q.ListWorkflowEventCandidates(ctx, *wait, after, eventCandidatesPerRead)
-		if err != nil {
-			return store.WorkflowWaitResult{}, false, err
-		}
-		for i := range events {
-			event := &events[i]
-			if p.used[wait.RunID+event.ID] || !p.fits(wait.Filter, event.Payload) {
-				continue
+	c := p.keys[eventKeyOf{project: wait.ProjectID, key: wait.EventKey}]
+	if c == nil {
+		return store.WorkflowWaitResult{}, false, fmt.Errorf("pair event wait %s: its key was not prepared", wait.ID)
+	}
+	if _, named := slices.BinarySearch(c.query.RunIDs, wait.RunID); !named {
+		return store.WorkflowWaitResult{}, false, fmt.Errorf("pair event wait %s: its run was not prepared", wait.ID)
+	}
+	event, found, err := p.kept(ctx, wait, c)
+	if err == nil && !found {
+		event, found, err = p.readOn(ctx, wait, c)
+	}
+	if err != nil || !found {
+		return store.WorkflowWaitResult{}, false, err
+	}
+	return p.taken(wait, event), true, nil
+}
+
+// kept looks for the event of the wait among the events kept, reading them a page at a time as the waits need
+// them.
+func (p *eventPairing) kept(ctx context.Context, wait *store.OpenWorkflowWait, c *eventCandidates) (*store.WorkflowEvent, bool, error) {
+	for i := 0; ; i++ {
+		if i == len(c.events) {
+			if !c.more || len(c.events) >= eventCandidatesKept {
+				return nil, false, nil
 			}
-			p.used[wait.RunID+event.ID], p.ended[wait.ID] = true, true
-			return store.WorkflowWaitResult{
-				WaitID: wait.ID, RunID: wait.RunID, WaitState: store.WorkflowWaitResolved, MatchedEventID: event.ID,
-				StepState: StepCompleted, Result: eventResult(event.Payload),
-			}, true, nil
+			if err := c.readPage(ctx, p.q); err != nil {
+				return nil, false, err
+			}
+			if i == len(c.events) {
+				return nil, false, nil
+			}
+		}
+		if p.fit(wait, c, &c.events[i]) {
+			return &c.events[i], true, nil
+		}
+	}
+}
+
+// readOn looks for the event of the wait past the events kept, reading for this wait alone and keeping nothing.
+func (p *eventPairing) readOn(ctx context.Context, wait *store.OpenWorkflowWait, c *eventCandidates) (*store.WorkflowEvent, bool, error) {
+	if !c.more || len(c.events) < eventCandidatesKept {
+		return nil, false, nil
+	}
+	after := c.last()
+	for {
+		events, err := p.q.ListWorkflowEventCandidates(ctx, c.query, after, eventCandidatesPerRead)
+		if err != nil {
+			return nil, false, err
+		}
+		c.markUsed(events)
+		for i := range events {
+			if p.fit(wait, c, &events[i]) {
+				return &events[i], true, nil
+			}
 		}
 		if len(events) < eventCandidatesPerRead {
-			return store.WorkflowWaitResult{}, false, nil
+			return nil, false, nil
 		}
 		after = &events[len(events)-1]
+	}
+}
+
+// fit reports whether the wait may take the event: it reaches the run, the run has not taken it, and it fits the
+// filter.
+func (p *eventPairing) fit(wait *store.OpenWorkflowWait, c *eventCandidates, event *store.WorkflowEvent) bool {
+	pair := wait.RunID + event.ID
+	return !c.usedBefore[pair] && !p.used[pair] && event.Reaches(wait) && p.fits(wait.Filter, event.Payload)
+}
+
+func (p *eventPairing) taken(wait *store.OpenWorkflowWait, event *store.WorkflowEvent) store.WorkflowWaitResult {
+	p.used[wait.RunID+event.ID], p.ended[wait.ID] = true, true
+	return store.WorkflowWaitResult{
+		WaitID: wait.ID, RunID: wait.RunID, WaitState: store.WorkflowWaitResolved, MatchedEventID: event.ID,
+		StepState: StepCompleted, Result: eventResult(event.Payload),
+	}
+}
+
+// readPage reads the next page of the events kept.
+func (c *eventCandidates) readPage(ctx context.Context, q *store.Queries) error {
+	events, err := q.ListWorkflowEventCandidates(ctx, c.query, c.last(), eventCandidatesPerRead)
+	if err != nil {
+		return err
+	}
+	c.markUsed(events)
+	c.events = append(c.events, events...)
+	c.more = len(events) == eventCandidatesPerRead
+	return nil
+}
+
+func (c *eventCandidates) last() *store.WorkflowEvent {
+	if len(c.events) == 0 {
+		return nil
+	}
+	return &c.events[len(c.events)-1]
+}
+
+func (c *eventCandidates) markUsed(events []store.WorkflowEvent) {
+	for i := range events {
+		for _, run := range events[i].UsedBy {
+			c.usedBefore[run+events[i].ID] = true
+		}
 	}
 }
 
