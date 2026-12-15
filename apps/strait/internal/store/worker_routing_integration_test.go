@@ -67,7 +67,8 @@ func TestRoutableWorkers(t *testing.T) {
 	open("carrying", project, "", "accepted")
 
 	plain := store.RoutableWorker{
-		WorkerID: "plain", ProjectID: project, GatewayID: "gw", Queues: []string{"default", "mail"}, JobSlugs: []string{}, SlotsTotal: 4, OpenTasks: 1,
+		WorkerID: "plain", ProjectID: project, GatewayID: "gw", Queues: []string{"default", "mail"}, JobSlugs: []string{}, WorkflowSlugs: []string{},
+		SlotsTotal: 4, OpenTasks: 1,
 	}
 	picky, inDev, other, carrying := plain, plain, plain, plain
 	// A task no engine waits for came over a stream the worker had before this gateway's, so its slot is

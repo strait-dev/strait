@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 // WorkflowStepRoutes answers the step routes of workflow runs. The workflows module implements them, with the
@@ -26,19 +29,49 @@ func (s *Server) SetWorkflowStepRoutes(routes WorkflowStepRoutes) { s.workflowSt
 // names the project, the environment and the claim, and the save statement checks all three against the attempt
 // row it locks, so a save costs no read of the run before it.
 func (s *Server) mountWorkflowStepRoutes(r chi.Router) {
-	r.With(s.sdkResponseHeaders).Post(workflowStepsPath, func(w http.ResponseWriter, r *http.Request) {
-		if s.workflowSteps == nil {
-			respondError(w, r, http.StatusServiceUnavailable, "workflows are not served here")
-			return
-		}
-		s.workflowSteps.Save(w, r)
+	r.Group(func(r chi.Router) {
+		// A middleware of Use runs before the check of path ids, as runTokenAuth does on the other SDK routes.
+		r.Use(s.workflowStepTokenBeforePath)
+		r.With(s.sdkResponseHeaders).Post(workflowStepsPath, func(w http.ResponseWriter, r *http.Request) {
+			if s.workflowSteps == nil {
+				respondError(w, r, http.StatusServiceUnavailable, "workflows are not served here")
+				return
+			}
+			s.workflowSteps.Save(w, r)
+		})
+		r.With(s.sdkResponseHeaders).Get(workflowStepsPath, func(w http.ResponseWriter, r *http.Request) {
+			if s.workflowSteps == nil {
+				respondError(w, r, http.StatusServiceUnavailable, "workflows are not served here")
+				return
+			}
+			s.workflowSteps.Read(w, r)
+		})
 	})
-	r.With(s.sdkResponseHeaders).Get(workflowStepsPath, func(w http.ResponseWriter, r *http.Request) {
-		if s.workflowSteps == nil {
-			respondError(w, r, http.StatusServiceUnavailable, "workflows are not served here")
+}
+
+// workflowStepTokenBeforePath keeps the order of the SDK plane on the step routes: a valid token that names
+// another run is refused with 403 before a malformed run id in the path is refused with 400, so the answer does
+// not tell a caller without the run's token how the path was read. Only a path id that is no UUID is looked at
+// here, so a well-formed save parses its token once, in the handler. A missing or invalid token is left to the
+// path check and then to the handler.
+func (s *Server) workflowStepTokenBeforePath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.txPool == nil {
+			next.ServeHTTP(w, r)
 			return
 		}
-		s.workflowSteps.Read(w, r)
+		if _, ok := canonicalPathID(r, pathParamRunID, chi.URLParam(r, pathParamRunID)); ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		raw, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if found && raw != "" {
+			if claims, err := straitcrypto.ParseRunToken(s.config.JWTSigningKey, raw, s.authNow); err == nil && claims.Subject != "" {
+				refuseRunToken(w, r, http.StatusForbidden, "token does not match run ID")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
