@@ -13,13 +13,10 @@ import (
 	"strait/internal/store"
 )
 
-// withActor puts an authenticated caller on the context. It is the one writer of
-// a caller's identity and grant, and accessActor reads back what it wrote. The
-// management secret does not use it: its requests are marked as internal and
-// carry no grant.
-func withActor(ctx context.Context, actor access.Actor) context.Context {
-	node := &actorRequestContext{
-		Context:   ctx,
+// newActorGrant converts an actor into the compact grant carried by one
+// context node. The environment id is set by bindEnvironment when present.
+func newActorGrant(actor access.Actor) actorGrant {
+	grant := actorGrant{
 		actorID:   actor.ID,
 		actorType: string(actor.Kind),
 		projectID: actor.ProjectID,
@@ -28,19 +25,46 @@ func withActor(ctx context.Context, actor access.Actor) context.Context {
 	switch {
 	case actor.Kind != access.KindUser:
 		if actor.Scopes != nil {
-			node.scopes = actor.Scopes
-			node.hasScopes = true
+			grant.scopes = actor.Scopes
+			grant.hasScopes = true
 		}
 	case actor.Ceiling != nil:
-		node.scopes = actor.Ceiling
-		node.hasScopes = true
-		node.oidcScopeClaimPresent = true
+		grant.scopes = actor.Ceiling
+		grant.hasScopes = true
+		grant.oidcScopeClaimPresent = true
 	default:
 		// Empty and not nil: a nil list reads as the management secret.
-		node.scopes = []string{}
-		node.hasScopes = true
+		grant.scopes = []string{}
+		grant.hasScopes = true
 	}
+	return grant
+}
+
+// withActor puts an authenticated caller on the context. It is the one writer of
+// a caller's identity and grant, and accessActor reads back what it wrote. The
+// management secret does not use it: its requests are marked as internal and
+// carry no grant.
+func withActor(ctx context.Context, actor access.Actor) context.Context {
+	node := &actorRequestContext{Context: ctx, grant: newActorGrant(actor)}
 	return bindEnvironment(node, actor.EnvironmentID)
+}
+
+// newAPIKeyActorNode builds the node an API key request carries; settle fills
+// its prefetched reads and bindEnvironment adds the environment before it is
+// exposed to handlers.
+func newAPIKeyActorNode(ctx context.Context, actor access.Actor, apiKey *domain.APIKey) *apiKeyActorRequestContext {
+	return &apiKeyActorRequestContext{
+		Context:  ctx,
+		grant:    newActorGrant(actor),
+		apiKeyID: apiKey.ID,
+		apiKey:   apiKey,
+	}
+}
+
+// withAPIKeyActor carries the actor and the authenticated API key in one node,
+// so an API key request builds one context node instead of two.
+func withAPIKeyActor(ctx context.Context, actor access.Actor, apiKey *domain.APIKey) context.Context {
+	return bindEnvironment(newAPIKeyActorNode(ctx, actor, apiKey), actor.EnvironmentID)
 }
 
 // accessActor is the caller of the request as the access module sees it.

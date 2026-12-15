@@ -94,7 +94,7 @@ func (s *Server) requireWorkflowRunReadAccess(ctx context.Context, workflowRunID
 	if s.hasProjectPermission(ctx, domain.ScopeRunsRead) {
 		return nil
 	}
-	if actorTypeFromContext(ctx) != "user" {
+	if actorTypeFromContext(ctx) != actorTypeUser {
 		return huma.Error403Forbidden("insufficient permissions: requires " + domain.ScopeRunsRead)
 	}
 	projectID := projectIDFromContext(ctx)

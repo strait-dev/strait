@@ -1,3 +1,4 @@
+//nolint:testifylint // handler assertions run inside HTTP handlers
 package api
 
 import (
@@ -7,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,6 +168,65 @@ func TestSecurityHeaders_ReleasesWriterAfterPanic(t *testing.T) {
 
 	require.Equal(t, http.StatusNoContent, second.Code)
 	assert.Equal(t, "nosniff", second.Header().Get("X-Content-Type-Options"))
+}
+
+func TestSecurityHeadersWriterTracksStatusAndBytes(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	handler := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ww, ok := w.(chimw.WrapResponseWriter)
+		require.True(t, ok)
+		w.WriteHeader(http.StatusCreated)
+		n, err := w.Write([]byte("abc"))
+		require.NoError(t, err)
+		require.Equal(t, 3, n)
+		require.Equal(t, http.StatusCreated, ww.Status())
+		require.Equal(t, 3, ww.BytesWritten())
+	}))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Equal(t, "abc", rec.Body.String())
+}
+
+func TestSecurityHeadersWriterReleasesTrackingStateAfterRequest(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	handler := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("failed"))
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	next := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ww, ok := w.(chimw.WrapResponseWriter)
+		require.True(t, ok)
+		require.Equal(t, 0, ww.Status())
+		require.Equal(t, 0, ww.BytesWritten())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusNoContent, rec.Code)
+}
+
+func TestRequestLoggerReusesSecurityHeadersWriter(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	var reused bool
+	handler := srv.securityHeaders(srv.requestLogger(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, reused = w.(*serverHeaderStripper)
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	require.True(t, reused)
+	require.Equal(t, http.StatusNoContent, rec.Code)
 }
 
 func TestRequestIsHTTPS(t *testing.T) {

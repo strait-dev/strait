@@ -20,7 +20,11 @@ const ctxSentryHTTPAppliedKey contextKey = "sentry_http_applied"
 func (s *Server) sentryScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.configureHTTPSentryScope(r) {
-			r = r.WithContext(context.WithValue(r.Context(), ctxSentryHTTPAppliedKey, true))
+			if state := auditRequestState(r.Context()); state != nil {
+				state.sentryHTTPApplied.Store(true)
+			} else {
+				r = r.WithContext(context.WithValue(r.Context(), ctxSentryHTTPAppliedKey, true))
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -31,13 +35,39 @@ func (s *Server) sentryScope(next http.Handler) http.Handler {
 //
 //nolint:contextcheck,nolintlint // the request passed in carries the context.
 func (s *Server) serveAuthenticated(next http.Handler, w http.ResponseWriter, r *http.Request) {
-	r = s.prefetchPersonTrigger(r.WithContext(databaseScope(r)))
-	if applied, _ := r.Context().Value(ctxSentryHTTPAppliedKey).(bool); applied {
+	r = r.WithContext(databaseScope(r))
+	s.finishAuthenticated(next, w, r)
+}
+
+// serveAuthenticatedContext is serveAuthenticated for a caller that built its
+// authenticated context node without copying the request yet. One request copy
+// is made here instead of one in the caller and another for the database scope.
+//
+//nolint:contextcheck,revive // the context passed in wraps r.Context and inherits cancellation.
+func (s *Server) serveAuthenticatedContext(next http.Handler, w http.ResponseWriter, r *http.Request, ctx context.Context) {
+	r = r.WithContext(databaseScopeFor(r, ctx))
+	s.finishAuthenticated(next, w, r)
+}
+
+func (s *Server) finishAuthenticated(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	r = s.prefetchPersonTrigger(r)
+	if sentryHTTPApplied(r.Context()) {
 		s.enrichHTTPSentryScope(r)
 	} else {
 		s.configureHTTPSentryScope(r)
 	}
 	next.ServeHTTP(w, r)
+}
+
+// sentryHTTPApplied reports whether the base request scope was already applied.
+// The audit node carries the flag for the normal chain; the context key remains
+// for callers that invoke sentryScope without attachAuditContext.
+func sentryHTTPApplied(ctx context.Context) bool {
+	if applied, _ := ctx.Value(ctxSentryHTTPAppliedKey).(bool); applied {
+		return true
+	}
+	state := auditRequestState(ctx)
+	return state != nil && state.sentryHTTPApplied.Load()
 }
 
 // configureHTTPSentryScope labels the request hub and reports whether it was

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"sync"
 )
@@ -51,6 +52,11 @@ var serverHeaderStripperPool = sync.Pool{
 
 func releaseServerHeaderStripper(stripper *serverHeaderStripper) {
 	stripper.ResponseWriter = nil
+	stripper.tee = nil
+	stripper.status = 0
+	stripper.bytesWritten = 0
+	stripper.wroteHeader = false
+	stripper.discard = false
 	serverHeaderStripperPool.Put(stripper)
 }
 
@@ -77,28 +83,104 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 
 // serverHeaderStripper wraps http.ResponseWriter to strip the Server header
 // before it is sent. This prevents reverse proxies from leaking version
-// information via the Server response header.
+// information via the Server response header. It also tracks status and bytes
+// written as a chi middleware.WrapResponseWriter, so requestLogger and
+// requestMetrics can reuse this one pooled layer instead of stacking another
+// response writer on top of it.
 type serverHeaderStripper struct {
 	http.ResponseWriter
+
+	tee          io.Writer
+	status       int
+	bytesWritten int
+	wroteHeader  bool
+	discard      bool
 }
 
+var _ interface {
+	http.ResponseWriter
+	Status() int
+	BytesWritten() int
+	Tee(w io.Writer)
+	Unwrap() http.ResponseWriter
+	Discard()
+} = (*serverHeaderStripper)(nil)
+
 func (s *serverHeaderStripper) WriteHeader(code int) {
+	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
+		if !s.discard {
+			s.Header().Del("Server")
+			s.ResponseWriter.WriteHeader(code)
+		}
+		return
+	}
+	if s.wroteHeader {
+		return
+	}
+	s.status = code
+	s.wroteHeader = true
+	if s.discard {
+		return
+	}
 	s.Header().Del("Server")
 	s.ResponseWriter.WriteHeader(code)
 }
 
+//nolint:nestif // header write accounting keeps discard and tee in one path.
 func (s *serverHeaderStripper) Write(b []byte) (int, error) {
-	s.Header().Del("Server")
-	return s.ResponseWriter.Write(b)
+	if !s.wroteHeader {
+		s.WriteHeader(http.StatusOK)
+	}
+	var n int
+	var err error
+	if s.discard {
+		if s.tee != nil {
+			n, err = s.tee.Write(b)
+		} else {
+			n, err = io.Discard.Write(b)
+		}
+	} else {
+		n, err = s.ResponseWriter.Write(b)
+		if s.tee != nil {
+			_, err2 := s.tee.Write(b[:n])
+			if err == nil {
+				err = err2
+			}
+		}
+	}
+	s.bytesWritten += n
+	return n, err
 }
 
 // Flush delegates to the underlying ResponseWriter if it supports http.Flusher.
 // This is required for SSE streaming to work correctly.
 func (s *serverHeaderStripper) Flush() {
+	if !s.wroteHeader {
+		s.WriteHeader(http.StatusOK)
+	}
+	if s.discard {
+		return
+	}
 	s.Header().Del("Server")
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+func (s *serverHeaderStripper) Status() int {
+	return s.status
+}
+
+func (s *serverHeaderStripper) BytesWritten() int {
+	return s.bytesWritten
+}
+
+func (s *serverHeaderStripper) Tee(w io.Writer) {
+	s.tee = w
+}
+
+func (s *serverHeaderStripper) Discard() {
+	s.discard = true
 }
 
 // Unwrap returns the underlying ResponseWriter for middleware that needs

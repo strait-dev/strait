@@ -41,6 +41,7 @@ const (
 	ctxAuthKeyObjKey            contextKey = "api_key_obj"
 	ctxOIDCScopeClaimPresentKey contextKey = "oidc_scope_claim_present"
 	ctxTxCompletionHooksKey     contextKey = "tx_completion_hooks"
+	ctxAuditRequestStateKey     contextKey = "audit_request_state"
 )
 
 // ctxInternalCallerKey is set to true by internalSecretAuth after the
@@ -284,7 +285,7 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 				EnvironmentID: claims.EnvironmentID,
 				Scopes:        claims.Scopes,
 			})
-			s.serveAuthenticated(next, w, r.WithContext(ctx))
+			s.serveAuthenticatedContext(next, w, r, ctx)
 			return
 		}
 
@@ -294,13 +295,40 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 
 // bindEnvironment limits the request to one environment: handlers read it to
 // reject another environment's resources, and the store pins the rows the
-// request creates to it. An empty id keeps the request project-wide.
+// request creates to it. An empty id keeps the request project-wide. An actor
+// node already on the context answers the environment key itself, so only the
+// store's caller-environment key needs another node.
 func bindEnvironment(ctx context.Context, environmentID string) context.Context {
 	if environmentID == "" {
 		return ctx
 	}
-	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, environmentID)
+	switch node := ctx.(type) {
+	case *actorRequestContext:
+		node.grant.environmentID = environmentID
+	case *apiKeyActorRequestContext:
+		node.grant.environmentID = environmentID
+	default:
+		ctx = context.WithValue(ctx, ctxEnvironmentIDKey, environmentID)
+	}
 	return store.ContextWithCallerEnvironment(ctx, environmentID)
+}
+
+// databaseScopeFor is databaseScope against a context that may carry values
+// the request does not yet have on it, so authentication middleware needs one
+// request copy instead of two. It mirrors databaseScope exactly.
+//
+//nolint:revive // r is the request whose context is inherited
+func databaseScopeFor(r *http.Request, ctx context.Context) context.Context {
+	if projectID := projectIDFromContext(ctx); projectID != "" {
+		return store.ProjectScopedContext(ctx, projectID)
+	}
+	if isInternalCaller(ctx) {
+		return store.PlatformContext(ctx, store.PlatformOperator)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/organizations/") || isOrganizationRoute(r) {
+		return store.PlatformContext(ctx, store.PlatformOrganization)
+	}
+	return ctx
 }
 
 func projectIDFromContext(ctx context.Context) string {
@@ -467,12 +495,15 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		// belong to are read in one round trip. The quota is kept only if the key
 		// turns out to belong to that project.
 		pre := s.prefetchAuth(r, clientIP)
+		if pre != nil {
+			defer releaseAuthPrefetch(pre)
+		}
 		authenticator := access.KeyAuthenticator{
 			Lockout: s.authLimiter,
 			Now:     s.authClock,
 		}
 		if pre != nil {
-			authenticator.Lookup = pre.lookup(s)
+			authenticator.Lookup = pre.lookupFn
 			authenticator.Checked = &pre.check
 		} else {
 			authenticator.Lookup = s.lookupAPIKeyForAuth
@@ -511,16 +542,17 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		// environment-scoped key carries its bound environment so resource handlers
 		// can reject requests targeting a different environment (see
 		// requireEnvironmentMatch); a key with none has project-wide reach.
-		ctx := withActor(r.Context(), actor)
+		node := newAPIKeyActorNode(r.Context(), actor, apiKey)
+		ctx := context.Context(node)
 		if pre != nil {
 			ctx = pre.settle(ctx, s, apiKey)
 		}
-		ctx = &apiKeyRequestContext{Context: ctx, apiKeyID: apiKey.ID, apiKey: apiKey}
+		ctx = bindEnvironment(ctx, actor.EnvironmentID)
 
 		// Tenant ids go on the span, never on metric labels (see telemetry.SetSpanTenant).
 		telemetry.SetSpanTenant(ctx, apiKey.ProjectID, apiKey.EnvironmentID) //nolint:contextcheck // ctx wraps r.Context and inherits cancellation
 
-		s.serveAuthenticated(next, w, r.WithContext(ctx)) //nolint:contextcheck // ctx wraps r.Context and inherits cancellation
+		s.serveAuthenticatedContext(next, w, r, ctx) //nolint:contextcheck // ctx wraps r.Context and inherits cancellation
 	})
 }
 
@@ -535,13 +567,12 @@ func (s *Server) authNow() time.Time {
 
 func (s *Server) lookupAPIKeyForAuth(ctx context.Context, keyHash string) (*domain.APIKey, error) {
 	// The key names the project, so it is found before there is one.
-	loader := func(loadCtx context.Context, hash string) (*domain.APIKey, error) {
-		return s.apiKeyStore().GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
-	}
 	if s.apiKeyCache == nil {
-		return loader(ctx, keyHash)
+		return s.apiKeyStore().GetAPIKeyByHash(store.PlatformContext(ctx, store.PlatformCredential), keyHash)
 	}
-	return s.apiKeyCache.Get(ctx, keyHash, loader)
+	return s.apiKeyCache.Get(ctx, keyHash, func(loadCtx context.Context, hash string) (*domain.APIKey, error) {
+		return s.apiKeyStore().GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
+	})
 }
 
 func (s *Server) apiKeyOrSecretAuth(next http.Handler) http.Handler {
@@ -646,7 +677,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 
 		s.syncKnownActor(ctx, claims.Subject, claims.Email, claims.Name)
 
-		s.serveAuthenticated(next, w, r.WithContext(ctx))
+		s.serveAuthenticatedContext(next, w, r, ctx)
 	})
 }
 
@@ -675,31 +706,30 @@ func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.
 func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 	recorded := s.recordManagementRequests(next)
 	return s.requireInternalSecret(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		// Mark the request as authenticated via internal secret. This flag is
+		// The compact node marks the request as authenticated via internal
+		// secret and carries its optional project and actor values. This flag is
 		// checked by isInternalCaller() and requireAdmin(), and is set here,
-		// behind requireInternalSecret, so unauthenticated
-		// requests (no secret, wrong secret) never have it.
-		ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
+		// behind requireInternalSecret, so unauthenticated requests (no secret,
+		// wrong secret) never have it.
+		node := &internalRequestContext{Context: r.Context()}
 
 		// Optionally carry explicit project context for internal calls (e.g. RBAC management).
 		// Check X-Project-Id header first, fall back to query param for backward compat.
 		if projectID := canonicalID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
-			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+			node.projectID, node.hasProject = projectID, true
 		} else if projectID := canonicalID(r.URL.Query().Get(fieldProjectID)); projectID != "" {
-			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+			node.projectID, node.hasProject = projectID, true
 		}
 
 		// Internal secret is trusted: extract actor identity from headers.
 		// Only internal services (the app) can set X-Actor-Id to act on behalf of users.
 		if actorID := r.Header.Get("X-Actor-Id"); actorID != "" {
-			ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
-			ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
+			node.actorID, node.actorType, node.hasActor = actorID, actorTypeUser, true
 
-			s.syncKnownActor(ctx, actorID, r.Header.Get("X-Actor-Email"), r.Header.Get("X-Actor-Name"))
+			s.syncKnownActor(node, actorID, r.Header.Get("X-Actor-Email"), r.Header.Get("X-Actor-Name")) //nolint:contextcheck // node wraps r.Context
 		}
 
-		s.serveAuthenticated(recorded, w, r.WithContext(ctx))
+		s.serveAuthenticatedContext(recorded, w, r, node) //nolint:contextcheck // recorded wraps r.Context
 	}))
 }
 
@@ -753,7 +783,10 @@ func internalSecretFromRequest(r *http.Request) string {
 func (s *Server) requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+		ww, ok := w.(chimw.WrapResponseWriter)
+		if !ok {
+			ww = chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+		}
 		next.ServeHTTP(ww, r)
 
 		status := ww.Status()

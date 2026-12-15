@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestAttachAuditContext_PreservesForensicValues(t *testing.T) {
@@ -128,6 +129,142 @@ func TestWithActor_PreservesParentFallbackAndCancellation(t *testing.T) {
 	assert.NotNil(t, scopesFromContext(user))
 	assert.Empty(t, scopesFromContext(user))
 	assert.True(t, oidcScopeClaimPresent(user))
+}
+
+func TestAPIKeyActorContext_PreservesActorKeyAndParentFallback(t *testing.T) {
+	t.Parallel()
+
+	key := &domain.APIKey{ID: "key-1"}
+	parent := context.WithValue(context.Background(), ctxOrgIDKey, "parent-org")
+	parent = context.WithValue(parent, ctxRemoteIPKey, "203.0.113.9")
+	ctx := withAPIKeyActor(parent, access.Actor{
+		Kind:          access.KindAPIKey,
+		ID:            "apikey:key-1",
+		ProjectID:     "proj-1",
+		EnvironmentID: "env-1",
+		Scopes:        []string{domain.ScopeRunsRead},
+	}, key)
+
+	assert.Equal(t, "apikey:key-1", actorFromContext(ctx))
+	assert.Equal(t, string(access.KindAPIKey), actorTypeFromContext(ctx))
+	assert.Equal(t, "proj-1", projectIDFromContext(ctx))
+	assert.Equal(t, "parent-org", orgIDFromContext(ctx))
+	assert.Equal(t, "env-1", environmentIDFromContext(ctx))
+	assert.Equal(t, []string{domain.ScopeRunsRead}, scopesFromContext(ctx))
+	assert.Equal(t, "key-1", apiKeyIDFromContext(ctx))
+	gotKey, ok := ctx.Value(ctxAuthKeyObjKey).(*domain.APIKey)
+	require.True(t, ok)
+	assert.Same(t, key, gotKey)
+	assert.Equal(t, "203.0.113.9", remoteIPFromContext(ctx))
+}
+
+func TestAPIKeyActorContext_ServesPrefetchValues(t *testing.T) {
+	t.Parallel()
+
+	dependencies := new(jobDependencyRead)
+	node := &apiKeyActorRequestContext{Context: t.Context(), dependencies: dependencies}
+	assert.Same(t, dependencies, prefetched[jobDepsCacheKey, []domain.JobDependency](node))
+
+	quota := quotaPrefetch{projectID: "proj-1"}
+	node.quotaRead = quota
+	got, ok := node.Value(quotaPrefetchKey{}).(quotaPrefetch)
+	require.True(t, ok)
+	assert.Equal(t, quota.projectID, got.projectID)
+}
+
+func TestInternalRequestContext_PreservesFallbackAndOverrides(t *testing.T) {
+	t.Parallel()
+
+	parent := context.WithValue(context.Background(), ctxProjectIDKey, "parent-project")
+	parent = context.WithValue(parent, ctxActorIDKey, "parent-actor")
+	parent = context.WithValue(parent, ctxActorTypeKey, "api_key")
+
+	empty := &internalRequestContext{Context: parent}
+	assert.True(t, isInternalCaller(empty))
+	assert.Equal(t, "parent-project", projectIDFromContext(empty))
+	assert.Equal(t, "parent-actor", actorFromContext(empty))
+	assert.Equal(t, "api_key", actorTypeFromContext(empty))
+
+	full := &internalRequestContext{
+		Context:    parent,
+		projectID:  "proj-1",
+		actorID:    "user-1",
+		actorType:  "user",
+		hasProject: true,
+		hasActor:   true,
+	}
+	assert.True(t, isInternalCaller(full))
+	assert.Equal(t, "proj-1", projectIDFromContext(full))
+	assert.Equal(t, "user-1", actorFromContext(full))
+	assert.Equal(t, "user", actorTypeFromContext(full))
+}
+
+func TestDatabaseScopeForMatchesDatabaseScope(t *testing.T) {
+	t.Parallel()
+
+	projectCtx := context.WithValue(t.Context(), ctxProjectIDKey, "proj-1")
+	internalCtx := &internalRequestContext{Context: t.Context()}
+	request := func(method, path string) *http.Request {
+		return httptest.NewRequestWithContext(t.Context(), method, path, nil)
+	}
+	cases := []struct {
+		name string
+		req  *http.Request
+		ctx  context.Context //nolint:containedctx // case carries the request context
+	}{
+		{"project", request(http.MethodGet, "/v1/jobs"), projectCtx},
+		{"internal without project", request(http.MethodGet, "/v1/jobs"), internalCtx},
+		{"organization prefix", request(http.MethodGet, "/v1/organizations/org-1/cost-budgets"), t.Context()},
+		{"organization route outside prefix", request(http.MethodPost, "/v1/members/self-grant"), t.Context()},
+		{"plain", request(http.MethodGet, "/v1/jobs"), t.Context()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			want := databaseScope(tc.req.WithContext(tc.ctx))
+			got := databaseScopeFor(tc.req, tc.ctx)
+			wantProject, wantScoped := store.ScopedProject(want)
+			gotProject, gotScoped := store.ScopedProject(got)
+			assert.Equal(t, wantScoped, gotScoped)
+			assert.Equal(t, wantProject, gotProject)
+			wantReason, wantPlatform := store.PlatformReasonFrom(want)
+			gotReason, gotPlatform := store.PlatformReasonFrom(got)
+			assert.Equal(t, wantPlatform, gotPlatform)
+			assert.Equal(t, wantReason.String(), gotReason.String())
+		})
+	}
+}
+
+func TestAuditRequestStateCarriesAuditAndSentryFlags(t *testing.T) {
+	t.Parallel()
+
+	state := &auditRequestContext{Context: t.Context()}
+	ctx := context.WithValue(t.Context(), ctxAuditRequestStateKey, state)
+	assert.Same(t, state, auditRequestState(ctx))
+	markRequestAudited(ctx)
+	assert.True(t, state.requestAudited.Load())
+	assert.Nil(t, ctx.Value(ctxRequestAuditedKey))
+}
+
+func TestAuthPrefetchPoolReleaseClearsRequestState(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	pre := acquireAuthPrefetch(srv)
+	pre.keyHash = "hash-1"
+	pre.guess = "proj-1"
+	pre.check.Blocked = true
+	releaseAuthPrefetch(pre)
+
+	reused := acquireAuthPrefetch(srv)
+	t.Cleanup(func() { releaseAuthPrefetch(reused) })
+	assert.Same(t, srv, reused.server)
+	assert.Empty(t, reused.keyHash)
+	assert.Empty(t, reused.guess)
+	assert.False(t, reused.check.Blocked)
+	assert.Nil(t, reused.key)
+	assert.Nil(t, reused.quota)
+	assert.Nil(t, reused.dependencies)
 }
 
 func TestAPIKeyRequestContext_PreservesValuesAndParent(t *testing.T) {
