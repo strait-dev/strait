@@ -299,7 +299,7 @@ RETURNING w.id::text, w.step_key, w.label`
 func (q *Queries) closeFirstWaits(ctx context.Context, results []WorkflowWaitResult) (map[string]closedWait, error) {
 	n := len(results)
 	if n == 0 {
-		return nil, nil
+		return map[string]closedWait{}, nil
 	}
 	runs, ids, waitStates, events := make([]string, n), make([]string, n), make([]string, n), make([]*string, n)
 	for i := range results {

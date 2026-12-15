@@ -23,27 +23,27 @@ type benchWorkflow struct {
 	project, workflow, version string
 }
 
-func newBenchWorkflow(b testing.TB, ctx context.Context) benchWorkflow {
-	b.Helper()
+func newBenchWorkflow(tb testing.TB, ctx context.Context) benchWorkflow {
+	tb.Helper()
 	w := benchWorkflow{project: newID(), workflow: newID(), version: newID()}
-	require.NoError(b, store.New(testDB.Pool).CreateProject(ctx, &domain.Project{
+	require.NoError(tb, store.New(testDB.Pool).CreateProject(ctx, &domain.Project{
 		ID: w.project, OrgID: "org-wait-bench", Name: "wait bench",
 	}))
 	_, err := testDB.Pool.Exec(ctx, `INSERT INTO workflows (id, project_id, slug) VALUES ($1, $2, $3)`,
 		w.workflow, w.project, "wf-"+w.workflow)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 	_, err = testDB.Pool.Exec(ctx, `
 		INSERT INTO workflow_versions (id, project_id, workflow_id, code_version, definition_hash, name, max_attempts,
 			dispatch_mode, queue_name, protocol_version)
 		VALUES ($1, $2, $3, 'v1', decode(repeat('ab', 32), 'hex'), 'wf', 3, 'worker', 'default', '1.0')`,
 		w.version, w.project, w.workflow)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 	return w
 }
 
 // runningRuns writes n workflow runs that a call holds under claim 1, attempt 1, in one statement each.
-func (w benchWorkflow) runningRuns(b testing.TB, ctx context.Context, n int) []string {
-	b.Helper()
+func (w benchWorkflow) runningRuns(tb testing.TB, ctx context.Context, n int) []string {
+	tb.Helper()
 	ids := make([]string, n)
 	for i := range ids {
 		ids[i] = newID()
@@ -53,14 +53,14 @@ func (w benchWorkflow) runningRuns(b testing.TB, ctx context.Context, n int) []s
 			dispatch_mode, payload, idempotency_key, triggered_by)
 		SELECT id, $2, 'workflow', $3, $4, 'queued', 1, 3, 'default', 'worker', '{}', 'idem-' || id::text, 'manual'
 		FROM unnest($1::uuid[]) AS id`, ids, w.project, w.workflow, w.version)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 	_, err = testDB.Pool.Exec(ctx, `
 		UPDATE runs SET state = 'running', ready_generation = 1, started_at = now() WHERE id = ANY($1::uuid[])`, ids)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 	_, err = testDB.Pool.Exec(ctx, `
 		INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_duration, heartbeat_at)
 		SELECT id, $2, 1, 1, interval '1 hour', now() FROM unnest($1::uuid[]) AS id`, ids, w.project)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 	return ids
 }
 
@@ -81,14 +81,16 @@ func BenchmarkWorkflowWaitOpen(b *testing.B) {
 	q := store.New(pool)
 	w := newBenchWorkflow(b, ctx)
 
-	for _, tc := range []struct {
+	cases := []struct {
 		name string
 		spec store.WorkflowWaitSpec
 		kind domain.StepType
 	}{
 		{"sleep", store.WorkflowWaitSpec{Kind: store.WorkflowWaitSleep, Sleep: time.Hour}, domain.StepTypeSleep},
 		{"event", store.WorkflowWaitSpec{Kind: store.WorkflowWaitEvent, EventKey: "bench.open"}, domain.StepTypeWaitForEvent},
-	} {
+	}
+	for i := range cases {
+		tc := &cases[i]
 		b.Run(tc.name, func(b *testing.B) {
 			step := waitStepOf("nap", tc.kind, tc.spec)
 			var runs []string

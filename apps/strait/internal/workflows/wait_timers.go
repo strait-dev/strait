@@ -461,42 +461,59 @@ func (p *eventPairing) take(ctx context.Context, wait *store.OpenWorkflowWait) (
 	if _, named := slices.BinarySearch(c.query.RunIDs, wait.RunID); !named {
 		return store.WorkflowWaitResult{}, false, fmt.Errorf("pair event wait %s: its run was not prepared", wait.ID)
 	}
-	// The events kept, read a page at a time as the waits need them.
+	event, found, err := p.kept(ctx, wait, c)
+	if err == nil && !found {
+		event, found, err = p.readOn(ctx, wait, c)
+	}
+	if err != nil || !found {
+		return store.WorkflowWaitResult{}, false, err
+	}
+	return p.taken(wait, event), true, nil
+}
+
+// kept looks for the event of the wait among the events kept, reading them a page at a time as the waits need
+// them.
+func (p *eventPairing) kept(ctx context.Context, wait *store.OpenWorkflowWait, c *eventCandidates) (*store.WorkflowEvent, bool, error) {
 	for i := 0; ; i++ {
 		if i == len(c.events) {
 			if !c.more || len(c.events) >= eventCandidatesKept {
-				break
+				return nil, false, nil
 			}
 			if err := c.readPage(ctx, p.q); err != nil {
-				return store.WorkflowWaitResult{}, false, err
+				return nil, false, err
 			}
 			if i == len(c.events) {
-				break
+				return nil, false, nil
 			}
 		}
 		if p.fit(wait, c, &c.events[i]) {
-			return p.taken(wait, &c.events[i]), true, nil
+			return &c.events[i], true, nil
 		}
 	}
-	// Past the events kept: read on for this wait alone.
+}
+
+// readOn looks for the event of the wait past the events kept, reading for this wait alone and keeping nothing.
+func (p *eventPairing) readOn(ctx context.Context, wait *store.OpenWorkflowWait, c *eventCandidates) (*store.WorkflowEvent, bool, error) {
+	if !c.more || len(c.events) < eventCandidatesKept {
+		return nil, false, nil
+	}
 	after := c.last()
-	for more := c.more; more; {
+	for {
 		events, err := p.q.ListWorkflowEventCandidates(ctx, c.query, after, eventCandidatesPerRead)
 		if err != nil {
-			return store.WorkflowWaitResult{}, false, err
+			return nil, false, err
 		}
 		c.markUsed(events)
 		for i := range events {
 			if p.fit(wait, c, &events[i]) {
-				return p.taken(wait, &events[i]), true, nil
+				return &events[i], true, nil
 			}
 		}
-		more = len(events) == eventCandidatesPerRead
-		if more {
-			after = &events[len(events)-1]
+		if len(events) < eventCandidatesPerRead {
+			return nil, false, nil
 		}
+		after = &events[len(events)-1]
 	}
-	return store.WorkflowWaitResult{}, false, nil
 }
 
 // fit reports whether the wait may take the event: it reaches the run, the run has not taken it, and it fits the

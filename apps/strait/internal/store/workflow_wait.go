@@ -202,7 +202,7 @@ func (q *Queries) openWorkflowWaits(ctx context.Context, projectID string, open 
 		return WorkflowSaveAnswer{Verdict: verdict}, err
 	}
 	answer := WorkflowSaveAnswer{Verdict: WorkflowSaved, Pause: run.pause, WaitsResolved: run.waitsResolved}
-	read, err := q.readWorkflowOpening(ctx, projectID, run, open)
+	read, err := q.getWorkflowOpening(ctx, projectID, run, open)
 	if err != nil {
 		return WorkflowSaveAnswer{}, err
 	}
@@ -286,17 +286,23 @@ func (q *Queries) lockWorkflowWaitRun(ctx context.Context, projectID string, ope
 	if err != nil {
 		return workflowWaitRun{}, "", err
 	}
-	if !runFound {
-		return workflowWaitRun{}, WorkflowRunEnded, nil
-	}
 	run.state, run.attempt, run.depth, run.waitsResolved = domain.RunStateName(state), int(attempt), int(depth), int(waits)
-	if run.state.IsFinal() {
-		return workflowWaitRun{}, WorkflowRunEnded, nil
-	}
-	if run.state != domain.RunStateRunning || run.generation != open.Claim || run.attempt != open.Attempt || !attemptFound {
-		return workflowWaitRun{}, WorkflowClaimLost, nil
+	if verdict := judgeWorkflowWaitRun(&run, open, runFound, attemptFound); verdict != WorkflowSaved {
+		return workflowWaitRun{}, verdict, nil
 	}
 	return run, WorkflowSaved, nil
+}
+
+// judgeWorkflowWaitRun checks the claim of an opening on its run and attempt, as read under their locks.
+func judgeWorkflowWaitRun(run *workflowWaitRun, open WorkflowWaitOpening, runFound, attemptFound bool) WorkflowSaveVerdict {
+	switch {
+	case !runFound || run.state.IsFinal():
+		return WorkflowRunEnded
+	case run.state != domain.RunStateRunning || run.generation != open.Claim || run.attempt != open.Attempt || !attemptFound:
+		return WorkflowClaimLost
+	default:
+		return WorkflowSaved
+	}
 }
 
 // workflowOpeningRead is what an opening reads after its locks.
@@ -322,22 +328,11 @@ const workflowOpeningCountSQL = `
 SELECT count(*) FILTER (WHERE COALESCE(first_claim, saved_claim) <> $2), count(*)
 FROM (SELECT first_claim, saved_claim FROM workflow_run_steps WHERE run_id = $1::uuid LIMIT $3) s`
 
-// readWorkflowOpening reads, in one batch after the locks, the rows of the steps in the journal already, the count
+// getWorkflowOpening reads, in one batch after the locks, the rows of the steps in the journal already, the count
 // of the journal, the branches of the opening that lost their group, and the first events of each key it waits
 // on. The branches of steps saved already are read too, and not used.
-func (q *Queries) readWorkflowOpening(ctx context.Context, projectID string, run workflowWaitRun, open WorkflowWaitOpening) (workflowOpeningRead, error) {
-	keys := make([]uuid.UUID, len(open.Steps))
-	var paths []string
-	for i := range open.Steps {
-		keys[i] = open.Steps[i].Key
-		if path := open.Steps[i].Branch; path != "" && !slices.Contains(paths, path) {
-			paths = append(paths, path)
-		}
-	}
-	eventKeys := eventKeysOf(open.Steps)
-	slices.Sort(eventKeys)
-	eventKeys = slices.Compact(eventKeys)
-
+func (q *Queries) getWorkflowOpening(ctx context.Context, projectID string, run workflowWaitRun, open WorkflowWaitOpening) (workflowOpeningRead, error) {
+	keys, paths, eventKeys := workflowOpeningAsks(open.Steps)
 	batch := &pgx.Batch{}
 	batch.Queue(workflowRowsOfSQL, open.RunID, keys)
 	batch.Queue(workflowOpeningCountSQL, open.RunID, open.Claim, open.MaxSteps+1)
@@ -350,33 +345,53 @@ func (q *Queries) readWorkflowOpening(ctx context.Context, projectID string, run
 	}
 	read := workflowOpeningRead{lost: make(map[string]bool, len(paths)), events: make(map[string][]workflowEventCandidate, len(eventKeys))}
 	err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
-		var err error
-		if read.saved, err = scanWorkflowRowsOf(results, len(open.Steps)); err != nil {
-			return err
-		}
-		if err := results.QueryRow().Scan(&read.others, &read.total); err != nil {
-			return fmt.Errorf("count saved steps: %w", err)
-		}
-		if len(paths) > 0 {
-			if err := scanWorkflowBranchesLost(results, read.lost); err != nil {
-				return err
-			}
-		}
-		for _, key := range eventKeys {
-			rows, err := results.Query()
-			if err != nil {
-				return fmt.Errorf("read events of a wait: %w", err)
-			}
-			if read.events[key], err = collectWorkflowEventCandidates(rows); err != nil {
-				return err
-			}
-		}
-		return nil
+		return read.scan(results, len(open.Steps), len(paths) > 0, eventKeys)
 	})
 	if err != nil {
 		return workflowOpeningRead{}, err
 	}
 	return read, nil
+}
+
+// workflowOpeningAsks returns what the read of an opening asks for: the keys of its steps, their branch paths
+// without the empty one, and the event keys they wait on, sorted, each once.
+func workflowOpeningAsks(steps []WorkflowWaitStep) (keys []uuid.UUID, paths, eventKeys []string) {
+	keys = make([]uuid.UUID, len(steps))
+	for i := range steps {
+		keys[i] = steps[i].Key
+		if path := steps[i].Branch; path != "" && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	eventKeys = eventKeysOf(steps)
+	slices.Sort(eventKeys)
+	return keys, paths, slices.Compact(eventKeys)
+}
+
+// scan reads the answers of the batch of getWorkflowOpening, in the order it queued them.
+func (r *workflowOpeningRead) scan(results pgx.BatchResults, steps int, branches bool, eventKeys []string) error {
+	var err error
+	if r.saved, err = scanWorkflowRowsOf(results, steps); err != nil {
+		return err
+	}
+	if err := results.QueryRow().Scan(&r.others, &r.total); err != nil {
+		return fmt.Errorf("count saved steps: %w", err)
+	}
+	if branches {
+		if err := scanWorkflowBranchesLost(results, r.lost); err != nil {
+			return err
+		}
+	}
+	for _, key := range eventKeys {
+		rows, err := results.Query()
+		if err != nil {
+			return fmt.Errorf("read events of a wait: %w", err)
+		}
+		if r.events[key], err = collectWorkflowEventCandidates(rows); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func scanWorkflowRowsOf(results pgx.BatchResults, n int) (map[uuid.UUID]WorkflowSavedStep, error) {
